@@ -1,203 +1,152 @@
 //! Port of Effect-TS/tsgo `internal/completion` (effect-tsgo 0.51.1,
-//! `47cb1ed7`): the custom completion type (`completion.go`), the context a
-//! completion runs with (`context.go`) and the cursor position parsers
-//! (`position.go`). The completions are in `effect::ls::completions`.
+//! `47cb1ed7`): what a completion runs with, and the parsers of the place of the
+//! cursor. The completions are in `effect::ls::completions`.
 
 use crate::effect::typeparser::TypeParser;
 use crate::ls::prelude::*;
 
-// Go: completion/completion.go:13 Completion
-/// Completion defines a custom completion provider.
-/// Each completion has a Run function that returns additional completion items
-/// to merge into the existing completion list.
-// PORT: no field for Go `Name` and `Description`: nothing in tsgo reads them.
-pub struct Completion {
-    /// Run executes the completion and returns additional completion items.
-    /// The Context provides access to the source file, cursor position,
-    /// existing completion items, and type checker.
-    /// Return an empty list if no custom completions are applicable.
-    pub run: fn(&mut CompletionContext<'_, '_>) -> Vec<lsproto::CompletionItem>,
-}
-
-// Go: completion/context.go:16 Context
-/// Context bundles the completion request data and provides helpers for completion implementations.
-/// It provides access to the source file, cursor position, existing completion items,
-// PORT: Go `completion.Context`; the Rust name avoids the Go
-// `context.Context` port (`Context`), as `FixableContext` does. Go's
-// `Checker` is `tp.checker`. Go keeps the language service in a private
-// field that nothing reads; the port does not keep it.
+/// Go `completion.Context`, with the items that the completions add.
 pub struct CompletionContext<'a, 'c> {
     pub source_file: Node,
     pub position: i32,
-    pub existing_items: &'a [lsproto::CompletionItem],
     pub program: &'a compiler::NewProgram,
     pub tp: &'a mut TypeParser<'c>,
-
-    pub context: &'a Context,
+    pub items: Vec<lsproto::CompletionItem>,
 }
 
-// Go: completion/context.go:29 NewContext
-/// NewContext creates a completion Context from the completion callback parameters.
-// PORT: Go panics on a nil program or checker; Rust references are never
-// nil. Go also takes the language service and the checker (the checker is
-// `tp.checker`).
-pub fn new_context<'a, 'c>(
-    ctx: &'a Context,
-    source_file: Node,
-    position: i32,
-    existing_items: &'a [lsproto::CompletionItem],
-    program: &'a compiler::NewProgram,
-    tp: &'a mut TypeParser<'c>,
-) -> CompletionContext<'a, 'c> {
-    CompletionContext {
-        source_file,
-        position,
-        existing_items,
-        program,
-        tp,
-        context: ctx,
+impl CompletionContext<'_, '_> {
+    // Go: completions/effect_schema_self_in_classes.go makeCompletionItem
+    /// Adds an item that puts `snippet` in the place of `range`.
+    pub fn add(
+        &mut self,
+        range: lsproto::Range,
+        kind: lsproto::CompletionItemKind,
+        label: String,
+        snippet: String,
+        filter_text: Option<String>,
+    ) {
+        self.items.push(lsproto::CompletionItem {
+            label,
+            kind: Some(kind),
+            insert_text_format: Some(lsproto::InsertTextFormat::SNIPPET),
+            sort_text: Some("11".to_string()),
+            filter_text,
+            text_edit: Some(lsproto::TextEditOrInsertReplaceEdit {
+                text_edit: Some(lsproto::TextEdit {
+                    new_text: snippet,
+                    range,
+                }),
+                insert_replace_edit: None,
+            }),
+            ..Default::default()
+        });
+    }
+
+    // Go: completions/effect_schema_self_in_classes.go byteSpanToRange
+    pub fn range(&self, start: i32, length: i32) -> lsproto::Range {
+        let position = |at| {
+            let place = get_ecma_line_and_utf16_character_of_position(self.source_file, at);
+            lsproto::Position {
+                line: place.0 as u32,
+                character: place.1 as u32,
+            }
+        };
+        lsproto::Range {
+            start: position(start),
+            end: position(start + length),
+        }
+    }
+
+    /// From `start` to the cursor.
+    pub fn range_to_cursor(&self, start: i32) -> lsproto::Range {
+        self.range(start, (self.position - start).max(0))
     }
 }
 
-// Go: completion/position.go:11 ExtendsClassCompletionData
-/// ExtendsClassCompletionData holds the parsed context for a completion
-/// triggered in the extends clause of a class declaration.
-#[derive(Clone, Copy, Debug)]
-pub struct ExtendsClassCompletionData {
-    pub accessed_object: Node,
-    pub class_declaration: Node,
-    pub class_name: Node,
-    pub replacement_start: i32,
-    pub replacement_length: i32,
-}
-
-// Go: completion/position.go:20 AccessedExpressionResult
-/// AccessedExpressionResult is the result from parsing an accessed expression at a cursor position.
+/// `object.name` or `object`, with the cursor at its end.
+// Go: completion/position.go AccessedExpressionResult
 #[derive(Clone, Copy, Debug)]
 pub struct AccessedExpressionResult {
     pub accessed_object: Node,
+    /// The property access, else the object.
     pub outer_node: Node,
     pub replacement_start: i32,
     pub replacement_length: i32,
 }
 
-// Go: completion/position.go:32 ParseAccessedExpressionForCompletion
-/// ParseAccessedExpressionForCompletion finds the accessed expression at the given cursor position.
-/// It handles three cases:
-///   - extends Schema.Tag| — cursor after a property name in a PropertyAccessExpression
-///   - extends Schema.| — cursor right after the dot
-///   - extends Schema| — cursor after a standalone identifier
+// Go: completion/position.go ParseAccessedExpressionForCompletion
+/// `Schema.Tag|`, `Schema.|` or `Schema|`, not in an import.
 pub fn parse_accessed_expression_for_completion(
     sf: Node,
     position: i32,
 ) -> Option<AccessedExpressionResult> {
-    let preceding_token = astnav::find_preceding_token(sf, position);
-    if preceding_token.is_nil() {
+    let token = astnav::find_preceding_token(sf, position);
+    let parent = token.parent();
+    let is_name = token.kind() == SyntaxKind::Identifier;
+    let is_access = parent.kind() == SyntaxKind::PropertyAccessExpression;
+    let (accessed_object, outer_node) =
+        if is_access && (is_name || token.kind() == SyntaxKind::DotToken) {
+            (parent.expression(), parent)
+        } else if is_name && parent.is_some() {
+            (token, token)
+        } else {
+            return None;
+        };
+    if find_ancestor_kind(accessed_object, SyntaxKind::ImportDeclaration).is_some() {
         return None;
     }
-
-    let accessed_object;
-    let outer_node;
-    let replacement_start;
-    let replacement_length;
-
-    let parent = preceding_token.parent();
-    if is_identifier(preceding_token) && parent.is_some() && is_property_access_expression(parent) {
-        // extends Schema.Tag|
-        let span_start = astnav::get_start_of_node(parent, sf, false);
-        replacement_start = span_start;
-        replacement_length = preceding_token.end() - span_start;
-        accessed_object = parent.expression();
-        outer_node = parent;
-    } else if is_token_kind(preceding_token.kind())
-        && preceding_token.kind() == SyntaxKind::DotToken
-        && parent.is_some()
-        && is_property_access_expression(parent)
-    {
-        // extends Schema.|
-        let span_start = astnav::get_start_of_node(parent, sf, false);
-        replacement_start = span_start;
-        replacement_length = preceding_token.end() - span_start;
-        accessed_object = parent.expression();
-        outer_node = parent;
-    } else if is_identifier(preceding_token) && parent.is_some() {
-        // extends Schema|
-        let span_start = astnav::get_start_of_node(preceding_token, sf, false);
-        replacement_start = span_start;
-        replacement_length = preceding_token.end() - span_start;
-        accessed_object = preceding_token;
-        outer_node = preceding_token;
-    } else {
-        return None;
-    }
-
-    // Skip if accessed object is inside an import declaration
-    let import_decl = find_ancestor(accessed_object, is_import_declaration);
-    if import_decl.is_some() {
-        return None;
-    }
-
+    let start = astnav::get_start_of_node(outer_node, sf, false);
     Some(AccessedExpressionResult {
         accessed_object,
         outer_node,
-        replacement_start,
-        replacement_length,
+        replacement_start: start,
+        replacement_length: token.end() - start,
     })
 }
 
-// Go: completion/position.go:90 ParseDataForExtendsClassCompletion
-/// ParseDataForExtendsClassCompletion parses position context for a completion in the
-/// extends clause of a class declaration. It calls ParseAccessedExpressionForCompletion
-/// and then walks up the AST to find the enclosing ClassDeclaration.
+/// `class Name extends object.name`, with the cursor at its end.
+// Go: completion/position.go ExtendsClassCompletionData
+#[derive(Clone, Copy, Debug)]
+pub struct ExtendsClassCompletionData {
+    pub accessed_object: Node,
+    pub class_name: Node,
+    pub replacement_start: i32,
+    pub replacement_length: i32,
+}
+
+// Go: completion/position.go ParseDataForExtendsClassCompletion
 pub fn parse_data_for_extends_class_completion(
     sf: Node,
     position: i32,
 ) -> Option<ExtendsClassCompletionData> {
     let result = parse_accessed_expression_for_completion(sf, position)?;
-
-    if !is_identifier(result.accessed_object) {
-        return None;
+    let mut class = result.outer_node.parent();
+    while matches!(
+        class.kind(),
+        SyntaxKind::ExpressionWithTypeArguments | SyntaxKind::HeritageClause
+    ) {
+        class = class.parent();
     }
-
-    // Walk up from OuterNode.parent through ExpressionWithTypeArguments and HeritageClause
-    let mut class_decl = result.outer_node.parent();
-    while class_decl.is_some()
-        && (is_expression_with_type_arguments(class_decl) || is_heritage_clause(class_decl))
+    if result.accessed_object.kind() != SyntaxKind::Identifier
+        || class.kind() != SyntaxKind::ClassDeclaration
+        || class.name().is_nil()
     {
-        if class_decl.parent().is_nil() {
-            break;
-        }
-        class_decl = class_decl.parent();
-    }
-
-    if class_decl.is_nil() || !is_class_declaration(class_decl) {
         return None;
     }
-
-    let class_name = class_decl.name();
-    if class_name.is_nil() {
-        return None;
-    }
-
     Some(ExtendsClassCompletionData {
         accessed_object: result.accessed_object,
-        class_declaration: class_decl,
-        class_name,
+        class_name: class.name(),
         replacement_start: result.replacement_start,
         replacement_length: result.replacement_length,
     })
 }
 
 impl ExtendsClassCompletionData {
-    // Go: completion/position.go:129 AccessedObjectText
-    /// AccessedObjectText returns the text of the accessed object node.
     #[must_use]
     pub fn accessed_object_text(&self) -> String {
         get_text_of_node(self.accessed_object)
     }
 
-    // Go: completion/position.go:134 ClassNameText
-    /// ClassNameText returns the text of the class name node.
     #[must_use]
     pub fn class_name_text(&self) -> String {
         get_text_of_node(self.class_name)
