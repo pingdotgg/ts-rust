@@ -121,8 +121,7 @@ impl Checker {
         if !self.maybe_type_of_kind(source, TypeFlags::UNDEFINED) {
             return false;
         }
-        let contains_missing_type = self.contains_missing_type.clone();
-        contains_missing_type(self, target)
+        self.contains_missing_type(target)
     }
 
     // Go: checker/checker.go:13371 checkReferenceExpression
@@ -1510,8 +1509,7 @@ impl Checker {
             // PERF: the resolver builds the Go
             // `getCannotFindNameDiagnosticForName(node)` message only when
             // the name is not found (see `NameNotFound`).
-            let resolve_name = self.resolve_name.clone();
-            symbol = resolve_name(
+            symbol = self.create_name_resolver().resolve(
                 self,
                 node,
                 node.text_name(),

@@ -284,7 +284,8 @@ pub struct FlowSkip {
     hot: Count,
     /// Port counter of effect sites, read by verify mode: effects signature
     /// misses, `ensureAssignmentsMarked` writes, `isExhaustiveSwitchStatement`
-    /// and `isReachableFlowNode` calls, entity-name key resolutions.
+    /// and `isReachableFlowNode` calls, entity-name key resolutions, name
+    /// resolutions.
     pub effects: u64,
     /// Verify mode: set while Go's walk of a skipped reference runs.
     pub recording: Option<Box<FlowSkipRecording>>,
@@ -1381,7 +1382,6 @@ struct Snapshot {
     flow_analysis_disabled: bool,
     flow_invocation_count: i32,
     effects: u64,
-    resolve_names: u64,
 }
 
 impl Checker {
@@ -2121,7 +2121,7 @@ impl Checker {
     // Verify mode
     // ──────────────────────────────────────────────────────────────────
 
-    fn flow_skip_snapshot(&self, resolve_names: u64) -> Snapshot {
+    fn flow_skip_snapshot(&self) -> Snapshot {
         Snapshot {
             types: self.type_count,
             symbols: self.symbol_count,
@@ -2135,7 +2135,6 @@ impl Checker {
             flow_analysis_disabled: self.flow_analysis_disabled,
             flow_invocation_count: self.flow_invocation_count,
             effects: self.flow_skip.effects,
-            resolve_names,
         }
     }
 
@@ -2195,19 +2194,7 @@ impl Checker {
         nest: u32,
     ) -> TypeId {
         let path = self.flow_skip_path(reference, flow_container, flow);
-        let calls = Rc::new(Cell::new(0u64));
-        let resolve_name = self.resolve_name.clone();
-        {
-            let calls = calls.clone();
-            let inner = resolve_name.clone();
-            self.resolve_name = Rc::new(
-                move |c, location, name, meaning, not_found, is_use, exclude| {
-                    calls.set(calls.get() + 1);
-                    inner(c, location, name, meaning, not_found, is_use, exclude)
-                },
-            );
-        }
-        let before = self.flow_skip_snapshot(0);
+        let before = self.flow_skip_snapshot();
         // A walk that is not inert can start other walks, which a nested
         // verify records on its own.
         let outer = self.flow_skip.recording.replace(Box::default());
@@ -2220,8 +2207,7 @@ impl Checker {
         );
         let recording = std::mem::replace(&mut self.flow_skip.recording, outer)
             .expect("the recording of this walk");
-        let after = self.flow_skip_snapshot(calls.get());
-        self.resolve_name = resolve_name;
+        let after = self.flow_skip_snapshot();
         let problem = if result != declared_type {
             let result_text = self.type_to_string(result);
             let declared_text = self.type_to_string(declared_type);

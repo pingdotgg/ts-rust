@@ -735,8 +735,7 @@ impl Checker {
         }
         let mut evaluated: Option<LiteralValue> = None;
         if !is_tagged_template_expression(node.parent()) {
-            let ev = self.evaluate.clone();
-            evaluated = ev(self, node, node).value;
+            evaluated = self.evaluate(node, node).value;
         }
         if let Some(value) = evaluated {
             // Go: `evaluated.(string)` type assertion; panics on any other value.

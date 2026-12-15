@@ -1230,8 +1230,7 @@ impl Checker {
     pub fn compute_constant_enum_member_value(&mut self, member: Node) -> EvaluatorResult {
         let is_const_enum = is_enum_const(member.parent());
         let initializer = member.initializer();
-        let ev = self.evaluate.clone();
-        let result = ev(self, initializer, member);
+        let result = self.evaluate(initializer, member);
         if result.value.is_some() {
             if is_const_enum {
                 if let Some(LiteralValue::Number(num_value)) = &result.value {
@@ -1340,8 +1339,7 @@ impl Checker {
                                     location,
                                 ))
                     {
-                        let ev = self.evaluate.clone();
-                        let result = ev(self, declaration.initializer(), declaration);
+                        let result = self.evaluate(declaration.initializer(), declaration);
                         if location.is_some()
                             && get_source_file_of_node(location)
                                 != get_source_file_of_node(declaration)

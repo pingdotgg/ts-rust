@@ -2,13 +2,6 @@
 //! `hasExportedMembersOfKind` through `getIterationTypesOfMethod`.
 //!
 //! PORT: cross-file choices this file makes (the contract does not settle them):
-//! - Go stored `func` fields on `Checker` (`getGlobalIterableType`,
-//!   `getGlobalDisposableType`, `resolveName`, ...) are
-//!   `Rc<dyn Fn(&mut Checker, ...) -> ...>` fields and are called as
-//!   `(self.field.clone())(self, ...)`.
-//! - `c.syncIterationTypesResolver` / `c.asyncIterationTypesResolver` are
-//!   `Rc<IterationTypesResolver>`. Functions that take a Go
-//!   `*IterationTypesResolver` take `&IterationTypesResolver`.
 //! - Nilable `*diagnostics.Message` parameters are `Option<&'static Message>`.
 //! - Go `diagnosticOutput *[]*ast.Diagnostic` / `candidatesOutArray
 //!   *[]*Signature` are `Option<&mut Vec<Diagnostic>>` /
@@ -290,9 +283,8 @@ impl Checker {
                 let block_scope_kind =
                     self.get_combined_node_flags_cached(node) & NodeFlags::BLOCK_SCOPED;
                 if block_scope_kind == NodeFlags::AWAIT_USING {
-                    let global_async_disposable_type =
-                        (self.get_global_async_disposable_type.clone())(self);
-                    let global_disposable_type = (self.get_global_disposable_type.clone())(self);
+                    let global_async_disposable_type = self.get_global_async_disposable_type();
+                    let global_disposable_type = self.get_global_disposable_type();
                     if global_async_disposable_type != self.empty_object_type
                         && global_disposable_type != self.empty_object_type
                     {
@@ -317,7 +309,7 @@ impl Checker {
                         );
                     }
                 } else if block_scope_kind == NodeFlags::USING {
-                    let global_disposable_type = (self.get_global_disposable_type.clone())(self);
+                    let global_disposable_type = self.get_global_disposable_type();
                     if global_disposable_type != self.empty_object_type {
                         let null_type = self.null_type;
                         let undefined_type = self.undefined_type;
@@ -725,8 +717,7 @@ impl Checker {
             }
             return TypeId::NIL;
         }
-        let iterable_exists =
-            (self.get_global_iterable_type.clone())(self) != self.empty_generic_type;
+        let iterable_exists = self.get_global_iterable_type() != self.empty_generic_type;
         let possible_out_of_bounds = self.compiler_options.no_unchecked_indexed_access
             == Tristate::True
             && use_.intersects(IterationUse::POSSIBLY_OUT_OF_BOUNDS);
@@ -913,9 +904,9 @@ impl Checker {
             IterationUse::GENERATOR_RETURN_TYPE
         };
         let resolver = if is_async_generator {
-            self.async_iteration_types_resolver.clone()
+            &ASYNC_ITERATION_TYPES_RESOLVER
         } else {
-            self.sync_iteration_types_resolver.clone()
+            &SYNC_ITERATION_TYPES_RESOLVER
         };
         let result = self.get_iteration_types_of_iterable(t, use_, Node::NIL /*errorNode*/);
         if result.has_types() {
@@ -923,7 +914,7 @@ impl Checker {
         }
         self.get_iteration_types_of_iterator(
             t,
-            &resolver,
+            resolver,
             Node::NIL, /*errorNode*/
             None,      /*diagnosticOutput*/
         )
@@ -1047,8 +1038,8 @@ impl Checker {
         }
         let mut diags: Vec<Diagnostic> = Vec::new();
         if use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG) {
-            let resolver = self.async_iteration_types_resolver.clone();
-            let iteration_types = self.get_iteration_types_of_iterable_fast(t, &resolver);
+            let resolver = &ASYNC_ITERATION_TYPES_RESOLVER;
+            let iteration_types = self.get_iteration_types_of_iterable_fast(t, resolver);
             if iteration_types.has_types() {
                 if use_.intersects(IterationUse::FOR_OF_FLAG) {
                     return self.get_async_from_sync_iteration_types(iteration_types, error_node);
@@ -1057,7 +1048,7 @@ impl Checker {
             }
             let iteration_types = self.get_iteration_types_of_iterable_slow(
                 t,
-                &resolver,
+                resolver,
                 error_node,
                 Some(&mut diags),
             );
@@ -1071,8 +1062,8 @@ impl Checker {
             }
         }
         if use_.intersects(IterationUse::ALLOWS_SYNC_ITERABLES_FLAG) {
-            let resolver = self.sync_iteration_types_resolver.clone();
-            let iteration_types = self.get_iteration_types_of_iterable_fast(t, &resolver);
+            let resolver = &SYNC_ITERATION_TYPES_RESOLVER;
+            let iteration_types = self.get_iteration_types_of_iterable_fast(t, resolver);
             if iteration_types.has_types() {
                 if use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG) {
                     return self.get_async_from_sync_iteration_types(iteration_types, error_node);
@@ -1081,7 +1072,7 @@ impl Checker {
             }
             let iteration_types = self.get_iteration_types_of_iterable_slow(
                 t,
-                &resolver,
+                resolver,
                 error_node,
                 Some(&mut diags),
             );
@@ -1298,7 +1289,7 @@ impl Checker {
         }
         // if we're requesting diagnostics, report errors for a missing `Awaited<T>`.
         if error_node.is_some() {
-            (self.get_global_awaited_symbol.clone())(self);
+            self.get_global_awaited_symbol();
         }
         let awaited_yield =
             self.get_awaited_type_ex(iteration_types.yield_type, error_node, None, args![]);
@@ -1335,7 +1326,7 @@ impl Checker {
         error_node: Node,
         diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> IterationTypes {
-        let property_name = self.get_property_name_for_known_symbol_name(&r.iterator_symbol_name);
+        let property_name = self.get_property_name_for_known_symbol_name(r.iterator_symbol_name);
         let method = self.get_property_of_type(t, &property_name);
         if method.is_some() && !method.flags().intersects(SymbolFlags::OPTIONAL) {
             let method_type = self.get_type_of_symbol(method);

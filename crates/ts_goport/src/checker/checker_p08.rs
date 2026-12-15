@@ -26,9 +26,7 @@ impl Checker {
         // or `IteratorReturnResult<TReturn>` types, then just grab its type argument.
         // PORT: Go `c.getGlobalIteratorYieldResultType` is a stored func field
         // (`Rc<dyn Fn(&mut Checker) -> TypeId>`).
-        let get_global_iterator_yield_result_type =
-            self.get_global_iterator_yield_result_type.clone();
-        let global_yield = get_global_iterator_yield_result_type(self);
+        let global_yield = self.get_global_iterator_yield_result_type();
         if self.is_reference_to_type(t, global_yield) {
             let arg = self.get_type_arguments(t)[0];
             return IterationTypes {
@@ -37,9 +35,7 @@ impl Checker {
                 next_type: TypeId::NIL,
             };
         }
-        let get_global_iterator_return_result_type =
-            self.get_global_iterator_return_result_type.clone();
-        let global_return = get_global_iterator_return_result_type(self);
+        let global_return = self.get_global_iterator_return_result_type();
         if self.is_reference_to_type(t, global_return) {
             let arg = self.get_type_arguments(t)[0];
             return IterationTypes {
@@ -138,15 +134,9 @@ impl Checker {
             || (!allow_async_iterables
                 && is_for_of_statement(error_node.parent())
                 && error_node.parent().expression() == error_node
+                && { self.get_global_async_iterable_type() != self.empty_generic_type }
                 && {
-                    let get_global_async_iterable_type =
-                        self.get_global_async_iterable_type.clone();
-                    get_global_async_iterable_type(self) != self.empty_generic_type
-                }
-                && {
-                    let get_global_async_iterable_type =
-                        self.get_global_async_iterable_type.clone();
-                    let global = get_global_async_iterable_type(self);
+                    let global = self.get_global_async_iterable_type();
                     let any = self.any_type;
                     let target =
                         self.create_type_from_generic_global_type(global, &[any, any, any]);

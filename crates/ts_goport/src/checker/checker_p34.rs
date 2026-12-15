@@ -634,8 +634,7 @@ impl Checker {
 
     // Go: checker/checker.go:31852 getGlobalNonNullableTypeInstantiation
     pub fn get_global_non_nullable_type_instantiation(&mut self, t: TypeId) -> TypeId {
-        let resolver = self.get_global_non_nullable_type_alias_or_nil.clone();
-        let alias = resolver(self);
+        let alias = self.get_global_non_nullable_type_alias_or_nil();
         if alias.is_some() {
             return self.get_type_alias_instantiation(alias, &[t], TypeAliasId::NIL);
         }
@@ -887,8 +886,7 @@ impl Checker {
     // Go: checker/checker.go:32028 isAwaitedTypeInstantiation
     pub fn is_awaited_type_instantiation(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::CONDITIONAL) {
-            let resolver = self.get_global_awaited_symbol_or_nil.clone();
-            let awaited_symbol = resolver(self);
+            let awaited_symbol = self.get_global_awaited_symbol_or_nil();
             let alias = t.alias();
             return awaited_symbol.is_some()
                 && alias.is_some()
@@ -944,8 +942,7 @@ impl Checker {
     // Go: checker/checker.go:32071 tryCreateAwaitedType
     pub fn try_create_awaited_type(&mut self, t: TypeId) -> TypeId {
         // Nothing to do if `Awaited<T>` doesn't exist
-        let resolver = self.get_global_awaited_symbol.clone();
-        let awaited_symbol = resolver(self);
+        let awaited_symbol = self.get_global_awaited_symbol();
         if awaited_symbol.is_some() {
             // Unwrap unions that may contain `Awaited<T>`, otherwise its possible to manufacture an `Awaited<Awaited<T> | U>` where
             // an `Awaited<T | U>` would suffice.

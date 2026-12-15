@@ -198,8 +198,7 @@ impl Checker {
 
     // Go: checker/checker.go:30681 getContextualImportAttributeType
     pub fn get_contextual_import_attribute_type(&mut self, node: Node) -> TypeId {
-        let get_global_import_attributes_type = self.get_global_import_attributes_type.clone();
-        let import_attributes_type = get_global_import_attributes_type(self);
+        let import_attributes_type = self.get_global_import_attributes_type();
         self.get_type_of_property_of_contextual_type(import_attributes_type, node.name().text())
     }
 
@@ -213,7 +212,7 @@ impl Checker {
             self.factory.new_node_slice(&[arg])
         } else if is_tagged_template_expression(node) {
             let template = node.template();
-            let t = (self.get_global_template_strings_array_type.clone())(self);
+            let t = self.get_global_template_strings_array_type();
             let first_arg = self.create_synthetic_expression(template, t, false, Node::NIL);
             let mut args: SmallVec<[Node; 8]> = smallvec![first_arg];
             if is_template_expression(template) {
@@ -682,8 +681,7 @@ impl Checker {
 
     // Go: checker/checker.go:31051 newClassDecoratorContextType
     pub fn new_class_decorator_context_type(&mut self, class_type: TypeId) -> TypeId {
-        let f = self.get_global_class_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_decorator_context_type();
         self.try_create_type_reference(target, &[class_type])
     }
 
@@ -693,8 +691,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_method_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_method_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -704,8 +701,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_getter_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_getter_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -715,8 +711,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_setter_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_setter_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -726,10 +721,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self
-            .get_global_class_accessor_decorator_context_type
-            .clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_context_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -739,8 +731,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_field_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_field_decorator_context_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -831,8 +822,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_target_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_target_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -842,8 +832,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_result_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_result_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -937,8 +926,7 @@ impl Checker {
 
     // Go: checker/checker.go:31168 newTypedPropertyDescriptorType
     pub fn new_typed_property_descriptor_type(&mut self, property_type: TypeId) -> TypeId {
-        let f = self.get_global_typed_property_descriptor_type.clone();
-        let generic_global_type = f(self);
+        let generic_global_type = self.get_global_typed_property_descriptor_type();
         self.create_type_from_generic_global_type(generic_global_type, &[property_type])
     }
 

@@ -138,19 +138,11 @@ impl ReferenceResolver {
 
         let options = self.options;
         let resolver = self.resolver.get_or_insert_with(|| NameResolver {
+            hooks: NameResolverHooks::None,
             compiler_options: options,
-            get_symbol_of_declaration: None,
-            error: None,
             globals: SymbolTable::NIL,
             arguments_symbol: Cell::new(SymbolId::NIL),
             require_symbol: SymbolId::NIL,
-            lookup: None,
-            symbol_referenced: None,
-            set_requires_scope_change_cache: None,
-            get_requires_scope_change_cache: None,
-            on_property_with_invalid_initializer: None,
-            on_failed_to_resolve_symbol: None,
-            on_successfully_resolved_symbol: None,
         });
 
         resolver.resolve(

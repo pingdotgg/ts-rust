@@ -220,7 +220,7 @@ impl Checker {
             if omit_key_type.flags().intersects(TypeFlags::NEVER) {
                 return source;
             }
-            let omit_type_alias = (self.get_global_omit_symbol.clone())(self);
+            let omit_type_alias = self.get_global_omit_symbol();
             if omit_type_alias.is_nil() {
                 return self.error_type;
             }
@@ -793,9 +793,7 @@ impl Checker {
     // Go: checker/checker.go:18668 isGlobalSymbolConstructor
     pub fn is_global_symbol_constructor(&mut self, node: Node) -> bool {
         let symbol = self.get_symbol_of_node(node);
-        let global_symbol = (self
-            .get_global_es_symbol_constructor_type_symbol_or_nil
-            .clone())(self);
+        let global_symbol = self.get_global_es_symbol_constructor_type_symbol_or_nil();
         global_symbol.is_some() && symbol == global_symbol
     }
 

@@ -546,7 +546,7 @@ impl Checker {
                         | SyntaxKind::GreaterThanGreaterThanEqualsToken
                         | SyntaxKind::GreaterThanGreaterThanGreaterThanToken
                         | SyntaxKind::GreaterThanGreaterThanGreaterThanEqualsToken => {
-                            let rhs_eval = (self.evaluate.clone())(self, right, right);
+                            let rhs_eval = self.evaluate(right, right);
                             if let Some(LiteralValue::Number(num_value)) = rhs_eval.value {
                                 if num_value.abs() >= crate::jsnum::Number::new(32.0) {
                                     // Elevate from suggestion to error within an enum member
@@ -1444,7 +1444,7 @@ impl Checker {
     // Go: checker/checker.go:13094 isGlobalNaN
     pub fn is_global_na_n(&mut self, expr: Node) -> bool {
         if is_identifier(expr) && expr.text() == "NaN" {
-            let global_na_n_symbol = (self.get_global_na_n_symbol_or_nil.clone())(self);
+            let global_na_n_symbol = self.get_global_na_n_symbol_or_nil();
             return global_na_n_symbol.is_some()
                 && global_na_n_symbol == self.get_resolved_symbol(expr);
         }

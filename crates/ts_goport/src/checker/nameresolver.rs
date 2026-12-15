@@ -1,11 +1,9 @@
 //! Port of `binder/nameresolver.go`.
 //!
-//! PORT: Go `binder.NameResolver` holds plain Go closures bound to the
-//! checker. Here each callback is an `Option<Rc<dyn Fn(&mut Checker, ...)>>`
-//! (nil func = `None`), and `resolve` takes the checker explicitly. The
-//! resolver's own methods take `&self` so a resolver kept in an `Rc` can be
-//! re-entered from its callbacks (Go calls `Resolve` recursively through the
-//! checker). The only mutable resolver field, `ArgumentsSymbol`, is a `Cell`.
+//! PORT: Go `binder.NameResolver` has a func field for each question to the
+//! checker. Here `NameResolverHooks` says which of them Go sets, and `resolve` takes the
+//! checker and calls its methods. The only mutable resolver field,
+//! `ArgumentsSymbol`, is a `Cell`.
 //!
 //! PORT: `resolve` takes a `NameResolverHost`: the checker, or `BinderSymbols`
 //! for the binder reference resolver of JS emit, which runs on threads with
@@ -16,29 +14,16 @@ use crate::prelude::*;
 use goport_cell::atom::Known;
 use std::cell::Cell;
 
-/// Go `func(location, message, args ...any) *ast.Diagnostic`.
-pub type NameResolverErrorFn =
-    Rc<dyn Fn(&mut Checker, Node, &'static Message, Vec<String>) -> Diagnostic>;
-/// Go `func(node *ast.Node) *ast.Symbol`.
-pub type NameResolverGetSymbolOfDeclarationFn = Rc<dyn Fn(&mut Checker, Node) -> SymbolId>;
-/// Go `func(symbols ast.SymbolTable, name string, meaning ast.SymbolFlags) *ast.Symbol`.
-pub type NameResolverLookupFn =
-    Rc<dyn Fn(&mut Checker, SymbolTable, Name, SymbolFlags) -> SymbolId>;
-/// Go `func(symbol *ast.Symbol, meaning ast.SymbolFlags)`.
-pub type NameResolverSymbolReferencedFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolFlags)>;
-/// Go `func(node *ast.Node, value core.Tristate)`.
-pub type NameResolverSetRequiresScopeChangeCacheFn = Rc<dyn Fn(&mut Checker, Node, Tristate)>;
-/// Go `func(node *ast.Node) core.Tristate`.
-pub type NameResolverGetRequiresScopeChangeCacheFn = Rc<dyn Fn(&mut Checker, Node) -> Tristate>;
-/// Go `func(location *ast.Node, name string, declaration *ast.Node, result *ast.Symbol) bool`.
-pub type NameResolverOnPropertyWithInvalidInitializerFn =
-    Rc<dyn Fn(&mut Checker, Node, Name, Node, SymbolId) -> bool>;
-/// Go `func(location *ast.Node, name string, meaning ast.SymbolFlags, nameNotFoundMessage *diagnostics.Message)`.
-pub type NameResolverOnFailedToResolveSymbolFn =
-    Rc<dyn Fn(&mut Checker, Node, Name, SymbolFlags, &'static Message)>;
-/// Go `func(location, result, meaning, lastLocation, associatedDeclarationForContainingInitializerOrBindingName, withinDeferredContext)`.
-pub type NameResolverOnSuccessfullyResolvedSymbolFn =
-    Rc<dyn Fn(&mut Checker, Node, SymbolId, SymbolFlags, Node, Node, bool)>;
+/// The func fields of Go `NameResolver` that are not nil.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NameResolverHooks {
+    None,
+    /// Go `createNameResolver`: all of them.
+    Checker,
+    /// Go `createNameResolverForSuggestion`: another `Lookup`, and no
+    /// `On..` func.
+    Suggestion,
+}
 
 /// A non-nil Go `nameNotFoundMessage` of `Resolve`.
 // PERF: `CannotFindName(node)` stands for
@@ -61,15 +46,15 @@ impl NameNotFound {
     }
 }
 
-/// The checker that the callbacks of `NameResolver::resolve` take, and the
+/// The checker that answers the hooks of `NameResolver::resolve`, and the
 /// memory for the symbol that it makes. The checker is its own host. A host
 /// with no checker (`transformers::reference_resolver::BinderSymbols`) serves
-/// a resolver with no callbacks, which never asks for it.
+/// a resolver with no hooks, which never asks for it.
 // PORT: not in Go.
 pub trait NameResolverHost {
     /// The memory of the transient `arguments` symbol.
     fn symbol_heap(&self) -> &Bump;
-    /// The checker for a resolver callback.
+    /// The checker for a hook.
     fn hook_checker(&mut self) -> &mut Checker;
 }
 
@@ -154,26 +139,14 @@ static PASSED: [bool; 512] = {
     table
 };
 
-/// Go `binder.NameResolver`. The checker builds one with
-/// `create_name_resolver` / `create_name_resolver_for_suggestion` and calls
-/// `resolve(c, ...)` on it. The binder reference resolver builds one with no
-/// callbacks and calls it with the binder symbols.
+/// Go `binder.NameResolver`.
 pub struct NameResolver {
+    pub hooks: NameResolverHooks,
     pub compiler_options: &'static CompilerOptions,
-    pub get_symbol_of_declaration: Option<NameResolverGetSymbolOfDeclarationFn>,
-    pub error: Option<NameResolverErrorFn>,
     pub globals: SymbolTable,
     // PORT: `Cell` because Go `argumentsSymbol()` lazily assigns it.
     pub arguments_symbol: Cell<SymbolId>,
     pub require_symbol: SymbolId,
-    pub lookup: Option<NameResolverLookupFn>,
-    pub symbol_referenced: Option<NameResolverSymbolReferencedFn>,
-    pub set_requires_scope_change_cache: Option<NameResolverSetRequiresScopeChangeCacheFn>,
-    pub get_requires_scope_change_cache: Option<NameResolverGetRequiresScopeChangeCacheFn>,
-    pub on_property_with_invalid_initializer:
-        Option<NameResolverOnPropertyWithInvalidInitializerFn>,
-    pub on_failed_to_resolve_symbol: Option<NameResolverOnFailedToResolveSymbolFn>,
-    pub on_successfully_resolved_symbol: Option<NameResolverOnSuccessfullyResolvedSymbolFn>,
 }
 
 impl NameResolver {
@@ -631,8 +604,8 @@ impl NameResolver {
             && (last_self_reference_location.is_nil()
                 || result != last_self_reference_location.symbol())
         {
-            if let Some(symbol_referenced) = &self.symbol_referenced {
-                symbol_referenced(c.hook_checker(), result, meaning);
+            if self.hooks != NameResolverHooks::None {
+                c.hook_checker().symbol_referenced(result, meaning);
             }
         }
         if result.is_nil() && !exclude_globals {
@@ -652,37 +625,30 @@ impl NameResolver {
             }
         }
         if let Some(name_not_found_message) = name_not_found_message {
-            if property_with_invalid_initializer.is_some() {
-                if let Some(on_property_with_invalid_initializer) =
-                    &self.on_property_with_invalid_initializer
-                {
-                    if on_property_with_invalid_initializer(
-                        c.hook_checker(),
-                        original_location,
-                        name,
-                        property_with_invalid_initializer,
-                        result,
-                    ) {
-                        return SymbolId::NIL;
-                    }
-                }
+            if self.hooks != NameResolverHooks::Checker {
+                return result;
+            }
+            let c = c.hook_checker();
+            if property_with_invalid_initializer.is_some()
+                && c.check_and_report_error_for_invalid_initializer(
+                    original_location,
+                    name,
+                    property_with_invalid_initializer,
+                    result,
+                )
+            {
+                return SymbolId::NIL;
             }
             if result.is_nil() {
-                if let Some(on_failed_to_resolve_symbol) = &self.on_failed_to_resolve_symbol {
-                    let name_not_found_message = name_not_found_message.message(c.hook_checker());
-                    on_failed_to_resolve_symbol(
-                        c.hook_checker(),
-                        original_location,
-                        name,
-                        meaning,
-                        name_not_found_message,
-                    );
-                }
-            } else if let Some(on_successfully_resolved_symbol) =
-                &self.on_successfully_resolved_symbol
-            {
-                on_successfully_resolved_symbol(
-                    c.hook_checker(),
+                let name_not_found_message = name_not_found_message.message(c);
+                c.on_failed_to_resolve_symbol(
+                    original_location,
+                    name,
+                    meaning,
+                    name_not_found_message,
+                );
+            } else {
+                c.on_successfully_resolved_symbol(
                     original_location,
                     result,
                     meaning,
@@ -717,10 +683,9 @@ impl NameResolver {
                 // - nullish coalesce pre-es2020
                 // - spread assignment in binding pattern pre-es2017
                 let mut declaration_requires_scope_change = Tristate::Unknown;
-                if let Some(get_requires_scope_change_cache) = &self.get_requires_scope_change_cache
-                {
+                if self.hooks != NameResolverHooks::None {
                     declaration_requires_scope_change =
-                        get_requires_scope_change_cache(c.hook_checker(), location);
+                        c.hook_checker().get_requires_scope_change_cache(location);
                 }
                 if declaration_requires_scope_change == Tristate::Unknown {
                     declaration_requires_scope_change = if location
@@ -732,11 +697,8 @@ impl NameResolver {
                     } else {
                         Tristate::False
                     };
-                    if let Some(set_requires_scope_change_cache) =
-                        &self.set_requires_scope_change_cache
-                    {
-                        set_requires_scope_change_cache(
-                            c.hook_checker(),
+                    if self.hooks != NameResolverHooks::None {
+                        c.hook_checker().set_requires_scope_change_cache(
                             location,
                             declaration_requires_scope_change,
                         );
@@ -797,8 +759,8 @@ impl NameResolver {
         message: &'static Message,
         args: Vec<String>,
     ) {
-        if let Some(error) = &self.error {
-            error(c.hook_checker(), location, message, args);
+        if self.hooks != NameResolverHooks::None {
+            c.hook_checker().error(location, message, args);
         }
         // Default implementation does not report errors
     }
@@ -809,8 +771,8 @@ impl NameResolver {
         c: &mut H,
         node: Node,
     ) -> SymbolId {
-        if let Some(get_symbol_of_declaration) = &self.get_symbol_of_declaration {
-            return get_symbol_of_declaration(c.hook_checker(), node);
+        if self.hooks != NameResolverHooks::None {
+            return c.hook_checker().get_symbol_of_declaration(node);
         }
 
         // Default implementation does not support merged symbols
@@ -825,8 +787,16 @@ impl NameResolver {
         name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        if let Some(lookup) = &self.lookup {
-            return lookup(c.hook_checker(), symbols, name, meaning);
+        match self.hooks {
+            NameResolverHooks::None => {}
+            NameResolverHooks::Checker => {
+                return c.hook_checker().get_symbol(symbols, name, meaning);
+            }
+            NameResolverHooks::Suggestion => {
+                return c
+                    .hook_checker()
+                    .get_suggestion_for_symbol_name_lookup(symbols, name, meaning);
+            }
         }
         // Default implementation does not support following aliases or merged symbols
         if meaning != SymbolFlags::NONE {
