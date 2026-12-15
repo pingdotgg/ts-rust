@@ -766,7 +766,8 @@ impl Checker {
         let mut _trace: Option<crate::tracing::Pop> = None;
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
-                self.first_decides();
+                let rb = r.borrow();
+                self.order_decides(&[&rb.source_stack, &rb.target_stack]);
             }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
@@ -828,7 +829,8 @@ impl Checker {
         } else {
             // With other first creators Go says `Maybe` here and does not compare.
             if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
-                self.first_decides();
+                let rb = r.borrow();
+                self.order_decides(&[&rb.source_stack, &rb.target_stack, &[source, target]]);
             }
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)

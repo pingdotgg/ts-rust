@@ -1291,8 +1291,12 @@ pub struct Checker {
     pub unconstrained_in_file: Vec<TypeId>,
     pub file_in_check: Node,
     /// This is the second check of the file, by a new checker, after a sign
-    /// in the first one (`fast_check.rs`).
+    /// in the first one (`fast_check.rs`). The imports that decide came before
+    /// it, so all orders and values are those of Go.
     pub checks_again: bool,
+    /// The files that decide the first sign of this file. The second check of
+    /// this file comes after the check of those that are before it.
+    pub deciding_imports: std::cell::RefCell<Vec<Node>>,
     /// The check of this file made a type that keeps an order of this file.
     /// The next file needs a new checker (`fast_check.rs`).
     pub leaves_order: std::cell::Cell<bool>,
@@ -1730,6 +1734,7 @@ impl Checker {
             unconstrained_in_file: Vec::new(),
             file_in_check: Node::NIL,
             checks_again: false,
+            deciding_imports: std::cell::RefCell::default(),
             leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
             counted_number: 0,

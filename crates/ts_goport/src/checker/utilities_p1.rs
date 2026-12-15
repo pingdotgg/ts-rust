@@ -650,11 +650,7 @@ impl Checker {
     /// name is `__@<name>@<id>` (checker.go:23519), and the ids are in the
     /// order in which the checker asked for the symbols. So are the numbers of
     /// the two unique symbol types. When another file asked for one of them,
-    /// the order is a sign.
-    ///
-    /// In Go the check of an import comes before the check of this file, in
-    /// the same checker. It asks for the symbols that it declares from the top
-    /// down. So these symbols come first, in the order of their declarations.
+    /// or an import can have asked, the order is a sign.
     fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         let (name1, name2) = (s1.name(), s2.name());
         let type1 = self.value_symbol_links_without_id(s1).name_type();
@@ -673,21 +669,12 @@ impl Checker {
         // The list of the members keeps the order of this file.
         self.leaves_order.set(true);
         let (symbol1, symbol2) = (type1.symbol(), type2.symbol());
-        let is_of_import = |symbol: SymbolId| {
-            let declaration = symbol.value_declaration();
-            self.compare_nodes(declaration, self.file_in_check) < 0
-                && !skip_type_checking(get_source_file_of_node(declaration), false)
-        };
-        let of_import = is_of_import(symbol1);
-        if of_import != is_of_import(symbol2) {
-            return if of_import { -1 } else { 1 };
+        self.import_decides(type1);
+        self.import_decides(type2);
+        if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
+            return type1.number().cmp(&type2.number()) as i32;
         }
-        if !of_import {
-            if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
-                return type1.number().cmp(&type2.number()) as i32;
-            }
-            self.first_decides();
-        }
+        self.first_decides();
         self.compare_symbol_parts(symbol1, symbol2)
     }
 

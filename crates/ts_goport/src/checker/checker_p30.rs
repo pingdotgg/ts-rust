@@ -988,6 +988,9 @@ impl Checker {
         } else {
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
+            if self.shared_rules.depth {
+                self.import_decides(t);
+            }
         }
         if entered && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {

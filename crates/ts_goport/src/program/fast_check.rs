@@ -282,18 +282,32 @@ impl Pass {
                 let mut needs_new_checker =
                     renews || with_checker_at(me, |checker| checker.leaves_order.get());
                 let mut again = false;
+                let mut imports = Vec::new();
                 loop {
                     if needs_new_checker && !is_new {
                         renew_checker(me);
                     }
                     let ends = with_checker_at(me, |checker| {
                         checker.checks_again = again;
+                        for import in std::mem::take(&mut imports) {
+                            check(checker, self.files[import]);
+                        }
                         self.check_file(me, checker, i, check)
                     });
                     is_new = false;
                     if ends {
                         break;
                     }
+                    imports = with_checker_at(me, |checker| {
+                        let imports = checker.deciding_imports.take().into_iter();
+                        let mut imports: Vec<usize> = imports
+                            .filter_map(|file| self.position[file.file_index()])
+                            .filter(|&import| import < i)
+                            .collect();
+                        imports.sort_unstable();
+                        imports.dedup();
+                        imports
+                    });
                     needs_new_checker = true;
                     again = true;
                 }
