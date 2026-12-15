@@ -33,7 +33,7 @@ fn run_gen_function_star(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsproto::Co
     }
 
     let gen_type = ch.get_type_of_symbol_at_location(gen_symbol, result.accessed_object);
-    let call_sigs = ch.get_signatures_of_type_exported(gen_type, SignatureKind::CALL);
+    let call_sigs = ch.get_signatures_of_type(gen_type, SignatureKind::CALL);
     if call_sigs.is_empty() {
         return Vec::new();
     }

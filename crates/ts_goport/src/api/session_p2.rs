@@ -1411,6 +1411,13 @@ impl Session {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
+        // The flags of a tuple are also on the type of `[]` in `f(...[])`, a
+        // type reference.
+        if t.object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE)
+        {
+            cast_interface_type(t);
+        }
 
         let base_types = setup.checker.borrow_mut().get_base_types_exported(t);
         if base_types.is_empty() {
@@ -1916,8 +1923,9 @@ impl Session {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
-        if !t.kind().is_reference() {
-            // Go's cast (`AsTypeReference`) is nil.
+        // Go's cast (`AsTypeReference`) is nil, or the target of an interface
+        // without type parameters is.
+        if !t.kind().is_reference() || t.target().is_nil() {
             crate::core::go_nil_dereference();
         }
 
@@ -2032,7 +2040,7 @@ impl Session {
         let result = setup
             .checker
             .borrow_mut()
-            .get_true_type_of_conditional_type(t);
+            .get_true_type_of_conditional_type(cast_type(t, TypeKind::Conditional));
         Ok(setup
             .sd
             .new_type_response(&params.project, &setup.checker, result))
@@ -2053,7 +2061,7 @@ impl Session {
         let result = setup
             .checker
             .borrow_mut()
-            .get_false_type_of_conditional_type(t);
+            .get_false_type_of_conditional_type(cast_type(t, TypeKind::Conditional));
         Ok(setup
             .sd
             .new_type_response(&params.project, &setup.checker, result))
