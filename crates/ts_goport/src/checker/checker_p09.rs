@@ -105,12 +105,11 @@ impl Checker {
             return t;
         }
         let (effects, flow) = (self.effects(), self.flow_invocation_count);
-        let contextual_type_reads = self.contextual_type_reads;
+        let reads = |c: &Checker| c.contextual_type_reads + c.unfinished_reads();
+        let before = reads(self);
         let t = self.check_expression(node);
         let flow = self.flow_invocation_count - flow;
-        if self.effects() == effects + flow as u64
-            && self.contextual_type_reads == contextual_type_reads
-        {
+        if self.effects() == effects + flow as u64 && reads(self) == before {
             self.settled_callees.put(key, (t, flow != 0));
         }
         t

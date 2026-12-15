@@ -97,6 +97,7 @@ impl Checker {
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.contextual_infos.push(ContextualInfo {
             time: self.now(),
+            low: self.low(),
             node,
             t,
             is_cache,
@@ -121,6 +122,11 @@ impl Checker {
     /// an evaluation, the next one gives the same answer and has no effect, if
     /// the contextual types and the inference contexts on the stacks are the
     /// same. So it does not have to run.
+    ///
+    /// It does not move when a frame ends without a final value: the next
+    /// evaluation finds the private one. So a kept answer also needs `low`,
+    /// or an equal `unfinished_reads` when it lives longer than the
+    /// computation.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)
@@ -147,6 +153,8 @@ impl Checker {
     /// PERF, not in Go: the index of the cached entry of `node`, when the
     /// stacks are as they were at its push: nothing is above it but the cached
     /// entry of a child that is checked now.
+    ///
+    /// Its answers depend on its `low`.
     pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
         let infos = &self.contextual_infos;
         (0..infos.len())

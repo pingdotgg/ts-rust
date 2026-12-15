@@ -987,18 +987,24 @@ impl Checker {
     fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
         let popped = &self.popped_contextual_info;
         if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
+            self.depends_on(popped.low);
             return popped.is_const_context == Some(true);
         }
         let Some(index) = self.cached_contextual_info(node) else {
             return self.is_const_context_worker(node, contextual_type);
         };
-        if let Some(answer) = self.contextual_infos[index].is_const_context {
+        let info = &self.contextual_infos[index];
+        if let Some(answer) = info.is_const_context {
+            self.depends_on(info.low);
             return answer;
         }
         let effects = self.effects();
         let answer = self.is_const_context_worker(node, contextual_type);
         if self.effects() == effects {
-            self.contextual_infos[index].is_const_context = Some(answer);
+            let low = self.low();
+            let info = &mut self.contextual_infos[index];
+            info.low = info.low.min(low);
+            info.is_const_context = Some(answer);
         }
         answer
     }

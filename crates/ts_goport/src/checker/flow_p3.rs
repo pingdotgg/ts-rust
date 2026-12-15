@@ -287,14 +287,10 @@ impl Checker {
         if flow.has_no_effects(self.flow_bit) {
             return SignatureId::NIL;
         }
-        let node = flow.node();
-        let signature = self.get_effects_signature(node);
-        // A lookup that still runs can set the links again, and a private
-        // answer is not final.
-        if signature.is_nil()
-            && self.effects_lookups == 0
-            && (self.get_private(self.find_signature_links(node).effects_signature())).is_nil()
-        {
+        let reads = self.unfinished_reads();
+        let signature = self.get_effects_signature(flow.node());
+        // A lookup that still runs can set the links again.
+        if signature.is_nil() && self.effects_lookups == 0 && reads == self.unfinished_reads() {
             flow.set_has_no_effects(self.flow_bit);
         }
         signature

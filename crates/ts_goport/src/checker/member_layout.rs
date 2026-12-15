@@ -574,18 +574,15 @@ impl Checker {
 
     /// Does `instantiateSymbol` give back `symbol` itself? And is that final?
     fn shares_member(&mut self, symbol: SymbolId, mapper: MapperId) -> (bool, bool) {
+        let reads = self.unfinished_reads();
         let shared = self.is_unaffected_by_instantiation(symbol, mapper);
         // The answer can change while a type of the symbol is not known.
         let links = self.value_symbol_links_without_id(symbol);
-        let types = [links.resolved_type(), links.write_type()];
-        let is_final = if shared {
-            types.iter().all(|&t| self.get_private(t).is_nil())
-        } else {
-            types[0].ready().is_some()
+        let is_final = shared
+            || self.get_final(links.resolved_type()).is_some()
                 && (!symbol.flags().intersects(SymbolFlags::SET_ACCESSOR)
-                    || types[1].ready().is_some())
-        };
-        (shared, is_final)
+                    || self.get_final(links.write_type()).is_some());
+        (shared, is_final && reads == self.unfinished_reads())
     }
 
     /// Go `getPropertiesOfType(t)` for the base type `t`.
