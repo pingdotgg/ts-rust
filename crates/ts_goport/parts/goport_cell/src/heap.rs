@@ -100,11 +100,11 @@ mod region {
     /// The compiler does not start with a smaller region than this.
     const SMALLEST: usize = 256 << 20;
 
-    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and its `brk` heap
-    /// starts at most 32 MiB after it. A 32-bit displacement holds it, so it
-    /// costs no instruction on x86-64.
+    /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
+    /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
+    /// 32-bit displacement holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub const BASE: usize = 1 << 30;
+    pub const BASE: usize = 7 << 28;
     /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
     /// from 6 GiB on; Windows has its shared user data below 2 GiB.
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
