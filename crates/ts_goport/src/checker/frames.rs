@@ -783,7 +783,7 @@ bit_slots! {
     /// Go `CheckFlagsIsDiscriminant`.
     Discriminant(SymbolId) = CheckFlags IS_DISCRIMINANT_COMPUTED | IS_DISCRIMINANT;
     /// The parameters of a function expression have their contextual types.
-    ContextChecked(Node) = NodeCheckFlags CONTEXT_CHECKED;
+    ContextChecked(Node) = NodeCheckFlags CONTEXT_CHECKED | SIGNATURE_DEFERRED;
     /// Go `NodeCheckFlagsInitializerIsUndefined`.
     InitializerIsUndefined(Node) =
         NodeCheckFlags INITIALIZER_IS_UNDEFINED_COMPUTED | INITIALIZER_IS_UNDEFINED;
