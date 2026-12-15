@@ -905,9 +905,39 @@ struct ModuleInstanceWalk {
     visited: FxHashMap<Node, ModuleInstanceState>,
     // The slots of all live backing arrays, one array after the other.
     slots: Vec<Node>,
+    // PERF: the blocks that getModuleInstanceStateForAliasTarget searched: how often, and from the search
+    // `SEARCHES_BEFORE_INDEX` on their statements by name.
+    searched: FxHashMap<Node, (u32, StatementsByName)>,
 }
 
+// The statements of a block by each name that `node_has_name` finds in them, in block order.
+type StatementsByName = FxHashMap<Name, Rc<Vec<Node>>>;
+
+// A block with fewer searches than this gets no index: lucide-react has 1,700 names in one `export {}`, and
+// most blocks have a few.
+const SEARCHES_BEFORE_INDEX: u32 = 8;
+
 impl ModuleInstanceWalk {
+    // The statements of `block` that have the name `name`, or None: the caller tests each statement.
+    fn statements_named(&mut self, block: Node, name: Name) -> Option<Rc<Vec<Node>>> {
+        let (searches, index) = self.searched.entry(block).or_default();
+        *searches += 1;
+        if *searches < SEARCHES_BEFORE_INDEX {
+            return None;
+        }
+        if *searches == SEARCHES_BEFORE_INDEX {
+            for statement in block.statements() {
+                each_name_of(statement, &mut |name| {
+                    let named = Rc::make_mut(index.entry(name).or_default());
+                    if named.last() != Some(&statement) {
+                        named.push(statement);
+                    }
+                });
+            }
+        }
+        Some(index.get(&name).cloned().unwrap_or_default())
+    }
+
     // Push a virtual parent pointer onto `ancestors` and return it.
     // PORT: Go `append(ancestors, parent)`. `stack_store` is true while the calling frame's 32-byte stack store
     // for this append is unused: for an append that does not escape, Go 1.27 gives the first append to an
@@ -994,6 +1024,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
     let mut walk = ModuleInstanceWalk {
         visited: FxHashMap::default(),
         slots: WALK_SLOTS.take(),
+        searched: FxHashMap::default(),
     };
     let state = get_module_instance_state_unexported(node, Ancestors::NIL, &mut walk);
     let mut slots = walk.slots;
@@ -1143,25 +1174,31 @@ fn get_module_instance_state_for_alias_target(
         if is_block(p) || is_module_block(p) || is_source_file(p) {
             let mut found = ModuleInstanceState::UNKNOWN;
             let statements_ancestors = walk.push_ancestor(ancestors, p, &mut stack_store);
-            // PERF: the lists are read in place, as Go ranges over them. A heap copy of each block's statements for
-            // each specifier was about half of deep-nested-1500-preserve (followups82).
-            for statement in p.statements() {
-                if node_has_name(statement, &name_text) {
-                    let state =
-                        get_module_instance_state_cached(statement, statements_ancestors, walk);
-                    if found == ModuleInstanceState::UNKNOWN || state > found {
-                        found = state;
-                    }
-                    if found == ModuleInstanceState::INSTANTIATED {
-                        return found;
-                    }
-                    if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
-                        // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
-                        // with `export import x = mod.x` being treated as instantiated:
-                        //   import x = mod.x;
-                        //   export { x };
-                        found = ModuleInstanceState::INSTANTIATED;
-                    }
+            // PERF: Go tests each statement of the block for each specifier, which is quadratic.
+            let named = walk.statements_named(p, name_text);
+            let mut tested = p
+                .statements()
+                .into_iter()
+                .filter(|s| node_has_name(*s, &name_text));
+            let mut indexed = named.iter().flat_map(|named| named.iter().copied());
+            let statements: &mut dyn Iterator<Item = Node> = match named {
+                Some(_) => &mut indexed,
+                None => &mut tested,
+            };
+            for statement in statements {
+                let state = get_module_instance_state_cached(statement, statements_ancestors, walk);
+                if found == ModuleInstanceState::UNKNOWN || state > found {
+                    found = state;
+                }
+                if found == ModuleInstanceState::INSTANTIATED {
+                    return found;
+                }
+                if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
+                    // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
+                    // with `export import x = mod.x` being treated as instantiated:
+                    //   import x = mod.x;
+                    //   export { x };
+                    found = ModuleInstanceState::INSTANTIATED;
                 }
             }
             if found != ModuleInstanceState::UNKNOWN {
@@ -1201,6 +1238,18 @@ pub fn node_has_name(statement: Node, id_name: &Name) -> bool {
             .any(|d| node_has_name(d, id_name));
     }
     false
+}
+
+// Calls `add` with each name for which `node_has_name(statement, name)` is true.
+fn each_name_of(statement: Node, add: &mut dyn FnMut(Name)) {
+    let name = statement.name();
+    if is_identifier(name) {
+        add(name.text_name());
+    } else if name.is_nil() && is_variable_statement(statement) {
+        for declaration in statement.declaration_list().declarations().nodes() {
+            each_name_of(declaration, add);
+        }
+    }
 }
 
 // Go: ast/utilities.go:2590 IsInternalModuleImportEqualsDeclaration
