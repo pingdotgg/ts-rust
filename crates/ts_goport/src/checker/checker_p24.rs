@@ -2,6 +2,7 @@
 //! intersection properties, apparent and reduced types, type arguments and
 //! defaults, named members, and the core of type instantiation.
 
+use crate::checker::costs::is_time_to_count;
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use goport_cell::once::OnceLock;
@@ -1803,9 +1804,10 @@ impl Checker {
             return t;
         }
         // PORT: Go tests for a depth of 100 here, which is the greatest
-        // `deepest_instantiation`.
+        // `deepest_instantiation`, and for a count of 5,000,000. The count
+        // stays there, and `is_time_to_count` says yes.
         if (self.instantiation_stack.len() >= self.deepest_instantiation
-            || self.instantiation_count >= 5_000_000)
+            || is_time_to_count(self.instantiation_count))
             && !self.instantiate_deeper()
         {
             return self.instantiation_depth_limit(t);
@@ -1849,7 +1851,6 @@ impl Checker {
         }
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
-        self.note_instantiation();
         self.instantiation_stack.push(t);
         // PERF: a type parameter (about 43% of the misses on T3
         // server) is the first case of `instantiate_type_worker`, done here

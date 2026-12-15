@@ -23,10 +23,19 @@ use crate::prelude::*;
 use goport_cell::cost::CostId;
 use goport_cell::list::Word;
 
-// PERF: with 256, at most 3% of the facts of a project have a cost, and one
-// read of 200 finds one.
+// PERF: with 256, t3-server has 49,000 values with a cost, and one read of 150
+// finds one.
 const PERIOD: u32 = 256;
-const LIMIT: u32 = 5_000_000;
+
+/// Go stops an expression here (checker.go:22608).
+pub const INSTANTIATION_LIMIT: u32 = 5_000_000;
+
+/// True for each `PERIOD`th number, and for the limit.
+// PERF: one test for both, so exact mode pays nothing.
+#[inline(always)]
+pub fn is_time_to_count(count: u32) -> bool {
+    count % PERIOD == INSTANTIATION_LIMIT % PERIOD
+}
 
 /// The note of `PERIOD` instantiations. All others are the word of a `CostId`.
 const TICK: u32 = 0;
@@ -40,6 +49,8 @@ pub(super) struct Costs {
     /// it has paid for the values of other files.
     expression: (u32, u32),
     paid: u32,
+    /// `total_instantiation_count` at the last `TICK`.
+    ticked: u32,
     /// The costs of private values, by the code of their slot.
     waiting: FxHashMap<u64, CostId>,
     /// A computation looks whether another thread was faster: no read.
@@ -47,18 +58,16 @@ pub(super) struct Costs {
 }
 
 impl Checker {
-    /// After each instantiation that counts.
-    #[inline(always)]
-    pub(crate) fn note_instantiation(&mut self) {
-        if self.total_instantiation_count.is_multiple_of(PERIOD) && self.has_frames() {
-            self.note_instantiations();
-        }
-    }
-
+    /// It is time to count.
     #[cold]
-    fn note_instantiations(&mut self) {
-        self.note(TICK);
-        self.test_count();
+    pub(super) fn note_instantiations(&mut self) {
+        // The last instantiation came from a cache, and did not count.
+        let is_new = self.frames.costs.get_mut().ticked != self.total_instantiation_count;
+        if is_new {
+            self.frames.costs.get_mut().ticked = self.total_instantiation_count;
+            self.note(TICK);
+            self.test_count();
+        }
     }
 
     /// After `note`.
@@ -66,7 +75,7 @@ impl Checker {
         let paid = self.frames.costs.borrow().paid;
         let count = self.instantiation_count.saturating_add(paid);
         Stats::add_instantiations(count);
-        if count >= LIMIT {
+        if count >= INSTANTIATION_LIMIT {
             self.reach_limit();
         }
     }
