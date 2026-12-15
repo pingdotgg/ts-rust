@@ -336,8 +336,9 @@ impl Pass {
                         renew_checker(me);
                         is_new = true;
                     }
-                    let ends =
-                        with_checker_at(me, |checker| self.check_file(me, checker, i, check, is_new));
+                    let ends = with_checker_at(me, |checker| {
+                        self.check_file(me, checker, i, check, is_new)
+                    });
                     is_new = false;
                     if ends {
                         break;

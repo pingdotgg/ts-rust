@@ -84,7 +84,11 @@ impl SharedRules {
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode() -> SharedRules {
         let names = std::env::var("GOPORT_SHARED_RULES").ok();
-        let mode = if crate::fast_mode::enabled() { "all" } else { "" };
+        let mode = if crate::fast_mode::enabled() {
+            "all"
+        } else {
+            ""
+        };
         SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 
@@ -130,7 +134,6 @@ impl InferencePriority {
     /// creators decide (`ExpandingFlags::is_unsure`).
     pub const UNSURE: InferencePriority = InferencePriority(-2);
 }
-
 
 /// True when the word `default` is in the text of `file`, so that its code
 /// can read the `default` of a module.

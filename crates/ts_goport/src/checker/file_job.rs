@@ -15,8 +15,8 @@
 //!   check later (`ForeignNodes`).
 
 use crate::prelude::*;
-use goport_cell::list::Word;
 use goport_cell::index_map::Entry;
+use goport_cell::list::Word;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.

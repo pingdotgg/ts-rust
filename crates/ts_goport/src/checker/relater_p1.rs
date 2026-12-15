@@ -2349,7 +2349,10 @@ impl Checker {
                     // The type arguments of a deferred reference are lazy.
                     Self::for_each_mapper_target(t.mapper(), f);
                 } else {
-                    t.resolved_type_arguments().plain().into_iter().for_each(give);
+                    t.resolved_type_arguments()
+                        .plain()
+                        .into_iter()
+                        .for_each(give);
                 }
             }
             _ => {}
