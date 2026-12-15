@@ -1112,8 +1112,9 @@ impl<'a> Scanner<'a> {
 
     /// The first two bytes of the next token, for a look-ahead that they
     /// answer. The first one is 0 when only a scan can tell the token: at a
-    /// comment, an escape, a byte that is not ASCII or the end. In JSDoc it
-    /// can be the `*` at the start of a line, which is no token.
+    /// comment, an escape, a byte that is not ASCII, two bytes that can start
+    /// a conflict marker, a `*` in JSDoc (no token at the start of a line) or
+    /// the end.
     // PERF: no token is read two times and no state is saved.
     #[inline]
     pub(crate) fn peek(&self) -> [u8; 2] {
@@ -1139,6 +1140,8 @@ impl<'a> Scanner<'a> {
         let byte = |pos| bytes.get(pos).map_or(0, |&byte| byte);
         match byte(pos) {
             b'/' | b'\\' | 0x80.. => [0; 2],
+            b'*' if self.scanner_state.skip_js_doc_leading_asterisks != 0 => [0; 2],
+            first @ (b'<' | b'=' | b'>' | b'|') if byte(pos + 1) == first => [0; 2],
             first => [first, byte(pos + 1)],
         }
     }

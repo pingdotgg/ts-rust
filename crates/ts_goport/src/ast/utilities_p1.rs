@@ -114,7 +114,7 @@ pub fn get_symbol_table(heap: &Bump, data: &mut SymbolTable) -> SymbolTable {
 pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
     let mut members = symbol.members();
     let table = get_symbol_table(heap, &mut members);
-    symbol.set_members(members);
+    symbol.set_members(heap, members);
     table
 }
 
@@ -122,7 +122,7 @@ pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
 pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
     let mut exports = symbol.exports();
     let table = get_symbol_table(heap, &mut exports);
-    symbol.set_exports(exports);
+    symbol.set_exports(heap, exports);
     table
 }
 
