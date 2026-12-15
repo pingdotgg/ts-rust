@@ -525,7 +525,7 @@ impl<T> List<T> {
 
 impl<T: Scalar> List<T> {
     /// The offset of element 0.
-    const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
+    pub const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
 
     /// A list of the elements of `items`; `EMPTY` when there are none.
     pub fn new(heap: &Bump, items: &[T]) -> Self {
