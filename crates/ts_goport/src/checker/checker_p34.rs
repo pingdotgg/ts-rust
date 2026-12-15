@@ -136,6 +136,8 @@ impl Checker {
 
     /// PERF, not in Go: drops the kept answers that can read the resolved
     /// signature of a call.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn forget_settled_signatures(&mut self) {
         self.settled_callees = Default::default();
         self.popped_contextual_info = Default::default();
