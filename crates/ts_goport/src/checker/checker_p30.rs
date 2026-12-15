@@ -13,6 +13,22 @@ const BASE_CONSTRAINT_FLAGS: TypeFlags = TypeFlags::INSTANTIABLE_NON_PRIMITIVE
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::INDEX);
 
+/// The first level at which Go `getResolvedBaseConstraint` tests if the
+/// identity of the type is on the stack.
+const TESTED_LEVEL: usize = 10;
+
+/// A chain of base constraints: Go `stack []RecursionId`.
+#[derive(Default)]
+struct ConstraintChain {
+    // PERF: at most 50 deep and usually short, so it lives on the call stack.
+    stack: SmallVec<[RecursionId; 16]>,
+    /// Shared rule `depth`: the deepest level that the chain came to.
+    deepest: usize,
+    /// Shared rule `depth`: the values of a chain that comes to
+    /// `TESTED_LEVEL`. Only this chain reads them.
+    own: Option<FxHashMap<TypeId, TypeId>>,
+}
+
 impl Checker {
     // Go: checker/checker.go:27606 getPropertyTypeForIndexType
     pub fn get_property_type_for_index_type(
@@ -879,7 +895,7 @@ impl Checker {
     #[inline(never)]
     fn get_base_constraint_of_type_slow(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) || self.is_generic_tuple_type(t) {
-            let constraint = self.get_resolved_base_constraint(t, &[]);
+            let constraint = self.get_resolved_base_constraint(t);
             if constraint != self.no_constraint_type && constraint != self.circular_constraint_type
             {
                 return constraint;
@@ -890,7 +906,29 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
-    pub fn get_resolved_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    // The call with a nil stack: `t` is the start of a chain.
+    pub fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
+        let mut chain = ConstraintChain::default();
+        let constraint = self.base_constraint_in_chain(t, &mut chain);
+        if !self.shared_rules.depth || chain.deepest < TESTED_LEVEL {
+            return constraint;
+        }
+        // The chain comes to a level where Go tests for a repeated identity,
+        // so its values depend on where it starts. Start again as in a
+        // checker that knows no constraint of the chain, and keep only the
+        // value of `t`: that is a function of `t`.
+        chain = ConstraintChain::default();
+        chain.own = Some(FxHashMap::default());
+        let constraint = self.base_constraint_in_chain(t, &mut chain);
+        if t.resolved_base_constraint().is_nil() {
+            t.set_base_constraint_depth(TESTED_LEVEL as u8);
+            t.set_resolved_base_constraint(constraint);
+        }
+        constraint
+    }
+
+    /// Go `getResolvedBaseConstraint` with a stack.
+    fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         // Go `t.AsConstrainedType()` is nil.
         if matches!(
             t.kind(),
@@ -898,8 +936,27 @@ impl Checker {
         ) {
             return t;
         }
-        if t.resolved_base_constraint().is_some() {
-            return t.resolved_base_constraint();
+        let known = t.resolved_base_constraint();
+        let level = chain.stack.len();
+        if let Some(own) = &chain.own {
+            if let Some(&constraint) = own.get(&t) {
+                return constraint;
+            }
+        } else {
+            if self.shared_rules.depth && level > 0 {
+                // A value is good at each level from which its chain ends
+                // before Go tests an identity. There it does not depend on
+                // the stack.
+                let end = level + usize::from(t.base_constraint_depth());
+                chain.deepest = chain.deepest.max(end);
+                if chain.deepest >= TESTED_LEVEL {
+                    // `get_resolved_base_constraint` starts again.
+                    return TypeId::NIL;
+                }
+            }
+            if known.is_some() {
+                return known;
+            }
         }
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
@@ -915,16 +972,15 @@ impl Checker {
         // yet triggered the deeply nested limiter. We have no test cases that actually get to 50 levels of
         // nesting, so it is effectively just a safety stop.
         let identity = self.get_recursion_identity(t);
-        if stack.len() < 10 || stack.len() < 50 && !stack.contains(&identity) {
+        let deepest = std::mem::replace(&mut chain.deepest, level);
+        if level < TESTED_LEVEL || level < 50 && !chain.stack.contains(&identity) {
             let simplified = self.get_simplified_type(t, false /*writing*/);
-            // PERF: the stack is at most 50 deep and usually short, so it
-            // lives inline on the call stack instead of in a new heap `Vec`.
-            let mut new_stack: SmallVec<[RecursionId; 16]> =
-                SmallVec::with_capacity(stack.len() + 1);
-            new_stack.extend_from_slice(stack);
-            new_stack.push(identity);
-            constraint = self.compute_base_constraint(simplified, &new_stack);
+            chain.stack.push(identity);
+            constraint = self.compute_base_constraint(simplified, chain);
+            chain.stack.pop();
         }
+        let depth = chain.deepest - level;
+        chain.deepest = chain.deepest.max(deepest);
         if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
@@ -959,27 +1015,35 @@ impl Checker {
         if constraint.is_nil() {
             constraint = self.no_constraint_type;
         }
-        if t.resolved_base_constraint().is_nil() {
+        if let Some(own) = &mut chain.own {
+            own.entry(t).or_insert(constraint);
+        } else if t.resolved_base_constraint().is_nil() {
+            if self.shared_rules.depth {
+                if chain.deepest >= TESTED_LEVEL {
+                    return TypeId::NIL;
+                }
+                t.set_base_constraint_depth(depth as u8);
+            }
             t.set_resolved_base_constraint(constraint);
         }
         constraint
     }
 
     // Go: checker/checker.go:28095 computeBaseConstraint
-    pub fn compute_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    fn compute_base_constraint(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             let constraint = self.get_constraint_from_type_parameter(t);
             if t.as_type_parameter().is_this_type() {
                 return constraint;
             }
-            return self.get_next_base_constraint(constraint, stack);
+            return self.get_next_base_constraint(constraint, chain);
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             let types = t.types();
             let mut constraints: Vec<TypeId> = Vec::with_capacity(types.len());
             let mut different = false;
             for s in types {
-                let constraint = self.get_next_base_constraint(s, stack);
+                let constraint = self.get_next_base_constraint(s, chain);
                 if constraint.is_some() {
                     if constraint != s {
                         different = true;
@@ -1006,7 +1070,7 @@ impl Checker {
                 {
                     let index_type =
                         self.get_index_type_for_mapped_type(mapped_type, IndexFlags::NONE);
-                    return self.get_next_base_constraint(index_type, stack);
+                    return self.get_next_base_constraint(index_type, chain);
                 }
             }
             return self.string_number_symbol_type;
@@ -1014,7 +1078,7 @@ impl Checker {
             let types = t.types();
             let mut constraints: Vec<TypeId> = Vec::with_capacity(types.len());
             for s in types {
-                let constraint = self.get_next_base_constraint(s, stack);
+                let constraint = self.get_next_base_constraint(s, chain);
                 if constraint.is_some() {
                     constraints.push(constraint);
                 }
@@ -1026,7 +1090,7 @@ impl Checker {
             return self.string_type;
         } else if flags.intersects(TypeFlags::STRING_MAPPING) {
             let target = t.target();
-            let constraint = self.get_next_base_constraint(target, stack);
+            let constraint = self.get_next_base_constraint(target, chain);
             if constraint.is_some() && constraint != target {
                 return self.get_string_mapping_type(t.symbol(), constraint);
             }
@@ -1038,10 +1102,10 @@ impl Checker {
                 // For indexed access types of the form { [P in K]: E }[X], where K is non-generic and X is generic,
                 // we substitute an instantiation of E where P is replaced with X.
                 let substituted = self.substitute_indexed_mapped_type(object_type, index_type);
-                return self.get_next_base_constraint(substituted, stack);
+                return self.get_next_base_constraint(substituted, chain);
             }
-            let base_object_type = self.get_next_base_constraint(object_type, stack);
-            let base_index_type = self.get_next_base_constraint(index_type, stack);
+            let base_object_type = self.get_next_base_constraint(object_type, chain);
+            let base_index_type = self.get_next_base_constraint(index_type, chain);
             if base_object_type.is_nil() || base_index_type.is_nil() {
                 return TypeId::NIL;
             }
@@ -1052,7 +1116,7 @@ impl Checker {
                 Node::NIL,
                 TypeAliasId::NIL,
             );
-            return self.get_next_base_constraint(indexed, stack);
+            return self.get_next_base_constraint(indexed, chain);
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
             if self.conditional_constraint_depth >= 100 {
                 return TypeId::NIL;
@@ -1060,10 +1124,10 @@ impl Checker {
             self.conditional_constraint_depth += 1;
             let constraint = self.get_constraint_from_conditional_type(t);
             self.conditional_constraint_depth -= 1;
-            return self.get_next_base_constraint(constraint, stack);
+            return self.get_next_base_constraint(constraint, chain);
         } else if flags.intersects(TypeFlags::SUBSTITUTION) {
             let intersection = self.get_substitution_intersection(t);
-            return self.get_next_base_constraint(intersection, stack);
+            return self.get_next_base_constraint(intersection, chain);
         } else if self.is_generic_tuple_type(t) {
             // We substitute constraints for variadic elements only when the constraints are array types or
             // non-variadic tuple types as we want to avoid further (possibly unbounded) recursion.
@@ -1075,7 +1139,7 @@ impl Checker {
                 if v.flags().intersects(TypeFlags::TYPE_PARAMETER)
                     && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
                 {
-                    let constraint = self.get_next_base_constraint(v, stack);
+                    let constraint = self.get_next_base_constraint(v, chain);
                     if constraint.is_some()
                         && constraint != v
                         && self.every_type(constraint, &mut |c: &mut Checker, n: TypeId| {
@@ -1097,11 +1161,11 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28198 getNextBaseConstraint
-    pub fn get_next_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    fn get_next_base_constraint(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if t.is_nil() {
             return TypeId::NIL;
         }
-        let constraint = self.get_resolved_base_constraint(t, stack);
+        let constraint = self.base_constraint_in_chain(t, chain);
         if constraint == self.no_constraint_type || constraint == self.circular_constraint_type {
             return TypeId::NIL;
         }

@@ -78,6 +78,10 @@ kind_fields! {
     // Go: checker/types.go:1106 ConstrainedType
     /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
     resolved_base_constraint, set_resolved_base_constraint: TypeId = 28;
+    /// Not in Go. Shared rule `depth`: how many levels of constraints are
+    /// below this type (`base_constraint_in_chain`). The offset of
+    /// `literal_kind`. KINDS: as `resolved_base_constraint`.
+    base_constraint_depth, set_base_constraint_depth: u8 = 21;
 
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.

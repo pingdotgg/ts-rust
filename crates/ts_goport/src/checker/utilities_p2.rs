@@ -1324,7 +1324,7 @@ impl Checker {
             return types.into_iter().any(|u| self.is_js_literal_type(u));
         }
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
-            let constraint = self.get_resolved_base_constraint(t, &[]);
+            let constraint = self.get_resolved_base_constraint(t);
             return constraint != t && self.is_js_literal_type(constraint);
         }
         false

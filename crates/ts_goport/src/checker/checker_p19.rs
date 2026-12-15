@@ -435,7 +435,7 @@ impl Checker {
 
     // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
     pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
-        self.get_resolved_base_constraint(t, &[]) != self.circular_constraint_type
+        self.get_resolved_base_constraint(t) != self.circular_constraint_type
     }
 
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
