@@ -195,6 +195,13 @@ impl<V: Word> NameMap<V> {
         set(self.0, heap, name, value.to_bits());
     }
 
+    /// `set` for a name that the map does not have.
+    // PERF: `set` searches the name again after the `get` of the caller.
+    pub fn add(self, heap: &Bump, name: Atom, value: V) {
+        debug_assert!(!self.contains(name), "the map has {name:?}");
+        add(self.0, heap, name, value.to_bits());
+    }
+
     /// Go `delete(m, name)`.
     pub fn remove(self, name: Atom) {
         if let Some(i) = find(self.0, name) {
@@ -331,11 +338,14 @@ fn find(map: u32, name: Atom) -> Option<u32> {
 
 #[inline(never)]
 fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
-    assert!(map != NIL, "assignment to entry in nil map");
-    if let Some(i) = find(map, name) {
-        raw::store32(raw::load32(map, ENTRIES), i as usize * 8 + 4, value);
-        return;
+    match find(map, name) {
+        Some(i) => raw::store32(raw::load32(map, ENTRIES), i as usize * 8 + 4, value),
+        None => add(map, heap, name, value),
     }
+}
+
+fn add(map: u32, heap: &Bump, name: Atom, value: u32) {
+    assert!(map != NIL, "assignment to entry in nil map");
     let len = raw::load32(map, LEN);
     let cap = raw::load32(map, CAP);
     if len == cap || cap & FULL != 0 {
@@ -402,7 +412,11 @@ mod tests {
                 let name = |i: u32| Atom::new(&format!("n{i}"));
                 for i in 0..n {
                     assert_eq!(map.get(name(i)), 0);
-                    map.set(&heap, name(i), i + 1);
+                    if i % 2 == 0 {
+                        map.set(&heap, name(i), i + 1);
+                    } else {
+                        map.add(&heap, name(i), i + 1);
+                    }
                 }
                 assert_eq!(map.len(), n as usize);
                 for i in 0..n {
