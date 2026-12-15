@@ -628,6 +628,9 @@ impl<'a> Parser<'a> {
         pos: i32,
     ) -> Node {
         let mut last_operand = left_operand;
+        // The first re-scan of Go takes the token of the scanner, which is
+        // another one after a conflict marker in JSX.
+        self.token = self.scanner.token();
         while has_use(self.token, BINARY) {
             // We either have a binary operator here, or we're finished.  We call
             // reScanGreaterToken so that we merge token sequences like > and = into >=
