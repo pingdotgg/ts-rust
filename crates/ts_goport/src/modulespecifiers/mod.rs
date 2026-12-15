@@ -2,17 +2,15 @@
 //! specifiers.go, types.go, util.go).
 //!
 //! The package also needs small parts of internal/module,
-//! internal/outputpaths, internal/packagejson and internal/symlinks. Those
-//! packages are not ported in this crate, so the parts that
-//! modulespecifiers calls are ported in `deps.rs`, `packagejson.rs` and
-//! `symlinks.rs`. `host.rs` holds the Go `compiler.Program` methods that
+//! internal/outputpaths and internal/symlinks. Those packages are not
+//! ported in this crate, so the parts that modulespecifiers calls are
+//! ported in `deps.rs` and `symlinks.rs`. `host.rs` holds the Go `compiler.Program` methods that
 //! implement `ModuleSpecifierGenerationHost`.
 
 pub mod compare;
 pub mod deps;
 pub mod entrypoint_ending;
 pub mod host;
-pub mod packagejson;
 pub mod preferences;
 pub mod specifiers;
 pub mod symlinks;

@@ -8,7 +8,6 @@
 
 use crate::prelude::*;
 
-use super::packagejson::TYPE_SCRIPT_VERSION;
 use super::semver;
 use super::tspath;
 
@@ -21,7 +20,7 @@ pub fn is_applicable_versioned_types_key(key: &str) -> bool {
     if !ok {
         return false;
     }
-    range.test(&semver::must_parse_version(TYPE_SCRIPT_VERSION))
+    range.test(&semver::must_parse_version(crate::core::VERSION))
 }
 
 // Go: module/util.go:76 UnmangleScopedPackageName
