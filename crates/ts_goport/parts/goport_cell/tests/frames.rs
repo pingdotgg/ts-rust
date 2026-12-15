@@ -1,0 +1,479 @@
+//! A model of the checker: threads compute facts that need each other, with
+//! `goport_cell::frames` and `fact::commit`. The programs are random. Miri
+//! runs small ones. A long run needs a release build:
+//! `STRESS_SECONDS=1800 cargo test --release --test frames -- --ignored`
+
+use goport_cell::fact::{Write, commit};
+use goport_cell::frames::{Ended, FINAL, Frames, Private, Time};
+use goport_cell::heap::{Bump, raw};
+use goport_cell::list::List;
+use std::collections::{HashMap, HashSet};
+use std::sync::Barrier;
+
+goport_cell::heap_struct! {
+    /// The value of a fact. It is made from the values of other facts.
+    struct Thing: (16) {
+        /// The number of the fact.
+        number, set_number: u32 = 0;
+        parts, set_parts: List<Thing> = 4;
+        maker, set_maker: u32 = 8;
+    }
+    /// The place of a fact: one word, or three words with a flag. `guard` is
+    /// the empty list for half of the facts, so two threads often have the
+    /// same guard for different words. The flag is in the first word.
+    struct Slot: (32) [
+        word, publish_word, word_fact: Thing = 4;
+        guard, publish_guard, guard_fact: List<Thing> = 8;
+    ] {
+        a, set_a: Thing = 12;
+        b, set_b: Thing = 16;
+    }
+}
+
+const WIDE: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Word(Slot),
+    Wide(Slot),
+    /// A table of the thread itself.
+    Table(u32),
+    /// Only a memo of the thread has the value. The place just says "this is
+    /// being computed", and it stays nil for the others.
+    Memo(Slot),
+}
+
+/// What the computation of a fact does.
+#[derive(Clone, Copy)]
+enum Step {
+    Ask(u32),
+    /// It reads unfinished state of a computation around it.
+    Context,
+}
+
+struct Definition {
+    steps: Vec<Step>,
+    /// Other facts can have the object while its parts are computed, as the
+    /// type of a class. Else such a read is an error: a real cycle.
+    early: bool,
+}
+
+struct World {
+    /// Some facts have no final value, because of a cycle or a limit.
+    cycles: bool,
+    definitions: Vec<Definition>,
+    slots: Vec<Place>,
+}
+
+struct Random(u64);
+
+impl Random {
+    /// splitmix64
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        usize::try_from((z ^ (z >> 31)) % n as u64).unwrap()
+    }
+}
+
+impl World {
+    fn new(heap: &Bump, random: &mut Random, facts: usize, cycles: bool) -> Self {
+        let definition = |i: usize, random: &mut Random| Definition {
+            steps: (0..random.below(5))
+                .map(|_| match random.below(12) {
+                    0 => Step::Context,
+                    // Mostly later facts, so not all is one cycle.
+                    1..=3 => Step::Ask(random.below(facts) as u32),
+                    _ => Step::Ask((i + random.below(facts - i)) as u32),
+                })
+                .collect(),
+            early: !cycles || random.below(4) != 0,
+        };
+        Self {
+            cycles,
+            definitions: (0..facts).map(|i| definition(i, random)).collect(),
+            slots: (0..facts)
+                .map(|i| match random.below(10) {
+                    0 => Place::Table(i as u32),
+                    1 => Place::Memo(Slot::alloc(heap)),
+                    2..=5 => Place::Word(Slot::alloc(heap)),
+                    _ => Place::Wide(Slot::alloc(heap)),
+                })
+                .collect(),
+        }
+    }
+
+    /// The value that all threads see.
+    fn load(&self, place: Place) -> Thing {
+        match place {
+            Place::Word(slot) => slot.word(),
+            Place::Wide(slot) => {
+                if !slot.is_wide() {
+                    return Thing::NIL;
+                }
+                let guard = slot.guard();
+                assert_eq!(slot.a(), slot.b(), "words of two threads");
+                assert!(guard.is_empty() || guard[0] == slot.a());
+                slot.a()
+            }
+            Place::Table(_) | Place::Memo(_) => Thing::NIL,
+        }
+    }
+
+    /// The value is right and final, and so is all that it refers to.
+    fn check(&self, thing: Thing, done: &mut HashSet<Thing>) {
+        if !done.insert(thing) {
+            return;
+        }
+        assert!(thing.is_some());
+        let i = thing.number();
+        let place = self.slots[i as usize];
+        // A thread has its own values for these.
+        if !matches!(place, Place::Table(_) | Place::Memo(_)) {
+            assert_eq!(thing, self.load(place), "a value of a lost group");
+        }
+        let steps = self.definitions[i as usize].steps.iter();
+        let asked = steps.filter_map(|step| match step {
+            Step::Ask(other) => Some(*other),
+            Step::Context => None,
+        });
+        assert!(thing.parts().iter().map(|part| part.number()).eq(asked));
+        for part in thing.parts() {
+            self.check(part, done);
+        }
+    }
+}
+
+impl Slot {
+    fn is_wide(self) -> bool {
+        raw::load32_acquire(self.bits(), 0) & WIDE != 0
+    }
+    fn mark_wide(self) {
+        raw::or32(self.bits(), 0, WIDE);
+    }
+}
+
+/// How often a rule was needed.
+#[derive(Clone, Copy, Debug, Default)]
+struct Count {
+    groups: u32,
+    lost: u32,
+    statements: u32,
+}
+
+struct Thread<'a> {
+    world: &'a World,
+    heap: &'a Bump,
+    number: u32,
+    random: Random,
+    frames: Frames<Place>,
+    table: HashMap<u32, Thing>,
+    /// The values that are computed now and are not `early`: their times, and
+    /// whether another one has asked for them.
+    open: HashMap<u32, (Time, bool)>,
+    /// The values of `Place::Memo` with their `low`.
+    memo: HashMap<u32, (Thing, Time)>,
+    /// The start of the statement.
+    context: Time,
+    depth: u32,
+    count: Count,
+}
+
+impl Thread<'_> {
+    fn pause(&mut self) {
+        if self.random.below(8) == 0 {
+            std::thread::yield_now();
+        }
+    }
+
+    fn load(&self, place: Place) -> Thing {
+        match place {
+            Place::Table(i) => self.table.get(&i).copied().unwrap_or(Thing::NIL),
+            // No wait: a fact that another thread commits now is nil here.
+            Place::Word(slot) => slot.word_fact().ready().unwrap_or(Thing::NIL),
+            Place::Wide(_) | Place::Memo(_) => self.world.load(place),
+        }
+    }
+
+    fn get(&self, i: u32) -> Thing {
+        let value = self.load(self.world.slots[i as usize]);
+        if value.is_nil() && self.frames.may_have(u64::from(i)) {
+            return Thing::of(self.frames.get(u64::from(i)));
+        }
+        value
+    }
+
+    fn set(&mut self, i: u32, value: Thing) -> Thing {
+        let place = self.world.slots[i as usize];
+        if self.frames.low() != FINAL {
+            self.frames.put(u64::from(i), place, value.bits());
+            return value;
+        }
+        match place {
+            Place::Word(slot) => slot.publish_word(value),
+            Place::Wide(_) | Place::Table(_) => {
+                self.commit(&[(place, value)]);
+                self.load(place)
+            }
+            Place::Memo(_) => unreachable!(),
+        }
+    }
+
+    fn finish(&mut self, i: u32, value: Thing) -> Thing {
+        let value = self.set(i, value);
+        if !self.end(Some(u64::from(i))) {
+            return value;
+        }
+        let value = self.get(i);
+        assert!(value.is_some());
+        value
+    }
+
+    fn end(&mut self, head: Option<u64>) -> bool {
+        let Some(group) = self.frames.end() else {
+            return false;
+        };
+        self.pause();
+        if !self.publish(&group.values) {
+            let known: Vec<bool> = (group.values.iter())
+                .map(|private| self.load(private.place).is_some())
+                .collect();
+            self.frames.lose(group, head, &known);
+        }
+        true
+    }
+
+    fn publish(&mut self, values: &[Private<Place>]) -> bool {
+        let values: Vec<_> = (values.iter())
+            .map(|private| (private.place, Thing::of(private.value)))
+            .collect();
+        self.count.groups += 1;
+        let won = self.commit(&values);
+        self.count.lost += u32::from(!won);
+        won
+    }
+
+    fn commit(&mut self, values: &[(Place, Thing)]) -> bool {
+        let mut writes: Vec<Write> = Vec::new();
+        for &(place, value) in values {
+            match place {
+                Place::Word(slot) | Place::Memo(slot) => {
+                    writes.push(slot.word_fact().with(value));
+                }
+                Place::Wide(slot) => {
+                    let guard = match value.number() % 2 {
+                        0 => List::EMPTY,
+                        _ => List::new(self.heap, &[value]),
+                    };
+                    writes.push(slot.guard_fact().with_first(guard));
+                }
+                Place::Table(_) => {}
+            }
+        }
+        let won = commit(&mut writes, || {
+            for &(place, value) in values {
+                if let Place::Wide(slot) = place {
+                    slot.set_a(value);
+                    slot.set_b(value);
+                    slot.mark_wide();
+                }
+            }
+        });
+        if won {
+            for &(place, value) in values {
+                if let Place::Table(i) = place {
+                    self.table.insert(i, value);
+                }
+            }
+        }
+        won
+    }
+
+    /// The value of fact `i`, or nil in a cycle.
+    fn ask(&mut self, i: u32) -> Thing {
+        let value = self.get(i);
+        if value.is_some() {
+            return value;
+        }
+        if let Some((time, asked)) = self.open.get_mut(&i) {
+            *asked = true;
+            self.frames.depends_on(*time);
+            return Thing::NIL;
+        }
+        if let Some(&(value, low)) = self.memo.get(&i)
+            && self.frames.recall(low)
+        {
+            return value;
+        }
+        let world = self.world;
+        if world.cycles && self.depth == 20 {
+            // A limit.
+            self.frames.depends_on(0);
+            return Thing::NIL;
+        }
+        let definition = &world.definitions[i as usize];
+        self.depth += 1;
+        self.frames.begin();
+        let thing = Thing::alloc(self.heap);
+        thing.set_number(i);
+        thing.set_maker(self.number);
+        if definition.early {
+            let place = world.slots[i as usize];
+            self.frames
+                .put_unfinished(u64::from(i), place, thing.bits());
+        } else {
+            self.open.insert(i, (self.frames.now(), false));
+        }
+        let mut parts = Vec::new();
+        for &step in &definition.steps {
+            self.pause();
+            match step {
+                Step::Ask(other) => parts.push(self.ask(other)),
+                Step::Context => self.frames.depends_on(self.context),
+            }
+        }
+        thing.set_parts(List::new(self.heap, &parts));
+        self.depth -= 1;
+        if self.open.remove(&i).is_some_and(|(_, asked)| asked) {
+            self.frames.depends_on(0);
+        }
+        if matches!(world.slots[i as usize], Place::Memo(_)) {
+            let low = self.frames.low();
+            self.end(None);
+            self.memo.insert(i, (thing, low));
+            return thing;
+        }
+        self.finish(i, thing)
+    }
+
+    /// Asks for some facts, as a statement of a program does. Gives back what
+    /// it has seen.
+    fn statement(&mut self) -> Vec<Thing> {
+        let facts = self.world.slots.len();
+        let asks: Vec<_> = (0..1 + self.random.below(4))
+            .map(|_| self.random.below(facts) as u32)
+            .collect();
+        loop {
+            self.count.statements += 1;
+            let statement = self.frames.begin_statement();
+            self.context = self.frames.now();
+            let seen = asks.iter().map(|&i| self.ask(i)).collect();
+            let good = match self.frames.end_statement(statement) {
+                Ended::Final => true,
+                Ended::Group(group) => {
+                    let won = self.publish(&group.values);
+                    if !won {
+                        self.frames.drop_group(group);
+                    }
+                    won
+                }
+                Ended::Lost => false,
+            };
+            if good {
+                // Its times mean nothing after the statement.
+                self.memo.clear();
+                return seen;
+            }
+        }
+    }
+}
+
+/// Runs a random program on `threads` threads and checks the store after it.
+fn round(threads: u32, facts: usize, cycles: bool, seed: u64) -> Count {
+    let heap = Bump::new();
+    let mut random = Random(seed);
+    let world = World::new(&heap, &mut random, facts, cycles);
+    let start = Barrier::new(threads as usize);
+    let run = |number: u32| {
+        let heap = Bump::new();
+        let mut thread = Thread {
+            world: &world,
+            heap: &heap,
+            number,
+            random: Random(seed << 8 | u64::from(number)),
+            frames: Frames::new(true),
+            table: HashMap::new(),
+            open: HashMap::new(),
+            memo: HashMap::new(),
+            context: 0,
+            depth: 0,
+            count: Count::default(),
+        };
+        start.wait();
+        for _ in 0..facts {
+            let seen = thread.statement();
+            // Without cycles each value is final after its statement.
+            for thing in seen {
+                if !cycles {
+                    world.check(thing, &mut HashSet::new());
+                }
+            }
+        }
+        (thread.count, heap)
+    };
+    // The heaps live as long as the values in the store.
+    let ended: Vec<(Count, Bump)> = std::thread::scope(|scope| {
+        let run = &run;
+        let threads: Vec<_> = (0..threads)
+            .map(|number| scope.spawn(move || run(number)))
+            .collect();
+        (threads.into_iter())
+            .map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    let done = &mut HashSet::new();
+    for &place in &world.slots {
+        let value = world.load(place);
+        if value.is_some() {
+            world.check(value, done);
+        }
+        if let Place::Memo(slot) = place {
+            assert!(slot.word().is_nil(), "an unfinished value went out");
+        }
+    }
+    (ended.iter()).fold(Count::default(), |all, (count, _)| Count {
+        groups: all.groups + count.groups,
+        lost: all.lost + count.lost,
+        statements: all.statements + count.statements,
+    })
+}
+
+fn rounds(n: u64, threads: u32, facts: usize) {
+    let mut lost = 0;
+    for seed in 0..n {
+        let size = 1 + Random(seed).below(facts);
+        lost += round(threads, size, seed % 2 == 1, seed).lost;
+    }
+    assert!(lost > 0, "no group was lost");
+}
+
+#[test]
+fn threads_agree_on_the_values_of_random_programs() {
+    if cfg!(miri) {
+        rounds(12, 3, 8);
+    } else {
+        rounds(400, 8, 60);
+    }
+}
+
+/// A long run: see the start of the file.
+#[test]
+#[ignore = "it takes as long as you say"]
+fn stress() {
+    let seconds = std::env::var("STRESS_SECONDS").map_or(10, |s| s.parse().unwrap());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let mut all = Count::default();
+    let mut seed = 1_000;
+    while std::time::Instant::now() < end {
+        seed += 1;
+        let mut random = Random(seed);
+        let threads = 2 + random.below(15) as u32;
+        let count = round(threads, 1 + random.below(200), seed % 2 == 1, seed);
+        all.groups += count.groups;
+        all.lost += count.lost;
+        all.statements += count.statements;
+    }
+    println!("{} programs, {all:?}", seed - 1_000);
+}

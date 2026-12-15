@@ -268,7 +268,7 @@ impl Checker {
         if self.is_canceled() {
             self.was_canceled = true;
         }
-        self.end_statement(statement);
+        let _ = self.end_statement(statement);
         self.checking_file = save_checking_file;
         self.ctx = None;
     }
@@ -304,10 +304,14 @@ impl Checker {
             let save_current_node = self.current_node;
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
-            self.instantiation_count = 0;
-            let statement = self.begin_statement();
-            self.check_source_element_worker(node);
-            self.end_statement(statement);
+            loop {
+                self.instantiation_count = 0;
+                let statement = self.begin_statement();
+                self.check_source_element_worker(node);
+                if !self.end_statement(statement) {
+                    break;
+                }
+            }
             self.current_node = save_current_node;
             self.within_unreachable_code = save_within_unreachable_code;
         }
@@ -649,8 +653,18 @@ impl Checker {
         });
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
-        let statement = self.begin_statement();
+        loop {
+            self.instantiation_count = 0;
+            let statement = self.begin_statement();
+            self.check_deferred_node_worker(node);
+            if !self.end_statement(statement) {
+                break;
+            }
+        }
+        self.current_node = save_current_node;
+    }
+
+    fn check_deferred_node_worker(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::CallExpression
             | SyntaxKind::NewExpression
@@ -700,8 +714,6 @@ impl Checker {
             kind if is_type_node_kind(kind) => self.check_source_element_worker(node),
             _ => {}
         }
-        self.end_statement(statement);
-        self.current_node = save_current_node;
     }
 
     // Go: checker/checker.go:2608 checkJSDocComments

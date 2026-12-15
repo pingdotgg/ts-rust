@@ -332,7 +332,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
             let last = writes[2];
             writes.insert(0, fact(group * 2 + 2).with(make(&heap, 9_999, t)));
             writes.push(last);
-            if commit(&mut writes) {
+            if commit(&mut writes, || {}) {
                 done.push(group);
             }
             read(random);
@@ -564,7 +564,7 @@ fn wrong_arguments_panic() {
     panics(|| {
         let table = RecordTable::<u32>::shared();
         let mut group = [table.fact(1).with(5), table.fact(2).with(0)];
-        commit(&mut group);
+        commit(&mut group, || {});
     });
     panics(|| {
         let _ = Holder::NIL.publish_first(Thing::of(100));
