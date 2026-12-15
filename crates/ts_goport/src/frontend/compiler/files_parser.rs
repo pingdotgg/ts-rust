@@ -606,9 +606,18 @@ impl FilesParser {
             lock(&pool.shared.queue).redirects = redirects;
         }
         let prefetch = PrefetchGuard::install(pool.shared.clone());
-        // A content mapper adds its diagnostics in the order of the loads, so
-        // with one the loader runs the tasks in Go's order.
-        if loader.content_mapper_extensions.is_empty() && pool.workers > 0 {
+        // A content mapper adds its diagnostics in the order of the loads, and
+        // a trace tells which lookups were made before. With one of them the
+        // loader runs the tasks in the order of Go `--singleThreaded`.
+        if loader.content_mapper_extensions.is_empty()
+            && !loader
+                .opts
+                .config
+                .compiler_options()
+                .trace_resolution
+                .is_true()
+            && pool.workers > 0
+        {
             self.workers = Some(Arc::clone(&pool.shared));
         }
         self.start(loader, None, tasks, 0);
