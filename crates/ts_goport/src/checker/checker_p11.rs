@@ -1562,11 +1562,18 @@ impl Checker {
                 let _ = self.set(signature.resolved_return_type(), return_type);
             }
         }
-        self.check_signature_declaration(node);
+        if !self.has_frames() || self.first_check(Once::Signature, node) {
+            self.check_signature_declaration(node);
+        }
     }
 
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
+        // In a store the job of another file can have given the function its
+        // contextual types. The errors in the signature are for this job.
+        if self.has_frames() && self.first_check(Once::Signature, node) {
+            self.check_signature_declaration(node);
+        }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);
         self.check_all_code_paths_in_non_void_function_return_or_throw(node, return_type);
