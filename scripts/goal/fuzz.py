@@ -36,6 +36,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
 
 Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
 --fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
+`--modes order` runs only Go: with the files of the program in their order and in the reverse order. Its report is the list
+of the error codes that depend on the order of the files, and so on the checker that a fast mode gives a file to.
 
 Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the program and small/<id>.ts the program after the
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
@@ -2017,7 +2019,7 @@ def option_value(name, value):
 
 # mode: (flags of Go, flags of ours)
 MODES = {"default": ([], []), "single": (["--singleThreaded"], ["--singleThreaded"]), "two": (["--checkers", "2"], ["--checkers", "2"]),
-         "fast": ([], ["--fast"]), "split": ([], ["--fast"])}
+         "fast": ([], ["--fast"]), "split": ([], ["--fast"]), "order": (["--singleThreaded"], ["--singleThreaded"])}
 GO_LIMIT, OUR_LIMIT = 20, 60  # seconds
 
 
@@ -2107,6 +2109,13 @@ class Lab:
     def ask(self, which, program, mode, seed=0, limit=None, env=None):
         flags = MODES[mode][0 if which == "go" else 1]
         more = program.args if program else []
+        if mode == "order" and which != "go":  # Go again, with the files in the reverse order
+            roots, config = program.root_files(), self.dir / "tsconfig.json"
+            types = [n for n in roots if ".d." in n]
+            config.write_text(program.but(roots=types + [n for n in reversed(roots) if n not in types]).config())
+            answer = self.tsc("go", [*more, *flags], env, GO_LIMIT)
+            config.write_text(program.config())
+            return answer
         if mode == "split" and which != "go":
             env = {"GOPORT_FAST_SPLIT": f"random:{seed}", **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
@@ -2329,7 +2338,7 @@ class Reducer:
                          or n in want or n == "prelude.d.ts"}
                 if files and len(files) < len(p.files) and self.keep(files=files):
                     break
-        for mode in ("single", "default"):
+        for mode in ("single", "default") if self.mode != "order" else ():
             if self.mode != mode and self.spend() and self.differs(self.program, mode):
                 self.mode = mode
                 break
@@ -2410,7 +2419,7 @@ class Fuzz:
     def __init__(self, args, pool, lab, out):
         self.args, self.pool, self.lab, self.out = args, pool, lab, out
         self.stats, self.codes, self.stops, self.block = collections.Counter(), collections.Counter(), collections.Counter(), None
-        self.modes = args.modes.split(",") if args.modes else list(MODES)
+        self.modes = args.modes.split(",") if args.modes else [m for m in MODES if m != "order"]
 
     # Blocks
 
@@ -2496,9 +2505,11 @@ class Fuzz:
 
     def a_mode(self, rng):
         table = [("default", 5), ("fast", 4), ("split", 3), ("single", 3), ("two", 2)]
-        return weighted(rng, [(m, w) for m, w in table if m in self.modes] or [("default", 1)])
+        return weighted(rng, [(m, w) for m, w in table if m in self.modes] or [(self.modes[0], 1)])
 
     def semantic(self, rng, files, options, what="check"):
+        if self.modes == ["order"]:  # only modules: the merge of global names has the order of the files too
+            files = {n: t + "\nexport {};\n" if re.search(r"(?<!\.d)\.[cm]?[jt]sx?$", n) and "node_modules" not in n else t for n, t in files.items()}
         if "dom" not in options.get("lib", ["dom"]):
             files = {"prelude.d.ts": PRELUDE, **files}
         output_options(rng, options)
@@ -2680,7 +2691,17 @@ class Fuzz:
         codes = {at[3] for at, _ in diagnostics(go.out)[0]}
         return bool(codes) and all(c < 2000 or 5000 <= c < 7000 or 8000 <= c < 9000 or 17000 <= c < 19000 for c in codes)
 
+    def order(self, program, seed, go, found):
+        """Go against Go with the files in the reverse order: one record for each error code that changes."""
+        moving = {short(k) for _ in range(3) for k, _, _ in compare(go, self.lab.ask("go", program, "order"))}
+        moving |= {"file .tsbuildinfo", "other output"}  # these have the list of the files
+        for sig, f in {signature("order", "", f[0], go): f for f in reversed(found) if short(f[0]) not in moving}.items():
+            self.stats[sig] += 1
+            self.save(program, "order", seed, [f], "order", go)
+
     def difference(self, program, mode, seed, go, our, found):
+        if mode == "order":
+            return self.order(program, seed, go, found)
         st, lab = self.stats, self.lab
         st["raw differences"] += 1
         # Go again: what changes between two runs of Go is not a difference of ours.
@@ -2740,7 +2761,7 @@ class Fuzz:
             (self.out / "raw" / f"{id_}.ts").write_bytes(encode(program.text(mode, f"split={seed}")))
         limit = 3 if cause or state != "new" else 8
         other_line = key != short(key) and not parser_errors(go) and count <= 200 and not cause and self.count(f"{state} {key}") == 1
-        if state in ("new", "old", "ours-unstable") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
+        if state in ("new", "old", "ours-unstable", "order") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
             r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go,
                         tries=8 if state == "ours-unstable" else 1)
             small = r.run({f for k, f, _ in found if k == key})
@@ -2757,7 +2778,7 @@ class Fuzz:
                 if cause:
                     rec.update(cause=cause, sig=signature(state, cause, left[0][0], go))
                     self.count(rec["sig"])
-                elif state != "ours-unstable" and any(not compare(self.lab.ask("go", small, r.mode), our) for _ in range(60)):
+                elif state in ("new", "old") and any(not compare(self.lab.ask("go", small, r.mode), our) for _ in range(60)):
                     rec.update(state="go-unstable", sig=signature("go-unstable", "", left[0][0], go))
         with open(self.out / "diffs.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -2775,6 +2796,8 @@ def signature(state, cause, key, go):
     """The name of the group of a difference: its state and its cause, and its kind when the cause is not known (or has many kinds)."""
     if cause and not cause.endswith("+"):
         return f"{state} [{cause}]"
+    if state == "order":
+        key = re.sub(r"^(?:missing|extra|text) (?=TS)", "", short(key))
     return (f"{state} [{cause.rstrip('+')}]" if cause else state) + f" {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
 
 
@@ -2969,7 +2992,7 @@ def cmd_check(args):
         lab = Lab(base / "w", make_bins(args, base))
         for f, program, mode, seed in programs_of(args.files):
             shown = set()
-            for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *MODES]):
+            for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *(m for m in MODES if m != "order")]):
                 lab.write(program)
                 go = lab.ask("go", program, m)
                 rows = {w: compare(go, lab.ask(w, program, m, seed)) for w in ("ours", "main") if w in lab.bins}
