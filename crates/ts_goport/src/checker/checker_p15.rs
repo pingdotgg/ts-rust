@@ -297,7 +297,7 @@ impl Checker {
                 }
                 prop.set_declarations(member.declarations());
                 prop.set_parent(member.parent());
-                prop.set_value_declaration(member.value_declaration());
+                prop.set_value_declaration(&self.heap, member.value_declaration());
                 links.set_resolved_type(t);
                 links.set_target(member);
                 member = prop;

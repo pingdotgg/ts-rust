@@ -776,7 +776,7 @@ impl Checker {
                 .set_resolved_type(any_type);
             if t.symbol().is_some() {
                 literal_prop.set_declarations(t.symbol().declarations());
-                literal_prop.set_value_declaration(t.symbol().value_declaration());
+                literal_prop.set_value_declaration(&self.heap, t.symbol().value_declaration());
             }
             members.set(&self.heap, name, literal_prop);
         }

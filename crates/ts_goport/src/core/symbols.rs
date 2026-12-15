@@ -519,27 +519,136 @@ impl IntoIterator for SymbolTable {
 
 // ── Symbol ────────────────────────────────────────────────────────────
 
+/// The place of the links in a symbol (`SymbolId::links`).
+const LINKS: usize = 24;
+
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
     /// made: other checkers read it.
-    pub struct SymbolId: (60) [
+    pub struct SymbolId: (48) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
-        go_id, publish_go_id: u32 = 32;
+        go_id, publish_go_id: u32 = LINKS;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
-        links_state, publish_links_state: u32 = 36;
+        links_state, publish_links_state: u32 = LINKS + 4;
     ] {
         flags, set_flags: SymbolFlags = 0;
         /// Non-zero only in transient symbols created by Checker.
         check_flags, set_check_flags: CheckFlags = 4;
         name, set_name: Name = 8;
-        declarations, set_declarations: List<Node> = 12;
-        members, set_members: SymbolTable = 16;
-        exports, set_exports: SymbolTable = 20;
-        parent, set_parent: SymbolId = 24;
-        export_symbol, set_export_symbol: SymbolId = 28;
-        // 32 to 56: `links`.
-        value_declaration, set_value_declaration: Node = 56;
+        declarations, store_declarations: List<Node> = 12;
+        parent, set_parent: SymbolId = 16;
+        /// The record of the other fields, or nil. A symbol whose value
+        /// declaration is its first declaration and that has no other field
+        /// of the record needs none: this is then its list of declarations.
+        rare, set_rare: SymbolRare = 20;
+        // From `LINKS` to the end: `links`.
+    }
+
+    /// The fields that one symbol in twenty has.
+    pub(crate) struct SymbolRare: (16) {
+        members, set_members: SymbolTable = 0;
+        /// In the place of element 0 of a `List<Node>`: `SymbolId::rare`.
+        value_declaration, set_value_declaration: Node = List::<Node>::FIRST;
+        exports, set_exports: SymbolTable = 8;
+        export_symbol, set_export_symbol: SymbolId = 12;
+    }
+}
+
+/// The fields of `SymbolRare`. The setters make the record when the symbol
+/// needs one, in `heap`, the memory of the owner of the symbol.
+impl SymbolId {
+    #[inline(always)]
+    #[must_use]
+    pub fn members(self) -> SymbolTable {
+        self.record().members()
+    }
+    #[inline(always)]
+    #[must_use]
+    pub fn exports(self) -> SymbolTable {
+        self.record().exports()
+    }
+    #[inline(always)]
+    #[must_use]
+    pub fn export_symbol(self) -> SymbolId {
+        self.record().export_symbol()
+    }
+    #[inline(always)]
+    #[must_use]
+    pub fn value_declaration(self) -> Node {
+        self.rare().value_declaration()
+    }
+
+    /// The record, or nil.
+    #[inline(always)]
+    fn record(self) -> SymbolRare {
+        if self.rare().bits() == self.declarations().to_bits() {
+            SymbolRare::NIL
+        } else {
+            self.rare()
+        }
+    }
+
+    pub fn set_members(self, heap: &Bump, members: SymbolTable) {
+        if members != self.members() {
+            self.rare_record(heap).set_members(members);
+        }
+    }
+    pub fn set_exports(self, heap: &Bump, exports: SymbolTable) {
+        if exports != self.exports() {
+            self.rare_record(heap).set_exports(exports);
+        }
+    }
+    pub fn set_export_symbol(self, heap: &Bump, symbol: SymbolId) {
+        if symbol != self.export_symbol() {
+            self.rare_record(heap).set_export_symbol(symbol);
+        }
+    }
+    /// Set the declarations first: then most symbols need no record.
+    #[inline]
+    pub fn set_value_declaration(self, heap: &Bump, node: Node) {
+        if self.record().is_some() {
+            self.record().set_value_declaration(node);
+        } else if node.is_nil() {
+            self.set_rare(SymbolRare::NIL);
+        } else if self.declarations().first() == Some(&node) {
+            self.set_rare(SymbolRare::of(self.declarations().to_bits()));
+        } else {
+            self.rare_record(heap).set_value_declaration(node);
+        }
+    }
+
+    #[inline]
+    pub fn set_declarations(self, declarations: List<Node>) {
+        if self.rare().is_some() && self.record().is_nil() {
+            assert!(
+                declarations.first() == Some(&self.value_declaration()),
+                "the value declaration must stay the first declaration"
+            );
+            self.set_rare(SymbolRare::of(declarations.to_bits()));
+        }
+        self.store_declarations(declarations);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rare_record(self, heap: &Bump) -> SymbolRare {
+        if self.record().is_nil() {
+            let record = SymbolRare::alloc(heap);
+            record.set_value_declaration(self.value_declaration());
+            self.set_rare(record);
+        }
+        self.rare()
+    }
+
+    /// Gives a new symbol the declarations, value declaration, parent,
+    /// members, exports and export symbol of `source`. The two symbols share
+    /// them, as in Go (`newSharedDataSymbol`).
+    #[inline]
+    pub fn share_data(self, source: SymbolId) {
+        self.store_declarations(source.declarations());
+        self.set_parent(source.parent());
+        self.set_rare(source.rare());
     }
 }
 
@@ -559,7 +668,7 @@ impl SymbolId {
     #[inline(always)]
     #[must_use]
     pub const fn links(self) -> ValueSymbolLinks {
-        ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), 32))
+        ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), LINKS))
     }
 
     /// Go `symbol != nil`, as an `Option`.
