@@ -1712,7 +1712,7 @@ impl Checker {
     pub fn produce_deferred_diagnostics(&mut self) {
         let callbacks = self.job.deferred_diagnostic_callbacks.clone();
         for cb in callbacks {
-            cb(self);
+            self.run_statement(|c| cb(c));
         }
         self.job.deferred_diagnostic_callbacks = Vec::new();
     }

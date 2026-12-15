@@ -20,6 +20,7 @@ pub mod atom;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
+pub mod frames;
 pub mod heap;
 pub mod ids;
 pub mod index;

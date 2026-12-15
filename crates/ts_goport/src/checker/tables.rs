@@ -538,7 +538,7 @@ mod tests {
                         .fact(heap, hash(u64::from(i) << 32 | 1 << 31))
                         .with(value),
                 ];
-                commit(&mut group);
+                commit(&mut group, || {});
                 // Another thread can have done it, but not only a part.
                 let t = types.get(hash(i.into())).unwrap().bits();
                 assert_eq!(lists.get(TypeId::of(i + 1)).unwrap().to_bits(), t);

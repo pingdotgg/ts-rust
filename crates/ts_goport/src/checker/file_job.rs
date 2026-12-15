@@ -27,8 +27,10 @@ pub struct FileJob {
     pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
-    /// The checks that ran, with the number of errors before.
-    checked: FxIndexMap<(Once, u32), i32>,
+    /// The number of errors before each check.
+    checked: FxIndexMap<(Once, u32), usize>,
+    /// How many errors the job has given, also in other files.
+    errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
@@ -138,16 +140,16 @@ impl Checker {
 
     /// True when the job did not run this check of a symbol or node before.
     pub(crate) fn first_check(&mut self, check: Once, object: impl Word) -> bool {
-        let errors = self.job.diagnostics.count;
-        match self.job.checked.entry((check, object.to_bits())) {
+        let job = &mut self.job;
+        match job.checked.entry((check, object.to_bits())) {
             Entry::Vacant(entry) => {
-                entry.insert(errors);
+                entry.insert(job.errors);
                 true
             }
             Entry::Occupied(entry) => {
-                if *entry.get() != errors {
-                    // Perhaps the check gave an error. It belongs to each
-                    // fact that needs the check (`add_error`).
+                // An error of the check belongs to each fact that needs the
+                // check (`add_error`).
+                if *entry.get() != job.errors {
                     self.never_final();
                 }
                 false
@@ -171,6 +173,7 @@ impl Checker {
     // compute the fact itself.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
         self.never_final();
+        self.job.errors += 1;
         self.job.diagnostics.add(diagnostic)
     }
 
