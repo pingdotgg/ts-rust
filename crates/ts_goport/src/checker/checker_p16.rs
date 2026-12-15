@@ -648,23 +648,31 @@ impl Checker {
         lazy::change();
         let before = self.merged_symbols.insert(source, target);
         source.mark_merged();
-        if let Some(before) = before
-            && before != target
-            && source.members().is_some()
+        if source
+            .flags()
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
         {
-            // `source` gave its members to `before` too.
-            self.mark_shared_members(before);
-            self.mark_shared_members(target);
+            let other = before.filter(|&before| before != target);
+            if let Some(other) = other {
+                // `source` gave its members to `other` too.
+                self.mark_shared_members(other);
+            }
+            if other.is_some() || self.shares_members(target) {
+                self.mark_shared_members(target);
+            }
         }
     }
 
-    /// No Go counterpart. `symbol` has members that another symbol has too,
-    /// and both stay in use. The mark is an entry in `merged_symbols` with the
-    /// symbol itself, which changes no answer of `get_merged_symbol`. A symbol
-    /// that was merged into another one has an entry already.
+    /// No Go counterpart. Marks the last symbol that got the members of
+    /// `symbol`: another symbol has the same members, and declarations that
+    /// this one does not have. The late binding of the other one can then
+    /// change members of types of this one (`merge_can_follow`).
+    ///
+    /// The mark is an entry in `merged_symbols` with the symbol itself. It
+    /// changes no answer of `get_merged_symbol`. A symbol that was merged into
+    /// another one has an entry already.
     fn mark_shared_members(&mut self, mut symbol: SymbolId) {
-        // The last symbol that got the members. A merge goes to a symbol that
-        // this checker made later, so this ends.
+        // A merge goes to a symbol that this checker made later, so this ends.
         loop {
             let merged = self.get_merged_symbol(symbol);
             if merged == symbol {
@@ -676,8 +684,8 @@ impl Checker {
         symbol.mark_merged();
     }
 
-    /// Does another symbol have members of `symbol`? See
-    /// `mark_shared_members`.
+    /// Can another symbol change the members of `symbol`? It was merged into
+    /// the other one, or it has the mark of `mark_shared_members`.
     #[inline]
     pub(super) fn shares_members(&self, symbol: SymbolId) -> bool {
         symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED)
