@@ -777,6 +777,17 @@ pub struct AutoGenerateOptions {
     pub suffix: String,
 }
 
+impl AutoGenerateOptions {
+    /// Go `AutoGenerateOptions{Flags: flags}`.
+    #[must_use]
+    pub fn of(flags: GeneratedIdentifierFlags) -> Self {
+        Self {
+            flags,
+            ..Self::default()
+        }
+    }
+}
+
 /// Go `nextAutoGenerateId atomic.Uint32`. Use `next_auto_generate_id()` for
 /// Go `AutoGenerateId(nextAutoGenerateId.Add(1))`.
 pub static NEXT_AUTO_GENERATE_ID: AtomicU32 = AtomicU32::new(0);

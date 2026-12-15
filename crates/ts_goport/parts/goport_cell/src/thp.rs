@@ -22,10 +22,14 @@
 //! All of this was measured on x86-64. Other processors, and a run with
 //! `GOPORT_THP_GUARD=0`, use huge pages without a look at the free memory.
 //! `GOPORT_THP_GUARD=force` turns them off.
+//!
+//! With pages of 16 KiB, which arm64 can have, a huge page has 32 MiB. Two of
+//! them are more than all the memory of `tsc --version` or of an idle
+//! language server. There, huge pages start later (`LATER`).
 
 #![allow(unsafe_code)]
 
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 /// Huge pages go off when less than this many bytes are free in blocks of
 /// 2 MiB or more.
@@ -38,6 +42,11 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 const MARK: u8 = 1;
 /// Look at the free memory: a page fault can wait for a huge page.
 const CHECK: u8 = 2;
+/// Huge pages are off until the memory has `LATER_AT` bytes.
+const LATER: u8 = 4;
+const LATER_AT: usize = 256 << 20;
+/// The bytes that `grow` saw, with `LATER`.
+static GROWN: AtomicUsize = AtomicUsize::new(0);
 
 /// Chooses huge pages or pages of 4 KiB for this process (`alloc::start`).
 /// Returns false when the run will have pages of 4 KiB. A file that cannot
@@ -68,9 +77,14 @@ pub(crate) fn start() -> bool {
     } else {
         choose(enabled, defrag, order.is_some_and(reported), free)
     };
-    let Some(mode) = mode else {
+    let Some(mut mode) = mode else {
         return !off();
     };
+    // SAFETY: a plain call.
+    if unsafe { libc::sysconf(libc::_SC_PAGESIZE) } != 4096 {
+        off();
+        mode |= LATER;
+    }
     MODE.store(mode, Relaxed);
     crate::heap::started();
     crate::alloc::started();
@@ -81,6 +95,13 @@ pub(crate) fn start() -> bool {
 #[inline]
 pub(crate) fn grow(at: *mut u8, len: usize) {
     let mode = MODE.load(Relaxed);
+    if mode & LATER != 0 {
+        if GROWN.fetch_add(len, Relaxed) < LATER_AT {
+            return;
+        }
+        // SAFETY: as in `off`.
+        unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 0, 0, 0, 0) };
+    }
     if mode & CHECK != 0 && free_now().is_some_and(|free| free < LIMIT + len as u64) {
         off();
     } else if mode & MARK != 0 {

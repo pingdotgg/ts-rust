@@ -50,7 +50,9 @@ use super::named_evaluation::{
     inject_class_named_evaluation_helper_block_if_missing, is_class_named_evaluation_helper_block,
     is_named_evaluation_and, transform_named_evaluation,
 };
-use super::utilities::{TxVisitors, create_accessor_property_backing_field, impl_es_transformer};
+use super::utilities::{
+    TxVisitors, create_accessor_property_backing_field, impl_es_transformer, optimistic_file_level,
+};
 use crate::prelude::*;
 use crate::printer::factory::AssignedNameOptions;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
@@ -196,14 +198,6 @@ impl Default for PartialResult {
             descriptor_name: Node::NIL,
             this_arg: Node::NIL,
         }
-    }
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsOptimistic | GeneratedIdentifierFlagsFileLevel}`.
-pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
-        ..Default::default()
     }
 }
 
@@ -439,10 +433,7 @@ impl EsDecoratorTransformer {
             if self.outer_this.is_nil() {
                 self.outer_this = self.ec().factory().new_unique_name_ex(
                     "_outerThis",
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::OPTIMISTIC,
-                        ..Default::default()
-                    },
+                    AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
             }
             return self.outer_this;
@@ -637,11 +628,10 @@ impl EsDecoratorTransformer {
         let ec = &self.emit_context;
         ec.factory().new_unique_name_ex(
             &format!("{}_{}", get_helper_variable_name(ec, node), suffix),
-            AutoGenerateOptions {
-                flags: GeneratedIdentifierFlags::OPTIMISTIC
+            AutoGenerateOptions::of(
+                GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                ..Default::default()
-            },
+            ),
         )
     }
 
@@ -689,13 +679,7 @@ impl EsDecoratorTransformer {
                 flags = GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES;
             }
-            ci.class_this = f.new_unique_name_ex(
-                "_classThis",
-                AutoGenerateOptions {
-                    flags,
-                    ..Default::default()
-                },
-            );
+            ci.class_this = f.new_unique_name_ex("_classThis", AutoGenerateOptions::of(flags));
         }
 
         for member in node.members().iter() {

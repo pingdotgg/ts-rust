@@ -13,6 +13,13 @@ use std::borrow::Cow;
 const MAX_TEMPLATE_LITERAL_TYPE_LENGTH: usize = 50_000_000;
 const MAX_TEMPLATE_LITERAL_TYPE_SPANS: usize = 100_000;
 
+/// The texts for `get_template_literal_type` from a caller that owns them.
+// SIZE: the function has a copy for each type of text (2 KB). With this it
+// has two: `Name`, which is hot, and `&str`.
+pub(super) fn as_strs<T: AsRef<str>>(texts: &[T]) -> SmallVec<[&str; 8]> {
+    texts.iter().map(AsRef::as_ref).collect()
+}
+
 impl Checker {
     // Go: checker/checker.go:29625 getTypeOfFirstParameterOfSignature
     pub fn get_type_of_first_parameter_of_signature(&mut self, signature: SignatureId) -> TypeId {
@@ -195,7 +202,7 @@ impl Checker {
                     | TypeFlags::ANY_OR_UNKNOWN,
             )
             || flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty()
+                && self.get_string_literal_value(t).is_empty()
             || flags.intersects(TypeFlags::NUMBER_LITERAL)
                 && self.get_number_literal_value(t).0 == 0.0
             || flags.intersects(TypeFlags::BIG_INT_LITERAL) && self.is_zero_big_int(t)
@@ -286,7 +293,7 @@ impl Checker {
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-                capacity += self.get_string_literal_value_ref(t).len();
+                capacity += self.get_string_literal_value(t).len();
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
@@ -460,7 +467,7 @@ impl Checker {
             });
         }
         if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value_ref(t));
+            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value(t));
             return self.get_string_literal_type(mapped);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
@@ -469,7 +476,7 @@ impl Checker {
                 &t.as_template_literal_type().texts(),
                 &t.types(),
             );
-            return self.get_template_literal_type(&new_texts, &new_types);
+            return self.get_template_literal_type(&as_strs(&new_texts), &new_types);
         }
         if flags.intersects(TypeFlags::STRING_MAPPING) && symbol == t.symbol() {
             return t;
@@ -1462,6 +1469,8 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.linked_signature(call_target) == self.resolving_signature {
+            // The answer is another one after the resolution.
+            self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

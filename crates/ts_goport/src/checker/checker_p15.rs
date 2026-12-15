@@ -1727,6 +1727,8 @@ pub(crate) struct ConstTypeVariableMemo {
     added: usize,
     /// Moves at each event that makes a walk in progress unsafe to store.
     pub(crate) mark: u64,
+    /// The writes that changed a field (`overwrite`).
+    pub(crate) overwrites: u32,
 }
 
 impl Default for ConstTypeVariableMemo {
@@ -1747,6 +1749,7 @@ impl ConstTypeVariableMemo {
             shift: 64 - len.trailing_zeros(),
             added: 0,
             mark: 0,
+            overwrites: 0,
         }
     }
 
@@ -1781,6 +1784,7 @@ impl ConstTypeVariableMemo {
     fn grow(&mut self) {
         let old = std::mem::replace(self, Self::with_slots(self.slots.len() * 4));
         self.mark = old.mark;
+        self.overwrites = old.overwrites;
         for &entry in old.slots.iter().filter(|&&entry| entry != 0) {
             let slot = self.slot(entry >> 1);
             self.slots[slot] = entry;
@@ -1804,6 +1808,7 @@ impl ConstTypeVariableMemo {
         self.slots.fill(0);
         self.added = 0;
         self.mark += 1;
+        self.overwrites += 1;
     }
 }
 

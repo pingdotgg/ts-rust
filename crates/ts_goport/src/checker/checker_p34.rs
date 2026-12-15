@@ -287,7 +287,7 @@ impl Checker {
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty();
+                && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
                 (true, false) => TypeFacts::NON_EMPTY_STRING_STRICT_FACTS,
@@ -1501,7 +1501,7 @@ mod tests {
             (
                 checker.get_string_literal_type("a") == a,
                 c != b && c != a,
-                checker.get_string_literal_value_ref(c) == "c",
+                checker.get_string_literal_value(c) == "c",
                 checker.get_string_literal_type("c") == c,
                 checker.get_string_literal_type("b") == b,
             )

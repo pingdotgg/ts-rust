@@ -39,6 +39,7 @@
 //! The compile path (`program::with_type_checker_for_file`, the worker
 //! pool) is separate and does not change.
 
+use super::fast_check::Split;
 use super::*;
 use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{
@@ -892,7 +893,7 @@ pub fn get_checker_association_weights(base_weights: &[i64], import_counts: &[i6
 /// The checker index of each file of `program.files`, in file order: the
 /// association part of Go `checkerPool.createCheckers` (#4313). The compile
 /// path pool (`program::create_checkers`) uses it too, through
-/// `take_checker_associations`.
+/// `take_checker_split`.
 // Go: compiler/checkerpool.go:367 (*checkerPool).createCheckers (the associations)
 #[must_use]
 pub fn get_checker_associations(program: &NewProgram, checker_count: usize) -> Vec<usize> {
@@ -985,41 +986,79 @@ impl SplitInputs {
         &self,
         redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
     ) -> Vec<Vec<usize>> {
-        let files = &*self.files;
-        let file_indices: FxHashMap<usize, usize> = files
-            .iter()
-            .enumerate()
-            .map(|(i, file)| (file.id(), i))
-            .collect();
-        let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
-        for (file_index, file) in files.iter().enumerate() {
-            let Some(resolved_modules) = self.resolved_modules.get(file.path()) else {
-                continue;
-            };
-            for resolved in resolved_modules.values() {
-                if !resolved.is_resolved() {
-                    continue;
-                }
-                // Go `GetSourceFileForResolvedModule`.
-                // PERF: no `Arc` clone of a file in `files_by_path`.
-                let imported_file = match self.files_by_path.get(&resolved.resolved_path) {
-                    Some(imported_file) => Some(imported_file.id()),
-                    None => redirect(resolved).map(|imported_file| imported_file.id()),
-                };
-                let Some(&imported_index) = imported_file.and_then(|id| file_indices.get(&id))
-                else {
-                    continue;
-                };
-                if imported_index == file_index {
-                    continue;
-                }
+        let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); self.files.len()];
+        for (file_index, imports) in self.imports(redirect).into_iter().enumerate() {
+            for imported_index in imports {
                 adjacent_files[file_index].push(imported_index);
                 adjacent_files[imported_index].push(file_index);
             }
         }
         adjacent_files
     }
+
+    /// The other program files that each file imports, in the order of its
+    /// resolutions.
+    fn imports(
+        &self,
+        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
+    ) -> Vec<Vec<usize>> {
+        let files = &*self.files;
+        let file_indices: FxHashMap<usize, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| (file.id(), i))
+            .collect();
+        let imports_of = |(file_index, file): (usize, &Arc<SourceFile>)| {
+            let resolved_modules = self.resolved_modules.get(file.path());
+            resolved_modules
+                .into_iter()
+                .flat_map(|resolved_modules| resolved_modules.values())
+                .filter(|resolved| resolved.is_resolved())
+                .filter_map(|resolved| {
+                    // Go `GetSourceFileForResolvedModule`.
+                    // PERF: no `Arc` clone of a file in `files_by_path`.
+                    let id = match self.files_by_path.get(&resolved.resolved_path) {
+                        Some(imported_file) => imported_file.id(),
+                        None => redirect(resolved)?.id(),
+                    };
+                    file_indices.get(&id).copied()
+                })
+                .filter(|&imported_index| imported_index != file_index)
+                .collect()
+        };
+        files.iter().enumerate().map(imports_of).collect()
+    }
+
+    /// The split of fast mode (`fast_check`). `skip_lib_check`: the check
+    /// skips declaration files.
+    // PORT: not in Go.
+    fn fast_split(
+        &self,
+        checker_count: usize,
+        skip_lib_check: bool,
+        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
+    ) -> CheckerSplit {
+        let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = self
+            .files
+            .iter()
+            .map(|file| {
+                if skip_lib_check && file.is_declaration_file {
+                    return (0, 0);
+                }
+                let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
+                let weight = get_checker_association_base_weight(nodes, text);
+                (weight, file.imports.len() as i64)
+            })
+            .unzip();
+        let weights = get_checker_association_weights(&base_weights, &import_counts);
+        let weights = weights.into_iter().map(|weight| weight as u64).collect();
+        let split = Split::new(weights, &self.imports(redirect), checker_count);
+        (split.checkers(), Some(split))
+    }
 }
+
+/// The checker of each program file, and the rest of the split of fast mode.
+type CheckerSplit = (Vec<usize>, Option<Split>);
 
 /// A checker split that a thread makes ahead of the checker pool
 /// (`start_checker_associations`).
@@ -1027,7 +1066,7 @@ struct PendingSplit {
     /// Go `Program.files`, which identifies the program.
     files: Arc<Vec<Arc<SourceFile>>>,
     checker_count: usize,
-    split: std::thread::JoinHandle<Vec<usize>>,
+    split: std::thread::JoinHandle<CheckerSplit>,
 }
 
 thread_local! {
@@ -1037,7 +1076,7 @@ thread_local! {
 
 /// Starts `get_checker_associations` of `program` with the checker count of
 /// the pool on a thread of its own, so that the split is ready when the
-/// checker pool asks for it (`take_checker_associations`). Go makes the
+/// checker pool asks for it (`take_checker_split`). Go makes the
 /// split after the checkers (checkerpool.go:382), and so does the pool; the
 /// split reads only the program files and their resolutions, which are
 /// known when the load ends.
@@ -1047,21 +1086,15 @@ thread_local! {
 // has project reference redirects: a resolution that is not a program file
 // path can then name a program file, and only the program finds it.
 pub(super) fn start_checker_associations(program: &NewProgram) {
-    // The count of `program::checker_count`. Fast mode picks its own.
-    if program.single_threaded()
-        || crate::fast_mode::enabled()
-        || crate::fast_mode::cost_split_enabled()
-        || cfg!(target_family = "wasm")
-    {
+    if cfg!(target_family = "wasm") {
         return;
     }
-    let checker_count = program
-        .options()
-        .checkers
-        .map_or(4, i64::from)
-        .min(program.files.len() as i64)
-        .min(256)
-        .max(1) as usize;
+    let checker_count = super::checker_count_of(
+        program.single_threaded(),
+        program.options().checkers,
+        program.files.len(),
+        || super::source_file_count(program),
+    );
     if checker_count <= 1 {
         return;
     }
@@ -1076,10 +1109,17 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     }
     let inputs = SplitInputs::of(program);
     let files = Arc::clone(&inputs.files);
+    let shares_files = crate::fast_mode::shares_files();
+    let skip_lib_check = program.options().skip_lib_check.is_true();
     // With no thread, the pool makes the split.
     let Ok(split) = std::thread::Builder::new()
         .name("goport-split".to_string())
-        .spawn(move || inputs.associations(checker_count, |_| None))
+        .spawn(move || {
+            if shares_files {
+                return inputs.fast_split(checker_count, skip_lib_check, |_| None);
+            }
+            (inputs.associations(checker_count, |_| None), None)
+        })
     else {
         return;
     };
@@ -1091,11 +1131,10 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     PENDING_SPLIT.with(|slot| *slot.borrow_mut() = Some(pending));
 }
 
-/// `get_checker_associations(program, checker_count)`: the split that
-/// `start_checker_associations` started for the same program and count,
-/// else made now.
-#[must_use]
-pub fn take_checker_associations(program: &NewProgram, checker_count: usize) -> Vec<usize> {
+/// `get_checker_associations(program, checker_count)`, or the split of fast
+/// mode: the one that `start_checker_associations` started for the same
+/// program and count, else made now.
+pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> CheckerSplit {
     let pending = PENDING_SPLIT.with(|slot| slot.borrow_mut().take());
     if let Some(pending) = pending
         && Arc::ptr_eq(&pending.files, &program.processed_files.files)
@@ -1106,7 +1145,13 @@ pub fn take_checker_associations(program: &NewProgram, checker_count: usize) -> 
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     }
-    get_checker_associations(program, checker_count)
+    if crate::fast_mode::shares_files() && checker_count > 1 {
+        let skip_lib_check = program.options().skip_lib_check.is_true();
+        return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {
+            program.get_source_file_for_resolved_module(resolved)
+        });
+    }
+    (get_checker_associations(program, checker_count), None)
 }
 
 // Go: compiler/checkerpool.go:305 newCheckerPool
@@ -1862,7 +1907,7 @@ mod tests {
             .with(|slot| slot.borrow().as_ref().map(|pending| pending.checker_count))
             .expect("the early split did not start");
         assert_eq!(
-            take_checker_associations(&np, checker_count),
+            take_checker_split(&np, checker_count).0,
             get_checker_associations(&np, checker_count)
         );
     }

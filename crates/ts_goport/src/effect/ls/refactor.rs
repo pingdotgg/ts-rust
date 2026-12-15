@@ -94,6 +94,19 @@ impl RefactorContext<'_, '_> {
         description: &str,
         run: impl FnOnce(&mut Tracker),
     ) -> Option<CodeAction> {
+        let mut run = Some(run);
+        self.new_refactor_action_dyn(description, &mut |tracker| {
+            (run.take().expect("the edit runs once"))(tracker);
+        })
+    }
+
+    /// `new_refactor_action` with one copy for all refactors.
+    #[inline(never)]
+    fn new_refactor_action_dyn(
+        &self,
+        description: &str,
+        run: &mut dyn FnMut(&mut Tracker),
+    ) -> Option<CodeAction> {
         let raw_tracker = change::new_tracker(
             self.context,
             self.program.options(),

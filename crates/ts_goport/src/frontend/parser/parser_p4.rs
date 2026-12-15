@@ -1,5 +1,7 @@
 use crate::frontend::prelude::*;
 
+use super::tokens::{BINARY, CALL, MEMBER, OPERAND, UPDATE, has_use};
+
 // Go: internal/parser/parser.go lines 4184 to 5533 (yield, arrow functions,
 // conditional and binary expressions, unary and update expressions, JSX,
 // left-hand-side and member expressions, calls, tagged templates).
@@ -626,7 +628,7 @@ impl<'a> Parser<'a> {
         pos: i32,
     ) -> Node {
         let mut last_operand = left_operand;
-        loop {
+        while has_use(self.token, BINARY) {
             // We either have a binary operator here, or we're finished.  We call
             // reScanGreaterToken so that we merge token sequences like > and = into >=
             let operator = self.re_scan_greater_than_token();
@@ -745,9 +747,23 @@ impl<'a> Parser<'a> {
         //      3) LeftHandSideExpression[?Yield][no LineTerminator here]--
         //      4) ++UnaryExpression[?Yield]
         //      5) --UnaryExpression[?Yield]
-        if self.is_update_expression() {
-            let pos = self.node_pos();
-            let update_expression = self.parse_update_expression();
+        let pos = self.node_pos();
+        let is_operand = has_use(self.token, OPERAND);
+        if is_operand || self.is_update_expression() {
+            // PERF: an operand that is one token has none of the calls that
+            // Go makes for the other expressions.
+            let update_expression = if is_operand {
+                let operand = self.parse_primary_expression();
+                if !has_use(self.token, MEMBER | CALL | UPDATE) {
+                    return operand;
+                }
+                let operand = self
+                    .parse_member_expression_rest(pos, operand, true /*allowOptionalChain*/);
+                let operand = self.parse_call_expression_rest(pos, operand);
+                self.parse_postfix_operator(pos, operand)
+            } else {
+                self.parse_update_expression()
+            };
             if self.token == SyntaxKind::AsteriskAsteriskToken {
                 return self.parse_binary_expression_rest(
                     get_binary_operator_precedence(self.token),
@@ -829,6 +845,11 @@ impl<'a> Parser<'a> {
             );
         }
         let expression = self.parse_left_hand_side_expression_or_higher();
+        self.parse_postfix_operator(pos, expression)
+    }
+
+    /// The end of `parse_update_expression`.
+    fn parse_postfix_operator(&mut self, pos: i32, expression: Node) -> Node {
         if (self.token == SyntaxKind::PlusPlusToken || self.token == SyntaxKind::MinusMinusToken)
             && !self.has_preceding_line_break()
         {
@@ -874,7 +895,7 @@ impl<'a> Parser<'a> {
                     // restructure (<div>(...<span>...</div>)) --> (<div>(...<span>...</>)</div>)
                     // (no need to error; the parent will error)
                     let end = last_child.children().end();
-                    let missing_identifier = self.new_identifier("");
+                    let missing_identifier = self.new_identifier(Name::EMPTY);
                     let missing_identifier =
                         self.finish_node_with_end(missing_identifier, end, end);
                     let new_closing_element =
@@ -1742,7 +1763,7 @@ impl<'a> Parser<'a> {
         mut expression: Node,
         allow_optional_chain: bool,
     ) -> Node {
-        loop {
+        while has_use(self.token, MEMBER) {
             let mut question_dot_token = Node::NIL;
             let is_property_access;
             if allow_optional_chain && self.is_start_of_optional_property_or_element_access_chain()
@@ -1810,8 +1831,9 @@ impl<'a> Parser<'a> {
                     continue;
                 }
             }
-            return expression;
+            break;
         }
+        expression
     }
 
     // Go: parser.go:5447 isStartOfOptionalPropertyOrElementAccessChain
@@ -1943,6 +1965,10 @@ impl<'a> Parser<'a> {
         loop {
             expression = self
                 .parse_member_expression_rest(pos, expression, true /*allowOptionalChain*/);
+            // `?.` is a `MEMBER` token.
+            if !has_use(self.token, CALL | MEMBER) {
+                break;
+            }
             let mut type_arguments = NodeList::NIL;
             let question_dot_token = self.parse_optional_token(SyntaxKind::QuestionDotToken);
             if question_dot_token.is_some() {

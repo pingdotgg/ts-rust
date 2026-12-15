@@ -1,7 +1,6 @@
 //! Port of Go `printer/syntheticfile.go`.
 
 use crate::frontend::parser::SourceFileParseOptions;
-use crate::frontend::tspath::Path;
 use crate::prelude::*;
 
 // Go: printer/syntheticfile.go:17 PrintAndPositionNode

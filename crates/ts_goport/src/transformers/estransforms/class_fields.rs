@@ -17,7 +17,7 @@ use super::named_evaluation::{
 use super::utilities::{TxVisitors, create_accessor_property_backing_field, impl_es_transformer};
 use crate::prelude::*;
 use crate::printer::factory::PrivateIdentifierKind;
-use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
+use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::modifier_visitor::extract_modifiers;
 use crate::transformers::utilities::{
     get_non_assignment_operator_for_compound_assignment, is_simple_inlineable_expression,
@@ -2204,12 +2204,4 @@ pub(super) fn expand_pre_or_postfix_increment_or_decrement_expression(
     }
 
     expression
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsReservedInNestedScopes}`.
-pub(super) fn reserved_in_nested_scopes() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-        ..Default::default()
-    }
 }

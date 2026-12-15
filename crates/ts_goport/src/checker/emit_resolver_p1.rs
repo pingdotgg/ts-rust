@@ -107,13 +107,21 @@ impl EmitResolver {
     /// of `r.checker`: borrows the owning checker for `f`, through the
     /// shared checker link when it is set, otherwise from the compile pool.
     pub(crate) fn with_checker<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
+        let (mut f, mut result) = (Some(f), None);
+        self.use_checker(&mut |checker| result = f.take().map(|f| f(checker)));
+        result.expect("the function ran")
+    }
+
+    /// `with_checker`, one copy for all functions.
+    #[inline(never)]
+    fn use_checker(&self, f: &mut dyn FnMut(&mut Checker)) {
         if let Some(checker) = self.shared_checker.get() {
             let checker = checker
                 .upgrade()
                 .expect("the checker of an emit resolver was dropped");
-            return f(&mut *checker.borrow_mut());
+            return f(&mut checker.borrow_mut());
         }
-        with_checker_at(self.checker_index, f)
+        with_checker_at(self.checker_index, f);
     }
 
     // Go: checker/emitresolver.go:61 EmitResolver.EmitContext (ts#64649)
