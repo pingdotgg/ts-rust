@@ -1687,8 +1687,9 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
+            // A lookup that still runs can set the signature again.
             let signature = self.find_signature_links(cand.call).effects_signature();
-            if signature.is_nil() {
+            if signature.is_nil() || self.effects_lookups != 0 {
                 return Settle::Unsettled;
             }
             if signature != self.unknown_signature {
@@ -2082,6 +2083,8 @@ mod tests {
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             checker.flow_skip.verify.is_on = true;
+            // A late checker of the test process has no bit of its own.
+            checker.flow_bit = crate::ast::checker_bit(19);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)
@@ -2263,5 +2266,73 @@ mod tests {
         let (codes, trace) = check_with_skip("switch_true", source, r#""strict": true"#);
         assert_eq!(codes, Vec::<i32>::new());
         assert_eq!(skipped_at(&trace, source, "return x", "x"), vec![false]);
+    }
+
+    /// `isReachableFlowNode` can start another lookup of the same flow node,
+    /// and the answers can differ: the type of `C.fail` (or the return type
+    /// of `u`) is not known yet in the inner one. In Go the outer answer
+    /// counts, which comes last.
+    #[test]
+    fn the_last_reachability_answer_counts() {
+        let options = r#""strict": true, "allowUnreachableCode": false"#;
+        let source = "declare const c: boolean;\n\
+            class Base { static fail(): never { throw 0; } }\n\
+            function early() { return z; }\n\
+            C.fail();\n\
+            if (c) { }\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = Base;\n\
+            class C extends B { }\n\
+            const q: number = z;\n\
+            early();\n";
+        let (codes, _) = check_with_skip("last_answer", source, options);
+        assert_eq!(codes, vec![2449, 7027, 7027, 2322]);
+        let source = "declare const c: boolean;\n\
+            function f() { return c ? z : 1; }\n\
+            declare const u: (() => never) | typeof n;\n\
+            const z = (u(), z);\n\
+            const y = f();\n\
+            function die(x: unknown): never { throw 0; }\n\
+            if (c) { }\n\
+            const g = () => y;\n\
+            const n = () => die(g());\n";
+        let (codes, _) = check_with_skip("last_answer_2", source, options);
+        assert_eq!(
+            codes,
+            vec![7023, 2577, 7022, 2448, 7027, 7022, 7027, 7023, 7023]
+        );
+    }
+
+    /// The index keeps that a call has no effects signature. `C.as` has none
+    /// yet while the type of `B` is made, and narrows `v` later.
+    #[test]
+    fn an_effects_signature_of_a_running_lookup_is_not_kept() {
+        let source = "declare let v: string | number, w: string | number;\n\
+            class Base { static as(x: unknown): asserts x is string { } }\n\
+            function early() { return z; }\n\
+            C.as(v);\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = (w, w, Base);\n\
+            class C extends B { }\n\
+            const s: string = v;\n";
+        let (codes, _) = check_with_skip("running_lookup", source, r#""strict": true"#);
+        assert_eq!(codes, vec![2449, 2695, 2695]);
+    }
+
+    /// The parts of an optional chain match through `satisfies`, which other
+    /// operands do not (flow.go:1620). Two names can have the same bit in
+    /// `Mentions`, so there is more than one condition.
+    #[test]
+    fn satisfies_in_an_optional_chain_narrows() {
+        let source = "declare const a: { b: { c?: { d: number } } };\n\
+            declare const k: number, l: number, m: number, n: number;\n\
+            if ((a.b satisfies object).c?.d === k) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === l) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === m) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === n) { a.b.c.d; }\n";
+        let (codes, _) = check_with_skip("satisfies_chain", source, r#""strict": true"#);
+        assert_eq!(codes, Vec::<i32>::new());
     }
 }
