@@ -351,6 +351,8 @@ impl Checker {
         // second call would find the same module, and its errors are not
         // kept (`DiagnosticsCollection::add`). Only from the same place: the
         // resolution mode comes from `location` (`resolve_external_module`).
+        // Not before all augmentations are merged: `declare module "a.vue"`
+        // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
         if import_attributes_type.is_nil()
             && let Some(&(from, module)) =
                 self.resolved_specifiers.get(&module_reference_expression)
@@ -376,6 +378,7 @@ impl Checker {
             && !ignore_errors
             && import_attributes_type.is_nil()
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
+            && self.globals_complete
         {
             self.resolved_specifiers
                 .insert(module_reference_expression, (location, module));
