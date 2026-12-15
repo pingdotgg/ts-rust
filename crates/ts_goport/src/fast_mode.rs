@@ -180,6 +180,22 @@ pub fn store() -> bool {
     enabled() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
 }
 
+/// Tests of the store: how many copies of its checker each thread has
+/// (`Checker::worker`). They take the files of the thread in turn, so a value
+/// that depends on the worker shows without threads.
+pub fn store_workers() -> usize {
+    if !store() {
+        return 0;
+    }
+    let workers = std::env::var("GOPORT_STORE_WORKERS");
+    workers.map_or(0, |workers| workers.parse().expect("a number"))
+}
+
+/// Tests of the store: how a pass takes its files. `rev`, or a seed.
+pub fn store_order() -> Option<String> {
+    std::env::var("GOPORT_STORE_ORDER").ok()
+}
+
 /// Turns fast mode off for the checkers that this process makes from now on.
 /// A part of fast mode that can change a diagnostic must ask `enabled` when
 /// the checker is made, not once for the process.
