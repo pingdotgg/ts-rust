@@ -102,26 +102,7 @@ pub struct EffectLinks {
     pub reference_symbol: LinkStore<SymbolId>,
     pub module_export_reference: FxHashMap<(SymbolId, u32), bool>,
     pub pipeable_signature_shape: FxHashMap<PipeableSignatureShapeCacheKey, bool>,
-    // API-stability caches. Declared lookups persist per checker: the declared
-    // stability of a symbol, of a raw signature overload and of one
-    // declaration, shared with the unstableApiUsage/experimentalApiUsage rules.
-    // Declared lookups never trigger computed analysis. A computed stability
-    // surface lives in an analysis-local ApiStabilitySession, and every
-    // complete, settled, context-free concrete type or signature surface is
-    // additionally published here as an immutable snapshot so a later export,
-    // file or TypeParser over the same checker composes it instead of
-    // recomputing. The snapshot excludes the component's own declared tag,
-    // which stays in the declared caches and is re-added by each consumer; a
-    // substitution-context or incomplete/blocked result is never published and
-    // stays analysis-local. Ceilings, locations and diagnostics are never
-    // cached.
-    pub api_stability_declared_symbol: FxHashMap<SymbolId, ApiStabilityDeclaration>,
-    pub api_stability_declared_signature: FxHashMap<SignatureId, ApiStabilityDeclaration>,
-    pub api_stability_declared_declaration: FxHashMap<Node, ApiStabilityDeclaration>,
-    pub api_stability_surface_type:
-        FxHashMap<ApiStabilitySurfaceTypeKey, ApiStabilitySharedSurface>,
-    pub api_stability_surface_signature: FxHashMap<SignatureId, ApiStabilitySharedSurface>,
-
+    pub api_stability: ApiStabilityLinks,
 
     pub effect_gen_call: FxHashMap<Node, Option<EffectGenCallResult>>,
     pub effect_fn_call: FxHashMap<Node, Option<EffectFnCallResult>>,
