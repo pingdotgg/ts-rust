@@ -2252,13 +2252,19 @@ impl<'a> Parser<'a> {
                 this_keyword
             }
             SyntaxKind::TypeOfKeyword => {
-                if self.look_ahead(Parser::next_is_start_of_type_of_import_type) {
+                // PERF: most names do not start with the `i` of `import`.
+                if matches!(self.scanner.peek()[0], 0 | b'i')
+                    && self.look_ahead(Parser::next_is_start_of_type_of_import_type)
+                {
                     return self.parse_import_type();
                 }
                 self.parse_type_query()
             }
             SyntaxKind::OpenBraceToken => {
-                if self.look_ahead(Parser::next_is_start_of_mapped_type) {
+                // PERF: a mapped type starts with `[`, `+`, `-` or `readonly`.
+                if matches!(self.scanner.peek()[0], 0 | b'[' | b'+' | b'-' | b'r')
+                    && self.look_ahead(Parser::next_is_start_of_mapped_type)
+                {
                     return self.parse_mapped_type();
                 }
                 self.parse_type_literal()
