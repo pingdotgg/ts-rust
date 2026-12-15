@@ -166,6 +166,7 @@ macro_rules! option_fields {
             json: $json,
         }),*];
 
+        #[inline(never)] // SIZE: 3 KB for each copy
         pub fn option_fields(
             options: &mut CompilerOptions,
         ) -> [&mut dyn OptionField; OPTION_FIELD_NAMES.len()] {
