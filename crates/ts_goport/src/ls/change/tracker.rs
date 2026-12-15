@@ -108,12 +108,6 @@ pub struct Tracker {
     // PORT: Go `collections.Set[string]` is `FxHashSet<String>`. GetChanges
     // sorts the names, so the set order does not show.
     pub(crate) unmappable_files: FxHashSet<String>,
-
-    // created during call to getChanges
-    // PORT: Go never assigns this field; `getNonformattedText` uses a local
-    // writer.
-    pub(crate) writer: Option<ChangeTrackerWriter>,
-    // printer
 }
 
 // Go: ls/change/tracker.go:108 deletedNode
@@ -146,7 +140,6 @@ pub fn new_tracker(
         nodes_with_insertions_at_start: IndexMap::new(),
         deleted_nodes: Vec::new(),
         unmappable_files: FxHashSet::default(),
-        writer: None,
     }
 }
 

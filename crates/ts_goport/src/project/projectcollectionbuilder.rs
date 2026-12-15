@@ -982,24 +982,6 @@ impl ProjectCollectionBuilder {
         self.config_file_registry_builder.cleanup();
     }
 
-    // Go: project/projectcollectionbuilder.go:579 cleanupAllConfiguredProjects (ts#63950)
-    // cleanupAllConfiguredProjects removes all configured projects unconditionally.
-    // PORT: Go deletes entries inside `Range`; the port copies the keys first
-    // and loads each one again, as Go does.
-    pub fn cleanup_all_configured_projects(self: &Rc<Self>, logger: Option<Rc<logging::LogTree>>) {
-        let mut keys: Vec<ConfiguredProjectID> = Vec::new();
-        self.configured_projects.range(&mut |entry| {
-            keys.push(entry.key());
-            true
-        });
-        for key in &keys {
-            if let (Some(p), true) = self.configured_projects.load(key) {
-                self.delete_project(&*p, logger.clone());
-            }
-        }
-        self.config_file_registry_builder.cleanup();
-    }
-
     // Go: project/projectcollectionbuilder.go:598 collectInferredProjectRoots
     fn collect_inferred_project_roots(self: &Rc<Self>) -> Vec<String> {
         let mut inferred_project_files: Vec<String> = Vec::new();
@@ -2899,55 +2881,6 @@ pub fn diagnostics_deep_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
                     _ => false,
                 }
         })
-}
-
-// Go: project/projectcollectionbuilder.go:271 isReferencedBy (closure in DidChangeFiles)
-// PORT: Go defines this closure and never calls it (it only calls itself);
-// it is kept for the literal port. Go `*collections.Set[*Project]` is a set
-// of project addresses.
-fn is_referenced_by(
-    b: &Rc<ProjectCollectionBuilder>,
-    project: &Rc<RefCell<Project>>,
-    ref_path: &tspath::Path,
-    seen_projects: &mut FxHashSet<usize>,
-) -> bool {
-    if !seen_projects.insert(Rc::as_ptr(project) as usize) {
-        return false;
-    }
-
-    let project = project.borrow();
-    if let Some(potential_project_references) = &project.potential_project_references {
-        for potential_ref in potential_project_references.iter() {
-            if potential_ref == ref_path {
-                return true;
-            }
-        }
-        for potential_ref in potential_project_references.iter() {
-            if let (Some(ref_project), true) = b
-                .configured_projects
-                .load(&ConfiguredProjectID(potential_ref.clone()))
-            {
-                if is_referenced_by(
-                    b,
-                    &ref_project
-                        .value()
-                        .unwrap_or_else(|| crate::core::go_nil_dereference()),
-                    ref_path,
-                    seen_projects,
-                ) {
-                    return true;
-                }
-            }
-        }
-    } else if let Some(program) = &project.program {
-        // PORT: Go `project.GetProgram()` is the field read.
-        if !program.range_resolved_project_reference(
-            |reference_path: &tspath::Path, _, _, _| -> bool { reference_path != ref_path },
-        ) {
-            return true;
-        }
-    }
-    false
 }
 
 // Go: project/projectcollectionbuilder.go:589 logChangeFileResult

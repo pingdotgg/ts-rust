@@ -172,10 +172,8 @@ fn get_all_isolated_declarations_code_actions(
     let mut checker_ref = checker.borrow_mut();
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: &mut *checker_ref,
         change_tracker: &mut change_tracker,
-        import_adder: None,
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -228,16 +226,11 @@ fn try_code_action(
         Rc::clone(&fix_context.ls.converters),
     );
 
-    let mut import_adder: Option<Box<dyn autoimport::ImportAdder>> = None;
-    // importAdder may be nil if the auto-import registry is not available;
-    // type node transformation still works without it, just without adding imports.
-
+    // PORT: the Go `importAdder` is always nil here, so it is left out.
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: ch,
         change_tracker: &mut change_tracker,
-        import_adder: import_adder.as_deref_mut(),
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -258,17 +251,9 @@ fn try_code_action(
 
     let (mut changes, _) = change_tracker.get_changes();
     // PORT: Go indexes the map; a missing file gives a nil slice.
-    let mut file_changes = changes
+    let file_changes = changes
         .shift_remove(source_file_original_file_name(fix_context.source_file))
         .unwrap_or_default();
-
-    // Add import edits if import adder has fixes
-    if let Some(import_adder) = import_adder.as_deref_mut()
-        && import_adder.has_fixes()
-    {
-        file_changes.extend(import_adder.edits());
-    }
-
     if file_changes.is_empty() {
         return None;
     }
@@ -290,10 +275,8 @@ fn try_code_action(
 // isolatedDeclarationsFixer encapsulates the state for fixing isolated declarations errors.
 struct IsolatedDeclarationsFixer<'a> {
     source_file: Node,
-    program: &'a compiler::NewProgram,
     checker: &'a mut Checker,
     change_tracker: &'a mut change::Tracker,
-    import_adder: Option<&'a mut (dyn autoimport::ImportAdder + 'static)>,
     locale: locale::Locale,
     fixed_nodes: FxHashSet<Node>,
     type_print_mode: TypePrintMode,

@@ -63,20 +63,6 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/symbols.go:60 getDocumentSymbolInformations
-    // getDocumentSymbolInformations converts hierarchical DocumentSymbols to a flat SymbolInformation array
-    pub fn get_document_symbol_informations(
-        &self,
-        ctx: &Context,
-        file: Node,
-        document_uri: &lsproto::DocumentUri,
-    ) -> Vec<lsproto::SymbolInformation> {
-        // First get hierarchical symbols
-        let doc_symbols =
-            doc_symbols_to_lsp(&self.get_document_symbols_for_children(ctx, file, file));
-        flatten_document_symbols(&doc_symbols, document_uri)
-    }
-
     // Go: ls/symbols.go:95 getDocumentSymbolsForChildren
     fn get_document_symbols_for_children(
         &self,

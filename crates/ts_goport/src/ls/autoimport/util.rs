@@ -4,14 +4,12 @@ use crate::ls::autoimport::prelude::*;
 
 use crate::frontend::compiler;
 use crate::frontend::module;
-use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
 use crate::frontend::scanner::scanner_p1::{
     utf8_decode_last_rune_in_string, utf8_decode_rune_in_string,
 };
 use crate::frontend::tspath;
 use crate::frontend::vfs;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::Context;
 use crate::gostd::unicode;
 use crate::modulespecifiers;
@@ -42,27 +40,6 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
         return (ambient_module_id(decl.name().text()), String::new(), true);
     }
     (ModuleID::default(), String::new(), false)
-}
-
-// Go: ls/autoimport/util.go:41 getModuleIDAndFileNameOfModuleSymbol
-pub fn get_module_id_and_file_name_of_module_symbol(symbol: SymbolId) -> (ModuleID, String) {
-    if !symbol.is_external_module() {
-        crate::core::go_panic("symbol is not an external module".to_string());
-    }
-    let decl = get_non_augmentation_declaration(symbol);
-    if decl.is_nil() {
-        crate::core::go_panic("module symbol has no non-augmentation declaration".to_string());
-    }
-    if decl.kind() == SyntaxKind::SourceFile {
-        return (
-            file_module_id(source_file_info(decl).path().clone()),
-            source_file_file_name(decl).to_string(),
-        );
-    }
-    if is_module_with_string_literal_name(decl) {
-        return (ambient_module_id(decl.name().text()), String::new());
-    }
-    crate::core::go_panic("could not determine module ID of module symbol".to_string());
 }
 
 // Go: ls/autoimport/util.go:68 wordIndices

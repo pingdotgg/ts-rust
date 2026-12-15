@@ -10,9 +10,6 @@ use crate::ls::prelude::*;
 use crate::spanmap::Feature;
 use std::cell::OnceCell;
 
-// Go: ls/callhierarchy.go:25 CallHierarchyDeclaration
-pub type CallHierarchyDeclaration = Node;
-
 // PORT: Go `findImplementationOrAllInitialDeclarations` and
 // `resolveCallHierarchyDeclaration` return `any` holding either a
 // `*ast.Node` or a `[]*ast.Node`, and callers switch on the dynamic type.

@@ -42,7 +42,6 @@ use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::{self, Context, GoError, errors};
 use crate::ls;
 use crate::ls::autoimport;

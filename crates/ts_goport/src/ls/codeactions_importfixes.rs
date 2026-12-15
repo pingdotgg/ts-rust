@@ -532,7 +532,7 @@ fn get_symbol_names_to_import(
             }
             let mut ns_is_type_only = false;
             let ns_symbol = ch.resolve_name_exported(
-                &jsx_namespace,
+                jsx_namespace,
                 symbol_token,
                 SymbolFlags::VALUE,
                 true, /* excludeGlobals */
@@ -543,7 +543,7 @@ fn get_symbol_names_to_import(
                     .is_some();
             }
             result.push(SymbolNameInfo {
-                name: jsx_namespace,
+                name: jsx_namespace.to_string(),
                 is_type_only: ns_is_type_only,
             });
             return result;

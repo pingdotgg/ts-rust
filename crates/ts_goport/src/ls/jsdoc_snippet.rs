@@ -743,11 +743,6 @@ fn skip_single_line_whitespace(text: &str, mut pos: usize) -> usize {
     pos
 }
 
-// Go: ls/jsdoc_snippet.go:578 isOnlySingleLineWhitespace
-fn is_only_single_line_whitespace(text: &str) -> bool {
-    skip_single_line_whitespace(text, 0) == text.len()
-}
-
 // Go: ls/jsdoc_snippet.go:582 startsWithSingleLineWhitespace
 fn starts_with_single_line_whitespace(text: &str) -> bool {
     if text.is_empty() {

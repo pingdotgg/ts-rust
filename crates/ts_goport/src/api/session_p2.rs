@@ -18,7 +18,6 @@ use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::core_ls_ext::{diff_maps, diff_ordered_maps};
 use crate::frontend::json_ext::AnyValue;
 use crate::frontend::tspath;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::{self, Context, GoError, errors};
 use crate::program::ls_program;
 use crate::project;
