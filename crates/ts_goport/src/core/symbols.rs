@@ -521,4 +521,12 @@ impl SymbolId {
     pub fn add_flags(self, flags: SymbolFlags) {
         self.set_flags(self.flags() | flags);
     }
+
+    /// A checker merged this symbol into another one. Other checkers can read
+    /// and mark the symbol at the same time. The mark never goes away.
+    pub fn mark_merged(self) {
+        if !self.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            goport_cell::heap::raw::or32(self.bits(), 4, CheckFlags::MAYBE_MERGED.0);
+        }
+    }
 }

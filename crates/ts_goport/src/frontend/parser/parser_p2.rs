@@ -2004,11 +2004,11 @@ impl<'a> Parser<'a> {
                     Parser::parse_type,
                 );
                 self.parse_expected(SyntaxKind::QuestionToken);
-                let true_type = self.do_in_context(
-                    NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,
-                    false,
-                    Parser::parse_type,
-                );
+                let true_type =
+                    self.do_in_context(NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT, false, |p| {
+                        p.set_context_flags(NodeFlags::IN_TRUE_OR_MAPPED_TYPE, true);
+                        p.parse_type()
+                    });
                 self.parse_expected(SyntaxKind::ColonToken);
                 let false_type = self.do_in_context(
                     NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,

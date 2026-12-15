@@ -599,15 +599,23 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14625 getMergedSymbol
+    // PERF: this runs for each use of a name, and few symbols are merged. The
+    // mark is in the symbol (the nil symbol has none), so most calls ask no
+    // map.
+    #[inline]
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
-        if symbol.is_some() {
-            if let Some(&merged) = self.merged_symbols.get(&symbol) {
-                if merged.is_some() {
-                    return merged;
-                }
-            }
+        if !symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            return symbol;
         }
-        symbol
+        self.merged_symbol_of_marked(symbol)
+    }
+
+    #[inline(never)]
+    fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
+        match self.merged_symbols.get(&symbol) {
+            Some(&merged) if merged.is_some() => merged,
+            _ => symbol,
+        }
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -624,6 +632,7 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         self.merged_symbols.insert(source, target);
+        source.mark_merged();
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

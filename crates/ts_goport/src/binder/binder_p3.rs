@@ -995,7 +995,7 @@ impl Binder<'_> {
             // PERF: the checker asks for the modifiers and the deprecation of each property that is
             // used. These bits answer it without a read of the declarations.
             let mut plain = if declarations.is_empty() {
-                CheckFlags::PLAIN_DECLARATIONS
+                CheckFlags::PLAIN_DECLARATIONS | CheckFlags::NO_DYNAMIC_MEMBERS
             } else {
                 symbol.check_flags()
             };
@@ -1011,7 +1011,10 @@ impl Binder<'_> {
             } else {
                 (node.modifier_flags(), node.flags())
             };
-            if !modifiers.is_empty() || is_private_identifier(node.name()) {
+            if !modifiers.is_empty()
+                || symbol_flags.intersects(SymbolFlags::CLASS_MEMBER)
+                    && is_private_identifier(node.name())
+            {
                 plain = plain.without(CheckFlags::NO_MODIFIERS);
             }
             if flags.intersects(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG) {

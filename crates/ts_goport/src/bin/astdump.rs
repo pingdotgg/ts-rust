@@ -40,7 +40,7 @@ fn dump(out: &mut String, file: Node, n: Node, depth: usize, marker: &str) {
         n.kind(),
         n.pos(),
         n.end(),
-        n.flags().without(NodeFlags::IN_TYPE_OR_PROPERTY).0
+        n.flags().without(NodeFlags::NOT_IN_GO).0
     );
     if !lists.is_empty() {
         let _ = write!(out, " [{}]", lists.join(" "));

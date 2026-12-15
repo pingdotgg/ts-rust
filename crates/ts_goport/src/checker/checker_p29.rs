@@ -1272,6 +1272,11 @@ impl Checker {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
         }
+        if is_identifier(name) {
+            // PERF: an identifier has its name, so this hashes no text. It is
+            // never `INTERNAL_SYMBOL_NAME_MISSING`.
+            return self.get_string_literal_type(name.text_name());
+        }
         let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);

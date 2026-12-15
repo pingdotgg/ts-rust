@@ -500,7 +500,11 @@ impl<'a> Parser<'a> {
                 self.parse_expected(SyntaxKind::QuestionToken);
             }
         }
-        let type_node = self.parse_type_annotation();
+        let type_node = self.do_in_context(
+            NodeFlags::IN_TRUE_OR_MAPPED_TYPE,
+            true,
+            Self::parse_type_annotation,
+        );
         self.parse_semicolon();
         let members = self.parse_list(ParsingContext::TypeMembers, &mut Self::parse_type_member);
         self.parse_expected(SyntaxKind::CloseBraceToken);
