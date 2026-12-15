@@ -423,7 +423,7 @@ impl Checker {
                         )
                     }));
             }
-            augmentations.push(source_file_info(file).module_augmentations.clone());
+            augmentations.push(source_file_info(file).module_augmentations.to_vec());
             if file.symbol().is_some() {
                 // Merge in UMD exports with first-in-wins semantics (see #9771)
                 for (name, symbol) in file_bind_data(file).global_exports.iter() {

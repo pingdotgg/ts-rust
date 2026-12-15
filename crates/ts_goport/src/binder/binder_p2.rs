@@ -810,8 +810,8 @@ impl Binder {
             if original_keyword_kind == SyntaxKind::Identifier {
                 return;
             }
-            if (original_keyword_kind as u16) >= (SyntaxKind::FIRST_FUTURE_RESERVED_WORD as u16)
-                && (original_keyword_kind as u16) <= (SyntaxKind::LAST_FUTURE_RESERVED_WORD as u16)
+            if original_keyword_kind >= SyntaxKind::FIRST_FUTURE_RESERVED_WORD
+                && original_keyword_kind <= SyntaxKind::LAST_FUTURE_RESERVED_WORD
             {
                 let message = self.get_strict_mode_identifier_message(node);
                 self.error_on_node(node, message, args![declaration_name_to_string(node)]);
@@ -1294,8 +1294,8 @@ impl Binder {
             return;
         }
 
-        if (SyntaxKind::FIRST_STATEMENT as u16) <= (kind as u16)
-            && (kind as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
+        if SyntaxKind::FIRST_STATEMENT <= kind
+            && kind <= SyntaxKind::LAST_STATEMENT
         {
             // PORT: Go sets `FlowNodeData().FlowNode` when the node has flow data, which is `setFlowNode`.
             let current_flow = self.current_flow;

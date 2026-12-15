@@ -2,7 +2,6 @@
 
 use super::contract::{TransformOptions, TransformerBox};
 use super::utilities::{TxVisitors, impl_es_transformer};
-use crate::ast::visitor::syntax_list_children;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::destructuring::{
@@ -386,7 +385,7 @@ impl ObjectRestSpreadTransformer {
         let ec = &self.emit_context;
         let f = ec.factory();
         let decls = if declarations.kind() == SyntaxKind::SyntaxList {
-            syntax_list_children(declarations)
+            declarations.syntax_children()
         } else {
             vec![declarations]
         };
@@ -529,7 +528,7 @@ impl ObjectRestSpreadTransformer {
             let mut block = self.visit_node(node.block());
             if visited_bindings.is_some() {
                 let decls = if visited_bindings.kind() == SyntaxKind::SyntaxList {
-                    syntax_list_children(visited_bindings)
+                    visited_bindings.syntax_children()
                 } else {
                     vec![visited_bindings]
                 };

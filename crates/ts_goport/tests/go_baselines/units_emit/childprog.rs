@@ -12,7 +12,7 @@ use crate::support::vfstest::MapFs;
 use std::sync::Arc;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::compiler::{NewProgram, ProgramOptions, new_compiler_host};
-use ts_goport::frontend::parser::ParsedSourceFile;
+use ts_goport::ast::SourceFile;
 use ts_goport::frontend::tsoptions::{ParsedCommandLine, ParsedOptions};
 use ts_goport::frontend::vfs::{Fs, OsOverride, install_os_override};
 use ts_goport::prelude::*;
@@ -87,7 +87,7 @@ pub(crate) fn new_program_with_config(
 }
 
 /// Go `p.GetSourceFile(fileName)`.
-pub(crate) fn source_file(p: &NewProgram, file_name: &str) -> Rc<ParsedSourceFile> {
+pub(crate) fn source_file(p: &NewProgram, file_name: &str) -> Arc<SourceFile> {
     p.get_source_file(file_name)
         .unwrap_or_else(|| panic!("program has no file {file_name}"))
 }

@@ -1227,7 +1227,7 @@ impl FileIndex {
                 out.event(ev);
             }
             cand.blocked = out.blocked;
-            out.resolves.sort_unstable_by_key(|r| r.0);
+            out.resolves.sort_unstable_by_key(|r| r.0.bits());
             cand.res_start = res_pool.len() as u32;
             for &(x, bits) in &out.resolves {
                 let merge = res_pool.len() as u32 > cand.res_start;
@@ -1246,7 +1246,7 @@ impl FileIndex {
                 mention_in.push((key, tin[i]));
                 mention_out.push((key, tout[i]));
             }
-            out.chains.sort_unstable();
+            out.chains.sort_unstable_by_key(|c| (c.0, c.1.bits()));
             out.chains.dedup();
             for &(key, root) in &out.chains {
                 chain_sites.push((key, tin[i], tout[i], root));

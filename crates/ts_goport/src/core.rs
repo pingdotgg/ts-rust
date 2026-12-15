@@ -503,6 +503,16 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> Default for LinkStore<K, V, P> {
 }
 
 impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
+    /// A store for a few keys with near indexes (one file, one call): it has
+    /// no flat table, whose size follows the largest index.
+    #[must_use]
+    pub fn small() -> Self {
+        Self {
+            flat_ids: 0,
+            ..Self::default()
+        }
+    }
+
     /// The page of a key, or `None` when it is absent.
     #[inline(always)]
     fn page(&self, index: usize) -> Option<&P> {

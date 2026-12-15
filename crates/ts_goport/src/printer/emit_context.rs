@@ -44,10 +44,6 @@ pub struct EmitContext {
     /// Go `collections.OrderedSet[*EmitHelper]`.
     // PORT: an insertion-ordered `Vec` with pointer-identity checks.
     pub(crate) emit_helpers: RefCell<Vec<EmitHelperRef>>,
-    /// PORT: not in Go. True when an emit node may hold a node
-    /// (`set_type_node`, `set_external_helpers_module_name`), for
-    /// `PrintTables::for_each_emit_node_value`.
-    emit_node_refs: std::cell::Cell<bool>,
 }
 
 /// Go `environmentFlags`.
@@ -104,34 +100,6 @@ pub struct PrintTables {
     assigned_name: FxHashMap<Node, Node>,
     class_this: FxHashMap<Node, Node>,
     emit_helpers: Vec<EmitHelperRef>,
-    emit_node_refs: bool,
-}
-
-impl PrintTables {
-    /// Calls `f` with every node that a table holds as a value: the nodes
-    /// that a print can reach from the nodes it prints.
-    pub fn for_each_value_node(&self, mut f: impl FnMut(Node)) {
-        for info in self.auto_generate.values() {
-            f(info.node);
-        }
-        for map in [&self.text_source, &self.assigned_name, &self.class_this] {
-            map.values().copied().for_each(&mut f);
-        }
-        self.original.values().for_each(&mut f);
-    }
-
-    /// Calls `f` with the nodes that the emit node of `node` holds.
-    // PERF: most contexts have none (they are JS transform data), and a
-    // lookup per printed node cost about a tenth of the d.ts export walk.
-    pub fn for_each_emit_node_value(&self, node: Node, mut f: impl FnMut(Node)) {
-        if !self.emit_node_refs {
-            return;
-        }
-        if let Some(emit_node) = self.emit_nodes.try_get(node) {
-            f(emit_node.type_node);
-            f(emit_node.external_helpers_module_name);
-        }
-    }
 }
 
 impl EmitContext {
@@ -147,7 +115,6 @@ impl EmitContext {
             assigned_name: std::mem::take(&mut *self.assigned_name.borrow_mut()),
             class_this: std::mem::take(&mut *self.class_this.borrow_mut()),
             emit_helpers: std::mem::take(&mut *self.emit_helpers.borrow_mut()),
-            emit_node_refs: self.emit_node_refs.replace(false),
         }
     }
 
@@ -162,7 +129,6 @@ impl EmitContext {
             assigned_name: self.assigned_name.borrow().clone(),
             class_this: self.class_this.borrow().clone(),
             emit_helpers: self.emit_helpers.borrow().clone(),
-            emit_node_refs: self.emit_node_refs.get(),
         }
     }
 
@@ -177,7 +143,6 @@ impl EmitContext {
         *c.assigned_name.borrow_mut() = tables.assigned_name;
         *c.class_this.borrow_mut() = tables.class_this;
         *c.emit_helpers.borrow_mut() = tables.emit_helpers;
-        c.emit_node_refs.set(tables.emit_node_refs);
         c
     }
 }
@@ -230,7 +195,7 @@ impl EmitContext {
             .iter()
             .filter(|&&node| is_parse_tree_node(node))
             .filter_map(|&node| {
-                let mut emit_node = (**emit_nodes.other.try_get(node)?).clone();
+                let mut emit_node = (**emit_nodes.nodes.try_get(node)?).clone();
                 emit_node.external_helpers_module_name = Node::NIL;
                 assert!(
                     emit_node.type_node.is_nil() || is_parse_tree_node(emit_node.type_node),
@@ -249,9 +214,6 @@ impl EmitContext {
     pub fn import_parse_emit_nodes(&self, nodes: ParseEmitNodes) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         for (node, emit_node) in nodes.0 {
-            if emit_node.type_node.is_some() {
-                self.emit_node_refs.set(true);
-            }
             **emit_nodes.get(node) = emit_node;
         }
     }
@@ -266,7 +228,7 @@ impl EmitContext {
 
     // Go: printer/emitcontext.go:50 onCreate
     pub(crate) fn on_create(&self, node: Node) {
-        crate::ast::synthetic::add_node_flags(node, NodeFlags::SYNTHESIZED);
+        crate::ast::add_node_flags(node, NodeFlags::SYNTHESIZED);
     }
 
     // Go: printer/emitcontext.go:54 onUpdate
@@ -390,7 +352,7 @@ impl EmitContext {
         let (result, changed) = self.end_and_merge_variable_environment_(&nodes);
         if changed {
             // PORT: Go `list := NewNodeList(result); list.Loc = statements.Loc`.
-            return new_synthetic_node_list(&result, statements.loc());
+            return self.factory().new_node_list_with_loc(&result, statements.loc());
         }
 
         statements
@@ -498,7 +460,7 @@ impl EmitContext {
         let (result, changed) = self.end_and_merge_lexical_environment_(&nodes);
         if changed {
             // PORT: Go `list := NewNodeList(result); list.Loc = statements.Loc`.
-            return new_synthetic_node_list(&result, statements.loc());
+            return self.factory().new_node_list_with_loc(&result, statements.loc());
         }
 
         statements
@@ -543,7 +505,7 @@ impl EmitContext {
         let (result, changed) = self.merge_environment_(&statements.nodes().to_vec(), declarations);
         if changed {
             // PORT: Go `list := NewNodeList(result); list.Loc = statements.Loc`.
-            return new_synthetic_node_list(&result, statements.loc());
+            return self.factory().new_node_list_with_loc(&result, statements.loc());
         }
         statements
     }
@@ -1289,7 +1251,6 @@ impl EmitContext {
             .borrow_mut()
             .get(parse_node)
             .external_helpers_module_name = name;
-        self.emit_node_refs.set(true);
     }
 
     // Go: printer/emitcontext.go:754 HasRecordedExternalHelpers
@@ -1381,7 +1342,7 @@ impl EmitContext {
         }
         if let Some(result) = result {
             // PORT: Go `res := NewNodeList(result); res.Loc = nodeList.Loc`.
-            return new_synthetic_node_list(&result, node_list.loc());
+            return self.factory().new_node_list_with_loc(&result, node_list.loc());
         }
         node_list
     }
@@ -1567,7 +1528,7 @@ impl EmitContext {
             if is_block(updated) {
                 statements.extend(updated.statements().iter());
                 let statements_list =
-                    new_synthetic_node_list(&statements, updated.statement_list().loc());
+                    self.factory().new_node_list_with_loc(&statements, updated.statement_list().loc());
                 return f.update_block(updated, statements_list, updated.multi_line());
             }
             statements.push(updated);
@@ -1684,7 +1645,6 @@ impl EmitContext {
     // so the emitter can use the type's position for comment preservation.
     pub fn set_type_node(&self, node: Node, type_node: Node) {
         self.emit_nodes.borrow_mut().get(node).type_node = type_node;
-        self.emit_node_refs.set(true);
     }
 
     // Go: printer/emitcontext.go:1033 GetTypeNode
@@ -1711,281 +1671,102 @@ impl EmitContext {
 // Node-keyed side tables
 // ──────────────────────────────────────────────────────────────────────
 
-/// Keys per page of a `SyntheticPages` table.
-const NODE_PAGE: usize = 64;
-
-/// The most pages in the window of a `SyntheticPages` table: 2M handles,
-/// so the page list is at most 256 KiB.
-const NODE_WINDOW_PAGES: usize = 1 << 15;
-
-/// `SyntheticPages::first` of a table with no window yet. A handle page
-/// minus it (wrapping) is never in the window.
-const NO_WINDOW: usize = usize::MAX / 2;
-
-/// The records of an `EmitContext` table whose keys are synthetic (factory)
-/// nodes, in pages by handle number. A synthetic handle is the slot number
-/// of its node in the arena of its thread, and the nodes that a context
-/// sees are mostly the ones its transforms make, which have near numbers.
-/// The window has `NODE_WINDOW_PAGES` pages from the page of the first key
-/// written. A key outside it is not here: the owner table keeps it in its
-/// other store, with the parsed keys.
-// PERF: emitast2. A read is a few loads, not a hash lookup: emit flags,
-// comment ranges and original links are read for each node that a
-// transform makes or the printer prints.
-#[derive(Clone)]
-struct SyntheticPages<V> {
-    /// The handle page of `pages[0]`, or `NO_WINDOW`.
-    first: usize,
-    pages: Vec<Option<Box<[Option<V>; NODE_PAGE]>>>,
-}
-
-impl<V> Default for SyntheticPages<V> {
-    fn default() -> Self {
-        Self {
-            first: NO_WINDOW,
-            pages: Vec::new(),
-        }
-    }
-}
-
-impl<V> SyntheticPages<V> {
-    /// The page index and cell of synthetic key `n` in the window, or
-    /// `None` for a parsed key and a key outside the window.
-    #[inline(always)]
-    fn position(&self, n: Node) -> Option<(usize, usize)> {
-        if n.file_index() != crate::ast::synthetic::SYNTHETIC_NODE_FILE {
-            return None;
-        }
-        let handle = (n.0 & 0xffff_ffff) as usize;
-        let page = (handle / NODE_PAGE).wrapping_sub(self.first);
-        (page < NODE_WINDOW_PAGES).then_some((page, handle % NODE_PAGE))
-    }
-
-    /// The value of key `n`: `Some` for a synthetic key in the window (with
-    /// its value or `None`), `None` for any other key.
-    #[inline(always)]
-    fn read(&self, n: Node) -> Option<Option<&V>> {
-        let (page, cell) = self.position(n)?;
-        Some(
-            self.pages
-                .get(page)
-                .and_then(|p| p.as_deref())
-                .and_then(|p| p[cell].as_ref()),
-        )
-    }
-
-    /// The cell of key `n` to write, or `None` for a key that is not here
-    /// (see `read`). The first synthetic key written starts the window.
-    #[inline(always)]
-    fn cell_mut(&mut self, n: Node) -> Option<&mut Option<V>> {
-        if self.first == NO_WINDOW && n.file_index() == crate::ast::synthetic::SYNTHETIC_NODE_FILE {
-            self.first = (n.0 & 0xffff_ffff) as usize / NODE_PAGE;
-        }
-        let (page, cell) = self.position(n)?;
-        if page >= self.pages.len() || self.pages[page].is_none() {
-            self.add_page(page);
-        }
-        let p = self.pages[page].as_deref_mut().expect("page was added");
-        Some(&mut p[cell])
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn add_page(&mut self, page: usize) {
-        if page >= self.pages.len() {
-            self.pages.resize_with(page + 1, || None);
-        }
-        self.pages[page].get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
-    }
-
-    fn values(&self) -> impl Iterator<Item = &V> {
-        self.pages.iter().flatten().flat_map(|p| p.iter().flatten())
-    }
-
-    /// Drops the values of the synthetic keys in the slot index ranges
-    /// `ranges` (the freed nodes of a to-string call; handle = index + 1)
-    /// that are in the window, and the pages that become empty. The page
-    /// list keeps its length.
-    fn forget(&mut self, ranges: &[(u32, u32)]) {
-        if self.first == NO_WINDOW {
-            return;
-        }
-        for &(lo, hi) in ranges {
-            let (h0, h1) = (lo as usize + 1, hi as usize + 1);
-            let mut page = h0 / NODE_PAGE;
-            while page * NODE_PAGE < h1 {
-                let rel = page.wrapping_sub(self.first);
-                if let Some(Some(p)) = self.pages.get_mut(rel) {
-                    let from = h0.max(page * NODE_PAGE) - page * NODE_PAGE;
-                    let to = h1.min((page + 1) * NODE_PAGE) - page * NODE_PAGE;
-                    for cell in &mut p[from..to] {
-                        *cell = None;
-                    }
-                    if p.iter().all(Option::is_none) {
-                        self.pages[rel] = None;
-                    }
-                }
-                page += 1;
-            }
-        }
-        // PERF: n1note. A pop of the empty tail pages here made the next
-        // call's `add_page` resize the list from the last live page again
-        // (12.6% of the cycles on Excalidraw).
-    }
-}
-
 /// Go `EmitContext.original`: the original node of each node that has one.
-// PORT: Go `map[*ast.Node]*ast.Node`; see `SyntheticPages`.
-#[derive(Clone, Default)]
-pub(crate) struct Originals {
-    synthetic: SyntheticPages<Node>,
-    /// Parsed keys, and synthetic keys outside the window.
-    other: FxHashMap<Node, Node>,
+#[derive(Clone)]
+pub(crate) struct Originals(LinkStore<Node, Node>);
+
+impl Default for Originals {
+    fn default() -> Self {
+        Self(LinkStore::small())
+    }
 }
 
 impl Originals {
-    /// The original of `node`, or nil.
     #[inline]
     fn get(&self, node: Node) -> Node {
-        match self.synthetic.read(node) {
-            Some(original) => original.copied().unwrap_or(Node::NIL),
-            None => self.other.get(&node).copied().unwrap_or(Node::NIL),
-        }
+        self.0.try_get(node).copied().unwrap_or(Node::NIL)
     }
 
-    /// The map write of Go `SetOriginalEx`: sets the original of `node` when
-    /// it has none and returns true; else panics on a different original
-    /// unless `allow_overwrite`, which replaces it.
-    #[inline]
+    /// Sets the original of `node`. True when it had none.
     fn set(&mut self, node: Node, original: Node, allow_overwrite: bool) -> bool {
-        let cell = match self.synthetic.cell_mut(node) {
-            Some(cell) => cell,
-            None => {
-                return match self.other.entry(node) {
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(original);
-                        true
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut entry) => {
-                        Self::check_overwrite(*entry.get(), original, allow_overwrite);
-                        if allow_overwrite {
-                            entry.insert(original);
-                        }
-                        false
-                    }
-                };
-            }
-        };
-        match cell {
-            None => {
-                *cell = Some(original);
-                true
-            }
-            Some(old) => {
-                Self::check_overwrite(*old, original, allow_overwrite);
-                if allow_overwrite {
-                    *old = original;
-                }
-                false
-            }
+        let old = self.0.get(node);
+        if old.is_nil() {
+            *old = original;
+            return true;
         }
-    }
-
-    fn check_overwrite(old: Node, original: Node, allow_overwrite: bool) {
-        if !allow_overwrite && old != original {
+        if allow_overwrite {
+            *old = original;
+        } else if *old != original {
             panic!("Original node already set.");
         }
+        false
     }
 
     fn remove(&mut self, node: Node) {
-        match self.synthetic.position(node) {
-            Some((page, cell)) => {
-                if let Some(Some(p)) = self.synthetic.pages.get_mut(page) {
-                    p[cell] = None;
-                }
-            }
-            None => {
-                self.other.remove(&node);
-            }
-        }
+        self.0.remove(node);
     }
 
     fn clear(&mut self) {
-        self.synthetic = SyntheticPages::default();
-        self.other.clear();
-    }
-
-    fn values(&self) -> impl Iterator<Item = Node> {
-        self.synthetic.values().chain(self.other.values()).copied()
+        *self = Self::default();
     }
 }
 
 /// Go `EmitContext.emitNodes`: the emit node of each node that has one.
-/// Parsed keys keep their records in the pages of a `LinkStore`.
-// PORT: Go `core.LinkStore[*ast.Node, emitNode]`; see `SyntheticPages`.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct EmitNodes {
-    synthetic: SyntheticPages<Box<EmitNode>>,
-    /// Parsed keys, and synthetic keys outside the window.
-    other: LinkStore<Node, Box<EmitNode>>,
-    /// PORT: not in Go. The keys of `other` that are not synthetic handles
-    /// (parse-tree nodes), in the order of their first record, for
-    /// `EmitContext::export_parse_emit_nodes`.
+    nodes: LinkStore<Node, Box<EmitNode>>,
+    /// PORT: not in Go. The keys that are parsed nodes, in the order of their
+    /// first record, for `EmitContext::export_parse_emit_nodes`.
     parsed_keys: Vec<Node>,
 }
 
-impl EmitNodes {
-    /// Go `emitNodes.TryGet(node)`.
-    #[inline]
-    fn try_get(&self, node: Node) -> Option<&Box<EmitNode>> {
-        match self.synthetic.read(node) {
-            Some(emit_node) => emit_node,
-            None => self.other.try_get(node),
+impl Default for EmitNodes {
+    fn default() -> Self {
+        Self {
+            nodes: LinkStore::small(),
+            parsed_keys: Vec::new(),
         }
     }
+}
 
-    /// Go `emitNodes.Get(node)`: creates the record on first use.
+impl EmitNodes {
+    #[inline]
+    fn try_get(&self, node: Node) -> Option<&Box<EmitNode>> {
+        self.nodes.try_get(node)
+    }
+
     #[inline]
     fn get(&mut self, node: Node) -> &mut Box<EmitNode> {
-        match self.synthetic.cell_mut(node) {
-            Some(cell) => cell.get_or_insert_with(Box::default),
-            None => {
-                if node.file_index() != crate::ast::synthetic::SYNTHETIC_NODE_FILE
-                    && !self.other.has(node)
-                {
-                    self.parsed_keys.push(node);
-                }
-                self.other.get(node)
-            }
+        if !is_synthetic_node(node) && !self.nodes.has(node) {
+            self.parsed_keys.push(node);
+        }
+        self.nodes.get(node)
+    }
+}
+
+fn forget_keys<V>(map: &mut FxHashMap<Node, V>, nodes: &[Node]) {
+    if !map.is_empty() {
+        for node in nodes {
+            map.remove(node);
         }
     }
 }
 
 impl EmitContext {
-    /// Drops the emit nodes and original links of the freed nodes of a
-    /// to-string call (slot index `ranges` from
-    /// `ast::synthetic::exit_print_scope`). Their handles are never given
-    /// out again, so no read can reach these records.
+    /// Drops the records of `nodes`, the nodes of a to-string call that ends
+    /// (`exit_print_scope`).
     // PORT: not in Go, where these maps keep the nodes alive (the checker's
     // to-string builder never clears them) but no code reads them again.
-    pub fn forget_synthetic_slots(&self, ranges: &[(u32, u32)]) {
-        let nodes = || crate::ast::synthetic::print_range_nodes(ranges);
-        {
-            let mut emit_nodes = self.emit_nodes.borrow_mut();
-            emit_nodes.synthetic.forget(ranges);
-            // Keys outside the window.
-            if !emit_nodes.other.map_is_empty() {
-                for n in nodes() {
-                    emit_nodes.other.remove(n);
-                }
-            }
-        }
+    pub fn forget_nodes(&self, nodes: &[Node]) {
+        let mut emit_nodes = self.emit_nodes.borrow_mut();
         let mut original = self.original.borrow_mut();
-        original.synthetic.forget(ranges);
-        if !original.other.is_empty() {
-            for n in nodes() {
-                original.other.remove(&n);
-            }
+        for &node in nodes {
+            emit_nodes.nodes.remove(node);
+            original.remove(node);
         }
+        for map in [&self.text_source, &self.assigned_name, &self.class_this] {
+            forget_keys(&mut map.borrow_mut(), nodes);
+        }
+        forget_keys(&mut self.auto_generate.borrow_mut(), nodes);
     }
 }

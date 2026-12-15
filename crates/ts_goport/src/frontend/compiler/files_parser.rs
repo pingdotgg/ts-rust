@@ -22,7 +22,7 @@ use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
 pub struct ParseTask {
     pub normalized_file_path: String,
     pub path: Path,
-    pub file: Option<Rc<ParsedSourceFile>>,
+    pub file: Option<Arc<SourceFile>>,
     pub lib_file: Option<Rc<LibFile>>,
     pub redirected_parse_task: Option<ParseTaskRef>,
     pub sub_tasks: Vec<ParseTaskRef>,
@@ -968,17 +968,17 @@ impl FilesParser {
 
         let mut missing_files: Vec<String> = Vec::new();
         let mut duplicate_source_files: Vec<DuplicateSourceFile> = Vec::new();
-        let mut files: Vec<Rc<ParsedSourceFile>> =
+        let mut files: Vec<Arc<SourceFile>> =
             Vec::with_capacity(total_file_count - lib_file_count);
         // totalFileCount here since we append files to it later to construct the final list
-        let mut lib_files: Vec<Rc<ParsedSourceFile>> = Vec::with_capacity(total_file_count);
+        let mut lib_files: Vec<Arc<SourceFile>> = Vec::with_capacity(total_file_count);
 
         // PERF: the maps that are only looked up are sized for every loaded
         // file up front, so the serial collect after the parse does not
         // grow them. The maps of the program keep their growth: a map's
         // iteration order depends on its capacity, and some readers
         // iterate them.
-        let mut files_by_path: FxHashMap<Path, Rc<ParsedSourceFile>> = FxHashMap::default();
+        let mut files_by_path: FxHashMap<Path, Arc<SourceFile>> = FxHashMap::default();
         // stores 'filename -> file association' ignoring case
         // used to track cases when two file names differ only in casing
         let mut tasks_seen_by_name_ignore_case: Option<FxHashMap<String, ParseTaskRef>> =
@@ -1017,7 +1017,7 @@ impl FilesParser {
 
         let mut redirect_targets_map: Option<FxHashMap<Path, Vec<String>>> = None;
         let mut redirect_files_by_path: Option<FxHashMap<Path, RedirectsFile>> = None;
-        let mut package_id_to_source_file: Option<FxHashMap<PackageId, Rc<ParsedSourceFile>>> =
+        let mut package_id_to_source_file: Option<FxHashMap<PackageId, Arc<SourceFile>>> =
             None;
         if !loader
             .opts
@@ -1060,9 +1060,9 @@ impl FilesParser {
             slots: Vec<WalkSlot>,
             missing_files: &'a mut Vec<String>,
             duplicate_source_files: &'a mut Vec<DuplicateSourceFile>,
-            files: &'a mut Vec<Rc<ParsedSourceFile>>,
-            lib_files: &'a mut Vec<Rc<ParsedSourceFile>>,
-            files_by_path: &'a mut FxHashMap<Path, Rc<ParsedSourceFile>>,
+            files: &'a mut Vec<Arc<SourceFile>>,
+            lib_files: &'a mut Vec<Arc<SourceFile>>,
+            files_by_path: &'a mut FxHashMap<Path, Arc<SourceFile>>,
             tasks_seen_by_name_ignore_case: &'a mut Option<FxHashMap<String, ParseTaskRef>>,
             include_processor: &'a mut IncludeProcessor,
             output_file_to_project_reference_source: &'a mut Option<FxHashMap<Path, String>>,
@@ -1075,7 +1075,7 @@ impl FilesParser {
             lib_files_map: &'a mut FxHashMap<Path, Rc<LibFile>>,
             redirect_targets_map: &'a mut Option<FxHashMap<Path, Vec<String>>>,
             redirect_files_by_path: &'a mut Option<FxHashMap<Path, RedirectsFile>>,
-            package_id_to_source_file: &'a mut Option<FxHashMap<PackageId, Rc<ParsedSourceFile>>>,
+            package_id_to_source_file: &'a mut Option<FxHashMap<PackageId, Arc<SourceFile>>>,
             // recordedDuplicates tracks, per task data, the set of file-name casings that
             // have already been recorded in duplicateSourceFiles. A file that is reached
             // from multiple import sites is walked once per site, but each distinct casing
@@ -2187,7 +2187,7 @@ pub(crate) struct TakenParse(Arc<PrefetchJob>);
 impl TakenParse {
     /// The job whose parse `take_prefetched` gave last, when `file` is
     /// that parse (the host gave it as it is).
-    fn of(file: &ParsedSourceFile) -> Option<Self> {
+    fn of(file: &SourceFile) -> Option<Self> {
         TAKEN
             .with(|taken| taken.borrow_mut().take())
             .filter(|(_, root)| *root == file.root)
@@ -2438,7 +2438,7 @@ pub(crate) fn count_prep(update: impl FnOnce(&mut PrefetchStats)) {
 pub enum Prefetched {
     /// A worker parse of the file, adopted into the stores of this thread.
     /// It equals what `parse_source_file` would make here now.
-    Parse(ParsedSourceFile),
+    Parse(SourceFile),
     /// The text that a worker read, when its parse is not usable.
     Text(FileText),
     /// No worker read the file, the read failed, or the worker text is not
@@ -3935,7 +3935,7 @@ impl FileRefs {
     /// The references of a parsed file of this thread (the caches of the
     /// `tsc -b` host and the language server's project host,
     /// `CompilerHost::cached_source_file_refs`).
-    pub fn of_file(file: &ParsedSourceFile) -> Self {
+    pub fn of_file(file: &SourceFile) -> Self {
         FileRefs {
             file_name: file.file_name().to_string(),
             referenced_files: file.referenced_files.clone(),
@@ -3951,7 +3951,7 @@ impl FileRefs {
     /// (`tsc --watch` and `tsc -b --watch`): the host gives it only for the
     /// module indicator options that it read, if it read them
     /// (`parse_with_options`), so a job with other options parses the file.
-    pub fn of_kept_parse(file: &ParsedSourceFile) -> Self {
+    pub fn of_kept_parse(file: &SourceFile) -> Self {
         FileRefs {
             module_indicator_options: crate::frontend::parser::reads_module_indicator_options(file)
                 .then(|| file.parse_options().external_module_indicator_options),
@@ -4402,7 +4402,7 @@ impl WorkerResolver {
         &self,
         config: &WorkerResolveConfig,
         path: &Path,
-        file: &ParsedSourceFile,
+        file: &SourceFile,
     ) -> SyntheticImports {
         match self.redirect_of(config, path) {
             Some((_, redirect)) => SyntheticImports::of(file, &redirect.options),

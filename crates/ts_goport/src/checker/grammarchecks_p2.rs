@@ -242,19 +242,7 @@ impl Checker {
             }
 
             // Modifiers are never allowed on properties except for 'async' on a method declaration
-            // PERF: deferbody1. A published store node with no modifier bits
-            // has no modifier list, so its node data is not read for the
-            // list. `check_grammar_modifiers` (grammarchecks_p1.rs) gives the
-            // reason: each of Go's parser sites makes a list with one or more
-            // nodes, and each modifier and decorator kind has a flag. The
-            // fast path relies on that in every build; the debug_assert only
-            // checks it in debug builds (as there).
-            let modifiers = if frozen_store_modifier_flags(prop) == Some(ModifierFlags::NONE) {
-                debug_assert!(prop.modifiers().is_nil(), "modifier bits without a list");
-                NodeSlice::default()
-            } else {
-                prop.modifier_nodes()
-            };
+            let modifiers = prop.modifier_nodes();
             if modifiers.len() != 0 {
                 if can_have_modifiers(prop) {
                     for m in modifiers.iter() {
@@ -500,7 +488,7 @@ impl Checker {
                             | ModuleKind::NODE20
                             | ModuleKind::NODE_NEXT => {
                                 let source_file_meta_data =
-                                    get_source_file_meta_data(&source_file_info(source_file).path);
+                                    get_source_file_meta_data(&source_file_info(source_file).path());
                                 if source_file_meta_data.implied_node_format
                                     == ModuleKind::COMMON_JS
                                 {
@@ -1320,7 +1308,7 @@ impl Checker {
                         | ModuleKind::NODE20
                         | ModuleKind::NODE_NEXT => {
                             let source_file_meta_data =
-                                get_source_file_meta_data(&source_file_info(source_file).path);
+                                get_source_file_meta_data(&source_file_info(source_file).path());
                             if source_file_meta_data.implied_node_format == ModuleKind::COMMON_JS {
                                 if !span_calculated {
                                     span = get_range_of_token_at_position(source_file, node.pos());

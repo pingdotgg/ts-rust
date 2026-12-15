@@ -3,7 +3,7 @@
 use super::leak;
 use ts_goport::ast::{NodeVisitorHooks, new_node_visitor, set_node_loc, source_file_diagnostics};
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
-use ts_goport::frontend::parser::{ParsedSourceFile, SourceFileParseOptions, parse_source_file};
+use ts_goport::frontend::parser::{SourceFile, SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::prelude::*;
 use ts_goport::program::{note_parsed_source_file, publish_parsed_files};
@@ -18,7 +18,7 @@ pub(crate) fn parse_type_script(text: &str, jsx: bool) -> Node {
 
 /// `parse_type_script` with the whole parse result (Go reads fields such as
 /// `ExternalModuleIndicator` from the returned `*ast.SourceFile`).
-pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> ParsedSourceFile {
+pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> SourceFile {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     parse_source_file(
         &SourceFileParseOptions {

@@ -7,7 +7,7 @@
 //! - Go `n := node.AsX()` type assertions are the per-field `Node` accessors,
 //!   which panic on other kinds like the Go assertion.
 //! - Go `sourceFile.Hash`, `ParseOptions()`, `NodeCount` and `TextCount` are
-//!   not on the ts_goport SourceFile node. They are in its `ParsedSourceFile`.
+//!   not on the ts_goport SourceFile node. They are in its `SourceFile`.
 //!   A caller that holds that record gives it (`encode_parsed_source_file`,
 //!   the leased file of an api `createSourceFile`). Otherwise the encoder
 //!   finds it by the root node: see `source_file_content_hash` and
@@ -22,10 +22,10 @@ use crate::api::encoder::prelude::*;
 
 use crate::ast::node::{ChildField, for_each_child_field};
 use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
-use crate::ast::store::{FileNodeReader, FileNodes, frozen_store_text_name};
+use crate::ast::{FileNodeReader, FileNodes, frozen_store_text_name};
 use crate::astdata::NodeData;
 use crate::frontend::core_binarysearch::binary_search_unique_func;
-use crate::frontend::parser::{ExternalModuleIndicatorOptions, ParsedSourceFile};
+use crate::frontend::parser::{ExternalModuleIndicatorOptions, SourceFile};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::sync::LazyLock;
@@ -343,7 +343,7 @@ struct Uint128 {
 // its text, so it is kept: Go's key holds Go's hash of the raw content
 // (project/parsecache.go:44), which the port does not give for a raw
 // content with a marker unit.
-fn go_content_hash(parsed: &ParsedSourceFile, h: u128) -> u128 {
+fn go_content_hash(parsed: &SourceFile, h: u128) -> u128 {
     let text = parsed.text();
     if !crate::scanner_util::contains_go_string_marker(text)
         || h != xxhash_rust::xxh3::xxh3_128(text.as_bytes())
@@ -354,14 +354,14 @@ fn go_content_hash(parsed: &ParsedSourceFile, h: u128) -> u128 {
 }
 
 /// Go `sourceFile.Hash`.
-// PORT: Go `SourceFile.Hash` is `ParsedSourceFile::hash`. At pin B only the
+// PORT: Go `SourceFile.Hash` is `SourceFile::hash`. At pin B only the
 // two project parse caches set it:
 // - project/parsecache.go NewParseCache sets `fh.Hash()`, the xxh3-128 of
 //   the file content, which is the parsed text.
 // - project/compilerhost.go GetContentMappedSourceFiles (tsgo#4712) sets
 //   the hash of the cache key on the canonical file and on each
 //   supplemental file of a content-mapped file.
-// This reads it (`ParsedSourceFile::source_hash`, the xxh3-128 of the text
+// This reads it (`SourceFile::source_hash`, the xxh3-128 of the text
 // for a file that has none) for a file of a language server program, which
 // the parse caches made. Any other parse
 // (Go `parser.ParseSourceFile`, for example a tsconfig from
@@ -376,7 +376,7 @@ fn go_content_hash(parsed: &ParsedSourceFile, h: u128) -> u128 {
 // snapshot host's parse cache, so its Go `Hash` is `fh.Hash()`, and a
 // program that has the same file shares it (the client keeps one object per
 // content hash). Such a file keeps the hash that the parse cache set
-// (`ParsedSourceFile::hash`, `parse_cache_hash`); the root config has none.
+// (`SourceFile::hash`, `parse_cache_hash`); the root config has none.
 // The encode of a lease reads it from the lease's record
 // (`encode_parsed_source_file`), with no lookup.
 fn source_file_content_hash(source_file: Node) -> Uint128 {
@@ -395,7 +395,7 @@ fn source_file_content_hash(source_file: Node) -> Uint128 {
 // PORT: for a parse cache file this equals the program branch of
 // `source_file_content_hash` (`source_hash()`), since the parse cache always
 // sets `hash` (project/parsecache.rs).
-fn parse_cache_hash(parsed: &ParsedSourceFile) -> Uint128 {
+fn parse_cache_hash(parsed: &SourceFile) -> Uint128 {
     parsed
         .hash
         .get()
@@ -413,13 +413,13 @@ fn uint128_of(h: u128) -> Uint128 {
 /// The parsed-file record that holds the Go `SourceFile` fields
 /// `ParseOptions()`, `NodeCount` and `TextCount`, or None.
 // PORT: Go keeps these fields on the SourceFile node. ts_goport keeps them in
-// `ParsedSourceFile`, which the language server programs hold. A file that
+// `SourceFile`, which the language server programs hold. A file that
 // is parsed outside a program (Go `parser.ParseSourceFile`) has the parse
 // that `program::note_parsed_source_file` recorded. A factory SourceFile has
 // none. A leased file of an api `createSourceFile` does not use this lookup:
 // its lease holds the record, also after the program that loaded the file is
 // released (`encode_parsed_source_file`).
-fn parsed_source_file_of(source_file: Node) -> Option<Rc<ParsedSourceFile>> {
+fn parsed_source_file_of(source_file: Node) -> Option<Arc<SourceFile>> {
     if source_file.is_nil() || is_synthetic_node(source_file) {
         return None;
     }
@@ -441,14 +441,14 @@ fn source_file_node_count(source_file: Node) -> usize {
 // PORT: Go reads them from the `*ast.SourceFile`. A published file has them
 // in its `GoFile` (`source_file_info`). A file that is parsed outside a
 // program (Go `parser.ParseSourceFile`, as the encoder tests do) is not
-// published and has no `GoFile`; its `ParsedSourceFile` has them. The
+// published and has no `GoFile`; its `SourceFile` has them. The
 // leased file of an api `createSourceFile` is published, but its encode
-// reads the `ParsedSourceFile` that the lease holds, as Go reads the leased
+// reads the `SourceFile` that the lease holds, as Go reads the leased
 // object. The `GoFile` has copies of the same lists
 // (`program_file_info`), so the output is the same.
 enum SourceFileFields {
     Published(FileRef<SourceFileInfo>),
-    Parsed(Rc<ParsedSourceFile>),
+    Parsed(Arc<SourceFile>),
 }
 
 /// The same field of either `SourceFileFields` variant.
@@ -511,7 +511,7 @@ impl SourceFileFields {
 // PORT: Go reads the fields from the `*ast.SourceFile`. The leased file of
 // an api `createSourceFile` has them in its record, as Go has them on the
 // leased object, so its encode reads them there.
-fn source_file_fields(sf: Node, given: Option<&Rc<ParsedSourceFile>>) -> SourceFileFields {
+fn source_file_fields(sf: Node, given: Option<&Arc<SourceFile>>) -> SourceFileFields {
     if let Some(file) = given {
         return SourceFileFields::Parsed(Rc::clone(file));
     }
@@ -547,7 +547,7 @@ pub fn source_file_hash(source_file: Node) -> String {
 /// Go `SourceFileHash(sourceFile)` of the file of a parse record that the
 /// caller holds (a lease, ts#64518). A lease's file can be in no program, so
 /// the hash comes from the record, as `encode_parsed_source_file` reads it.
-pub fn parsed_source_file_hash(parsed: &ParsedSourceFile) -> String {
+pub fn parsed_source_file_hash(parsed: &SourceFile) -> String {
     let h = if parsed.hash.get().is_some() {
         parse_cache_hash(parsed)
     } else {
@@ -722,10 +722,10 @@ pub fn encode_source_file(source_file: Node) -> Result<(Vec<u8>, Rc<NodeIndexTab
 /// holds: the leased file of api/session.go:1876 encodeLeasedSourceFile.
 // PORT: Go reads `Hash` and `ParseOptions()` from the leased
 // `*ast.SourceFile` (api/encoder/encoder.go:595-596). The lease holds the
-// `ParsedSourceFile`, so the encoder reads them from it. A lookup by the root
+// `SourceFile`, so the encoder reads them from it. A lookup by the root
 // node finds no record once the program that loaded the file is released.
 pub fn encode_parsed_source_file(
-    file: &Rc<ParsedSourceFile>,
+    file: &Arc<SourceFile>,
 ) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
     encode_source_file_of(file.root, Some(file))
 }
@@ -734,7 +734,7 @@ pub fn encode_parsed_source_file(
 /// the caller has it.
 fn encode_source_file_of(
     source_file: Node,
-    parsed: Option<&Rc<ParsedSourceFile>>,
+    parsed: Option<&Arc<SourceFile>>,
 ) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
     let (data, node_table) = encode_tree(source_file, source_file, parsed)?;
     let node_table = crate::ast::source_file_ls::source_file_get_or_compute_data(
@@ -804,7 +804,7 @@ impl EncodeTreeState {
 fn encode_tree(
     root_node: Node,
     source_file: Node,
-    given: Option<&Rc<ParsedSourceFile>>,
+    given: Option<&Arc<SourceFile>>,
 ) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
     let parsed = given
         .cloned()
@@ -1503,7 +1503,7 @@ pub fn get_node_data(
     position_map: &PositionMap,
     extended_data: &mut Vec<u8>,
     structured_data: &mut Vec<u8>,
-    given: Option<&Rc<ParsedSourceFile>>,
+    given: Option<&Arc<SourceFile>>,
 ) -> u32 {
     let t = get_node_data_type(node);
     match t {
@@ -1537,7 +1537,7 @@ pub fn record_extended_data_source_file(
     position_map: &PositionMap,
     extended_data: &mut Vec<u8>,
     structured_data: &mut Vec<u8>,
-    given: Option<&Rc<ParsedSourceFile>>,
+    given: Option<&Arc<SourceFile>>,
 ) {
     let sf = node;
     let fields = source_file_fields(sf, given);
@@ -2179,7 +2179,7 @@ module.exports.z = "z";
         };
         let script_kind = crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name);
         let file = {
-            let _scope = freeable.then(crate::ast::store::enter_owned_parse);
+            let _scope = freeable.then(crate::ast::enter_owned_parse);
             parse_source_file(
                 &options,
                 FileText::new(text.to_string(), freeable),

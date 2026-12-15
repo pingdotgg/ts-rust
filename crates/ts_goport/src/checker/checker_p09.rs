@@ -122,7 +122,7 @@ impl Checker {
             // Program method, ported as a free function; `Path()` reads the
             // `SourceFileInfo.path` field.
             let redirect = get_project_reference_from_output_dts(
-                &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
             );
             if const_enum_declaration
                 .flags()

@@ -69,7 +69,7 @@ impl SupplementalReferencesTransformer {
                 );
             };
             let file_name = tspath::ensure_path_is_non_module_name(&relative_path);
-            update_synthetic_source_file(source_file, |d| {
+            update_source_file_info(source_file, |d| {
                 d.referenced_files.push(FileReference {
                     range: TextRange::new(-1, -1),
                     file_name,

@@ -650,7 +650,7 @@ pub fn new_file_symbol_response(symbol: SymbolId) -> SymbolResponse {
 /// the lease's parse record, as in `handle_get_cached_source_file`.
 pub fn new_leased_file_symbol_response(
     symbol: SymbolId,
-    parsed: &crate::frontend::parser::ParsedSourceFile,
+    parsed: &SourceFile,
 ) -> SymbolResponse {
     file_symbol_response(symbol, |file| {
         go_assert!(
@@ -768,7 +768,7 @@ pub fn new_source_file_descriptor(source_file: Node) -> SourceFileDescriptor {
 /// `new_source_file_descriptor` of the file of a parse record that the
 /// caller holds (a lease).
 pub fn new_parsed_source_file_descriptor(
-    parsed: &crate::frontend::parser::ParsedSourceFile,
+    parsed: &SourceFile,
 ) -> SourceFileDescriptor {
     let parse_options = &parsed.parse_options;
     let mut parse_options_key: u32 = 0;
@@ -5216,7 +5216,7 @@ mod textedit_tests {
     // Go: api/session_textedit_test.go:14 TestToAPITextEditsUsesOriginalCoordinates
     // PORT: Go sets the info on the parsed `*ast.SourceFile`. Here the parse
     // is recorded (`program::note_parsed_source_file`) and the info is set on
-    // the `ParsedSourceFile`, as the content mapper transform does.
+    // the `SourceFile`, as the content mapper transform does.
     #[test]
     fn test_to_api_text_edits_uses_original_coordinates() {
         let source_file = Rc::new(parser::parse_source_file(

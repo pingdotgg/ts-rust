@@ -359,7 +359,7 @@ impl IncludeProcessor {
     ) -> Option<Vec<Diagnostic>> {
         // PORT: Go `file ast.HasFileName` is the redirect file or the source
         // file. Both are kept, and `file_name`/`path` read the one that is set.
-        let mut source_file: Option<Rc<ParsedSourceFile>> = None;
+        let mut source_file: Option<Arc<SourceFile>> = None;
         let redirects_file: Option<&RedirectsFile> = program
             .redirect_files_by_path
             .as_ref()

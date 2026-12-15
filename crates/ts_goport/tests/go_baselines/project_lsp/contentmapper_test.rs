@@ -13,7 +13,7 @@ use std::sync::{Arc, Once};
 
 use ts_goport::contentmapper::{self, ProcessExitState};
 use ts_goport::frontend::compiler::NewProgram;
-use ts_goport::frontend::parser::ParsedSourceFile;
+use ts_goport::ast::SourceFile;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::gostd::{GoError, strconv};
 use ts_goport::ipc;
@@ -178,7 +178,7 @@ fn write_file(utils: &SessionUtils, path: &str, content: &str) {
 }
 
 /// Go `program.GetSourceFile(name)`, which must not be nil.
-fn source_file(program: &NewProgram, name: &str) -> Rc<ParsedSourceFile> {
+fn source_file(program: &NewProgram, name: &str) -> Arc<SourceFile> {
     program
         .get_source_file(name)
         .unwrap_or_else(|| panic!("expected {name} in the program"))

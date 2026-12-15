@@ -7,7 +7,7 @@ use ts_goport::prelude::*;
 /// Go `file.LanguageVariant` of a parsed or factory SourceFile.
 fn language_variant(file: Node) -> LanguageVariant {
     if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| d.language_variant);
+        return with_source_file_info(file, |d| d.language_variant);
     }
     source_file_language_variant(file)
 }

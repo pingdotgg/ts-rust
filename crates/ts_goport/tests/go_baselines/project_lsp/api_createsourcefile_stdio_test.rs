@@ -18,7 +18,7 @@ use ts_goport::api::{
     SourceFileLeaseID, SourceFileResponse, UpdateSnapshotParams,
 };
 use ts_goport::core::Node;
-use ts_goport::frontend::parser::ParsedSourceFile;
+use ts_goport::ast::SourceFile;
 use ts_goport::program::ls_program;
 
 use super::api_util::{doc, nil_error, project_program, snapshot_of};
@@ -180,7 +180,7 @@ child_test! {
             nil_error(session.create_source_file(A_FILE, A_TEXT, &CreateSourceFileOptions::default()));
         assert_eq!(lease.source_file(), loaded, "the lease shares the program's parse");
 
-        let mut record = ParsedSourceFile::clone(lease.parsed_source_file());
+        let mut record = SourceFile::clone(lease.parsed_source_file());
         record.ambient_module_names.push(PROBE.to_string());
         let (changed, _) = nil_error(encode_parsed_source_file(&Rc::new(record)));
         let (plain, _) = nil_error(encode_parsed_source_file(lease.parsed_source_file()));

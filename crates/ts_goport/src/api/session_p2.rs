@@ -16,7 +16,7 @@ use crate::frontend::compiler;
 use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::core_ls_ext::{diff_maps, diff_ordered_maps};
 use crate::frontend::json_ext::AnyValue;
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::frontend::tspath;
 use crate::frontend::vfs::Fs as _;
 use crate::gostd::{self, Context, GoError, errors};
@@ -2201,7 +2201,7 @@ pub fn compute_snapshot_changes(
                 return;
             }
             // PORT: a nil Go map is an empty map here.
-            let empty: FxHashMap<tspath::Path, Rc<ParsedSourceFile>> = FxHashMap::default();
+            let empty: FxHashMap<tspath::Path, Arc<SourceFile>> = FxHashMap::default();
             let old_files = match &old_program {
                 Some(p) => p.files_by_path(),
                 None => &empty,
@@ -2213,14 +2213,14 @@ pub fn compute_snapshot_changes(
             let mut project_changes = ProjectFileChanges::default();
             {
                 // PORT: Go map order is random; the port uses FxHashMap order.
-                let mut on_removed = |path: &tspath::Path, _: &Rc<ParsedSourceFile>| {
+                let mut on_removed = |path: &tspath::Path, _: &Arc<SourceFile>| {
                     project_changes.deleted_files.push(path.clone());
                 };
                 let mut on_changed =
-                    |path: &tspath::Path, _: &Rc<ParsedSourceFile>, _: &Rc<ParsedSourceFile>| {
+                    |path: &tspath::Path, _: &Arc<SourceFile>, _: &Arc<SourceFile>| {
                         project_changes.changed_files.push(path.clone());
                     };
-                diff_maps::<tspath::Path, Rc<ParsedSourceFile>>(
+                diff_maps::<tspath::Path, Arc<SourceFile>>(
                     old_files,
                     new_files,
                     None, // onAdded: new file in project, not a change.

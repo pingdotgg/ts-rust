@@ -2,7 +2,7 @@
 //! `encodeLeasedSourceFile` (api/session.go:1876) encodes the leased
 //! `*ast.SourceFile`, and the encoder reads its `Hash` and `ParseOptions()`
 //! (api/encoder/encoder.go:595-596). The port keeps both in the
-//! `ParsedSourceFile` that the lease holds, and the encoder reads them there.
+//! `SourceFile` that the lease holds, and the encoder reads them there.
 //! These tests cover the leases that a lookup by the root node does not find:
 //! - a freeable parse outside a program: in a language server process a new
 //!   parse of a path that the server published is a freeable file version
@@ -33,7 +33,7 @@ use ts_goport::ast::{
 };
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::json_ext::AnyValue;
-use ts_goport::frontend::parser::ParsedSourceFile;
+use ts_goport::ast::SourceFile;
 use ts_goport::gostd;
 use ts_goport::program::ls_program;
 use ts_goport::project::{self, SourceFileLease};
@@ -124,7 +124,7 @@ fn program_parse(
     project_session: &Rc<project::Session>,
     u: &str,
     file_name: &str,
-) -> Rc<ParsedSourceFile> {
+) -> Arc<SourceFile> {
     let program = program(project_session, u);
     project_session.wait_for_background_tasks();
     program

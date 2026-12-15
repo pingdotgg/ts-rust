@@ -1,7 +1,7 @@
 //! Port of Go `internal/project/refcountcache_test.go` (`TestRefCountingCaches`).
 //!
 //! PORT: Go `file.Hash` is `xxh3_128(file.Text())` for a program file (see
-//! `project::parsecache::HashedSourceFile`); the Rust `ParsedSourceFile`
+//! `project::parsecache::HashedSourceFile`); the Rust `SourceFile`
 //! has no hash field, so `key` computes it.
 
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use ts_goport::ast::{ContentMapperSourceFileInfo, source_file_info, source_file_
 use ts_goport::contentmapper::SourceFiles;
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::compiler::DuplicateSourceFile;
-use ts_goport::frontend::parser::{self, ParsedSourceFile, SourceFileParseOptions};
+use ts_goport::frontend::parser::{self, SourceFile, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::gostd::GoError;
@@ -314,7 +314,7 @@ fn setup(files: FileMap) -> Rc<Session> {
 }
 
 /// Go `NewParseCacheKey(f.ParseOptions(), f.Hash, f.ScriptKind)`.
-fn key(f: &ParsedSourceFile) -> ParseCacheKey {
+fn key(f: &SourceFile) -> ParseCacheKey {
     new_parse_cache_key(
         f.parse_options(),
         xxhash_rust::xxh3::xxh3_128(f.text.as_bytes()),

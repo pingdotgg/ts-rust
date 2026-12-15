@@ -468,7 +468,7 @@ pub fn check_cannot_see_outputs() -> bool {
     let files = source_files();
     if !output_dirs.is_empty()
         && files.iter().any(|&file| {
-            let path = Path(source_file_info(file).path.clone());
+            let path = Path(source_file_info(file).path().clone());
             output_dirs.iter().any(|dir| dir.contains_path(&path))
         })
     {
@@ -485,8 +485,8 @@ pub fn check_cannot_see_outputs() -> bool {
         }
         let info = source_file_info(file);
         let synthetic = [
-            get_import_helpers_import_specifier(&info.path),
-            get_jsx_runtime_import_specifier(&info.path).1,
+            get_import_helpers_import_specifier(&info.path()),
+            get_jsx_runtime_import_specifier(&info.path()).1,
         ];
         info.imports
             .iter()

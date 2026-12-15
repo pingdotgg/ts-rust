@@ -1840,7 +1840,7 @@ impl Binder {
         let mut this_node_or_any_subnodes_has_error = self
             .node_flags(node)
             .intersects(NodeFlags::THIS_NODE_HAS_ERROR);
-        if (kind as u16) > (SyntaxKind::LAST_TOKEN as u16) {
+        if kind > SyntaxKind::LAST_TOKEN {
             let save_seen_parse_error = self.seen_parse_error;
             self.seen_parse_error = false;
             let container_flags = get_container_flags_of_kind(node, kind);

@@ -21,7 +21,6 @@ use super::util::{
     can_produce_diagnostics_kind, is_declaration_and_not_visible, is_enclosing_declaration_kind,
     needs_scope_marker,
 };
-use crate::ast::visitor::syntax_list_children;
 use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFlags};
 use crate::frontend::tspath;
 use crate::prelude::*;
@@ -450,7 +449,7 @@ impl DeclarationTransformer {
         let (cjs_walk, expando_walk) = if is_synthetic_node(node) {
             (true, true)
         } else {
-            let cjs = source_file_info(node).common_js_module_indicator.is_some();
+            let cjs = source_file(node).common_js_module_indicator().is_some();
             let expando = node
                 .go_file()
                 .file_bind
@@ -474,7 +473,7 @@ impl DeclarationTransformer {
         // `combinedStatements.Loc = statements.Loc` makes the list again. The
         // list is always new here, so no other holder sees the change.
         combined_statements =
-            new_synthetic_node_list(&combined_statements.nodes().to_vec(), statements.loc());
+            self.factory().new_node_list_with_loc(&combined_statements.nodes(), statements.loc());
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
                 let export_equals = {
@@ -502,7 +501,7 @@ impl DeclarationTransformer {
                 let mut new_list = combined_statements.nodes().to_vec();
                 new_list.push(marker);
                 // PORT: Go `NewNodeList(newList)` then `withMarker.Loc = combinedStatements.Loc`.
-                let with_marker = new_synthetic_node_list(&new_list, combined_statements.loc());
+                let with_marker = self.factory().new_node_list_with_loc(&new_list, combined_statements.loc());
                 combined_statements = with_marker;
             }
         }
@@ -518,7 +517,7 @@ impl DeclarationTransformer {
         let referenced_files = self.get_referenced_files(&output_file_path);
         // PORT: the result is always a new factory SourceFile (the statement
         // list above is always new), so the Go field writes go to its slot.
-        update_synthetic_source_file(result, |d| {
+        update_source_file_info(result, |d| {
             d.lib_reference_directives = lib_reference_directives;
             d.type_reference_directives = type_reference_directives;
             d.is_declaration_file = true;
@@ -586,7 +585,7 @@ impl DeclarationTransformer {
                 continue; // deleted
             }
             if replacement.kind() == SyntaxKind::SyntaxList {
-                let children = syntax_list_children(replacement);
+                let children = replacement.syntax_children();
                 if !self.needs_scope_fix_marker || !self.result_has_external_module_indicator {
                     for &elem in &children {
                         if needs_scope_marker(elem) {
@@ -979,7 +978,7 @@ fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
 pub(crate) fn node_or_syntax_list_children(node: Node) -> Vec<Node> {
     if is_syntax_list(node) {
-        return syntax_list_children(node);
+        return node.syntax_children();
     }
     vec![node]
 }

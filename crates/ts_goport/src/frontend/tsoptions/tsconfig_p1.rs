@@ -1295,7 +1295,7 @@ pub fn parse_config_file_text_to_json(
     .root;
     let (config, mut errors) =
         convert_config_file_to_object(json_source_file /*jsonConversionNotifier*/, None);
-    let diagnostics = parsed_source_file_diagnostics(json_source_file);
+    let diagnostics = source_file_diagnostics(json_source_file);
     if !diagnostics.is_empty() {
         errors = vec![diagnostics[0].clone()];
     }

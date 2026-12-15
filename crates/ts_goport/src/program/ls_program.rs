@@ -45,7 +45,7 @@ use crate::emitter::program_emit::{EmitOptions, EmitResult, combine_emit_results
 use crate::frontend::compiler::{CompilerHost, NewProgram, ProgramOptions};
 use crate::frontend::module;
 use crate::frontend::outputpaths::ForceEmitPaths;
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::frontend::tspath;
 use crate::gostd::Context;
 use std::cell::{Cell, OnceCell};
@@ -262,12 +262,12 @@ pub fn version_tables_reused(version: &'static GoProgram) -> bool {
 
 /// The parsed file whose root is `file`, from any program made here that
 /// is not released, or None. Go `*ast.SourceFile` is one object in every
-/// program that has it; here the programs hold the `ParsedSourceFile`.
+/// program that has it; here the programs hold the `SourceFile`.
 /// A file that is not published yet (Go `parser.ParseSourceFile` outside a
 /// program) has the parse that `program::note_parsed_source_file` recorded
 /// on this thread, and so does such a file after a publish that gave it no
 /// program.
-pub fn parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
+pub fn parsed_source_file(file: Node) -> Option<Arc<SourceFile>> {
     if !crate::ast::is_published(file.file_index()) {
         return super::go_frontend::unpublished_parsed_source_file(file.file_index())
             .filter(|parsed| parsed.root == file);
@@ -289,9 +289,9 @@ pub fn parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
 // server programs (project/parsecache.go `NewParseCache`,
 // project/compilerhost.go `GetContentMappedSourceFiles`). The api encoder
 // (`source_file_content_hash`) uses this to write Hash 0 for other parses.
-pub fn program_parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
+pub fn program_parsed_source_file(file: Node) -> Option<Arc<SourceFile>> {
     let go_file = crate::ast::try_go_file(file.file_index())?;
-    let path = tspath::Path(go_file.info.path.clone());
+    let path = tspath::Path(go_file.info.path().clone());
     let programs: Vec<Rc<NewProgram>> = PROGRAM_CHECKERS.with(|programs| {
         programs
             .borrow()
@@ -497,7 +497,7 @@ pub fn update_program(
     new_host: Rc<dyn CompilerHost>,
     create_checker_pool: Option<CreateCheckerPool>,
     create_module_resolver: Option<Rc<dyn Fn(module::ResolverOptions) -> Rc<dyn module::Resolver>>>,
-) -> (Rc<NewProgram>, Option<Rc<ParsedSourceFile>>, bool) {
+) -> (Rc<NewProgram>, Option<Arc<SourceFile>>, bool) {
     let old = PROGRAM_CHECKERS.with(|programs| programs.borrow().get(&program_key(p)).cloned());
     let (result, new_file, reused) = {
         let _scope = crate::core::enter_program(None);
@@ -964,7 +964,7 @@ struct SplitSize {
 }
 
 impl SplitSize {
-    fn of(file: &ParsedSourceFile) -> Self {
+    fn of(file: &SourceFile) -> Self {
         SplitSize {
             node_count: file.node_count as i64,
             text_len: file.text.len() as i64,
@@ -1762,7 +1762,7 @@ pub fn skip_type_checking(p: &NewProgram, source_file: Node, ignore_no_check: bo
     let _program = enter(p);
     let options = p.options();
     let info = source_file_info(source_file);
-    let path = tspath::Path(info.path.clone());
+    let path = tspath::Path(info.path().clone());
     (!ignore_no_check && options.no_check.is_true())
         || options.skip_lib_check.is_true() && info.is_declaration_file
         || options.skip_default_lib_check.is_true() && p.is_source_file_default_library(&path)

@@ -410,7 +410,7 @@ impl Checker {
                 // IsJsxOpeningFragment, IsImportEqualsDeclaration, IsExportSpecifier,
                 // CanHaveDecorators). These are all pure kind tests. The side-effect calls,
                 // their order and the returns are Go's.
-                let loc = NodeRef::new(location);
+                let loc = location;
                 if loc.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
                     // We cannot answer semantic questions within a with block, do not proceed any further
                     return;
@@ -420,12 +420,12 @@ impl Checker {
                     // Go 28843. isJsxIntrinsicTagName (checker/utilities.go:1238) is false for every
                     // other kind, and IsJsxTagName (ast/utilities.go:1391) only reads.
                     let parent = loc.parent();
-                    if is_jsx_tag_name_of(location, parent) && is_jsx_intrinsic_tag_name(location) {
+                    if is_jsx_tag_name(location) && is_jsx_intrinsic_tag_name(location) {
                         return; // builtin JSX tag names aren't real type refs by most metrics, but are expressions, so must be filtered
                     }
                     if kind == SyntaxKind::Identifier {
                         let parent_kind = parent.kind();
-                        let parent_node = parent.node();
+                        let parent_node = parent;
                         // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
                         // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
                         // checks the initializer and never resolves the property name, so resolving it here would report a spurious
@@ -536,7 +536,7 @@ impl Checker {
                         // Identifiers in expression contexts are emitted, so we need to follow their referenced aliases and mark them as used
                         // Some non-expression identifiers are also treated as expression identifiers for this purpose, eg, `a` in `b = {a}` or `q` in `import r = q`
                         // This is the exception, rather than the rule - most non-expression identifiers are declaration names.
-                        if (is_expression_node_ref(loc)
+                        if (is_expression_node(loc)
                             || parent_kind == SyntaxKind::ShorthandPropertyAssignment)
                             && should_mark_identifier_alias_referenced(location)
                         {
@@ -641,19 +641,18 @@ impl Checker {
 // walk then reads it again. Here the parent is read once per step and is
 // the next node.
 pub fn is_export_or_export_expression(location: Node) -> bool {
-    let mut n = NodeRef::new(location);
+    let mut n = location;
     while n.is_some() {
         let parent = n.parent();
-        match parent.kind_or_unknown() {
+        match parent.kind() {
             // `is_any_export_assignment(parent)`.
             SyntaxKind::ExportAssignment => {
-                if parent.expression() == n.node() && is_entity_name_expression(n.node()) {
+                if parent.expression() == n && is_entity_name_expression(n) {
                     return true;
                 }
             }
             SyntaxKind::ExportSpecifier => {
-                let parent = parent.node();
-                if parent.name() == n.node() || parent.property_name() == n.node() {
+                if parent.name() == n || parent.property_name() == n {
                     return true;
                 }
             }
@@ -1112,7 +1111,7 @@ impl Checker {
             .external_helpers_module
             .is_nil()
         {
-            let location = get_import_helpers_import_specifier(&source_file_info(file).path);
+            let location = get_import_helpers_import_specifier(&source_file_info(file).path());
             let mut helpers_module = self.resolve_external_module(
                 location,
                 EXTERNAL_HELPERS_MODULE_NAME_TEXT,
@@ -1138,12 +1137,7 @@ impl Checker {
         {
             return;
         }
-        let decorators = node.decorators();
-        let first_decorator = if decorators.is_empty() {
-            Node::NIL
-        } else {
-            decorators.get(0)
-        };
+        let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
         if first_decorator.is_nil() {
             return;
         }

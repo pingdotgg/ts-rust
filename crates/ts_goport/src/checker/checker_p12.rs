@@ -85,21 +85,9 @@ impl Checker {
         let mut target_parameter_count: i32 = 0;
         while (target_parameter_count as usize) < parameters.len() {
             let param = parameters.get(target_parameter_count as usize);
-            // PERF: portonly1 item 6. Go reads the three fields of the
-            // parameter struct (checker.go:10564 isAritySmaller); `parameter_parts`
-            // reads them with one node data load, not one lookup each.
-            let stops = match parameter_parts(param) {
-                Some(parts) => {
-                    parts.initializer.is_some()
-                        || parts.question_token.is_some()
-                        || parts.dot_dot_dot_token.is_some()
-                }
-                None => {
-                    param.initializer().is_some()
-                        || param.question_token().is_some()
-                        || has_dot_dot_dot_token(param)
-                }
-            };
+            let stops = param.initializer().is_some()
+                || param.question_token().is_some()
+                || has_dot_dot_dot_token(param);
             if stops {
                 break;
             }
@@ -875,7 +863,7 @@ impl Checker {
             // PORT: Go `ast.GetSourceFileOfNode(node).Path()` is the SourceFile
             // `path` field, read through `source_file_info`.
             let source_file_meta_data =
-                get_source_file_meta_data(&source_file_info(get_source_file_of_node(node)).path);
+                get_source_file_meta_data(&source_file_info(get_source_file_of_node(node)).path());
             if source_file_meta_data.implied_node_format != ModuleKind::ES_NEXT {
                 self.error(
                     node,
@@ -1336,7 +1324,7 @@ impl Checker {
     pub fn check_synthetic_expression(&mut self, node: Node) -> TypeId {
         // PORT: Go `node.AsSyntheticExpression().Type.(*Type)` is kept in the
         // synthetic node slot and read with `synthetic_expression_type`.
-        let t: TypeId = synthetic_expression_type(node);
+        let t: TypeId = node.synthetic_type();
         if node.is_spread() {
             let number_type = self.number_type;
             return self.get_indexed_access_type(t, number_type);
@@ -1613,6 +1601,6 @@ impl Checker {
 // parent step of a `NodeRef` walk.
 #[inline]
 pub fn node_parent_and_kind(node: Node) -> (Node, SyntaxKind) {
-    let parent = NodeRef::new(node).parent();
-    (parent.node(), parent.kind_or_unknown())
+    let parent = node.parent();
+    (parent, parent.kind())
 }

@@ -354,13 +354,7 @@ pub fn get_members_of_declaration(node: Node) -> Vec<Node> {
 // Go: checker/utilities.go:1229 isInRightSideOfImportOrExportAssignment
 // PERF: noderef1 G1. The parents are read through views (`NodeRef`): one
 // registry lookup for the node, none for a parent in its store.
-pub fn is_in_right_side_of_import_or_export_assignment(node: Node) -> bool {
-    is_in_right_side_of_import_or_export_assignment_ref(NodeRef::new(node))
-}
-
-/// `is_in_right_side_of_import_or_export_assignment` on the view of the
-/// node.
-pub fn is_in_right_side_of_import_or_export_assignment_ref(mut node: NodeRef) -> bool {
+pub fn is_in_right_side_of_import_or_export_assignment(mut node: Node) -> bool {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
         node = parent;
@@ -368,8 +362,8 @@ pub fn is_in_right_side_of_import_or_export_assignment_ref(mut node: NodeRef) ->
     }
 
     match parent.kind() {
-        SyntaxKind::ImportEqualsDeclaration => parent.node().module_reference() == node.node(),
-        SyntaxKind::ExportAssignment => parent.expression() == node.node(),
+        SyntaxKind::ImportEqualsDeclaration => parent.module_reference() == node,
+        SyntaxKind::ExportAssignment => parent.expression() == node,
         _ => false,
     }
 }
@@ -397,12 +391,7 @@ pub fn get_containing_object_literal(f: Node) -> Node {
 }
 
 // Go: checker/utilities.go:1253 isImportTypeQualifierPart
-pub fn is_import_type_qualifier_part(node: Node) -> Node {
-    is_import_type_qualifier_part_ref(NodeRef::new(node))
-}
-
-/// `is_import_type_qualifier_part` on the view of the node.
-pub fn is_import_type_qualifier_part_ref(mut node: NodeRef) -> Node {
+pub fn is_import_type_qualifier_part(mut node: Node) -> Node {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
         node = parent;
@@ -411,23 +400,17 @@ pub fn is_import_type_qualifier_part_ref(mut node: NodeRef) -> Node {
 
     if parent.is_some()
         && parent.kind() == SyntaxKind::ImportType
-        && parent.node().qualifier() == node.node()
+        && parent.qualifier() == node
     {
-        return parent.node();
+        return parent;
     }
 
     Node::NIL
 }
 
 // Go: checker/utilities.go:1267 isInNameOfExpressionWithTypeArgumentsOrHeritageTypeReference
-pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(node: Node) -> bool {
-    is_in_name_of_expression_with_type_arguments_or_heritage_type_reference_ref(NodeRef::new(node))
-}
-
-/// `is_in_name_of_expression_with_type_arguments_or_heritage_type_reference`
-/// on the view of the node.
-pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference_ref(
-    mut node: NodeRef,
+pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(
+    mut node: Node,
 ) -> bool {
     let mut parent = node.parent();
     while matches!(
@@ -439,7 +422,7 @@ pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference_r
     }
 
     parent.kind() == SyntaxKind::ExpressionWithTypeArguments
-        || is_name_of_heritage_clause_type_reference_ref(node)
+        || is_name_of_heritage_clause_type_reference(node)
 }
 
 impl Checker {
@@ -548,7 +531,7 @@ fn get_super_container(mut node: Node, stop_on_functions: bool) -> Node {
 // (`is_part_of_type_node_of`). The walk and its order are Go's.
 pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
     fn traverse(node: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
-        let view = NodeRef::new(node);
+        let view = node;
         let kind = view.kind();
         match kind {
             SyntaxKind::YieldExpression => {
@@ -585,7 +568,7 @@ pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bo
                         // first descending into the class. This is by design.
                         return traverse(node.name().expression(), visitor);
                     }
-                } else if !is_part_of_type_node_of(view, kind) {
+                } else if !is_part_of_type_node(view) {
                     // This is the general case, which should include mostly expressions and statements.
                     // Also includes NodeArrays.
                     return node.for_each_child(&mut |child: Node| traverse(child, visitor));
@@ -1576,7 +1559,7 @@ pub fn create_mode_mismatch_details(_program: &GoProgram, file: Node) -> Diagnos
     } else {
         ""
     };
-    let meta = get_source_file_meta_data(&source_file_info(file).path);
+    let meta = get_source_file_meta_data(&source_file_info(file).path());
     let package_json_type = &meta.package_json_type;
     let package_json_directory = &meta.package_json_directory;
 

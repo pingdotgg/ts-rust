@@ -425,7 +425,7 @@ impl DeclarationTransformer {
             // and the Go node builder returns a nil slice when there are no
             // type parameters, so an empty Vec is Go nil.
             if !nodes.is_empty() {
-                type_parameters = new_synthetic_node_list(&nodes, node.loc());
+                type_parameters = self.factory().new_node_list_with_loc(&nodes, node.loc());
             }
         }
 
@@ -985,12 +985,12 @@ impl DeclarationTransformer {
             f.new_module_block(f.new_node_list(&[])),
         );
         set_node_parent(synthesized_namespace, self.enclosing_declaration);
-        set_node_symbol(synthesized_namespace, host);
+        synthesized_namespace.set_symbol(host);
         // Go: containerData.Locals = make(ast.SymbolTable, 0); Locals[localName.Text()] = symbol
         let locals = self
             .resolver
             .make_symbol_table(&[(local_name.text(), symbol)]);
-        set_node_locals(synthesized_namespace, locals);
+        synthesized_namespace.set_locals(locals);
 
         let old_enclosing = self.enclosing_declaration;
         self.enclosing_declaration = synthesized_namespace;
@@ -1057,7 +1057,7 @@ impl DeclarationTransformer {
                 modifier_flags,
                 &mut |k| f.new_modifier(k),
             ));
-            set_node_modifiers(decl, modifiers);
+            decl.set_modifiers(modifiers);
         }
     }
 
@@ -1212,7 +1212,7 @@ impl DeclarationTransformer {
             let mut host: Vec<Node> = Vec::new();
             if n.is_some() && n.kind() == SyntaxKind::SyntaxList {
                 // find the first named syntax list element and use its' name & modifiers
-                for c in syntax_list_children(n) {
+                for c in n.syntax_children() {
                     if c.name().is_some() {
                         name = f.clone_node(c.name());
                         if c.modifiers().is_some() {
@@ -1221,7 +1221,7 @@ impl DeclarationTransformer {
                         break;
                     }
                 }
-                host = syntax_list_children(n);
+                host = n.syntax_children();
             } else if n.is_some() {
                 name = f.clone_node(n.name());
                 if n.modifiers().is_some() {

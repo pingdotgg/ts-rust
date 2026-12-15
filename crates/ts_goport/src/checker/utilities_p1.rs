@@ -597,17 +597,11 @@ impl Checker {
         let has_declaration = !declarations.is_empty();
         let declaration = declarations.first().copied().unwrap_or(Node::NIL);
         let (file, file_index, pos, order) = if declaration.is_some() {
-            // PERF: noderef1 G2. The file and the position through one view
-            // (`NodeRef`).
-            let declaration_ref = NodeRef::new(declaration);
-            let file = declaration_ref
-                .source_file_root()
-                .unwrap_or_else(|| get_source_file_of_node(declaration));
-            debug_assert_eq!(file, get_source_file_of_node(declaration));
+            let file = get_source_file_of_node(declaration);
             if file != last_file.0 || file.is_nil() {
                 *last_file = (file, self.file_index_map.get(&file).copied().unwrap_or(-1));
             }
-            let pos = declaration_ref.loc().pos();
+            let pos = declaration.pos();
             if last_file.1 >= 0 {
                 // The sign bit flip maps `i32` order onto `u32` order.
                 let order =

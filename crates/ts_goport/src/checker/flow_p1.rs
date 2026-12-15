@@ -349,11 +349,7 @@ impl Checker {
         let node = flow.node();
         let (reference, reference_kind, declared_type) =
             (f.reference, f.reference_kind, f.declared_type);
-        // PERF: chkA. The kind of `node` is read once, for the match and the
-        // `for ... in` test below. noderef1 G2: through a view (`NodeRef`),
-        // which the `for ... in` test reads the grandparent with.
-        let node_ref = NodeRef::new(node);
-        let node_kind = node_ref.kind();
+        let node_kind = node.kind();
         // Assignments only narrow the computed type if the declared type is a union type. Thus, we
         // only need to evaluate the assigned type if the declared type is a union type.
         // PERF: this8000. See synthetic_access_memo_says_no.
@@ -442,7 +438,7 @@ impl Checker {
         }
         // for (const _ in ref) acts as a nonnull on ref
         if node_kind == SyntaxKind::VariableDeclaration && {
-            let grand_parent = node_ref.parent().parent();
+            let grand_parent = node.parent().parent();
             grand_parent.kind() == SyntaxKind::ForInStatement
                 && (self.is_matching_flow_reference(f, grand_parent.expression())
                     || self.optional_chain_contains_reference(grand_parent.expression(), reference))

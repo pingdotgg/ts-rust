@@ -247,7 +247,7 @@ impl AstDecoder<'_> {
             if kind == SyntaxKind::SourceFile as u32 {
                 let is_declaration_file =
                     NodeFlags(self.node_field(i, NODE_OFFSET_FLAGS)).intersects(NodeFlags::AMBIENT);
-                update_synthetic_source_file(node, |d| d.is_declaration_file = is_declaration_file);
+                update_source_file_info(node, |d| d.is_declaration_file = is_declaration_file);
             }
             self.nodes[i as usize] = node;
             i -= 1;
@@ -456,7 +456,7 @@ impl AstDecoder<'_> {
             .factory
             .new_source_file(file_name, &opts.path.0, text, stmts, end_of_file);
         // ts#64320
-        update_synthetic_source_file(node, |source_file| {
+        update_source_file_info(node, |source_file| {
             source_file.language_variant = language_variant;
             source_file.script_kind = script_kind;
         });

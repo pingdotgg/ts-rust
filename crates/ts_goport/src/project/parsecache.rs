@@ -118,13 +118,13 @@ pub fn content_mapped_parse_cache_key(
 
 // Go: project/parsecache.go:55 parseCacheKeyForFile (tsgo#4712)
 // parseCacheKeyForFile reconstructs the ordinary parse-cache key for a source file held by a program.
-pub fn parse_cache_key_for_file(file: &parser::ParsedSourceFile) -> ParseCacheKey {
+pub fn parse_cache_key_for_file(file: &SourceFile) -> ParseCacheKey {
     new_parse_cache_key(file.parse_options(), file.source_hash(), file.script_kind)
 }
 
 // Go: project/parsecache.go:59 contentMappedParseCacheKeyForFile (tsgo#4712)
 pub fn content_mapped_parse_cache_key_for_file(
-    file: &parser::ParsedSourceFile,
+    file: &SourceFile,
 ) -> ContentMappedParseCacheKey {
     ContentMappedParseCacheKey::new(file.content_mapper_parse_options(), file.source_hash())
 }
@@ -144,10 +144,10 @@ pub fn content_mapped_parse_cache_key_for_duplicate(
 
 /// The value the parse cache holds: Go `*ast.SourceFile` after
 /// `file.Hash = fh.Hash()`. The file has the hash too
-/// (`ParsedSourceFile::hash`).
+/// (`SourceFile::hash`).
 #[derive(Clone, Debug)]
 pub struct HashedSourceFile {
-    pub file: Rc<parser::ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub hash: u128,
     /// The references of `file` for the parse workers, made on first use
     /// (`refs`). The clones of one cache entry share it.
@@ -288,7 +288,7 @@ pub fn new_content_mapped_parse_cache(
 /// holds (project/compilerhost.go GetContentMappedSourceFiles). A
 /// content-mapped file's Go `Hash` is the hash of its cache key, not of its
 /// text.
-pub fn set_source_file_hash(file: &parser::ParsedSourceFile, hash: u128) {
+pub fn set_source_file_hash(file: &SourceFile, hash: u128) {
     file.hash.set(Some(hash));
 }
 
@@ -304,7 +304,7 @@ pub fn deref_content_mapped_file(
 
 /// Go `parseCache.Ref(NewParseCacheKey(file.ParseOptions(), file.Hash,
 /// file.ScriptKind))` for a program file or a duplicate source file.
-/// `hash` is Go `file.Hash` (`ParsedSourceFile::source_hash`).
+/// `hash` is Go `file.Hash` (`SourceFile::source_hash`).
 pub fn ref_program_file(
     cache: &ParseCache,
     options: &parser::SourceFileParseOptions,
@@ -363,10 +363,10 @@ impl ProgramFileRefs {
     pub fn new(
         parse_cache: &ParseCache,
         content_mapped_parse_cache: &ContentMappedParseCache,
-        files: &[Rc<parser::ParsedSourceFile>],
+        files: &[Arc<SourceFile>],
         take_refs: bool,
-        acquired: Option<&Rc<parser::ParsedSourceFile>>,
-        old: Option<(&[Rc<parser::ParsedSourceFile>], &ProgramFileRefs)>,
+        acquired: Option<&Arc<SourceFile>>,
+        old: Option<(&[Arc<SourceFile>], &ProgramFileRefs)>,
     ) -> ProgramFileRefs {
         let slots = files
             .iter()
@@ -423,7 +423,7 @@ impl ProgramFileRefs {
         &self,
         parse_cache: &ParseCache,
         content_mapped_parse_cache: &ContentMappedParseCache,
-        files: &[Rc<parser::ParsedSourceFile>],
+        files: &[Arc<SourceFile>],
     ) {
         // `zip` stops at the shorter list: a length mismatch would skip
         // derefs, so it must be the same program's files.

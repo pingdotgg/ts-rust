@@ -21,7 +21,7 @@ use ts_goport::ast::{
     get_reparsed_node_for_node, get_source_file_of_node, source_file_diagnostics,
     source_file_get_position_map,
 };
-use ts_goport::frontend::parser::{ParsedSourceFile, SourceFileParseOptions, parse_source_file};
+use ts_goport::frontend::parser::{SourceFile, SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::scanner::new_scanner;
 use ts_goport::frontend::tspath::Path;
 use ts_goport::prelude::*;
@@ -689,7 +689,7 @@ fn test_lazy_js_doc_before_publish_second_call_gives_the_same_nodes() {
 
 /// A TS file with one lazy JSDoc comment (on `f`) and one that the parser
 /// parses at once (on `g`, Go `withJSDoc`: it has `{@link}`).
-fn parse_lazy_js_doc_file() -> ParsedSourceFile {
+fn parse_lazy_js_doc_file() -> SourceFile {
     let source_text = "/** Lazy. */\nfunction f() {}\n/** See {@link f}. */\nfunction g() {}\n";
     let opts = SourceFileParseOptions {
         file_name: "/index.ts".to_string(),

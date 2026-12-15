@@ -952,7 +952,7 @@ impl Checker {
         );
         set_node_parent(reference.expression(), reference);
         set_node_parent(reference, constructor);
-        set_node_flow_node(reference, constructor.return_flow_node());
+        reference.set_flow_node(constructor.return_flow_node());
         let flow_type = self.get_flow_type_of_property(reference, symbol);
         if self.no_implicit_any
             && (flow_type == self.auto_type || flow_type == self.auto_array_type)
@@ -999,7 +999,7 @@ impl Checker {
             );
             set_node_parent(reference.expression(), reference);
             set_node_parent(reference, static_block);
-            set_node_flow_node(reference, static_block.return_flow_node());
+            reference.set_flow_node(static_block.return_flow_node());
             let flow_type = self.get_flow_type_of_property(reference, symbol);
             if self.no_implicit_any
                 && (flow_type == self.auto_type || flow_type == self.auto_array_type)

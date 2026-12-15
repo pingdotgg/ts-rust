@@ -44,7 +44,7 @@ use std::time::SystemTime;
 // PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero), as in
 // `vfs::FileInfo`.
 pub struct CachedSourceFile {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub mod_time: Option<SystemTime>,
 }
 
@@ -79,7 +79,7 @@ pub struct WatchCompilerHost {
 /// holder, also when no program takes it. Without one, each edit of the
 /// left-out copy published a static store (9 MiB for each edit of a
 /// 335 KB `.d.ts` copy).
-pub(crate) fn note_kept_parse(file: &Rc<ParsedSourceFile>) {
+pub(crate) fn note_kept_parse(file: &Arc<SourceFile>) {
     if crate::ast::is_published(file.store) {
         return;
     }
@@ -106,7 +106,7 @@ impl WatchCompilerHost {
     /// diagnostics in the old snapshot is not in `config_parses` (see
     /// `Watcher::do_build`). The parse workers parse the files that this
     /// does not give (`prefetch_parses`).
-    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let old = self.config_parses.borrow_mut().remove(&opts.path)?;
         let file = crate::frontend::parser::parse_with_options(&old.file, opts)?;
         if !crate::frontend::bundled::is_bundled(&opts.file_name) {
@@ -137,7 +137,7 @@ impl CompilerHost for WatchCompilerHost {
     }
 
     // Go: execute/watcher.go:35 (*watchCompilerHost).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let info = self.compiler_host.fs().stat(&opts.file_name);
 
         let cached = self.cache.borrow().get(&opts.path).cloned();
@@ -1358,16 +1358,16 @@ impl Watcher {
 }
 
 // Go: execute/watcher.go:603 equalJSXImplicitImport
-// PORT: the files are frontend `ParsedSourceFile`s (the new one is not
+// PORT: the files are frontend `SourceFile`s (the new one is not
 // published), so the base comes from the file loader's
 // `get_jsx_implicit_import_base_of_file`, Go `ast.GetJSXImplicitImportBase`
 // on the parser's pragmas.
 fn equal_jsx_implicit_import(
     options: &CompilerOptions,
-    old_file: &ParsedSourceFile,
-    new_file: &ParsedSourceFile,
+    old_file: &SourceFile,
+    new_file: &SourceFile,
 ) -> bool {
-    let is_jsx = |file: &ParsedSourceFile| {
+    let is_jsx = |file: &SourceFile| {
         file.script_kind == ScriptKind::JSX || file.script_kind == ScriptKind::TSX
     };
     if !is_jsx(old_file) && !is_jsx(new_file) {

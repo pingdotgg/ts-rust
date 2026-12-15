@@ -1,15 +1,15 @@
 //! Port of Go `internal/contentmapper/transform.go` (tsgo#4712).
 //!
-//! PORT: Go `*ast.SourceFile` is `Rc<ParsedSourceFile>` here, as in the
+//! PORT: Go `*ast.SourceFile` is `Arc<SourceFile>` here, as in the
 //! compiler host (`frontend/compiler/host.rs`). Go `SetContentMapperInfo` is
-//! `ParsedSourceFile::set_content_mapper_info`. The canonical file holds its
+//! `SourceFile::set_content_mapper_info`. The canonical file holds its
 //! supplemental files as `Rc`, and each supplemental file points back with a
 //! `Weak`, so the two links make no `Rc` cycle (see that method).
 
 use crate::contentmapper::prelude::*;
 
 use crate::frontend::core_ext::get_script_kind_from_file_name;
-use crate::frontend::parser::source_file::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use crate::frontend::tspath::Path;
 use std::sync::Arc;
@@ -19,8 +19,8 @@ use std::sync::Arc;
 // PORT: Go `Canonical` is nil in the zero value; that is `None`.
 #[derive(Clone, Default)]
 pub struct SourceFiles {
-    pub canonical: Option<Rc<ParsedSourceFile>>,
-    pub supplemental: Vec<Rc<ParsedSourceFile>>,
+    pub canonical: Option<Arc<SourceFile>>,
+    pub supplemental: Vec<Arc<SourceFile>>,
 }
 
 // Go: contentmapper/transform.go:26 TransformAndParse
@@ -47,7 +47,7 @@ pub fn transform_and_parse(
 // PORT: not in Go, where the parse goroutines transform (tsgo#4712).
 pub struct PrefetchedTransform {
     pub result: std::result::Result<Result, GoError>,
-    pub parse: Option<ParsedSourceFile>,
+    pub parse: Option<SourceFile>,
 }
 
 /// `transform_and_parse` with the transform that a parse worker sent
@@ -130,7 +130,7 @@ fn parse_result_with(
     mapper: &Mapper,
     transform_identity: &str,
     result: Result,
-    parse: Option<ParsedSourceFile>,
+    parse: Option<SourceFile>,
 ) -> std::result::Result<SourceFiles, GoError> {
     let Some(mappings) = result.mappings.clone() else {
         return Err(new_transform_error(TransformErrorKind::MAPPINGS, None).to_go_error());

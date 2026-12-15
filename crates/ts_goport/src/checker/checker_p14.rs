@@ -52,7 +52,7 @@ impl Checker {
         include_global_this: bool,
         container: Node,
     ) -> TypeId {
-        let mut container = container;
+    let mut container = container;
         if container.is_nil() {
             container = self.get_this_container(
                 node, false, /*includeArrowFunctions*/
@@ -108,7 +108,7 @@ impl Checker {
         include_arrow_functions: bool,
         include_class_computed_property_name: bool,
     ) -> Node {
-        let mut node = node;
+    let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -182,7 +182,7 @@ impl Checker {
     // The walk had 4 to 5 `parent()` reads per step, each a registry
     // lookup (checkline1). The tests and their order are Go's.
     pub fn is_in_parameter_initializer_before_containing_function(&self, node: Node) -> bool {
-        let mut node = NodeRef::new(node);
+    let mut node = node;
         let mut in_binding_initializer = false;
         loop {
             let parent = node.parent();
@@ -194,12 +194,12 @@ impl Checker {
                 break;
             }
             if parent_kind == SyntaxKind::Parameter
-                && (in_binding_initializer || parent.initializer() == node.node())
+                && (in_binding_initializer || parent.initializer() == node)
             {
                 return true;
             }
 
-            if parent_kind == SyntaxKind::BindingElement && parent.initializer() == node.node() {
+            if parent_kind == SyntaxKind::BindingElement && parent.initializer() == node {
                 in_binding_initializer = true;
             }
 
@@ -836,7 +836,7 @@ impl Checker {
         check_mode: CheckMode,
         right_is_this: bool,
     ) -> TypeId {
-        let mut source_type = source_type;
+    let mut source_type = source_type;
         let mut target;
         if is_shorthand_property_assignment(node) {
             let initializer = node.object_assignment_initializer();
@@ -1282,7 +1282,7 @@ impl Checker {
         left_type: TypeId,
         right_type: TypeId,
     ) {
-        let mut left_type = left_type;
+    let mut left_type = left_type;
         if is_assignment_operator(operator) {
             // We ignore assignments of undefined to CommonJS exports when there are multiple assignment declarations
             if is_declaration_node(left.parent())
@@ -1620,7 +1620,7 @@ impl Checker {
     // with effects (`get_resolved_symbol`) come in Go's order.
     pub fn get_syntactic_nullishness_semantics(&mut self, node: Node) -> PredicateSemantics {
         let mut coalesce_rights: Vec<Node> = Vec::new();
-        let mut node = node;
+    let mut node = node;
         let mut result = loop {
             node = skip_outer_expressions(node, OuterExpressionKinds::OEK_ALL);
             match node.kind() {
@@ -1701,7 +1701,7 @@ impl Checker {
     // loop goes on with its WhenFalse. The function has no effects, so the
     // result is Go's in any order.
     pub fn is_side_effect_free(&self, node: Node) -> bool {
-        let mut node = node;
+    let mut node = node;
         loop {
             node = skip_parentheses(node);
             match node.kind() {

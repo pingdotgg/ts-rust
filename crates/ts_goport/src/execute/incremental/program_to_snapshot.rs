@@ -168,13 +168,13 @@ impl ToProgramSnapshot<'_> {
             .map(|&file| {
                 let old = old_snapshot.and_then(|old| {
                     old.referenced_map
-                        .get_references_arc(source_file_info(file).path.as_str())
+                        .get_references_arc(source_file_info(file).path().as_str())
                 });
                 start_referenced_files_job(file, old)
             })
             .collect();
         for file in files {
-            let file_path = Path(source_file_info(file).path.clone());
+            let file_path = Path(source_file_info(file).path().clone());
             let version = versions.recv().expect("one text hash per file");
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
@@ -344,7 +344,7 @@ impl ToProgramSnapshot<'_> {
     fn invalidate_global_scope(&mut self) {
         self.snapshot.build_info_emit_pending = true;
         for file in source_files() {
-            let path = Path(source_file_info(file).path.clone());
+            let path = Path(source_file_info(file).path().clone());
             if !is_source_file_default_library(&path) {
                 self.snapshot.add_file_to_change_set(path);
             } else if !skip_type_checking(file, true) {
@@ -400,7 +400,7 @@ impl ToProgramSnapshot<'_> {
             if pending_emit_kind != FileEmitKind::NONE {
                 // Add all files to affectedFilesPendingEmit since emit changed
                 for file in source_files() {
-                    let file_path = Path(source_file_info(file).path.clone());
+                    let file_path = Path(source_file_info(file).path().clone());
                     // Add to affectedFilesPending emit only if not changed since any changed file will do full emit
                     if !self.snapshot.changed_files_set.contains(&file_path) {
                         self.snapshot
@@ -626,7 +626,7 @@ impl ReferencedFileSet {
         for candidate in self.candidates {
             match candidate {
                 ReferencedCandidate::File(file) => {
-                    paths.insert(Path(source_file_info(file).path.clone()));
+                    paths.insert(Path(source_file_info(file).path().clone()));
                 }
                 ReferencedCandidate::Path(path) => {
                     paths.insert(path);
@@ -666,7 +666,7 @@ impl ReferencedFileSet {
         for candidate in &self.candidates {
             let index = match candidate {
                 ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path.as_str())
+                    old.get_index_of(source_file_info(*file).path().as_str())
                 }
                 ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
             };
@@ -688,7 +688,7 @@ impl ReferencedFileSet {
         for candidate in &self.candidates {
             let index = match candidate {
                 ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path.as_str())
+                    old.get_index_of(source_file_info(*file).path().as_str())
                 }
                 ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
             };
@@ -896,7 +896,7 @@ fn referenced_file_name_paths(file: Node) -> Vec<Path> {
 
     // Handle type reference directives
     let info = source_file_info(file);
-    let path = info.path.as_str();
+    let path = info.path().as_str();
     for type_ref in get_resolved_type_reference_directives_in_file(path) {
         if !type_ref.resolved_file_name.is_empty() {
             add_referenced_file_from_file_name(&type_ref.resolved_file_name, &mut referenced_files);

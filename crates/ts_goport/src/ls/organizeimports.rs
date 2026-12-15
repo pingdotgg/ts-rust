@@ -1272,7 +1272,7 @@ fn get_categorized_exports(export_group: &[Node]) -> CategorizedExports {
 // PORT: `Node::text` gives "" for such a kind (node.rs PORT rule). Go's
 // text is `%T` of the node data, whose type name is the data schema name.
 fn go_node_text(node: Node) -> &'static str {
-    let unhandled = crate::ast::synthetic::with_ast_data(node, |d| match d {
+    let unhandled = crate::ast::with_ast_data(node, |d| match d {
         NodeData::Identifier(_)
         | NodeData::PrivateIdentifier(_)
         | NodeData::StringLiteral(_)

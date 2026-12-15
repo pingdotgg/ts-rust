@@ -71,7 +71,7 @@ impl DeclarationTransformer {
         // Reuse the same name node so unique names resolve consistently with the class/export
         let ns_name = self.cjs_export_assignment_name;
         let mut members: Vec<Node> = if content.kind() == SyntaxKind::SyntaxList {
-            syntax_list_children(content)
+            content.syntax_children()
         } else {
             vec![content]
         };

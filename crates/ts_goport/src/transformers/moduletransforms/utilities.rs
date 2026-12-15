@@ -212,7 +212,7 @@ pub(crate) fn is_external_module_file(file: Node) -> bool {
 /// Go `file.ExternalModuleIndicator` for a parsed or factory-made SourceFile.
 pub(crate) fn external_module_indicator_of(file: Node) -> Node {
     if is_synthetic_node(file) {
-        return source_file_parser_fields(file).external_module_indicator;
+        return source_file_info(file).external_module_indicator;
     }
     source_file_info(file).external_module_indicator
 }
@@ -220,15 +220,15 @@ pub(crate) fn external_module_indicator_of(file: Node) -> Node {
 /// Go `file.CommonJSModuleIndicator` for a parsed or factory-made SourceFile.
 pub(crate) fn common_js_module_indicator_of(file: Node) -> Node {
     if is_synthetic_node(file) {
-        return source_file_parser_fields(file).common_js_module_indicator;
+        return source_file_info(file).common_js_module_indicator;
     }
-    source_file_info(file).common_js_module_indicator
+    source_file(file).common_js_module_indicator()
 }
 
 /// Go `file.IsDeclarationFile` for a parsed or factory-made SourceFile.
 pub(crate) fn is_declaration_file_of(file: Node) -> bool {
     if is_synthetic_node(file) {
-        return source_file_parser_fields(file).is_declaration_file;
+        return source_file_info(file).is_declaration_file;
     }
     source_file_info(file).is_declaration_file
 }

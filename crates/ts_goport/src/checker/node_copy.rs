@@ -1459,7 +1459,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
                 .ctx
                 .e
                 .factory()
-                .new_synthetic_node_list(&res.nodes().to_vec(), TextRange::new(-1, -1));
+                .new_node_list(&res.nodes());
         }
         res
     }

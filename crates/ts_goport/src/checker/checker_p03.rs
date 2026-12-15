@@ -90,19 +90,6 @@ pub fn is_property_immediately_referenced_within_declaration(
     true
 }
 
-// PORT: Go `node.AsTypeParameterDeclaration().Expression`. The Go `Node.Expression()`
-// method panics on type parameters, and fields.rs skips the clashing field name, so
-// the field is read from the astdata data directly.
-fn type_parameter_declaration_expression(node: Node) -> Node {
-    with_ast_data(node, |d| match d {
-        crate::astdata::NodeData::TypeParameterDeclaration(d) => match d.expression {
-            Some(id) => Node::new(node.file_index(), id),
-            None => Node::NIL,
-        },
-        _ => panic!("AsTypeParameterDeclaration on {:?}", node.kind()),
-    })
-}
-
 impl Checker {
     // Go: checker/checker.go:2200 getTypeOnlyAliasDeclaration
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
@@ -825,7 +812,7 @@ impl Checker {
     pub fn check_type_parameter(&mut self, node: Node) {
         // Grammar Checking
         self.check_grammar_modifiers(node);
-        let expr = type_parameter_declaration_expression(node);
+        let expr = node.expression();
         if expr.is_some() {
             self.grammar_error_on_first_token(expr, diag::Type_expected, args![]);
         }
@@ -1481,8 +1468,8 @@ impl Checker {
 /// that the caller read.
 // PERF: chkport1 item 9. The ast function reads the kind up to five times.
 fn is_potentially_executable_kind(node: Node, kind: SyntaxKind) -> bool {
-    if (SyntaxKind::FIRST_STATEMENT as u16) <= (kind as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
+    if SyntaxKind::FIRST_STATEMENT <= kind
+        && kind <= SyntaxKind::LAST_STATEMENT
     {
         if kind == SyntaxKind::VariableStatement {
             let declaration_list = node.declaration_list();

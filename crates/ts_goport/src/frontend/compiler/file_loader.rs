@@ -76,7 +76,7 @@ pub struct FileLoader {
     pub lib_file_count: Cell<i32>,
 
     pub factory: NodeFactory,
-    pub synthetic_owner: Rc<crate::ast::LoadSyntheticOwner>,
+    pub synthetic_owner: crate::ast::NodeHeap,
 
     pub project_reference_file_mapper: Rc<RefCell<ProjectReferenceFileMapper>>,
     pub dts_directories: FxHashSet<Path>,
@@ -136,7 +136,7 @@ pub struct RedirectsFile {
 // Go: fileloader.go:93 DuplicateSourceFile
 // PORT: Go keeps `Hash xxh3.Uint128` for the language server parse cache.
 // Here `hash` is the hash that a parse cache set on the file
-// (`ParsedSourceFile::hash`), and `text` is kept so the language server can
+// (`SourceFile::hash`), and `text` is kept so the language server can
 // hash it when none was set (`source_hash`), as Go `fh.Hash()`.
 #[derive(Clone, Debug)]
 pub struct DuplicateSourceFile {
@@ -159,7 +159,7 @@ pub struct DuplicateSourceFile {
 
 impl DuplicateSourceFile {
     /// Go `file.Hash`: `hash`, else the xxh3-128 of the text (see
-    /// `ParsedSourceFile::source_hash`).
+    /// `SourceFile::source_hash`).
     #[must_use]
     pub fn source_hash(&self) -> u128 {
         self.hash
@@ -190,14 +190,14 @@ impl RedirectsFile {
 #[derive(Clone)]
 pub struct ProcessedFiles {
     pub resolver: Option<Rc<dyn Resolver>>,
-    pub files: Vec<Rc<ParsedSourceFile>>,
+    pub files: Vec<Arc<SourceFile>>,
     // duplicateSourceFiles tracks parsed files loaded during program construction
     // that were later dropped from the final program, such as losing filename
     // casing variants for the same path or files hidden behind package redirect
     // deduplication. Their parse-cache acquires still need to be balanced when
     // the program is disposed.
     pub duplicate_source_files: Vec<DuplicateSourceFile>,
-    pub files_by_path: FxHashMap<Path, Rc<ParsedSourceFile>>,
+    pub files_by_path: FxHashMap<Path, Arc<SourceFile>>,
     pub project_reference_file_mapper: Option<Rc<RefCell<ProjectReferenceFileMapper>>>,
     pub missing_files: Vec<String>,
     pub resolved_modules: Arc<FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>>,
@@ -208,7 +208,7 @@ pub struct ProcessedFiles {
     pub import_helpers_import_specifiers: Option<Rc<FxHashMap<Path, Node>>>,
     /// Keeps the nodes of jsx_runtime_import_specifiers and import_helpers_import_specifiers alive.
     /// A clone (update_program, program_new.rs:706; Go program.go:336 shares processedFiles) shares it.
-    pub synthetic_owner: Option<Rc<crate::ast::LoadSyntheticOwner>>,
+    pub synthetic_owner: Option<crate::ast::NodeHeap>,
     pub lib_files: Rc<FxHashMap<Path, Rc<LibFile>>>,
     // List of present unsupported extensions
     pub source_files_found_searching_node_modules: Rc<FxHashSet<Path>>,
@@ -298,7 +298,7 @@ pub fn process_all_program_files(
         lib_file_count: Cell::new(0),
         // PORT: Go uses the zero `ast.NodeFactory`, which makes synthetic nodes.
         factory: NodeFactory::new(),
-        synthetic_owner: Rc::new(crate::ast::LoadSyntheticOwner::new()),
+        synthetic_owner: crate::ast::NodeHeap::new(),
         project_reference_file_mapper: Rc::new(RefCell::new(ProjectReferenceFileMapper::new(
             &opts,
             host.clone(),
@@ -1092,7 +1092,7 @@ impl FileLoader {
     // Go: fileloader.go:362 (*fileLoader).sortLibs
     // ts#64693: a stable sort, so libs with the same priority (a lib
     // replacement and the libs it replaces) keep their order.
-    pub fn sort_libs(&self, lib_files: &mut [Rc<ParsedSourceFile>]) {
+    pub fn sort_libs(&self, lib_files: &mut [Arc<SourceFile>]) {
         // Go: fileloader.go:363 slices.SortStableFunc(libFiles, cmp.Compare on the priorities)
         crate::gostd::slices::sort_stable_func(lib_files, |f1, f2| {
             self.get_default_lib_file_priority(f1)
@@ -1101,7 +1101,7 @@ impl FileLoader {
     }
 
     // Go: fileloader.go:368 (*fileLoader).getDefaultLibFilePriority
-    pub fn get_default_lib_file_priority(&self, a: &ParsedSourceFile) -> usize {
+    pub fn get_default_lib_file_priority(&self, a: &SourceFile) -> usize {
         // defaultLibraryPath and a.FileName() are absolute and normalized; a prefix check should suffice.
         let default_library_path = remove_trailing_directory_separator(&self.default_library_path);
         let a_file_name = a.file_name();
@@ -1145,7 +1145,7 @@ impl FileLoader {
     }
 
     // Go: fileloader.go:413 (*fileLoader).parseSourceFile
-    pub fn parse_source_file(&self, t: &ParseTask) -> Option<Rc<ParsedSourceFile>> {
+    pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
         let _trace = crate::tracing::get().map(|tr| {
             tr.push(
                 crate::tracing::Phase::Parse,
@@ -1203,7 +1203,7 @@ impl FileLoader {
     pub fn parse_content_mapped_file(
         &self,
         opts: SourceFileParseOptions,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         // PORT: Go calls methods on the (never nil) mapper, which panics
         // for nil.
         let mapper = self
@@ -1289,7 +1289,7 @@ impl FileLoader {
         opts: &SourceFileParseOptions,
         mapper_identity: &str,
         transform_identity: &str,
-    ) -> ParsedSourceFile {
+    ) -> SourceFile {
         let (content, _) = self.host.fs().read_file(&opts.file_name);
         let source_file = parse_source_file(opts, "", ScriptKind::TS);
         source_file.set_content_mapper_info(crate::ast::ContentMapperSourceFileInfo {
@@ -2238,7 +2238,7 @@ impl FileLoader {
     }
 
     // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
-    pub fn create_synthetic_import(&self, text: &str, file: &ParsedSourceFile) -> Node {
+    pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
         let _owner = self.synthetic_owner.enter();
         let external_helpers_module_reference =
             self.factory.new_string_literal(text, TokenFlags::NONE);
@@ -2481,7 +2481,7 @@ pub fn get_inferred_library_name_resolve_from(
 // Go: fileloader.go:1038 getModeForTypeReferenceDirectiveInFile
 pub fn get_mode_for_type_reference_directive_in_file(
     ref_: &FileReference,
-    file: &ParsedSourceFile,
+    file: &SourceFile,
     meta: &SourceFileMetaData,
     options: &CompilerOptions,
 ) -> ResolutionMode {
@@ -2649,7 +2649,7 @@ pub(crate) struct ImportNames {
 }
 
 impl ImportNames {
-    pub(crate) fn of(file: &ParsedSourceFile) -> ImportNames {
+    pub(crate) fn of(file: &SourceFile) -> ImportNames {
         let augmentations = file
             .module_augmentations
             .iter()
@@ -2699,7 +2699,7 @@ thread_local! {
     /// The `ImportNames` of the parses that the language server loads on
     /// this thread read, by the address of the parse. The weak link keeps
     /// the address from a new parse while the entry is here.
-    static IMPORT_NAMES: RefCell<FxHashMap<usize, (std::rc::Weak<ParsedSourceFile>, Rc<ImportNames>)>> =
+    static IMPORT_NAMES: RefCell<FxHashMap<usize, (std::sync::Weak<SourceFile>, Rc<ImportNames>)>> =
         RefCell::default();
 }
 
@@ -2709,7 +2709,7 @@ thread_local! {
 /// (lspedit1: 0.72 ms per effect load).
 // PORT: not in Go (perf). Go reads `entry.Text()` and the usage nodes in
 // each load.
-fn import_names(file: &Rc<ParsedSourceFile>) -> Rc<ImportNames> {
+fn import_names(file: &Arc<SourceFile>) -> Rc<ImportNames> {
     let key = Rc::as_ptr(file) as usize;
     IMPORT_NAMES.with(|kept| {
         if let Some((_, names)) = kept.borrow().get(&key) {
@@ -2842,11 +2842,11 @@ pub(crate) struct SyntheticImports {
 impl SyntheticImports {
     /// The synthetic imports of `file` with the options of the file
     /// (with its project reference redirect).
-    pub(crate) fn of(file: &ParsedSourceFile, options_for_file: &CompilerOptions) -> Self {
+    pub(crate) fn of(file: &SourceFile, options_for_file: &CompilerOptions) -> Self {
         // PORT: Go `ast.IsSourceFileJS(file)` and `ast.IsExternalModule(file)`
         // read the `ast.SourceFile` fields. The crate versions read
         // `source_file_info`, which does not exist during load, so the
-        // fields of `ParsedSourceFile` are read here.
+        // fields of `SourceFile` are read here.
         let is_java_script_file = file.is_js();
         let is_external_module_file = file.external_module_indicator.is_some();
         let helpers = (is_java_script_file
@@ -2878,10 +2878,10 @@ impl SyntheticImports {
 // PORT: the crate `get_jsx_implicit_import_base` reads the pragmas through
 // `source_file_info`, which does not exist during load. This is the same Go
 // logic (ast/utilities.go GetJSXImplicitImportBase and
-// GetPragmaFromSourceFile) on the `ParsedSourceFile` pragmas.
+// GetPragmaFromSourceFile) on the `SourceFile` pragmas.
 pub(crate) fn get_jsx_implicit_import_base_of_file(
     compiler_options: &CompilerOptions,
-    file: &ParsedSourceFile,
+    file: &SourceFile,
 ) -> String {
     // Go: GetPragmaFromSourceFile, the last one wins.
     let pragma = |name: &str| file.pragmas.iter().rev().find(|pragma| pragma.name == name);
@@ -5073,7 +5073,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             assert!(program.get_unresolved_imports().is_empty(), "{name}");
             assert!(program.unresolved_package_names().is_empty(), "{name}");
             let path = file.path().clone();
-            let assert_resolutions = |program: &NewProgram, file: &ParsedSourceFile| {
+            let assert_resolutions = |program: &NewProgram, file: &SourceFile| {
                 for &specifier in &file.imports {
                     let resolved =
                         program.get_resolved_module_from_module_specifier(file, specifier);

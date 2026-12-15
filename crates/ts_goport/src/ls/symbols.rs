@@ -13,7 +13,7 @@
 
 use crate::ls::prelude::*;
 
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::frontend::stringutil_ls;
 use crate::gostd::unicode;
 use crate::spanmap::Feature;
@@ -927,7 +927,7 @@ pub fn provide_workspace_symbols(
 // PORT: Go takes the `*ast.SourceFile`; `NewProgram::is_lib_file` takes the
 // parsed file, so this does too.
 pub fn should_exclude_file(
-    file: &ParsedSourceFile,
+    file: &SourceFile,
     program: &compiler::NewProgram,
     exclude_library_symbols: bool,
 ) -> bool {

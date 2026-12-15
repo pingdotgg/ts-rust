@@ -222,7 +222,7 @@ impl Checker {
     // most constituents need no call. The other arms (an object whose facts
     // the caller needs, a union, an intersection) are `type_facts_slow`.
     pub fn get_type_facts_worker(&mut self, t: TypeId, caller_only_needs: TypeFacts) -> TypeFacts {
-        let mut t = t;
+    let mut t = t;
         let mut flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION | TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
@@ -1041,7 +1041,7 @@ impl Checker {
         reference: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        let mut t = t;
+    let mut t = t;
         if self.is_no_infer_type(t) {
             t = t.as_substitution_type().base_type();
         }
@@ -1224,7 +1224,7 @@ impl Checker {
     // cycles at flat instructions. Every checker caller calls it out of line.
     #[inline(never)]
     pub fn get_symbol_at_location(&mut self, node: Node, ignore_errors: bool) -> SymbolId {
-        let node_ref = NodeRef::new(node);
+        let node_ref = node;
         let kind = node_ref.kind();
         if kind == SyntaxKind::SourceFile {
             if is_external_or_common_js_module(node) {
@@ -1234,15 +1234,15 @@ impl Checker {
         }
         let parent_ref = node_ref.parent();
         let grand_parent_ref = parent_ref.parent();
-        let parent = parent_ref.node();
-        let grand_parent = grand_parent_ref.node();
+        let parent = parent_ref;
+        let grand_parent = grand_parent_ref;
 
         if node_ref.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return SymbolId::NIL;
         }
 
-        if is_declaration_name_or_import_property_name_ref(node_ref) {
+        if is_declaration_name_or_import_property_name(node_ref) {
             // This is a declaration, call getSymbolOfNode
             let parent_symbol = self.get_symbol_of_declaration(parent);
             if matches!(
@@ -1253,12 +1253,12 @@ impl Checker {
                 return self.get_immediate_aliased_symbol(parent_symbol);
             }
             return parent_symbol;
-        } else if is_literal_computed_property_declaration_name_ref(node_ref) {
+        } else if is_literal_computed_property_declaration_name(node_ref) {
             return self.get_symbol_of_declaration(grand_parent);
         }
 
         if kind == SyntaxKind::Identifier {
-            if is_in_right_side_of_import_or_export_assignment_ref(node_ref) {
+            if is_in_right_side_of_import_or_export_assignment(node_ref) {
                 return self.get_symbol_of_name_or_property_access_expression(node);
             } else if parent_ref.kind() == SyntaxKind::BindingElement
                 && grand_parent_ref.kind() == SyntaxKind::ObjectBindingPattern

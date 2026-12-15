@@ -336,7 +336,7 @@ impl Checker {
                 );
                 set_node_parent(reference.expression(), reference);
                 set_node_parent(reference, static_block);
-                set_node_flow_node(reference, static_block.return_flow_node());
+                reference.set_flow_node(static_block.return_flow_node());
                 let optional_type = self.get_optional_type(prop_type, false);
                 let flow_type = self.get_flow_type_of_reference_ex(
                     reference,
@@ -379,7 +379,7 @@ impl Checker {
         };
         set_node_parent(reference.expression(), reference);
         set_node_parent(reference, constructor);
-        set_node_flow_node(reference, constructor.return_flow_node());
+        reference.set_flow_node(constructor.return_flow_node());
         let optional_type = self.get_optional_type(prop_type, false);
         let flow_type = self.get_flow_type_of_reference_ex(
             reference,

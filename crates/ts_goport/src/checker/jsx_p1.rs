@@ -1582,7 +1582,7 @@ impl Checker {
                 );
                 children_prop_symbol.set_value_declaration(value_declaration);
                 set_node_parent(value_declaration, attribute_parent);
-                set_node_symbol(value_declaration, children_prop_symbol);
+                value_declaration.set_symbol(children_prop_symbol);
                 let child_prop_map = SymbolTable::new(&self.heap);
                 child_prop_map.set(
                     &self.heap,

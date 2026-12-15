@@ -1299,45 +1299,33 @@ impl Checker {
             // (ast_generated.go:1949).
             crate::core::go_nil_dereference_at(0x0);
         }
-        if let Some(facts) = frozen_node_store_facts(node) {
-            // PERF: hono P7-C7. The loop adds a constraint only under a
-            // ConditionalType or MappedType parent, and its other tests have no
-            // side effects. From a node of an alias-free store with local
-            // parents, the parent walk stays in that store, so a store with
-            // neither kind gives `t`.
-            if facts.alias_free && facts.parents_local && !facts.has_flow_constraint_kind {
+        // PERF: the walk reads only the tree, which never changes for a parsed
+        // file, so its steps are the same on every call. A node with type node
+        // links keeps them (it never gets links here); each call then runs
+        // only the tests on `t` and the same calls in the same order.
+        if !is_synthetic_node(node)
+            && let Some(links) = self.type_node_links.try_get(node)
+        {
+            let steps = if links.flow_steps_known {
+                links.flow_steps.clone()
+            } else {
+                let mut found: SmallVec<[FlowStep; 4]> = SmallVec::new();
+                for_each_conditional_flow_step(node, |step| found.push(step));
+                let steps: Option<Rc<[FlowStep]>> =
+                    (!found.is_empty()).then(|| Rc::from(&found[..]));
+                let links = self.type_node_links.get(node);
+                links.flow_steps_known = true;
+                links.flow_steps = steps.clone();
+                steps
+            };
+            let Some(steps) = steps else {
                 return t;
+            };
+            let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
+            for &step in steps.iter() {
+                self.add_conditional_flow_constraint(t, step, &mut constraints);
             }
-            // PERF: the walk reads only the parents and child fields of
-            // frozen nodes, and with local parents it stays in this frozen
-            // store, so its steps are the same on every call. A node with
-            // type node links keeps them (it never gets links here); each
-            // call then runs only the tests on `t` and the same calls in the
-            // same order.
-            if facts.parents_local
-                && let Some(links) = self.type_node_links.try_get(node)
-            {
-                let steps = if links.flow_steps_known {
-                    links.flow_steps.clone()
-                } else {
-                    let mut found: SmallVec<[FlowStep; 4]> = SmallVec::new();
-                    for_each_conditional_flow_step(node, |step| found.push(step));
-                    let steps: Option<Rc<[FlowStep]>> =
-                        (!found.is_empty()).then(|| Rc::from(&found[..]));
-                    let links = self.type_node_links.get(node);
-                    links.flow_steps_known = true;
-                    links.flow_steps = steps.clone();
-                    steps
-                };
-                let Some(steps) = steps else {
-                    return t;
-                };
-                let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
-                for &step in steps.iter() {
-                    self.add_conditional_flow_constraint(t, step, &mut constraints);
-                }
-                return self.conditional_flow_type(t, &constraints);
-            }
+            return self.conditional_flow_type(t, &constraints);
         }
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
         for_each_conditional_flow_step(node, |step| {
@@ -1435,13 +1423,9 @@ pub fn is_unary_tuple_type_node(node: Node) -> bool {
 /// can fire, in walk order. It reads only the AST. The loop body at other
 /// steps adds nothing for any type, and a conditional step never takes the
 /// mapped branch (its parent is not a MappedType).
-// PERF: noderef1 G2. The walk reads each node through a view (`NodeRef`):
-// no registry lookup for a parent in the same store, where the Go reads
-// made about six per step.
-fn for_each_conditional_flow_step(node: Node, mut f: impl FnMut(FlowStep)) {
+fn for_each_conditional_flow_step(mut node: Node, mut f: impl FnMut(FlowStep)) {
     let mut covariant = true;
-    let mut node = NodeRef::new(node);
-    while node.is_some() && !is_statement_ref(node) && node.kind() != SyntaxKind::JsDoc {
+    while node.is_some() && !is_statement(node) && node.kind() != SyntaxKind::JsDoc {
         let parent = node.parent();
         let parent_kind = parent.kind();
         // only consider variance flipped by parameter locations - `keyof` types would usually be considered variance inverting, but
@@ -1449,17 +1433,17 @@ fn for_each_conditional_flow_step(node: Node, mut f: impl FnMut(FlowStep)) {
         if parent_kind == SyntaxKind::Parameter {
             covariant = !covariant;
         }
-        if parent_kind == SyntaxKind::ConditionalType && node.node() == parent.node().true_type() {
+        if parent_kind == SyntaxKind::ConditionalType && node == parent.true_type() {
             f(FlowStep::Conditional {
-                parent: parent.node(),
+                parent: parent,
                 covariant,
             });
         } else if parent_kind == SyntaxKind::MappedType
-            && parent.node().name_type().is_nil()
-            && node.node() == parent.type_()
+            && parent.name_type().is_nil()
+            && node == parent.type_()
         {
             f(FlowStep::Mapped {
-                parent: parent.node(),
+                parent: parent,
             });
         }
         node = parent;

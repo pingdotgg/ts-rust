@@ -106,7 +106,7 @@ impl Checker {
         // PERF: deferbody1. Go reads `node.Flags`, `node.Expression()` and
         // `node.Name()` as fields. Here each read was a registry lookup, so
         // they are read through the node's view (`NodeRef`): one lookup.
-        let view = NodeRef::new(node);
+        let view = node;
         if !view.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty() {
             return self.check_property_access_chain(node, check_mode);
         }
@@ -495,15 +495,9 @@ impl Checker {
     }
 
     // Go: checker/checker.go:11672 getControlFlowContainer
-    // PERF: U4 (CH7). The walk tests kinds from the store tables
-    // (`find_ancestor_with_kind`); `is_function_like(n)` is
-    // `is_function_like_kind(n.kind())` for a node that is not nil.
-    // PERF (cfcache1, not in Go): the answer depends only on the tree, so a
-    // small table keeps recent answers (`control_flow_containers`). It
-    // keeps only a walk that stayed in one published store whose parents
-    // are all in that store (`StoreFacts::parents_local`): the walk and its
-    // immediately invoked function test then read only parents of that
-    // store, which never change. In the cfcache1 counts (11 projects), 91.6%
+    // PERF: cfcache1. The answer depends only on the tree, and the tree of a
+    // parsed file never changes, so a small table keeps recent answers
+    // (`control_flow_containers`). In the cfcache1 counts (11 projects), 91.6%
     // of the calls come from `check_identifier` (the declaration, then the
     // reference; 99.8% with its loop), and 63% of all calls (44% to 77% per
     // project) ask again for a node that was asked before.
@@ -513,7 +507,7 @@ impl Checker {
         if key == node && node.is_some() {
             return container;
         }
-        let is_container = |node: Node, kind: SyntaxKind| {
+        let container = find_ancestor_with_kind(node.parent(), |node, kind| {
             is_function_like_kind(kind)
                 && get_immediately_invoked_function_expression(node).is_nil()
                 || matches!(
@@ -522,23 +516,11 @@ impl Checker {
                         | SyntaxKind::SourceFile
                         | SyntaxKind::PropertyDeclaration
                 )
-        };
-        // `frozen_store_parent` is `Some` only for a published store node
-        // whose parent is in the same store.
-        match frozen_store_parent(node)
-            .and_then(|parent| frozen_find_ancestor(parent, is_container))
-        {
-            Some(AncestorWalk::Found(container)) => {
-                // The test of a function-like node reads its parent, which
-                // can be outside the store when some parent of the store is.
-                if frozen_node_store_facts(node).is_some_and(|facts| facts.parents_local) {
-                    self.control_flow_containers[slot] = (node, container);
-                }
-                container
-            }
-            Some(AncestorWalk::Next(next)) => find_ancestor_with_kind(next, is_container),
-            None => find_ancestor_with_kind(node.parent(), is_container),
+        });
+        if !is_synthetic_node(node) {
+            self.control_flow_containers[slot] = (node, container);
         }
+        container
     }
 
     // Go: checker/checker.go:11678 getFlowTypeOfProperty
@@ -585,11 +567,11 @@ impl Checker {
     // to four times. Here each read was a registry lookup, so the walk reads
     // the parent's view (`NodeRef`) and kind once per step.
     pub fn is_method_access_for_call(&mut self, node: Node) -> bool {
-        let mut node = node;
-        let mut parent = NodeRef::new(node).parent();
+    let mut node = node;
+        let mut parent = node.parent();
         let mut parent_kind = parent.kind();
         while parent_kind == SyntaxKind::ParenthesizedExpression {
-            node = parent.node();
+            node = parent;
             parent = parent.parent();
             parent_kind = parent.kind();
         }
@@ -1215,7 +1197,7 @@ impl Checker {
         prop: SymbolId,
         error_node: Node,
     ) -> bool {
-        let mut containing_type = containing_type;
+    let mut containing_type = containing_type;
         let flags = self.get_declaration_modifier_flags_from_symbol_ex(prop, writing);
         if is_super {
             // TS 1.0 spec (April 2014): 4.8.2
@@ -1623,9 +1605,7 @@ impl Checker {
                     // Don't contextually type `this` as `exports` in `exports.Point = function(x, y) { this.x = x; this.y = y; }`
                     if in_js && is_identifier(expression) {
                         let source_file = get_source_file_of_node(parent);
-                        if with_source_file_info(source_file, |info| {
-                            info.common_js_module_indicator
-                        })
+                        if with_source_file(source_file, SourceFile::common_js_module_indicator)
                         .is_some()
                         {
                             let resolved = self.get_resolved_symbol(expression);
@@ -1747,7 +1727,7 @@ impl Checker {
     }
 }
 
-/// Slots of `Checker::control_flow_containers` (16 KiB). On T3 Code, the
+/// Slots of `Checker::control_flow_containers` (8 KiB). On T3 Code, the
 /// gate projects and 5 realworld4 repos, the misses of 1024 slots are at most
 /// 2 points more than those of a memo with no limit (effect: 38% against
 /// 23%). 256 slots cost effect 0.07% more instructions; a `LinkStore` memo
@@ -1755,11 +1735,11 @@ impl Checker {
 pub const CONTROL_FLOW_CONTAINER_SLOTS: usize = 1024;
 
 /// The slot of `node` in `Checker::control_flow_containers`: the high bits
-/// of a Fibonacci hash of the handle (file and slot index).
+/// of a Fibonacci hash of the handle.
 #[inline]
 fn control_flow_container_slot(node: Node) -> usize {
     const BITS: u32 = CONTROL_FLOW_CONTAINER_SLOTS.trailing_zeros();
-    (node.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - BITS)) as usize
+    (node.bits().wrapping_mul(0x9E37_79B9) >> (32 - BITS)) as usize
 }
 
 #[cfg(test)]

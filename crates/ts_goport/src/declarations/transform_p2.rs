@@ -260,7 +260,7 @@ impl DeclarationTransformer {
                 continue;
             }
             if result.kind() == SyntaxKind::SyntaxList {
-                results.extend(syntax_list_children(result));
+                results.extend(result.syntax_children());
             } else {
                 results.push(result);
             }

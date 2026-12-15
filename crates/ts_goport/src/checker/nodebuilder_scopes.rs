@@ -299,7 +299,7 @@ impl Checker {
                 .links
                 .get(fake_scope)
                 .fake_scope_for_signature_declaration = Some(kind.to_string());
-            set_node_locals(fake_scope, locals);
+            fake_scope.set_locals(locals);
             set_node_parent(fake_scope, enclosing_declaration);
             ctx.borrow_mut().enclosing_declaration = fake_scope;
             None

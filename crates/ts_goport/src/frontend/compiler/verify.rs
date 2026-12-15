@@ -969,7 +969,7 @@ impl NewProgram {
             let mut emit_file_names: Vec<String> = Vec::new();
             // ts#64581: the content-mapped files of this project whose mapper
             // writes a runtime output.
-            let external_output_source_files: Vec<Rc<ParsedSourceFile>> = self
+            let external_output_source_files: Vec<Arc<SourceFile>> = self
                 .source_files()
                 .iter()
                 .filter(|source_file| {
@@ -987,7 +987,7 @@ impl NewProgram {
                 self,
                 &options,
                 |emit_file_names_of_file: &OutputPaths,
-                 _source_file: Option<&Rc<ParsedSourceFile>>| {
+                 _source_file: Option<&Arc<SourceFile>>| {
                     emit_file_names.push(emit_file_names_of_file.js_file_path().to_string());
                     emit_file_names
                         .push(emit_file_names_of_file.source_map_file_path().to_string());

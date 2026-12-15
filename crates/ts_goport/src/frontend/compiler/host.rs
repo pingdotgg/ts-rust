@@ -8,13 +8,13 @@ use crate::gostd::GoError;
 /// Go `compiler.CompilerHost`.
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
 // `Rc<dyn Fs>`, so callers can keep it.
-// PORT: Go `*ast.SourceFile` is `Rc<ParsedSourceFile>`. Go `nil` is `None`.
+// PORT: Go `*ast.SourceFile` is `Arc<SourceFile>`. Go `nil` is `None`.
 pub trait CompilerHost {
     fn fs(&self) -> Rc<dyn Fs>;
     fn default_library_path(&self) -> String;
     fn get_current_directory(&self) -> String;
     fn trace(&self, msg: &'static Message, args: Vec<String>);
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>>;
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>>;
     // GetContentMappedSourceFile produces the source file for a content-mapped (foreign) file by running
     // the given mapper's transform on the file's content. The caller resolves the mapper (and owns the
     // failure accounting), so implementations must use it as-is. It returns nil if the file cannot be read,
@@ -316,7 +316,7 @@ impl CompilerHost for CompilerHostImpl {
     // prefetch, `take_prefetched`). A file text is leaked for the program
     // lifetime, except the text of a freeable file version (`FileText::new`),
     // which goes with the version.
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         let freeable = crate::ast::freeable_path(&opts.path.0);
         let text: FileText = if self.plain_os_fs {

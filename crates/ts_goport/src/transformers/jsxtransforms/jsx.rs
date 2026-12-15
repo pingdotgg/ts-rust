@@ -122,7 +122,7 @@ impl TransformerVisit for JsxTransformer {
 // from whichever form the file has.
 fn source_file_module_facts(file: Node) -> (bool, bool, bool) {
     if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| {
+        return with_source_file_info(file, |d| {
             (
                 d.is_declaration_file,
                 d.external_module_indicator.is_some(),

@@ -252,10 +252,10 @@ impl InferenceVisitedMap {
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
-/// handle has nonzero low 32 bits, so it is its own key. A symbol or type
+/// is its handle, in the low 32 bits. A symbol or type
 /// goes in the high 32 bits with zero low bits: a symbol as its handle, a
-/// type as its handle with bit 31 set. One that does not fit (a node with
-/// zero low bits, a nil symbol, or a handle of 2^31 or more) has no key, and
+/// type as its handle with bit 31 set. One that does not fit (nil, or a symbol or type
+/// handle of 2^31 or more) has no key, and
 /// the entry is stored as an entry with unknown ids (`inference_stack_ids`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursionKey(u64);
@@ -268,7 +268,7 @@ impl RecursionKey {
     #[must_use]
     pub fn new(id: Option<RecursionId>) -> Self {
         match id {
-            Some(RecursionId::Node(n)) if n.0 as u32 != 0 => Self(n.0),
+            Some(RecursionId::Node(n)) => Self(u64::from(n.bits())),
             Some(RecursionId::Symbol(s)) if s.bits() != 0 && s.bits() < Self::TYPE_BIT => {
                 Self(u64::from(s.bits()) << 32)
             }
@@ -285,7 +285,7 @@ impl From<RecursionKey> for Option<RecursionId> {
     fn from(key: RecursionKey) -> Self {
         let high = (key.0 >> 32) as u32;
         if key.0 as u32 != 0 {
-            Some(RecursionId::Node(Node(key.0)))
+            Some(RecursionId::Node(Node::of(key.0 as u32)))
         } else if high == 0 {
             None
         } else if high & RecursionKey::TYPE_BIT != 0 {

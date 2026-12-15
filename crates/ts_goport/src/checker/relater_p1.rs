@@ -1605,7 +1605,7 @@ impl Checker {
                 // `SourceFileInfo.path` field.
                 if declaration.is_some()
                     && !is_source_file_default_library(
-                        &source_file_info(get_source_file_of_node(declaration)).path,
+                        &source_file_info(get_source_file_of_node(declaration)).path(),
                     )
                 {
                     issued_elaboration = true;
@@ -1632,7 +1632,7 @@ impl Checker {
                 property_name = self.type_to_string(name_type);
             }
             if !is_source_file_default_library(
-                &source_file_info(get_source_file_of_node(target_node)).path,
+                &source_file_info(get_source_file_of_node(target_node)).path(),
             ) {
                 let target_string = self.type_to_string(target);
                 diagnostic.add_related_info(Some(create_diagnostic_for_node(

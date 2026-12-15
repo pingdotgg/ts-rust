@@ -214,9 +214,9 @@ impl Checker {
             // nodes (`PrintScope` in printer_impl.rs). A nil key is never
             // read, and a key that the call made (a fake scope) dies with it.
             if enclosing_declaration.is_some()
-                && !crate::ast::synthetic::is_print_node(enclosing_declaration)
+                && !crate::ast::is_print_node(enclosing_declaration)
             {
-                crate::ast::synthetic::pin_print_scope();
+                crate::ast::pin_print_scope();
             }
             // PORT: Go creates the map when nil; the Rust map always exists.
             b.borrow_mut()

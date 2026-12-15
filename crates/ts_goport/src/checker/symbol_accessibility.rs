@@ -274,7 +274,7 @@ impl Checker {
         // so it finds nothing again and has no effect: skip it. Only parsed
         // enclosing declarations are kept: a synthetic node id is not stable.
         let import_miss_key = (symbol, enclosing_declaration);
-        let keep_import_miss = !crate::ast::synthetic::is_synthetic_node(enclosing_declaration);
+        let keep_import_miss = !crate::ast::is_synthetic_node(enclosing_declaration);
         if !imports.is_empty()
             && !(keep_import_miss
                 && self

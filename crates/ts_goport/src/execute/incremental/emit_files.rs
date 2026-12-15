@@ -61,7 +61,7 @@ pub struct EmitFilesHandler<'a> {
 
 /// Go `file.Path()` as a `tspath.Path`.
 fn path_of(file: Node) -> Path {
-    Path(source_file_info(file).path.clone())
+    Path(source_file_info(file).path().clone())
 }
 
 /// Go `err.Error()` of a file system error.

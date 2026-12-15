@@ -466,7 +466,7 @@ impl Checker {
         } else if resolution_mode == ResolutionMode::NONE && context_file.is_some() {
             resolution_mode = get_default_resolution_mode_for_file(context_file);
         }
-        let cache_key = (source_file_info(context_file).path.clone(), resolution_mode);
+        let cache_key = (source_file_info(context_file).path().0.clone(), resolution_mode);
         let cached = {
             let mut nb = b.borrow_mut();
             let links = nb.symbol_links.get(symbol);

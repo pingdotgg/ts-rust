@@ -32,7 +32,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2107 (*Program).GetSourceFile
-    pub fn get_source_file(&self, filename: &str) -> Option<Rc<ParsedSourceFile>> {
+    pub fn get_source_file(&self, filename: &str) -> Option<Arc<SourceFile>> {
         let path = self.to_path(filename);
         self.get_source_file_by_path(&path)
     }
@@ -43,7 +43,7 @@ impl NewProgram {
     pub fn get_source_file_for_resolved_module(
         &self,
         resolved: &ResolvedModule,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         self.get_source_file_with_redirect(&resolved.resolved_file_name, &resolved.resolved_path)
     }
 
@@ -52,7 +52,7 @@ impl NewProgram {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         let file = self.get_source_file_by_path(path);
         if file.is_none() {
             let filename = self.get_parse_file_redirect(file_name);
@@ -64,12 +64,12 @@ impl NewProgram {
     }
 
     // Go: program.go:2126 (*Program).FilesByPath
-    pub fn files_by_path(&self) -> &FxHashMap<Path, Rc<ParsedSourceFile>> {
+    pub fn files_by_path(&self) -> &FxHashMap<Path, Arc<SourceFile>> {
         &self.processed_files.files_by_path
     }
 
     // Go: program.go:2130 (*Program).GetSourceFileByPath
-    pub fn get_source_file_by_path(&self, path: &Path) -> Option<Rc<ParsedSourceFile>> {
+    pub fn get_source_file_by_path(&self, path: &Path) -> Option<Arc<SourceFile>> {
         self.processed_files.files_by_path.get(path).cloned()
     }
 
@@ -109,7 +109,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2143 (*Program).GetSourceFiles
-    pub fn get_source_files(&self) -> &[Rc<ParsedSourceFile>] {
+    pub fn get_source_files(&self) -> &[Arc<SourceFile>] {
         &self.processed_files.files
     }
 
@@ -219,7 +219,7 @@ impl NewProgram {
     pub fn get_lib_file_from_reference(
         &self,
         ref_: &FileReference,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         let (name, ok) = get_lib_file_name(&ref_.file_name);
         if !ok {
             return None;
@@ -237,7 +237,7 @@ impl NewProgram {
     pub fn get_resolved_type_reference_directive_from_type_reference_directive(
         &self,
         type_ref: &FileReference,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
     ) -> Option<Rc<ResolvedTypeReferenceDirective>> {
         self.get_resolved_type_reference_directive(
             source_file,
@@ -275,7 +275,7 @@ impl NewProgram {
     pub fn get_mode_for_type_reference_directive_in_file(
         &self,
         ref_: &FileReference,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
     ) -> ResolutionMode {
         if ref_.resolution_mode != RESOLUTION_MODE_NONE {
             return ref_.resolution_mode;
@@ -284,7 +284,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2237 (*Program).IsSourceFileFromExternalLibrary
-    pub fn is_source_file_from_external_library(&self, file: &ParsedSourceFile) -> bool {
+    pub fn is_source_file_from_external_library(&self, file: &SourceFile) -> bool {
         self.processed_files
             .source_files_found_searching_node_modules
             .contains(file.path())
@@ -317,7 +317,7 @@ impl NewProgram {
     // Go: program.go:2252 (*Program).SourceFileMayBeEmitted
     pub fn source_file_may_be_emitted(
         &self,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
         force_dts_emit: bool,
     ) -> bool {
         // #4699: Go passes `false` for the new `forceJsEmit`.
@@ -441,7 +441,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2326 (*Program).IsLibFile
-    pub fn is_lib_file(&self, source_file: &ParsedSourceFile) -> bool {
+    pub fn is_lib_file(&self, source_file: &SourceFile) -> bool {
         self.processed_files
             .lib_files
             .contains_key(source_file.path())
@@ -509,11 +509,11 @@ impl NewProgram {
         {
             known_symlinks.set_symlinks_from_resolutions(
                 &|callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-                  file: Option<&ParsedSourceFile>| {
+                  file: Option<&SourceFile>| {
                     self.for_each_resolved_module(callback, file);
                 },
                 &|callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-                  file: Option<&ParsedSourceFile>| {
+                  file: Option<&SourceFile>| {
                     self.for_each_resolved_type_reference_directive(callback, file);
                 },
             );
@@ -562,7 +562,7 @@ impl NewProgram {
     pub fn for_each_resolved_module(
         &self,
         callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-        file: Option<&ParsedSourceFile>,
+        file: Option<&SourceFile>,
     ) {
         for_each_resolution(&self.processed_files.resolved_modules, callback, file);
     }
@@ -571,7 +571,7 @@ impl NewProgram {
     pub fn for_each_resolved_type_reference_directive(
         &self,
         callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-        file: Option<&ParsedSourceFile>,
+        file: Option<&SourceFile>,
     ) {
         for_each_resolution(
             &self.processed_files.type_resolutions_in_file,
@@ -585,7 +585,7 @@ impl NewProgram {
 pub fn for_each_resolution<T>(
     resolution_cache: &FxHashMap<Path, ModeAwareCache<T>>,
     callback: &mut ResolutionCallback<'_, T>,
-    file: Option<&ParsedSourceFile>,
+    file: Option<&SourceFile>,
 ) {
     if let Some(file) = file {
         if let Some(resolutions) = resolution_cache.get(file.path()) {
@@ -729,11 +729,11 @@ impl KnownSymlinks {
         &mut self,
         for_each_resolved_module: &dyn Fn(
             &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-            Option<&ParsedSourceFile>,
+            Option<&SourceFile>,
         ),
         for_each_resolved_type_reference_directive: &dyn Fn(
             &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-            Option<&ParsedSourceFile>,
+            Option<&SourceFile>,
         ),
     ) {
         for_each_resolved_module(
@@ -864,7 +864,7 @@ impl NewProgram {
         index: usize,
     ) -> ResolutionMode {
         let info = source_file_info(source_file);
-        let file = new_has_file_name(source_file_file_name(source_file), &info.path);
+        let file = new_has_file_name(source_file_file_name(source_file), &info.path());
         let imports = &info.imports;
         if index < imports.len() {
             return self.get_mode_for_usage_location(&file, imports[index]);
@@ -936,10 +936,10 @@ impl NewProgram {
     // `Some(&[])` (#4699: a slice of targets and `forceJsEmit`).
     pub fn get_source_files_to_emit(
         &self,
-        target_source_files: Option<&[Rc<ParsedSourceFile>]>,
+        target_source_files: Option<&[Arc<SourceFile>]>,
         force_dts_emit: bool,
         force_js_emit: bool,
-    ) -> Vec<Rc<ParsedSourceFile>> {
+    ) -> Vec<Arc<SourceFile>> {
         if target_source_files.is_none() && !force_dts_emit && !force_js_emit {
             return self
                 .source_files_to_emit
@@ -954,7 +954,7 @@ impl NewProgram {
 // PORT: the Go host is `SourceFileMayBeEmittedHost`; the program is the only
 // host the frontend uses.
 pub fn source_file_may_be_emitted(
-    source_file: &ParsedSourceFile,
+    source_file: &SourceFile,
     host: &NewProgram,
     force_dts_emit: bool,
     force_js_emit: bool,
@@ -1054,11 +1054,11 @@ pub fn source_file_may_be_emitted(
 // `forceJsEmit`).
 pub fn get_source_files_to_emit(
     host: &NewProgram,
-    target_source_files: Option<&[Rc<ParsedSourceFile>]>,
+    target_source_files: Option<&[Arc<SourceFile>]>,
     force_dts_emit: bool,
     force_js_emit: bool,
-) -> Vec<Rc<ParsedSourceFile>> {
-    let target_source_files: &[Rc<ParsedSourceFile>] = match target_source_files {
+) -> Vec<Arc<SourceFile>> {
+    let target_source_files: &[Arc<SourceFile>] = match target_source_files {
         Some(target_source_files) => target_source_files,
         None => &host.processed_files.files,
     };

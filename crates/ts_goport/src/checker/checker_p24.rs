@@ -2280,8 +2280,8 @@ impl DeclarationSet {
     fn insert(&mut self, node: Node) -> bool {
         let mask = self.slots.len() - 1;
         // Fibonacci hashing: the top bits of the product pick the first slot.
-        let shift = 64 - self.slots.len().trailing_zeros();
-        let mut i = (node.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize;
+        let shift = 32 - self.slots.len().trailing_zeros();
+        let mut i = (node.bits().wrapping_mul(0x9E37_79B9) >> shift) as usize;
         loop {
             let slot = self.slots[i];
             if slot.is_nil() {

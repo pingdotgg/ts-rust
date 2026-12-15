@@ -78,7 +78,7 @@ pub struct SourceFileCacheKey(pub SourceFileParseOptions);
 /// PORT: not in Go. A parse that `BuildHost::watch_source_file` keeps, and
 /// the modification time of its file at the parse.
 pub struct WatchSource {
-    file: Rc<ParsedSourceFile>,
+    file: Arc<SourceFile>,
     mod_time: Option<std::time::SystemTime>,
     /// `reads_module_indicator_options(file)`, found at the parse: a later
     /// node read of a freeable version pins it on this thread until the
@@ -280,11 +280,11 @@ pub struct BuildHost {
 
     // Caches that last only for build cycle and then cleared out
     pub extended_config_cache: TscExtendedConfigCache,
-    pub source_files: ParseCache<SourceFileCacheKey, Rc<ParsedSourceFile>>,
+    pub source_files: ParseCache<SourceFileCacheKey, Arc<SourceFile>>,
     // PORT: not in Go. The references of each parse in `source_files`, by
     // file name, made when a program load first needs them
     // (`cached_source_file_refs`).
-    cached_refs: RefCell<FxHashMap<String, (std::rc::Weak<ParsedSourceFile>, Arc<FileRefs>)>>,
+    cached_refs: RefCell<FxHashMap<String, (std::sync::Weak<SourceFile>, Arc<FileRefs>)>>,
     pub config_times: RefCell<FxHashMap<Path, Duration>>,
 
     // caches that stay as long as they are needed
@@ -425,7 +425,7 @@ impl BuildHost {
     /// nothing). A bundled lib never changes. A `.d.ts` or `.json` file
     /// comes here through `source_files` (`get_source_file`), so in one cycle
     /// only its first parse comes here.
-    fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let key = SourceFileCacheKey(opts.clone());
         let fixed = crate::frontend::bundled::is_bundled(&opts.file_name);
         // The OS file system, not the one this cycle caches: a build of this
@@ -846,7 +846,7 @@ impl CompilerHost for BuildHost {
     }
 
     // Go: build/host.go:50 (*host).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let watch = self.watch_sources.borrow().is_some();
         if is_declaration_file_name(&opts.file_name)
             || file_extension_is(&opts.file_name, EXTENSION_JSON)
@@ -923,7 +923,7 @@ impl CompilerHost for BuildHost {
     fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
         let mut refs = FxHashMap::default();
         let mut memo = self.cached_refs.borrow_mut();
-        let mut add = |key: &SourceFileCacheKey, file: &Rc<ParsedSourceFile>| {
+        let mut add = |key: &SourceFileCacheKey, file: &Arc<SourceFile>| {
             let (parse, file_refs) = memo
                 .entry(key.0.file_name.clone())
                 .or_insert_with(|| (Rc::downgrade(file), Arc::new(FileRefs::of_kept_parse(file))));
@@ -1076,7 +1076,7 @@ impl CompilerHost for BuildCompilerHost {
     }
 
     // Go: build/compilerHost.go:33 (*compilerHost).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         self.host.get_source_file(opts)
     }
 

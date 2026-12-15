@@ -43,7 +43,7 @@ pub struct SnapshotHost {
 pub struct SourceFileLease {
     cache: Rc<ParseCache>,
     key: ParseCacheKey,
-    source_file: Rc<parser::ParsedSourceFile>,
+    source_file: Arc<SourceFile>,
     released: Cell<bool>,
 }
 
@@ -61,7 +61,7 @@ impl SourceFileLease {
     // (`encoder::encode_parsed_source_file`), as Go reads them from the
     // leased file. A lookup by the root node fails once the program that
     // loaded the file is released, while the lease still holds it.
-    pub fn parsed_source_file(&self) -> &Rc<parser::ParsedSourceFile> {
+    pub fn parsed_source_file(&self) -> &Arc<SourceFile> {
         &self.source_file
     }
 

@@ -96,7 +96,7 @@ fn test_encode_source_file() {
 
 // Go: api/encoder/encoder_test.go:38 TestEncodeContentMapperSourceFileMetadata (tsgo#4712)
 // PORT: Go sets the info on the parsed `*ast.SourceFile`. Here it is set on
-// the recorded `ParsedSourceFile`, as the content mapper transform does.
+// the recorded `SourceFile`, as the content mapper transform does.
 #[test]
 fn test_encode_content_mapper_source_file_metadata() {
     assert_eq!(
@@ -564,7 +564,7 @@ fn test_decode_source_file_basic() {
 
 // Go: api/encoder/decoder_test.go:39 TestDecodeSourceFile_Metadata (ts#64320)
 // PORT: Go reads the fields of the parsed and the decoded `*ast.SourceFile`.
-// The parsed fields are on the `ParsedSourceFile`; the decoded root is a
+// The parsed fields are on the `SourceFile`; the decoded root is a
 // factory SourceFile, whose fields `source_file_parser_fields` reads.
 #[test]
 fn test_decode_source_file_metadata() {
@@ -611,7 +611,7 @@ fn test_decode_source_file_metadata() {
             let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
 
             let decoded = decode_source_file(&buf).expect("assert.NilError");
-            let decoded = source_file_parser_fields(decoded);
+            let decoded = source_file_info(decoded);
             assert_eq!(decoded.script_kind, file.script_kind);
             assert_eq!(decoded.language_variant, file.language_variant);
             assert_eq!(decoded.is_declaration_file, file.is_declaration_file);

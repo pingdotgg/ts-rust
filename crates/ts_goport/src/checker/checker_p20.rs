@@ -287,7 +287,7 @@ impl Checker {
                 if lhs_expr != parent_access {
                     set_node_parent(lhs_expr, result);
                 }
-                set_node_flow_node(result, get_flow_node_of_node(parent_access));
+                result.set_flow_node(get_flow_node_of_node(parent_access));
                 return result;
             }
         }

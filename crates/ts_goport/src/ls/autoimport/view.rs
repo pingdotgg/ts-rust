@@ -75,7 +75,7 @@ pub fn new_view(
 ) -> View {
     let mut importing_file_path = tspath::Path(source_file_info(importing_file).path.clone());
     // PORT: Go `importingFile.CanonicalSourceFile()` is read from the program's
-    // `ParsedSourceFile` for the file root `Node` (see `ls/utilities.rs`).
+    // `SourceFile` for the file root `Node` (see `ls/utilities.rs`).
     if let Some(canonical) = program
         .get_source_file_by_path(&importing_file_path)
         .and_then(|file| file.canonical_source_file())

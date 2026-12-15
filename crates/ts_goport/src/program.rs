@@ -1214,7 +1214,7 @@ pub fn new_alias_resolver_program(
 ) -> AliasResolverProgramScope {
     let file_by_path = files
         .iter()
-        .map(|&file| (source_file_info(file).path.clone(), file.file_index()));
+        .map(|&file| (source_file_info(file).path().clone(), file.file_index()));
     let source_file_order = root_files.iter().map(|file| file.file_index()).collect();
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
@@ -1363,7 +1363,7 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
         tr.push(
             crate::tracing::Phase::Bind,
             "bindSourceFile",
-            vec![("path", source_file_info(file).path.clone().into())],
+            vec![("path", source_file_info(file).path().clone().into())],
             true,
         )
     })
@@ -1873,7 +1873,7 @@ impl BindThreads {
 // PERF: the binds run while this thread builds the program tables and the
 // syntactic diagnostics (loadstamp1: 5.8 ms on Sentry, 2.7 ms on VS Code,
 // dbook-lan).
-pub(crate) fn start_early_bind(parsed: &[Rc<crate::frontend::parser::ParsedSourceFile>]) {
+pub(crate) fn start_early_bind(parsed: &[Arc<SourceFile>]) {
     if single_threaded()
         || crate::tracing::get().is_some()
         || std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
@@ -2089,7 +2089,7 @@ fn with_file_options_and_meta<R>(
 ) -> R {
     static MISSING: std::sync::LazyLock<SourceFileMetaData> =
         std::sync::LazyLock::new(SourceFileMetaData::default);
-    let path = &source_file_info(file).path;
+    let path = &source_file_info(file).path();
     with_tables(|tables| {
         let options = tables
             .go
@@ -2131,8 +2131,8 @@ pub fn get_source_of_project_reference_if_output_included(file: Node) -> String 
     alias_resolver_unimplemented();
     let info = source_file_info(file);
     with_go(|go| {
-        go.get_source_of_project_reference_if_output_included(&info.path)
-            .map_or_else(|| info.file_name.clone(), str::to_string)
+        go.get_source_of_project_reference_if_output_included(&info.path())
+            .map_or_else(|| info.file_name().clone(), str::to_string)
     })
 }
 
@@ -2206,7 +2206,7 @@ pub(crate) fn mark_freeable_parses(np: &crate::frontend::compiler::NewProgram) {
 /// (the language server parse cache). When a program version publishes
 /// the file's store but does not include the file, the store still gets
 /// the file's Go file (parser fields), so a later version can share it.
-pub fn note_parsed_source_file(file: &Rc<crate::frontend::parser::ParsedSourceFile>) {
+pub fn note_parsed_source_file(file: &Arc<SourceFile>) {
     go_frontend::note_parsed_source_file(file);
 }
 
@@ -2543,7 +2543,7 @@ pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
     }
     let info = source_file_info(source_file);
     with_file_options_and_meta(source_file, |options, meta| {
-        get_emit_module_format_of_file_worker(&info.file_name, options, meta)
+        get_emit_module_format_of_file_worker(&info.file_name(), options, meta)
     })
 }
 
@@ -2555,7 +2555,7 @@ pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> 
     }
     let info = source_file_info(source_file);
     with_file_options_and_meta(source_file, |options, meta| {
-        get_emit_syntax_for_usage_location_worker(&info.file_name, meta, location, options)
+        get_emit_syntax_for_usage_location_worker(&info.file_name(), meta, location, options)
     })
 }
 
@@ -2568,7 +2568,7 @@ pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     let info = source_file_info(source_file);
     with_file_options_and_meta(source_file, |options, meta| {
         get_implied_node_format_for_emit_worker(
-            &info.file_name,
+            &info.file_name(),
             options.get_emit_module_kind(),
             meta,
         )
@@ -2583,7 +2583,7 @@ pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> Resolut
     }
     let info = source_file_info(source_file);
     with_file_options_and_meta(source_file, |options, meta| {
-        get_mode_for_usage_location_worker(&info.file_name, meta, location, options)
+        get_mode_for_usage_location_worker(&info.file_name(), meta, location, options)
     })
 }
 
@@ -2595,7 +2595,7 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
     }
     let info = source_file_info(source_file);
     with_file_options_and_meta(source_file, |options, meta| {
-        get_default_resolution_mode_for_file_worker(&info.file_name, meta, options)
+        get_default_resolution_mode_for_file_worker(&info.file_name(), meta, options)
     })
 }
 
@@ -2621,7 +2621,7 @@ pub fn common_source_directory() -> &'static str {
 
 // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
 pub fn is_source_file_from_external_library(file: Node) -> bool {
-    let path = &source_file_info(file).path;
+    let path = &source_file_info(file).path();
     with_go(|go| go.is_source_file_from_external_library(path))
 }
 
@@ -2671,7 +2671,7 @@ fn source_file_may_be_emitted_worker(
         return true;
     }
     // Source files from referenced projects are not emitted
-    if get_project_reference_from_source(&info.path).is_some() {
+    if get_project_reference_from_source(&info.path()).is_some() {
         return false;
     }
     // Any non json file should be emitted
@@ -2679,7 +2679,7 @@ fn source_file_may_be_emitted_worker(
         return true;
     }
     json_file_may_be_emitted(
-        &info.file_name,
+        &info.file_name(),
         options,
         get_current_directory(),
         use_case_sensitive_file_names(),
@@ -2850,7 +2850,7 @@ pub fn get_output_paths_for_source_file(
 ) -> crate::frontend::outputpaths::OutputPaths {
     let info = source_file_info(file);
     crate::frontend::outputpaths::get_output_paths_for_file(
-        &info.file_name,
+        &info.file_name(),
         info.script_kind,
         source_file_content_mapper(file),
         options(),
@@ -3859,7 +3859,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 /// current program, is not empty. The parse gives every list but the one of
 /// `get_additional_js_syntactic_diagnostics` (a decorated parameter of an
 /// unchecked JS file). That list can only be non-empty when the parse made
-/// a decorated parameter (`ParsedSourceFile::has_decorated_parameter`), so
+/// a decorated parameter (`SourceFile::has_decorated_parameter`), so
 /// only such a file is walked. The walk reads the subtree facts of each
 /// top-level statement, which computes the facts of the whole file.
 /// `start_early_bind` uses it.
@@ -3870,7 +3870,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 // its facts computed here (jsheavy, 2,285 files: +38 ms of parse time,
 // bindgap1r2 skeptic on dbook-lan).
 fn has_syntactic_diagnostics(
-    file: &crate::frontend::parser::ParsedSourceFile,
+    file: &SourceFile,
     options: &CompilerOptions,
 ) -> bool {
     !file.diagnostics.is_empty()
@@ -4036,8 +4036,8 @@ pub fn skip_type_checking(source_file: Node, ignore_no_check: bool) -> bool {
     let info = source_file_info(source_file);
     (!ignore_no_check && options.no_check.is_true())
         || options.skip_lib_check.is_true() && info.is_declaration_file
-        || options.skip_default_lib_check.is_true() && is_source_file_default_library(&info.path)
-        || is_source_from_project_reference(&info.path)
+        || options.skip_default_lib_check.is_true() && is_source_file_default_library(&info.path())
+        || is_source_from_project_reference(&info.path())
         || !can_include_bind_and_check_diagnostics(source_file)
 }
 
@@ -5077,7 +5077,7 @@ pub fn format_diagnostic(diagnostic: &Diagnostic) -> String {
         } else {
             get_ecma_line_and_utf16_character_of_position(diagnostic.file, resolved.loc.pos())
         };
-        let file_name = &source_file_info(diagnostic.file).file_name;
+        let file_name = &source_file_info(diagnostic.file).file_name();
         let compare_options = tspath::ComparePathsOptions {
             use_case_sensitive_file_names: use_case_sensitive_file_names(),
             current_directory: get_current_directory().to_string(),
@@ -6014,7 +6014,7 @@ mod tests {
 
     // bindgapcost1: Go `getAdditionalJSSyntacticDiagnostics` reports only
     // decorated parameters, so `has_syntactic_diagnostics` walks only a file
-    // whose parse made one (`ParsedSourceFile::has_decorated_parameter`).
+    // whose parse made one (`SourceFile::has_decorated_parameter`).
     // Class and member decorators do not mark a file. A decorated `this`
     // parameter marks it, and the walk finds nothing (its facts are only
     // `SUBTREE_CONTAINS_TYPESCRIPT`, ast.go `ParameterDeclaration`).

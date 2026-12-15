@@ -440,7 +440,7 @@ impl Snapshot {
                 let files = source_files();
                 let mut result = Vec::with_capacity(files.len());
                 let mut add_source_file = |file: Node| {
-                    if !is_source_file_default_library(&source_file_info(file).path) {
+                    if !is_source_file_default_library(&source_file_info(file).path()) {
                         result.push(file);
                     }
                 };

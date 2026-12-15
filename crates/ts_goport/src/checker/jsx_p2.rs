@@ -872,7 +872,7 @@ impl Checker {
     pub fn get_jsx_runtime_import_specifier(&mut self, file: Node) -> (String, Node) {
         // PORT: Go `c.program.GetJSXRuntimeImportSpecifier(file.Path())` is the
         // program.rs free function of the same snake name.
-        crate::program::get_jsx_runtime_import_specifier(&source_file_info(file).path)
+        crate::program::get_jsx_runtime_import_specifier(&source_file_info(file).path())
     }
 }
 

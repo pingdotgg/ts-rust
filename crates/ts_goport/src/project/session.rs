@@ -1801,7 +1801,7 @@ pub fn bool_telemetry(v: bool) -> String {
 // PORT: Go returns `*lsproto.ProjectInfoTelemetryMeasurements`; the event
 // field holds the value.
 pub fn count_file_stats(
-    source_files: &[Rc<crate::frontend::parser::ParsedSourceFile>],
+    source_files: &[Arc<SourceFile>],
 ) -> lsproto::ProjectInfoTelemetryMeasurements {
     let mut stats = lsproto::ProjectInfoTelemetryMeasurements::default();
     for sf in source_files {

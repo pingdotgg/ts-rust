@@ -1703,7 +1703,7 @@ impl Checker {
         }
         for decl in symbol.declarations() {
             let sf = get_source_file_of_node(decl);
-            if sf.is_some() && is_source_file_default_library(&source_file_info(sf).path) {
+            if sf.is_some() && is_source_file_default_library(&source_file_info(sf).path()) {
                 return true;
             }
         }

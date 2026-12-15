@@ -6,7 +6,7 @@
 //! Go: execute/tsc.go:219 (config), tsc.go:307 (host), tsc.go:321 (program).
 
 use super::*;
-use crate::ast::store::{
+use crate::ast::{
     file_store_file_name, file_store_parser_flags, publish_file_stores, unpublished_file_ids,
 };
 use crate::diagnostics::Message;
@@ -15,7 +15,7 @@ use crate::frontend::compiler::{
     NewProgram, ProgramOptions, TraceFn, new_cached_fs_compiler_host, new_program,
     start_default_lib_prefetch, with_loader_state_forgotten,
 };
-use crate::frontend::parser::{ParsedSourceFile, SourceFileParseOptions};
+use crate::frontend::parser::{SourceFile, SourceFileParseOptions};
 use crate::frontend::tsoptions::{
     ParseConfigHost, ParsedCommandLine, get_parsed_command_line_of_config_file,
 };
@@ -692,7 +692,7 @@ thread_local! {
     /// (the language server parse cache) and are not published yet, by
     /// store id. A program that does not include such a file still
     /// publishes it, with its parser fields, so a later program can share it.
-    static PARSED_UNPUBLISHED: RefCell<FxHashMap<usize, Rc<ParsedSourceFile>>> =
+    static PARSED_UNPUBLISHED: RefCell<FxHashMap<usize, Arc<SourceFile>>> =
         RefCell::new(FxHashMap::default());
 
     /// The parses of `PARSED_UNPUBLISHED` that a publish kept for good
@@ -701,12 +701,12 @@ thread_local! {
     // PORT: bump B 2c config hand-off (api ext battery, `getConfigSourceFile`
     // event 3): the project system parses the root config, and a program
     // version publishes its store before the api request encodes it.
-    static PUBLISHED_OUTSIDE: RefCell<FxHashMap<usize, &'static Rc<ParsedSourceFile>>> =
+    static PUBLISHED_OUTSIDE: RefCell<FxHashMap<usize, &'static Arc<SourceFile>>> =
         RefCell::new(FxHashMap::default());
 }
 
 /// `note_parsed_source_file` (program.rs).
-pub(super) fn note_parsed_source_file(file: &Rc<ParsedSourceFile>) {
+pub(super) fn note_parsed_source_file(file: &Arc<SourceFile>) {
     if !crate::ast::is_published(file.store) {
         PARSED_UNPUBLISHED.with(|parsed| parsed.borrow_mut().insert(file.store, file.clone()));
     }
@@ -714,7 +714,7 @@ pub(super) fn note_parsed_source_file(file: &Rc<ParsedSourceFile>) {
 
 /// The parse that `note_parsed_source_file` recorded for store `store` on
 /// this thread, while the store is not published.
-pub(super) fn unpublished_parsed_source_file(store: usize) -> Option<Rc<ParsedSourceFile>> {
+pub(super) fn unpublished_parsed_source_file(store: usize) -> Option<Arc<SourceFile>> {
     PARSED_UNPUBLISHED.with(|parsed| parsed.borrow().get(&store).cloned())
 }
 
@@ -722,7 +722,7 @@ pub(super) fn unpublished_parsed_source_file(store: usize) -> Option<Rc<ParsedSo
 /// on this thread outside a program load (`note_parsed_source_file`) that
 /// a publish gave no program. None for any other store, and for a freeable
 /// file version (`go_files_of_unpublished_stores` keeps no parse of it).
-pub(super) fn published_outside_parsed_source_file(store: usize) -> Option<Rc<ParsedSourceFile>> {
+pub(super) fn published_outside_parsed_source_file(store: usize) -> Option<Arc<SourceFile>> {
     PUBLISHED_OUTSIDE.with(|kept| kept.borrow().get(&store).map(|&file| Rc::clone(file)))
 }
 
@@ -790,7 +790,7 @@ pub(super) fn file_exists(path: &str) -> bool {
 /// Each parse that gets its Go file here is kept for good, unless it is a
 /// freeable file version (see the PERF note below).
 fn go_files_of_unpublished_stores(
-    parsed: &FxHashMap<usize, &Rc<ParsedSourceFile>>,
+    parsed: &FxHashMap<usize, &Arc<SourceFile>>,
     cwd: &str,
     use_case_sensitive_file_names: bool,
 ) -> Vec<GoFile> {
@@ -822,7 +822,7 @@ fn go_files_of_unpublished_stores(
                 let lists = if file.version.get().is_some() {
                     KeptLists::copied(file)
                 } else {
-                    let kept: &'static Rc<ParsedSourceFile> = Box::leak(Box::new(Rc::clone(file)));
+                    let kept: &'static Arc<SourceFile> = Box::leak(Box::new(Rc::clone(file)));
                     if is_outside {
                         PUBLISHED_OUTSIDE
                             .with(|published| published.borrow_mut().insert(store, kept));
@@ -1009,8 +1009,8 @@ fn build_program(
     // publish has seen is new. The old version published every file it
     // shares, so with replaced files only those can be new.
     fn new_files<'a>(
-        files: impl Iterator<Item = &'a Rc<ParsedSourceFile>>,
-    ) -> FxHashMap<usize, &'a Rc<ParsedSourceFile>> {
+        files: impl Iterator<Item = &'a Arc<SourceFile>>,
+    ) -> FxHashMap<usize, &'a Arc<SourceFile>> {
         let unpublished = unpublished_file_ids();
         files
             .filter(|file| unpublished.contains(&file.store))
@@ -1049,7 +1049,7 @@ fn build_program(
         // store with no root there, and its bind would fail far from the cause.
         // The build of the old version checked the files that a new version
         // shares with it.
-        let assert_published = |file: &Rc<ParsedSourceFile>| {
+        let assert_published = |file: &Arc<SourceFile>| {
             assert!(
                 crate::ast::go_file(file.store).root.is_some(),
                 "program file {} was published as a store that is not a source file",
@@ -1187,8 +1187,8 @@ fn previous_version(old: &'static GoProgram) -> Option<PreviousVersion> {
 /// the version it was updated from (Go `ReuseProgram`).
 struct Replaced<'a> {
     slot: usize,
-    old: &'a Rc<ParsedSourceFile>,
-    file: &'a Rc<ParsedSourceFile>,
+    old: &'a Arc<SourceFile>,
+    file: &'a Arc<SourceFile>,
 }
 
 /// The files of `np` that are not those of `old_np`, when `np` replaced
@@ -1449,7 +1449,7 @@ fn reused_tables(np: &NewProgram, old: &PreviousVersion, replaced: &[Replaced]) 
 }
 
 /// Go `SourceFile.Metadata` and `IsDefaultLibrary` of program file `file`.
-fn file_program_meta(np: &NewProgram, file: &ParsedSourceFile) -> FileProgramMeta {
+fn file_program_meta(np: &NewProgram, file: &SourceFile) -> FileProgramMeta {
     let path = file.path();
     FileProgramMeta {
         meta_data: np.get_source_file_meta_data(path),
@@ -1572,7 +1572,7 @@ struct KeptLists {
 
 impl KeptLists {
     /// The lists of `file`, a parse that the publish keeps for good.
-    fn borrowed(file: &'static ParsedSourceFile) -> Self {
+    fn borrowed(file: &'static SourceFile) -> Self {
         Self {
             diagnostics: KeptData::Borrowed(&file.diagnostics),
             js_diagnostics: KeptData::Borrowed(&file.js_diagnostics),
@@ -1586,7 +1586,7 @@ impl KeptLists {
     /// parse is not kept (lsshells M3b: they are freed with the version).
     /// The lists of a TypeScript file are almost always empty, and an empty
     /// list is not copied.
-    fn copied(file: &ParsedSourceFile) -> Self {
+    fn copied(file: &SourceFile) -> Self {
         fn copy<T: Clone>(list: &[T]) -> KeptData<[T]> {
             if list.is_empty() {
                 KeptData::Borrowed(&[])
@@ -1615,7 +1615,7 @@ impl KeptLists {
 // freeable file version. The other lists stay copies: `source_file_parser_fields`
 // (ast/synthetic.rs) copies them out as owned lists, and the frontend
 // program still reads the parsed file.
-fn program_file_info(store: usize, file: &ParsedSourceFile, lists: KeptLists) -> SourceFileInfo {
+fn program_file_info(store: usize, file: &SourceFile, lists: KeptLists) -> SourceFileInfo {
     let late = LateSourceFileInfo {
         file_index: store,
         external_module_indicator: file.external_module_indicator,
@@ -1766,7 +1766,7 @@ impl GoSharedState {
         // name a replaced file, so the map is built again unless no file
         // has one.
         let has_preserved =
-            |file: &ParsedSourceFile| file.referenced_files.iter().any(|r| r.preserve);
+            |file: &SourceFile| file.referenced_files.iter().any(|r| r.preserve);
         let references = match reused {
             Some((_, old))
                 if old.references.is_empty() && !replaced.iter().any(|r| has_preserved(r.file)) =>
@@ -2059,7 +2059,7 @@ impl GoSharedState {
         mode: ResolutionMode,
     ) -> Option<&Arc<ResolvedModule>> {
         let info = source_file_info(file);
-        let path = info.path.as_str();
+        let path = info.path().as_str();
         self.resolved_modules
             .get(path)?
             .get(&(module_reference, mode) as &dyn crate::frontend::module::ModeAwareKey)

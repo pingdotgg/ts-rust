@@ -1304,7 +1304,7 @@ impl Checker {
                 if will_transform_static_elements_of_decorated_class
                     && class_element_or_class_element_parameter_is_decorated(false, member, node)
                 {
-                    let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+                    let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
                     if first_decorator.is_some() {
                         return first_decorator;
                     }
@@ -1340,7 +1340,7 @@ impl Checker {
         let location;
         if will_transform_es_decorators && class_or_constructor_parameter_is_decorated(false, node)
         {
-            let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+            let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
             location = if first_decorator.is_some() {
                 first_decorator
             } else {

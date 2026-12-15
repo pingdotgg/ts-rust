@@ -535,7 +535,7 @@ impl Checker {
         // keeps the node. Inside a to-string call the to-string factory puts
         // it in the print owner, so the call keeps its nodes.
         let node_builder = self.get_node_builder();
-        crate::ast::synthetic::pin_print_scope();
+        crate::ast::pin_print_scope();
         self.node_builder_signature_to_signature_declaration(
             &node_builder,
             signature,
@@ -663,60 +663,32 @@ impl Checker {
 
 /// The print scope of a to-string call. Go `getNodeBuilder` returns
 /// `release` (`Factory.ReleaseArenas`), which each caller defers. While the
-/// outermost scope is open, the nodes and lists that the to-string factory
-/// makes belong to the print owner (`ast::synthetic::enter_print_scope`).
-/// The end of that scope frees them, with the side data that the builder
-/// keeps for them: emit records, original links, idToSymbol entries, the
-/// cache records of fake scopes, and the serialized types under the nil key.
+/// outermost scope is open, the nodes of the to-string factory go to the
+/// print memory (`ast::enter_print_scope`). The end of that scope frees them,
+/// with the side data that the builder keeps for them: emit records, original
+/// links, idToSymbol entries, the cache records of fake scopes, and the
+/// serialized types under the nil key.
 // PORT: Go keeps these side tables, and the nodes that they reach, for the
 // life of the checker, but no Go code reads them for a node of an ended
 // call. The one later reader is the serialized type cache under an
 // enclosing declaration, and a store there pins the call
-// (`visit_and_transform_type`). `GOPORT_N1=0` turns print scopes off (an A/B
-// switch).
-struct PrintScope(Option<Rc<RefCell<NodeBuilder>>>);
+// (`visit_and_transform_type`).
+struct PrintScope(Rc<RefCell<NodeBuilder>>);
 
 impl PrintScope {
     fn open(nb: &Rc<RefCell<NodeBuilder>>) -> Self {
-        static ON: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var("GOPORT_N1").as_deref() != Ok("0"));
-        if !*ON {
-            return Self(None);
-        }
-        crate::ast::synthetic::enter_print_scope();
-        Self(Some(nb.clone()))
+        enter_print_scope();
+        Self(nb.clone())
     }
-}
 
-impl Drop for PrintScope {
-    fn drop(&mut self) {
-        let Some(nb) = self.0.take() else {
-            return;
-        };
-        // `None` for a nested scope, a pinned call and a panic.
-        let Some(ranges) = crate::ast::synthetic::exit_print_scope() else {
-            return;
-        };
-        if ranges.is_empty() {
-            return;
-        }
-        // `try_borrow`, so a drop never panics. A borrow that is still held
-        // only leaves records of freed handles, which no read can name.
-        let Ok(b) = nb.try_borrow() else {
-            return;
-        };
-        let (e, imp) = (b.emit_context(), b.impl_.clone());
-        drop(b);
-        e.forget_synthetic_slots(&ranges);
-        let Ok(mut imp) = imp.try_borrow_mut() else {
-            return;
-        };
-        let imp = &mut *imp;
-        forget_print_keys(&mut imp.id_to_symbol, &ranges);
-        if !imp.links.map_is_empty() {
-            for n in crate::ast::synthetic::print_range_nodes(&ranges) {
-                imp.links.remove(n);
-            }
+    /// Removes the side data of `nodes`, which the end of the scope frees.
+    fn forget(&self, nodes: &[Node]) {
+        let b = self.0.borrow();
+        b.emit_context().forget_nodes(nodes);
+        let mut imp = b.impl_.borrow_mut();
+        for n in nodes {
+            imp.id_to_symbol.remove(n);
+            imp.links.remove(*n);
         }
         // Read only under an enclosing declaration (`visit_and_transform_type`).
         if imp.links.has(Node::NIL) {
@@ -727,34 +699,22 @@ impl Drop for PrintScope {
                 types.clear();
             }
         }
+        // A big call leaves a big empty table.
+        if imp.id_to_symbol.is_empty() && imp.id_to_symbol.capacity() > 1024 {
+            imp.id_to_symbol = FxHashMap::default();
+        }
     }
 }
 
-/// Removes the entries of the freed nodes in `ranges` (from
-/// `ast::synthetic::exit_print_scope`) from `map`: one removal per node of
-/// the call, or one walk of the table when that is smaller, so the cost
-/// follows the size of the call, not of the map.
-fn forget_print_keys<V>(map: &mut FxHashMap<Node, V>, ranges: &[(u32, u32)]) {
-    if map.is_empty() {
-        return;
-    }
-    let nodes: usize = ranges.iter().map(|&(lo, hi)| (hi - lo) as usize).sum();
-    if map.capacity() <= nodes {
-        map.retain(|&n, _| !crate::ast::synthetic::in_print_ranges(ranges, n));
-    } else {
-        for n in crate::ast::synthetic::print_range_nodes(ranges) {
-            map.remove(&n);
-        }
-    }
-    // A big call leaves a big empty table.
-    if map.is_empty() && map.capacity() > 1024 {
-        *map = FxHashMap::default();
+impl Drop for PrintScope {
+    fn drop(&mut self) {
+        exit_print_scope(|nodes| self.forget(nodes));
     }
 }
 
 #[cfg(test)]
 mod print_scope_tests {
-    use crate::ast::synthetic::is_print_node;
+    use crate::ast::is_print_node;
     use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
     use crate::prelude::*;
 

@@ -82,18 +82,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14302 IsDeprecatedDeclaration
-    // PERF: U4 (CH7). A node of a store without the flag is not deprecated
-    // (`frozen_store_lacks_deprecated_tag`), so the cached combined flags
-    // are not read. That cache is a one-entry memo of a pure function, so
-    // skipping its update changes no result.
     pub fn is_deprecated_declaration(&mut self, declaration: Node) -> bool {
-        if frozen_store_lacks_deprecated_tag(declaration) {
-            debug_assert!(
-                !get_combined_node_flags(declaration)
-                    .intersects(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG)
-            );
-            return false;
-        }
         let flags = self.get_combined_node_flags_cached(declaration);
         is_deprecated_declaration_with_cached_flags(declaration, flags)
     }
@@ -1531,7 +1520,7 @@ impl Checker {
                 // `c.program.GetProjectReferenceFromOutputDts(file.Path())` are
                 // Program methods, ported as free functions returning `Option`.
                 if get_redirect_for_resolution(file).is_some()
-                    || get_project_reference_from_output_dts(&source_file_info(file).path).is_some()
+                    || get_project_reference_from_output_dts(&source_file_info(file).path()).is_some()
                 {
                     // This is a declaration file from a project reference, so we can determine
                     // its module format from the referenced project's options

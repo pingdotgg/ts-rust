@@ -179,7 +179,7 @@ pub struct NewProgram {
     pub program_diagnostics: Vec<Diagnostic>,
     pub has_emit_blocking_diagnostics: FxHashSet<Path>,
     // Go `sourceFilesToEmit` plus `sourceFilesToEmitOnce`.
-    pub source_files_to_emit: OnceCell<Vec<Rc<ParsedSourceFile>>>,
+    pub source_files_to_emit: OnceCell<Vec<Arc<SourceFile>>>,
     // Cached unresolved imports for ATA
     pub unresolved_imports: LazyValue<FxHashSet<String>>,
     pub known_symlinks: LazyValue<Rc<KnownSymlinks>>,
@@ -421,9 +421,9 @@ impl NewProgram {
     /** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
     pub fn get_source_file_from_reference(
         &self,
-        origin: &ParsedSourceFile,
+        origin: &SourceFile,
         r: &FileReference,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         // TODO: The module loader in corsa is fairly different than strada, it should probably be able to expose this functionality at some point,
         // rather than redoing the logic approximately here, since most of the related logic now lives in module.Resolver
         // Still, without the failed lookup reporting that only the loader does, this isn't terribly complicated
@@ -555,7 +555,7 @@ impl NewProgram {
         changed_file_path: &Path,
         new_host: Rc<dyn CompilerHost>,
         create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (NewProgram, Option<Rc<ParsedSourceFile>>, bool) {
+    ) -> (NewProgram, Option<Arc<SourceFile>>, bool) {
         match self.reuse_program(
             changed_file_path,
             new_host.clone(),
@@ -597,7 +597,7 @@ impl NewProgram {
         changed_file_path: &Path,
         new_host: Rc<dyn CompilerHost>,
         _create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Option<NewProgram>, Option<Rc<ParsedSourceFile>>, bool) {
+    ) -> (Option<NewProgram>, Option<Arc<SourceFile>>, bool) {
         // PORT: Go dereferences a nil old file and panics; so does this.
         let old_file = self
             .files_by_path
@@ -606,8 +606,8 @@ impl NewProgram {
             .expect("changed file is not in the program");
         // tsgo#4712
         let new_file;
-        let mut old_supplemental_files: Vec<Rc<ParsedSourceFile>> = Vec::new();
-        let mut new_supplemental_files: Vec<Rc<ParsedSourceFile>> = Vec::new();
+        let mut old_supplemental_files: Vec<Arc<SourceFile>> = Vec::new();
+        let mut new_supplemental_files: Vec<Arc<SourceFile>> = Vec::new();
         if !old_file.content_mapper().is_empty() {
             // Content-mapped files are produced by running an external transform, which a plain reparse can't
             // reproduce. Re-run the transform through the host; any failure (or a missing file) falls back to
@@ -767,8 +767,8 @@ impl NewProgram {
     // #4792: a method, so each import also compares its resolution mode.
     pub fn can_replace_file_in_program(
         &self,
-        file1: &ParsedSourceFile,
-        file2: Option<&ParsedSourceFile>,
+        file1: &SourceFile,
+        file2: Option<&SourceFile>,
     ) -> bool {
         let Some(file2) = file2 else {
             return false;
@@ -828,7 +828,7 @@ impl NewProgram {
 // this program's bind (`IncludeProcessor::program_bound`).
 // `can_replace_file_in_program` reads an old file of the old program and a
 // new parse, as Go does.
-pub(crate) fn is_external_or_common_js_module_of(file: &ParsedSourceFile) -> bool {
+pub(crate) fn is_external_or_common_js_module_of(file: &SourceFile) -> bool {
     if crate::ast::is_published(file.store) {
         return is_external_or_common_js_module(file.root);
     }
@@ -842,7 +842,7 @@ fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool
 
 impl NewProgram {
     // Go: program.go:494 (*Program).needsImportHelpersImportSpecifier
-    pub fn needs_import_helpers_import_specifier(&self, file: &ParsedSourceFile) -> bool {
+    pub fn needs_import_helpers_import_specifier(&self, file: &SourceFile) -> bool {
         let (redirect, _) = self.mapper().get_redirect_for_resolution(file);
         let options_for_file = get_compiler_options_with_redirect(
             self.opts.config.compiler_options(),
@@ -855,7 +855,7 @@ impl NewProgram {
         }
         // PORT: Go `ast.IsSourceFileJS` and `ast.IsExternalModule` take the
         // source file. `prog()` is not set during program construction, so
-        // this reads the `ParsedSourceFile` fields.
+        // this reads the `SourceFile` fields.
         let is_java_script_file = file.is_js();
         let is_external_module_file = file.external_module_indicator.is_some();
         if !is_java_script_file
@@ -884,8 +884,8 @@ impl NewProgram {
 
     // Go: program.go:508 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
     // PORT: as `needs_import_helpers_import_specifier`, this reads the
-    // `ParsedSourceFile` fields (`get_jsx_implicit_import_base_of_file`).
-    pub fn jsx_runtime_import_specifier(&self, file: &ParsedSourceFile) -> String {
+    // `SourceFile` fields (`get_jsx_implicit_import_base_of_file`).
+    pub fn jsx_runtime_import_specifier(&self, file: &SourceFile) -> String {
         if !file.is_js() && file.script_kind != ScriptKind::TSX {
             return String::new();
         }
@@ -934,7 +934,7 @@ pub fn equal_check_js_directives(
 
 impl NewProgram {
     // Go: program.go:533 (*Program).SourceFiles
-    pub fn source_files(&self) -> &[Rc<ParsedSourceFile>] {
+    pub fn source_files(&self) -> &[Arc<SourceFile>] {
         &self.files
     }
 
@@ -951,7 +951,7 @@ impl NewProgram {
     // Go: program.go:539 (*Program).GetContentMapper (tsgo#4712)
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
-    pub fn get_content_mapper(&self, file: &ParsedSourceFile) -> Option<Rc<Mapper>> {
+    pub fn get_content_mapper(&self, file: &SourceFile) -> Option<Rc<Mapper>> {
         if file.content_mapper().is_empty() {
             return None;
         }
@@ -1031,7 +1031,7 @@ impl NewProgram {
     }
 
     // Go: program.go:581 (*Program).extractUnresolvedImportsFromSourceFile
-    fn extract_unresolved_imports_from_source_file(&self, file: &ParsedSourceFile) -> Vec<String> {
+    fn extract_unresolved_imports_from_source_file(&self, file: &SourceFile) -> Vec<String> {
         let mut unresolved_imports = Vec::new();
 
         if let Some(resolved_modules) = self.resolved_modules.get(file.path()) {

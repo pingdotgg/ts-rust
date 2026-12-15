@@ -161,7 +161,7 @@ impl Emitter {
                 "emit",
                 vec![(
                     "path",
-                    source_file_info(self.source_file).path.clone().into(),
+                    source_file_info(self.source_file).path().clone().into(),
                 )],
                 true,
             )
@@ -235,7 +235,7 @@ impl Emitter {
             tr.push(
                 crate::tracing::Phase::Emit,
                 "transformNodes",
-                vec![("path", source_file_info(source_file).path.clone().into())],
+                vec![("path", source_file_info(source_file).path().clone().into())],
                 false,
             )
         });
@@ -260,7 +260,7 @@ impl Emitter {
             tr.push(
                 crate::tracing::Phase::Emit,
                 "transformNodes",
-                vec![("path", source_file_info(source_file).path.clone().into())],
+                vec![("path", source_file_info(source_file).path().clone().into())],
                 false,
             )
         });
@@ -1172,7 +1172,7 @@ pub fn get_script_transformers(
 // SourceFile maps to the parsed file with the same path.
 pub fn parsed_source_file(file: Node) -> Node {
     if is_synthetic_node(file) {
-        let path = with_synthetic_source_file(file, |d| d.path.clone());
+        let path = with_source_file_info(file, |d| d.path.clone());
         return get_source_file_by_path(&path);
     }
     file

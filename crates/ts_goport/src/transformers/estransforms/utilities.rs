@@ -131,7 +131,7 @@ pub(crate) use impl_es_transformer;
 /// Go `node.AsSourceFile().ScriptKind` for a parsed or factory-made file.
 pub(crate) fn source_file_script_kind(file: Node) -> ScriptKind {
     if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| d.script_kind);
+        return with_source_file_info(file, |d| d.script_kind);
     }
     source_file_info(file).script_kind
 }
@@ -139,7 +139,7 @@ pub(crate) fn source_file_script_kind(file: Node) -> ScriptKind {
 /// Go `node.AsSourceFile().IsDeclarationFile` for a parsed or factory-made file.
 pub(crate) fn source_file_is_declaration_file(file: Node) -> bool {
     if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| d.is_declaration_file);
+        return with_source_file_info(file, |d| d.is_declaration_file);
     }
     source_file_info(file).is_declaration_file
 }
@@ -149,7 +149,7 @@ pub(crate) fn source_file_is_declaration_file(file: Node) -> bool {
 // for parsed files. An earlier transformer may have updated the file.
 pub(crate) fn source_file_is_external_module(file: Node) -> bool {
     if is_synthetic_node(file) {
-        return with_synthetic_source_file(file, |d| d.external_module_indicator.is_some());
+        return with_source_file_info(file, |d| d.external_module_indicator.is_some());
     }
     is_external_module(file)
 }

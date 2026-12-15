@@ -161,7 +161,7 @@ impl Printer {
             // `children.Loc`. A factory list gives its nodes and its range
             // in one arena read, not one read per node.
             let (nodes, children_loc) = match children.synthetic_list() {
-                Some(list) => crate::ast::synthetic::synthetic_list_nodes_and_loc(list),
+                Some(list) => crate::ast::synthetic_list_nodes_and_loc(list),
                 None => (children.nodes().to_vec(), children.loc()),
             };
             // Go `children.HasTrailingComma()` (ast.go:139) from the nodes

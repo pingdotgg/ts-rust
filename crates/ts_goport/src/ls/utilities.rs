@@ -5,7 +5,7 @@
 
 use crate::ls::prelude::*;
 
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::spanmap::{Feature, Fidelity};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -1807,9 +1807,9 @@ pub fn to_context_range(
 
 /// Go passes the `*ast.SourceFile` to `*compiler.Program` methods that read
 /// its parser fields.
-// PORT: `NewProgram` methods take the program's `ParsedSourceFile`; the file
+// PORT: `NewProgram` methods take the program's `SourceFile`; the file
 // root `Node` maps to the program file with the same path.
-fn parsed_source_file(program: &compiler::NewProgram, file: Node) -> Rc<ParsedSourceFile> {
+fn parsed_source_file(program: &compiler::NewProgram, file: Node) -> Arc<SourceFile> {
     program
         .get_source_file_by_path(&tspath::Path(source_file_info(file).path.clone()))
         .expect("source file is not in the program")

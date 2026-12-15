@@ -30,7 +30,7 @@ use crate::ls::autoimport::prelude::*;
 //   a Go dereference of nil panics with the Go runtime text.
 // - Go `*logging.LogTree` is `Option<Rc<logging::LogTree>>`. Log text uses
 //   `{:?}` for Go `%v` durations (log text is not compared).
-// - Go `*ast.SourceFile` from `program.GetSourceFiles()` is `&ParsedSourceFile`
+// - Go `*ast.SourceFile` from `program.GetSourceFiles()` is `&SourceFile`
 //   where only `FileName()` and `Path()` are read, and `file.root` where a
 //   node is needed.
 
@@ -42,7 +42,7 @@ use crate::frontend::core_ls_ext::{diff_maps_func, unordered_equal};
 use crate::frontend::module;
 use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
 use crate::frontend::vfs::Fs as _;
@@ -1887,8 +1887,8 @@ pub fn has_new_non_node_modules_files(
 
 // Go: ls/autoimport/registry.go:1152 isIgnoredFile
 // PORT: only `FileName()` and `Path()` are read, so the program's
-// `ParsedSourceFile` is passed (see the file header).
-pub fn is_ignored_file(program: &compiler::NewProgram, file: &ParsedSourceFile) -> bool {
+// `SourceFile` is passed (see the file header).
+pub fn is_ignored_file(program: &compiler::NewProgram, file: &SourceFile) -> bool {
     program.is_source_file_default_library(file.path())
         || ls_program::is_global_typings_file(program, file.file_name())
 }

@@ -575,8 +575,8 @@ impl Checker {
         object_flags: ObjectFlags,
         readonly: bool,
     ) -> TypeId {
-        let mut left = left;
-        let mut right = right;
+    let mut left = left;
+    let mut right = right;
         if left.flags().intersects(TypeFlags::ANY) || right.flags().intersects(TypeFlags::ANY) {
             return self.any_type;
         }
@@ -991,7 +991,7 @@ impl Checker {
     // parent and the parent's kind are read once and passed on. The tests
     // and their order are Go's.
     pub fn is_const_context(&mut self, node: Node) -> bool {
-        let view = NodeRef::new(node);
+        let view = node;
         let parent = view.parent();
         let parent_kind = parent.kind();
         // Go `ast.IsConstAssertion(parent)`.
@@ -1007,7 +1007,7 @@ impl Checker {
         // on the kinds read above, so most nodes make no call.
         if kind == SyntaxKind::ObjectLiteralExpression
             && parent_kind == SyntaxKind::PropertyAssignment
-            && is_inline_import_attributes(node, parent.node())
+            && is_inline_import_attributes(node, parent)
         {
             return true;
         }
@@ -1017,7 +1017,6 @@ impl Checker {
                 return true;
             }
         }
-        let parent = parent.node();
         match parent_kind {
             SyntaxKind::ParenthesizedExpression
             | SyntaxKind::ArrayLiteralExpression
@@ -1207,8 +1206,8 @@ impl Checker {
         ignore_arrow_functions: bool,
     ) -> bool {
         // PERF: checkid1. Each node and its parent are read through views
-        // (`find_ancestor_or_quit_ref`). The tests and their order are Go's.
-        find_ancestor_or_quit_ref(node, |node: NodeRef| match node.kind() {
+        // (`find_ancestor_or_quit`). The tests and their order are Go's.
+        find_ancestor_or_quit(node, |node: Node| match node.kind() {
             SyntaxKind::PropertyDeclaration | SyntaxKind::ClassStaticBlockDeclaration => {
                 FindAncestorResult::FIND_ANCESTOR_TRUE
             }
@@ -1225,7 +1224,7 @@ impl Checker {
             SyntaxKind::Block => {
                 // `is_function_like_declaration(node.Parent)`: a nil parent
                 // is not function-like.
-                let parent_kind = node.parent().kind_or_unknown();
+                let parent_kind = node.parent().kind();
                 if is_function_like_declaration_kind(parent_kind)
                     && parent_kind != SyntaxKind::ArrowFunction
                 {

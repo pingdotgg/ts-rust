@@ -7,7 +7,7 @@
 //! the `NodeList` accessor (`statement_list`, `parameter_list`, ...).
 
 use crate::api::encoder::prelude::*;
-use crate::frontend::parser::ParsedSourceFile;
+use crate::ast::SourceFile;
 
 // Go: api/encoder/encoder_generated.go:11 getNodeDataType
 pub fn get_node_data_type(node: Node) -> u32 {
@@ -722,7 +722,7 @@ pub fn get_children_property_mask(node: Node) -> u8 {
         }
         SyntaxKind::SyntaxList => {
             // n := node.AsSyntaxList()
-            bool_to_byte(!crate::ast::visitor::syntax_list_children(node).is_empty()) << 0
+            bool_to_byte(!node.syntax_children().is_empty()) << 0
         }
         SyntaxKind::JsDoc => {
             // n := node.AsJSDoc()
@@ -1134,7 +1134,7 @@ pub fn record_extended_data(
     position_map: &PositionMap,
     extended_data: &mut Vec<u8>,
     structured_data: &mut Vec<u8>,
-    given: Option<&Rc<ParsedSourceFile>>,
+    given: Option<&Arc<SourceFile>>,
 ) -> u32 {
     let offset = extended_data.len() as u32;
     match node.kind() {

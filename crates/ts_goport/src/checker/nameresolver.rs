@@ -185,7 +185,7 @@ impl NameResolver {
         exclude_globals: bool,
     ) -> SymbolId {
         let name_key = name_key.clone();
-        let mut location = location;
+    let mut location = location;
         let mut result = SymbolId::NIL;
         let mut last_location = Node::NIL;
         let mut last_self_reference_location = Node::NIL;
@@ -208,11 +208,11 @@ impl NameResolver {
         // pass. noderef1 G1: `location_ref` is the view (`NodeRef`) of
         // `location`, so a step to a parent in the same store does no
         // registry lookup.
-        let mut next: Option<NodeRef> = None;
+        let mut next: Option<Node> = None;
         'loop_: while location.is_some() {
             let location_ref = match next.take() {
                 Some(location_ref) => location_ref,
-                None => NodeRef::new(location),
+                None => location,
             };
             let mut kind = location_ref.kind();
             if name_is_const && is_const_assertion(location) {
@@ -390,9 +390,7 @@ impl NameResolver {
                             );
                             if result.is_some() {
                                 if kind == SyntaxKind::SourceFile
-                                    && with_source_file_info(location, |info| {
-                                        info.common_js_module_indicator
-                                    })
+                                    && source_file(location).common_js_module_indicator()
                                     .is_some()
                                     && !result.flags().intersects(SymbolFlags::TYPE)
                                 {
@@ -668,12 +666,12 @@ impl NameResolver {
             // This is a no-op currently because JSDoc nodes have no locals and getEffectiveJSDocHost is not
             // fully ported for JS assignment patterns.
             // The switch above can move `location`.
-            let parent = if location_ref.node() == location {
+            let parent = if location_ref == location {
                 location_ref.parent()
             } else {
-                NodeRef::new(location).parent()
+                location.parent()
             };
-            location = parent.node();
+            location = parent;
             next = Some(parent);
         }
         // We just climbed up parents looking for the name, meaning that we started in a descendant node of `lastLocation`.

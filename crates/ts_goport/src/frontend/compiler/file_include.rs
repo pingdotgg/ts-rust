@@ -103,7 +103,7 @@ pub struct ReferencedFileData {
 // PORT: `node` is `Node::NIL` for the Go nil. `ref_` is `None` for the Go nil.
 #[derive(Clone)]
 pub struct ReferenceFileLocation {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub node: Node,
     pub ref_: Option<FileReference>,
     pub package_id: PackageId,

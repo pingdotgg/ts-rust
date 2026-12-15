@@ -657,7 +657,7 @@ impl Checker {
     // `parent.Kind` as fields. Here each read was a registry lookup, so they
     // are read through the node's view (`NodeRef`): one lookup.
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
-        let view = NodeRef::new(node);
+        let view = node;
         if view.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
@@ -672,7 +672,7 @@ impl Checker {
             return self.contextual_infos[index as usize].t;
         }
         let parent_view = view.parent();
-        let parent = parent_view.node();
+        let parent = parent_view;
         match parent_view.kind() {
             SyntaxKind::VariableDeclaration
             | SyntaxKind::Parameter
@@ -921,7 +921,7 @@ impl Checker {
                 // and the argument are ...x forms.
                 let spread_type;
                 if is_synthetic_expression(arg) {
-                    spread_type = synthetic_expression_type(arg);
+                    spread_type = arg.synthetic_type();
                 } else {
                     spread_type = self.check_expression_with_contextual_type(
                         arg.expression(),
@@ -956,7 +956,7 @@ impl Checker {
             if is_spread_argument(arg) {
                 let spread_type;
                 if is_synthetic_expression(arg) {
-                    spread_type = synthetic_expression_type(arg);
+                    spread_type = arg.synthetic_type();
                 } else {
                     spread_type = self.check_expression(arg.expression());
                 }

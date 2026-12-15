@@ -321,6 +321,6 @@ pub(crate) fn get_package_json_directory(_program: &'static GoProgram, sf: Node)
     // The port's program always has it, and `get_source_file_meta_data`
     // reads the current program of the thread (as `PackageJsonForSourceFile`
     // does).
-    let meta = get_source_file_meta_data(&source_file_info(sf).path);
+    let meta = get_source_file_meta_data(&source_file_info(sf).path());
     meta.package_json_directory
 }

@@ -1589,7 +1589,7 @@ fn detect_syntax(file: Node, options: &CompilerOptions) -> FileSyntaxKind {
 // statement, so we look at Imports() for actual import/export declarations.
 fn detect_syntax_indicators(file: Node, options: &CompilerOptions) -> (bool, bool) {
     let mut has_esm = false;
-    let has_cjs = source_file_info(file).common_js_module_indicator.is_some();
+    let has_cjs = source_file(file).common_js_module_indicator().is_some();
     if options.get_emit_module_detection_kind() != ModuleDetectionKind::FORCE {
         // ExternalModuleIndicator is reliable when moduleDetection is not "force"
         has_esm = source_file_info(file).external_module_indicator.is_some();
@@ -1631,7 +1631,7 @@ fn detect_syntax_indicators(file: Node, options: &CompilerOptions) -> (bool, boo
 impl View {
     // Go: ls/autoimport/fix.go:947 computeShouldUseRequire
     // PORT: Go `v.program.GetSourceFiles()` gives `*ast.SourceFile` values;
-    // here they are `ParsedSourceFile`s and the node is `file.root`.
+    // here they are `SourceFile`s and the node is `file.root`.
     pub fn compute_should_use_require(&self) -> bool {
         // 1. TypeScript files don't use require variable declarations
         if !tspath::has_js_file_extension(source_file_file_name(self.importing_file)) {

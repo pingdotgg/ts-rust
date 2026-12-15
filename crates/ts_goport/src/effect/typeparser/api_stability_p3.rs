@@ -3061,7 +3061,7 @@ impl ApiStabilityAnalysis {
         symbol.declarations().iter().any(|&declaration| {
             let source_file = get_source_file_of_node(declaration);
             source_file.is_nil()
-                || !is_source_file_default_library(&source_file_info(source_file).path)
+                || !is_source_file_default_library(&source_file_info(source_file).path())
         })
     }
 

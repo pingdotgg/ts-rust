@@ -6,7 +6,6 @@ use super::utilities::{
     TxVisitors, convert_class_declaration_to_class_expression, impl_es_transformer,
     source_file_is_declaration_file,
 };
-use crate::ast::visitor::syntax_list_children;
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::{
@@ -485,7 +484,7 @@ impl UsingDeclarationTransformer {
             let result = self.visit(statement);
             if result.is_some() {
                 if result.kind() == SyntaxKind::SyntaxList {
-                    for node in syntax_list_children(result) {
+                    for node in result.syntax_children() {
                         hoist_or_append_node(
                             self,
                             node,

@@ -257,7 +257,7 @@ pub fn parse_extended_config(
         return entry;
     }
 
-    let parse_diagnostics = parsed_source_file_diagnostics(extended_result.source_file);
+    let parse_diagnostics = source_file_diagnostics(extended_result.source_file);
     if !parse_diagnostics.is_empty() {
         entry.extended_result = Some(Rc::new(extended_result));
         entry.errors = parse_diagnostics.to_vec();
