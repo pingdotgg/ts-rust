@@ -98,7 +98,7 @@ pub(crate) struct BitMaskIter(pub(crate) BitMask);
 impl Iterator for BitMaskIter {
     type Item = usize;
 
-    #[inline]
+    #[inline(always)] // Also in a build for size: the loops of the shared code are few and hot.
     fn next(&mut self) -> Option<usize> {
         let bit = self.0.lowest_set_bit()?;
         self.0 = self.0.remove_lowest_bit();
