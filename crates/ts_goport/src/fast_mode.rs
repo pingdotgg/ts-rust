@@ -173,7 +173,7 @@ pub fn store() -> bool {
     shares_files() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
 }
 
-/// Tests of the store: the number of its threads.
+/// Tests of the store: the number of its threads, also with `--checkers`.
 pub fn store_threads() -> Option<usize> {
     let threads = std::env::var("GOPORT_STORE_THREADS").ok()?;
     Some(threads.parse().expect("a number"))
@@ -235,11 +235,6 @@ pub fn random_split() -> Option<u64> {
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
-    }
-    if store()
-        && let Some(threads) = store_threads()
-    {
-        return threads;
     }
     static CORES: OnceLock<(usize, usize)> = OnceLock::new();
     let (cores, for_repeated_work) = *CORES.get_or_init(|| {
