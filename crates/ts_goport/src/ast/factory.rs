@@ -709,7 +709,7 @@ mod tests {
         assert!(new != old && new.expression() == y && old.expression() == x);
         assert_eq!((new.loc(), new.flags()), (old.loc(), old.flags()));
         // An update of an empty text list compares the texts.
-        let link = f.new_js_doc_link(x, vec!["a".to_string()]);
+        let link = f.new_js_doc_link(x, "a");
         assert_eq!(f.update_js_doc_link(link, x, "a"), link);
         assert_ne!(f.update_js_doc_link(link, x, "b"), link);
     }
