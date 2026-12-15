@@ -19,7 +19,8 @@
 //!   runs of about the same length. A freed block joins the free runs beside
 //!   it.
 //! - A span stays with its size. The memory of long free runs goes back to
-//!   the system when there is much of it (`Pages::purge`).
+//!   the system when there is much of it (`Pages::purge`), and all free
+//!   memory when the program waits (`trim`).
 //!
 //! Nothing here allocates, and no lock is held while another function than
 //! a system call runs.
@@ -785,6 +786,18 @@ pub fn start() -> bool {
     crate::thp::start()
 }
 
+/// Gives all free memory back to the system, as far as it has whole pages.
+/// For a program that has nothing to do and can wait long: a page that is
+/// used again costs a page fault.
+pub fn trim() {
+    if PURGES {
+        #[cfg(target_pointer_width = "64")]
+        crate::heap::trim();
+        small::trim();
+        PAGES.with(|pages| pages.purge(1));
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub use crate::exit::unmap_after_exit;
 
@@ -913,6 +926,9 @@ mod small {
     /// A thread that ends has nothing to give back.
     #[cfg(not(target_family = "wasm"))]
     pub fn flush() {}
+
+    /// The free objects are in no order here.
+    pub fn trim() {}
 }
 
 #[cfg(not(any(
@@ -921,8 +937,8 @@ mod small {
 )))]
 mod small {
     use super::{
-        BATCH, BINS, Entry, Free, GRANULE, KINDS, LARGE, PART, Relaxed, SHIFT, Shared, Stats,
-        TABLE, address, bin, free_large, new_span, sys,
+        BATCH, BINS, Entry, Free, GRANULE, KINDS, LARGE, PAGES, PART, Relaxed, SHIFT, Shared,
+        Stats, TABLE, address, bin, free_large, kind, new_span, sys,
     };
     use std::cell::Cell;
     use std::ptr::null_mut;
@@ -1169,6 +1185,55 @@ mod small {
                 // SAFETY: the thread gave its free objects up.
                 list = unsafe { (*list).next };
             }
+        }
+
+        /// Gives whole free pages of the spans before the granule `end` back
+        /// to the system. Their objects stay in the table.
+        fn trim(&mut self, index: usize, end: usize) {
+            if self.first == END {
+                return;
+            }
+            let size = bin(index).size as usize;
+            let granules = bin(index).granules as usize;
+            let mut start = 0;
+            while start < end {
+                if kind(start).load(Relaxed) as usize != index {
+                    start += 1;
+                    continue;
+                }
+                let mut free = 0;
+                for at in (0..=granules * GRANULE).step_by(size) {
+                    // SAFETY: as in `take`.
+                    let is_free = at < granules * GRANULE
+                        && unsafe {
+                            let bits = (*entry(start + at / GRANULE)).bits[at % GRANULE / 1024];
+                            bits >> (at / 16 % 64) & 1 != 0
+                        };
+                    if !is_free {
+                        // The objects from `free` to `at` are free.
+                        if at - free >= TRIM {
+                            // SAFETY: the lock of the bin is held, so no
+                            // thread gets one of them.
+                            unsafe { sys::purge(address(start).add(free), at - free) };
+                        }
+                        free = at + size;
+                    }
+                }
+                start += granules;
+            }
+        }
+    }
+
+    /// `trim` leaves shorter parts of a span: a system call for each would
+    /// take longer than it is worth.
+    const TRIM: usize = 16 << 10;
+
+    /// Gives whole free pages in all spans back to the system.
+    pub fn trim() {
+        flush();
+        let end = PAGES.with(|pages| pages.fresh);
+        for (index, central) in CENTRAL.iter().enumerate().skip(1) {
+            central.0.with(|stock| stock.trim(index, end));
         }
     }
 
@@ -1571,7 +1636,7 @@ mod tests {
     }
 
     /// Threads that start and end, allocate, resize, and free blocks of each
-    /// other. At the end, all memory is free again.
+    /// other, and `trim`. At the end, all memory is free again.
     #[test]
     #[cfg(not(target_family = "wasm"))]
     fn threads() {
@@ -1583,7 +1648,10 @@ mod tests {
         let work = |seed: usize| {
             let mut random = Random(seed as u64 * 0x9E37_79B9);
             let mut own = Vec::new();
-            for _ in 0..STEPS {
+            for step in 1..=STEPS {
+                if step % (STEPS / 3) == 0 {
+                    trim();
+                }
                 match random.below(8) {
                     0..=3 => {
                         let most = if random.below(50) == 0 { 17 } else { 5 };
