@@ -9,17 +9,17 @@
 #        WASM_OPT        wasm-opt flags (default: see `opt` below);
 #                        "none" skips wasm-opt and the function order, and
 #                        the module keeps its function names
-# needs: rustup, node. The script gets the pinned tools: the toolchain of the
-#        `wasm` profile through rustup, and binaryen when wasm-opt is not
-#        that version. With WASM_PROFILE=release the toolchain is yours:
+# needs: rustup, node, patch. The script gets the pinned tools: the toolchain
+#        of the `wasm` profile through rustup, and binaryen when wasm-opt is
+#        not that version. With WASM_PROFILE=release the toolchain is yours:
 #        rustup target add wasm32-wasip1
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:-$repo/npm/wasm/ts_rust.wasm}"
 profile="${WASM_PROFILE:-wasm}"
 target_dir="${CARGO_TARGET_DIR:-$repo/target}"
-tools="$target_dir/wasm-tools"
-mkdir -p "$tools" "$(dirname "$out")"
+mkdir -p "$target_dir/wasm-tools" "$(dirname "$out")"
+tools="$(cd -- "$target_dir/wasm-tools" && pwd)"
 
 cargo_cmd=(cargo)
 # The capped runner needs a systemd user session (Linux hosts such as
@@ -52,6 +52,27 @@ if [[ "$profile" == wasm ]]; then
   parts="$(rustup component list --installed 2>/dev/null || true)"
   [[ "$parts" == *llvm-tools* && "$parts" == *rust-src* && "$parts" == *rust-std-wasm32-wasip1* ]] ||
     rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal -c llvm-tools -c rust-src -t wasm32-wasip1
+  if [[ "$(rustc --version)" != "rustc $RUSTUP_TOOLCHAIN "* ]]; then
+    echo "error: $(command -v rustc) is not the rustc of rustup, so it is not Rust $RUSTUP_TOOLCHAIN" >&2
+    exit 1
+  fi
+  # std.patch: a std without the code that only frees memory. Cargo builds
+  # the std in the directory of this variable. The variable is for the tests
+  # of Cargo, but the toolchain is pinned. Without it, the build needs a copy
+  # of the whole toolchain. Cargo does not see a change in a std, so each
+  # patch has its own directory.
+  patch="$repo/scripts/wasm/std.patch"
+  std="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+  export __CARGO_TESTS_ONLY_SRC_ROOT="$tools/std-$RUSTUP_TOOLCHAIN-$(cksum <"$patch" | cut -d ' ' -f 1)"
+  if [[ ! -d "$__CARGO_TESTS_ONLY_SRC_ROOT" ]]; then
+    rm -rf "$tools"/std*
+    cp -R "$std" "$tools/std"
+    if ! patch -d "$tools/std" -p1 -F0 -s <"$patch"; then
+      echo "error: $patch does not fit the std of Rust $RUSTUP_TOOLCHAIN ($std)" >&2
+      exit 1
+    fi
+    mv "$tools/std" "$__CARGO_TESTS_ONLY_SRC_ROOT"
+  fi
   # Build std for size, with a panic that is one trap: no panic text, no
   # location, no hook. A Go panic and a panic with a text for the user end
   # the run themselves (gopanic.rs `end_run`).

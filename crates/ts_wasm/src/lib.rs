@@ -37,6 +37,11 @@ pub mod host;
 
 #[cfg(not(test))]
 #[global_allocator]
+static GLOBAL: ts_goport::alloc::KeepAlloc = ts_goport::alloc::KeepAlloc;
+
+// The tests see what a drop frees.
+#[cfg(test)]
+#[global_allocator]
 static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 /// Report the diagnostics as JSON in the reply, not as text on stdout.
@@ -282,36 +287,6 @@ mod tests {
 #[cfg(all(test, target_family = "wasm"))]
 mod wasm_tests {
     use super::*;
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// The bytes that the test binary holds: allocated and not yet freed.
-    static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-    /// `System`, counting in `LIVE`.
-    struct Counting;
-
-    // SAFETY: each call goes to `System` with the caller's arguments.
-    #[allow(unsafe_code)]
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: the caller keeps the `GlobalAlloc::alloc` contract.
-            let ptr = unsafe { System.alloc(layout) };
-            if !ptr.is_null() {
-                LIVE.fetch_add(layout.size(), Ordering::Relaxed);
-            }
-            ptr
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            // SAFETY: the caller keeps the `GlobalAlloc::dealloc` contract.
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
-    #[global_allocator]
-    static ALLOCATOR: Counting = Counting;
 
     /// A release frees the checker's tables at once. A second release, and
     /// a release of a checker that the pool does not have, change nothing.
@@ -329,14 +304,15 @@ mod wasm_tests {
         ]);
         // No flags: diagnostics as text, on a case-sensitive host.
         assert_eq!(run("/p\0\0-p\0."), (0, String::new()));
-        let held = LIVE.load(Ordering::Relaxed);
+        let bytes = || ts_goport::alloc::stats().bytes;
+        let held = bytes();
         ts_goport::program::release_checker(0);
-        let released = LIVE.load(Ordering::Relaxed);
+        let released = bytes();
         let freed = held - released;
         // About 0.8 MB of 41 MB here; 0 when the checker is not dropped.
         assert!(freed > 256 << 10, "the release freed {freed} bytes");
         ts_goport::program::release_checker(0);
         ts_goport::program::release_checker(usize::MAX);
-        assert_eq!(LIVE.load(Ordering::Relaxed), released);
+        assert_eq!(bytes(), released);
     }
 }

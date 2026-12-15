@@ -1,0 +1,191 @@
+Changes to the standard library of Rust 1.100.1 for the wasm module. scripts/wasm/build.sh applies
+them to a copy of its source. Each change has a `ts-rust` comment.
+
+Nothing is freed. Each run of `tsc` has its own instance of the module, and all its memory goes
+away with it. So a `Vec`, `Box`, `Rc`, `Arc`, `VecDeque` and `BTreeMap` has no drop code: it does
+not free its memory, and it does not drop what it holds. For the code of the compiler this means:
+* What a run must have back goes through `give_back` or `Slots` (goport_cell/src/alloc.rs).
+* A `Drop` that does more than free memory must not be inside of one of these types.
+* `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone,
+  and `Weak::upgrade` gives the value also after the last owner went away. The same for `Arc`.
+
+One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
+knows its length.
+
+--- a/alloc/src/boxed.rs
++++ b/alloc/src/boxed.rs
+@@ -2056,4 +2056,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Box<T, A> {
+     #[inline]
+--- a/alloc/src/collections/btree/map.rs
++++ b/alloc/src/collections/btree/map.rs
+@@ -204,4 +204,6 @@
+ 
+ #[stable(feature = "btree_drop", since = "1.7.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] K, #[may_dangle] V, A: AllocatorClone> Drop for BTreeMap<K, V, A> {
+     fn drop(&mut self) {
+@@ -1910,4 +1912,6 @@
+ 
+ #[stable(feature = "btree_drop", since = "1.7.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ impl<K, V, A: AllocatorClone> Drop for IntoIter<K, V, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/collections/vec_deque/mod.rs
++++ b/alloc/src/collections/vec_deque/mod.rs
+@@ -148,4 +148,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T, A: Allocator> Drop for VecDeque<T, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/raw_vec/mod.rs
++++ b/alloc/src/raw_vec/mod.rs
+@@ -437,4 +437,6 @@
+ 
+ #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop for RawVec<T, A> {
+     /// Frees the memory owned by the `RawVec` *without* trying to drop its contents.
+--- a/alloc/src/rc.rs
++++ b/alloc/src/rc.rs
+@@ -2567,4 +2567,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Rc<T, A> {
+     /// Drops the `Rc`.
+@@ -3764,4 +3766,6 @@
+ 
+ #[stable(feature = "rc_weak", since = "1.4.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
+     /// Drops the `Weak` pointer.
+@@ -3887,5 +3891,7 @@
+         }
+ 
+-        let strong = strong.wrapping_add(1);
++        // ts-rust: no drop counts down. So the count only tells whether there was
++        // ever a second owner. `get_mut` and `make_mut` ask for that.
++        let strong = 2;
+         self.strong_ref().set(strong);
+ 
+--- a/alloc/src/sync.rs
++++ b/alloc/src/sync.rs
+@@ -2530,5 +2530,7 @@
+         //
+         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
+-        let old_size = self.inner().strong.fetch_add(1, Relaxed);
++        // ts-rust: see `Rc`: no drop counts down.
++        self.inner().strong.store(2, Relaxed);
++        let old_size = 1;
+ 
+         // However we need to guard against massive refcounts in case someone is `mem::forget`ing
+@@ -2953,4 +2955,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
+     /// Drops the `Arc`.
+@@ -3629,4 +3633,6 @@
+ 
+ #[stable(feature = "arc_weak", since = "1.4.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
+     /// Drops the `Weak` pointer.
+--- a/alloc/src/vec/into_iter.rs
++++ b/alloc/src/vec/into_iter.rs
+@@ -602,4 +602,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/vec/mod.rs
++++ b/alloc/src/vec/mod.rs
+@@ -4053,26 +4053,9 @@
+     // they have no further optimizations to apply
+     #[cfg(not(no_global_oom_handling))]
+-    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {
+-        // This is the case for a general iterator.
+-        //
+-        // This function should be the moral equivalent of:
+-        //
+-        //      for item in iterator {
+-        //          self.push(item);
+-        //      }
+-        while let Some(element) = iterator.next() {
+-            let len = self.len();
+-            if len == self.capacity() {
+-                let (lower, _) = iterator.size_hint();
+-                self.reserve(lower.saturating_add(1));
+-            }
+-            // ignore-tidy-undocumented-unsafe
+-            unsafe {
+-                ptr::write(self.as_mut_ptr().add(len), element);
+-                // Since next() executes user code which can panic we have to bump the length
+-                // after each step.
+-                // NB can't overflow since we would have had to alloc the address space
+-                self.set_len(len + 1);
+-            }
++    fn extend_desugared<I: Iterator<Item = T>>(&mut self, iterator: I) {
++        // ts-rust: `push` is one function for each type of element, and the
++        // loop is small. Every way to fill a list from an iterator ends here.
++        for element in iterator {
++            self.push(element);
+         }
+     }
+@@ -4315,4 +4298,6 @@
+ #[stable(feature = "rust1", since = "1.0.0")]
+ #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop
+     for Vec<T, A>
+--- a/alloc/src/vec/spec_extend.rs
++++ b/alloc/src/vec/spec_extend.rs
+@@ -20,4 +20,5 @@
+ }
+ 
++#[cfg(false)] // ts-rust: see `extend_desugared`.
+ impl<T, I, A: Allocator> SpecExtend<T, I> for Vec<T, A>
+ where
+--- a/alloc/src/vec/spec_from_iter.rs
++++ b/alloc/src/vec/spec_from_iter.rs
+@@ -31,5 +31,8 @@
+ {
+     default fn from_iter(iterator: I) -> Self {
+-        SpecFromIterNested::from_iter(iterator)
++        // ts-rust: see `extend_desugared`.
++        let mut vec = Vec::new();
++        vec.spec_extend(iterator);
++        vec
+     }
+ }
+--- a/std/src/sys/env/wasi.rs
++++ b/std/src/sys/env/wasi.rs
+@@ -27,8 +27,9 @@
+     _ => {
+         // No need for a lock if we are single-threaded.
+-        pub fn env_read_lock() -> impl Drop {
++        // ts-rust: a `Box` has no drop code.
++        pub fn env_read_lock() -> Box<()> {
+             Box::new(())
+         }
+-        pub fn env_write_lock() -> impl Drop {
++        pub fn env_write_lock() -> Box<()> {
+             Box::new(())
+         }
