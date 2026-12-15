@@ -20,6 +20,15 @@ const TESTED_LEVEL: usize = 10;
 /// The depth of a base constraint whose chain was cut.
 const CUT: usize = 100;
 
+/// Go `t.AsConstrainedType()` is not nil.
+#[inline]
+fn has_base_constraint(t: TypeId) -> bool {
+    !matches!(
+        t.kind(),
+        TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol
+    )
+}
+
 /// A chain of base constraints: Go `stack []RecursionId`.
 #[derive(Default)]
 struct ConstraintChain {
@@ -911,6 +920,14 @@ impl Checker {
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     // The call with a nil stack: `t` is the start of a chain.
     pub fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
+        // PERF: most calls end here, before a chain is made.
+        if !has_base_constraint(t) {
+            return t;
+        }
+        let known = t.resolved_base_constraint();
+        if known.is_some() {
+            return known;
+        }
         self.base_constraint_in_chain(t, &mut ConstraintChain::default())
     }
 
@@ -926,11 +943,7 @@ impl Checker {
     /// - The value of an inner step is kept only when the chain had an end
     ///   below it, and a member of a cycle is not kept.
     fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
-        // Go `t.AsConstrainedType()` is nil.
-        if matches!(
-            t.kind(),
-            TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol
-        ) {
+        if !has_base_constraint(t) {
             return t;
         }
         let known = t.resolved_base_constraint();
