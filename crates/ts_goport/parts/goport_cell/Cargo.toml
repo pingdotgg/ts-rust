@@ -8,6 +8,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Random pauses where threads can meet (src/stress.rs). For tests.
+stress = []
+
 [dependencies]
 hashbrown = { version = "=0.17.1", default-features = false }
 rustc-hash = "=2.1.2"

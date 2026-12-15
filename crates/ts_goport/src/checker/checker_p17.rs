@@ -1522,7 +1522,7 @@ impl Checker {
             if cached.is_some() {
                 return cached;
             }
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let result = self.create_default_property_wrapper_for_module(
                 symbol,
                 original_symbol,
@@ -1573,7 +1573,7 @@ impl Checker {
                     return cached;
                 }
             }
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let synthetic_type;
             if has_synthetic_default {
                 let anonymous_symbol =

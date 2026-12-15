@@ -605,7 +605,7 @@ impl Checker {
         if known.is_some() {
             return known.name();
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let property = self.compute_key_property_name_and_map(t);
         self.finish(frame, slot, property).name()
     }

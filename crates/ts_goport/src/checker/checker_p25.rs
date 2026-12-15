@@ -739,7 +739,7 @@ impl Checker {
         if constraint_type.is_some() {
             return constraint_type;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
         let constraint = self.get_constraint_of_type_parameter(type_parameter);
         let constraint_type = if constraint.is_some() {
@@ -759,7 +759,7 @@ impl Checker {
         }
         let mut name_type = self.get(m.mapped_name_type());
         if name_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(m.mapped_name_type());
             let type_from_node = self.get_type_from_type_node(name_type_node);
             name_type = self.instantiate_type(type_from_node, m.mapper());
             name_type = self.finish(frame, m.mapped_name_type(), name_type);
@@ -771,7 +771,7 @@ impl Checker {
     pub fn get_template_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mut template_type = self.get(t.as_mapped_type().template_type());
         if template_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(t.as_mapped_type().template_type());
             let declaration = t.as_mapped_type().declaration();
             template_type = if declaration.type_().is_some() {
                 let type_from_node = self.get_type_from_type_node(declaration.type_());

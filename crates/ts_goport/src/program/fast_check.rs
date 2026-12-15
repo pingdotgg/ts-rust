@@ -24,6 +24,7 @@ use std::sync::Condvar;
 
 use super::file_queue::FileQueue;
 use super::*;
+use crate::checker::store_stats::Stats;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -251,6 +252,8 @@ impl Pass {
             .collect();
         let mut queue = FileQueue::default();
         if workers {
+            #[cfg(feature = "stress")]
+            crate::fast_mode::set_store_pauses();
             let checked = |file: Node| position[file.file_index()];
             let mut imports = vec![Vec::new(); files.len()];
             for (at, &file) in order.iter().enumerate() {
@@ -486,6 +489,11 @@ impl Pass {
         state.queue.done(i);
         state.open -= 1;
         if depends_on_order {
+            Stats::add_redo(|| {
+                let (limit, first) = (checker.limit_decides, checker.first_file_decides);
+                let name = source_file_file_name(file);
+                format!("{name}: a limit {limit}, the first file {first}, or a cycle")
+            });
             self.stop(&mut state);
         } else if state.open == 0 {
             self.done.notify_all();
@@ -519,8 +527,13 @@ impl Pass {
     /// that another job met there. Else the error is in the file only when one
     /// checker of Go has both files.
     fn owners_agree(state: &State) -> bool {
-        (state.cycles.iter())
-            .all(|&(_, file, code, pos)| state.cycles.contains(&(file, file, code, pos)))
+        (state.cycles.iter()).all(|&(_, file, code, pos)| {
+            let agrees = state.cycles.contains(&(file, file, code, pos));
+            if !agrees {
+                Stats::add_redo(|| format!("file {file}: only others met TS{code} at {pos}"));
+            }
+            agrees
+        })
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass
@@ -557,7 +570,11 @@ impl Pass {
             drop(state);
             std::panic::resume_unwind(panic);
         }
-        if state.stopped || !Self::owners_agree(&state) {
+        let is_good = !state.stopped && Self::owners_agree(&state);
+        if self.workers {
+            Stats::print();
+        }
+        if !is_good {
             return None;
         }
         let results = state.results.iter_mut();

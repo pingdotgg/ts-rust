@@ -535,7 +535,7 @@ impl Checker {
             return false;
         }
 
-        self.job.reported_unreachable_nodes.insert(node);
+        self.add_unreachable_node(node);
 
         let source_file = get_source_file_of_node(node);
 
@@ -560,7 +560,7 @@ impl Checker {
                         break;
                     }
                     last = i;
-                    self.job.reported_unreachable_nodes.insert(next_node);
+                    self.add_unreachable_node(next_node);
                 }
 
                 start_node = statements[offset];

@@ -326,7 +326,7 @@ impl Checker {
             if shared_flow.is_some() {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
-                    low: self.low(),
+                    low: self.low_for_cache(),
                     flow: shared_flow,
                     flow_type: t,
                 });
@@ -1606,7 +1606,7 @@ impl Checker {
         });
         let mut narrowed_type = self.get(slot);
         if narrowed_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             narrowed_type = self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
             narrowed_type = self.finish(frame, slot, narrowed_type);
         }
