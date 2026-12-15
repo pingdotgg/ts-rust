@@ -596,6 +596,16 @@ impl Checker {
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
+        // The contextual check of a function can still change its signature.
+        // So other threads get the two together.
+        if self.has_frames()
+            && (is_function_expression_or_arrow_function(declaration)
+                || is_object_literal_method(declaration))
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+            && self.is_context_sensitive(declaration)
+        {
+            self.never_final();
+        }
         self.finish(frame, NodeSignature(declaration), sig)
     }
 
