@@ -1046,10 +1046,9 @@ impl Checker {
                 CheckFlags::NONE
             },
         );
+        let length_links = self.value_symbol_links(length_symbol);
         if combined_flags.intersects(ElementFlags::VARIABLE) {
-            let number_type = self.number_type;
-            let length_links = self.value_symbol_links(length_symbol);
-            length_links.set_resolved_type(number_type);
+            length_links.set_resolved_type(self.number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {

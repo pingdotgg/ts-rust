@@ -778,17 +778,11 @@ impl Checker {
                         // property symbol's name type be the union of those enum member types.
                         let existing_prop = members.get(prop_name);
                         if existing_prop.is_some() {
-                            let existing_name_type =
-                                c.value_symbol_links(existing_prop).name_type();
-                            let name_type_union =
-                                c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links(existing_prop)
-                                .set_name_type(&c.heap, name_type_union);
-                            let existing_key_type =
-                                c.find_mapped_symbol_links(existing_prop).key_type();
-                            let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
-                            c.mapped_symbol_links(existing_prop)
-                                .set_key_type(key_type_union);
+                            let links = c.value_symbol_links(existing_prop);
+                            let name_type = c.get_union_type(&[links.name_type(), prop_name_type]);
+                            links.set_name_type(&c.heap, name_type);
+                            let links = c.mapped_symbol_links(existing_prop);
+                            links.set_key_type(c.get_union_type(&[links.key_type(), key_type]));
                         } else {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {

@@ -720,7 +720,8 @@ impl Checker {
     /// member named `INTERNAL_SYMBOL_NAME_COMPUTED`.
     #[inline(never)]
     fn get_late_bound_symbol_slow(&mut self, symbol: SymbolId) -> SymbolId {
-        if self.find_late_bound_links(symbol).late_symbol().is_nil() {
+        let links = self.late_bound_links(symbol);
+        if links.late_symbol().is_nil() {
             let declarations = symbol.declarations();
             let mut has_late_bindable = false;
             for &d in &declarations {
@@ -739,7 +740,6 @@ impl Checker {
                 }
             }
         }
-        let links = self.late_bound_links(symbol);
         if links.late_symbol().is_nil() {
             links.set_late_symbol(symbol);
         }

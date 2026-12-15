@@ -297,7 +297,6 @@ impl Checker {
                 prop.set_declarations(member.declarations());
                 prop.set_parent(member.parent());
                 prop.set_value_declaration(member.value_declaration());
-                let links = self.value_symbol_links(prop);
                 links.set_resolved_type(t);
                 links.set_target(member);
                 member = prop;

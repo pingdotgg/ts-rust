@@ -177,8 +177,6 @@ impl Checker {
         let links = self.value_symbol_links(symbol);
         if links.resolved_type().is_nil() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            // PORT: Go assigns through the links pointer taken before the
-            // worker call; re-fetch the record here.
             links.set_resolved_type(t);
         }
         links.resolved_type()

@@ -985,8 +985,6 @@ impl Checker {
 
     // Go: checker/checker.go:24401 getDeclaredTypeOfTypeParameter
     pub fn get_declared_type_of_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit. The miss returns the type it
-        // just stored, as Go returns links.declaredType.
         let links = self.declared_type_links(symbol);
         let cached = links.declared_type();
         if cached.is_some() {

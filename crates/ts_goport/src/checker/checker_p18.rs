@@ -943,8 +943,6 @@ impl Checker {
 
     // Go: checker/checker.go:16809 getTypeOfSymbolWithDeferredType
     pub fn get_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit. The miss returns the value it
-        // just stored, as Go returns links.resolvedType.
         let links = self.value_symbol_links(symbol);
         let cached = links.resolved_type();
         if cached.is_some() {
@@ -1140,8 +1138,6 @@ impl Checker {
 
     // Go: checker/checker.go:16936 getTypeOfInstantiatedSymbol
     pub fn get_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit. The miss returns the value it
-        // just stored, as Go returns links.resolvedType.
         let links = self.value_symbol_links(symbol);
         if links.resolved_type().is_some() {
             return links.resolved_type();
@@ -1149,14 +1145,12 @@ impl Checker {
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
-        self.value_symbol_links(symbol)
-            .set_resolved_type(resolved_type);
+        links.set_resolved_type(resolved_type);
         resolved_type
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
     pub fn get_write_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit, as in get_type_of_instantiated_symbol.
         let links = self.value_symbol_links(symbol);
         if links.write_type().is_some() {
             return links.write_type();
@@ -1164,14 +1158,12 @@ impl Checker {
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_write_type_of_symbol(target);
         let write_type = self.instantiate_type(t, mapper);
-        self.value_symbol_links(symbol)
-            .set_write_type(&self.heap, write_type);
+        links.set_write_type(&self.heap, write_type);
         write_type
     }
 
     // Go: checker/checker.go:16952 getTypeOfVariableOrParameterOrProperty
     pub fn get_type_of_variable_or_parameter_or_property(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit.
         let links = self.value_symbol_links(symbol);
         let cached = links.resolved_type();
         if cached.is_some() {
@@ -1186,7 +1178,7 @@ impl Checker {
         // to preserve this type. In fact, we need to _prefer_ that type, but it won't
         // be assigned until contextual typing is complete, so we need to defer in
         // cases where contextual typing may take place.
-        // The worker can set resolved_type, so read the links again here.
+        // The worker can set resolved_type.
         if links.resolved_type().is_nil()
             && !self.is_parameter_of_context_sensitive_signature(symbol)
         {

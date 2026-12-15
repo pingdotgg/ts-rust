@@ -24,7 +24,7 @@ impl Checker {
         } else {
             t.symbol().declarations()[0]
         };
-        let links = self.find_type_node_links(declaration);
+        let links = self.type_node_links(declaration);
         let mut outer_type_parameters = links.outer_type_parameters();
         let target = if t_object_flags.intersects(ObjectFlags::REFERENCE) {
             // Deferred type reference
@@ -62,8 +62,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            self.type_node_links(declaration)
-                .set_outer_type_parameters(outer_type_parameters);
+            links.set_outer_type_parameters(outer_type_parameters);
         }
         if outer_type_parameters.is_empty() {
             return t;
