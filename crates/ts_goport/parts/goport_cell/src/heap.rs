@@ -976,6 +976,13 @@ impl Bump {
         }
     }
 
+    /// A number that each allocation changes.
+    #[inline]
+    #[must_use]
+    pub fn place(&self) -> u64 {
+        u64::from(self.pages.get()) << 32 | u64::from(self.next.get())
+    }
+
     /// The point that `rewind` goes back to.
     #[must_use]
     pub fn mark(&self) -> Mark {
