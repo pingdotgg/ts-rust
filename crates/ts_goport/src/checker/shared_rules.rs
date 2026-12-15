@@ -1,29 +1,28 @@
-//! The rules for checkers that share one type store. Not in Go.
+//! The rules that make an answer of a checker independent of time. Not in Go.
 //!
-//! In such a store the threads make types and symbols in another order in
-//! each run, and any thread can compute a lazy value at any time. Go has
-//! answers that depend on this: which of two types is newer, whether a value
-//! is computed yet, who asked first, whether a limit is reached. Each rule
-//! replaces such an answer with one that depends only on the types. Where
-//! that is not possible, the rule leaves a sign (`OrderSigns::decided`), and
-//! `fast_check` checks the program again as Go does.
+//! A checker of Go gets its files before the check starts, so it always makes
+//! the same types in the same order. In fast mode the checkers share out the
+//! files while they check (`program/fast_check.rs`), so each run makes other
+//! types first, and other values are there already. Go has answers that
+//! depend on this: which of two types is newer, whether a value is computed
+//! yet, whether a limit is reached. Each rule replaces such an answer with one
+//! that depends only on the types. Where that is not possible, the rule leaves
+//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`), and
+//! `fast_check` checks the file or the program again.
 //!
-//! All rules are off when a checker has its own types: then it does what Go
-//! does, also with ids.
-
-use std::sync::OnceLock;
+//! A type store that checkers share needs the same rules.
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
 macro_rules! rules {
     ($($(#[$meta:meta])* $name:ident,)*) => {
-        /// The rules that a checker follows. Set once at creation.
+        /// The rules that a checker follows. All are on in fast mode. None is
+        /// on without it: then the checker does what Go does, also with ids.
         #[derive(Clone, Copy, Debug, Default)]
         pub struct SharedRules {
             $($(#[$meta])* pub $name: bool,)*
-            /// For tests, 0 is off: the last step of each order and the ids
-            /// of types are random (`SharedRules::place`).
+            /// For tests, 0 is off: `place` is random.
             pub scramble: u32,
         }
 
@@ -31,22 +30,17 @@ macro_rules! rules {
             /// The rules in `names`, with commas between them, or `all`.
             fn named(names: &str) -> SharedRules {
                 let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
-                SharedRules { $($name: on(stringify!($name)),)* scramble: 0 }
+                let seed = names.split(',').find_map(|n| n.strip_prefix("scramble="));
+                SharedRules {
+                    $($name: on(stringify!($name)),)*
+                    scramble: seed.map_or(0, |seed| seed.parse().unwrap_or(0)),
+                }
             }
         }
     };
 }
 
 rules! {
-    /// `TypeId::number` holds a height, not a creation number
-    /// (`Checker::type_height`), and `TypeId::id` gives the handle.
-    heights,
-    /// `compare_types` ends with the structure of the types, not with their
-    /// ids (`Checker::compare_type_structure`).
-    type_order,
-    /// `compare_symbols_worker` reads no symbol id, also not the id in the
-    /// name of a unique symbol.
-    symbol_order,
     /// A limit counts what a known value needed, and a result that a limit
     /// can change is a sign (`Checker::reach_limit`).
     limits,
@@ -54,9 +48,6 @@ rules! {
     /// first creator decides. Where such an attribute changes a result, that
     /// is a sign (`Checker::first_decides`).
     creators,
-    /// The value of a base constraint does not depend on the chain that
-    /// first reached its type (`Checker::get_resolved_base_constraint`).
-    depth,
     /// `IsEmptyAnonymousObjectType` does not ask if the members are resolved
     /// (`Checker::has_no_members`).
     empty,
@@ -70,25 +61,34 @@ rules! {
     /// `getTypeForBindingElementParent` reads the type of a parameter only
     /// when contextual typing gives it.
     binding,
+    /// `isDeeplyNestedType` compares heights, not creation numbers
+    /// (`Checker::type_height`). `TypeId::number` holds the height.
+    heights,
+    /// `CompareTypes` ends with the parts that the constructors of the types
+    /// got, not with their ids (`Checker::compare_type_structure`).
+    type_order,
+    /// `compareSymbols` reads no symbol id, also not the id in the name of a
+    /// unique symbol (`Checker::compare_symbol_names`).
+    symbol_order,
+    /// The value of a base constraint does not depend on the chain that first
+    /// reached its type (`Checker::base_constraint_in_chain`).
+    depth,
 }
 
 impl SharedRules {
-    /// The rules of `GOPORT_SHARED_RULES`: names with commas, or `all`. The
-    /// only reader of the variable. Later the mode of the checker decides.
-    pub fn from_env() -> SharedRules {
-        static RULES: OnceLock<SharedRules> = OnceLock::new();
-        *RULES.get_or_init(|| {
-            let names = std::env::var("GOPORT_SHARED_RULES").unwrap_or_default();
-            let seed = std::env::var("GOPORT_SCRAMBLE");
-            SharedRules {
-                scramble: seed.map_or(0, |seed| seed.parse().unwrap_or(0)),
-                ..SharedRules::named(&names)
-            }
-        })
+    /// The rules of a checker that is made now.
+    ///
+    /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
+    /// commas between them. With an empty value no rule is on.
+    /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
+    pub fn of_mode() -> SharedRules {
+        let names = std::env::var("GOPORT_SHARED_RULES").ok();
+        let mode = if crate::fast_mode::enabled() { "all" } else { "" };
+        SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 
     /// The place of an object in an order that nothing else decides. The
-    /// output must not depend on it: `scramble` makes it random.
+    /// output must not depend on it.
     pub fn place(self, handle: u32) -> u32 {
         if self.scramble == 0 {
             return handle;
@@ -250,7 +250,7 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn reach_limit(&mut self) {
-        self.order_signs.decided |= self.shared_rules.limits;
+        self.limit_decides |= self.shared_rules.limits;
     }
 
     /// The first file that asked for a value, or made an object, decides a
@@ -258,7 +258,7 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn first_decides(&mut self) {
-        self.order_signs.decided |= self.shared_rules.creators;
+        self.first_file_decides |= self.shared_rules.creators;
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the

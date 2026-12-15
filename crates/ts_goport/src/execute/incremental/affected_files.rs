@@ -52,8 +52,10 @@ const DTS_WALK_FILE_LIMIT: usize = 32;
 /// d.ts walk (`skips_dts_walk`). For A/B tests and timing on one binary.
 /// Read once.
 fn dts_walk_fallback_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("GOPORT_DTS_WALK_FALLBACK").as_deref() != Ok("0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_DTS_WALK_FALLBACK").as_deref() != Some("0")
+    )
 }
 
 // Go: incremental/affectedfileshandler.go:18 dtsMayChange

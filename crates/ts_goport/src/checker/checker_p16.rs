@@ -26,8 +26,6 @@ impl Checker {
     ) -> Diagnostic {
         let mut diagnostic = new_diagnostic_for_node(location, message, args);
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            #[cfg(feature = "stress")]
-            self.stress_error(&diagnostic);
             let stored = self.diagnostics.add(diagnostic);
             stored.set_skipped_on_no_emit();
             return stored.clone();
@@ -64,8 +62,6 @@ impl Checker {
             create_diagnostic_for_node(location, diag::Did_you_forget_to_use_await, args![])
         });
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            #[cfg(feature = "stress")]
-            self.stress_error(&diagnostic);
             let stored = self.diagnostics.add(diagnostic);
             stored.add_related_info(related);
             return stored.clone();
@@ -180,8 +176,6 @@ impl Checker {
         self.symbol_count += 1;
         let result = SymbolId::new(&self.heap, flags | SymbolFlags::TRANSIENT, name);
         self.own_symbol(result);
-        #[cfg(feature = "stress")]
-        self.stress.symbols.push(result);
         result
     }
 
@@ -1619,7 +1613,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 name,
                 diag::X_0_has_no_exported_member_named_1_Did_you_mean_2,
-                args![module_name, declaration_name, suggestion_name],
+                args![module_name, declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {

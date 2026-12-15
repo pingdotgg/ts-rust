@@ -266,12 +266,12 @@ heap_bits! {
     // TypeParameter
     is_this_type, set_is_this_type = 0;
     is_distributed, set_is_distributed = 1;
-    /// PORT: `getRestrictiveTypeParameter` made it. A type parameter is never
-    /// a mapped type, so this can be the bit of `contains_error`.
+    /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
+    /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
-    // Object, InstantiationExpression
+    // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
-    /// are not lazy (`compare_type_structure`). The bit of `is_distributed`.
+    /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.
     has_given_members, set_has_given_members = 1;
     // Mapped
     contains_error, set_contains_error = 2;
@@ -565,24 +565,14 @@ impl TypeId {
 
     // Go: checker/types.go:827 (*Type).Id
     /// The name of this type in trace files and in the API. Two types never
-    /// have the same one. With heights it is the handle, or a random number in
-    /// a test (`SharedRules::place`), so it has no order. A key takes the
-    /// handle in both modes.
+    /// have the same one. With heights it is the handle, which has no order.
     pub fn id(self) -> u32 {
         let number = self.number();
         if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {
             number
         } else {
-            self.id_from_handle()
+            self.bits()
         }
-    }
-
-    #[inline(never)]
-    fn id_from_handle(self) -> u32 {
-        if self.is_nil() {
-            return 0;
-        }
-        crate::checker::shared_rules::SharedRules::from_env().place(self.bits())
     }
 
     /// A new type of `kind`, all fields but the kind zero. Only the checker

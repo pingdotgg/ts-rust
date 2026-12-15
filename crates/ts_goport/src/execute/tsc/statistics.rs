@@ -63,7 +63,7 @@ impl Table {
 // PORT: Go writes the seconds as a float with `%.3f`. Whole milliseconds
 // keep core's float formatting out of the binary (12 KB).
 fn format_duration(d: Duration) -> String {
-    let millis = (d.as_nanos() + 500_000) / 1_000_000;
+    let millis = (d.as_nanos() as u64 + 500_000) / 1_000_000;
     format!("{}.{:03}s", millis / 1000, millis % 1000)
 }
 

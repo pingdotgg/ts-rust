@@ -213,8 +213,6 @@ impl Checker {
                     true,
                 )
             });
-            #[cfg(feature = "stress")]
-            self.stress_file(source_file);
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
             self.effect_relation_errors.remove(&source_file);
             // Grammar checking
@@ -302,8 +300,6 @@ impl Checker {
             }
             let save_current_node = self.current_node;
             let save_within_unreachable_code = self.within_unreachable_code;
-            #[cfg(feature = "stress")]
-            self.stress_statement();
             self.current_node = node;
             self.instantiation_count = 0;
             self.check_source_element_worker(node);

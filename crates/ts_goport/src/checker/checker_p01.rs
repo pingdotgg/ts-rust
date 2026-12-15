@@ -862,14 +862,15 @@ pub struct Checker {
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
-    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
-    /// since the check of the current file started.
-    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
+    /// decided a result since the check of the current file started, or would
+    /// in a checker that knew less (`Checker::reach_limit`).
+    pub limit_decides: bool,
+    /// As `limit_decides`: the first file that asked for a value decided a
+    /// result (`Checker::first_decides`).
+    pub first_file_decides: bool,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
-    /// Fast mode, not in Go: the types whose base constraint depends on a
-    /// cut (`OrderSigns::cut_constraint`).
-    pub cut_constraints: FxHashSet<TypeId>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1279,8 +1280,6 @@ pub struct Checker {
     /// The number of types that this call of `get_spread_type` or
     /// `get_rest_type` has made (`MadeFrom::place`).
     pub(crate) made_types: u32,
-    #[cfg(feature = "stress")]
-    pub(crate) stress: crate::checker::stress::Stress,
     /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
@@ -1371,9 +1370,9 @@ impl Checker {
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
-            order_signs: Default::default(),
-            shared_rules: SharedRules::from_env(),
-            cut_constraints: FxHashSet::default(),
+            limit_decides: false,
+            first_file_decides: false,
+            shared_rules: SharedRules::of_mode(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
@@ -1700,8 +1699,6 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             start_type_count: 0,
             made_types: 0,
-            #[cfg(feature = "stress")]
-            stress: crate::checker::stress::Stress::default(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             instantiations: CacheKeyMap::default(),

@@ -893,7 +893,6 @@ impl Checker {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
             let resolved = t.as_constrained_type().resolved_base_constraint();
             if resolved.is_some() {
-                self.note_cut_constraint(t);
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -918,15 +917,6 @@ impl Checker {
         TypeId::NIL
     }
 
-    /// Fast mode: `t` gives its cached base constraint
-    /// (`OrderSigns::cut_constraint`).
-    #[inline]
-    fn note_cut_constraint(&mut self, t: TypeId) {
-        if !self.cut_constraints.is_empty() && self.cut_constraints.contains(&t) {
-            self.order_signs.cut_constraint = true;
-        }
-    }
-
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     // The call with a nil stack: `t` is the start of a chain.
     pub fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
@@ -936,7 +926,6 @@ impl Checker {
         }
         let known = t.resolved_base_constraint();
         if known.is_some() {
-            self.note_cut_constraint(t);
             return known;
         }
         self.base_constraint_in_chain(t, &mut ConstraintChain::default())
@@ -961,7 +950,6 @@ impl Checker {
         let level = chain.stack.len();
         let shared = self.shared_rules.depth;
         if known.is_some() && (!shared || level == 0) {
-            self.note_cut_constraint(t);
             return known;
         }
         if shared {
@@ -973,7 +961,6 @@ impl Checker {
             }
             if let Some((constraint, depth)) = used {
                 chain.deepest = chain.deepest.max(level + depth);
-                self.order_signs.cut_constraint |= depth == CUT;
                 return constraint;
             }
             if self.is_repeating_constraint_cycle(t) {
@@ -991,7 +978,6 @@ impl Checker {
         {
             return self.circular_constraint_type;
         }
-        let save_cut_constraint = std::mem::take(&mut self.order_signs.cut_constraint);
         let cycle = std::mem::replace(&mut self.constraint_cycle, usize::MAX);
         let mut constraint = TypeId::NIL;
         // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
@@ -1009,7 +995,6 @@ impl Checker {
             chain.stack.pop();
         } else {
             chain.deepest = CUT;
-            self.order_signs.cut_constraint = true;
         }
         if entered && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1056,7 +1041,6 @@ impl Checker {
                 chain.own.insert(t, (constraint, depth));
             }
             if in_cycle || level > 0 && !has_end {
-                self.order_signs.cut_constraint |= save_cut_constraint;
                 return constraint;
             }
             if known.is_nil() {
@@ -1066,10 +1050,6 @@ impl Checker {
         if t.resolved_base_constraint().is_nil() {
             t.set_resolved_base_constraint(constraint);
         }
-        if self.order_signs.cut_constraint && crate::fast_mode::shares_files() {
-            self.cut_constraints.insert(t);
-        }
-        self.order_signs.cut_constraint |= save_cut_constraint;
         constraint
     }
 
