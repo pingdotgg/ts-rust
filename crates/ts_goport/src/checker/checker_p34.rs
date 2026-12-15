@@ -1278,6 +1278,10 @@ impl Checker {
             return SymbolId::NIL;
         }
         let parent = node.parent();
+        // A `@template` parameter of a `@callback` has no parent, also in Go.
+        if parent.is_nil() {
+            go_nil_dereference();
+        }
         let grand_parent = parent.parent();
 
         if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
