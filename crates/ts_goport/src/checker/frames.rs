@@ -690,6 +690,10 @@ impl Checker {
         let Frame { start, outer } = frame;
         std::mem::forget(frame);
         if self.frames.low.get() == FINAL {
+            debug_assert!(
+                (self.frames.privates.last()).is_none_or(|private| private.low < start),
+                "a statement has left a final value"
+            );
             self.frames.low.set(outer);
         } else {
             self.end_unfinished(start, outer);
@@ -740,7 +744,9 @@ impl Checker {
         let Statement { frame, older } = statement;
         let Frame { start, outer } = frame;
         std::mem::forget(frame);
-        if self.frames.low.get() != FINAL {
+        // A statement inside can have read what this one made, and this one
+        // does not know it.
+        if self.frames.low.get() != FINAL || self.frames.privates.len() > older {
             self.end_unfinished_statement(start, older);
         }
         self.frames.low.set(outer);
