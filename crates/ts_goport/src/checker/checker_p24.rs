@@ -859,11 +859,13 @@ impl Checker {
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
+                self.infer_memo.partial += 1;
                 if !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t)
                 {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
                 }
+                self.infer_memo.partial -= 1;
             }
             if t.object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)

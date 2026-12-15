@@ -20,6 +20,12 @@ pub struct InferMemo {
     walks: FxHashMap<Box<[u32]>, Box<[u32]>>,
     /// Calls of `infer_from_types`.
     pub steps: u32,
+    /// Moves when a value is read that can still change: a resolution that
+    /// is in progress, an inference of another context.
+    pub unsettled: u32,
+    /// The open calls that publish a part of their result before the end,
+    /// such as a member resolution.
+    pub partial: u32,
     key: Vec<u32>,
 }
 
@@ -30,6 +36,7 @@ struct Mark {
     instantiations: u32,
     total_instantiations: u32,
     diagnostics: i32,
+    unsettled: (u32, u64),
 }
 
 impl Checker {
@@ -39,6 +46,7 @@ impl Checker {
             instantiations: self.instantiation_count,
             total_instantiations: self.total_instantiation_count,
             diagnostics: self.diagnostics.count as i32 + self.suggestion_diagnostics.count as i32,
+            unsettled: (self.infer_memo.unsettled, self.const_type_variable_memo.mark),
         }
     }
 
@@ -100,8 +108,13 @@ impl Checker {
         }
         let mark = self.infer_memo_mark();
         let steps = self.infer_memo.steps;
+        let flags = std::mem::take(&mut self.reliability_flags);
         self.infer_from_types(s, source, target);
-        if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS && mark == self.infer_memo_mark() {
+        if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS
+            && mark == self.infer_memo_mark()
+            && self.infer_memo.partial == 0
+            && self.reliability_flags == RelationComparisonResult::NONE
+        {
             let mut after = Vec::new();
             self.push_inferences(n, &mut after);
             if after[..] == key[inferences..] {
@@ -109,6 +122,7 @@ impl Checker {
             }
             self.infer_memo.walks.insert(key[..].into(), after.into());
         }
+        self.reliability_flags |= flags;
         self.infer_memo.key = key;
     }
 }

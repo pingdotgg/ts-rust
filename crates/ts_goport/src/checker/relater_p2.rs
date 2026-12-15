@@ -712,7 +712,10 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        if self.variance_links.get(symbol).variances.is_nil() {
+        let variances = self.variance_links.get(symbol).variances;
+        // A computation that is still open shows an empty list.
+        self.infer_memo.unsettled += u32::from(!variances.is_nil() && variances.is_empty());
+        if variances.is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {

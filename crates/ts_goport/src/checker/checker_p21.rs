@@ -1001,6 +1001,7 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        self.infer_memo.partial += 1;
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -1022,6 +1023,7 @@ impl Checker {
         } else {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
+        self.infer_memo.partial -= 1;
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1213,6 +1215,7 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
+            self.infer_memo.partial += 1;
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1245,6 +1248,7 @@ impl Checker {
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
+            self.infer_memo.partial -= 1;
         }
         data.resolved_base_types()
     }

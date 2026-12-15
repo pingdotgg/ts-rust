@@ -48,6 +48,7 @@ impl Checker {
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
+        self.infer_memo.unsettled += 1;
         EnteredExpression {
             _trace: trace,
             save_current_node,

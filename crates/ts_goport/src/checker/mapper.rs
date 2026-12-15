@@ -443,7 +443,9 @@ impl Checker {
         for i in 0..count {
             let inference = &self.inference_context(n).inferences[i];
             if t == inference.type_parameter {
-                if fixing && !inference.is_fixed {
+                let fix = fixing && !inference.is_fixed;
+                self.infer_memo.unsettled += 1;
+                if fix {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.
                     self.infer_from_intra_expression_sites(n);

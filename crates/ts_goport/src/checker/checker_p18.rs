@@ -260,6 +260,7 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             self.members_and_exports_links.get(symbol)[kind] = early_symbols;
+            self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -296,6 +297,7 @@ impl Checker {
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
             self.members_and_exports_links.get(symbol)[kind] = combined;
+            self.infer_memo.partial -= 1;
         }
         self.members_and_exports_links.get(symbol)[kind]
     }
