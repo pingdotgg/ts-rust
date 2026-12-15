@@ -9,7 +9,8 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
-use crate::checker::tables::Table;
+use crate::checker::member_layout::MemberLayouts;
+use crate::checker::tables::{ObjectIds, Table};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -810,6 +811,8 @@ pub struct Checker {
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
+    pub(super) type_ids: ObjectIds,
+    pub(super) signature_ids: ObjectIds,
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
     pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
@@ -899,6 +902,9 @@ pub struct Checker {
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
+    /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
+    /// tells what this checker does, so it is not in the links of the node.
+    pub in_check_identifier: Vec<Node>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -990,7 +996,7 @@ pub struct Checker {
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
-    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    pub(crate) member_layouts: MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
     pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
@@ -1069,7 +1075,7 @@ impl Checker {
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
         // The tables are for all checkers of the store.
         let store = crate::fast_mode::store();
-        let links = crate::checker::links::Links::default();
+        let links = crate::checker::links::Links::new(store);
         let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
@@ -1077,6 +1083,8 @@ impl Checker {
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
+            type_ids: ObjectIds::new(store),
+            signature_ids: ObjectIds::new(store),
             class_local_type_parameters: Table::new(store),
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: Table::new(store),
@@ -1130,6 +1138,7 @@ impl Checker {
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
+            in_check_identifier: Vec::new(),
             external_module_containers: None,
             pattern_for_type: Table::new(store),
             reliability_flags: RelationComparisonResult::default(),
@@ -1174,11 +1183,11 @@ impl Checker {
             constraint_start: FINAL,
             relaters: Vec::new(),
             used_relaters: 0,
-            subtype_relation: Rc::new(RefCell::new(Relation::default())),
-            strict_subtype_relation: Rc::new(RefCell::new(Relation::default())),
-            assignable_relation: Rc::new(RefCell::new(Relation::default())),
-            comparable_relation: Rc::new(RefCell::new(Relation::default())),
-            identity_relation: Rc::new(RefCell::new(Relation::default())),
+            subtype_relation: Rc::new(RefCell::new(Relation::new(store))),
+            strict_subtype_relation: Rc::new(RefCell::new(Relation::new(store))),
+            assignable_relation: Rc::new(RefCell::new(Relation::new(store))),
+            comparable_relation: Rc::new(RefCell::new(Relation::new(store))),
+            identity_relation: Rc::new(RefCell::new(Relation::new(store))),
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),
@@ -1191,7 +1200,7 @@ impl Checker {
             within_unreachable_code: false,
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            member_layouts: Default::default(),
+            member_layouts: MemberLayouts::new(store),
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),

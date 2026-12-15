@@ -719,7 +719,8 @@ impl<'a, T: Scalar> IntoIterator for &'a Span<T> {
 // ── Slots ─────────────────────────────────────────────────────────────
 
 /// Go `make([]T, n)` whose elements are written later, each one once, from
-/// nil to its value. 4 bytes, and in memory a `List` of the same elements.
+/// nil to its value, also by many threads (`publish`). 4 bytes, and in memory
+/// a `List` of the same elements.
 /// It gives no slice, as a slice of memory that changes is not sound.
 #[repr(transparent)]
 pub struct Slots<T>(List<T>);
@@ -775,15 +776,28 @@ impl<T: Word + Scalar> Slots<T> {
     #[inline(always)]
     #[must_use]
     pub fn get(self, i: usize) -> T {
-        debug_assert!(i < self.0.len(), "no slot {i} in {}", self.0.len());
-        T::load(self.0.0, List::<T>::FIRST + i * T::SIZE)
+        T::from_bits(raw::load32_acquire(self.0.0, self.offset(i)))
     }
 
     /// Sets an element that is nil.
     #[inline]
     pub fn set(self, i: usize, value: T) {
         debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
-        T::store(self.0.0, List::<T>::FIRST + i * T::SIZE, value);
+        T::store(self.0.0, self.offset(i), value);
+    }
+
+    /// Sets an element when it is still nil. Returns the value that it then
+    /// has: all threads get the first one.
+    #[inline]
+    #[must_use]
+    pub fn publish(self, i: usize, value: T) -> T {
+        T::from_bits(raw::publish32(self.0.0, self.offset(i), value.to_bits()))
+    }
+
+    #[inline(always)]
+    fn offset(self, i: usize) -> usize {
+        debug_assert!(i < self.0.len(), "no slot {i} in {}", self.0.len());
+        List::<T>::FIRST + i * 4
     }
 
     /// The elements as a list. Only when each one is set.
@@ -884,6 +898,31 @@ mod tests {
     }
 
     heap_bits! { Pair at 24: old, set_old = 0; big, set_big = 15; }
+
+    /// Many threads set the elements of one list. Each element keeps the first
+    /// value.
+    #[test]
+    fn threads_fill_one_list() {
+        const COUNT: usize = if cfg!(miri) { 20 } else { 3000 };
+        let _one = crate::heap::ONE_TEST.lock();
+        let heap = Bump::new();
+        let slots = Slots::<u32>::new(&heap, COUNT);
+        let fill = |thread: usize| {
+            let set = |i: usize| match slots.get(i) {
+                0 => slots.publish(i, (i * 8 + thread) as u32 + 1),
+                known => known,
+            };
+            (0..COUNT).map(set).collect::<Vec<_>>()
+        };
+        let found: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8).map(|t| scope.spawn(move || fill(t))).collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        for list in &found {
+            assert_eq!(list[..], slots.as_list()[..]);
+        }
+        assert!((0..COUNT).all(|i| (slots.get(i) as usize - 1) / 8 == i));
+    }
 
     #[test]
     fn fields_lists_and_strings() {
