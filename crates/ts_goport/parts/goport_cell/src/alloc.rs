@@ -1563,7 +1563,7 @@ mod tests {
         let shared: [Mutex<Vec<Block>>; 4] = Default::default();
         for round in 0..if cfg!(miri) { 2 } else { 4 } {
             std::thread::scope(|scope| {
-                for thread in 0..THREADS {
+                let threads: [_; THREADS] = std::array::from_fn(|thread| {
                     let shared = &shared;
                     scope.spawn(move || {
                         let mut random =
@@ -1591,7 +1591,12 @@ mod tests {
                                 }
                             }
                         }
-                    });
+                    })
+                });
+                // The scope does not wait for the thread-local destructors,
+                // which give back the free objects.
+                for thread in threads {
+                    thread.join().unwrap();
                 }
             });
         }
