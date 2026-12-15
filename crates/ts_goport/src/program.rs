@@ -4129,8 +4129,10 @@ fn packages_map(tables: &VersionTables) -> FxHashMap<String, bool> {
 thread_local! {
     /// The checker pools of the loading thread, by `GoProgram::id`.
     static POOLS: RefCell<FxHashMap<u32, CheckerPool>> = RefCell::new(FxHashMap::default());
-    /// The checker of a worker thread.
-    static WORKER_CHECKER: RefCell<Option<Checker>> = const { RefCell::new(None) };
+    /// The checker of a worker thread. It is in a box, because the binary
+    /// holds the first value of each thread local and every thread copies it
+    /// (9 KB for a `Checker`).
+    static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -4344,9 +4346,9 @@ fn fast_cost_split(
 // worker gave that id itself: it is not skipped. Late-bound names hold
 // symbol ids (`__@iterator@<id>`), and the node builder counts their length
 // toward truncation.
-fn new_pool_checker(index: usize, count: usize) -> Checker {
+fn new_pool_checker(index: usize, count: usize) -> Box<Checker> {
     let before = own_symbol_id_count();
-    let checker = Checker::new(index);
+    let checker = Box::new(Checker::new(index));
     let own = own_symbol_id_count() - before;
     skip_symbol_ids(own * (count as u64 - 1));
     checker
@@ -4556,7 +4558,7 @@ fn start_checkers(count: usize) -> CheckerPool {
 enum InlineChecker {
     /// No job has run yet: the ids the checker starts from.
     Unmade(WorkerIds),
-    Made(Checker, WorkerIds),
+    Made(Box<Checker>, WorkerIds),
     /// A job runs with the checker.
     Busy,
     /// `release_checker` dropped it.
@@ -4568,7 +4570,7 @@ impl InlineChecker {
     /// The checker for a job: checker `index` of a pool of `count`, made
     /// first with its ids, as its worker would make it. Its slot is `Busy`
     /// until the caller puts it back.
-    fn into_checker(self, index: usize, count: usize) -> (Checker, WorkerIds) {
+    fn into_checker(self, index: usize, count: usize) -> (Box<Checker>, WorkerIds) {
         match self {
             InlineChecker::Unmade(mut ids) => {
                 let checker = ids.run(|| new_pool_checker(index, count));
@@ -4969,7 +4971,7 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
