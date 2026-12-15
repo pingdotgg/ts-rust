@@ -1748,6 +1748,19 @@ impl Checker {
         }
     }
 
+    /// True when the computation that began at `start` has read what an older
+    /// one has put there for itself, and no cycle. So its value becomes final
+    /// with the older one, and who starts here gets another answer.
+    pub(crate) fn waits_for_older(&self, start: Time) -> bool {
+        self.has_frames() && (1..start).contains(&self.low())
+    }
+
+    /// True when `get` finds the value that a running computation has put there
+    /// for itself (`set_unfinished`, `show_part`). False in exact mode.
+    pub(crate) fn is_unfinished<S: Slot>(&self, slot: S) -> bool {
+        self.shares() && self.frames.values.is_unfinished(slot.code())
+    }
+
     /// The value of a fact when it is final, or nil. For a cache that lives
     /// longer than the running computation.
     #[inline(always)]
