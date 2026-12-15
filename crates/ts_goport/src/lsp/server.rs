@@ -704,33 +704,350 @@ impl Server {
     }
 }
 
-// Go: server.go:361 contentMapperDidOpenRegistrationID and the other content mapper registration IDs (tsgo#4712)
-const CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID: &str = "content-mapper-did-open";
-const CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID: &str = "content-mapper-did-change";
-const CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID: &str = "content-mapper-did-close";
-const CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID: &str = "content-mapper-diagnostic";
-const CONTENT_MAPPER_HOVER_REGISTRATION_ID: &str = "content-mapper-hover";
-const CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID: &str = "content-mapper-signature-help";
-const CONTENT_MAPPER_DEFINITION_REGISTRATION_ID: &str = "content-mapper-definition";
-const CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID: &str = "content-mapper-type-definition";
-const CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID: &str = "content-mapper-implementation";
-const CONTENT_MAPPER_REFERENCES_REGISTRATION_ID: &str = "content-mapper-references";
-const CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID: &str = "content-mapper-document-highlight";
-const CONTENT_MAPPER_COMPLETION_REGISTRATION_ID: &str = "content-mapper-completion";
-const CONTENT_MAPPER_RENAME_REGISTRATION_ID: &str = "content-mapper-rename";
-const CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID: &str = "content-mapper-semantic-tokens";
-const CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID: &str = "content-mapper-document-symbol";
-const CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID: &str = "content-mapper-folding-range";
-const CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID: &str = "content-mapper-selection-range";
-const CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID: &str = "content-mapper-inlay-hint";
-const CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID: &str = "content-mapper-code-lens";
-const CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID: &str = "content-mapper-code-action";
-const CONTENT_MAPPER_FORMATTING_REGISTRATION_ID: &str = "content-mapper-formatting";
-const CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID: &str = "content-mapper-range-formatting";
-const CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID: &str = "content-mapper-on-type-formatting";
-const CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID: &str = "content-mapper-linked-editing";
-const CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID: &str = "content-mapper-call-hierarchy";
-const CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID: &str = "content-mapper-will-rename-files";
+/// A capability that the server registers for the file extensions of the
+/// content mappers.
+struct ContentMapperRegistration {
+    id: &'static str,
+    method: &'static lsproto::Method,
+    /// Go `supportsContentMapperRegistration`.
+    supported: fn(&lsproto::ResolvedClientCapabilities) -> bool,
+    /// Sets the registration options of `method`.
+    set: fn(&mut lsproto::RegisterOptions, &ContentMapperFiles),
+}
+
+/// The files of the content mappers, for `ContentMapperRegistration::set`.
+struct ContentMapperFiles {
+    selector: lsproto::DocumentSelectorOrNull,
+    file_renames: Vec<lsproto::FileOperationFilter>,
+    capabilities: Arc<lsproto::ResolvedClientCapabilities>,
+}
+
+fn to_strings(chars: &[&str]) -> Vec<String> {
+    chars.iter().map(|c| c.to_string()).collect()
+}
+
+// Go: server.go:361 contentMapperDidOpenRegistrationID and the other content
+// mapper registration IDs, :399 supportsContentMapperRegistration and the
+// lists of :513 registerContentMapperExtensions (tsgo#4712)
+static CONTENT_MAPPER_REGISTRATIONS: &[ContentMapperRegistration] = &[
+    ContentMapperRegistration {
+        id: "content-mapper-did-open",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_OPEN,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_open = Some(lsproto::TextDocumentRegistrationOptions {
+                document_selector: f.selector.clone(),
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-did-change",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_CHANGE,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_change = Some(lsproto::TextDocumentChangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                sync_kind: lsproto::TextDocumentSyncKind::INCREMENTAL,
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-did-close",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_CLOSE,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_close = Some(lsproto::TextDocumentRegistrationOptions {
+                document_selector: f.selector.clone(),
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-diagnostic",
+        method: &lsproto::Method::TEXT_DOCUMENT_DIAGNOSTIC,
+        supported: |c| c.text_document.diagnostic.dynamic_registration,
+        set: |o, f| {
+            o.text_document_diagnostic = Some(lsproto::DiagnosticRegistrationOptions {
+                document_selector: f.selector.clone(),
+                identifier: Some("typescript".to_string()),
+                inter_file_dependencies: true,
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-hover",
+        method: &lsproto::Method::TEXT_DOCUMENT_HOVER,
+        supported: |c| c.text_document.hover.dynamic_registration,
+        set: |o, f| {
+            o.text_document_hover = Some(lsproto::HoverRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-signature-help",
+        method: &lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP,
+        supported: |c| c.text_document.signature_help.dynamic_registration,
+        set: |o, f| {
+            o.text_document_signature_help = Some(lsproto::SignatureHelpRegistrationOptions {
+                document_selector: f.selector.clone(),
+                trigger_characters: Some(to_strings(ls::SIGNATURE_HELP_TRIGGER_CHARACTERS)),
+                retrigger_characters: Some(to_strings(ls::SIGNATURE_HELP_RETRIGGER_CHARACTERS)),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-definition",
+        method: &lsproto::Method::TEXT_DOCUMENT_DEFINITION,
+        supported: |c| c.text_document.definition.dynamic_registration,
+        set: |o, f| {
+            o.text_document_definition = Some(lsproto::DefinitionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-type-definition",
+        method: &lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION,
+        supported: |c| c.text_document.type_definition.dynamic_registration,
+        set: |o, f| {
+            o.text_document_type_definition = Some(lsproto::TypeDefinitionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-implementation",
+        method: &lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION,
+        supported: |c| c.text_document.implementation.dynamic_registration,
+        set: |o, f| {
+            o.text_document_implementation = Some(lsproto::ImplementationRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-references",
+        method: &lsproto::Method::TEXT_DOCUMENT_REFERENCES,
+        supported: |c| c.text_document.references.dynamic_registration,
+        set: |o, f| {
+            o.text_document_references = Some(lsproto::ReferenceRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-document-highlight",
+        method: &lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
+        supported: |c| c.text_document.document_highlight.dynamic_registration,
+        set: |o, f| {
+            o.text_document_document_highlight =
+                Some(lsproto::DocumentHighlightRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-completion",
+        method: &lsproto::Method::TEXT_DOCUMENT_COMPLETION,
+        supported: |c| c.text_document.completion.dynamic_registration,
+        set: |o, f| {
+            o.text_document_completion = Some(lsproto::CompletionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                trigger_characters: Some(to_strings(&ls::COMPLETION_TRIGGER_CHARACTERS)),
+                resolve_provider: Some(true),
+                completion_item: Some(lsproto::ServerCompletionItemOptions {
+                    label_details_support: Some(true),
+                }),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-rename",
+        method: &lsproto::Method::TEXT_DOCUMENT_RENAME,
+        supported: |c| c.text_document.rename.dynamic_registration,
+        set: |o, f| {
+            o.text_document_rename = Some(lsproto::RenameRegistrationOptions {
+                document_selector: f.selector.clone(),
+                prepare_provider: Some(true),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-semantic-tokens",
+        method: &lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS,
+        supported: |c| c.text_document.semantic_tokens.dynamic_registration,
+        set: |o, f| {
+            o.text_document_semantic_tokens = Some(lsproto::SemanticTokensRegistrationOptions {
+                document_selector: f.selector.clone(),
+                legend: ls::semantic_tokens_legend(&f.capabilities.text_document.semantic_tokens),
+                full: Some(lsproto::BooleanOrSemanticTokensFullDelta {
+                    boolean: Some(true),
+                    ..Default::default()
+                }),
+                range: Some(lsproto::BooleanOrEmptyObject {
+                    boolean: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-document-symbol",
+        method: &lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+        supported: |c| c.text_document.document_symbol.dynamic_registration,
+        set: |o, f| {
+            o.text_document_document_symbol = Some(lsproto::DocumentSymbolRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-folding-range",
+        method: &lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE,
+        supported: |c| c.text_document.folding_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_folding_range = Some(lsproto::FoldingRangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-selection-range",
+        method: &lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
+        supported: |c| c.text_document.selection_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_selection_range = Some(lsproto::SelectionRangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-inlay-hint",
+        method: &lsproto::Method::TEXT_DOCUMENT_INLAY_HINT,
+        supported: |c| c.text_document.inlay_hint.dynamic_registration,
+        set: |o, f| {
+            o.text_document_inlay_hint = Some(lsproto::InlayHintRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-code-lens",
+        method: &lsproto::Method::TEXT_DOCUMENT_CODE_LENS,
+        supported: |c| c.text_document.code_lens.dynamic_registration,
+        set: |o, f| {
+            o.text_document_code_lens = Some(lsproto::CodeLensRegistrationOptions {
+                document_selector: f.selector.clone(),
+                resolve_provider: Some(true),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-code-action",
+        method: &lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
+        supported: |c| c.text_document.code_action.dynamic_registration,
+        set: |o, f| {
+            o.text_document_code_action = Some(lsproto::CodeActionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                code_action_kinds: Some(supported_code_action_kinds()),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_FORMATTING,
+        supported: |c| c.text_document.formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_formatting = Some(lsproto::DocumentFormattingRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-range-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
+        supported: |c| c.text_document.range_formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_range_formatting =
+                Some(lsproto::DocumentRangeFormattingRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-on-type-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+        supported: |c| c.text_document.on_type_formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_on_type_formatting =
+                Some(lsproto::DocumentOnTypeFormattingRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    first_trigger_character: "{".to_string(),
+                    more_trigger_character: Some(vec![
+                        "}".to_string(),
+                        ";".to_string(),
+                        "\n".to_string(),
+                    ]),
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-linked-editing",
+        method: &lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
+        supported: |c| c.text_document.linked_editing_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_linked_editing_range =
+                Some(lsproto::LinkedEditingRangeRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-call-hierarchy",
+        method: &lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
+        supported: |c| c.text_document.call_hierarchy.dynamic_registration,
+        set: |o, f| {
+            o.text_document_prepare_call_hierarchy =
+                Some(lsproto::CallHierarchyRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-will-rename-files",
+        method: &lsproto::Method::WORKSPACE_WILL_RENAME_FILES,
+        supported: |c| {
+            c.workspace.file_operations.dynamic_registration
+                && c.workspace.file_operations.will_rename
+        },
+        set: |o, f| {
+            o.workspace_will_rename_files = Some(lsproto::FileOperationRegistrationOptions {
+                filters: f.file_renames.clone(),
+            });
+        },
+    },
+];
 
 // Go: server.go:389 supportedCodeActionKinds (ts#63951)
 // with effect-tsgo 0.51.1 patch 017 (`017-ls-server-refactor-capability`):
@@ -752,84 +1069,14 @@ pub fn supported_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
 }
 
 impl Server {
-    // Go: server.go:399 supportsContentMapperRegistration (tsgo#4712)
-    pub fn supports_content_mapper_registration(&self, id: &str) -> bool {
-        let caps = self.shared.client_capabilities();
-        let text_document = &caps.text_document;
-        match id {
-            CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID
-            | CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID
-            | CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID => {
-                text_document.synchronization.dynamic_registration
-            }
-            CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID => {
-                text_document.diagnostic.dynamic_registration
-            }
-            CONTENT_MAPPER_HOVER_REGISTRATION_ID => text_document.hover.dynamic_registration,
-            CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID => {
-                text_document.signature_help.dynamic_registration
-            }
-            CONTENT_MAPPER_DEFINITION_REGISTRATION_ID => {
-                text_document.definition.dynamic_registration
-            }
-            CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID => {
-                text_document.type_definition.dynamic_registration
-            }
-            CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID => {
-                text_document.implementation.dynamic_registration
-            }
-            CONTENT_MAPPER_REFERENCES_REGISTRATION_ID => {
-                text_document.references.dynamic_registration
-            }
-            CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID => {
-                text_document.document_highlight.dynamic_registration
-            }
-            CONTENT_MAPPER_COMPLETION_REGISTRATION_ID => {
-                text_document.completion.dynamic_registration
-            }
-            CONTENT_MAPPER_RENAME_REGISTRATION_ID => text_document.rename.dynamic_registration,
-            CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID => {
-                text_document.semantic_tokens.dynamic_registration
-            }
-            CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID => {
-                text_document.document_symbol.dynamic_registration
-            }
-            CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID => {
-                text_document.folding_range.dynamic_registration
-            }
-            CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID => {
-                text_document.selection_range.dynamic_registration
-            }
-            CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID => {
-                text_document.inlay_hint.dynamic_registration
-            }
-            CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID => {
-                text_document.code_lens.dynamic_registration
-            }
-            CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID => {
-                text_document.code_action.dynamic_registration
-            }
-            CONTENT_MAPPER_FORMATTING_REGISTRATION_ID => {
-                text_document.formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID => {
-                text_document.range_formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID => {
-                text_document.on_type_formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID => {
-                text_document.linked_editing_range.dynamic_registration
-            }
-            CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID => {
-                text_document.call_hierarchy.dynamic_registration
-            }
-            CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID => {
-                caps.workspace.file_operations.dynamic_registration
-                    && caps.workspace.file_operations.will_rename
-            }
-            _ => false,
-        }
+    /// The content mapper registrations that the client supports.
+    fn content_mapper_registrations(
+        &self,
+    ) -> impl Iterator<Item = &'static ContentMapperRegistration> {
+        let capabilities = self.shared.client_capabilities();
+        CONTENT_MAPPER_REGISTRATIONS
+            .iter()
+            .filter(move |registration| (registration.supported)(&capabilities))
     }
 }
 
@@ -953,120 +1200,13 @@ impl project::Client for Server {
         }
 
         if self.content_mapper_extensions_registered.get() {
-            let mut unregistrations: Vec<lsproto::Unregistration> = [
-                (
-                    CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_OPEN,
-                ),
-                (
-                    CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_CHANGE,
-                ),
-                (
-                    CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_CLOSE,
-                ),
-                (
-                    CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DIAGNOSTIC,
-                ),
-                (
-                    CONTENT_MAPPER_HOVER_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_HOVER,
-                ),
-                (
-                    CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP,
-                ),
-                (
-                    CONTENT_MAPPER_DEFINITION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DEFINITION,
-                ),
-                (
-                    CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION,
-                ),
-                (
-                    CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION,
-                ),
-                (
-                    CONTENT_MAPPER_REFERENCES_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_REFERENCES,
-                ),
-                (
-                    CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
-                ),
-                (
-                    CONTENT_MAPPER_COMPLETION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_COMPLETION,
-                ),
-                (
-                    CONTENT_MAPPER_RENAME_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_RENAME,
-                ),
-                (
-                    CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS,
-                ),
-                (
-                    CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
-                ),
-                (
-                    CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_INLAY_HINT,
-                ),
-                (
-                    CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_CODE_LENS,
-                ),
-                (
-                    CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
-                ),
-                (
-                    CONTENT_MAPPER_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
-                ),
-                (
-                    CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID,
-                    lsproto::Method::WORKSPACE_WILL_RENAME_FILES,
-                ),
-            ]
-            .into_iter()
-            .map(|(id, method)| lsproto::Unregistration {
-                id: id.to_string(),
-                method: method.0.to_string(),
-            })
-            .collect();
-            unregistrations
-                .retain(|registration| self.supports_content_mapper_registration(&registration.id));
+            let unregistrations: Vec<lsproto::Unregistration> = self
+                .content_mapper_registrations()
+                .map(|registration| lsproto::Unregistration {
+                    id: registration.id.to_string(),
+                    method: registration.method.0.to_string(),
+                })
+                .collect();
             if let Err(err) = send_client_request(
                 ctx,
                 &self.shared,
@@ -1104,9 +1244,6 @@ impl project::Client for Server {
                 ..Default::default()
             });
         }
-        let selector = lsproto::DocumentSelectorOrNull {
-            document_selector: Some(filters),
-        };
         let mut content_mapper_file_rename_filters: Vec<lsproto::FileOperationFilter> =
             Vec::with_capacity(extensions.len());
         for extension in extensions {
@@ -1118,324 +1255,24 @@ impl project::Client for Server {
                 }),
             });
         }
-        let to_strings =
-            |chars: &[&str]| -> Vec<String> { chars.iter().map(|c| c.to_string()).collect() };
-
-        let mut registrations: Vec<lsproto::Registration> = vec![
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_open: Some(lsproto::TextDocumentRegistrationOptions {
-                        document_selector: selector.clone(),
-                    }),
-                    ..Default::default()
-                }),
+        let files = ContentMapperFiles {
+            selector: lsproto::DocumentSelectorOrNull {
+                document_selector: Some(filters),
             },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_change: Some(
-                        lsproto::TextDocumentChangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            sync_kind: lsproto::TextDocumentSyncKind::INCREMENTAL,
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_close: Some(lsproto::TextDocumentRegistrationOptions {
-                        document_selector: selector.clone(),
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_diagnostic: Some(lsproto::DiagnosticRegistrationOptions {
-                        document_selector: selector.clone(),
-                        identifier: Some("typescript".to_string()),
-                        inter_file_dependencies: true,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_HOVER_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_hover: Some(lsproto::HoverRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_signature_help: Some(lsproto::SignatureHelpRegistrationOptions {
-                        document_selector: selector.clone(),
-                        trigger_characters: Some(to_strings(ls::SIGNATURE_HELP_TRIGGER_CHARACTERS)),
-                        retrigger_characters: Some(to_strings(
-                            ls::SIGNATURE_HELP_RETRIGGER_CHARACTERS,
-                        )),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DEFINITION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_definition: Some(lsproto::DefinitionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_type_definition: Some(
-                        lsproto::TypeDefinitionRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_implementation: Some(
-                        lsproto::ImplementationRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_REFERENCES_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_references: Some(lsproto::ReferenceRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_document_highlight: Some(
-                        lsproto::DocumentHighlightRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_COMPLETION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_completion: Some(lsproto::CompletionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        trigger_characters: Some(to_strings(&ls::COMPLETION_TRIGGER_CHARACTERS)),
-                        resolve_provider: Some(true),
-                        completion_item: Some(lsproto::ServerCompletionItemOptions {
-                            label_details_support: Some(true),
-                        }),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_RENAME_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_rename: Some(lsproto::RenameRegistrationOptions {
-                        document_selector: selector.clone(),
-                        prepare_provider: Some(true),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_semantic_tokens: Some(
-                        lsproto::SemanticTokensRegistrationOptions {
-                            document_selector: selector.clone(),
-                            legend: ls::semantic_tokens_legend(
-                                &client_capabilities.text_document.semantic_tokens,
-                            ),
-                            full: Some(lsproto::BooleanOrSemanticTokensFullDelta {
-                                boolean: Some(true),
-                                ..Default::default()
-                            }),
-                            range: Some(lsproto::BooleanOrEmptyObject {
-                                boolean: Some(true),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_document_symbol: Some(
-                        lsproto::DocumentSymbolRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_folding_range: Some(lsproto::FoldingRangeRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_selection_range: Some(
-                        lsproto::SelectionRangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_inlay_hint: Some(lsproto::InlayHintRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_code_lens: Some(lsproto::CodeLensRegistrationOptions {
-                        document_selector: selector.clone(),
-                        resolve_provider: Some(true),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_code_action: Some(lsproto::CodeActionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        code_action_kinds: Some(supported_code_action_kinds()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_formatting: Some(
-                        lsproto::DocumentFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_range_formatting: Some(
-                        lsproto::DocumentRangeFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_on_type_formatting: Some(
-                        lsproto::DocumentOnTypeFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            first_trigger_character: "{".to_string(),
-                            more_trigger_character: Some(vec![
-                                "}".to_string(),
-                                ";".to_string(),
-                                "\n".to_string(),
-                            ]),
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_linked_editing_range: Some(
-                        lsproto::LinkedEditingRangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_prepare_call_hierarchy: Some(
-                        lsproto::CallHierarchyRegistrationOptions {
-                            document_selector: selector,
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    workspace_will_rename_files: Some(lsproto::FileOperationRegistrationOptions {
-                        filters: content_mapper_file_rename_filters,
-                    }),
-                    ..Default::default()
-                }),
-            },
-        ];
-        registrations
-            .retain(|registration| self.supports_content_mapper_registration(&registration.id));
+            file_renames: content_mapper_file_rename_filters,
+            capabilities: client_capabilities,
+        };
+        let registrations: Vec<lsproto::Registration> = self
+            .content_mapper_registrations()
+            .map(|registration| {
+                let mut register_options = lsproto::RegisterOptions::default();
+                (registration.set)(&mut register_options, &files);
+                lsproto::Registration {
+                    id: registration.id.to_string(),
+                    register_options: Some(register_options),
+                }
+            })
+            .collect();
         if let Err(err) = send_client_request(
             ctx,
             &self.shared,
