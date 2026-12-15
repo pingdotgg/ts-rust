@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use goport_cell::fact::Fact;
 use smallvec::SmallVec;
 
 // PORT: cross-file decisions for this range.
@@ -33,8 +34,9 @@ impl Checker {
             target.instantiation_parameters()
         };
         if outer_type_parameters.is_nil() {
-            outer_type_parameters = self.outer_type_parameters_of_declaration(t, target);
-            if !is_reference {
+            let slot;
+            (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
+            if !is_reference && self.get_final(slot).is_some() {
                 target.set_instantiation_parameters(outer_type_parameters);
             }
         }
@@ -144,7 +146,12 @@ impl Checker {
 
     /// The part of Go `getObjectTypeInstantiation` that finds the type
     /// parameters of the declaration of `t`, whose target is `target`.
-    fn outer_type_parameters_of_declaration(&mut self, t: TypeId, target: TypeId) -> List<TypeId> {
+    /// Gives its slot too.
+    fn outer_type_parameters_of_declaration(
+        &mut self,
+        t: TypeId,
+        target: TypeId,
+    ) -> (Fact<List<TypeId>>, List<TypeId>) {
         let t_object_flags = t.object_flags();
         let declaration = if t_object_flags
             .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
@@ -186,7 +193,7 @@ impl Checker {
             outer_type_parameters = self.list_non_nil(&type_parameters);
             outer_type_parameters = self.set(slot, outer_type_parameters);
         }
-        outer_type_parameters
+        (slot, outer_type_parameters)
     }
 
     // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced
@@ -1423,8 +1430,7 @@ impl Checker {
                 SymbolFlags::TYPE,
                 false, /*ignoreErrors*/
             );
-            linked = resolved;
-            self.link_symbol(node, linked);
+            linked = self.link_symbol(node, resolved);
         }
         linked
     }

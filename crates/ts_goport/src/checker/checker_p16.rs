@@ -722,8 +722,8 @@ impl Checker {
                 } else {
                     self.get_members_of_symbol(parent);
                 }
+                late_symbol = self.get(slot);
             }
-            late_symbol = self.get(slot);
             if late_symbol.is_nil() {
                 late_symbol = self.set(slot, symbol);
             }

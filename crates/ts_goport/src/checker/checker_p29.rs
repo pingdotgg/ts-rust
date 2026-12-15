@@ -1186,9 +1186,11 @@ impl Checker {
             include,
             include_origin,
         };
-        if let Some(&cached) = self.properties_types.get(&key) {
+        let cached = self.get(PropertiesType(key));
+        if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let mut origin = TypeId::NIL;
         if include_origin
             && t.object_flags()
@@ -1216,8 +1218,7 @@ impl Checker {
         }
         let result =
             self.get_union_type_ex(&types, UnionReduction::LITERAL, TypeAliasId::NIL, origin);
-        self.properties_types.insert(key, result);
-        result
+        self.finish(frame, PropertiesType(key), result)
     }
 
     // Go: checker/checker.go:27351 getLiteralTypeFromProperty

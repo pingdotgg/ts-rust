@@ -536,7 +536,7 @@ pub struct BuildInfoRepopulateInfo {
 goport_cell::shape_newtype!(
     Json,
     RepopulateDiagnosticKind,
-    "checker.RepopulateDiagnosticKind"
+    "ast.RepopulateDiagnosticKind"
 );
 json_struct!("incremental" BuildInfoRepopulateInfo {
     kind: "kind" goint,

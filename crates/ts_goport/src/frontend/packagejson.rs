@@ -708,7 +708,7 @@ struct TypeScriptFields {
 
 // PORT: the JSON v2 struct arshaler for `typeScriptFields` (tag
 // `contentMapper`).
-json_struct!("packagejson" TypeScriptFields {
+json_struct!("packagejson" "typeScriptFields" TypeScriptFields {
     content_mapper: "contentMapper" plain,
 });
 

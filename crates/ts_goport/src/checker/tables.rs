@@ -308,10 +308,9 @@ impl<M: Map> Table<M> {
         Some(self.shared.as_ref()?.fact(heap, key))
     }
 
-    /// The map of a checker that works alone.
+    /// The map of a checker that works alone. Empty in a store.
     #[must_use]
     pub fn own(&self) -> &M {
-        debug_assert!(self.shared.is_none(), "all checkers have this table");
         &self.own
     }
 }
