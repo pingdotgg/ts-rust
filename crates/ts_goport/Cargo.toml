@@ -47,6 +47,8 @@ flate2 = "=1.1.10"
 # there with crates/ts_goport/scripts/copy-libs.sh (build-release.sh does
 # this).
 noembed = ["goport_core/noembed", "goport_util/noembed"]
+# A test of the rules of a shared type store (src/checker/stress.rs).
+stress = ["goport_core/stress"]
 
 [lints]
 workspace = true

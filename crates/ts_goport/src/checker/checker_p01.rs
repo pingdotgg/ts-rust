@@ -1100,6 +1100,9 @@ pub struct Checker {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
+    /// cycle of base constraints came back to.
+    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     /// Fast mode: the types whose variances the outermost computation of the
@@ -1276,6 +1279,8 @@ pub struct Checker {
     /// The number of types that this call of `get_spread_type` or
     /// `get_rest_type` has made (`MadeFrom::place`).
     pub(crate) made_types: u32,
+    #[cfg(feature = "stress")]
+    pub(crate) stress: crate::checker::stress::Stress,
     /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
@@ -1566,6 +1571,7 @@ impl Checker {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             type_resolutions: Vec::new(),
+            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_group: Vec::new(),
@@ -1694,6 +1700,8 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             start_type_count: 0,
             made_types: 0,
+            #[cfg(feature = "stress")]
+            stress: crate::checker::stress::Stress::default(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             instantiations: CacheKeyMap::default(),

@@ -231,6 +231,22 @@ pub struct PlainResultTable {
 }
 
 impl PlainResultTable {
+    /// Calls `f` with the source, the target, the intersection state and the
+    /// result of each entry.
+    #[cfg(feature = "stress")]
+    pub fn each(&self, mut f: impl FnMut(u32, u32, u32, u32)) {
+        let part = |x: u64, bits: u32| (x & ((1 << bits) - 1)) as u32;
+        for &entry in self.slots.iter().filter(|&&entry| entry != 0) {
+            let packed = entry >> RESULT_BITS;
+            f(
+                part(packed, PACKED_ID_BITS),
+                part(packed >> PACKED_ID_BITS, PACKED_ID_BITS),
+                part(packed >> (2 * PACKED_ID_BITS), 2),
+                part(entry, RESULT_BITS),
+            );
+        }
+    }
+
     #[inline]
     fn home(packed: u64, mask: usize) -> usize {
         fold_mul(packed, 0) as usize & mask
