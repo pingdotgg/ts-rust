@@ -7,7 +7,7 @@ diagnostics and all written files must be equal. A part of the runs also compare
 and the type files of --generateTrace. A program that differs is cut down to a few lines, without help.
 
   fuzz.py run --ours TSC [--main TSC] [--seed S] [--hours H]   the fuzz run. The same command continues a stopped run
-  fuzz.py run --ours TSC --seed S --block N                    makes and compares one block of a run again
+  fuzz.py run --ours TSC --seed S --block N                    makes and compares one block of a run again (with its --kinds)
   fuzz.py status [OUT]                                         the counts of a run
   fuzz.py report [OUT...]                                      the differences by signature, with a small program for each
   fuzz.py check FILE|DIR... --ours TSC [--mode M]              runs stored programs in all modes; exit 1 = a difference
@@ -41,9 +41,9 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
-Counted apart, not as a difference: programs for which Go gives two answers in 5 runs (40 for the counts and the trace), or
-stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself depends on the
-number of checkers.
+Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
+difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
+depends on the number of checkers.
 """
 import argparse
 import collections
@@ -1917,6 +1917,8 @@ def output_options(rng, o):
             o["emitDeclarationOnly"] = True
         if rng.random() < 0.05:
             o["declarationDir"] = "out/types"
+        if rng.random() < 0.08:  # the types of the d.ts files are then the first that the checker makes
+            o["noCheck"] = True
     if rng.random() < 0.4:
         o["sourceMap"] = True
         if rng.random() < 0.2:
@@ -1949,7 +1951,10 @@ class Program:
         return [n for n in roots if n in self.files]
 
     def config(self):
-        return json.dumps({"compilerOptions": self.options, "files": self.root_files()}, indent=1)
+        options = self.options
+        if {"incremental", "composite"} & set(options) and "outDir" not in options:  # the build info of a run is not input of the next run
+            options = {**options, "tsBuildInfoFile": "./out/tsconfig.tsbuildinfo"}
+        return json.dumps({"compilerOptions": options, "files": self.root_files()}, indent=1)
 
     def but(self, **changes):
         p = Program(self.files, self.options, self.roots, self.args, self.links)
@@ -2642,8 +2647,6 @@ class Fuzz:
         self.part += 1
         seed = rng.randrange(1 << 30)
         lab, st = self.lab, self.stats
-        if {"incremental", "composite"} & set(program.options):  # known: ours prints the counts of new checkers then
-            program.args = [a for a in program.args if a != "--extendedDiagnostics"]
         lab.write(program)
         go = lab.ask("go", program, mode)
         st["programs"] += 1
@@ -2689,7 +2692,7 @@ class Fuzz:
                 break
             if n == 3 and our.state == "ok":
                 cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
-            if n >= 3 and (cause or our.state != "ok"):
+            if n >= 3 and (cause and not cause.endswith("+") or our.state != "ok"):
                 break
         if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
             found = left
@@ -2853,7 +2856,7 @@ def cmd_run(args):
     out = Path(args.out or Path.home() / "fuzz" / args.seed)
     for d in ("raw", "small", "sigs"):
         (out / d).mkdir(parents=True, exist_ok=True)
-    base = Path(f"/dev/shm/fuzz-{args.seed}")
+    base = Path(f"/dev/shm/fuzz-{args.seed}" + (f"-{os.getpid()}" if args.block is not None else ""))
     shutil.rmtree(base, ignore_errors=True)
     bins = make_bins(args, base)
     (out / "run.json").write_text(json.dumps({"seed": args.seed, "kinds": args.kinds, "j": args.j, "ours": sha(args.ours),
@@ -2870,6 +2873,7 @@ def cmd_run(args):
         fuzz = Fuzz(args, pool, lab, out)
         fuzz.run_block(args.block)
         print(json.dumps(fuzz.stats, indent=1))
+        shutil.rmtree(base, ignore_errors=True)
         return 0
     end = time.time() + args.hours * 3600
     pids = []
