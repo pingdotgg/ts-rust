@@ -1,5 +1,6 @@
 use crate::contentmapper::{Mapper, OptionPathSegment};
 use crate::frontend::prelude::*;
+use std::hash::BuildHasher;
 
 // This file ports tsoptions/tsconfigparsing.go lines 901 to 1833.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -1995,9 +1996,9 @@ fn has_file_with_higher_priority_extension(
 // PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn remove_wildcard_files_with_lower_priority_extension(
     file: &str,
-    wildcard_files: &mut crate::core::FxIndexMap<String, Option<String>>,
+    wildcard_files: &mut WildcardFiles,
+    stem: u64,
     priority: &mut ExtensionPriority<'_>,
-    use_case_sensitive_file_names: bool,
 ) {
     if priority.group.is_empty() {
         return;
@@ -2007,12 +2008,65 @@ fn remove_wildcard_files_with_lower_priority_extension(
         if file_extension_is(file, ext) {
             return;
         }
-        let changed = priority.changed(file, ext);
-        if use_case_sensitive_file_names {
-            wildcard_files.shift_remove(changed);
-        } else {
-            wildcard_files.shift_remove(&get_canonical_file_name(changed, false));
+        if let Some(index) = wildcard_files.find(stem, priority.changed(file, ext)) {
+            wildcard_files.files[index] = None;
         }
+    }
+}
+
+/// Go `wildcardFileMap` of `getFileNamesFromConfigSpecs`: the files that
+/// wildcards matched, in order.
+// PERF: Go asks its map for the file name with each extension of a group. Most
+// files share their stem with no other file, so this map finds a file by its
+// stem: one lookup for each file, and no new strings.
+struct WildcardFiles {
+    /// `None`: a removed file.
+    files: Vec<Option<String>>,
+    /// The last file with each stem (`stem_hash`).
+    last: FxHashMap<u64, usize>,
+    /// For each file, the one before it with the same stem.
+    before: Vec<Option<usize>>,
+    use_case_sensitive_file_names: bool,
+}
+
+impl WildcardFiles {
+    /// A hash that is equal for a file name and the file name with another
+    /// extension (`ExtensionPriority::changed`).
+    fn stem_hash(&self, file: &str) -> u64 {
+        let canonical;
+        let mut stem = if self.use_case_sensitive_file_names {
+            remove_file_extension(file)
+        } else {
+            canonical = get_canonical_file_name(file, false);
+            remove_file_extension(&canonical)
+        };
+        // "a.d" with ".ts" is a name with the stem "a".
+        while let Some(shorter) = stem.strip_suffix(".d") {
+            stem = shorter;
+        }
+        rustc_hash::FxBuildHasher.hash_one(stem)
+    }
+
+    /// The index of `file`, whose stem hash is `stem`.
+    fn find(&self, stem: u64, file: &str) -> Option<usize> {
+        let mut next = self.last.get(&stem).copied();
+        while let Some(index) = next {
+            if let Some(other) = &self.files[index]
+                && (other == file
+                    || !self.use_case_sensitive_file_names
+                        && get_canonical_file_name(other, false)
+                            == get_canonical_file_name(file, false))
+            {
+                return Some(index);
+            }
+            next = self.before[index];
+        }
+        None
+    }
+
+    fn add(&mut self, stem: u64, file: String) {
+        self.before.push(self.last.insert(stem, self.files.len()));
+        self.files.push(Some(file));
     }
 }
 
@@ -2049,8 +2103,12 @@ pub(crate) fn get_file_names_from_config_specs(
     // Wildcard paths (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard, and to handle extension priority.
-    // PERF: the value is `None` when it is the key.
-    let mut wildcard_file_map: crate::core::FxIndexMap<String, Option<String>> = Default::default();
+    let mut wildcard_files = WildcardFiles {
+        files: Vec::new(),
+        last: FxHashMap::default(),
+        before: Vec::new(),
+        use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
+    };
     // Wildcard paths of json files (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard of *.json kind
@@ -2081,7 +2139,6 @@ pub(crate) fn get_file_names_from_config_specs(
     }
 
     let mut json_only_include_matchers: Option<SpecMatcher> = None;
-    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
     let extension_groups: Vec<Vec<&str>> = supported_extensions
         .iter()
         .map(|group| group.iter().map(String::as_str).collect())
@@ -2143,6 +2200,11 @@ pub(crate) fn get_file_names_from_config_specs(
                 }
                 continue;
             }
+            let stem = wildcard_files.stem_hash(file);
+            if literal_file_map.is_empty() && !wildcard_files.last.contains_key(&stem) {
+                wildcard_files.add(stem, file_name);
+                continue;
+            }
             // If we have already included a literal or wildcard path with a
             // higher priority extension, we should skip this file.
             //
@@ -2151,14 +2213,8 @@ pub(crate) fn get_file_names_from_config_specs(
             // directory when they are compilation outputs.
             priority.start(file);
             if has_file_with_higher_priority_extension(file, &mut priority, |file_name| {
-                let has = |key: &str| {
-                    literal_file_map.contains_key(key) || wildcard_file_map.contains_key(key)
-                };
-                if use_case_sensitive_file_names {
-                    has(file_name)
-                } else {
-                    has(&key_mappper(file_name))
-                }
+                literal_file_map.contains_key(&key_mappper(file_name))
+                    || wildcard_files.find(stem, file_name).is_some()
             }) {
                 continue;
             }
@@ -2168,30 +2224,23 @@ pub(crate) fn get_file_names_from_config_specs(
             // same directory, we should remove it.
             remove_wildcard_files_with_lower_priority_extension(
                 file,
-                &mut wildcard_file_map,
+                &mut wildcard_files,
+                stem,
                 &mut priority,
-                use_case_sensitive_file_names,
             );
-            let (key, value) = if use_case_sensitive_file_names {
-                (file_name, None)
-            } else {
-                (key_mappper(file), Some(file_name))
-            };
-            if !literal_file_map.contains_key(&key) {
-                wildcard_file_map.entry(key).or_insert(value);
+            if !literal_file_map.contains_key(&key_mappper(file))
+                && wildcard_files.find(stem, file).is_none()
+            {
+                wildcard_files.add(stem, file_name);
             }
         }
     }
     let mut files: Vec<String> = Vec::with_capacity(
-        literal_file_map.len() + wildcard_file_map.len() + wild_card_json_file_map.len(),
+        literal_file_map.len() + wildcard_files.files.len() + wild_card_json_file_map.len(),
     );
     let literal_file_count = literal_file_map.len() as i32;
     files.extend(literal_file_map.into_values());
-    files.extend(
-        wildcard_file_map
-            .into_iter()
-            .map(|(key, value)| value.unwrap_or(key)),
-    );
+    files.extend(wildcard_files.files.into_iter().flatten());
     files.extend(wild_card_json_file_map.into_values());
     (files, literal_file_count)
 }

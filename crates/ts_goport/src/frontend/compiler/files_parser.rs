@@ -609,14 +609,14 @@ impl FilesParser {
         crate::timeline::mark("start root tasks");
         // A content mapper adds its diagnostics in the order of the loads, so
         // with one the loader runs the tasks in Go's order.
-        if loader.content_mapper_extensions.is_empty() && !pool.threads.is_empty() {
+        if loader.content_mapper_extensions.is_empty() && pool.workers > 0 {
             self.workers = Some(Arc::clone(&pool.shared));
         }
         self.start(loader, None, tasks, 0);
         crate::timeline::mark("root tasks started");
         if !roots_queued {
             pool.shared
-                .rank_roots(tasks, ROOT_RANK_PER_WORKER * pool.threads.len());
+                .rank_roots(tasks, ROOT_RANK_PER_WORKER * pool.workers);
         }
         // The root jobs are queued now, so the added workers start at once.
         pool.add_workers(extra_worker_count(large));
@@ -961,18 +961,8 @@ impl FilesParser {
         // totalFileCount here since we append files to it later to construct the final list
         let mut lib_files: Vec<Rc<ParsedSourceFile>> = Vec::with_capacity(total_file_count);
 
-        // PERF: the maps that are only looked up are sized for every loaded
-        // file up front, so the serial collect after the parse does not
-        // grow them. The maps of the program keep their growth: a map's
-        // iteration order depends on its capacity, and some readers
-        // iterate them.
-        let mut files_by_path: FxHashMap<Path, Rc<ParsedSourceFile>> = FxHashMap::default();
-        // stores 'filename -> file association' ignoring case
-        // used to track cases when two file names differ only in casing
-
-        // PERF (collect1): sized as Go sizes it (filesparser.go:355). Only
-        // tests iterate this map, so its capacity changes no output (see
-        // `FileIncludeReasons`).
+        let mut files_by_path: FxHashMap<Path, Rc<ParsedSourceFile>> =
+            FxHashMap::with_capacity_and_hasher(total_file_count, Default::default());
         let mut include_processor = IncludeProcessor::default();
         let mut output_file_to_project_reference_source: Option<FxHashMap<Path, String>> =
             if !loader.opts.can_use_project_reference_source() {
@@ -1257,10 +1247,13 @@ impl FilesParser {
                         self.files.push(file.clone());
                     }
                     self.files_by_path.insert(path.clone(), file);
-                    self.type_resolutions_in_file.insert(
-                        path.clone(),
-                        std::mem::take(&mut task.type_resolutions_in_file),
-                    );
+                    // PORT: Go adds an empty map too, which no reader sees.
+                    if !task.type_resolutions_in_file.is_empty() {
+                        self.type_resolutions_in_file.insert(
+                            path.clone(),
+                            std::mem::take(&mut task.type_resolutions_in_file),
+                        );
+                    }
                     if let Some(specifier) = task.jsx_runtime_import_specifier.take() {
                         self.jsx_runtime_import_specifiers
                             .get_or_insert_with(FxHashMap::default)
@@ -1289,7 +1282,9 @@ impl FilesParser {
             let mut collector = Collector {
                 loader,
                 seen: vec![None; self.data.len()],
-                reasons: FileIncludeReasons::default(),
+                reasons: FileIncludeReasons::with_capacity(
+                    root_tasks.len() + self.tasks.iter().map(|t| t.sub_tasks.len()).sum::<usize>(),
+                ),
                 tasks_seen_by_name_ignore_case: (self.may_differ_in_case
                     && loader.compare_paths_options.use_case_sensitive_file_names)
                     .then(FxHashMap::default),
@@ -2326,6 +2321,10 @@ struct PrefetchShared {
     ended: Mutex<Vec<Path>>,
     /// Wakes the loader when a worker finds no more work.
     idle: Condvar,
+    /// The workers that can still take a job (`WorkerExit`).
+    running: Mutex<usize>,
+    /// Tells `PrefetchPool::wait` that none can.
+    exited: Condvar,
     /// `queue.closed`, which a worker reads between resolutions.
     closed: AtomicBool,
     config: PrefetchConfig,
@@ -2504,6 +2503,8 @@ impl PrefetchShared {
             ready: Condvar::new(),
             ended: Mutex::default(),
             idle: Condvar::new(),
+            running: Mutex::default(),
+            exited: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
             stats: Arc::new(SharedStatCache::default()),
@@ -2834,7 +2835,8 @@ impl PrefetchShared {
 /// closes the queue and waits for the workers.
 struct PrefetchPool {
     shared: Arc<PrefetchShared>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    /// The number of workers that started.
+    workers: usize,
     /// True once the workers of content-mapped jobs started
     /// (`FilesParser::queue_mapped_prefetch`).
     mapped_workers: bool,
@@ -2852,7 +2854,7 @@ impl PrefetchPool {
     fn start(config: PrefetchConfig, workers: usize) -> Self {
         let mut pool = Self {
             shared: Arc::new(PrefetchShared::new(config)),
-            threads: Vec::new(),
+            workers: 0,
             mapped_workers: false,
             handed: false,
             host: LOADER_HOSTS.with(Cell::get),
@@ -2884,12 +2886,17 @@ impl PrefetchPool {
         }
         for _ in 0..workers {
             let shared = self.shared.clone();
-            // A worker that cannot start only makes the parse less parallel.
+            *lock(&self.shared.running) += 1;
             let spawned = std::thread::Builder::new()
                 .name("goport-parse".to_string())
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || run_prefetch_worker(&shared, mapped_only));
-            self.threads.extend(spawned.ok());
+            if spawned.is_err() {
+                // The parse is only less parallel.
+                *lock(&self.shared.running) -= 1;
+                return;
+            }
+            self.workers += 1;
         }
     }
 
@@ -2901,34 +2908,39 @@ impl PrefetchPool {
     fn discard(mut self) {
         self.shared.close();
         if self.handed {
-            for thread in self.threads.drain(..) {
-                let _ = thread.join();
-            }
+            self.wait();
         }
-        // Dropping a join handle detaches its thread.
-        self.threads.clear();
+        // The drop of a pool with no workers does not wait or count.
+        self.workers = 0;
+    }
+
+    /// Waits until no worker runs a job, after `PrefetchShared::close`.
+    fn wait(&self) {
+        let mut running = lock(&self.shared.running);
+        while *running > 0 {
+            running = self
+                .shared
+                .exited
+                .wait(running)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
     }
 }
 
 impl Drop for PrefetchPool {
     fn drop(&mut self) {
         self.shared.close();
-        // A discarded pool has no threads here and prints no counts.
-        let used = !self.threads.is_empty();
-        let workers = self.threads.len();
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
-        }
-        if !used {
+        if self.workers == 0 {
             return;
         }
+        self.wait();
         let (untaken, untaken_bytes) = self.shared.untaken();
         UNTAKEN_READS.fetch_add(untaken, AtomicOrdering::Relaxed);
         UNTAKEN_BYTES.fetch_add(untaken_bytes, AtomicOrdering::Relaxed);
         self.shared.count(|c| {
             c.untaken = untaken;
             c.untaken_bytes = untaken_bytes;
-            c.workers = workers;
+            c.workers = self.workers;
             c.print();
         });
     }
@@ -3016,7 +3028,7 @@ pub fn start_default_lib_prefetch(
         let mut queue = lock(&pool.shared.queue);
         queue.roots = Some((
             config.file_names().to_vec(),
-            ROOT_RANK_PER_WORKER * pool.threads.len(),
+            ROOT_RANK_PER_WORKER * pool.workers,
         ));
         pool.shared.wake(&mut queue, 1);
     }
@@ -3240,6 +3252,8 @@ pub(crate) static MAPPED_WAIT_FOR_WORKER: Mutex<Vec<String>> = Mutex::new(Vec::n
 /// `add_mapped_workers`, which takes only the content-mapped jobs.
 fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
     let mut worker = PrefetchWorker::new(shared);
+    // Dropped before `worker`.
+    let _exit = WorkerExit(shared);
     while let Some(job) = worker.next_job(mapped_only) {
         let started = shared.counts.is_some().then(std::time::Instant::now);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3261,6 +3275,21 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
         }
         if let Some(started) = started {
             shared.count(|c| c.busy += started.elapsed());
+        }
+    }
+}
+
+/// Counts a worker out when its loop ends, also by a panic.
+// PERF: the loader waits for this and not for the end of the thread, which
+// first frees the caches of the worker (2 ms on a web app).
+struct WorkerExit<'s>(&'s PrefetchShared);
+
+impl Drop for WorkerExit<'_> {
+    fn drop(&mut self) {
+        let mut running = lock(&self.0.running);
+        *running -= 1;
+        if *running == 0 {
+            self.0.exited.notify_all();
         }
     }
 }

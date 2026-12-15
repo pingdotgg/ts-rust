@@ -87,6 +87,14 @@ pub struct FileIncludeReasons {
 }
 
 impl FileIncludeReasons {
+    /// No reasons, with room for `count`.
+    pub fn with_capacity(count: usize) -> Self {
+        FileIncludeReasons {
+            list: Vec::with_capacity(count),
+            by_path: OnceCell::new(),
+        }
+    }
+
     /// Adds a reason of the file at `path`.
     pub fn add(&mut self, path: &Path, reason: FileIncludeReason) {
         self.list.push((path.clone(), reason));

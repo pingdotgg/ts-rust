@@ -1933,6 +1933,11 @@ struct BindQueue {
     /// The files, largest first, so a large file does not end the bind late.
     files: Vec<Node>,
     next: AtomicUsize,
+    /// True when `bind_all` waits: from then on each thread installs the
+    /// files that it bound.
+    // PERF: the install touches several cache lines of each file. One thread
+    // needed 7 ms for the 11,000 files of VS Code, after the bind.
+    install: AtomicBool,
 }
 
 impl BindQueue {
@@ -1945,15 +1950,20 @@ impl BindQueue {
         BindQueue {
             files: files.into_iter().map(|(_, file)| file).collect(),
             next: AtomicUsize::new(0),
+            install: AtomicBool::new(false),
         }
     }
 
-    /// Binds files until none is left. The caller installs them.
+    /// Binds files until none is left. The caller installs those that it
+    /// gets.
     fn run(&self) -> Vec<BoundFile> {
         let mut bound = Vec::new();
         while let Some(&file) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             let _trace = trace_bind_source_file(file);
             bound.push(bind_source_file_detached(file));
+        }
+        if self.install.load(Ordering::Acquire) {
+            bound.drain(..).for_each(BoundFile::install);
         }
         bound
     }
@@ -1989,10 +1999,11 @@ impl BindThreads {
         BindThreads { queue, threads }
     }
 
-    /// Binds the files that are left on this thread too, waits for the
-    /// threads and installs every file. Raises a panic of a bind thread on
-    /// this thread.
+    /// Binds the files that are left on this thread too, and waits until every
+    /// file is bound and installed. Raises a panic of a bind thread on this
+    /// thread.
     fn finish(&mut self) {
+        self.queue.install.store(true, Ordering::Release);
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
         // while they bind. A later seed (the checker pool) finds it built.
