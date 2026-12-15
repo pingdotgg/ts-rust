@@ -10,9 +10,9 @@
 //! zero); they are cast to `usize` only to index the slice.
 //!
 //! `sort_func`, `sort_stable_func`, `sort_slice` and `stable_sort_by` have
-//! one copy of each algorithm for all element types (`by_index`). Hot sites
-//! call `sort_func_hot`, `sort_stable_func_hot` and `stable_sort_by_hot`,
-//! which have one copy per element and comparator type.
+//! one copy of each algorithm for all element types (`by_index`). A hot site
+//! calls `stable_sort_by_hot`, which has one copy per element and comparator
+//! type.
 //!
 //! Also the capacity that Go `append` gives a full slice
 //! (`go_byte_slice_grow`, `go_ptr_slice_grow`) for ports whose result depends
@@ -20,12 +20,9 @@
 
 use crate::prelude::*;
 
-pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by};
 #[cfg(target_family = "wasm")]
-pub use by_index::{
-    sort_func as sort_func_hot, sort_stable_func as sort_stable_func_hot,
-    stable_sort_by as stable_sort_by_hot,
-};
+pub use by_index::stable_sort_by as stable_sort_by_hot;
+pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by};
 
 /// `stable_sort_by` for hot sites: Rust's stable `x.sort_by(cmp)`, with a
 /// copy per element and comparator type. On wasm it is `stable_sort_by`.
@@ -48,7 +45,7 @@ mod by_index {
     use super::{LessSwap, bits_len, pdqsort_cmp_func, pdqsort_func, stable_cmp_func};
     use std::cmp::Ordering;
 
-    /// Go `slices.SortFunc` (see `sort_func_hot`).
+    /// Go `slices.SortFunc` (see `sort_func_direct`).
     pub fn sort_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
         if x.len() < 2 {
             return;
@@ -60,7 +57,7 @@ mod by_index {
         put_in_order(&mut order, &mut |i, j| x.swap(i, j));
     }
 
-    /// Go `slices.SortStableFunc` (see `sort_stable_func_hot`).
+    /// Go `slices.SortStableFunc` (see `sort_stable_func_direct`).
     pub fn sort_stable_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
         if x.len() < 2 {
             return;
@@ -169,10 +166,9 @@ mod by_index {
 /// The function should return 0 for incomparable items.
 ///
 /// PORT: `sort_func` (`by_index`) is this sort with one copy for all element
-/// types. This one is for hot sites: its copy per element and comparator
-/// type saves the index vector and the `dyn` calls.
-#[cfg(not(target_family = "wasm"))]
-pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
+/// types. The tests compare it with this one.
+#[cfg(test)]
+fn sort_func_direct<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
     pdqsort_cmp_func(x, 0, n, bits_len(n as usize), &mut cmp);
 }
@@ -182,10 +178,10 @@ pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
 /// equal elements, using cmp to compare elements in the same way as
 /// [SortFunc].
 ///
-/// PORT: for hot sites, as `sort_func_hot`; `sort_stable_func` is the copy
+/// PORT: for the tests, as `sort_func_direct`; `sort_stable_func` is the copy
 /// for all element types.
-#[cfg(not(target_family = "wasm"))]
-pub fn sort_stable_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
+#[cfg(test)]
+fn sort_stable_func_direct<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
     stable_cmp_func(x, n, &mut cmp);
 }
@@ -1637,14 +1633,14 @@ mod tests {
         ];
 
         let mut a = keys(64);
-        sort_func_hot(&mut a, cmp_keys);
+        sort_func_direct(&mut a, cmp_keys);
         assert_eq!(ids(&a), go_unstable);
         let mut a = keys(64);
         sort_func(&mut a, cmp_keys);
         assert_eq!(ids(&a), go_unstable);
 
         let mut b = keys(64);
-        sort_stable_func_hot(&mut b, cmp_keys);
+        sort_stable_func_direct(&mut b, cmp_keys);
         assert_eq!(ids(&b), go_stable);
         let mut b = keys(64);
         sort_stable_func(&mut b, cmp_keys);
@@ -1666,11 +1662,11 @@ mod tests {
         for n in [0, 1, 2, 12, 13, 20, 21, 50, 64, 100, 300] {
             let input = keys(n);
             let (mut want, mut got) = (input.clone(), input.clone());
-            sort_func_hot(&mut want, cmp_keys);
+            sort_func_direct(&mut want, cmp_keys);
             by_index::sort_func(&mut got, cmp_keys);
             assert_eq!(ids(&got), ids(&want));
             let (mut want, mut got) = (input.clone(), input.clone());
-            sort_stable_func_hot(&mut want, cmp_keys);
+            sort_stable_func_direct(&mut want, cmp_keys);
             by_index::sort_stable_func(&mut got, cmp_keys);
             assert_eq!(ids(&got), ids(&want));
             let (mut want, mut got) = (input.clone(), input.clone());
@@ -1681,11 +1677,11 @@ mod tests {
             let seed = n as u64 + 7;
             let (mut a, mut b) = (Xorshift(seed), Xorshift(seed));
             let (mut want, mut got) = (input.clone(), input.clone());
-            sort_func_hot(&mut want, |_, _| (a.next() % 3) as i32 - 1);
+            sort_func_direct(&mut want, |_, _| (a.next() % 3) as i32 - 1);
             by_index::sort_func(&mut got, |_, _| (b.next() % 3) as i32 - 1);
             assert_eq!(ids(&got), ids(&want));
             let (mut want, mut got) = (input.clone(), input.clone());
-            sort_stable_func_hot(&mut want, |_, _| (a.next() % 3) as i32 - 1);
+            sort_stable_func_direct(&mut want, |_, _| (a.next() % 3) as i32 - 1);
             by_index::sort_stable_func(&mut got, |_, _| (b.next() % 3) as i32 - 1);
             assert_eq!(ids(&got), ids(&want));
             let (mut want, mut got) = (input.clone(), input);
@@ -1722,9 +1718,9 @@ mod tests {
         for n in [0, 1, 2, 12, 13, 20, 21, 50, 100, 300] {
             let input: Vec<u32> = (0..n).collect();
             let mut a = input.clone();
-            sort_func_hot(&mut a, |_, _| (rng.next() % 3) as i32 - 1);
+            sort_func_direct(&mut a, |_, _| (rng.next() % 3) as i32 - 1);
             let mut b = input.clone();
-            sort_stable_func_hot(&mut b, |_, _| (rng.next() % 3) as i32 - 1);
+            sort_stable_func_direct(&mut b, |_, _| (rng.next() % 3) as i32 - 1);
             let mut c = input.clone();
             sort_slice_direct(&mut c, |_, _| rng.next() % 2 == 0);
             let mut d = input.clone();
