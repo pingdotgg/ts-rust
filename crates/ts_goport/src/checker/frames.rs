@@ -30,8 +30,9 @@
 //! to its slot at once, as in Go.
 
 use crate::checker::checker_p01::{
-    AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, FlowLoopKey, IterationTypesKey,
-    NarrowedTypeKey, ReverseMappedTypeKey,
+    AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
+    EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
+    PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::prelude::*;
@@ -101,6 +102,54 @@ impl<T: Word> Slot for Fact<T> {
     }
 }
 
+/// The kinds of slots that are no field of an object: each is a type with this
+/// name.
+macro_rules! slot_kinds {
+    ($($kind:ident)*) => {
+        /// The kinds of `Place`, for `Slot::code`.
+        #[derive(Clone, Copy)]
+        #[repr(u8)]
+        enum Kind {
+            $($kind,)*
+        }
+
+        /// Any slot.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Place {
+            Field(Fact),
+            $($kind($kind),)*
+        }
+
+        impl Place {
+            /// The value goes to its slot. Gives back what the slot has now.
+            fn store(self, c: &mut Checker, value: u32) -> u32 {
+                fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) -> u32 {
+                    slot.store(c, Word::from_bits(value)).to_bits()
+                }
+                match self {
+                    Self::Field(fact) => to(fact, c, value),
+                    $(Self::$kind(slot) => to(slot, c, value),)*
+                }
+            }
+        }
+    };
+}
+
+slot_kinds! {
+    // Maps.
+    Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
+    NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
+    IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
+    InstantiationExpressionType ModuleImportAttributes EnumRelation Related UnionProperty
+    // Flags of a type.
+    Members DeclaredMembers BaseTypes KeyProperty ReducedIntersection GenericKind
+    UnknownLikeUnion NotGeneric
+    // Of a symbol.
+    Discriminant
+    // Of a node.
+    NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
+}
+
 /// `Kind(key) -> value` for each map, and `Slot::code` of a key.
 macro_rules! fact_maps {
     ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty,
@@ -113,7 +162,7 @@ macro_rules! fact_maps {
 
         $(
             $(#[$doc])*
-            #[derive(Clone, Copy)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub struct $kind(pub $key);
 
             impl Slot for $kind {
@@ -129,7 +178,7 @@ macro_rules! fact_maps {
                 }
                 #[inline(always)]
                 fn place(self) -> Place {
-                    Place::$kind(self.0)
+                    Place::$kind(self)
                 }
                 #[inline(always)]
                 fn code(self) -> u64 {
@@ -138,71 +187,6 @@ macro_rules! fact_maps {
                 }
             }
         )*
-
-        /// The kinds of `Place`, for `Slot::code`.
-        #[derive(Clone, Copy)]
-        #[repr(u8)]
-        enum Kind {
-            $($kind,)*
-            NodeType,
-            NodeSignature,
-            Related,
-            Members,
-            DeclaredMembers,
-            BaseTypes,
-            ReducedIntersection,
-            ContextChecked,
-            EnumValues,
-            InitializerIsUndefined,
-            UnionProperty,
-            KeyProperty,
-        }
-
-        /// Any slot.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Place {
-            Field(Fact),
-            $($kind($key),)*
-            NodeType(Node),
-            NodeSignature(Node),
-            Related(RelationKind, RelationKey),
-            Members(TypeId),
-            DeclaredMembers(TypeId),
-            BaseTypes(TypeId),
-            ReducedIntersection(TypeId),
-            ContextChecked(Node),
-            EnumValues(Node),
-            InitializerIsUndefined(Node),
-            UnionProperty(UnionProperty),
-            KeyProperty(TypeId),
-        }
-
-        impl Place {
-            /// The value goes to its slot. Gives back what the slot has now.
-            fn store(self, c: &mut Checker, value: u32) -> u32 {
-                fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) -> u32 {
-                    slot.store(c, Word::from_bits(value)).to_bits()
-                }
-                match self {
-                    Self::Field(fact) => to(fact, c, value),
-                    $(Self::$kind(key) => to($kind(key), c, value),)*
-                    Self::NodeType(node) => to(NodeType(node), c, value),
-                    Self::NodeSignature(node) => to(NodeSignature(node), c, value),
-                    Self::Related(kind, key) => to(Related(kind, key), c, value),
-                    Self::Members(t) => to(Members(t), c, value),
-                    Self::DeclaredMembers(t) => to(DeclaredMembers(t), c, value),
-                    Self::BaseTypes(t) => to(BaseTypes(t), c, value),
-                    Self::ReducedIntersection(t) => to(ReducedIntersection(t), c, value),
-                    Self::ContextChecked(node) => to(ContextChecked(node), c, value),
-                    Self::EnumValues(node) => to(EnumValues(node), c, value),
-                    Self::InitializerIsUndefined(node) => {
-                        to(InitializerIsUndefined(node), c, value)
-                    }
-                    Self::UnionProperty(slot) => to(slot, c, value),
-                    Self::KeyProperty(t) => to(KeyProperty(t), c, value),
-                }
-            }
-        }
     };
 }
 
@@ -226,6 +210,13 @@ fact_maps! {
     SubtypeReduction(CacheHashKey) -> List<TypeId>,
         subtype_reductions: CacheKeyMap<List<TypeId>>,
         |key| hash_code(Kind::SubtypeReduction, key);
+    /// Go `unionOfUnionTypes`.
+    UnionOfUnion(UnionOfUnionKey) -> TypeId,
+        union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
+        |key| fold_mul(
+            key.a.lo,
+            pair_code(Kind::UnionOfUnion, key.id1.bits(), key.id2.bits(), key.r.0 as u32),
+        );
     /// Go `narrowedTypes`.
     NarrowedType(NarrowedTypeKey) -> TypeId, narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
         |key| pair_code(
@@ -246,6 +237,15 @@ fact_maps! {
     ReverseHomomorphicMapped(ReverseMappedTypeKey) -> TypeId,
         reverse_homomorphic_mapped_types: FxHashMap<ReverseMappedTypeKey, TypeId>,
         |key| reverse_mapped_code(Kind::ReverseHomomorphicMapped, key);
+    /// Go `propertiesTypes`.
+    PropertiesType(PropertiesTypesKey) -> TypeId,
+        properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
+        |key| pair_code(
+            Kind::PropertiesType,
+            key.type_id.bits(),
+            key.include.0,
+            u32::from(key.include_origin),
+        );
     /// Go `iterationTypesCache`: the yield, return and next type.
     IterationTypesOf(IterationTypesKey) -> List<TypeId>,
         iteration_types: FxHashMap<IterationTypesKey, List<TypeId>>,
@@ -256,6 +256,32 @@ fact_maps! {
     /// Go `contextFreeTypes`.
     ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
         |node| object_code(Kind::ContextFreeType, node.bits());
+    /// Go `discriminatedContextualTypes`.
+    DiscriminatedContextualType(DiscriminatedContextualTypeKey) -> TypeId,
+        discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
+        |key| pair_code(
+            Kind::DiscriminatedContextualType,
+            key.node_id.bits(),
+            key.type_id.bits(),
+            0,
+        );
+    /// Go `instantiationExpressionTypes`.
+    InstantiationExpressionType(InstantiationExpressionKey) -> TypeId,
+        instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
+        |key| pair_code(
+            Kind::InstantiationExpressionType,
+            key.node_id.bits(),
+            key.type_id.bits(),
+            0,
+        );
+    /// Go `moduleImportAttributesTypes`.
+    ModuleImportAttributes(SymbolId) -> TypeId,
+        module_import_attributes_types: FxHashMap<SymbolId, TypeId>,
+        |symbol| object_code(Kind::ModuleImportAttributes, symbol.bits());
+    /// Go `enumRelation`.
+    EnumRelation(EnumRelationKey) -> RelationComparisonResult,
+        enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
+        |key| pair_code(Kind::EnumRelation, key.source_id.bits(), key.target_id.bits(), 0);
 }
 
 #[inline]
@@ -278,7 +304,7 @@ fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
 macro_rules! flag_slots {
     ($($(#[$doc:meta])* $kind:ident: |$t:ident| $get:expr, |$set:pat_param| $write:expr;)*) => {$(
         $(#[$doc])*
-        #[derive(Clone, Copy)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $kind(pub TypeId);
 
         impl Slot for $kind {
@@ -296,7 +322,7 @@ macro_rules! flag_slots {
             }
             #[inline(always)]
             fn place(self) -> Place {
-                Place::$kind(self.0)
+                Place::$kind(self)
             }
             #[inline(always)]
             fn code(self) -> u64 {
@@ -322,11 +348,13 @@ flag_slots! {
     BaseTypes: |t| t.base_types_resolved(), |resolved| t.set_base_types_resolved(resolved);
     /// `UnionType.keyPropertyName` and `constituentMap` are known.
     KeyProperty: |t| t.key_property_known(), |known| t.set_key_property_known(known);
+    /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode).
+    NotGeneric: |t| t.known_not_generic(), |known| t.set_known_not_generic(known);
 }
 
 /// Go `ObjectFlagsIsNeverIntersection`: the never type, or the intersection
 /// itself.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReducedIntersection(pub TypeId);
 
 impl Slot for ReducedIntersection {
@@ -352,7 +380,7 @@ impl Slot for ReducedIntersection {
     }
     #[inline(always)]
     fn place(self) -> Place {
-        Place::ReducedIntersection(self.0)
+        Place::ReducedIntersection(self)
     }
     #[inline(always)]
     fn code(self) -> u64 {
@@ -395,28 +423,94 @@ impl Slot for UnionProperty {
     }
 }
 
-/// Facts that are flags of a node (Go `NodeLinks.flags`).
-macro_rules! node_flag_slots {
-    ($($(#[$doc:meta])* $kind:ident -> $value:ty: |$flags:ident| $get:expr, |$set:pat_param| $new:expr;)*) => {$(
+/// Values that are words of flags.
+macro_rules! flag_words {
+    ($($flags:ident)*) => {$(
+        impl Word for $flags {
+            #[inline(always)]
+            fn to_bits(self) -> u32 {
+                self.0
+            }
+            #[inline(always)]
+            fn from_bits(bits: u32) -> Self {
+                Self(bits)
+            }
+        }
+    )*};
+}
+
+flag_words! { ObjectFlags CheckFlags NodeCheckFlags RelationComparisonResult }
+
+/// An object with a word of flags.
+trait Flagged: Copy {
+    type Flags;
+    fn load_flags(self, c: &Checker) -> Self::Flags;
+    fn or_flags(self, c: &mut Checker, flags: Self::Flags);
+}
+
+impl Flagged for TypeId {
+    type Flags = ObjectFlags;
+    #[inline(always)]
+    fn load_flags(self, _: &Checker) -> ObjectFlags {
+        self.object_flags()
+    }
+    #[inline(always)]
+    fn or_flags(self, _: &mut Checker, flags: ObjectFlags) {
+        self.set_object_flags(self.object_flags() | flags);
+    }
+}
+
+impl Flagged for SymbolId {
+    type Flags = CheckFlags;
+    #[inline(always)]
+    fn load_flags(self, _: &Checker) -> CheckFlags {
+        self.check_flags()
+    }
+    #[inline(always)]
+    fn or_flags(self, _: &mut Checker, flags: CheckFlags) {
+        self.set_check_flags(self.check_flags() | flags);
+    }
+}
+
+impl Flagged for Node {
+    type Flags = NodeCheckFlags;
+    #[inline(always)]
+    fn load_flags(self, c: &Checker) -> NodeCheckFlags {
+        c.find_node_links(self).flags()
+    }
+    #[inline(always)]
+    fn or_flags(self, c: &mut Checker, flags: NodeCheckFlags) {
+        c.add_node_check_flags(self, flags);
+    }
+}
+
+/// Facts that are some bits of a word of flags. The value is these bits. The
+/// first of them says that the fact is known.
+macro_rules! bit_slots {
+    ($($(#[$doc:meta])* $kind:ident($key:ty) = $flags:ident $known:ident $(| $more:ident)*;)*) => {$(
         $(#[$doc])*
-        #[derive(Clone, Copy)]
-        pub struct $kind(pub Node);
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct $kind(pub $key);
+
+        impl $kind {
+            const BITS: $flags = $flags($flags::$known.0 $(| $flags::$more.0)*);
+        }
 
         impl Slot for $kind {
-            type Value = $value;
+            type Value = $flags;
             #[inline(always)]
-            fn load(self, c: &Checker) -> Option<$value> {
-                let $flags = c.find_node_links(self.0).flags();
-                Some($get)
+            fn load(self, c: &Checker) -> Option<$flags> {
+                Some(self.0.load_flags(c) & Self::BITS)
             }
-            fn store(self, c: &mut Checker, value: $value) -> $value {
-                let $set = value;
-                c.add_node_check_flags(self.0, $new);
+            #[inline(always)]
+            fn store(self, c: &mut Checker, value: $flags) -> $flags {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
+                self.0.or_flags(c, value);
                 value
             }
             #[inline(always)]
             fn place(self) -> Place {
-                Place::$kind(self.0)
+                Place::$kind(self)
             }
             #[inline(always)]
             fn code(self) -> u64 {
@@ -426,94 +520,64 @@ macro_rules! node_flag_slots {
     )*};
 }
 
-node_flag_slots! {
-    /// 1 when the parameters of a function expression have their contextual
-    /// types.
-    ContextChecked -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::CONTEXT_CHECKED)),
-        |_| NodeCheckFlags::CONTEXT_CHECKED;
-    /// 1 when the members of an enum declaration have their values
-    /// (`enum_member_value`).
-    EnumValues -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED)),
-        |_| NodeCheckFlags::ENUM_VALUES_COMPUTED;
-    /// Go `parameterInitializerContainsUndefined`.
-    InitializerIsUndefined -> Tristate:
-        |flags| if !flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED) {
-            Tristate::Unknown
-        } else {
-            bool_to_tristate(flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED))
-        },
-        |value| if value.is_true() {
-            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED | NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-        } else {
-            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-        };
+bit_slots! {
+    /// Go `ObjectFlagsIsGenericType`.
+    GenericKind(TypeId) = ObjectFlags IS_GENERIC_TYPE_COMPUTED | IS_GENERIC_TYPE;
+    /// Go `ObjectFlagsIsUnknownLikeUnion`.
+    UnknownLikeUnion(TypeId) =
+        ObjectFlags IS_UNKNOWN_LIKE_UNION_COMPUTED | IS_UNKNOWN_LIKE_UNION;
+    /// Go `CheckFlagsIsDiscriminant`.
+    Discriminant(SymbolId) = CheckFlags IS_DISCRIMINANT_COMPUTED | IS_DISCRIMINANT;
+    /// The parameters of a function expression have their contextual types.
+    ContextChecked(Node) = NodeCheckFlags CONTEXT_CHECKED;
+    /// Go `NodeCheckFlagsInitializerIsUndefined`.
+    InitializerIsUndefined(Node) =
+        NodeCheckFlags INITIALIZER_IS_UNDEFINED_COMPUTED | INITIALIZER_IS_UNDEFINED;
+    /// The members of an enum declaration have their values.
+    EnumValues(Node) = NodeCheckFlags ENUM_VALUES_COMPUTED;
 }
 
-/// Go `typeNodeLinks.Get(node).resolvedType`.
-#[derive(Clone, Copy)]
-pub struct NodeType(pub Node);
+/// Facts of nodes with a table of their own.
+macro_rules! node_slots {
+    ($($(#[$doc:meta])* $kind:ident -> $value:ident, $table:ident;)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct $kind(pub Node);
 
-impl Slot for NodeType {
-    type Value = TypeId;
-    #[inline(always)]
-    fn load(self, c: &Checker) -> Option<TypeId> {
-        Some(TypeId::of(c.links.node_types.get(self.0.known_id())))
-    }
-    #[inline(always)]
-    fn store(self, c: &mut Checker, value: TypeId) -> TypeId {
-        c.links.node_types.set(&c.heap, self.0.id(), value.bits());
-        value
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::NodeType(self.0)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::NodeType, self.0.bits())
-    }
+        impl Slot for $kind {
+            type Value = $value;
+            #[inline(always)]
+            fn load(self, c: &Checker) -> Option<$value> {
+                Some($value::of(c.links.$table.get(self.0.known_id())))
+            }
+            #[inline(always)]
+            fn store(self, c: &mut Checker, value: $value) -> $value {
+                c.links.$table.set(&c.heap, self.0.id(), value.bits());
+                value
+            }
+            #[inline(always)]
+            fn place(self) -> Place {
+                Place::$kind(self)
+            }
+            #[inline(always)]
+            fn code(self) -> u64 {
+                object_code(Kind::$kind, self.0.bits())
+            }
+        }
+    )*};
 }
 
-/// Go `signatureLinks.Get(node).resolvedSignature`.
-#[derive(Clone, Copy)]
-pub struct NodeSignature(pub Node);
-
-impl Slot for NodeSignature {
-    type Value = SignatureId;
-    #[inline(always)]
-    fn load(self, c: &Checker) -> Option<SignatureId> {
-        let signature = c.links.node_signatures.get(self.0.known_id());
-        Some(SignatureId::of(signature))
-    }
-    #[inline(always)]
-    fn store(self, c: &mut Checker, value: SignatureId) -> SignatureId {
-        let id = self.0.id();
-        c.links.node_signatures.set(&c.heap, id, value.bits());
-        value
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::NodeSignature(self.0)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::NodeSignature, self.0.bits())
-    }
-}
-
-impl Word for RelationComparisonResult {
-    #[inline(always)]
-    fn to_bits(self) -> u32 {
-        self.0
-    }
-    #[inline(always)]
-    fn from_bits(bits: u32) -> Self {
-        Self(bits)
-    }
+node_slots! {
+    /// Go `typeNodeLinks.Get(node).resolvedType`.
+    NodeType -> TypeId, node_types;
+    /// Go `signatureLinks.Get(node).resolvedSignature`.
+    NodeSignature -> SignatureId, node_signatures;
+    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`.
+    NodeSymbol -> SymbolId, node_symbols;
 }
 
 /// Go `relation.get(key)`: the result of a comparison.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Related(pub RelationKind, pub RelationKey);
 
 impl Slot for Related {
@@ -529,7 +593,7 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn place(self) -> Place {
-        Place::Related(self.0, self.1)
+        Place::Related(self)
     }
     #[inline(always)]
     fn code(self) -> u64 {
@@ -628,9 +692,11 @@ impl Frames {
         }
     }
 
-    /// At least the length of Go `flowLoopCache`, for a test whether it grew.
-    pub(super) fn flow_loop_types(&self) -> usize {
-        self.maps.flow_loop_types.len() + self.privates.len()
+    /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
+    /// a test whether they grew.
+    #[cfg(test)]
+    pub(super) fn facts(&self) -> usize {
+        self.maps.flow_loop_types.len() + self.maps.union_of_union_types.len() + self.privates.len()
     }
 
     /// The private value of the slot with this code.
@@ -997,5 +1063,18 @@ impl Checker {
     #[must_use = "the slot can have another value"]
     pub fn link_signature(&mut self, node: Node, signature: SignatureId) -> SignatureId {
         self.set(NodeSignature(node), signature)
+    }
+
+    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
+    /// node refers to, or nil.
+    #[inline(always)]
+    pub fn linked_symbol(&self, node: Node) -> SymbolId {
+        self.get(NodeSymbol(node))
+    }
+
+    #[inline]
+    #[must_use = "the slot can have another value"]
+    pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) -> SymbolId {
+        self.set(NodeSymbol(node), symbol)
     }
 }

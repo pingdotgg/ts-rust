@@ -871,7 +871,7 @@ impl Checker {
         &mut self,
         source: SymbolId,
         target: SymbolId,
-        mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
+        error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
         let source_symbol = if source.flags().intersects(SymbolFlags::ENUM_MEMBER) {
             self.get_parent_of_symbol(source)
@@ -900,12 +900,31 @@ impl Checker {
             source_id: source_symbol,
             target_id: target_symbol,
         };
-        let entry = self.enum_relation.get(&key).copied().unwrap_or_default();
+        let entry = self.get(EnumRelation(key));
         if entry != RelationComparisonResult::NONE
             && !(entry.intersects(RelationComparisonResult::FAILED) && error_reporter.is_some())
         {
             return entry.intersects(RelationComparisonResult::SUCCEEDED);
         }
+        let frame = self.begin();
+        let result = if self.enum_members_are_related(source_symbol, target_symbol, error_reporter)
+        {
+            RelationComparisonResult::SUCCEEDED
+        } else {
+            RelationComparisonResult::FAILED
+        };
+        self.finish(frame, EnumRelation(key), result)
+            .intersects(RelationComparisonResult::SUCCEEDED)
+    }
+
+    /// The part of Go `isEnumTypeRelatedTo` that compares the members of two
+    /// enums with one name.
+    fn enum_members_are_related(
+        &mut self,
+        source_symbol: SymbolId,
+        target_symbol: SymbolId,
+        mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
+    ) -> bool {
         let target_enum_type = self.get_type_of_symbol(target_symbol);
         let source_enum_type = self.get_type_of_symbol(source_symbol);
         for source_property in self.get_properties_of_type(source_enum_type) {
@@ -930,8 +949,6 @@ impl Checker {
                             args![property_string, type_string],
                         );
                     }
-                    self.enum_relation
-                        .insert(key, RelationComparisonResult::FAILED);
                     return false;
                 }
                 let source_declaration =
@@ -955,8 +972,6 @@ impl Checker {
                                 args![target_symbol_string, target_property_string, target_value_string, source_value_string],
                             );
                         }
-                        self.enum_relation
-                            .insert(key, RelationComparisonResult::FAILED);
                         return false;
                     }
                     // At this point we know that at least one of the values is 'undefined'.
@@ -988,15 +1003,11 @@ impl Checker {
                                 args![target_symbol_string, target_property_string, known_string],
                             );
                         }
-                        self.enum_relation
-                            .insert(key, RelationComparisonResult::FAILED);
                         return false;
                     }
                 }
             }
         }
-        self.enum_relation
-            .insert(key, RelationComparisonResult::SUCCEEDED);
         true
     }
 
@@ -1938,7 +1949,7 @@ impl Checker {
     #[inline(never)]
     fn is_weak_resolved_object_type_stored(&self, t: TypeId) -> bool {
         let weak = self.is_weak_resolved_object_type(t);
-        if !self.weak_bits_off {
+        if !self.weak_bits_off && self.get_final(Members(t)).is_some() {
             t.set_is_weak(weak);
             t.set_weak_known(true);
         }

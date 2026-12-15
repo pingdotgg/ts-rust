@@ -161,7 +161,7 @@ pub struct NarrowedTypeKey {
 // UnionOfUnionKey
 
 // Go: checker/checker.go:165 UnionOfUnionKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionOfUnionKey {
     pub id1: TypeId,
     pub id2: TypeId,
@@ -1103,7 +1103,6 @@ pub struct Checker {
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
-    pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
@@ -1116,7 +1115,6 @@ pub struct Checker {
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
-    pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
@@ -1133,12 +1131,10 @@ pub struct Checker {
     pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
     pub tuple_types: CacheKeyMap<TypeId>,
     pub union_types: FxHashMap<CacheHashKey, TypeId>,
-    pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
@@ -1153,7 +1149,6 @@ pub struct Checker {
     pub pattern_for_type: FxHashMap<TypeId, Node>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
-    pub module_import_attributes_types: FxHashMap<SymbolId, TypeId>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
     /// names of the 4 types above (`augment_lookups_miss`). A type's filter
     /// is built when its members are set (`augment_members_set`), dropped
@@ -1218,7 +1213,6 @@ pub struct Checker {
     pub assignable_relation: Rc<RefCell<Relation>>,
     pub comparable_relation: Rc<RefCell<Relation>>,
     pub identity_relation: Rc<RefCell<Relation>>,
-    pub enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
     pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
@@ -1374,12 +1368,10 @@ impl Checker {
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
             undefined_properties: FxHashMap::default(),
-            discriminated_contextual_types: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
@@ -1391,10 +1383,8 @@ impl Checker {
             global_spelling_suggestions: FxHashMap::default(),
             tuple_types: CacheKeyMap::default(),
             union_types: FxHashMap::default(),
-            union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            properties_types: FxHashMap::default(),
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
@@ -1406,7 +1396,6 @@ impl Checker {
             pattern_for_type: FxHashMap::default(),
             reliability_flags: RelationComparisonResult::default(),
             cached_arguments_referenced: FxHashMap::default(),
-            module_import_attributes_types: FxHashMap::default(),
             augment_filters: Default::default(),
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
@@ -1452,7 +1441,6 @@ impl Checker {
             assignable_relation: Rc::new(RefCell::new(Relation::default())),
             comparable_relation: Rc::new(RefCell::new(Relation::default())),
             identity_relation: Rc::new(RefCell::new(Relation::default())),
-            enum_relation: FxHashMap::default(),
             compare_types_assignable: Rc::new(|c, source, target, report_errors| {
                 c.compare_types_assignable_worker(source, target, report_errors)
             }),

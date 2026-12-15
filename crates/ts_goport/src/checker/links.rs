@@ -224,7 +224,7 @@ pub struct Links {
     /// has (`other_index`). Their `id` is the state of the owner.
     others: IndexTable,
     /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
-    node_symbols: IndexTable,
+    pub(super) node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     pub(super) node_types: IndexTable,
     /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`. For a literal,
@@ -555,19 +555,8 @@ impl Checker {
 
     // Go: checker/links.go:16 nodeLinkStore
     // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
-    // a write does: no node id reaches output. Nil has no links.
-    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
-    /// node refers to, or nil.
-    #[inline]
-    pub fn linked_symbol(&self, node: Node) -> SymbolId {
-        SymbolId::of(self.links.node_symbols.get(node.known_id()))
-    }
-
-    pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
-        self.links
-            .node_symbols
-            .set(&self.heap, node.id(), symbol.bits());
-    }
+    // a node that gets links has one: no node id reaches output. Nil has no
+    // links.
 
     /// The type of a string or numeric literal expression, or nil.
     // PERF: a literal is checked about 4 times, and Go looks up its text each
