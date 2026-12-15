@@ -445,8 +445,16 @@ impl Slot for Members {
 /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
 /// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
 /// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq)]
 pub struct Instantiation(pub CacheHashKey, pub u8);
+
+impl PartialEq for Instantiation {
+    /// The depth is a part of the value: an evaluation that runs inside of one
+    /// for the same key can have another depth.
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl Slot for Instantiation {
     type Value = TypeId;
