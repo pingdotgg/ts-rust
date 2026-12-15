@@ -346,9 +346,12 @@ impl Checker {
         // PERF: each name of `import { a, b } from "m"` asks for the module
         // of `"m"`. After a call that found it and reported its errors, a
         // second call would find the same module, and its errors are not
-        // kept (`DiagnosticsCollection::add`).
+        // kept (`DiagnosticsCollection::add`). Only from the same place: the
+        // resolution mode comes from `location` (`resolve_external_module`).
         if import_attributes_type.is_nil()
-            && let Some(&module) = self.resolved_specifiers.get(&module_reference_expression)
+            && let Some(&(from, module)) =
+                self.resolved_specifiers.get(&module_reference_expression)
+            && from == location
         {
             return self.get_merged_symbol(module);
         }
@@ -372,7 +375,7 @@ impl Checker {
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
         {
             self.resolved_specifiers
-                .insert(module_reference_expression, module);
+                .insert(module_reference_expression, (location, module));
         }
         module
     }
