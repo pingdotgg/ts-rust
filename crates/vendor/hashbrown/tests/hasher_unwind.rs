@@ -68,7 +68,7 @@ type Map = HashMap<Key, u64, PanicBuildHasher>;
 /// when constructed from `with_capacity_and_hasher(128, ...)`.
 fn make_full_map() -> Map {
     PANIC_COUNTER.store(!0, Ordering::SeqCst);
-    let mut map = HashMap::with_capacity_and_hasher(128, PanicBuildHasher);
+    let mut map = HashMap::<_, _, _>::with_capacity_and_hasher(128, PanicBuildHasher);
     for i in 0.. {
         map.insert(Key(i), i);
         if map.len() == map.capacity() {

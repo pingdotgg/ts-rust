@@ -1251,7 +1251,6 @@ where
         };
         if let Some(elem) = elem {
             Entry::Occupied(OccupiedEntry {
-                hash,
                 elem,
                 table: self,
             })
@@ -1289,7 +1288,6 @@ where
         let hash = make_hash::<Q, S>(&self.hash_builder, key);
         if let Some(elem) = self.table.find(hash, equivalent_key(key)) {
             EntryRef::Occupied(OccupiedEntry {
-                hash,
                 elem,
                 table: self,
             })
@@ -2828,7 +2826,6 @@ impl<K: Debug, V: Debug, S, A: Allocator> Debug for Entry<'_, K, V, S, A> {
 /// assert_eq!(map.len(), 2);
 /// ```
 pub struct OccupiedEntry<'a, K, V, S = DefaultHashBuilder, A: Allocator = Global> {
-    hash: u64,
     elem: Bucket<(K, V)>,
     table: &'a mut HashMap<K, V, S, A>,
 }
@@ -3719,71 +3716,6 @@ impl<'a, K, V, S, A: Allocator> Entry<'a, K, V, S, A> {
         }
     }
 
-    /// Provides shared access to the key and owned access to the value of
-    /// an occupied entry and allows to replace or remove it based on the
-    /// value of the returned option.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hashbrown::HashMap;
-    /// use hashbrown::hash_map::Entry;
-    ///
-    /// let mut map: HashMap<&str, u32> = HashMap::new();
-    ///
-    /// let entry = map
-    ///     .entry("poneyland")
-    ///     .and_replace_entry_with(|_k, _v| panic!());
-    ///
-    /// match entry {
-    ///     Entry::Vacant(e) => {
-    ///         assert_eq!(e.key(), &"poneyland");
-    ///     }
-    ///     Entry::Occupied(_) => panic!(),
-    /// }
-    ///
-    /// map.insert("poneyland", 42);
-    ///
-    /// let entry = map
-    ///     .entry("poneyland")
-    ///     .and_replace_entry_with(|k, v| {
-    ///         assert_eq!(k, &"poneyland");
-    ///         assert_eq!(v, 42);
-    ///         Some(v + 1)
-    ///     });
-    ///
-    /// match entry {
-    ///     Entry::Occupied(e) => {
-    ///         assert_eq!(e.key(), &"poneyland");
-    ///         assert_eq!(e.get(), &43);
-    ///     }
-    ///     Entry::Vacant(_) => panic!(),
-    /// }
-    ///
-    /// assert_eq!(map["poneyland"], 43);
-    ///
-    /// let entry = map
-    ///     .entry("poneyland")
-    ///     .and_replace_entry_with(|_k, _v| None);
-    ///
-    /// match entry {
-    ///     Entry::Vacant(e) => assert_eq!(e.key(), &"poneyland"),
-    ///     Entry::Occupied(_) => panic!(),
-    /// }
-    ///
-    /// assert!(!map.contains_key("poneyland"));
-    /// ```
-    #[cfg_attr(feature = "inline-more", inline)]
-    pub fn and_replace_entry_with<F>(self, f: F) -> Self
-    where
-        F: FnOnce(&K, V) -> Option<V>,
-    {
-        match self {
-            Entry::Occupied(entry) => entry.replace_entry_with(f),
-            Entry::Vacant(_) => self,
-        }
-    }
-
     /// Converts the `Entry` into a mutable reference to the underlying map.
     pub fn into_map(self) -> &'a mut HashMap<K, V, S, A> {
         match self {
@@ -4137,85 +4069,6 @@ impl<'a, K, V, S, A: Allocator> OccupiedEntry<'a, K, V, S, A> {
         self.remove_entry().1
     }
 
-    /// Provides shared access to the key and owned access to the value of
-    /// the entry and allows to replace or remove it based on the
-    /// value of the returned option.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hashbrown::HashMap;
-    /// use hashbrown::hash_map::Entry;
-    ///
-    /// let mut map: HashMap<&str, u32> = HashMap::new();
-    /// map.insert("poneyland", 42);
-    ///
-    /// let entry = match map.entry("poneyland") {
-    ///     Entry::Occupied(e) => {
-    ///         e.replace_entry_with(|k, v| {
-    ///             assert_eq!(k, &"poneyland");
-    ///             assert_eq!(v, 42);
-    ///             Some(v + 1)
-    ///         })
-    ///     }
-    ///     Entry::Vacant(_) => panic!(),
-    /// };
-    ///
-    /// match entry {
-    ///     Entry::Occupied(e) => {
-    ///         assert_eq!(e.key(), &"poneyland");
-    ///         assert_eq!(e.get(), &43);
-    ///     }
-    ///     Entry::Vacant(_) => panic!(),
-    /// }
-    ///
-    /// assert_eq!(map["poneyland"], 43);
-    ///
-    /// let entry = match map.entry("poneyland") {
-    ///     Entry::Occupied(e) => e.replace_entry_with(|_k, _v| None),
-    ///     Entry::Vacant(_) => panic!(),
-    /// };
-    ///
-    /// match entry {
-    ///     Entry::Vacant(e) => {
-    ///         assert_eq!(e.key(), &"poneyland");
-    ///     }
-    ///     Entry::Occupied(_) => panic!(),
-    /// }
-    ///
-    /// assert!(!map.contains_key("poneyland"));
-    /// ```
-    #[cfg_attr(feature = "inline-more", inline)]
-    pub fn replace_entry_with<F>(self, f: F) -> Entry<'a, K, V, S, A>
-    where
-        F: FnOnce(&K, V) -> Option<V>,
-    {
-        unsafe {
-            let mut spare_key = None;
-
-            self.table
-                .table
-                .replace_bucket_with(self.elem.clone(), |(key, value)| {
-                    if let Some(new_value) = f(&key, value) {
-                        Some((key, new_value))
-                    } else {
-                        spare_key = Some(key);
-                        None
-                    }
-                });
-
-            if let Some(key) = spare_key {
-                Entry::Vacant(VacantEntry {
-                    hash: self.hash,
-                    key,
-                    table: self.table,
-                })
-            } else {
-                Entry::Occupied(self)
-            }
-        }
-    }
-
     /// Converts the `OccupiedEntry` into a mutable reference to the underlying map.
     pub fn into_map(self) -> &'a mut HashMap<K, V, S, A> {
         self.table
@@ -4315,7 +4168,6 @@ impl<'a, K, V, S, A: Allocator> VacantEntry<'a, K, V, S, A> {
             table.insert_no_grow(self.hash, (self.key, value))
         };
         OccupiedEntry {
-            hash: self.hash,
             elem,
             table: self.table,
         }
@@ -4752,7 +4604,6 @@ impl<'map, 'key, K, Q: ?Sized, V, S, A: Allocator> VacantEntryRef<'map, 'key, K,
             make_hasher::<_, V, S>(&self.table.hash_builder),
         );
         OccupiedEntry {
-            hash: self.hash,
             elem,
             table: self.table,
         }
@@ -4851,7 +4702,6 @@ impl<'map, 'key, K, Q: ?Sized, V, S, A: Allocator> VacantEntryRef<'map, 'key, K,
             make_hasher::<_, V, S>(&self.table.hash_builder),
         );
         OccupiedEntry {
-            hash: self.hash,
             elem,
             table: self.table,
         }
@@ -6222,128 +6072,6 @@ mod test_map {
     }
 
     #[test]
-    fn test_occupied_entry_replace_entry_with() {
-        let mut a = HashMap::new();
-
-        let key = "a key";
-        let value = "an initial value";
-        let new_value = "a new value";
-
-        let entry = a.entry(key).insert(value).replace_entry_with(|k, v| {
-            assert_eq!(k, &key);
-            assert_eq!(v, value);
-            Some(new_value)
-        });
-
-        match entry {
-            Occupied(e) => {
-                assert_eq!(e.key(), &key);
-                assert_eq!(e.get(), &new_value);
-            }
-            Vacant(_) => panic!(),
-        }
-
-        assert_eq!(a[key], new_value);
-        assert_eq!(a.len(), 1);
-
-        let entry = match a.entry(key) {
-            Occupied(e) => e.replace_entry_with(|k, v| {
-                assert_eq!(k, &key);
-                assert_eq!(v, new_value);
-                None
-            }),
-            Vacant(_) => panic!(),
-        };
-
-        match entry {
-            Vacant(e) => assert_eq!(e.key(), &key),
-            Occupied(_) => panic!(),
-        }
-
-        assert!(!a.contains_key(key));
-        assert_eq!(a.len(), 0);
-    }
-
-    #[test]
-    fn test_entry_and_replace_entry_with() {
-        let mut a = HashMap::new();
-
-        let key = "a key";
-        let value = "an initial value";
-        let new_value = "a new value";
-
-        let entry = a.entry(key).and_replace_entry_with(|_, _| panic!());
-
-        match entry {
-            Vacant(e) => assert_eq!(e.key(), &key),
-            Occupied(_) => panic!(),
-        }
-
-        a.insert(key, value);
-
-        let entry = a.entry(key).and_replace_entry_with(|k, v| {
-            assert_eq!(k, &key);
-            assert_eq!(v, value);
-            Some(new_value)
-        });
-
-        match entry {
-            Occupied(e) => {
-                assert_eq!(e.key(), &key);
-                assert_eq!(e.get(), &new_value);
-            }
-            Vacant(_) => panic!(),
-        }
-
-        assert_eq!(a[key], new_value);
-        assert_eq!(a.len(), 1);
-
-        let entry = a.entry(key).and_replace_entry_with(|k, v| {
-            assert_eq!(k, &key);
-            assert_eq!(v, new_value);
-            None
-        });
-
-        match entry {
-            Vacant(e) => assert_eq!(e.key(), &key),
-            Occupied(_) => panic!(),
-        }
-
-        assert!(!a.contains_key(key));
-        assert_eq!(a.len(), 0);
-    }
-
-    #[test]
-    fn test_replace_entry_with_doesnt_corrupt() {
-        #![expect(deprecated)] //rand
-        // Test for #19292
-        fn check(m: &HashMap<i32, ()>) {
-            for k in m.keys() {
-                assert!(m.contains_key(k), "{k} is in keys() but not in the map?");
-            }
-        }
-
-        let mut m = HashMap::new();
-
-        let mut rng = {
-            let seed = u64::from_le_bytes(*b"testseed");
-            SmallRng::seed_from_u64(seed)
-        };
-
-        // Populate the map with some items.
-        for _ in 0..50 {
-            let x = rng.gen_range(-10..10);
-            m.insert(x, ());
-        }
-
-        for _ in 0..1000 {
-            let x = rng.gen_range(-10..10);
-            m.entry(x).and_replace_entry_with(|_, _| None);
-            check(&m);
-        }
-    }
-
-    #[test]
     fn test_retain() {
         let mut map: HashMap<i32, i32> = (0..100).map(|x| (x, x * 10)).collect();
 
@@ -6422,7 +6150,7 @@ mod test_map {
         }
 
         const EMPTY_MAP: HashMap<u32, std::string::String, MyHasher> =
-            HashMap::with_hasher(MyHasher);
+            HashMap::<_, _, _>::with_hasher(MyHasher);
 
         let mut map = EMPTY_MAP;
         map.insert(17, "seventeen".to_owned());

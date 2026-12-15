@@ -41,7 +41,6 @@ repository = "https://github.com/rust-lang/hashbrown"
 
 [package.metadata.docs.rs]
 features = [
-    "nightly",
     "rayon",
     "serde",
     "raw-entry",
@@ -52,7 +51,6 @@ rustdoc-args = ["--generate-link-to-definition"]
 default = [
     "default-hasher",
     "inline-more",
-    "allocator-api2",
     "equivalent",
     "raw-entry",
 ]

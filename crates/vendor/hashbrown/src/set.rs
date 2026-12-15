@@ -3017,7 +3017,7 @@ mod test_set {
             }
         }
 
-        const EMPTY_SET: HashSet<u32, MyHasher> = HashSet::with_hasher(MyHasher);
+        const EMPTY_SET: HashSet<u32, MyHasher> = HashSet::<_, _>::with_hasher(MyHasher);
 
         let mut set = EMPTY_SET;
         set.insert(19);

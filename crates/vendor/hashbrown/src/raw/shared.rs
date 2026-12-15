@@ -220,7 +220,7 @@ impl RawTableInner {
 /// The hasher of a shared map. It has no state (`HashMap::SHARED`), so each address is right.
 #[inline]
 unsafe fn hasher<'a, S>() -> &'a S {
-    const { assert!(size_of::<S>() == 0) };
+    debug_assert_eq!(size_of::<S>(), 0);
     unsafe { NonNull::<S>::dangling().as_ref() }
 }
 
