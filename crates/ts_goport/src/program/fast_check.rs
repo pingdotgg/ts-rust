@@ -19,9 +19,11 @@
 //! an error whether that shows (`is_same_backwards`, `owners_agree`).
 //!
 //! In a store a file with a sign is checked again, alone, by a new checker that
-//! does what Go does (`Checker::as_go`). Go says the same when the file has a
-//! checker of its own. When too many files have a sign, or the errors of two
-//! files do not fit together, the whole program is checked again.
+//! does what Go does (`Checker::as_go`). The same errors say that the order of
+//! the files does not show. The whole program is checked again when they
+//! differ, when they have one of a limit (`LIMIT_CODES`: in Go a checker that
+//! knows more reaches it later), when too many files have a sign, or when the
+//! errors of two files do not fit together.
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -181,6 +183,13 @@ fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<
 const CYCLE_CODES: [i32; 12] = [
     1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 7022, 7023, 7024,
 ];
+
+/// The errors of a limit.
+const LIMIT_CODES: [i32; 6] = [2563, 2589, 2590, 2859, 5114, 5115];
+
+fn is_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
+}
 
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
@@ -479,9 +488,11 @@ impl Pass {
                 let name = source_file_file_name(file);
                 format!("{name}: a limit {limit}, the first file {first}, or a cycle")
             });
-            if self.add_sign() {
-                answer = self.ask(&mut Box::new(Checker::as_go(me)), file, check);
-                depends_on_order = false;
+            let has_limit = (answer.diagnostics.iter()).any(|d| LIMIT_CODES.contains(&d.code));
+            if !has_limit && self.add_sign() {
+                let alone = self.ask(&mut Box::new(Checker::as_go(me)), file, check);
+                depends_on_order = !is_equal(&alone.diagnostics, &answer.diagnostics);
+                answer = alone;
             }
         }
         #[cfg(debug_assertions)]
@@ -563,11 +574,7 @@ impl Pass {
         let found = check(&mut other, file);
         // Its heap holds objects that the others use.
         std::mem::forget(other);
-        found.len() == diagnostics.len()
-            && found
-                .iter()
-                .zip(diagnostics)
-                .all(|(a, b)| equal_diagnostics(a, b))
+        is_equal(&found, diagnostics)
     }
 
     /// In a store: true when the job of each file met each error of a cycle
