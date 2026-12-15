@@ -818,6 +818,11 @@ pub struct Checker {
     pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
     /// The base types that the running calls of `get_base_types` have found.
     pub found_base_types: Vec<(TypeId, List<TypeId>)>,
+    /// The calls of function expressions whose arguments give a parameter its
+    /// type now, with the start of the computation. Their signature is
+    /// `any_signature` as long as that takes.
+    // PORT: Go sets `resolvedSignature`, but other threads can see that.
+    pub(super) open_iifes: Vec<(Node, Time)>,
     /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: Table<FxHashMap<TypeId, TypeId>>,
@@ -1087,6 +1092,7 @@ impl Checker {
             signature_ids: ObjectIds::new(store),
             class_local_type_parameters: Table::new(store),
             found_base_types: Vec::new(),
+            open_iifes: Vec::new(),
             object_type_without_abstract_construct_signatures: Table::new(store),
             total_instantiation_count: 0,
             order_signs: Default::default(),
