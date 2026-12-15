@@ -584,8 +584,7 @@ impl Checker {
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved (the #64691 setter audit, bump E lane L3
-    /// report).
+    /// its members are resolved.
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE

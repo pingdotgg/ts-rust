@@ -16,7 +16,7 @@ use crate::printer::{EmitContext, EmitFlags, SymbolAccessibility};
 
 use super::emit_resolver_p1::get_meaning_of_entity_name_reference;
 
-// PORT: private accessors for NodeBuilderImpl fields (owned by U11). Clone
+// PORT: private accessors for NodeBuilderImpl fields. Clone
 // the handle out, then drop the borrow before any Checker call.
 fn nb_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()

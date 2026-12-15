@@ -2403,8 +2403,7 @@ mod relative_path_tests {
     // Go: tspath/path.go:754 getPathComponentsRelativeTo, through
     // RelativePathFromPath (relative_path.go:82): the root component
     // compares without case and the rest by the case sensitivity. Disk, file
-    // URL and UNC roots, and the TS2876 depths of the paths skeptic's probes
-    // s2 and s6. The values are the Go N' (fed0bf24149f) results.
+    // URL and UNC roots, and the TS2876 depths. The values are the Go N' (fed0bf24149f) results.
     #[test]
     fn test_relative_path_root_compare_and_depths() {
         let cases = [

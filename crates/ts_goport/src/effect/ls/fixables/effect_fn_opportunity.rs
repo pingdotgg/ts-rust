@@ -474,7 +474,7 @@ mod tests {
     // text starts with a byte that is not UTF-8, which Go's scanner reads
     // as one NonTextFileMarkerTrivia token to the end, and no comment is
     // kept. The answers are those of the Go function on the same texts
-    // (effect-tsgo 0.51.1, followups43 go-test.log).
+    // (effect-tsgo 0.51.1).
     #[test]
     fn comments_from_a_start_inside_a_char_are_empty_as_go() {
         let cases = [

@@ -2,17 +2,16 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::atom::Known;
 
 /// strictEffectTypeNames are the type symbol names that StrictEffectType can
 /// match. couldBeNamed takes a set so future prefilters for other wrapper
 /// types (Stream, Layer, ...) can reuse the same conservative walk.
-// PORT: Go `map[string]bool`. The port keeps interned names, so a test
-// compares ids and reads no text (effperf3 item 6).
-pub static STRICT_EFFECT_TYPE_NAMES: LazyLock<[Name; 1]> = LazyLock::new(|| [*EFFECT_NAME]);
+// PORT: Go `map[string]bool`.
+const STRICT_EFFECT_TYPE_NAMES: [Known; 1] = [EFFECT_NAME];
 
 /// The symbol name "Effect".
-pub static EFFECT_NAME: LazyLock<Name> = LazyLock::new(|| Name::from("Effect"));
+pub const EFFECT_NAME: Known = Known::new("Effect");
 
 impl TypeParser<'_> {
     /// NodeCouldBeStrictEffect reports whether node's flow type could possibly be
@@ -65,7 +64,7 @@ impl TypeParser<'_> {
                 return true;
             }
             let return_type = checker.get_return_type_of_signature_exported(signature);
-            could_be_named(return_type, &*STRICT_EFFECT_TYPE_NAMES, 0)
+            could_be_named(return_type, &STRICT_EFFECT_TYPE_NAMES, 0)
         });
         result.unwrap_or(true)
     }
@@ -95,14 +94,14 @@ impl TypeParser<'_> {
     /// name is not "Effect"). Any/unknown, type variables, unions, intersections
     /// and symbol-less types all return true.
     pub fn could_be_strict_effect(&mut self, t: TypeId) -> bool {
-        could_be_named(t, &*STRICT_EFFECT_TYPE_NAMES, 0)
+        could_be_named(t, &STRICT_EFFECT_TYPE_NAMES, 0)
     }
 }
 
 /// couldBeNamed reports whether flow narrowing starting from declared type t
 /// could ever produce a type whose symbol name is in names. False only on a
 /// conclusive negative.
-pub fn could_be_named(t: TypeId, names: &[Name], depth: i32) -> bool {
+pub fn could_be_named(t: TypeId, names: &[Known], depth: i32) -> bool {
     if t.is_nil() {
         return true;
     }
@@ -139,5 +138,5 @@ pub fn could_be_named(t: TypeId, names: &[Name], depth: i32) -> bool {
     if sym.is_nil() {
         return true;
     }
-    names.contains(&sym.name())
+    names.iter().any(|&name| sym.name() == name)
 }

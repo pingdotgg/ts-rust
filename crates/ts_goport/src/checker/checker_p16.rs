@@ -673,13 +673,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14682 getLateBoundSymbol
-    // PERF: Most calls take the early exit. It compares the
-    // name by id (`COMPUTED_NAME`), and it is inlined: the rest is out of
-    // line (`get_late_bound_symbol_slow`), so the exit saves and restores no
-    // registers.
+    // PERF: most calls take the early exit. It is inlined, and the rest is
+    // out of line (`get_late_bound_symbol_slow`), so the exit saves and
+    // restores no registers.
     #[inline]
     pub fn get_late_bound_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        if !symbol.flags().intersects(SymbolFlags::CLASS_MEMBER) || symbol.name() != *COMPUTED_NAME
+        if !symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
+            || symbol.name() != INTERNAL_SYMBOL_NAME_COMPUTED
         {
             return symbol;
         }
@@ -1687,8 +1687,3 @@ fn tspath_get_base_file_name(path: &str) -> &str {
         None => trimmed,
     }
 }
-
-/// `INTERNAL_SYMBOL_NAME_COMPUTED` as a `Name`, so `get_late_bound_symbol`
-/// compares ids and does not read the name text.
-static COMPUTED_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_COMPUTED));

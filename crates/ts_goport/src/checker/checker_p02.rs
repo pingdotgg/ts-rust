@@ -1462,8 +1462,7 @@ impl Checker {
     //   checker.go:8621) sets it, and the outer one (checker.go:16692 to
     //   16695) writes it again, so a kept entry can have seen `unknown`
     //   where a late member is now. Both are Property-like value symbols,
-    //   so no meaning that a name lookup asks for tells them apart (spell1
-    //   skeptic case c17 matches Go).
+    //   so no meaning that a name lookup asks for tells them apart.
     // The primitive type alias symbols are made on each call, as before, so a
     // hit makes the same symbols as a miss.
     // A project where a test runner's types are missing asks this for

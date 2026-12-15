@@ -433,7 +433,7 @@ impl Checker {
             }
             // PERF: by the key's own type, so `create_union_or_intersection_property`
             // stays the one caller of the `TableKey` copy (LLVM then inlines
-            // it there, as before this lane).
+            // it there).
             let prop = match name {
                 TableKey::Name(name) => self.get_property_of_type_ex(
                     base_type, name, true,  /*skipObjectFunctionPropertyAugment*/
@@ -801,9 +801,9 @@ impl Checker {
         {
             return true;
         }
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
         let global_function_type = self.global_function_type;
-        self.get_member_of_structured_type(t, *BIND).is_some()
+        self.get_member_of_structured_type(t, checker_p34::BIND)
+            .is_some()
             && self.is_type_subtype_of(t, global_function_type)
     }
 

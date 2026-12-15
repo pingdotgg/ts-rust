@@ -9,7 +9,7 @@ use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 
 // PORT: private accessors for NodeBuilderImpl fields. They keep the field
-// shapes (owned by U11) in one place. `nb_ctx` clones the context handle out,
+// shapes in one place. `nb_ctx` clones the context handle out,
 // for a caller that keeps it across a Checker call. The field readers borrow
 // `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`), with no `Rc`
 // clone.

@@ -6866,9 +6866,8 @@ mod tables {
         pub(super) from_region: &'static [u16],
     }
 
-    // The tables below were printed by
-    // target/continuation-r97-goport/complete/gen/collate/gen.sh
-    // (zz_dump_test.go in internal/language and internal/language/compact).
+    // The tables below were printed by a test in internal/language and
+    // internal/language/compact.
     // Go: internal/language/tables.go:1044 _XK
     pub(super) const _XK: u16 = 334;
     // Go: internal/language/tables.go:1054 regionTypes

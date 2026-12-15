@@ -1,10 +1,8 @@
-//! flowskip1: skip a flow walk that can only return the declared type and
+//! Skips a flow walk that can only return the declared type and
 //! makes nothing on its way (Bun `is_never_narrowed`,
 //! `sema/check/flow.rs:4766-4886`, made exact against Go's walk).
 //!
-//! The Go model is in `studies/flowskip1/go-model.md` with the fixes in
-//! `studies/flowskip1/go-model-fix.md` (under
-//! `target/continuation-r97-goport`). In short: when every flow node that
+//! In short: when every flow node that
 //! Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
 //! (flow.go:117) visits a fixed path pi(u) from the flow node u of R:
 //! - assignments, calls and array mutations continue at their antecedent;

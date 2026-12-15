@@ -125,4 +125,10 @@
     "WeakMap",
     "WeakSet",
     "Reflect",
+    "bind",
+    "then",
+    "0",
+    "next",
+    "done",
+    "Effect",
 ]

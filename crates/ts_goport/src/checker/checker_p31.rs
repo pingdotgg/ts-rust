@@ -1435,7 +1435,7 @@ impl Checker {
         if self.all_types_assignable_to_kind(base, TypeFlags::PRIMITIVE | TypeFlags::NEVER) {
             return TypeId::NIL;
         }
-        let then_function = self.get_type_of_property_of_type(t, "then");
+        let then_function = self.get_type_of_property_of_type(t, checker_p34::THEN);
         // TODO: GH#18217
         if self.is_type_any(then_function) {
             return TypeId::NIL;
@@ -1515,13 +1515,4 @@ impl Checker {
         self.cached_types.insert(key, result);
         result
     }
-}
-
-// Go: checker/checker.go:143 const(CachedTypeKindSimplifiedConditionalTypeForReading)
-// PORT: the other kinds are in `src/flags.rs` (go_enum! CachedTypeKind). Go adds
-// these 2 at the end of the enum (#64648); bump E lane L3 does not own flags.rs,
-// so they are here with Go's values (after DECORATOR_CONTEXT_PRIVATE_STATIC = 21).
-impl CachedTypeKind {
-    pub const SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING: Self = Self(22); // CachedTypeKindSimplifiedConditionalTypeForReading
-    pub const SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING: Self = Self(23); // CachedTypeKindSimplifiedConditionalTypeForWriting
 }

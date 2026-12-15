@@ -55,7 +55,7 @@ pub use goport_util::jsnum;
 pub use goport_util::locale;
 pub mod modulespecifiers;
 pub mod options;
-// The JSON form of `core.CompilerOptions` (moved out of `api` in bump B wave 3).
+// The JSON form of `core.CompilerOptions`.
 pub mod options_json;
 pub mod pprof;
 pub mod prelude;

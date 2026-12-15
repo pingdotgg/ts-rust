@@ -21,8 +21,7 @@ use std::sync::OnceLock;
 // and the API server), as `GOPORT_FLOWSKIP` does. That can also change the
 // output near the TS2589 limit (5,000,000 instantiations in one statement or
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
-// TS2589 that Go reports can go away, and the types after it can change
-// (nevfast1 skeptic repro r02-ts2589-count).
+// TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
@@ -2711,7 +2710,7 @@ type I = A & M;
     }
 
     /// `Node::NIL` added while the list is scanned, before the table takes
-    /// over (R183 reviewer item 7): the fill puts each other listed node in
+    /// over: the fill puts each other listed node in
     /// the table, NIL stays listed once, and the later adds of NIL and of
     /// listed nodes (the first 20 again) push nothing. NIL as the add that fills the table
     /// (the 16th node) too. Go `core.AppendIfUnique` (core.go:380) lists a

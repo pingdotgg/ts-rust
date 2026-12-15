@@ -22,14 +22,13 @@
 //! the rules.
 //!
 //! All the editor features of effect-tsgo 0.51.1 are ported: the Effect
-//! hover and the inlay filter (lane E2), the auto-import style (E3), the
-//! fixable framework with the disable actions and all 55 fixes (E4, E5a,
-//! E5b, E5c), the completions (E6), the Layer hover (E7), the document
-//! symbols (E8) and the refactor framework with all 21 refactors (E9a to
-//! E9d). Patch 017 (`refactor.rewrite` in the server's code action kinds) is
-//! in `lsp/server.rs` `supported_code_action_kinds`, always on (decision D1
-//! option B), so the lightbulb, the quick fix menu and the editor
-//! "Refactor..." menu show the Effect refactors.
+//! hover and the inlay filter, the auto-import style, the fixable framework
+//! with the disable actions and all 55 fixes, the completions, the Layer
+//! hover, the document symbols and the refactor framework with all 21
+//! refactors. Patch 017 (`refactor.rewrite` in the server's code action
+//! kinds) is in `lsp/server.rs` `supported_code_action_kinds`, always on, so
+//! the lightbulb, the quick fix menu and the editor "Refactor..." menu show
+//! the Effect refactors.
 
 use std::sync::LazyLock;
 

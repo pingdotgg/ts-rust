@@ -5,6 +5,10 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const ZERO: Known = Known::new("0");
+const LENGTH: Known = Known::new("length");
 
 impl Checker {
     // Go: checker/checker.go:23778 getTypeArgumentsFromNode
@@ -497,11 +501,11 @@ impl Checker {
 
     // Go: checker/checker.go:24106 isTupleLikeType
     pub fn is_tuple_like_type(&mut self, t: TypeId) -> bool {
-        if self.is_tuple_type(t) || self.get_property_of_type(t, "0").is_some() {
+        if self.is_tuple_type(t) || self.get_property_of_type(t, ZERO).is_some() {
             return true;
         }
         if self.is_array_like_type(t) {
-            let length_type = self.get_type_of_property_of_type(t, "length");
+            let length_type = self.get_type_of_property_of_type(t, LENGTH);
             if length_type.is_some() {
                 return self.every_type(length_type, &mut |_c: &mut Checker, t: TypeId| {
                     t.flags().intersects(TypeFlags::NUMBER_LITERAL)
