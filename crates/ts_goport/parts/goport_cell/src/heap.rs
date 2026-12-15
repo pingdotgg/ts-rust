@@ -1,5 +1,5 @@
-//! The object heap: one reserved region of address space that holds the AST
-//! nodes, symbols, types, signatures, lists and names of the process.
+//! The object heap: one region of addresses with a fixed start. It holds the
+//! AST nodes, symbols, types, signatures, lists and names of the process.
 //!
 //! A handle is a `u32`: the distance from `BASE` in units of 8 bytes. `BASE`
 //! is a constant, so a field read of a handle is one machine instruction on
