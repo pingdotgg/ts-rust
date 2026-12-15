@@ -433,14 +433,12 @@ impl<'a> MissingMemberFixer<'a> {
                 }
 
                 if is_type_parameter_declaration(tp) {
-                    let type_parameter = tp;
-
-                    let mut constraint = type_parameter.constraint();
+                    let mut constraint = tp.constraint();
                     if constraint.is_some() {
                         constraint = self.import_type_node(constraint, &node_builder);
                     }
 
-                    let mut default_type = type_parameter.default_type();
+                    let mut default_type = tp.default_type();
                     if default_type.is_some() {
                         default_type = self.import_type_node(default_type, &node_builder);
                     }
@@ -449,11 +447,11 @@ impl<'a> MissingMemberFixer<'a> {
                         self.change_tracker
                             .node_factory()
                             .update_type_parameter_declaration(
-                                type_parameter,
-                                type_parameter.modifiers(),
-                                type_parameter.name(),
+                                tp,
+                                tp.modifiers(),
+                                tp.name(),
                                 constraint,
-                                type_parameter.expression(),
+                                tp.expression(),
                                 default_type,
                             ),
                     );
@@ -471,8 +469,7 @@ impl<'a> MissingMemberFixer<'a> {
                     continue;
                 }
 
-                let parameter = p;
-                let mut parameter_type_node = parameter.type_();
+                let mut parameter_type_node = p.type_();
                 if parameter_type_node.is_some() {
                     parameter_type_node = self.import_type_node(parameter_type_node, &node_builder);
                 }
@@ -481,17 +478,13 @@ impl<'a> MissingMemberFixer<'a> {
                     self.change_tracker
                         .node_factory()
                         .update_parameter_declaration(
-                            parameter,
-                            parameter.modifiers(),
-                            parameter.dot_dot_dot_token(),
-                            parameter.name(),
-                            if is_js {
-                                Node::NIL
-                            } else {
-                                parameter.question_token()
-                            },
+                            p,
+                            p.modifiers(),
+                            p.dot_dot_dot_token(),
+                            p.name(),
+                            if is_js { Node::NIL } else { p.question_token() },
                             parameter_type_node,
-                            parameter.initializer(),
+                            p.initializer(),
                         ),
                 );
             }
@@ -512,41 +505,42 @@ impl<'a> MissingMemberFixer<'a> {
 
         let factory = self.change_tracker.node_factory();
         match kind {
-            SyntaxKind::FunctionExpression => {
-                let fn_ = signature_declaration;
-                factory.update_function_expression(
-                    fn_,
-                    modifiers,
-                    fn_.asterisk_token(),
-                    if name.is_some() && is_identifier(name) {
-                        name
-                    } else {
-                        Node::NIL
-                    },
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::FunctionExpression => factory.update_function_expression(
+                signature_declaration,
+                modifiers,
+                signature_declaration.asterisk_token(),
+                if name.is_some() && is_identifier(name) {
+                    name
+                } else {
+                    Node::NIL
+                },
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
-            SyntaxKind::ArrowFunction => {
-                let fn_ = signature_declaration;
-                factory.update_arrow_function(
-                    fn_,
-                    modifiers,
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    fn_.equals_greater_than_token(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::ArrowFunction => factory.update_arrow_function(
+                signature_declaration,
+                modifiers,
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                signature_declaration.equals_greater_than_token(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
             SyntaxKind::MethodDeclaration => {
-                let method = signature_declaration;
                 // PORT: Go `core.IfElse` evaluates both arguments, so the
                 // empty identifier is always made and `createPropertyName`
                 // always runs.
@@ -558,37 +552,38 @@ impl<'a> MissingMemberFixer<'a> {
                     property_name
                 };
                 factory.update_method_declaration(
-                    method,
+                    signature_declaration,
                     modifiers,
-                    method.asterisk_token(),
+                    signature_declaration.asterisk_token(),
                     method_name,
                     question_token,
                     type_parameters,
                     parameters,
                     type_node,
-                    method.full_signature(),
+                    signature_declaration.full_signature(),
                     body,
                 )
             }
 
-            SyntaxKind::FunctionDeclaration => {
-                let fn_ = signature_declaration;
-                factory.update_function_declaration(
-                    fn_,
-                    modifiers,
-                    fn_.asterisk_token(),
-                    if name.is_some() && is_identifier(name) {
-                        name
-                    } else {
-                        Node::NIL
-                    },
-                    type_parameters,
-                    parameters,
-                    type_node,
-                    fn_.full_signature(),
-                    if body.is_some() { body } else { fn_.body() },
-                )
-            }
+            SyntaxKind::FunctionDeclaration => factory.update_function_declaration(
+                signature_declaration,
+                modifiers,
+                signature_declaration.asterisk_token(),
+                if name.is_some() && is_identifier(name) {
+                    name
+                } else {
+                    Node::NIL
+                },
+                type_parameters,
+                parameters,
+                type_node,
+                signature_declaration.full_signature(),
+                if body.is_some() {
+                    body
+                } else {
+                    signature_declaration.body()
+                },
+            ),
 
             _ => Node::NIL,
         }

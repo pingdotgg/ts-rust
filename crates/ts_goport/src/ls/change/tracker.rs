@@ -1029,7 +1029,11 @@ impl Tracker {
             if member.is_nil() {
                 continue;
             }
-            if range_start_positions_are_on_same_line(last.loc(), member.loc(), source_file) {
+            if range_start_positions_are_on_same_line(
+                last.loc(),
+                member.loc(),
+                &crate::ast::source_file(source_file),
+            ) {
                 return -1;
             }
 

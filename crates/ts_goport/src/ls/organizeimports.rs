@@ -125,12 +125,11 @@ impl LanguageService {
                 continue;
             }
 
-            let ambient_module = stmt;
-            if ambient_module.body().is_nil() {
+            if stmt.body().is_nil() {
                 continue;
             }
 
-            let module_body = ambient_module.body();
+            let module_body = stmt.body();
 
             let ambient_module_import_decls =
                 lsutil::filter_import_declarations(&module_body.statements());
@@ -370,9 +369,8 @@ fn remove_unused_imports(
             continue;
         }
 
-        let clause = import_clause;
-        let mut name = clause.name();
-        let mut named_bindings = clause.named_bindings();
+        let mut name = import_clause.name();
+        let mut named_bindings = import_clause.named_bindings();
 
         if name.is_some()
             && !type_checker.is_declaration_used(
@@ -388,10 +386,9 @@ fn remove_unused_imports(
         if named_bindings.is_some() {
             match named_bindings.kind() {
                 SyntaxKind::NamespaceImport => {
-                    let ns_import = named_bindings;
                     if !type_checker.is_declaration_used(
                         source_file,
-                        ns_import.name(),
+                        named_bindings.name(),
                         jsx_elements_present,
                         jsx_mode_needs_explicit_import,
                     ) {
@@ -399,9 +396,8 @@ fn remove_unused_imports(
                     }
                 }
                 SyntaxKind::NamedImports => {
-                    let named_imports = named_bindings;
                     let original_bindings = named_bindings;
-                    let elements = named_imports.elements();
+                    let elements = original_bindings.elements();
                     let new_elements = filter_used_import_specifiers(
                         &elements,
                         type_checker,
@@ -413,13 +409,14 @@ fn remove_unused_imports(
                         named_bindings = Node::NIL;
                     } else if new_elements.len() < elements.len() {
                         let new_list = factory.new_node_list(&new_elements);
-                        let updated_named_imports =
-                            factory.update_named_imports(named_imports, new_list);
-                        named_bindings = updated_named_imports;
+                        named_bindings = factory.update_named_imports(original_bindings, new_list);
                     }
                     if named_bindings.is_some()
                         && !node_is_synthesized(original_bindings)
-                        && !range_is_on_single_line(original_bindings.loc(), source_file)
+                        && !range_is_on_single_line(
+                            original_bindings.loc(),
+                            &crate::ast::source_file(source_file),
+                        )
                     {
                         change_tracker
                             .emit_context
@@ -431,28 +428,30 @@ fn remove_unused_imports(
         }
 
         if name.is_some() || named_bindings.is_some() {
-            let import_decl_node = import_decl;
-            let new_clause =
-                factory.update_import_clause(clause, clause.phase_modifier(), name, named_bindings);
+            let new_clause = factory.update_import_clause(
+                import_clause,
+                import_clause.phase_modifier(),
+                name,
+                named_bindings,
+            );
             let new_import_decl = factory.update_import_declaration(
-                import_decl_node,
-                import_decl_node.modifiers(),
+                import_decl,
+                import_decl.modifiers(),
                 new_clause,
-                import_decl_node.module_specifier(),
-                import_decl_node.attributes(),
+                import_decl.module_specifier(),
+                import_decl.attributes(),
             );
             used_imports.push(new_import_decl);
         } else {
             let module_specifier = import_decl.module_specifier();
             if has_module_declaration_matching_specifier(source_file, module_specifier) {
                 if source_file_info(source_file).is_declaration_file {
-                    let import_decl_node = import_decl;
                     let new_import_decl = factory.update_import_declaration(
-                        import_decl_node,
-                        import_decl_node.modifiers(),
+                        import_decl,
+                        import_decl.modifiers(),
                         Node::NIL, // no import clause
-                        import_decl_node.module_specifier(),
-                        import_decl_node.attributes(),
+                        import_decl.module_specifier(),
+                        import_decl.attributes(),
                     );
                     used_imports.push(new_import_decl);
                 } else {
@@ -475,10 +474,9 @@ fn filter_used_import_specifiers(
 ) -> Vec<Node> {
     let mut result: Vec<Node> = Vec::new();
     for &elem in elements {
-        let spec = elem;
         if type_checker.is_declaration_used(
             source_file,
-            spec.name(),
+            elem.name(),
             jsx_elements_present,
             jsx_mode_needs_explicit_import,
         ) {
@@ -511,14 +509,13 @@ fn get_import_attributes_key(attributes: Node) -> String {
         return String::new();
     }
 
-    let import_attrs = attributes;
     let mut key = String::new();
     // PORT: Go `ast.Kind.String()` (the generated stringer) is "Kind" plus
     // the kind name; `SyntaxKind::as_str` gives the name without the prefix.
-    key.push_str(&format!("Kind{}", import_attrs.token().as_str()));
+    key.push_str(&format!("Kind{}", attributes.token().as_str()));
     key.push(' ');
 
-    let mut attr_nodes: Vec<Node> = import_attrs.attribute_list().nodes().to_vec();
+    let mut attr_nodes: Vec<Node> = attributes.attribute_list().nodes().to_vec();
     crate::gostd::slices::sort_func(&mut attr_nodes, |a: &Node, b: &Node| -> i32 {
         let a_name = a.name().text();
         let b_name = b.name().text();
@@ -526,15 +523,14 @@ fn get_import_attributes_key(attributes: Node) -> String {
     });
 
     for &attr_node in &attr_nodes {
-        let attr = attr_node;
-        key.push_str(attr.name().text());
+        key.push_str(attr_node.name().text());
         key.push(':');
-        if is_string_literal_like(attr.value()) {
+        if is_string_literal_like(attr_node.value()) {
             key.push('"');
-            key.push_str(attr.value().text());
+            key.push_str(attr_node.value().text());
             key.push('"');
         } else {
-            key.push_str(go_node_text(attr.value()));
+            key.push_str(go_node_text(attr_node.value()));
         }
         key.push(' ');
     }
@@ -688,13 +684,12 @@ fn coalesce_imports_worker(
                     default_clause.name(),
                     namespace_bindings,
                 );
-                let default_decl_node = default_import;
                 let new_import_decl = factory.update_import_declaration(
-                    default_decl_node,
-                    default_decl_node.modifiers(),
+                    default_import,
+                    default_import.modifiers(),
                     new_clause,
-                    default_decl_node.module_specifier(),
-                    default_decl_node.attributes(),
+                    default_import.module_specifier(),
+                    default_import.attributes(),
                 );
                 coalesced_imports.push(new_import_decl);
                 continue;
@@ -710,8 +705,7 @@ fn coalesce_imports_worker(
             );
 
             for &ns_import in &group.namespace_imports {
-                let ns_import_decl = ns_import;
-                let clause = ns_import_decl.import_clause();
+                let clause = ns_import.import_clause();
                 let new_clause = factory.update_import_clause(
                     clause,
                     clause.phase_modifier(),
@@ -719,11 +713,11 @@ fn coalesce_imports_worker(
                     clause.named_bindings(),
                 );
                 let new_import_decl = factory.update_import_declaration(
-                    ns_import_decl,
-                    ns_import_decl.modifiers(),
+                    ns_import,
+                    ns_import.modifiers(),
                     new_clause,
-                    ns_import_decl.module_specifier(),
-                    ns_import_decl.attributes(),
+                    ns_import.module_specifier(),
+                    ns_import.attributes(),
                 );
                 coalesced_imports.push(new_import_decl);
             }
@@ -800,7 +794,10 @@ fn coalesce_imports_worker(
             {
                 let first_named_bindings = first_named_import.import_clause().named_bindings();
                 if !node_is_synthesized(first_named_bindings)
-                    && !range_is_on_single_line(first_named_bindings.loc(), source_file)
+                    && !range_is_on_single_line(
+                        first_named_bindings.loc(),
+                        &crate::ast::source_file(source_file),
+                    )
                 {
                     change_tracker
                         .emit_context
@@ -809,19 +806,17 @@ fn coalesce_imports_worker(
             }
 
             if is_type_only && new_default_import.is_some() && new_named_imports.is_some() {
-                let import_decl_node = import_decl;
-
                 let default_clause = factory.new_import_clause(
-                    import_decl_node.import_clause().phase_modifier(),
+                    import_decl.import_clause().phase_modifier(),
                     new_default_import,
                     Node::NIL,
                 );
                 let default_import_decl = factory.update_import_declaration(
-                    import_decl_node,
-                    import_decl_node.modifiers(),
+                    import_decl,
+                    import_decl.modifiers(),
                     default_clause,
-                    import_decl_node.module_specifier(),
-                    import_decl_node.attributes(),
+                    import_decl.module_specifier(),
+                    import_decl.attributes(),
                 );
                 coalesced_imports.push(default_import_decl);
 
@@ -829,23 +824,21 @@ fn coalesce_imports_worker(
                 if named_decl_node.is_nil() {
                     named_decl_node = import_decl;
                 }
-                let named_import_decl_node = named_decl_node;
                 let named_clause = factory.new_import_clause(
-                    named_import_decl_node.import_clause().phase_modifier(),
+                    named_decl_node.import_clause().phase_modifier(),
                     Node::NIL,
                     new_named_imports,
                 );
                 let named_import_decl = factory.update_import_declaration(
-                    named_import_decl_node,
-                    named_import_decl_node.modifiers(),
+                    named_decl_node,
+                    named_decl_node.modifiers(),
                     named_clause,
-                    named_import_decl_node.module_specifier(),
-                    named_import_decl_node.attributes(),
+                    named_decl_node.module_specifier(),
+                    named_decl_node.attributes(),
                 );
                 coalesced_imports.push(named_import_decl);
             } else {
-                let import_decl_node = import_decl;
-                let clause_node = import_decl_node.import_clause();
+                let clause_node = import_decl.import_clause();
                 let new_clause = factory.update_import_clause(
                     clause_node,
                     clause_node.phase_modifier(),
@@ -853,11 +846,11 @@ fn coalesce_imports_worker(
                     new_named_imports,
                 );
                 let new_import_decl = factory.update_import_declaration(
-                    import_decl_node,
-                    import_decl_node.modifiers(),
+                    import_decl,
+                    import_decl.modifiers(),
                     new_clause,
-                    import_decl_node.module_specifier(),
-                    import_decl_node.attributes(),
+                    import_decl.module_specifier(),
+                    import_decl.attributes(),
                 );
                 coalesced_imports.push(new_import_decl);
             }
@@ -956,18 +949,16 @@ fn get_new_import_specifiers(named_imports: &[Node], factory: &NodeFactory) -> V
         };
 
         for elem in elements {
-            let spec = elem;
-
-            if spec.property_name().is_some() && spec.name().is_some() {
-                let property_text = spec.property_name().text();
-                let name_text = spec.name().text();
+            if elem.property_name().is_some() && elem.name().is_some() {
+                let property_text = elem.property_name().text();
+                let name_text = elem.name().text();
 
                 if property_text == name_text {
                     let normalized = factory.update_import_specifier(
-                        spec,
-                        spec.is_type_only(),
+                        elem,
+                        elem.is_type_only(),
                         Node::NIL,
-                        spec.name(),
+                        elem.name(),
                     );
                     result.push(normalized);
                     continue;
@@ -988,12 +979,11 @@ fn try_get_named_binding_elements(named_import: Node) -> Option<NodeSlice> {
         return None;
     }
 
-    let import_decl = named_import;
-    if import_decl.import_clause().is_nil() {
+    if named_import.import_clause().is_nil() {
         return None;
     }
 
-    let clause = import_decl.import_clause();
+    let clause = named_import.import_clause();
     let named_bindings = clause.named_bindings();
 
     if named_bindings.is_some() && named_bindings.kind() == SyntaxKind::NamedImports {
@@ -1133,10 +1123,9 @@ fn coalesce_exports_worker(
     let mut module_specifier_order: Vec<String> = Vec::new();
 
     for &export_decl in export_group {
-        let export = export_decl;
         let mut module_specifier = String::new();
-        if export.module_specifier().is_some() {
-            module_specifier = go_node_text(export.module_specifier()).to_string();
+        if export_decl.module_specifier().is_some() {
+            module_specifier = go_node_text(export_decl.module_specifier()).to_string();
         }
         if !exports_by_module_specifier.contains_key(&module_specifier) {
             module_specifier_order.push(module_specifier.clone());
@@ -1181,8 +1170,7 @@ fn coalesce_exports_worker(
             for &export_decl in sub_group {
                 let export_clause = export_decl.export_clause();
                 if export_clause.is_some() && export_clause.kind() == SyntaxKind::NamedExports {
-                    let named_exports = export_clause;
-                    new_export_specifiers.extend(named_exports.elements().iter());
+                    new_export_specifiers.extend(export_clause.elements().iter());
                 }
             }
 
@@ -1203,7 +1191,10 @@ fn coalesce_exports_worker(
 
                     if source_file.is_some()
                         && !node_is_synthesized(named_exports)
-                        && !range_is_on_single_line(named_exports.loc(), source_file)
+                        && !range_is_on_single_line(
+                            named_exports.loc(),
+                            &crate::ast::source_file(source_file),
+                        )
                     {
                         change_tracker
                             .emit_context
@@ -1243,12 +1234,11 @@ fn get_categorized_exports(export_group: &[Node]) -> CategorizedExports {
     let mut type_only_exports: Vec<Node> = Vec::new();
 
     for &export_decl in export_group {
-        let export = export_decl;
-        if export.export_clause().is_nil() {
+        if export_decl.export_clause().is_nil() {
             if export_without_clause.is_nil() {
                 export_without_clause = export_decl;
             }
-        } else if export.is_type_only() {
+        } else if export_decl.is_type_only() {
             type_only_exports.push(export_decl);
         } else {
             named_exports.push(export_decl);

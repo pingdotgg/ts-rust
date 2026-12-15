@@ -69,7 +69,10 @@ impl<P: ProgramView> LanguageService<P> {
                         // PORT: Go calls `ast.IsNoSubstitutionTemplateLiteral` (the ls
                         // prelude picks the ls function of the same name).
                         if crate::ast::is_no_substitution_template_literal(ref_)
-                            && !range_is_on_single_line(ref_.loc(), source_file)
+                            && !range_is_on_single_line(
+                                ref_.loc(),
+                                &crate::ast::source_file(source_file),
+                            )
                         {
                             continue;
                         }

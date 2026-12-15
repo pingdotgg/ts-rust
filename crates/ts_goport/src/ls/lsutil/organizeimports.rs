@@ -368,9 +368,8 @@ fn get_organize_imports_string_comparer(
 fn get_module_specifier_expression(declaration: Node) -> Node {
     match declaration.kind() {
         SyntaxKind::ImportEqualsDeclaration => {
-            let import_equals = declaration;
-            if import_equals.module_reference().kind() == SyntaxKind::ExternalModuleReference {
-                return import_equals.module_reference().expression();
+            if declaration.module_reference().kind() == SyntaxKind::ExternalModuleReference {
+                return declaration.module_reference().expression();
             }
             Node::NIL
         }
@@ -380,9 +379,8 @@ fn get_module_specifier_expression(declaration: Node) -> Node {
             if !declarations.is_empty() {
                 let initializer = declarations.get(0).initializer();
                 if initializer.is_some() && initializer.kind() == SyntaxKind::CallExpression {
-                    let call_expr = initializer;
-                    if !call_expr.arguments().is_empty() {
-                        return call_expr.arguments().get(0);
+                    if !initializer.arguments().is_empty() {
+                        return initializer.arguments().get(0);
                     }
                 }
             }
@@ -447,11 +445,10 @@ const IMPORT_KIND_ORDER_UNKNOWN: i32 = 7;
 fn get_import_kind_order(s1: Node) -> i32 {
     match s1.kind() {
         SyntaxKind::ImportDeclaration => {
-            let import_decl = s1;
-            if import_decl.import_clause().is_nil() {
+            if s1.import_clause().is_nil() {
                 return IMPORT_KIND_ORDER_SIDE_EFFECT;
             }
-            let import_clause = import_decl.import_clause();
+            let import_clause = s1.import_clause();
             if import_clause.is_type_only() {
                 return IMPORT_KIND_ORDER_TYPE_ONLY;
             }

@@ -518,12 +518,11 @@ impl LanguageService {
             }
             SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier => {
                 // Complete string aliases in `import { "|" } from` and `export { "|" } from`
-                let specifier = parent;
-                let property_name = specifier.property_name();
+                let property_name = parent.property_name();
                 if property_name.is_some() && node != property_name {
                     return None; // Don't complete in `export { "..." as "|" } from`
                 }
-                let named_imports_or_exports = specifier.parent();
+                let named_imports_or_exports = parent.parent();
                 let module_specifier =
                     if named_imports_or_exports.kind() == SyntaxKind::NamedImports {
                         named_imports_or_exports.parent().parent()

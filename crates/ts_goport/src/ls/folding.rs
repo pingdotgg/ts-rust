@@ -388,29 +388,16 @@ fn visit_node(
         && is_if_statement(n.else_statement())
     {
         // Consider an 'else if' to be on the same depth as the 'if'.
-        let if_statement = n;
         let expression_nodes = visit_node(ctx, n.expression(), depth_remaining, source_file, l);
         if !expression_nodes.is_empty() {
             folding_range.extend(expression_nodes);
         }
-        let then_node = visit_node(
-            ctx,
-            if_statement.then_statement(),
-            depth_remaining,
-            source_file,
-            l,
-        );
+        let then_node = visit_node(ctx, n.then_statement(), depth_remaining, source_file, l);
         if !then_node.is_empty() {
             folding_range.extend(then_node);
         }
         depth_remaining += 1;
-        let else_node = visit_node(
-            ctx,
-            if_statement.else_statement(),
-            depth_remaining,
-            source_file,
-            l,
-        );
+        let else_node = visit_node(ctx, n.else_statement(), depth_remaining, source_file, l);
         if !else_node.is_empty() {
             folding_range.extend(else_node);
         }
@@ -800,7 +787,7 @@ fn span_for_import_export_elements(
         || crate::printer::positions_are_on_same_line(
             open_token.pos(),
             close_token.pos(),
-            source_file,
+            &crate::ast::source_file(source_file),
         )
     {
         return None;
@@ -823,7 +810,11 @@ fn span_for_parenthesized_expression(
     l: &LanguageService,
 ) -> Option<lsproto::FoldingRange> {
     let start = astnav::get_start_of_node(node, source_file, false /*includeJSDoc*/);
-    if crate::printer::positions_are_on_same_line(start, node.end(), source_file) {
+    if crate::printer::positions_are_on_same_line(
+        start,
+        node.end(),
+        &crate::ast::source_file(source_file),
+    ) {
         return None;
     }
     let (text_range, fidelity) = l.create_folding_range_from_bounds(start, node.end(), source_file);
@@ -855,7 +846,7 @@ fn span_for_call_expression(
         || crate::printer::positions_are_on_same_line(
             open_token.pos(),
             close_token.pos(),
-            source_file,
+            &crate::ast::source_file(source_file),
         )
     {
         return None;
@@ -878,22 +869,18 @@ fn span_for_arrow_function(
     source_file: Node,
     l: &LanguageService,
 ) -> Option<lsproto::FoldingRange> {
-    let arrow_function_node = node;
-    if is_block(arrow_function_node.body())
-        || is_parenthesized_expression(arrow_function_node.body())
+    if is_block(node.body())
+        || is_parenthesized_expression(node.body())
         || crate::printer::positions_are_on_same_line(
-            arrow_function_node.body().pos(),
-            arrow_function_node.body().end(),
-            source_file,
+            node.body().pos(),
+            node.body().end(),
+            &crate::ast::source_file(source_file),
         )
     {
         return None;
     }
-    let (text_range, fidelity) = l.create_folding_range_from_bounds(
-        arrow_function_node.body().pos(),
-        arrow_function_node.body().end(),
-        source_file,
-    );
+    let (text_range, fidelity) =
+        l.create_folding_range_from_bounds(node.body().pos(), node.body().end(), source_file);
     if fidelity.is_none() {
         return None;
     }
@@ -934,20 +921,19 @@ fn span_for_jsx_element(
     l: &LanguageService,
 ) -> Option<lsproto::FoldingRange> {
     if node.kind() == SyntaxKind::JsxElement {
-        let jsx_element = node;
         let (text_range, fidelity) = l.create_folding_range_from_bounds(
             astnav::get_start_of_node(
-                jsx_element.opening_element(),
+                node.opening_element(),
                 source_file,
                 false, /*includeJSDoc*/
             ),
-            jsx_element.closing_element().end(),
+            node.closing_element().end(),
             source_file,
         );
         if fidelity.is_none() {
             return None;
         }
-        let tag_name = get_text_of_node(jsx_element.opening_element().tag_name());
+        let tag_name = get_text_of_node(node.opening_element().tag_name());
         let banner_text = format!("<{tag_name}>...</{tag_name}>");
         return Some(create_folding_range(
             ctx,
@@ -957,14 +943,13 @@ fn span_for_jsx_element(
         ));
     }
     // JsxFragment
-    let jsx_fragment = node;
     let (text_range, fidelity) = l.create_folding_range_from_bounds(
         astnav::get_start_of_node(
-            jsx_fragment.opening_fragment(),
+            node.opening_fragment(),
             source_file,
             false, /*includeJSDoc*/
         ),
-        jsx_fragment.closing_fragment().end(),
+        node.closing_fragment().end(),
         source_file,
     );
     if fidelity.is_none() {
@@ -1195,7 +1180,7 @@ fn is_node_array_multi_line(list: &[Node], source_file: Node) -> bool {
     !crate::printer::positions_are_on_same_line(
         list[0].pos(),
         list[list.len() - 1].end(),
-        source_file,
+        &crate::ast::source_file(source_file),
     )
 }
 

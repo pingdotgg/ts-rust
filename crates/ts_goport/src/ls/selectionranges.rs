@@ -110,14 +110,13 @@ fn get_selection_children(factory: &NodeFactory, node: Node, source_file: Node) 
         return children;
     }
 
-    let mapped_type = node;
     let children = &children[1..children.len() - 1];
 
     // Group `-/+readonly` and `-/+?`.
     let grouped_with_plus_minus_tokens = group_children(factory, children, |child| {
-        child == mapped_type.readonly_token()
+        child == node.readonly_token()
             || child.kind() == SyntaxKind::ReadonlyKeyword
-            || child == mapped_type.question_token()
+            || child == node.question_token()
             || child.kind() == SyntaxKind::QuestionToken
     });
 
@@ -345,8 +344,7 @@ fn get_smart_selection_range(
         // Skip lone variable declarations
         if parent.is_some() && is_variable_declaration(node) && is_variable_declaration_list(parent)
         {
-            let decl = parent;
-            if decl.is_some() && decl.declarations().nodes().len() == 1 {
+            if parent.is_some() && parent.declarations().nodes().len() == 1 {
                 return true;
             }
         }
@@ -394,17 +392,13 @@ fn get_smart_selection_range(
 
                     // Synthesize a stop for '${ ... }' since '${' and '}' actually belong to siblings.
                     if is_template_span(parent) {
-                        let template_span = parent;
-                        if template_span.literal().is_some() {
+                        if parent.literal().is_some() {
                             // Start from just before the '${' and end after the '}'
                             // The '${' is 2 characters before the expression start
                             let span_start = node.pos() - 2;
                             // The '}' is the first character of the template literal (middle or tail)
-                            let span_end = astnav::get_start_of_node(
-                                template_span.literal(),
-                                source_file,
-                                false,
-                            ) + 1;
+                            let span_end =
+                                astnav::get_start_of_node(parent.literal(), source_file, false) + 1;
                             // Validate the positions are reasonable
                             let text = source_file_text(source_file);
                             if span_start >= 0

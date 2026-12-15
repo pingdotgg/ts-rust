@@ -415,10 +415,9 @@ impl DocumentSymbolsVisitor<'_> {
                         let property_name: Node;
                         // `A.b = ... ` or `A.prototype.b = ...`
                         if is_binary_expression(node) {
-                            let binary_expr = node;
-                            target = binary_expr.left();
+                            target = node.left();
                             target_function = target.expression();
-                            definition = binary_expr.right();
+                            definition = node.right();
                             // `A.b` or `A.prototype.b`
                             if is_property_access_expression(target) {
                                 property_name = target.name();

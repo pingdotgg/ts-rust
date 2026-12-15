@@ -175,8 +175,7 @@ pub fn get_call_hierarchy_item_name(
     node: Node,
 ) -> (String, i32, i32) {
     if is_source_file(node) {
-        let source_file = node;
-        return (source_file_file_name(source_file).to_string(), 0, 0);
+        return (source_file_file_name(node).to_string(), 0, 0);
     }
 
     if (is_function_declaration(node) || is_class_declaration(node)) && node.name().is_nil() {
@@ -1071,9 +1070,8 @@ impl CallSiteCollector<'_> {
             SyntaxKind::TaggedTemplateExpression => {
                 // do not descend into the type arguments of a tagged template expression
                 self.record_call_site(node);
-                let tagged_template = node;
-                self.collect(tagged_template.tag());
-                self.collect(tagged_template.template());
+                self.collect(node.tag());
+                self.collect(node.template());
                 return;
             }
             SyntaxKind::JsxOpeningElement | SyntaxKind::JsxSelfClosingElement => {
@@ -1203,8 +1201,7 @@ pub fn collect_call_sites(
         }
 
         SyntaxKind::ClassStaticBlockDeclaration => {
-            let static_block = node;
-            collector.collect(static_block.body());
+            collector.collect(node.body());
         }
 
         _ => {

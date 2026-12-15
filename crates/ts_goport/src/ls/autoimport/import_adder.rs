@@ -623,9 +623,8 @@ pub fn try_get_auto_importable_reference_from_type_node(
     let mut visitor = new_node_visitor(
         |node: Node, visitor: &mut NodeVisitor<'_, Vec<SymbolId>>| -> Node {
             if is_literal_import_type_node(node) && node.qualifier().is_some() {
-                let import_type_node = node;
                 // Symbol for the left-most thing after the dot
-                let first_identifier = get_first_identifier(import_type_node.qualifier());
+                let first_identifier = get_first_identifier(node.qualifier());
                 let symbol = id_to_symbol
                     .get(&first_identifier)
                     .copied()
@@ -641,14 +640,14 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     let new_identifier = factory.new_identifier(name);
                     replace_first_identifier_of_entity_name(
                         &factory,
-                        import_type_node.qualifier(),
+                        node.qualifier(),
                         new_identifier,
                     )
                 } else {
-                    import_type_node.qualifier()
+                    node.qualifier()
                 };
                 visitor.ctx.push(symbol);
-                let type_arguments = visitor.visit_nodes(import_type_node.type_argument_list());
+                let type_arguments = visitor.visit_nodes(node.type_argument_list());
                 return factory.new_type_reference_node(qualifier, type_arguments);
             }
             visitor.visit_each_child(node)
