@@ -1716,6 +1716,7 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
+            t.set_has_given_members(true);
             t = self.set_final(sig.isolated_signature_type(), t);
         }
         t

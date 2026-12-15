@@ -59,7 +59,7 @@ impl ProcessingDiagnostic {
                 match r.kind {
                     FileIncludeKind::TYPE_REFERENCE_DIRECTIVE => loc.diagnostic_at(
                         diag::Cannot_find_type_definition_file_for_0,
-                        args![reference.file_name],
+                        args![&reference.file_name],
                     ),
                     FileIncludeKind::LIB_REFERENCE_DIRECTIVE => {
                         let lib_name = to_file_name_lower_case(&reference.file_name);

@@ -13,7 +13,7 @@
 
 use crate::checker::flat_map::{FlatKey, FlatMap};
 use crate::checker::frames::UnionProperty;
-use crate::checker::relater_p1::{PlainRelationKey, fold_mul};
+use crate::checker::relater_p1::{CacheKeyMap, PlainRelationKey, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::heap::NIL;
@@ -104,6 +104,8 @@ goport_cell::heap_struct! {
     struct Entry: (24) [ value: u32 = 16; ] {
         first, set_first: u64 = 0;
         second, set_second: u64 = 8;
+        /// A number that belongs to the value (`Instantiations`), else 0.
+        depth, set_depth: u32 = 20;
     }
 }
 
@@ -179,6 +181,88 @@ fn insert(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) ->
         NIL => fact.publish(value),
         first => first,
     }
+}
+
+/// The instantiations of all targets: the type of each key, and the depth of
+/// its evaluation (`Checker::end_instantiation`). As a `Table`, but with two
+/// values. All threads find the same depth for a key.
+#[derive(Default)]
+pub struct Instantiations {
+    /// Empty when `shared` is there.
+    own: CacheKeyMap<(TypeId, u8)>,
+    shared: Option<Shared<CacheHashKey, TypeId>>,
+}
+
+impl Instantiations {
+    /// `Table::new`.
+    #[must_use]
+    pub fn new(shared: bool) -> Self {
+        Self {
+            own: CacheKeyMap::default(),
+            shared: shared.then(Shared::new),
+        }
+    }
+
+    /// `Table::share`.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            own: CacheKeyMap::default(),
+            shared: self.shared.clone(),
+        }
+    }
+
+    /// `Table::get`.
+    #[inline(always)]
+    #[must_use]
+    pub fn get(&self, key: CacheHashKey) -> Option<(TypeId, u8)> {
+        if let Some(&known) = self.own.get(&key) {
+            return Some(known);
+        }
+        let shared = self.shared.as_ref()?;
+        let entry = find_entry(&shared.entries, key.words());
+        let value = entry.value().published();
+        (value != NIL).then(|| (TypeId::from_bits(value), entry.depth() as u8))
+    }
+
+    /// `Table::fact`.
+    #[must_use]
+    pub fn fact(&self, heap: &Bump, key: CacheHashKey, depth: u8) -> Option<Fact> {
+        let shared = self.shared.as_ref()?;
+        let entry = entry(&shared.entries, heap, key.words(), NIL);
+        if depth > 0 {
+            // Before the value, so who finds that finds this.
+            entry.set_depth(u32::from(depth));
+        }
+        Some(entry.value())
+    }
+
+    /// `Table::insert`.
+    #[inline]
+    #[must_use = "the key can have another value"]
+    pub fn insert(&mut self, heap: &Bump, key: CacheHashKey, depth: u8, value: TypeId) -> TypeId {
+        match self.fact(heap, key, depth) {
+            Some(fact) if value.is_some() => TypeId::from_bits(fact.publish(value.to_bits())),
+            Some(_) => value,
+            None => {
+                self.own.insert(key, (value, depth));
+                value
+            }
+        }
+    }
+
+    /// `Table::insert_own`.
+    #[inline]
+    pub fn insert_own(&mut self, key: CacheHashKey, depth: u8, value: TypeId) {
+        if self.shared.is_none() {
+            self.own.insert(key, (value, depth));
+        }
+    }
+}
+
+#[inline(never)]
+fn find_entry(entries: &HandleSet<Entry>, key: [u64; 2]) -> Entry {
+    entries.find(hash(key), |entry| entry.has(key))
 }
 
 /// The entry of `key`. A new one gets `value`.

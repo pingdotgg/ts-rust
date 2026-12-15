@@ -33,7 +33,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Instantiations, Table};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -64,6 +64,11 @@ pub trait Slot: Copy {
     fn publish(self, c: &mut Checker, value: Self::Value) -> Self::Value {
         self.complete(c, value);
         value
+    }
+    /// As `load`, or nil. When another thread commits a value for the slot
+    /// now, this waits for it.
+    fn settled(self, c: &Checker) -> Self::Value {
+        self.load(c).unwrap_or(Self::Value::from_bits(0))
     }
 
     /// The slot, as a value for the private list.
@@ -111,6 +116,9 @@ impl<T: Word> Slot for Fact<T> {
     #[inline(always)]
     fn publish(self, _: &mut Checker, value: T) -> T {
         Fact::publish(self, value)
+    }
+    fn settled(self, _: &Checker) -> T {
+        self.published()
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -166,6 +174,14 @@ macro_rules! slot_kinds {
                 match self {
                     Self::Field(fact) => from(fact, c),
                     $(Self::$kind(slot) => from(slot, c),)*
+                }
+            }
+
+            /// `Slot::settled`.
+            fn settled(self, c: &Checker) -> u32 {
+                match self {
+                    Self::Field(fact) => fact.settled(c),
+                    $(Self::$kind(slot) => slot.settled(c).to_bits(),)*
                 }
             }
 
@@ -271,11 +287,6 @@ macro_rules! fact_maps {
 }
 
 fact_maps! {
-    /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
-    /// `ConditionalRoot.instantiations` of each target, by
-    /// `instantiation_key`.
-    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>,
-        |key| hash_code(Kind::Instantiation, key);
     /// Go `cachedTypes`.
     CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
         |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
@@ -412,7 +423,13 @@ impl Slot for Members {
         if commit(&mut [value.claim(self.0)]) {
             self.complete(c, value);
         }
-        // Another thread can be between its two steps.
+        self.settled(c)
+    }
+    fn settled(self, _: &Checker) -> ResolvedMembers {
+        if !self.0.has_claimed_members() {
+            return ResolvedMembers::NIL;
+        }
+        // The other thread can be between its two steps.
         wait_for(|| Some(self.0.known_members()).filter(|members| members.is_some()))
     }
     #[inline(always)]
@@ -422,6 +439,42 @@ impl Slot for Members {
     #[inline(always)]
     fn code(self) -> u64 {
         object_code(Kind::Members, self.0.bits())
+    }
+}
+
+/// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
+/// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
+/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instantiation(pub CacheHashKey, pub u8);
+
+impl Slot for Instantiation {
+    type Value = TypeId;
+    #[inline(always)]
+    fn load(self, c: &Checker) -> Option<TypeId> {
+        Some(c.frames.instantiations.get(self.0)?.0)
+    }
+    #[inline(always)]
+    fn store(self, c: &mut Checker, value: TypeId) {
+        let _ = (c.frames.instantiations).insert(&c.heap, self.0, self.1, value);
+    }
+    fn write(self, c: &Checker, value: TypeId) -> Option<Write<'static>> {
+        let fact = (c.frames.instantiations).fact(&c.heap, self.0, self.1)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, c: &mut Checker, value: TypeId) {
+        (c.frames.instantiations).insert_own(self.0, self.1, value);
+    }
+    fn publish(self, c: &mut Checker, value: TypeId) -> TypeId {
+        (c.frames.instantiations).insert(&c.heap, self.0, self.1, value)
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::Instantiation(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        hash_code(Kind::Instantiation, self.0)
     }
 }
 
@@ -675,6 +728,9 @@ macro_rules! node_slots {
             fn publish(self, c: &mut Checker, value: $value) -> $value {
                 c.links.$table.make(&c.heap, self.0.id()).publish(value)
             }
+            fn settled(self, c: &Checker) -> $value {
+                c.links.$table.find(self.0.known_id()).published()
+            }
             #[inline(always)]
             fn place(self) -> Place {
                 Place::$kind(self)
@@ -734,6 +790,7 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
+    instantiations: Instantiations,
 }
 
 /// A computation between `begin` and `end`.
@@ -755,6 +812,7 @@ impl Frames {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
             maps: Maps::new(on),
+            instantiations: Instantiations::new(on),
         }
     }
 
@@ -763,6 +821,7 @@ impl Frames {
     pub(super) fn share(&self) -> Self {
         Self {
             maps: self.maps.share(),
+            instantiations: self.instantiations.share(),
             ..Self::new(self.values.is_on())
         }
     }
@@ -828,6 +887,16 @@ impl Checker {
 
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.low() != FINAL && value.to_bits() != 0 {
+            self.close_inference_contexts(self.frames.values.start());
+            if self.frames.values.end_alone(slot.code()) {
+                let known = self.publish_one(slot, value);
+                if known.to_bits() != value.to_bits() {
+                    self.lose_memos();
+                }
+                return known;
+            }
+        }
         let value = self.set_shared(slot, value);
         if self.end_shared(Some(slot.place())) {
             self.get(slot)
@@ -960,6 +1029,8 @@ impl Checker {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
             let known: Vec<bool> = known.collect();
             self.frames.values.lose(group, &known);
+        } else {
+            self.frames.values.drop_lost(group);
         }
         self.lose_memos();
     }
@@ -1007,9 +1078,16 @@ impl Checker {
     /// True when the statement is lost.
     fn end_statement(&mut self, statement: Statement) -> bool {
         self.close_inference_contexts(self.frames.values.start());
-        let lost = match self.frames.values.end_statement(statement) {
+        let mixed = self.frames.values.first_mixed(|place| place.settled(self));
+        let lost = match self.frames.values.end_statement(statement, mixed) {
             Ended::Final => false,
-            Ended::Group(group) => !self.publish(&group.values),
+            Ended::Group(group) => {
+                let lost = !self.publish(&group.values);
+                if lost {
+                    self.frames.values.drop_lost(group);
+                }
+                lost
+            }
             Ended::Lost => true,
         };
         if lost {
@@ -1108,6 +1186,23 @@ impl Checker {
         } else {
             0
         })
+    }
+
+    /// The type of an instantiation, or nil, and the depth of its evaluation.
+    #[inline]
+    pub(super) fn get_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
+        match self.frames.instantiations.get(key) {
+            Some(known) if known.0.is_some() => known,
+            _ => {
+                let slot = Instantiation(key, 0);
+                let t = self.get_private(slot);
+                let depth = match self.frames.values.place(slot.code()) {
+                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    _ => 0,
+                };
+                (t, depth)
+            }
+        }
     }
 
     /// Gives a fact its value, and gives back the value that the slot has

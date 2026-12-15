@@ -75,8 +75,15 @@ impl Checker {
                 t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
             ),
         );
-        let mut result = self.get(Instantiation(key));
+        let mut result = self.known_instantiation(key);
         if result.is_some() {
+            // Its mapper holds the `m` of its first creator (checker.go:22899).
+            if target
+                .object_flags()
+                .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+            {
+                self.first_decides();
+            }
             return result;
         }
         // Go adds the target as the instantiation with its own type
@@ -85,7 +92,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        let _ = self.set_final(Instantiation(own_key), target);
+        let _ = self.set_final(Instantiation(own_key, 0), target);
         if key == own_key {
             return target;
         }
@@ -100,18 +107,20 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        let outer = self.begin_instantiation();
         // PORT: Go sets the flags after the type is in its map. Other threads
         // must not find it without them: they would compute them in another way.
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
             #[cfg(debug_assertions)]
             self.note_call(
-                Instantiation(key),
+                Instantiation(key, 0),
                 Call::ObjectType(target, new_mapper, new_alias),
             );
-            let frame = self.begin_fact(Instantiation(key));
+            let frame = self.begin_fact(Instantiation(key, 0));
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             self.carry_type_variable_flags(result, &type_arguments);
-            self.finish(frame, Instantiation(key), result)
+            let slot = self.end_instantiation(outer, key);
+            self.finish(frame, slot, result)
         } else {
             // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -120,7 +129,8 @@ impl Checker {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
             self.carry_type_variable_flags(result, &type_arguments);
-            self.set(Instantiation(key), result)
+            let slot = self.end_instantiation(outer, key);
+            self.set(slot, result)
         }
     }
 
@@ -389,9 +399,10 @@ impl Checker {
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),
             );
-            let slot = Instantiation(key);
-            let mut result = self.get(slot);
+            let slot = Instantiation(key, 0);
+            let mut result = self.known_instantiation(key);
             if result.is_nil() {
+                let outer = self.begin_instantiation();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
                 #[cfg(debug_assertions)]
@@ -439,6 +450,7 @@ impl Checker {
                 } else {
                     result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
+                let slot = self.end_instantiation(outer, key);
                 result = self.finish(frame, slot, result);
             }
             return result;

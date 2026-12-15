@@ -414,8 +414,9 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
+                // `invoke_once` has made the heights.
                 entry.steps =
-                    prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
+                    prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
             }
         }
         self.types.push(t);
@@ -777,7 +778,7 @@ impl Checker {
                         };
                         if !candidates.contains(&candidate) {
                             inference.add_candidate(&self.inference_heap, candidate, contra);
-                            clear_cached_inferences(n.inferences);
+                            self.inference_changed(n);
                         }
                     }
                     if !n.priority.intersects(InferencePriority::RETURN_TYPE)
@@ -786,7 +787,7 @@ impl Checker {
                         && !self.is_type_parameter_at_top_level(n.original_target, target, 0)
                     {
                         inference.set_top_level(false);
-                        clear_cached_inferences(n.inferences);
+                        self.inference_changed(n);
                     }
                 }
                 {
@@ -1107,6 +1108,11 @@ impl Checker {
             // PORT: perf. Each stack entry keeps its recursion ids, so the
             // deeply nested checks below compare ids instead of reading
             // every entry's type again (see `inference_stack_ids`).
+            if self.shared_rules.heights {
+                // The stacks compare the numbers of their types.
+                self.type_height(source);
+                self.type_height(target);
+            }
             let first = s.source_stack.set_ids.len();
             let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
             s.source_stack.push_ids(source, ids, first);
@@ -1116,13 +1122,20 @@ impl Checker {
         }
         if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
             n.expanding_flags |= ExpandingFlags::SOURCE;
+        } else {
+            n.expanding_flags |= self.unsure_source(n.expanding_flags, &n.source_stack.types, 2);
         }
         if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
             n.expanding_flags |= ExpandingFlags::TARGET;
+        } else {
+            n.expanding_flags |= self.unsure_target(n.expanding_flags, &n.target_stack.types, 2);
         }
         let expanding_flags = n.expanding_flags;
-        if expanding_flags != ExpandingFlags::BOTH {
+        if !expanding_flags.contains(ExpandingFlags::BOTH) {
             self.infer_action(n, (key, action));
+            if expanding_flags.is_unsure() {
+                n.inference_priority = InferencePriority::UNSURE;
+            }
         } else {
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1137,6 +1150,15 @@ impl Checker {
             s.visited.insert(key, inference_priority);
             s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
         }
+    }
+
+    /// After a change of an inference of `n`. With other first creators, Go
+    /// would not infer here (`ExpandingFlags::is_unsure`).
+    fn inference_changed(&mut self, n: &InferenceState) {
+        if n.expanding_flags.is_unsure() {
+            self.first_decides();
+        }
+        clear_cached_inferences(n.inferences);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
@@ -1229,13 +1251,14 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                if t.id() >= last_type_id {
+                let id = t.number();
+                if id >= last_type_id {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last_type_id = t.id();
+                last_type_id = id;
             }
         }
         false
@@ -1509,6 +1532,7 @@ impl Checker {
             // so they live on the stack up to 16 and 8 entries.
             let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
             let mut inference_circularity = false;
+            let mut unsure = false;
             // First infer to types that are not naked type variables. For each source type we
             // track whether inferences were made from that particular type to some target with
             // equal priority (i.e. of equal quality) to what we would infer for a naked type
@@ -1528,6 +1552,7 @@ impl Checker {
                         }
                         inference_circularity = inference_circularity
                             || s.inference_priority == InferencePriority::CIRCULARITY;
+                        unsure |= s.inference_priority == InferencePriority::UNSURE;
                         s.inference_priority =
                             std::cmp::min(s.inference_priority, save_inference_priority);
                     }
@@ -1553,6 +1578,9 @@ impl Checker {
             // encountered above (meaning we explored the types fully), create a union of the source
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
+            if type_variable_count == 1 && unsure {
+                self.first_decides();
+            }
             if type_variable_count == 1 && !inference_circularity {
                 let mut unmatched: SmallVec<[TypeId; 8]> = SmallVec::new();
                 for (i, &s) in sources.iter().enumerate() {
@@ -2486,7 +2514,7 @@ mod tests {
         (1..=count)
             .map(|id| {
                 let t = TypeId::alloc(heap);
-                t.set_id(id);
+                t.set_number(id);
                 t
             })
             .collect()
@@ -2637,13 +2665,13 @@ mod tests {
         let mut last = 0;
         for (&t, entry) in stack.types.iter().zip(&stack.entries) {
             if entry.id == probe {
-                if t.id() >= last {
+                if t.number() >= last {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last = t.id();
+                last = t.number();
             }
         }
         false

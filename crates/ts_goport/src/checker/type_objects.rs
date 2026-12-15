@@ -37,8 +37,11 @@ heap_struct! {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
         object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS;
-        /// The number of this type in its checker, from 1 in creation order.
-        id, set_id: u32 = 8;
+        /// The number of this type in its checker, from 1 in creation order
+        /// (`id`). With `SharedRules::heights` the height of this type and
+        /// `IS_HEIGHT`, or 0 before the first question for it
+        /// (`Checker::type_height`).
+        number, set_number: u32 = 8;
         symbol, set_symbol: SymbolId = 12;
         alias, set_alias: TypeAliasId = 16;
         /// The Go struct of the data (`TypeKind`).
@@ -46,6 +49,23 @@ heap_struct! {
         /// `LiteralType`: which field holds Go `value` (`literal_value`).
         literal_kind, set_literal_kind: LiteralKind = 21;
         // 22: the bits below.
+    }
+}
+
+heap_struct! {
+    /// PORT: no Go type. From what the checker made an object type.
+    pub struct MadeFrom: (16) {
+        /// The left type of a spread, or the type before it was widened,
+        /// made regular or lost some members.
+        left, set_left: TypeId = 0;
+        /// The right type of a spread, or nil.
+        right, set_right: TypeId = 4;
+        /// The number of the type among those that one call of
+        /// `getSpreadType` or `getRestType` made from unions, or 0.
+        place, set_place: u32 = 8;
+        /// The binding pattern whose type this is, or nil. Such a type has no
+        /// symbol.
+        pattern, set_pattern: Node = 12;
     }
 }
 
@@ -80,6 +100,10 @@ kind_fields! {
     name, set_name: Name = 24;
 
     // Go: checker/types.go:1106 ConstrainedType
+    /// Not in Go. Shared rule `depth`: how many levels of constraints are
+    /// below this type (`base_constraint_in_chain`). The offset of
+    /// `literal_kind`. KINDS: as `resolved_base_constraint`.
+    base_constraint_depth, set_base_constraint_depth: u8 = 21;
 
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.
@@ -107,6 +131,9 @@ kind_fields! {
     /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
     /// InstantiationExpression.
     node, set_node: Node = 60;
+    /// PORT: no Go field. From what the checker made this type and its
+    /// members (`compare_made_types`), or nil. KINDS: Object.
+    made_from, set_made_from: MadeFrom = 60;
     // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
     /// Type parameters (outer + local + thisType).
     all_type_parameters, set_all_type_parameters: List<TypeId> = 64;
@@ -293,9 +320,13 @@ heap_bits! {
     // TypeParameter
     is_this_type, set_is_this_type = 0;
     is_distributed, set_is_distributed = 1;
-    /// PORT: `getRestrictiveTypeParameter` made it. A type parameter is never
-    /// a mapped type, so this can be the bit of `contains_error`.
+    /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
+    /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
+    // Object
+    /// PORT: no Go field. The constructor of the type set its members, so they
+    /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.
+    has_given_members, set_has_given_members = 1;
     // Mapped
     contains_error, set_contains_error, put_contains_error = 2;
     // Tuple
@@ -375,6 +406,13 @@ impl TypeId {
         } else {
             ResolvedMembers::NIL
         }
+    }
+
+    /// True when `known_members` has them, or another thread is before the
+    /// second step (`ResolvedMembers::publish`).
+    pub(super) fn has_claimed_members(self) -> bool {
+        let signatures: Fact<List<SignatureId>> = Fact::at(self.bits(), SIGNATURES);
+        signatures.published().is_some()
     }
 }
 
@@ -696,6 +734,21 @@ casts! {
 // ── Methods of the Go structs ─────────────────────────────────────────
 
 impl TypeId {
+    /// The bit of `number` that says: a height, not an id.
+    pub const IS_HEIGHT: u32 = 1 << 31;
+
+    // Go: checker/types.go:827 (*Type).Id
+    /// The name of this type in trace files and in the API. Two types never
+    /// have the same one. With heights it is the handle, which has no order.
+    pub fn id(self) -> u32 {
+        let number = self.number();
+        if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {
+            number
+        } else {
+            self.bits()
+        }
+    }
+
     /// A new type of `kind`, all fields but the kind zero. Only the checker
     /// makes types (`Checker::new_type`): it gives each one its id.
     #[inline]

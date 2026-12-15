@@ -181,13 +181,25 @@ impl Checker {
         let source_stack = self.reverse_mapped_source_stack.clone();
         if self.is_deeply_nested_type(source, &source_stack, 2) {
             self.reverse_expanding_flags |= ExpandingFlags::SOURCE;
+        } else {
+            let flags = self.reverse_expanding_flags;
+            self.reverse_expanding_flags = flags | self.unsure_source(flags, &source_stack, 2);
         }
         let target_stack = self.reverse_mapped_target_stack.clone();
         if self.is_deeply_nested_type(target, &target_stack, 2) {
             self.reverse_expanding_flags |= ExpandingFlags::TARGET;
+        } else {
+            let flags = self.reverse_expanding_flags;
+            self.reverse_expanding_flags = flags | self.unsure_target(flags, &target_stack, 2);
         }
         let mut t = TypeId::NIL;
-        if self.reverse_expanding_flags != ExpandingFlags::BOTH {
+        // The result stays in the cache, but the types around the first
+        // question decide if it is cut.
+        let expanding = self.reverse_expanding_flags.contains(ExpandingFlags::BOTH);
+        if expanding || self.reverse_expanding_flags.is_unsure() {
+            self.first_decides();
+        }
+        if !expanding {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);
         } else {
             self.depends_on(self.reverse_mapped_start);
@@ -716,6 +728,7 @@ impl Checker {
                     ],
                 );
             }
+            self.reach_limit();
             let source_string = self.type_to_string(source);
             let target_string = self.type_to_string(target);
             let diagnostic = new_diagnostic_for_node(
