@@ -322,7 +322,7 @@ impl Checker {
                     )));
                 }
             }
-            self.add_diagnostic(err);
+            self.add_diagnostic_then_related(err);
             if data.resolved_base_constructor_type().is_nil() {
                 data.set_resolved_base_constructor_type(self.error_type);
             }

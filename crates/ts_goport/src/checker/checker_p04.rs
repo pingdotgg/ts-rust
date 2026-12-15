@@ -1160,7 +1160,7 @@ impl Checker {
                             diag::The_implementation_signature_is_declared_here,
                             args![],
                         )));
-                        self.add_diagnostic(d);
+                        self.add_diagnostic_then_related(d);
                         break;
                     }
                 }

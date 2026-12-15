@@ -264,7 +264,7 @@ impl Checker {
                         }
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             } else {
                 let mut identifier_text = symbol.name().to_string();
                 if is_identifier(error_node) {
@@ -370,7 +370,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                         if is_type
                             && node.kind() == SyntaxKind::ImportEqualsDeclaration
@@ -418,7 +418,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                     }
                     _ => {}

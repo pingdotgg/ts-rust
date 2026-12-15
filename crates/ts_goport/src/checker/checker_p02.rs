@@ -1613,7 +1613,7 @@ impl Checker {
                     type_only_declaration,
                     &name,
                 );
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         // Look at 'compilerOptions.isolatedModules' and not 'getIsolatedModules(...)' (which considers 'verbatimModuleSyntax')
@@ -1722,7 +1722,7 @@ impl Checker {
                     diag::X_0_is_declared_here,
                     args![declaration_name],
                 )));
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
     }

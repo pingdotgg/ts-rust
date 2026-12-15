@@ -888,7 +888,7 @@ impl Checker {
                     related_message,
                     args![name_text],
                 )));
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
                 break;
             }
             if is_identifier(name) {
@@ -1103,7 +1103,7 @@ impl Checker {
                     )));
                 }
             }
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         }
     }
 
@@ -1624,7 +1624,7 @@ impl Checker {
                     args![suggestion_name],
                 )));
             }
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         } else {
             if module_symbol
                 .exports()

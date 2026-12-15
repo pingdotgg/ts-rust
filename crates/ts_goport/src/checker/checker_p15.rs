@@ -557,10 +557,6 @@ impl Checker {
                     // Go's `left.Name()` holds the class's symbol id, which
                     // Go prints here (`go_symbol_name`).
                     let left_name = go_symbol_name(left);
-                    // PORT: Go calls `c.error` (which adds the diagnostic) and then
-                    // mutates the returned `*ast.Diagnostic` with `AddRelatedInfo`.
-                    // Diagnostics are owned values here, so the related info is
-                    // attached before the diagnostic is added. The result is the same.
                     let mut diagnostic = new_diagnostic_for_node(
                         left.value_declaration(),
                         diag::X_0_is_specified_more_than_once_so_this_usage_will_be_overwritten,
@@ -571,7 +567,7 @@ impl Checker {
                         diag::This_spread_always_overwrites_this_property,
                         args![],
                     )));
-                    self.add_diagnostic(diagnostic);
+                    self.add_diagnostic_then_related(diagnostic);
                 }
             }
         }
@@ -1753,6 +1749,16 @@ impl Checker {
             return Some(self.diagnostics.add(diagnostic));
         }
         None
+    }
+
+    /// `add_diagnostic` where Go adds the related information to the diagnostic
+    /// that `c.error` returns. The stored one has it by then. So Go stores an
+    /// equal error again when it comes again, and the sort joins the two.
+    pub fn add_diagnostic_then_related(&mut self, mut diagnostic: Diagnostic) {
+        let related = std::mem::take(&mut diagnostic.related_information);
+        if let Some(stored) = self.add_diagnostic(diagnostic) {
+            stored.related_information.extend(related);
+        }
     }
 
     // Go: checker/checker.go:14262 addSuggestionDiagnostic
