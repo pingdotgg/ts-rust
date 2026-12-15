@@ -925,7 +925,7 @@ pub struct Checker {
     /// `contextual_infos` popped, or the zero value.
     pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
-    pub awaited_type_stack: Vec<(TypeId, Time)>,
+    pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
     pub reverse_mapped_target_stack: Vec<TypeId>,
     /// The start of the first computation on these stacks.
