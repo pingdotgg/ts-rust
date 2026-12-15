@@ -150,8 +150,17 @@ impl Checker {
     // Go: checker/checker.go:20048 resolveDeclaredMembers
     pub fn resolve_declared_members(&mut self, t: TypeId) -> DeclaredMembers {
         let slot = t.as_interface_type().resolved_declared_members();
-        let known = self.get(slot);
+        let mut known = self.get_final(slot);
         if known.is_some() {
+            return known;
+        }
+        known = self.get(slot);
+        if known.is_some() {
+            if self.is_unfinished(slot) {
+                // The type of an index signature asks for the members that
+                // shall have it. Who starts with the type gets another answer.
+                self.reach_limit();
+            }
             return known;
         }
         let frame = self.begin_fact(slot);
@@ -162,7 +171,7 @@ impl Checker {
         let declared = DeclaredMembers::alloc(&self.heap);
         // A reentrant call sees what is there. As in Go that is an answer of
         // the inner call until there is a new one.
-        self.show_cycle(slot, declared);
+        self.show_part(slot, declared);
         declared.set_members(members);
         declared.set_call_signatures(inner.call_signatures());
         declared.set_construct_signatures(inner.construct_signatures());
