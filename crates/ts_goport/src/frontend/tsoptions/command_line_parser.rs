@@ -185,9 +185,9 @@ impl CommandLineParser {
     // each return. Go calls `p.fs.UseCaseSensitiveFileNames()` on a nil `fs`
     // and panics; so does this.
     pub fn parse_response_file(&mut self, file_name: &str, fs: Option<&dyn Fs>) {
-        let file_name = get_normalized_absolute_path(file_name, &self.current_directory);
+        let typed_file_name = get_normalized_absolute_path(file_name, &self.current_directory);
         let path = to_path(
-            &file_name,
+            &typed_file_name,
             &self.current_directory,
             fs.expect("nil pointer dereference: fs")
                 .use_case_sensitive_file_names(),
@@ -198,7 +198,7 @@ impl CommandLineParser {
         self.response_file_stack.insert(path.clone());
 
         let (file_contents, errors) = try_read_file(
-            &file_name,
+            &typed_file_name,
             &mut |file_name: &str| {
                 let Some(fs) = fs else {
                     return (String::new(), false);
@@ -237,7 +237,7 @@ impl CommandLineParser {
                 } else {
                     self.errors.push(new_compiler_diagnostic(
                         diag::Unterminated_quoted_string_in_response_file_0,
-                        args![&file_name],
+                        args![file_name],
                     ));
                 }
             } else {
