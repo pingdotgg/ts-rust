@@ -1207,8 +1207,16 @@ mod tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn freeze_gives_the_unused_pages_back() {
-        let heap = Bump::with_owner(7);
-        heap.reserve(9 * PAGE);
+        // The first chunks can be pages that other tests gave back.
+        let heap = loop {
+            let heap = Bump::with_owner(7);
+            heap.reserve(9 * PAGE);
+            let end = heap.end.get() / PAGE_UNITS;
+            if THREAD_RUN.with(|run| run.next.get()) == end {
+                break heap;
+            }
+            heap.leak();
+        };
         let page = fill(&heap, 10)[0] / PAGE_UNITS;
         assert_eq!(owner((page + 1) * PAGE_UNITS), 7);
         let kept = heap.freeze();
