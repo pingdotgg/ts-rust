@@ -1216,6 +1216,11 @@ impl Checker {
         // that type may need further reduction to remove empty intersections.
         let reduced = self.get_reduced_type(t);
         let apparent = self.get_apparent_type(reduced);
+        // A global type is nil while the checker is made, and import
+        // attributes in a global augmentation can be checked by then.
+        if apparent.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         self.get_reduced_type(apparent)
     }
 

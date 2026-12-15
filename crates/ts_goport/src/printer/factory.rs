@@ -2057,7 +2057,9 @@ mod tests {
             std::panic::catch_unwind(AssertUnwindSafe(|| f.update_outer_expression(outer, inner)))
                 .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
+            payload
+                .downcast_ref::<crate::core::GoPanic>()
+                .map(|panic| panic.message.as_str()),
             Some("Unexpected outer expression kind: KindIdentifier")
         );
     }

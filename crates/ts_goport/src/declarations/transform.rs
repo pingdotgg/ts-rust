@@ -935,7 +935,7 @@ fn has_internal_annotation(comment_range: &CommentRange, source_file: Node) -> b
 fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
     Rc::new(
         |_result: &SymbolAccessibilityResult| -> Option<SymbolAccessibilityDiagnostic> {
-            panic!("Diagnostic emitted without context")
+            go_panic("Diagnostic emitted without context".to_string())
         },
     )
 }

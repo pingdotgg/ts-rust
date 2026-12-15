@@ -197,11 +197,13 @@ impl<'a, C> NodeVisitor<'a, C> {
         if visited.is_some() && visited.kind() == SyntaxKind::SyntaxList {
             let nodes = visited.syntax_children();
             if nodes.len() != 1 {
-                panic!("Expected only a single node to be written to output");
+                go_panic("Expected only a single node to be written to output".to_string());
             }
             visited = nodes.get(0);
             if visited.is_some() && visited.kind() == SyntaxKind::SyntaxList {
-                panic!("The result of visiting and lifting a Node may not be SyntaxList");
+                go_panic(
+                    "The result of visiting and lifting a Node may not be SyntaxList".to_string(),
+                );
             }
         }
         visited

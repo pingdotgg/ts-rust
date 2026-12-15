@@ -31,7 +31,7 @@ impl Checker {
 
     // Go: checker/checker.go:19076 getOptionalType
     pub fn get_optional_type(&mut self, t: TypeId, is_property: bool) -> TypeId {
-        debug_assert!(self.strict_null_checks);
+        go_assert!(self.strict_null_checks);
         let missing_or_undefined = if is_property {
             self.undefined_or_missing_type
         } else {
