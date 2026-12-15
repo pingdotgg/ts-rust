@@ -47,14 +47,19 @@ impl IndexTable {
     /// A copy with its pages in `heap`.
     #[must_use]
     pub fn copy(&self, heap: &Bump) -> Self {
-        let mut copy = Self::default();
-        for index in 0..self.pages.len() as u32 * PAGE_LEN {
-            let value = self.get(index);
-            if value != 0 {
-                copy.set(heap, index, value);
+        let copy = |&page: &u32| {
+            if page == NIL {
+                return NIL;
             }
+            let new = heap.alloc_bytes(PAGE_LEN as usize * 4);
+            for i in 0..PAGE_LEN as usize {
+                raw::store32(new, i * 4, raw::load32(page, i * 4));
+            }
+            new
+        };
+        Self {
+            pages: self.pages.iter().map(copy).collect(),
         }
-        copy
     }
 }
 

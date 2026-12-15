@@ -56,6 +56,10 @@ pub fn get_symbol_id(symbol: SymbolId) -> u64 {
 fn symbol_id_or(symbol: SymbolId, give: impl FnOnce() -> u32) -> u64 {
     let mut id = symbol.go_id();
     if id == 0 {
+        if symbol.is_nil() {
+            // Go loads `symbol.id`.
+            crate::core::go_nil_dereference_at(0x8);
+        }
         id = symbol.publish_go_id(give());
     }
     u64::from(id & !BLOCK_ID) + u64::from(id >> 31) * BLOCK_ID_OFFSET

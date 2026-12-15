@@ -73,6 +73,8 @@ pub struct LinkStore<V> {
     /// The place in `values`, from 1.
     places: IndexTable,
     values: Vec<V>,
+    /// The places of nodes that were freed.
+    free: Vec<usize>,
     /// The memory of the tables.
     heap: Bump,
 }
@@ -81,14 +83,20 @@ impl<V: Default> LinkStore<V> {
     // Go: core/linkstore.go:8 (*LinkStore).Get
     /// The value of `node`, made when it has none.
     pub fn get(&mut self, node: Node) -> &mut V {
-        let mut place = self.place(node);
-        if place == 0 {
-            self.values.push(V::default());
-            place = self.values.len();
-            let index = self.nodes.give(&self.heap, node);
-            self.places.set(&self.heap, index, place as u32);
-        }
+        let place = self.place(node);
+        let place = if place != 0 { place } else { self.add(node) };
         &mut self.values[place - 1]
+    }
+
+    #[inline(never)]
+    fn add(&mut self, node: Node) -> usize {
+        let place = self.free.pop().unwrap_or_else(|| {
+            self.values.push(V::default());
+            self.values.len()
+        });
+        let index = self.nodes.give(&self.heap, node);
+        self.places.set(&self.heap, index, place as u32);
+        place
     }
 
     // Go: core/linkstore.go:18 (*LinkStore).Has
@@ -120,8 +128,9 @@ impl<V: Default> LinkStore<V> {
             let place = self.place(node);
             if place != 0 {
                 self.values[place - 1] = V::default();
+                self.free.push(place);
+                self.nodes.others.remove(&node);
             }
-            self.nodes.others.remove(&node);
         }
     }
 }
@@ -133,7 +142,66 @@ impl<V: Clone> Clone for LinkStore<V> {
             nodes: self.nodes.copy(&heap),
             places: self.places.copy(&heap),
             values: self.values.clone(),
+            free: self.free.clone(),
             heap,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::synthetic::SYNTHETIC_NODE_FILE;
+    use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
+    use crate::prelude::ScriptKind;
+
+    fn synthetic(n: u64) -> Node {
+        Node((SYNTHETIC_NODE_FILE as u64) << 32 | n)
+    }
+
+    /// `get` makes a default value. `has` and `try_get` see only nodes with
+    /// a value: not another node of the file, a node of another file, a
+    /// synthetic node or nil. A copy has its own values.
+    #[test]
+    fn link_store_pages_keep_records_by_key() {
+        let [first, second] = ["let a; let b; let c;", "let d;"].map(|text| {
+            let options = SourceFileParseOptions {
+                file_name: "/a.ts".to_string(),
+                ..Default::default()
+            };
+            parse_source_file(&options, text, ScriptKind::TS).root
+        });
+        let nodes = [&first.statements()[..], &second.statements()[..], &[synthetic(5), synthetic(6), Node::NIL]].concat();
+        let mut store = LinkStore::<u32>::default();
+        for (i, &node) in nodes.iter().enumerate() {
+            assert!(!store.has(node) && store.try_get(node).is_none(), "{i}");
+            assert_eq!(*store.get(node), 0);
+            *store.get(node) = i as u32 + 7;
+            assert!(store.has(node));
+        }
+        let copy = store.clone();
+        *store.get(nodes[0]) = 1;
+        assert_eq!(store.try_get(nodes[0]), Some(&1));
+        for (i, &node) in nodes.iter().enumerate() {
+            assert_eq!(copy.try_get(node), Some(&(i as u32 + 7)));
+        }
+    }
+
+    /// `forget` drops the values of the freed nodes only, and a new node
+    /// does not get the value of a freed one.
+    #[test]
+    fn link_store_remove_keeps_the_other_records() {
+        let mut store = LinkStore::<u32>::default();
+        for n in 1..8 {
+            *store.get(synthetic(n)) = n as u32;
+        }
+        store.forget([2, 7, 2, 90].map(synthetic).into_iter());
+        for n in 1..8 {
+            let want = (![2, 7].contains(&n)).then_some(n as u32);
+            assert_eq!(store.try_get(synthetic(n)).copied(), want, "{n}");
+        }
+        assert_eq!([*store.get(synthetic(8)), *store.get(synthetic(2))], [0, 0]);
+        assert_eq!(store.try_get(synthetic(6)), Some(&6));
+        assert_eq!(store.values.len(), 7);
     }
 }

@@ -647,45 +647,99 @@ fn place_in<T: Default>(list: &mut Vec<T>, place: u32, set_place: impl FnOnce(u3
 mod tests {
     use super::*;
 
-    /// Each read of `ValueSymbolLinkStore` that Go makes gives the symbol
-    /// an id once, also when no record exists (`try_get_by_id`,
-    /// `has_by_id`: Go `TryGet` and `Has` key by the id). At the Go pin
-    /// (ts#64711) that id is a block id of the store's generator, not a
-    /// global id. A symbol with a global id keeps it. The port memo read
-    /// gives none. A second store (another checker) takes another block.
+    fn symbols<const N: usize>(heap: &Bump) -> [SymbolId; N] {
+        std::array::from_fn(|_| SymbolId::new(heap, SymbolFlags::NONE, "s"))
+    }
+
+    /// Each read that Go makes gives the symbol an id once. At the Go pin
+    /// (ts#64711) that id is a block id of the checker's generator, not a
+    /// global id. A symbol with a global id keeps it. A read that Go does
+    /// not make gives none. A second checker takes another block.
     #[test]
     fn each_go_read_gives_the_symbol_its_id_once() {
         let heap = Bump::new();
-        let [tried, had, got, inserted, memo, global, other] =
-            ["tried", "had", "got", "inserted", "memo", "global", "other"]
-                .map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
-        let mut store = ValueSymbolLinkStore::default();
-        assert!(store.try_get_by_id(tried).is_none());
-        assert!(!store.has_by_id(had));
-        store.get_by_id(got);
-        store.get_by_id(got);
-        assert!(store.try_get_by_id(got).is_some());
-        store.insert_new_by_id(inserted, ValueSymbolLinks::default());
-        assert!(store.try_get_without_id(memo).is_none());
+        let [first, second, new, memo, global, other] = symbols(&heap);
+        let links = Links::default();
+        links.value(&heap, first);
+        links.value(&heap, second);
+        links.value(&heap, first);
+        links.own_value(new);
+        links.of(&heap, memo);
         assert_eq!(memo.go_id(), 0, "the memo read gave none");
         let explicit = get_symbol_id(global);
         assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
-        store.get_by_id(global);
+        links.value(&heap, global);
         assert_eq!(get_symbol_id(global), explicit);
-        let first = get_symbol_id(tried);
-        assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
+        links.value(&heap, memo);
+        let id = get_symbol_id(first);
+        assert!(id >= BLOCK_ID_OFFSET && (id - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [had, got, inserted].map(get_symbol_id),
-            [first + 1, first + 2, first + 3],
-            "Get, TryGet and Has give block ids in read order"
+            [second, new, memo].map(get_symbol_id),
+            [id + 1, id + 2, id + 3],
+            "block ids in read order"
         );
-        let second = ValueSymbolLinkStore::default();
-        second.has_by_id(other);
+        let checker = Links::default();
+        checker.value(&heap, first);
+        checker.value(&heap, other);
+        assert_eq!(get_symbol_id(first), id);
         let other = get_symbol_id(other);
         assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
-        assert_ne!(other, first);
+        assert_ne!(other, id);
         // The text of a block id has 15 digits (late-bound names).
         assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
+    }
+
+    /// Each checker has its own links of a symbol, also of nil. The record
+    /// of a symbol that is gone is not read for a new symbol in its memory.
+    #[test]
+    fn two_checkers_have_their_own_links_of_a_symbol() {
+        let heap = Bump::new();
+        let [a, b] = symbols(&heap);
+        let checkers = [Links::default(), Links::default()];
+        let t = |i: usize| TypeId::of(i as u32 + 7);
+        for (i, links) in checkers.iter().enumerate() {
+            for symbol in [a, b, SymbolId::NIL] {
+                assert!(links.of(&heap, symbol).resolved_type().is_nil());
+                links.of(&heap, symbol).set_resolved_type(t(i));
+            }
+        }
+        for (i, links) in checkers.iter().enumerate() {
+            for symbol in [a, b, SymbolId::NIL] {
+                assert_eq!(links.of(&heap, symbol).resolved_type(), t(i));
+            }
+        }
+        assert_eq!(a.links().resolved_type(), t(0), "the first checker");
+        // As a new symbol that a third checker made in the memory of `a`.
+        a.links().set_state(0);
+        Links::default().own(a);
+        assert!(checkers[1].of(&heap, a).resolved_type().is_nil());
+        assert_eq!(checkers[1].of(&heap, b).resolved_type(), t(1));
+    }
+
+    /// The records of one symbol: each kind has its own, `find` makes none,
+    /// and a nil extra field makes none.
+    #[test]
+    fn a_chain_has_one_record_of_each_kind() {
+        let heap = Bump::new();
+        let [symbol] = symbols(&heap);
+        let links = Links::default().of(&heap, symbol);
+        links.set_name_type(&heap, TypeId::NIL);
+        assert!(links.extra().is_nil());
+        assert!(find::<LateBoundLinks>(links.extra()).is_nil());
+        links.set_name_type(&heap, TypeId::of(7));
+        let late: LateBoundLinks = find_or_add(&heap, links);
+        late.set_late_symbol(symbol);
+        links.set_write_type(&heap, TypeId::of(8));
+        assert_eq!(find::<LateBoundLinks>(links.extra()), late);
+        assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
+        assert_eq!(late.late_symbol(), symbol);
+        assert_eq!(
+            [links.name_type(), links.write_type(), links.containing_type()],
+            [7, 8, 0].map(TypeId::of)
+        );
+        links.set_name_type(&heap, TypeId::NIL);
+        assert!(links.name_type().is_nil());
+        assert!(find::<SpreadLinks>(links.extra()).is_nil());
     }
 
     /// The TS2322 message texts of `a.ts` (`source`) with `options`, in a
