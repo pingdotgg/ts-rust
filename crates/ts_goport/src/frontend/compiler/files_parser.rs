@@ -1196,9 +1196,14 @@ impl FilesParser {
                         }
                     }
 
-                    // The walk of a redirected task reads its sub task
-                    // (`add_include_reason`), so the list goes back.
-                    let sub_tasks = std::mem::take(&mut self.parser.tasks[id].sub_tasks);
+                    // A reference back to a redirected task reads its one sub
+                    // task (`add_include_reason`).
+                    let sub_tasks = &mut self.parser.tasks[id].sub_tasks;
+                    let sub_tasks = if redirected {
+                        sub_tasks.clone()
+                    } else {
+                        std::mem::take(sub_tasks)
+                    };
                     self.collect_files(&sub_tasks);
                     // PERF: nothing reads a task after its file is collected,
                     // so its maps move out of it.
@@ -1207,10 +1212,9 @@ impl FilesParser {
                     // as these are internal implementation details and should not contribute
                     // to the reasons for including files.
                     if redirected {
-                        task.sub_tasks = sub_tasks;
                         if !loader.opts.can_use_project_reference_source() {
                             let (file_name, output) =
-                                (task.normalized_file_path.clone(), task.sub_tasks[0].task);
+                                (task.normalized_file_path.clone(), sub_tasks[0].task);
                             self.output_file_to_project_reference_source
                                 .as_mut()
                                 .expect("outputFileToProjectReferenceSource is set when project reference source is not used")

@@ -58,7 +58,7 @@ impl FileIncludeKind {
 // `*automaticTypeDirectiveFileData`, a `tspath.Path` (the canonical file of
 // a content mapper supplemental file, tsgo#4712) or nil in an `any` field.
 // `None` is the Go nil (a default lib file reason has no index).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum FileIncludeData {
     #[default]
     None,
@@ -74,7 +74,7 @@ pub enum FileIncludeData {
 // `data any` with the typed fields `index`, `isDefaultLib`, `referencedFile`,
 // `automaticTypeDirective` and `canonicalSourceFile`; the port keeps one
 // typed enum (`FileIncludeData`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileIncludeReason {
     pub kind: FileIncludeKind,
     pub data: FileIncludeData,
@@ -89,7 +89,7 @@ pub fn new_file_include_reason(kind: FileIncludeKind, data: FileIncludeData) -> 
 
 // Go: fileInclude.go:38 referencedFileData
 // PORT: `synthetic` is `Node::NIL` for the Go nil.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedFileData {
     pub file: Path,
     pub index: i32,
@@ -146,7 +146,7 @@ impl ReferenceFileLocation {
 }
 
 // Go: fileInclude.go:72 automaticTypeDirectiveFileData
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomaticTypeDirectiveFileData {
     pub type_reference: String,
     pub package_id: PackageId,
