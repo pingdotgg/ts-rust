@@ -2008,8 +2008,8 @@ fn json_append_multiline_pieces(
             }
             _ => {
                 return Err(JsonError::new(format!(
-                    "invalid character {:?} at start of value",
-                    char::from(c)
+                    "invalid character {} at start of value",
+                    crate::gostd::strconv::quote_rune(char::from(c))
                 )));
             }
         }

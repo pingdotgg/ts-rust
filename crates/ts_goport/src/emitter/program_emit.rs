@@ -10,7 +10,7 @@ use crate::gostd::chan::{Receiver, sync_channel};
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
 use crate::frontend::outputpaths::ForceEmitPaths;
@@ -523,8 +523,10 @@ pub fn check_cannot_see_outputs() -> bool {
 /// check, as in Go (`emit_can_start_with_check`). For tests and timing on
 /// one binary. Read once.
 fn early_emit_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("GOPORT_EARLY_EMIT").as_deref() != Ok("0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_EMIT").as_deref() != Some("0")
+    )
 }
 
 /// Go `tr.Push(tracing.PhaseEmit, "emit", nil, true)` at the start of

@@ -44,16 +44,11 @@ pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of `packed`: an `.lzma` stream.
+/// The bytes of `packed`: an LZMA stream.
 #[cfg(target_family = "wasm")]
 #[must_use]
 pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    lzma_rust2::LzmaReader::new_mem_limit(packed, u32::MAX, None)
-        .and_then(|mut reader| reader.read_to_end(&mut bytes))
-        .expect("build.rs packs the data");
-    bytes
+    crate::unlzma::unlzma(packed)
 }
 
 /// The text of `packed`.

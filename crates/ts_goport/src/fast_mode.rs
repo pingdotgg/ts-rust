@@ -146,10 +146,15 @@ fn blank_flags(args: &mut [String], build: bool) -> bool {
 }
 
 /// True when fast mode is on: `--fast` (`take_flag`) or `GOPORT_FAST=1`.
+/// Never on wasm: fast mode is for many threads, and the module has no
+/// `--fast`.
 pub fn enabled() -> bool {
+    if cfg!(target_family = "wasm") {
+        return false;
+    }
     match STATE.load(Ordering::Relaxed) {
         0 => {
-            let on = std::env::var("GOPORT_FAST").as_deref() == Ok("1");
+            let on = crate::switch::var("GOPORT_FAST").as_deref() == Some("1");
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
@@ -160,9 +165,9 @@ pub fn enabled() -> bool {
 /// A part switch: `name=1` turns it on, `name=0` off, else it follows fast
 /// mode.
 pub fn part(name: &str) -> bool {
-    match std::env::var(name).as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
+    match crate::switch::var(name).as_deref() {
+        Some("1") => true,
+        Some("0") => false,
         _ => enabled(),
     }
 }
@@ -170,7 +175,7 @@ pub fn part(name: &str) -> bool {
 /// True when the checkers share out the files while they check
 /// (`program/fast_check.rs`). Not in `tsc -b`, the LSP and the API server.
 pub fn shares_files() -> bool {
-    !cfg!(target_family = "wasm") && enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
+    enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.
@@ -182,7 +187,7 @@ pub fn check_as_go() {
 
 /// The seed of `GOPORT_FAST_SPLIT=random:<seed>`.
 pub fn random_split() -> Option<u64> {
-    let split = std::env::var("GOPORT_FAST_SPLIT").ok()?;
+    let split = crate::switch::var("GOPORT_FAST_SPLIT")?;
     split.strip_prefix("random:")?.parse().ok()
 }
 

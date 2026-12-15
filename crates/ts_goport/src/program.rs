@@ -408,12 +408,9 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    static ENV: OnceLock<Option<usize>> = OnceLock::new();
     let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
-        usize::MAX => *ENV.get_or_init(|| {
-            std::env::var("GOPORT_EMIT_THREADS")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
+        usize::MAX => crate::read_once!(Option<usize>, {
+            crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
         count => Some(count),
     };
@@ -656,8 +653,10 @@ impl TablesSlot {
 /// keeps its tables, as before lsshells M2a (for A/B runs, and as a field
 /// fallback). Read once.
 fn keep_version_tables() -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    *KEEP.get_or_init(|| std::env::var("GOPORT_KEEP_VERSION_TABLES").is_ok_and(|v| v == "1"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_KEEP_VERSION_TABLES").is_some_and(|v| v == "1")
+    )
 }
 
 thread_local! {
@@ -1187,9 +1186,8 @@ fn bind_thread_count(files: usize) -> usize {
     if let Some(count) = TEST_BIND_THREADS.get() {
         return count;
     }
-    if let Some(count) = std::env::var("GOPORT_BIND_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    if let Some(count) =
+        crate::switch::var("GOPORT_BIND_THREADS").and_then(|value| value.parse().ok())
     {
         return count;
     }
@@ -1563,7 +1561,7 @@ fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
 
 /// True when this process has no early bind: `GOPORT_EARLY_BIND=0`.
 fn early_bind_is_off() -> bool {
-    std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
+    crate::switch::var("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
 }
 
 /// Turns `bind_after_parse` on. Call it before the one load of a `tsc`

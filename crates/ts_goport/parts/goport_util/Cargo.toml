@@ -22,14 +22,11 @@ ryu-js = { version = "=1.0.2", features = ["small"] }
 # gostd/compress.rs (the one user of the deflate code on native).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-# packed.rs and frontend/bundled/embed.rs unpack what build.rs packs. This
-# LZMA decoder is about twice as fast as lzma-rs's on wasm (lib.dom and
-# lib.es5: about 20 ms, not 45 ms) and 7 KB larger.
-lzma-rust2 = { version = "=0.21.0", default-features = false, features = ["std"] }
-
+# build.rs packs data: with deflate for a native build, with LZMA for wasm
+# (src/packed.rs and src/unlzma.rs unpack it).
 [build-dependencies]
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
 lzma-rust2 = { version = "=0.21.0", default-features = false, features = ["std", "encoder", "optimization"] }
 
 # Native only (see ts_goport's Cargo.toml).
@@ -76,6 +73,9 @@ notify = { version = "=8.2.0", default-features = false }
 # Go build tag `noembed`: the lib files are read from next to the binary, not
 # embedded (src/frontend/bundled.rs). Build it through ts_goport's feature.
 noembed = []
+# wasm only: the embedder gives the file system (`osvfs::install_os_override`),
+# so the OS one is not in the module. ts_wasm turns it on.
+host-fs = []
 
 [lints]
 workspace = true

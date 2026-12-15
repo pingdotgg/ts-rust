@@ -23,8 +23,7 @@ use std::sync::OnceLock;
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
 // TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
+    crate::read_once!(bool, crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of

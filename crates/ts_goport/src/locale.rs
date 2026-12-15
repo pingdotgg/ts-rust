@@ -1237,8 +1237,8 @@ pub mod internal_language {
         /// Error implements the error interface.
         pub fn error(&self) -> String {
             format!(
-                "language: subtag {:?} is well-formed but unknown",
-                String::from_utf8_lossy(self.tag())
+                "language: subtag {} is well-formed but unknown",
+                crate::gostd::strconv::quote(&String::from_utf8_lossy(self.tag()))
             )
         }
     }

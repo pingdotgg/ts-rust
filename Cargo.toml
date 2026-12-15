@@ -35,11 +35,11 @@ lto = "fat"
 codegen-units = 1
 
 # Size profile for the wasm build (crates/ts_wasm, scripts/wasm/build.sh):
-# `cargo build --profile wasm --target wasm32-wasip1`. wasm cannot unwind,
-# so panics abort. Panic messages stay.
-# opt-level "z" is the smallest: 4.2 MB, where "s" with a lower inline
-# limit is 5.2 MB and checks 13 to 18% faster (scripts/wasm/build.sh tells how
-# to build that one).
+# the script adds the size settings that a profile cannot hold (its panics
+# are `immediate-abort`). wasm cannot unwind, so panics abort.
+# opt-level "z" is the smallest: 3.7 MB. With "s"
+# (CARGO_PROFILE_WASM_OPT_LEVEL=s) it is 5.4 MB, and a run takes about 10%
+# fewer instructions.
 [profile.wasm]
 inherits = "release"
 opt-level = "z"

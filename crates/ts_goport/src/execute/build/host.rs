@@ -790,7 +790,8 @@ impl CompilerHost for BuildHost {
 
     // Go: build/host.go:50 (*host).GetSourceFile
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
-        let watch = self.watch_sources.borrow().is_some();
+        // No watch mode on wasm.
+        let watch = !cfg!(target_family = "wasm") && self.watch_sources.borrow().is_some();
         if is_declaration_file_name(&opts.file_name)
             || file_extension_is(&opts.file_name, EXTENSION_JSON)
         {

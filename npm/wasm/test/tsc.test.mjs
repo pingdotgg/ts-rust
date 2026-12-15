@@ -82,7 +82,8 @@ test("reports config errors without a file", async () => {
 
 test("checks the DOM lib and a clean program", async () => {
     const result = await tsc(["--noEmit", "--lib", "es2022,dom", "--strict", "/m.ts"], {
-        files: { "/m.ts": "const el: HTMLElement | null = document.querySelector('div');\nexport const tag = el?.tagName;\n" },
+        // The `if` reads the signatures of a type that has none: that crashed when nil was the address 0.
+        files: { "/m.ts": "const el: HTMLElement | null = document.querySelector('div');\nexport const tag = el?.tagName;\nif (tag) {\n}\n" },
     });
     assert.equal(result.stdout, "");
     assert.equal(result.exitCode, 0);
@@ -329,6 +330,23 @@ test("keeps the BOM of an emitted file in memory (--emitBOM)", async () => {
     assert.equal(result.exitCode, 0);
     assert.equal(result.files.get("/b/out/a.js"), "\uFEFFexport const n = 1;\n");
     assert.equal(result.files.get("/b/out/a.d.ts"), "\uFEFFexport declare const n = 1;\n");
+});
+
+test("reports a trap of the module as a panic", async () => {
+    // The trap passes through the module, as one of its own does.
+    const fs = memoryFileSystem({ "/a.ts": "" });
+    fs.readFile = () => {
+        throw new WebAssembly.RuntimeError("unreachable");
+    };
+    let stderr = "";
+    const { exitCode } = await runTscAsync(await loadModule(), {
+        fs,
+        cwd: "/",
+        args: ["a.ts"],
+        stderr: chunk => (stderr += new TextDecoder().decode(chunk)),
+    });
+    assert.equal(exitCode, 70);
+    assert.match(stderr, /^tsgo: panic with \d+ MB of memory in use/);
 });
 
 test("refuses watch mode, also from a response file", async () => {

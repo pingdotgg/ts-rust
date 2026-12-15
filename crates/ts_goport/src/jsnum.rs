@@ -368,8 +368,15 @@ pub fn parse_float(text: &str) -> Option<f64> {
         0.0
     } else if exponent.saturating_add(count) > 309 {
         f64::INFINITY
-    } else if count <= 19 && exponent.abs() <= 19 {
-        scale_by_power_of_ten(digits, exponent)
+    } else if count <= 19 && digits <= 1 << 53 && exponent.abs() <= 19 {
+        // PERF: most literals with a fraction are here. Both numbers are
+        // exact as `f64`, so one operation rounds right.
+        let power = 10_u64.pow(exponent.unsigned_abs() as u32) as f64;
+        if exponent < 0 {
+            digits as f64 / power
+        } else {
+            digits as f64 * power
+        }
     } else {
         let digits = [integer, fraction].concat();
         scale_big_by_power_of_ten(digits.trim_start_matches('0').as_bytes(), exponent)
@@ -393,28 +400,6 @@ fn parse_exponent(text: &str) -> Option<i64> {
     Some(sign * number)
 }
 
-/// `digits * 10^exponent` for an exponent from -19 to 19. `digits` is not 0.
-// PERF: most literals with a fraction are here, and most of them are the
-// first case: both numbers are exact as `f64`, so one operation rounds right.
-fn scale_by_power_of_ten(digits: u64, exponent: i64) -> f64 {
-    let power = 10_u64.pow(exponent.unsigned_abs() as u32);
-    if digits <= 1 << 53 {
-        let (digits, power) = (digits as f64, power as f64);
-        return if exponent < 0 {
-            digits / power
-        } else {
-            digits * power
-        };
-    }
-    if exponent >= 0 {
-        return round_to_f64(u128::from(digits) * u128::from(power), 0, false);
-    }
-    let shift = digits.leading_zeros() + 64;
-    let (scaled, power) = (u128::from(digits) << shift, u128::from(power));
-    let quotient = scaled / power;
-    round_to_f64(quotient, -i64::from(shift), scaled != quotient * power)
-}
-
 /// `digits * 10^exponent` for numbers of any size. `digits` starts with a
 /// digit that is not 0.
 fn scale_big_by_power_of_ten(digits: &[u8], mut exponent: i64) -> f64 {
@@ -429,20 +414,20 @@ fn scale_big_by_power_of_ten(digits: &[u8], mut exponent: i64) -> f64 {
     }
     exponent += dropped.len() as i64;
     let power = exponent.unsigned_abs() as u32;
-    let (nineteens, last) = (power / 19, 10_u64.pow(power % 19));
+    let (nines, last) = (power / 9, 10_u32.pow(power % 9));
     if exponent >= 0 {
-        for _ in 0..nineteens {
-            number.multiply_add(TEN_TO_19, 0);
+        for _ in 0..nines {
+            number.multiply_add(TEN_TO_9.into(), 0);
         }
-        number.multiply_add(last, 0);
+        number.multiply_add(last.into(), 0);
         return number.to_f64(0, false);
     }
-    // 10^19 is under 2^64, so with these zeros the quotient has over 64 bits.
-    let zeros = nineteens as usize + 2;
+    // 10^9 is under 2^32, so with these zeros the quotient has over 64 bits.
+    let zeros = nines as usize / 2 + 2;
     number.0.splice(0..0, std::iter::repeat_n(0, zeros));
     let mut rest = number.divide(last) != 0;
-    for _ in 0..nineteens {
-        rest |= number.divide(TEN_TO_19) != 0;
+    for _ in 0..nines {
+        rest |= number.divide(TEN_TO_9) != 0;
     }
     number.to_f64(-64 * zeros as i64, rest)
 }
@@ -602,7 +587,7 @@ pub fn parse_pseudo_big_int(text: &str) -> String {
     Natural::parse(digits.as_bytes(), radix).to_decimal()
 }
 
-const TEN_TO_19: u64 = 10_u64.pow(19);
+const TEN_TO_9: u32 = 10_u32.pow(9);
 
 /// A natural number of any size: its digits of 64 bits, the lowest first. The
 /// highest digit is not 0.
@@ -641,28 +626,30 @@ impl Natural {
     }
 
     /// `self = self / divisor`. Returns the remainder.
-    fn divide(&mut self, divisor: u64) -> u64 {
-        let divisor = u128::from(divisor);
+    fn divide(&mut self, divisor: u32) -> u32 {
+        let divisor = u64::from(divisor);
         let mut rest = 0;
+        // Each half of a digit is a digit of 32 bits.
         for digit in self.0.iter_mut().rev() {
-            let value = rest << 64 | u128::from(*digit);
-            *digit = (value / divisor) as u64;
-            rest = value % divisor;
+            let high = rest << 32 | *digit >> 32;
+            let low = high % divisor << 32 | *digit & u64::from(u32::MAX);
+            *digit = high / divisor << 32 | low / divisor;
+            rest = low % divisor;
         }
         if self.0.last() == Some(&0) {
             self.0.pop();
         }
-        rest as u64
+        rest as u32
     }
 
     fn to_decimal(mut self) -> String {
         let mut groups = Vec::new();
         while !self.0.is_empty() {
-            groups.push(self.divide(TEN_TO_19));
+            groups.push(self.divide(TEN_TO_9));
         }
         let mut text = groups.pop().unwrap_or_default().to_string();
         for group in groups.iter().rev() {
-            text.push_str(&format!("{group:019}"));
+            text.push_str(&format!("{group:09}"));
         }
         text
     }

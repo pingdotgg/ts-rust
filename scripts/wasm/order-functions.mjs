@@ -234,11 +234,11 @@ function scanCode(r, use) {
     } else if (op >= 0x02 && op <= 0x04) {
       r.u(); // block type
       depth++;
-    } else if (op === 0x10 || op === 0xd2) {
+    } else if (op === 0x10 || op === 0xd2 || op === 0x12) {
       use(r.u());
     } else if (op === 0x0c || op === 0x0d || (op >= 0x20 && op <= 0x26) || (op >= 0x3f && op <= 0x42) || op === 0xd0) {
       r.u();
-    } else if (op === 0x11) {
+    } else if (op === 0x11 || op === 0x13) {
       r.u();
       r.u();
     } else if (op === 0x0e) {
@@ -252,6 +252,12 @@ function scanCode(r, use) {
       r.p += 4;
     } else if (op === 0x44) {
       r.p += 8;
+    } else if (op === 0xfd) {
+      const sub = r.u();
+      if (sub <= 11 || sub === 92 || sub === 93) { if (r.u() & 0x40) r.u(); r.u(); }
+      else if (sub === 12 || sub === 13) r.p += 16;
+      else if (sub >= 21 && sub <= 34) r.p++;
+      else if (sub >= 84 && sub <= 91) { if (r.u() & 0x40) r.u(); r.u(); r.p++; }
     } else if (op === 0xfc) {
       const sub = r.u();
       if (sub > 17) throw new Error(`unknown opcode 0xfc ${sub}`);

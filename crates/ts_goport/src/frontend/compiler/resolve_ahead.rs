@@ -71,13 +71,15 @@ pub fn set_mode(mode: Option<Mode>) {
 /// The mode of a program load on this thread.
 #[must_use]
 pub fn mode() -> Mode {
-    static ENV: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
     MODE.with(Cell::get).unwrap_or_else(|| {
-        *ENV.get_or_init(|| match std::env::var("GOPORT_RESOLVE_AHEAD").as_deref() {
-            Ok("0") => Mode::Off,
-            Ok("force") => Mode::Force,
-            _ => Mode::On,
-        })
+        crate::read_once!(
+            Mode,
+            match crate::switch::var("GOPORT_RESOLVE_AHEAD").as_deref() {
+                Some("0") => Mode::Off,
+                Some("force") => Mode::Force,
+                _ => Mode::On,
+            }
+        )
     })
 }
 
@@ -446,8 +448,11 @@ impl Drop for ResolveAhead {
 /// `GOPORT_RESOLVE_AHEAD_STATS` is set: to stderr for `1`, else appended to
 /// the file that it names (`write_debug_line`).
 fn debug_log(line: std::fmt::Arguments<'_>) {
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     static TO: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let Some(to) = TO.get_or_init(|| std::env::var("GOPORT_RESOLVE_AHEAD_STATS").ok()) else {
+    let Some(to) = TO.get_or_init(|| crate::switch::var("GOPORT_RESOLVE_AHEAD_STATS")) else {
         return;
     };
     write_debug_line(to, line);
@@ -481,8 +486,7 @@ fn worker_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    std::env::var("GOPORT_RESOLVE_AHEAD_THREADS")
-        .ok()
+    crate::switch::var("GOPORT_RESOLVE_AHEAD_THREADS")
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(|| {
             crate::program::ThreadBudget::current()

@@ -6,10 +6,11 @@
 //! lib texts come from `crates/ts_goport/libs`, a copy of the pinned
 //! `internal/bundled/libs` (see its PROVENANCE.md).
 //!
-//! PORT: the wasm build embeds the libs packed (one LZMA stream, 0.31 MB in
-//! place of 3.79 MB; see `parts/goport_util/build.rs`) and unpacks the
-//! stream up to each lib on its first read. The names and texts do not
-//! change.
+//! PORT: the wasm build embeds the libs packed and without most comments (one
+//! LZMA stream, 0.12 MB in place of 3.87 MB; see
+//! `parts/goport_util/build.rs`), and unpacks the stream at the first read of
+//! a lib. Blanks take the place of the comments, so all positions, line
+//! numbers and hashes stay.
 
 use crate::frontend::prelude::*;
 #[cfg(not(target_family = "wasm"))]
@@ -94,7 +95,9 @@ pub fn wrap_fs(fs: Rc<dyn Fs>) -> Rc<dyn Fs> {
 /// so the loader can use the text that a parse worker read.
 // PORT: not in Go (the Go loader reads each file once, on its own task).
 pub fn is_wrapped_os_fs(fs: &Rc<dyn Fs>) -> bool {
-    !os_override_installed()
+    // `host-fs`: no OS file system (`osvfs_fs`).
+    !cfg!(all(target_family = "wasm", feature = "host-fs"))
+        && !os_override_installed()
         && WRAPPED_OS_FS.with(|os| os.get().is_some_and(|os| Rc::ptr_eq(os, fs)))
 }
 
@@ -233,33 +236,38 @@ fn embedded_contents(rest: &str) -> Option<&'static str> {
 }
 
 // Go: embed_generated.go:244 embeddedContents
-// PORT: wasm unpacks the one stream of build.rs (`libs.lzma`, the libs in
-// `PACKED_LIBS` order) on first use, all of it, and keeps the texts for the
-// life of the process. The reader goes with its 3.8 MB window. Unpacking
-// only up to the lib asked for kept the reader, and saved little: lib.es5,
-// which every program reads, is near the end of the stream.
+// PORT: see `lib_texts`.
 #[cfg(target_family = "wasm")]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
-    use std::io::Read;
+    packed_lib_index(rest).map(|index| lib_texts()[index])
+}
+
+/// wasm: the texts of the libs in `PACKED_LIBS` order. The first use unpacks
+/// them all.
+#[cfg(target_family = "wasm")]
+fn lib_texts() -> &'static [&'static str] {
     static TEXTS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let index = packed_lib_index(rest)?;
-    let texts = TEXTS.get_or_init(|| {
-        let packed: &'static [u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libs.lzma"));
-        let mut reader = lzma_rust2::LzmaReader::new_mem_limit(packed, u32::MAX, None)
-            .expect("build.rs packs the libs");
-        PACKED_LIBS
-            .iter()
-            .map(|&(_, len)| {
-                let mut text = vec![0; len];
-                reader
-                    .read_exact(&mut text)
-                    .expect("build.rs packs the libs");
-                let text = String::from_utf8(text).expect("a lib is UTF-8");
-                &*Box::leak(text.into_boxed_str())
-            })
-            .collect()
-    });
-    Some(texts[index])
+    TEXTS.get_or_init(|| {
+        let pack = crate::unlzma::unlzma(include_bytes!(concat!(env!("OUT_DIR"), "/libs.lzma")));
+        let mut texts: &str = super::blanks::put_blanks(&pack, COMMENTS).leak();
+        let next_text = |&(_, size): &(&str, usize)| {
+            let (text, rest) = texts.split_at(size);
+            texts = rest;
+            text
+        };
+        PACKED_LIBS.iter().map(next_text).collect()
+    })
+}
+
+/// wasm: the hash of lib `text` as it is in Go, with its comments. `None`
+/// for any other text.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn original_lib_hash(text: &str) -> Option<u128> {
+    let is_lib = |i: usize| PACKED_LIBS[i].1 == text.len() && lib_texts()[i] == text;
+    (0..PACKED_LIBS.len())
+        .find(|&i| is_lib(i))
+        .map(|i| LIB_HASHES[i])
 }
 
 /// The size of lib `rest` (`embedded_contents`) in bytes.
@@ -285,7 +293,8 @@ fn packed_lib_index(rest: &str) -> Option<usize> {
     Some(index.expect("build.rs packs each bundled lib"))
 }
 
-// wasm: `PACKED_LIBS`, the path and size of each lib in `libs.lzma` order.
+// wasm: `PACKED_LIBS`, the path and size of each lib in `libs.lzma` order,
+// `LIB_HASHES` in the same order, and `COMMENTS`, their number.
 #[cfg(target_family = "wasm")]
 include!(concat!(env!("OUT_DIR"), "/libs.rs"));
 

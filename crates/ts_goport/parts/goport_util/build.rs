@@ -24,13 +24,18 @@
 //! case mapping of `src/gostd/unicode_tables.rs`.
 //!
 //! For a wasm target without `noembed`, `libs.lzma` has the
-//! `crates/ts_goport/libs/lib.*.d.ts` files as one LZMA stream, and `libs.rs`
-//! their paths and sizes in stream order. `src/frontend/bundled/embed.rs`
-//! unpacks the whole stream at the first lib that a run reads. One stream is
-//! 0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts repeats
-//! much of lib.dom.d.ts. Native builds embed the libs as they are.
+//! `crates/ts_goport/libs/lib.*.d.ts` files without their comments as one
+//! LZMA stream, and `libs.rs` their paths, sizes and hashes in stream order.
+//! `src/frontend/bundled/embed.rs` unpacks the whole stream once, at the first
+//! lib that a run reads. One stream is 0.12 MB. With the comments it was 0.31
+//! MB, and with one stream per lib 0.48 MB: lib.webworker.d.ts repeats much of
+//! lib.dom.d.ts. Native builds embed the libs as they are.
 
+#[path = "../../src/frontend/bundled/blanks.rs"]
+mod blanks;
 mod catalog_texts;
+#[path = "../../src/unlzma.rs"]
+mod unlzma;
 
 // Generated tables of Go as Rust statics. Only this script and tests compile
 // the tables; the crates read the packs.
@@ -71,9 +76,10 @@ fn is_wasm() -> bool {
     std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm")
 }
 
-/// Packs the libs into one stream, the webworker libs last. embed.rs
-/// unpacks all of it (3.79 MB) at the first lib that a run reads, so the
-/// order does not change what a run unpacks.
+/// Packs the libs into one stream, the webworker libs last: first the size of
+/// each comment (`Comments`), then the texts. embed.rs unpacks all of it at
+/// the first lib that a run reads, so the order does not change what a run
+/// unpacks.
 fn pack_libs() {
     let libs = PathBuf::from(env("CARGO_MANIFEST_DIR")).join("../../libs");
     println!("cargo:rerun-if-changed={}", libs.display());
@@ -87,18 +93,117 @@ fn pack_libs() {
         name.starts_with("lib.webworker.") && name != "lib.webworker.importscripts.d.ts"
     };
     names.sort_by(|a, b| (webworker(a), a).cmp(&(webworker(b), b)));
-    let mut texts = Vec::new();
+    let (mut texts, mut originals) = (String::new(), String::new());
+    let mut comments = Comments::default();
     let mut index = String::from("static PACKED_LIBS: &[(&str, usize)] = &[\n");
+    let mut hashes = String::from("static LIB_HASHES: &[u128] = &[\n");
     for name in &names {
         let path = libs.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
-        let text = std::fs::read(path).expect("read a lib");
+        let text = std::fs::read_to_string(path).expect("read a lib");
         writeln!(index, "    (\"libs/{name}\", {}),", text.len()).expect("write to a String");
-        texts.extend_from_slice(&text);
+        let hash = xxhash_rust::xxh3::xxh3_128(text.as_bytes());
+        writeln!(hashes, "    {hash:#x},").expect("write to a String");
+        comments.take_out(&text, &mut texts);
+        originals.push_str(&text);
     }
     index.push_str("];\n");
-    write_out("libs.lzma", &lzma(&texts));
+    let count = comments.lines.len();
+    writeln!(index, "{hashes}];\nconst COMMENTS: usize = {count};").expect("write to a String");
+    let stream = [
+        comments.lines,
+        comments.size_low,
+        comments.size_high,
+        comments.wide,
+        texts.into_bytes(),
+    ]
+    .concat();
+    // Each character is in its place, or a blank is.
+    let mut places = places(&originals);
+    let blanked = blanks::put_blanks(&stream, count);
+    assert_eq!(blanked.len(), originals.len());
+    assert!(self::places(&blanked).all(|place| places.any(|other| other == place)));
+    write_out("libs.lzma", &lzma(&stream));
     write_out("libs.rs", index.as_bytes());
+}
+
+/// The characters of `text` that are not blank, each with its position, its
+/// line, and its position in UTF-16 units.
+fn places(text: &str) -> impl Iterator<Item = (usize, usize, usize, char)> {
+    let (mut line, mut units) = (0, 0);
+    text.char_indices()
+        .map(move |(at, c)| {
+            line += usize::from(c == '\n');
+            units += c.len_utf16();
+            (at, line, units, c)
+        })
+        .filter(|place| !place.3.is_whitespace())
+}
+
+/// The comments that are not in the pack, in the order of the texts: for
+/// each one its line breaks, its bytes (low and high byte), and how many
+/// bytes more than UTF-16 units it has. `blanks.rs` puts blanks in its place.
+#[derive(Default)]
+struct Comments {
+    lines: Vec<u8>,
+    size_low: Vec<u8>,
+    size_high: Vec<u8>,
+    wide: Vec<u8>,
+}
+
+impl Comments {
+    /// Appends the lib `text` to `out` with a 1 byte in place of each
+    /// comment that is alone on its lines. The 1 byte also stands for the line
+    /// break after it and the same indentation again.
+    fn take_out(&mut self, text: &str, out: &mut String) {
+        assert!(!text.contains('\u{1}') && !text.contains('\r'));
+        let mut rest = text;
+        while !rest.is_empty() {
+            let indent = rest.len() - rest.trim_start_matches(' ').len();
+            let next_line = format!("\n{}", &rest[..indent]);
+            out.push_str(&rest[..indent]);
+            rest = &rest[indent..];
+            while let Some((comment, after)) = split_comment(rest)
+                && let Some(after) = after.strip_prefix(&next_line)
+            {
+                self.add(comment);
+                out.push('\u{1}');
+                rest = after;
+            }
+            let (line, after) = rest.split_at(rest.find('\n').map_or(rest.len(), |i| i + 1));
+            out.push_str(line);
+            rest = after;
+        }
+    }
+
+    fn add(&mut self, comment: &str) {
+        let lines = comment.matches('\n').count();
+        let wide = comment.len() - comment.encode_utf16().count();
+        assert!(lines + 2 * wide <= comment.len());
+        let [low, high] = u16::try_from(comment.len())
+            .expect("a comment is below 64 KB")
+            .to_le_bytes();
+        self.lines
+            .push(u8::try_from(lines).expect("a comment has less than 256 lines"));
+        self.size_low.push(low);
+        self.size_high.push(high);
+        self.wide
+            .push(u8::try_from(wide).expect("a comment has few wide characters"));
+    }
+}
+
+/// The comment at the start of `text`, when the compiler does not read it: no
+/// `/// <reference>`, and no `@see` or `@link`, whose names it looks up.
+fn split_comment(text: &str) -> Option<(&str, &str)> {
+    let end = if text.starts_with("/*") {
+        text.find("*/")? + 2
+    } else if text.starts_with("//") && !text.starts_with("///") {
+        text.find('\n')?
+    } else {
+        return None;
+    };
+    let (comment, after) = text.split_at(end);
+    (!comment.contains("@see") && !comment.contains("@link")).then_some((comment, after))
 }
 
 /// Packs the message texts of the generated catalogs (`catalog_texts`), at most
@@ -420,15 +525,14 @@ fn pack(data: &[u8]) -> Vec<u8> {
     packed
 }
 
-/// `text` as an `.lzma` stream with its size in the header, which
-/// `LzmaReader::new_mem_limit` reads. The dictionary holds the whole text.
-/// lc 0, pb 0 and the longest match length gave the smallest libs (one
-/// stream per lib: 478 KB; xz -9e gave 484 KB).
-fn lzma(text: &[u8]) -> Vec<u8> {
-    let len = u32::try_from(text.len()).expect("a text under 4 GB");
+/// `data` for `src/unlzma.rs`: its size (4 bytes, little endian) and a raw
+/// LZMA stream. The dictionary holds all of it. lc 3, lp 0, pb 0 and the
+/// longest match length gave the smallest libs.
+fn lzma(data: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(data.len()).expect("less than 4 GB of data");
     let options = LzmaOptions::new(
-        len.next_power_of_two().max(4096),
-        0,
+        size.next_power_of_two().max(4096),
+        3,
         0,
         0,
         EncodeMode::Normal,
@@ -436,8 +540,10 @@ fn lzma(text: &[u8]) -> Vec<u8> {
         MfType::Bt4,
         512,
     );
-    let mut writer = LzmaWriter::new_use_header(Vec::new(), &options, Some(u64::from(len)))
+    let mut writer = LzmaWriter::new_no_header(size.to_le_bytes().to_vec(), &options, false)
         .expect("start an LZMA stream");
-    writer.write_all(text).expect("pack a text");
-    writer.finish().expect("pack a text")
+    writer.write_all(data).expect("pack the data");
+    let packed = writer.finish().expect("pack the data");
+    assert_eq!(unlzma::unlzma(&packed), data);
+    packed
 }

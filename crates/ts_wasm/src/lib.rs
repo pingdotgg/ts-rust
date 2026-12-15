@@ -13,8 +13,12 @@
 //! `FLAG_DIAGNOSTICS_JSON`, the diagnostics are not printed: the reply is
 //! a JSON array of them (the API's `DiagnosticResponse`, with UTF-16
 //! positions). Otherwise the reply is empty. `ts_run` returns the exit
-//! status. A panic prints its message to stderr and exits through WASI
-//! `proc_exit`: 2 for a Go panic, 70 for any other.
+//! status. A Go panic prints its message to stderr and exits through WASI
+//! `proc_exit` with 2. Any other panic is a trap with no message in the
+//! module that npm/wasm ships (`panic=immediate-abort`, which makes the
+//! module much smaller). After a trap the host calls `ts_trapped`, which
+//! writes the output so far, and gives the exit status 70. In other builds
+//! such a panic prints its message and exits with 70.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -125,7 +129,9 @@ mod exports {
     use std::io::Write;
 
     use ts_goport::execute::tsc::EXIT_UNPORTED;
-    use ts_goport::prelude::{EXIT_GO_PANIC, print_go_panic, record_unported, unported_report};
+    #[cfg(not(panic = "immediate-abort"))]
+    use ts_goport::prelude::record_unported;
+    use ts_goport::prelude::{END_RUN, EXIT_GO_PANIC, print_go_panic, unported_report};
 
     thread_local! {
         static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -149,7 +155,7 @@ mod exports {
     #[allow(unsafe_code)]
     #[unsafe(no_mangle)]
     pub extern "C" fn ts_run() -> i32 {
-        install_panic_hook();
+        end_on_panic();
         let request = INPUT.with(|input| std::mem::take(&mut *input.borrow_mut()));
         let (status, reply) = super::run(&String::from_utf8_lossy(&request));
         OUTPUT.with(|output| *output.borrow_mut() = reply.into_bytes());
@@ -170,42 +176,60 @@ mod exports {
         OUTPUT.with(|output| output.borrow().len())
     }
 
+    /// After a trap in `ts_run`: writes the output that tsc holds back and
+    /// the names of unported code that the run hit.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ts_trapped() {
+        flush_stdout();
+        report_unported();
+    }
+
+    fn flush_stdout() {
+        ts_goport::execute::tsc::stdio::flush_cli_stdout_at_exit();
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Prints the names of unported code that the run hit. True when there
+    /// is one.
+    fn report_unported() -> bool {
+        let unported = unported_report();
+        for (name, count) in &unported {
+            eprintln!("unported: {name} {count}");
+        }
+        !unported.is_empty()
+    }
+
     /// wasm cannot unwind, so a panic cannot be caught as `tsgo` catches
-    /// it (`bin/tsgo.rs` `install_panic_hook` and `finish`). This prints
-    /// what `tsgo` prints for it and ends the run with `tsgo`'s exit
-    /// status: 2 for a Go panic, 70 for any other or for unported code.
-    fn install_panic_hook() {
-        std::panic::set_hook(Box::new(|info| {
-            ts_goport::execute::tsc::stdio::flush_cli_stdout_at_exit();
-            let _ = std::io::stdout().flush();
-            let go_panic = print_go_panic(info.payload());
-            if !go_panic {
-                let message = info
-                    .payload()
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_string())
-                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                // `tsgo` counts unported code quietly.
-                if !message.starts_with("unported Go code") {
-                    let location = info
-                        .location()
-                        .map(|l| format!(" at {}:{}", l.file(), l.line()))
-                        .unwrap_or_default();
-                    eprintln!("tsgo: panic{location}: {message}");
-                    record_unported("panic");
-                }
-            }
-            let unported = unported_report();
-            for (name, count) in &unported {
-                eprintln!("unported: {name} {count}");
-            }
-            let code = if go_panic && unported.is_empty() {
-                EXIT_GO_PANIC
-            } else {
+    /// it (`bin/tsgo.rs` `install_panic_hook` and `finish`). These end the
+    /// run at the panic, with the text and the exit status of `tsgo`: 2 for
+    /// a Go panic, 70 for any other or for unported code.
+    fn end_on_panic() {
+        let _ = END_RUN.set(|panic| {
+            flush_stdout();
+            print_go_panic(panic);
+            std::process::exit(if report_unported() {
                 EXIT_UNPORTED
-            };
-            std::process::exit(code);
+            } else {
+                EXIT_GO_PANIC
+            });
+        });
+        // `immediate-abort` runs no hook: `ts_trapped` ends the run.
+        #[cfg(not(panic = "immediate-abort"))]
+        std::panic::set_hook(Box::new(|info| {
+            flush_stdout();
+            let message = info.payload_as_str().unwrap_or_default();
+            // `tsgo` counts unported code quietly.
+            if !message.starts_with("unported Go code") {
+                let location = info
+                    .location()
+                    .map(|l| format!(" at {}:{}", l.file(), l.line()))
+                    .unwrap_or_default();
+                eprintln!("tsgo: panic{location}: {message}");
+                record_unported("panic");
+            }
+            report_unported();
+            std::process::exit(EXIT_UNPORTED);
         }));
     }
 }
