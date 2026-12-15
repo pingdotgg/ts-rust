@@ -730,21 +730,26 @@ mod tests {
         let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
+    /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
+    /// system gets the other half. Both read as zeros.
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
+        const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
         let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
-        let mut last = Pair::NIL;
-        for i in 0..10_000 {
+        let first = Pair::alloc(&heap);
+        let mut last = first;
+        for i in 0..N {
+            last.set_flags(i + 1);
             last = Pair::alloc(&heap);
             assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
-            last.set_flags(i + 1);
         }
-        assert!(heap.bytes() >= 320_000);
+        last.set_flags(1);
+        assert!(heap.bytes() >= 32 * N as usize);
         drop(heap);
-        assert_eq!(last.flags(), 0);
+        assert_eq!((first.flags(), last.flags()), (0, 0));
         let again = Bump::new();
-        for _ in 0..10_000 {
+        for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);
         }
     }
