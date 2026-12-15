@@ -17,6 +17,9 @@
 //! `twice` lines compare the value of a slot with one that came later and was
 //! dropped: of another thread, or of a computation that has asked for its own
 //! fact again.
+//!
+//! A program that reaches a limit is not tested: its store is dropped, because
+//! values of a limit are in it (`shared_rules.rs`).
 
 use crate::checker::checker_p01::{
     SIGNATURE_KEY_BASE, SIGNATURE_KEY_CANONICAL, SIGNATURE_KEY_ERASED,
@@ -77,6 +80,8 @@ pub(crate) struct Recheck {
     types: Vec<TypeId>,
     signatures: Vec<SignatureId>,
     symbols: Vec<SymbolId>,
+    /// The program is checked again without this store.
+    is_dropped: bool,
     report: Report,
 }
 
@@ -133,6 +138,7 @@ impl Recheck {
         self.types.extend(other.types);
         self.signatures.extend(other.signatures);
         self.symbols.extend(other.symbols);
+        self.is_dropped |= other.is_dropped;
     }
 }
 
@@ -158,6 +164,7 @@ impl Checker {
             return;
         };
         recheck.symbols = self.links.symbols.take();
+        recheck.is_dropped = self.limit_decides || self.first_file_decides;
         let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         if !is_last {
             notes.push(recheck);
@@ -168,6 +175,9 @@ impl Checker {
             r.add(*other);
         }
         drop(notes);
+        if r.is_dropped {
+            return;
+        }
         self.end_file();
         // First the variances: a relation of their marker types that is
         // computed alone does not know that it is unreliable.
@@ -428,7 +438,8 @@ impl Checker {
         if let Some((first, second, in_group)) = r.twice.remove(&slot.code()) {
             let [first, second] = [first, second].map(S::Value::from_bits);
             let mut same = Same::new(&r.fields);
-            let is_same = self.alone(|c| first.same(second, c, &mut same));
+            let is_same = in_group && second.is_mark()
+                || self.alone(|c| first.same(second, c, &mut same));
             let why = same.why;
             if !is_same {
                 let subject = self.alone(|c| c.text_of(subject));
@@ -950,6 +961,12 @@ const MAX_PAIRS: usize = 3000;
 
 trait SameValue: Word {
     fn same(self, other: Self, c: &mut Checker, same: &mut Same) -> bool;
+
+    /// Does it say only that a cycle was there? It stays in a lost group,
+    /// because the computation took the value of the other thread.
+    fn is_mark(self) -> bool {
+        false
+    }
 }
 
 impl SameValue for TypeId {
@@ -1006,6 +1023,10 @@ impl SameValue for List<VarianceFlags> {
         let (a, b) = (self.to_vec(), other.to_vec());
         let _ = write!(same.why, "{a:?} / {b:?}");
         a == b
+    }
+
+    fn is_mark(self) -> bool {
+        self.is_empty()
     }
 }
 
@@ -1118,7 +1139,10 @@ impl Checker {
             }
             TypeKind::UniqueESSymbol => self.same_symbol(same, a.symbol(), b.symbol()),
             TypeKind::TypeParameter => {
-                a.symbol() == b.symbol()
+                let (x, y) = (a.symbol(), b.symbol());
+                // `getUniqueTypeParameters` makes a symbol for a new name.
+                let is_new = x.declarations().is_empty() && y.declarations().is_empty();
+                (x == y || is_new && x.name() == y.name())
                     && a.is_this_type() == b.is_this_type()
                     && a.is_distributed() == b.is_distributed()
                     && self.same_type(same, a.target(), b.target())
