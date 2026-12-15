@@ -14,8 +14,9 @@ use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
 use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::{LazyLock, OnceLock};
 use std::cell::LazyCell;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::Arc;
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: api/encoder/encoder.go:16 init
@@ -415,10 +416,11 @@ impl NodeIndexTable {
 // another id. This is not known here, so then the index can be the other one.
 fn sort_by_node(nodes: &[Node]) -> Vec<u32> {
     let node = |i: u32| nodes[i as usize];
-    let mut by_node: Vec<u32> = (0..nodes.len() as u32)
+    let indexes: Vec<u32> = (0..nodes.len() as u32)
         .filter(|&i| node(i).is_some())
         .collect();
-    by_node.sort_unstable_by_key(|&i| (node(i).bits(), i));
+    let mut by_node = indexes.clone();
+    gostd::slices::stable_sort_by_u32(&mut by_node, |&i| node(i).bits());
     if by_node
         .windows(2)
         .any(|pair| node(pair[0]) == node(pair[1]))
@@ -431,8 +433,7 @@ fn sort_by_node(nodes: &[Node]) -> Vec<u32> {
             let next = ids.len();
             *ids.entry(node(i)).or_insert(next)
         };
-        let mut by_id = by_node.clone();
-        by_id.sort_unstable();
+        let mut by_id = indexes;
         gostd::slices::sort_func(&mut by_id, |&a, &b| id(a).cmp(&id(b)) as i32);
         by_node.dedup_by_key(|i| node(*i));
         for i in &mut by_node {

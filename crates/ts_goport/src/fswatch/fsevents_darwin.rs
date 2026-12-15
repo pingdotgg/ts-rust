@@ -48,9 +48,10 @@
 
 use crate::fswatch::prelude::*;
 
+use goport_cell::once::LazyLock;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 use notify::event::{Flag, ModifyKind};
 use notify::{EventKind, FsEventWatcher, RecursiveMode, Watcher as _};
@@ -232,7 +233,7 @@ fn start_stream(
     watches: &[FseventsWatchSnapshot],
 ) -> Result<Arc<FseventsStream>, GoError> {
     let routes = watches.to_vec();
-    let (touched_tx, touched_rx) = crate::gostd::chan::channel::<Arc<DirWatch>>();
+    let (touched_tx, touched_rx) = goport_cell::channel::channel::<Arc<DirWatch>>();
     let handler = move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             for w in fs_events_callback(&routes, &event) {

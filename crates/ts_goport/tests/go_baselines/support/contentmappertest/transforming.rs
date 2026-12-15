@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::ast::TextRange;
 
 use super::prelude::*;

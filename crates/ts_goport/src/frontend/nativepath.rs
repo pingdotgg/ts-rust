@@ -10,12 +10,12 @@ use crate::frontend::vfs::FsError;
 #[cfg(not(windows))]
 use crate::frontend::vfs::osvfs::filepath_clean;
 use crate::frontend::vfs::osvfs::{go_string_from_os, os_path};
+use goport_cell::once::OnceLock;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::OnceLock;
 
 // Go: realpath_linux.go:32 _procSelfFD
 const PROC_SELF_FD: &str = "/proc/self/fd/";
