@@ -489,7 +489,7 @@ impl NewProgram {
                             file: file.path().clone(),
                             diagnostic_reason: None,
                             message: diag::File_0_is_not_listed_within_the_file_list_of_project_1_Projects_must_list_all_files_or_use_an_include_pattern,
-                            args: args![file.file_name(), syntax.config_file_path],
+                            args: args![file.file_name(), &syntax.config_file_path],
                         }),
                     }));
                 }
@@ -799,7 +799,7 @@ impl NewProgram {
                     syntax,
                     "jsxFactory",
                     diag::Invalid_value_for_jsxFactory_0_is_not_a_valid_identifier_or_qualified_name,
-                    &args![options.jsx_factory],
+                    &args![&options.jsx_factory],
                 );
             }
         } else if !options.react_namespace.is_empty()
@@ -811,7 +811,7 @@ impl NewProgram {
                 syntax,
                 "reactNamespace",
                 diag::Invalid_value_for_reactNamespace_0_is_not_a_valid_identifier,
-                &args![options.react_namespace],
+                &args![&options.react_namespace],
             );
         }
 
@@ -839,7 +839,7 @@ impl NewProgram {
                     syntax,
                     "jsxFragmentFactory",
                     diag::Invalid_value_for_jsxFragmentFactory_0_is_not_a_valid_identifier_or_qualified_name,
-                    &args![options.jsx_fragment_factory],
+                    &args![&options.jsx_fragment_factory],
                 );
             }
         }
@@ -954,7 +954,7 @@ impl NewProgram {
                 syntax,
                 "module",
                 diag::Option_module_must_be_set_to_0_when_option_moduleResolution_is_set_to_1,
-                &args![module_resolution_name, module_resolution_name],
+                &args![&module_resolution_name, &module_resolution_name],
             );
         }
 
@@ -1115,7 +1115,7 @@ impl NewProgram {
                         parent,
                         index,
                         diag::File_0_not_found,
-                        args![ref_.path],
+                        args![&ref_.path],
                     );
                     return true;
                 };
@@ -1129,7 +1129,7 @@ impl NewProgram {
                             parent,
                             index,
                             diag::Referenced_project_0_must_have_setting_composite_Colon_true,
-                            args![ref_.path],
+                            args![&ref_.path],
                         );
                     }
                     if ref_options.no_emit.is_true() {
@@ -1138,7 +1138,7 @@ impl NewProgram {
                             parent,
                             index,
                             diag::Referenced_project_0_may_not_disable_emit,
-                            args![ref_.path],
+                            args![&ref_.path],
                         );
                     }
                 }
@@ -1148,7 +1148,7 @@ impl NewProgram {
                         parent,
                         index,
                         diag::Cannot_write_file_0_because_it_will_overwrite_tsbuildinfo_file_generated_by_referenced_project_1,
-                        args![build_info_file_name, ref_.path],
+                        args![&build_info_file_name, &ref_.path],
                     );
                     blocked_paths.push(self.to_path(&build_info_file_name));
                 }

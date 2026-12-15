@@ -11,6 +11,7 @@
 
 #[allow(unused_imports)]
 use crate::frontend::prelude::*;
+use crate::gostd::strconv::quote;
 
 use std::cmp::Ordering;
 
@@ -324,11 +325,11 @@ pub struct SemverParseError {
 
 impl SemverParseError {
     // Go: semver/version.go:206 Error
-    // PORT: Go `%q` quoting. For the inputs this sees (package.json keys
-    // and the compiler version) `{:?}` gives the same text, except for
-    // non-printable characters.
     pub fn error(&self) -> String {
-        format!("Could not parse version string from {:?}", self.orig_input)
+        format!(
+            "Could not parse version string from {}",
+            quote(&self.orig_input)
+        )
     }
 }
 
@@ -399,11 +400,16 @@ pub fn must_parse_version(text: &str) -> Version {
 fn get_uint_component(text: &str) -> Result<u32, String> {
     if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
         return Err(format!(
-            "strconv.ParseUint: parsing {text:?}: invalid syntax"
+            "strconv.ParseUint: parsing {}: invalid syntax",
+            quote(text)
         ));
     }
-    text.parse::<u32>()
-        .map_err(|_| format!("strconv.ParseUint: parsing {text:?}: value out of range"))
+    text.parse::<u32>().map_err(|_| {
+        format!(
+            "strconv.ParseUint: parsing {}: value out of range",
+            quote(text)
+        )
+    })
 }
 
 // Go: semver/version_range.go:43 VersionRange
