@@ -10,7 +10,7 @@ use crate::frontend::prelude::*;
 use crate::gostd::{Context, GoError};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 
 // Go: core/workgroup.go:11 WorkGroup
 pub trait WorkGroup<'a> {

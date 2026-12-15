@@ -3042,7 +3042,8 @@ mod tests {
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::AtomicI32;
-    use std::sync::{Once, mpsc};
+    use goport_cell::channel as mpsc;
+    use std::sync::Once;
 
     /// One end of Go `net.Pipe`.
     struct PipeEnd {

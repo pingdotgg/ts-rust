@@ -554,7 +554,7 @@ pub fn spawn_process(
     })?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr = stderr_copy.map(|(stream, reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut &reader, &mut writer);
             let _ = done_tx.send(());
@@ -588,7 +588,7 @@ struct ChildProcess {
 #[cfg(unix)]
 struct ChildStderr {
     stream: std::os::unix::net::UnixStream,
-    done: std::sync::mpsc::Receiver<()>,
+    done: goport_cell::channel::Receiver<()>,
 }
 
 #[cfg(unix)]
@@ -889,7 +889,7 @@ pub fn spawn_process(
     let child = spawned.map_err(|err| fork_exec_error(io_error_text(&err)))?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr_done = stderr_copy.map(|(mut reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut reader, &mut writer);
             let _ = done_tx.send(());
@@ -914,7 +914,7 @@ struct ChildProcess {
     child: Mutex<Option<std::process::Child>>,
     stdin: Mutex<Option<Arc<std::io::PipeWriter>>>,
     stdout: std::io::PipeReader,
-    stderr_done: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    stderr_done: Mutex<Option<goport_cell::channel::Receiver<()>>>,
     exit_code: Mutex<Option<i32>>,
 }
 
@@ -1450,7 +1450,7 @@ mod tests {
                 let _ = kill_process(pid, Signal::KILL);
             }
         };
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = goport_cell::channel::channel();
         {
             let process = process.clone();
             std::thread::spawn(move || {

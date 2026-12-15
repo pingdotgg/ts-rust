@@ -1092,6 +1092,11 @@ impl<K> IndexSet<K> {
     }
 
     #[inline]
+    pub fn capacity(&self) -> usize {
+        self.map.capacity()
+    }
+
+    #[inline]
     pub fn reserve(&mut self, additional: usize) {
         self.map.reserve(additional);
     }
@@ -1249,5 +1254,83 @@ impl<'a, K> IntoIterator for &'a IndexSet<K> {
     #[inline]
     fn into_iter(self) -> SetIter<'a, K> {
         self.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    /// Random operations give what a vector of pairs gives, in the same order.
+    /// Each value is dropped once.
+    fn compare<K: Clone + Hash + Ord + fmt::Debug>(range: u32, key: fn(u32) -> K) {
+        type V = (Rc<()>, u32);
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let mut random = move |n: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as u32 % n
+        };
+        let count = Rc::new(());
+        let value = |n| (count.clone(), n);
+        let mut map = IndexMap::<K, V>::new();
+        let mut list = Vec::<(K, V)>::new();
+        for step in 0..if cfg!(miri) { 400 } else { 20_000 } {
+            let k = key(random(range));
+            let at = list.iter().position(|e| e.0 == k);
+            assert_eq!(map.get_index_of(&k), at);
+            match random(20) {
+                0..8 => {
+                    let old = at.map(|i| list.remove(i).1);
+                    assert_eq!(map.insert(k.clone(), value(step)), old);
+                    list.insert(at.unwrap_or(list.len()), (k, value(step)));
+                }
+                8 | 9 => {
+                    *map.entry(k.clone()).or_insert_with(|| value(0)) = value(step);
+                    let at = at.unwrap_or_else(|| {
+                        list.push((k, value(0)));
+                        list.len() - 1
+                    });
+                    list[at].1 = value(step);
+                }
+                10..14 => assert_eq!(map.shift_remove(&k), at.map(|i| list.remove(i).1)),
+                14 => assert_eq!(map.pop(), list.pop()),
+                15 => {
+                    let keep = random(4);
+                    map.retain(|_, v| v.1 % 4 != keep);
+                    list.retain(|e| e.1.1 % 4 != keep);
+                }
+                16 => map = map.clone(),
+                17 if random(9) == 0 => {
+                    map.clear();
+                    list.clear();
+                }
+                18 if random(9) == 0 => {
+                    map.sort_keys();
+                    list.sort_by(|a, b| a.0.cmp(&b.0));
+                }
+                _ => map = map.into_iter().collect(),
+            }
+            assert_eq!(map.as_slice(), list);
+        }
+        drop(map);
+        assert_eq!(Rc::strong_count(&count), list.len() + 1);
+    }
+
+    #[test]
+    fn same_as_a_vector() {
+        compare(9, |n| n as u8);
+        compare(300, |n| u128::from(n) << 90);
+        compare(60, |n| n.to_string());
+        compare(1, |_| ());
+    }
+
+    #[test]
+    fn entries_without_size() {
+        let mut set = IndexSet::new();
+        assert!(set.insert(()) && !set.insert(()) && set.contains(&()));
+        assert_eq!((set.len(), set.pop(), set.pop()), (1, Some(()), None));
     }
 }

@@ -330,7 +330,7 @@ pub fn wait_for_background_releases() {
 /// program version (`POOLS`).
 struct CheckerPool {
     #[cfg(not(target_family = "wasm"))]
-    workers: Vec<std::sync::mpsc::Sender<Job>>,
+    workers: Vec<goport_cell::channel::Sender<Job>>,
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
     /// wasm has one thread: the checkers stay on the loading thread, each
@@ -429,7 +429,7 @@ impl CheckerPool {
 /// sent. Each thread starts from a `WorkerSeed`, like a checker worker.
 #[cfg(not(target_family = "wasm"))]
 struct EmitPool {
-    queue: std::sync::mpsc::Sender<Job>,
+    queue: goport_cell::channel::Sender<Job>,
     threads: Vec<std::thread::JoinHandle<()>>,
     /// Set by `stop`: when the queue closes, the threads free their
     /// synthetic nodes. Else they end with the process and leak them, as
@@ -512,7 +512,7 @@ fn emit_thread_count() -> usize {
 /// Makes the emit pool of the current program with `count` threads.
 #[cfg(not(target_family = "wasm"))]
 fn create_emit_pool(count: usize) -> EmitPool {
-    let (queue, receiver) = std::sync::mpsc::channel::<Job>();
+    let (queue, receiver) = goport_cell::channel::channel::<Job>();
     let receiver = Arc::new(Mutex::new(receiver));
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let threads = (0..count)
@@ -602,7 +602,7 @@ impl<R> EmitPoolJob<R> {
 /// (`CheckerPool::stop`).
 #[cfg(not(target_family = "wasm"))]
 struct DtsTwin {
-    queue: std::sync::mpsc::Sender<Job>,
+    queue: goport_cell::channel::Sender<Job>,
     thread: std::thread::JoinHandle<()>,
     /// Set by `stop_dts_twin`: the twin frees its synthetic nodes when its
     /// queue closes. Else it ends with the process and leaks them, like its
@@ -622,7 +622,7 @@ fn create_dts_twin() -> DtsTwin {
     let chunks = share_synthetic_chunks();
     let program = prog();
     let tables = current_tables();
-    let (queue, receiver) = std::sync::mpsc::channel::<Job>();
+    let (queue, receiver) = goport_cell::channel::channel::<Job>();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let thread_released = Arc::clone(&released);
     let thread = crate::core::GoThread::new()
@@ -656,7 +656,7 @@ fn create_dts_twin() -> DtsTwin {
 pub fn send_dts_twin_job<R: Send + 'static>(
     f: impl FnOnce() -> R + Send + 'static,
 ) -> EmitPoolJob<R> {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = goport_cell::channel::channel();
     let job: Job = Box::new(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
         let _ = sender.send(result);
@@ -720,7 +720,7 @@ pub fn send_emit_pool_jobs<R: Send + 'static>(
         emit.jobs += jobs.len();
         jobs.into_iter()
             .map(|f| {
-                let (sender, receiver) = std::sync::mpsc::channel();
+                let (sender, receiver) = goport_cell::channel::channel();
                 let token = Arc::clone(&emit.token);
                 let job: Job = Box::new(move || {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -771,7 +771,7 @@ type JobResult<R> = std::thread::Result<R>;
 
 /// Where the result of a job arrives (`send_thread_job`, `job_result`).
 #[cfg(not(target_family = "wasm"))]
-type JobReceiver<R> = std::sync::mpsc::Receiver<JobResult<R>>;
+type JobReceiver<R> = goport_cell::channel::Receiver<JobResult<R>>;
 
 /// wasm: the result of a job, which ran when it was sent
 /// (`send_thread_job`). With no channel, the module has no channel code
@@ -3338,7 +3338,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         .then(Arc::<crate::jemalloc_layout::ArenaClaims>::default);
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
-            let (sender, receiver) = std::sync::mpsc::channel::<Job>();
+            let (sender, receiver) = goport_cell::channel::channel::<Job>();
             let seed = WorkerSeed::take();
             #[cfg(all(feature = "jemalloc", target_os = "linux"))]
             let claims = claims.clone();
@@ -3534,7 +3534,7 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = goport_cell::channel::channel();
     with_pool(|pool| {
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));

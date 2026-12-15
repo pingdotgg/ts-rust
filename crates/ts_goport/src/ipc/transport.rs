@@ -626,7 +626,7 @@ mod tests {
     // descriptor closes when the read ends (the writer then gets EPIPE).
     #[test]
     fn stdio_close_does_not_wait_for_a_read() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         use std::time::Duration;
 
         // A child that another test spawns would keep the read end open.

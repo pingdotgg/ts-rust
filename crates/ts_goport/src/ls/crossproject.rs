@@ -45,7 +45,7 @@ use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasLocation, HasLocations, HasTextDocumentPosition, HasTextDocumentURI};
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::sync::mpsc;
+use goport_cell::channel as mpsc;
 
 // Go: ls/crossproject.go:17 Project
 // PORT: Go `GetProgram()` is nil for a project without a program (a

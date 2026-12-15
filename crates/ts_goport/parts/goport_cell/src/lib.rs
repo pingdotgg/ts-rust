@@ -15,6 +15,7 @@
 // 2 bytes, +71 KB.
 
 pub mod atom;
+pub mod channel;
 pub mod heap;
 pub mod index_map;
 pub mod list;

@@ -3986,7 +3986,7 @@ mod tests {
         file_event: bool,
     ) -> std::thread::JoinHandle<(Duration, bool)> {
         let preempt = preempt.clone();
-        let (queued_tx, queued_rx) = std::sync::mpsc::channel();
+        let (queued_tx, queued_rx) = goport_cell::channel::channel();
         let reader = std::thread::spawn(move || {
             let mut start = None;
             let queued = preempt.on_message(file_event, &NOP, || {

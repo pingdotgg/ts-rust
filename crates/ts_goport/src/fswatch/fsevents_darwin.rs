@@ -232,7 +232,7 @@ fn start_stream(
     watches: &[FseventsWatchSnapshot],
 ) -> Result<Arc<FseventsStream>, GoError> {
     let routes = watches.to_vec();
-    let (touched_tx, touched_rx) = std::sync::mpsc::channel::<Arc<DirWatch>>();
+    let (touched_tx, touched_rx) = goport_cell::channel::channel::<Arc<DirWatch>>();
     let handler = move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             for w in fs_events_callback(&routes, &event) {

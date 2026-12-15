@@ -483,12 +483,12 @@ struct OwnStatus {
 /// launcher that went on without this thread would drop them (dropping
 /// `signals` removes their actions, not their handlers).
 #[cfg(target_os = "linux")]
-fn forward_signals() -> Option<std::sync::mpsc::Sender<rustix::process::Pid>> {
+fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid>> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
     let mut signals =
         signal_hook::iterator::Signals::new([SIGINT, SIGTERM].into_iter().chain(thrown)).ok()?;
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send, receive) = goport_cell::channel::channel();
     ts_goport::core::GoThread::new()
         .name("forward-signals".to_string())
         .spawn(move || {

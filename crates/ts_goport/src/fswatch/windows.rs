@@ -32,7 +32,7 @@
 use crate::fswatch::prelude::*;
 
 use std::path::Path;
-use std::sync::mpsc;
+use goport_cell::channel as mpsc;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use notify::Watcher as _;

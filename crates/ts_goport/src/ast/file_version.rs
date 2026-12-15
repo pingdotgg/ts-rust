@@ -801,9 +801,9 @@ fn free_in_background(garbage: Box<dyn Send>) {
         drop(garbage);
         return;
     }
-    static QUEUE: OnceLock<Option<std::sync::mpsc::Sender<Box<dyn Send>>>> = OnceLock::new();
+    static QUEUE: OnceLock<Option<goport_cell::channel::Sender<Box<dyn Send>>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Box<dyn Send>>();
+        let (send, receive) = goport_cell::channel::channel::<Box<dyn Send>>();
         std::thread::Builder::new()
             .name("goport-free-versions".to_string())
             .spawn(move || receive.into_iter().for_each(drop))
@@ -1206,7 +1206,7 @@ mod tests {
     }
 
     /// Holds the free thread until its sender sends or drops.
-    struct Blocker(std::sync::mpsc::Receiver<()>);
+    struct Blocker(goport_cell::channel::Receiver<()>);
 
     impl Drop for Blocker {
         fn drop(&mut self) {
@@ -1217,8 +1217,8 @@ mod tests {
     /// Starts the free thread when it has not started and blocks it: the
     /// values sent to it after this wait until the returned sender sends or
     /// drops.
-    fn block_free_thread() -> std::sync::mpsc::Sender<()> {
-        let (go, wait) = std::sync::mpsc::channel();
+    fn block_free_thread() -> goport_cell::channel::Sender<()> {
+        let (go, wait) = goport_cell::channel::channel();
         free_in_background(Box::new(Blocker(wait)));
         go
     }
@@ -1429,8 +1429,8 @@ mod tests {
 
     /// Starts the build's free thread (`build_task::drop_in_background`)
     /// when it has not started and blocks it, as `block_free_thread`.
-    fn block_build_free_thread() -> std::sync::mpsc::Sender<()> {
-        let (go, wait) = std::sync::mpsc::channel();
+    fn block_build_free_thread() -> goport_cell::channel::Sender<()> {
+        let (go, wait) = goport_cell::channel::channel();
         crate::execute::build::build_task::drop_in_background(Blocker(wait));
         go
     }

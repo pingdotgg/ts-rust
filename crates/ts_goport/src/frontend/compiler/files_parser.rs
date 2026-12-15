@@ -1662,7 +1662,7 @@ impl FileMaps {
             walk(&mut sink);
             return sink.maps;
         }
-        let (send, receive) = std::sync::mpsc::channel::<Vec<FileMapEntry>>();
+        let (send, receive) = goport_cell::channel::channel::<Vec<FileMapEntry>>();
         std::thread::scope(|scope| {
             let Some(maps) = crate::program::helper_thread(scope, "goport-collect", move || {
                 let mut maps = FileMaps::default();
@@ -1692,7 +1692,7 @@ impl FileMaps {
 struct FileMapSink {
     maps: FileMaps,
     batch: Vec<FileMapEntry>,
-    send: Option<std::sync::mpsc::Sender<Vec<FileMapEntry>>>,
+    send: Option<goport_cell::channel::Sender<Vec<FileMapEntry>>>,
 }
 
 impl FileMapSink {
@@ -5914,7 +5914,7 @@ mod stat_cache_tests {
     /// value of the path stays the loader's.
     #[test]
     fn stat_map_waiter_loads_itself() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         std::thread::scope(|scope| {
             let (started, on_start) = mpsc::channel();
@@ -5955,7 +5955,7 @@ mod stat_cache_tests {
         assert_eq!(map.get("p"), None);
         // On another thread, so that a lookup that waits for the slot
         // fails the test and does not stop it.
-        let (looked, on_look) = std::sync::mpsc::channel();
+        let (looked, on_look) = goport_cell::channel::channel();
         std::thread::spawn({
             let map = map.clone();
             move || looked.send((map.get_or_load("p", || 1), map.get_or_load("p", || 2)))
@@ -5971,7 +5971,7 @@ mod stat_cache_tests {
     /// stored, as Go's `Store` after `ClearCache`.
     #[test]
     fn stat_map_insert_after_clear() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         assert_eq!(map.get_or_load("p", || 1), 1);
         map.clear();

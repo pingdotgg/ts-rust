@@ -986,7 +986,7 @@ mod tests {
             extensions_with_json: Vec::new(),
         };
         // A take that waits forever fails the test after the timeout.
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pool.take(&path, &inputs).is_some()
