@@ -676,6 +676,36 @@ fn take_pages(n: u32) -> u32 {
     }
 }
 
+/// The first use of these bytes comes soon. Only for objects of many pages:
+/// the pages of small ones are ready (`FILL`).
+#[cfg_attr(not(target_pointer_width = "64"), allow(unused_variables))]
+pub(crate) fn fill(h: u32, bytes: usize) {
+    #[cfg(target_pointer_width = "64")]
+    {
+        let at = address(h) & !(PAGE - 1);
+        let end = (address(h) + bytes).next_multiple_of(PAGE);
+        region::fill(at, end - at);
+    }
+}
+
+/// No more use of these bytes comes, but their `Bump` lives on. Linux takes
+/// the memory back, and they then read as zeros. The address range is still
+/// theirs, so a late write harms no other object.
+#[cfg_attr(
+    any(miri, not(any(target_os = "linux", target_os = "android"))),
+    allow(unused_variables)
+)]
+pub(crate) fn discard(h: u32, bytes: usize) {
+    #[cfg(all(any(target_os = "linux", target_os = "android"), not(miri)))]
+    {
+        let at = address(h).next_multiple_of(PAGE);
+        let end = (address(h) + bytes) & !(PAGE - 1);
+        if at < end {
+            region::release(at, end - at);
+        }
+    }
+}
+
 // ── Field access ──────────────────────────────────────────────────────
 
 /// Field access by handle and byte offset. Use it only through the types
@@ -723,6 +753,12 @@ pub mod raw {
     }
 
     #[inline(always)]
+    pub(crate) fn store32_release(h: u32, offset: usize, value: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).store(value, Ordering::Release);
+    }
+
+    #[inline(always)]
     pub(crate) fn load64_acquire(h: u32, offset: usize) -> u64 {
         at64(h, offset).load(Ordering::Acquire)
     }
@@ -745,11 +781,32 @@ pub mod raw {
         }
     }
 
-    /// Sets `bits` in a word that other threads can change too.
+    /// Changes a field from `old` to `new`. Returns the value before: `old`,
+    /// or the value of another thread, and then the field keeps that. It
+    /// publishes and sees objects as `publish32`.
+    #[inline(always)]
+    pub(crate) fn swap32(h: u32, offset: usize, old: u32, new: u32) -> u32 {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
+    }
+
+    #[inline(always)]
+    pub(crate) fn swap64(h: u32, offset: usize, old: u64, new: u64) -> u64 {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at64(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
+    }
+
+    /// Sets `bits` in a word that other threads can change too. A thread that
+    /// sees them with `load32_acquire` sees all that was written before. No
+    /// `store32` may write the word: it could drop bits of another thread.
     #[inline(always)]
     pub fn or32(h: u32, offset: usize, bits: u32) {
         debug_assert!(h > EMPTY, "write to a nil object");
-        at32(h, offset).fetch_or(bits, Ordering::Relaxed);
+        at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
     /// The bytes of a string object. Its writer (`Bump::str`) returned the

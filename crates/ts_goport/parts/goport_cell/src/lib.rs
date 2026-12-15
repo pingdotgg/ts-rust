@@ -16,11 +16,14 @@
 
 pub mod alloc;
 pub mod atom;
+pub mod fact;
 pub mod heap;
 pub mod ids;
 pub mod index;
 pub mod list;
 pub mod map;
+pub mod record;
+pub mod shared;
 pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
