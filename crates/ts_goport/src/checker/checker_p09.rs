@@ -1,6 +1,7 @@
 //! Port of Go `checker/checker.go` lines 7528-8444 (checkExpression through
 //! resolveSignature).
 
+use super::checker_p32::as_strs;
 use crate::prelude::*;
 
 // PORT: Go `hasInferenceCandidates(info)` (inference.go) inlined as a local
@@ -757,7 +758,7 @@ impl Checker {
                 c.is_template_literal_contextual_type(t)
             })
         } {
-            return self.get_template_literal_type(&texts, &types);
+            return self.get_template_literal_type(&as_strs(&texts), &types);
         }
         self.string_type
     }
