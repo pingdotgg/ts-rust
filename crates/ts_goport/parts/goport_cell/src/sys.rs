@@ -16,6 +16,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+#[cfg(windows)]
+pub use os::is_ending;
 pub use os::{map, purge, reserve};
 
 /// The start and the end of the range that `reserve` got.
@@ -169,6 +171,17 @@ mod os {
     unsafe extern "system" {
         fn VirtualAlloc(at: *mut u8, len: usize, kind: u32, protect: u32) -> *mut u8;
         fn VirtualFree(at: *mut u8, len: usize, kind: u32) -> i32;
+    }
+
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn RtlDllShutdownInProgress() -> u8;
+    }
+
+    /// Whether the process ends. The system then stopped all other threads.
+    pub fn is_ending() -> bool {
+        // SAFETY: a plain call.
+        unsafe { RtlDllShutdownInProgress() != 0 }
     }
 
     fn alloc(at: usize, len: usize, kind: u32) -> bool {

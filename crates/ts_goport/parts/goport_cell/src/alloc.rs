@@ -1222,12 +1222,15 @@ impl<T> Shared<T> {
     }
 
     /// Runs `f` with the value. `f` must not panic, and must not use the
-    /// same `Shared` again.
+    /// same `Shared` again. It does not run when `wait` returns false.
     #[inline(always)]
-    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(crate) fn with<R: Default>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         #[cfg(not(target_family = "wasm"))]
-        if self.busy.swap(true, std::sync::atomic::Ordering::Acquire) {
-            self.wait();
+        if self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
+            && !self.wait()
+            && cfg!(windows)
+        {
+            return R::default();
         }
         // SAFETY: only the thread that set `busy` is here. wasm has one
         // thread. `f` does not come back here.
@@ -1237,11 +1240,14 @@ impl<T> Shared<T> {
         result
     }
 
-    /// Waits until this thread has the value.
+    /// Waits until this thread has the value. Returns false on Windows when
+    /// the process ends: the system stopped the other threads, one of them
+    /// has the value, and a destructor on the last thread frees memory. That
+    /// memory then stays.
     #[cfg(not(target_family = "wasm"))]
     #[cold]
     #[inline(never)]
-    fn wait(&self) {
+    fn wait(&self) -> bool {
         let mut spins = 0;
         while self.busy.load(Relaxed) || self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
         {
@@ -1250,9 +1256,14 @@ impl<T> Shared<T> {
                 spins += 1;
                 std::hint::spin_loop();
             } else {
+                #[cfg(windows)]
+                if crate::sys::is_ending() {
+                    return false;
+                }
                 std::thread::yield_now();
             }
         }
+        true
     }
 }
 
