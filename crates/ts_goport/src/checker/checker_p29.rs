@@ -1486,7 +1486,7 @@ impl Checker {
             return index_type;
         }
         let index_type = self.new_index_type(t, index_flags & IndexFlags::STRINGS_ONLY);
-        self.set(slot, index_type)
+        self.set_final(slot, index_type)
     }
 
     // This roughly mirrors `resolveMappedTypeMembers` in the nongeneric case, except only reports a union of the keys calculated,

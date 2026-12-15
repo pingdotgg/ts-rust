@@ -962,7 +962,7 @@ impl Checker {
                 | ObjectFlags::ARRAY_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
         );
-        self.set(slot, literal_type)
+        self.set_final(slot, literal_type)
     }
 }
 

@@ -679,8 +679,7 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
-            // The key does not have the declared type, so the computation
-            // itself must read it.
+            // Again, because the value depends on it and the key does not say it.
             let t = self.get_declared_type_of_symbol(symbol);
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
@@ -1003,7 +1002,7 @@ impl Checker {
         let mut t = self.get(declared_type);
         if t.is_nil() {
             t = self.new_type_parameter(symbol);
-            t = self.set(declared_type, t);
+            t = self.set_final(declared_type, t);
         }
         t
     }

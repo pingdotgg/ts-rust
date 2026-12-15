@@ -1273,6 +1273,13 @@ impl Checker {
             return self.finish(frame, links.resolved_type(), t);
         }
         self.end(frame);
+        if self.has_frames() {
+            // Another thread was faster.
+            let known = self.get_final(links.resolved_type());
+            if known.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
+                return known;
+            }
+        }
         t
     }
 

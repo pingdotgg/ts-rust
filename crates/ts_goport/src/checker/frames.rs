@@ -905,6 +905,28 @@ impl Checker {
         }
     }
 
+    /// As `finish`, for an object that must be the only one of its slot: two
+    /// declared types of one class are two types. So it goes out now, whatever
+    /// the computation has read.
+    pub(crate) fn finish_final<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        let winner = self.set_final(slot, value);
+        if winner.to_bits() == value.to_bits() {
+            self.end(frame);
+        } else {
+            std::mem::forget(frame);
+            // What has read `value` goes away with it.
+            if self.frames.values.end().is_some() {
+                self.lose_memos();
+            }
+        }
+        winner
+    }
+
     /// The computation ends, and its result is in no slot, or `get` reads it
     /// after this.
     #[inline(always)]

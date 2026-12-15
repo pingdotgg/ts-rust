@@ -620,7 +620,7 @@ impl Checker {
             .type_parameter_constraint()
             .init(no_constraint_type);
         result.set_is_restrictive(true);
-        self.set(slot, result)
+        self.set_final(slot, result)
     }
 
     // Go: checker/checker.go:25097 restrictiveMapperWorker

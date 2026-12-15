@@ -216,7 +216,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            outer_type_parameters = self.set(slot, outer_type_parameters);
+            outer_type_parameters = self.set_final(slot, outer_type_parameters);
         }
         (slot, outer_type_parameters)
     }
@@ -799,7 +799,8 @@ impl Checker {
             let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
             type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            type_parameter = self.set(t.as_mapped_type().mapped_type_parameter(), type_parameter);
+            type_parameter =
+                self.set_final(t.as_mapped_type().mapped_type_parameter(), type_parameter);
         }
         type_parameter
     }
@@ -1360,7 +1361,8 @@ impl Checker {
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
             tp.type_parameter_constraint().init(t);
-            distributed_type = self.set(t.as_type_parameter().distributed_type(), distributed_type);
+            distributed_type =
+                self.set_final(t.as_type_parameter().distributed_type(), distributed_type);
         }
         distributed_type
     }
