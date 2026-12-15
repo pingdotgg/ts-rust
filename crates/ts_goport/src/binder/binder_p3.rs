@@ -1,6 +1,7 @@
 //! Go `binder/binder.go` lines 1817-2795: the control flow of statements and
 //! expressions, the narrowing predicates, declaration helpers and diagnostics.
 
+use super::binder_p1::note_parse_error;
 use crate::prelude::*;
 
 // Go: binder/binder.go:1818 isLogicalAssignmentExpression
@@ -503,173 +504,136 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:2241 bindBinaryExpressionFlow
-    // PORT: Go binds an operand by recursion, 3 to 5 calls for each level of a
-    // chain, and a long chain of BinaryExpressions overflows a small stack
-    // (wasm, issue #99). Here an operand that is a BinaryExpression gets a
-    // frame in `binary_frames`. The steps and their order are those of Go.
+    // PORT: Go binds the left operand by recursion, 3 to 5 calls for each level
+    // of a chain, and a long chain of BinaryExpressions overflows a small stack
+    // (wasm, issue #99). Here a BinaryExpression whose left operand is another
+    // one waits in `binary_frames`. The steps and their order are those of Go.
     pub(super) fn bind_binary_expression_flow(&mut self, node: Node) {
         let base = self.binary_frames.len();
-        self.push_binary_frame(node, None);
+        let mut frame = self.start_binary_expression(node);
+        loop {
+            let left = frame.node.left();
+            if left.kind() == SyntaxKind::BinaryExpression {
+                // Go `bind(left)`. A BinaryExpression is no container.
+                note_parse_error(left);
+                self.bind_binary_expression(left);
+                if self.current_flow != self.unreachable_flow && !is_destructuring_assignment(left)
+                {
+                    self.binary_frames.push(frame);
+                    self.check_depth(self.binary_frames.len());
+                    frame = self.start_binary_expression(left);
+                    continue;
+                }
+                self.bind_children(left);
+            } else {
+                self.bind(left);
+            }
+            break;
+        }
+        self.end_binary_expression(&frame);
         while self.binary_frames.len() > base {
-            self.step_binary_frame();
+            let frame = self.binary_frames.pop().expect("a frame of this call");
+            self.end_binary_expression(&frame);
         }
     }
 
-    /// Starts Go `bindBinaryExpressionFlow(node)`, and for a logical operator
-    /// `bindLogicalLikeExpression`, up to the bind of `left`.
-    fn push_binary_frame(&mut self, node: Node, outer: Option<OuterState>) {
+    /// `bind_binary_expression_flow` up to the bind of `left`.
+    fn start_binary_expression(&mut self, node: Node) -> BinaryFrame {
+        let operator = node.operator_token().kind();
         let mut frame = BinaryFrame {
             node,
-            stage: BinaryStage::Left,
+            operator,
+            logical: None,
+        };
+        if !is_logical_or_coalescing_binary_operator(operator)
+            && !is_logical_or_coalescing_assignment_operator(operator)
+        {
+            return frame;
+        }
+        let mut logical = LogicalFrame {
+            save_true_target: self.current_true_target,
+            save_false_target: self.current_false_target,
             true_target: self.current_true_target,
             false_target: self.current_false_target,
             pre_right_label: FlowNodeId::NIL,
             top_level: None,
-            outer,
         };
-        let operator = node.operator_token().kind();
-        if is_logical_or_coalescing_binary_operator(operator)
-            || is_logical_or_coalescing_assignment_operator(operator)
-        {
-            if is_top_level_logical_expression(node) {
-                let post_expression_label = self.create_branch_label();
-                frame.true_target = post_expression_label;
-                frame.false_target = post_expression_label;
-                frame.top_level = Some((self.current_flow, self.has_flow_effects));
-                self.has_flow_effects = false;
-            }
-            frame.pre_right_label = self.create_branch_label();
+        if is_top_level_logical_expression(node) {
+            let post_expression_label = self.create_branch_label();
+            logical.true_target = post_expression_label;
+            logical.false_target = post_expression_label;
+            logical.top_level = Some((self.current_flow, self.has_flow_effects));
+            self.has_flow_effects = false;
         }
-        self.binary_frames.push(frame);
+        logical.pre_right_label = self.create_branch_label();
+        (self.current_true_target, self.current_false_target) = logical.left_targets(operator);
+        frame.logical = Some(logical);
+        frame
     }
 
-    /// Does the next step of the last frame.
-    fn step_binary_frame(&mut self) {
-        let top = self.binary_frames.len() - 1;
-        let frame = self.binary_frames[top];
-        let BinaryFrame {
-            node,
-            true_target,
-            false_target,
-            pre_right_label,
-            ..
-        } = frame;
+    /// `bind_binary_expression_flow` from the end of the bind of `left` on.
+    fn end_binary_expression(&mut self, frame: &BinaryFrame) {
+        let BinaryFrame { node, operator, .. } = *frame;
         let (left, right) = (node.left(), node.right());
-        let operator = node.operator_token().kind();
-        let is_logical = pre_right_label.is_some();
-        let is_assignment = is_logical_or_coalescing_assignment_operator(operator);
-        match frame.stage {
-            BinaryStage::Left => {
-                self.binary_frames[top].stage = BinaryStage::Right;
-                match operator {
-                    _ if !is_logical => self.bind_operand(left, true_target, false_target, false),
-                    SyntaxKind::AmpersandAmpersandToken
-                    | SyntaxKind::AmpersandAmpersandEqualsToken => {
-                        self.bind_operand(left, pre_right_label, false_target, true);
-                    }
-                    _ => self.bind_operand(left, true_target, pre_right_label, true),
-                }
-            }
-            BinaryStage::Right => {
-                self.binary_frames[top].stage = BinaryStage::End;
-                if is_logical {
-                    self.current_flow = self.finish_flow_label(pre_right_label);
-                } else {
-                    self.bind(node.type_());
-                    if operator == SyntaxKind::CommaToken {
-                        self.maybe_bind_expression_flow_if_call(left);
-                    }
-                }
-                self.bind(node.operator_token());
-                let is_condition = is_logical && !is_assignment;
-                self.bind_operand(right, true_target, false_target, is_condition);
-            }
-            BinaryStage::End => {
-                self.binary_frames.pop();
-                if is_logical {
-                    if is_assignment {
-                        self.bind_assignment_target_flow(left);
-                        self.add_condition_antecedents(node, true_target, false_target);
-                    }
-                    if let Some((save_current_flow, save_has_flow_effects)) = frame.top_level {
-                        self.current_flow = if self.has_flow_effects {
-                            self.finish_flow_label(true_target)
-                        } else {
-                            save_current_flow
-                        };
-                        self.has_flow_effects |= save_has_flow_effects;
-                    }
-                } else {
-                    if operator == SyntaxKind::CommaToken {
-                        self.maybe_bind_expression_flow_if_call(right);
-                    }
-                    if is_assignment_operator(operator) && !is_assignment_target(node) {
-                        self.bind_assignment_target_flow(left);
-                        if operator == SyntaxKind::EqualsToken
-                            && left.kind() == SyntaxKind::ElementAccessExpression
-                            && is_narrowable_operand(left.expression())
-                        {
-                            self.current_flow = self.create_flow_mutation(
-                                FlowFlags::ARRAY_MUTATION,
-                                self.current_flow,
-                                node,
-                            );
-                        }
-                    }
-                }
-                if let Some(outer) = frame.outer {
-                    self.end_operand(node, outer);
-                }
-            }
-        }
-    }
-
-    /// Go `doWithConditionalBranches((*Binder).bind, operand, trueTarget,
-    /// falseTarget)`, or `bindCondition` with `is_condition`. For a
-    /// BinaryExpression it only starts the bind.
-    fn bind_operand(
-        &mut self,
-        operand: Node,
-        true_target: FlowNodeId,
-        false_target: FlowNodeId,
-        is_condition: bool,
-    ) {
-        if operand.kind() != SyntaxKind::BinaryExpression {
-            self.do_with_conditional_branches(Self::bind, operand, true_target, false_target);
-            if is_condition {
-                self.bind_condition_flows(operand, true_target, false_target);
-            }
+        if let Some(logical) = &frame.logical {
+            self.end_logical_like_expression(node, operator, logical);
             return;
         }
-        let save_true_target = std::mem::replace(&mut self.current_true_target, true_target);
-        let save_false_target = std::mem::replace(&mut self.current_false_target, false_target);
-        // Go `bind`. A BinaryExpression is no container.
-        self.bind_binary_expression(operand);
-        let outer = OuterState {
-            true_target: save_true_target,
-            false_target: save_false_target,
-            is_condition,
-            seen_parse_error: std::mem::take(&mut self.seen_parse_error),
-            in_assignment_pattern: self.in_assignment_pattern,
-        };
-        // Go `bindChildren`.
-        if self.current_flow == self.unreachable_flow || is_destructuring_assignment(operand) {
-            self.bind_children(operand);
-            self.end_operand(operand, outer);
-        } else {
-            self.in_assignment_pattern = false;
-            self.push_binary_frame(operand, Some(outer));
+        self.bind(node.type_());
+        if operator == SyntaxKind::CommaToken {
+            self.maybe_bind_expression_flow_if_call(left);
+        }
+        self.bind(node.operator_token());
+        self.bind(right);
+        if operator == SyntaxKind::CommaToken {
+            self.maybe_bind_expression_flow_if_call(right);
+        }
+        if is_assignment_operator(operator) && !is_assignment_target(node) {
+            self.bind_assignment_target_flow(left);
+            if operator == SyntaxKind::EqualsToken
+                && left.kind() == SyntaxKind::ElementAccessExpression
+                && is_narrowable_operand(left.expression())
+            {
+                self.current_flow =
+                    self.create_flow_mutation(FlowFlags::ARRAY_MUTATION, self.current_flow, node);
+            }
         }
     }
 
-    /// The end of `bind_operand` for a BinaryExpression.
-    fn end_operand(&mut self, operand: Node, outer: OuterState) {
-        self.in_assignment_pattern = outer.in_assignment_pattern;
-        self.end_bind(operand, outer.seen_parse_error);
-        let true_target = std::mem::replace(&mut self.current_true_target, outer.true_target);
-        let false_target = std::mem::replace(&mut self.current_false_target, outer.false_target);
-        if outer.is_condition {
-            self.bind_condition_flows(operand, true_target, false_target);
+    // Go: binder/binder.go:2280 bindLogicalLikeExpression
+    /// The part after the bind of `left`, and the end of Go
+    /// `bindBinaryExpressionFlow` for a top-level logical expression.
+    fn end_logical_like_expression(
+        &mut self,
+        node: Node,
+        operator: SyntaxKind,
+        logical: &LogicalFrame,
+    ) {
+        let LogicalFrame {
+            true_target,
+            false_target,
+            ..
+        } = *logical;
+        self.current_true_target = logical.save_true_target;
+        self.current_false_target = logical.save_false_target;
+        let (left_true_target, left_false_target) = logical.left_targets(operator);
+        self.bind_condition_flows(node.left(), left_true_target, left_false_target);
+        self.current_flow = self.finish_flow_label(logical.pre_right_label);
+        self.bind(node.operator_token());
+        if is_logical_or_coalescing_assignment_operator(operator) {
+            self.do_with_conditional_branches(Self::bind, node.right(), true_target, false_target);
+            self.bind_assignment_target_flow(node.left());
+            self.add_condition_antecedents(node, true_target, false_target);
+        } else {
+            self.bind_condition(node.right(), true_target, false_target);
+        }
+        if let Some((save_current_flow, save_has_flow_effects)) = logical.top_level {
+            self.current_flow = if self.has_flow_effects {
+                self.finish_flow_label(true_target)
+            } else {
+                save_current_flow
+            };
+            self.has_flow_effects |= save_has_flow_effects;
         }
     }
 
@@ -866,9 +830,10 @@ impl Binder<'_> {
         }
         if is_property_access_expression(call_expression) {
             let name = call_expression.name();
+            // The name is the cheap test, so it is first.
             if is_identifier(name)
-                && is_narrowable_operand(call_expression.expression())
                 && is_push_or_unshift_identifier(name)
+                && is_narrowable_operand(call_expression.expression())
             {
                 self.current_flow =
                     self.create_flow_mutation(FlowFlags::ARRAY_MUTATION, self.current_flow, node);
@@ -926,45 +891,38 @@ impl Binder<'_> {
     }
 }
 
-/// A BinaryExpression that the binder binds (`bind_binary_expression_flow`).
-#[derive(Clone, Copy)]
+/// A BinaryExpression while the binder binds its left operand
+/// (`bind_binary_expression_flow`).
 pub(super) struct BinaryFrame {
     node: Node,
-    stage: BinaryStage,
-    /// The targets of Go `bindLogicalLikeExpression`. They are the current
-    /// targets, or two times the `postExpressionLabel` of a top-level logical
-    /// expression.
+    operator: SyntaxKind,
+    logical: Option<LogicalFrame>,
+}
+
+/// The state of Go `bindLogicalLikeExpression`.
+struct LogicalFrame {
+    save_true_target: FlowNodeId,
+    save_false_target: FlowNodeId,
+    /// The current targets, or two times the `postExpressionLabel` of a
+    /// top-level logical expression.
     true_target: FlowNodeId,
     false_target: FlowNodeId,
-    /// Nil for an operator that is not logical.
     pre_right_label: FlowNodeId,
     /// `saveCurrentFlow` and `saveHasFlowEffects` of a top-level logical
     /// expression.
     top_level: Option<(FlowNodeId, bool)>,
-    /// `None` for the first frame: Go's calls around it are on the stack.
-    outer: Option<OuterState>,
 }
 
-#[derive(Clone, Copy)]
-enum BinaryStage {
-    /// Bind `left`.
-    Left,
-    /// `left` is bound: bind the operator, then `right`.
-    Right,
-    /// `right` is bound.
-    End,
-}
-
-/// What Go `doWithConditionalBranches`, `bind` and `bindChildren` save for an
-/// operand.
-#[derive(Clone, Copy)]
-struct OuterState {
-    true_target: FlowNodeId,
-    false_target: FlowNodeId,
-    /// The call is `bindCondition`.
-    is_condition: bool,
-    seen_parse_error: bool,
-    in_assignment_pattern: bool,
+impl LogicalFrame {
+    /// The targets of the bind of the left operand.
+    fn left_targets(&self, operator: SyntaxKind) -> (FlowNodeId, FlowNodeId) {
+        match operator {
+            SyntaxKind::AmpersandAmpersandToken | SyntaxKind::AmpersandAmpersandEqualsToken => {
+                (self.pre_right_label, self.false_target)
+            }
+            _ => (self.true_target, self.pre_right_label),
+        }
+    }
 }
 
 // Go: binder/binder.go:2531 isGeneratorFunctionExpression
@@ -1053,95 +1011,100 @@ pub fn set_value_declaration(symbol: SymbolId, node: Node) {
 }
 
 // Go: binder/binder.go:2580 GetContainerFlags
+// PERF: the binder asks for each inner node, so the kinds have a table.
 pub fn get_container_flags(node: Node) -> ContainerFlags {
-    match node.kind() {
-        SyntaxKind::ClassExpression
-        | SyntaxKind::ClassDeclaration
-        | SyntaxKind::EnumDeclaration
-        | SyntaxKind::ObjectLiteralExpression
-        | SyntaxKind::TypeLiteral
-        | SyntaxKind::JsxAttributes => ContainerFlags::IS_CONTAINER,
-        SyntaxKind::InterfaceDeclaration => {
-            ContainerFlags::IS_CONTAINER | ContainerFlags::IS_INTERFACE
+    static FLAGS: [u16; 512] = {
+        let mut flags = [0; 512];
+        let mut kind = 0;
+        while kind < flags.len() {
+            flags[kind] = container_flags_of_kind(SyntaxKind(kind as u16)).0 as u16;
+            kind += 1;
         }
-        SyntaxKind::ModuleDeclaration
-        | SyntaxKind::TypeAliasDeclaration
-        | SyntaxKind::JsTypeAliasDeclaration
-        | SyntaxKind::MappedType
-        | SyntaxKind::IndexSignature => ContainerFlags::IS_CONTAINER | ContainerFlags::HAS_LOCALS,
-        SyntaxKind::SourceFile => {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-        }
+        flags
+    };
+    let kind = node.kind();
+    let flags = ContainerFlags(i32::from(FLAGS[usize::from(kind.0) % FLAGS.len()]));
+    if !flags.intersects(
+        ContainerFlags::IS_CONTROL_FLOW_CONTAINER | ContainerFlags::IS_BLOCK_SCOPED_CONTAINER,
+    ) {
+        return flags;
+    }
+    match kind {
         SyntaxKind::GetAccessor | SyntaxKind::SetAccessor | SyntaxKind::MethodDeclaration
             if is_object_literal_or_class_expression_method_or_accessor(node) =>
         {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-                | ContainerFlags::IS_FUNCTION_LIKE
-                | ContainerFlags::IS_OBJECT_LITERAL_OR_CLASS_EXPRESSION_METHOD_OR_ACCESSOR
-                | ContainerFlags::IS_THIS_CONTAINER
+            flags | ContainerFlags::IS_OBJECT_LITERAL_OR_CLASS_EXPRESSION_METHOD_OR_ACCESSOR
         }
-        SyntaxKind::GetAccessor
-        | SyntaxKind::SetAccessor
-        | SyntaxKind::MethodDeclaration
-        | SyntaxKind::Constructor
-        | SyntaxKind::FunctionDeclaration
-        | SyntaxKind::ClassStaticBlockDeclaration => {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-                | ContainerFlags::IS_FUNCTION_LIKE
-                | ContainerFlags::IS_THIS_CONTAINER
-        }
-        SyntaxKind::MethodSignature
-        | SyntaxKind::CallSignature
-        | SyntaxKind::FunctionType
-        | SyntaxKind::ConstructSignature
-        | SyntaxKind::ConstructorType => {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-                | ContainerFlags::IS_FUNCTION_LIKE
-                | ContainerFlags::PROPAGATES_THIS_KEYWORD
-        }
-        SyntaxKind::FunctionExpression => {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-                | ContainerFlags::IS_FUNCTION_LIKE
-                | ContainerFlags::IS_FUNCTION_EXPRESSION
-                | ContainerFlags::IS_THIS_CONTAINER
-        }
-        SyntaxKind::ArrowFunction => {
-            ContainerFlags::IS_CONTAINER
-                | ContainerFlags::IS_CONTROL_FLOW_CONTAINER
-                | ContainerFlags::HAS_LOCALS
-                | ContainerFlags::IS_FUNCTION_LIKE
-                | ContainerFlags::IS_FUNCTION_EXPRESSION
-                | ContainerFlags::PROPAGATES_THIS_KEYWORD
-        }
-        SyntaxKind::ModuleBlock => ContainerFlags::IS_CONTROL_FLOW_CONTAINER,
-        SyntaxKind::PropertyDeclaration if node.initializer().is_some() => {
-            ContainerFlags::IS_CONTROL_FLOW_CONTAINER | ContainerFlags::IS_THIS_CONTAINER
-        }
+        SyntaxKind::PropertyDeclaration if node.initializer().is_nil() => ContainerFlags::NONE,
         SyntaxKind::Block
             if is_function_like(node.parent())
                 || is_class_static_block_declaration(node.parent()) =>
         {
             ContainerFlags::NONE
         }
+        _ => flags,
+    }
+}
+
+/// `get_container_flags` without the tests of the node.
+const fn container_flags_of_kind(kind: SyntaxKind) -> ContainerFlags {
+    use ContainerFlags as C;
+    match kind {
+        SyntaxKind::ClassExpression
+        | SyntaxKind::ClassDeclaration
+        | SyntaxKind::EnumDeclaration
+        | SyntaxKind::ObjectLiteralExpression
+        | SyntaxKind::TypeLiteral
+        | SyntaxKind::JsxAttributes => C::IS_CONTAINER,
+        SyntaxKind::InterfaceDeclaration => C::IS_CONTAINER.union(C::IS_INTERFACE),
+        SyntaxKind::ModuleDeclaration
+        | SyntaxKind::TypeAliasDeclaration
+        | SyntaxKind::JsTypeAliasDeclaration
+        | SyntaxKind::MappedType
+        | SyntaxKind::IndexSignature => C::IS_CONTAINER.union(C::HAS_LOCALS),
+        SyntaxKind::SourceFile => C::IS_CONTAINER
+            .union(C::IS_CONTROL_FLOW_CONTAINER)
+            .union(C::HAS_LOCALS),
+        SyntaxKind::GetAccessor
+        | SyntaxKind::SetAccessor
+        | SyntaxKind::MethodDeclaration
+        | SyntaxKind::Constructor
+        | SyntaxKind::FunctionDeclaration
+        | SyntaxKind::ClassStaticBlockDeclaration => C::IS_CONTAINER
+            .union(C::IS_CONTROL_FLOW_CONTAINER)
+            .union(C::HAS_LOCALS)
+            .union(C::IS_FUNCTION_LIKE)
+            .union(C::IS_THIS_CONTAINER),
+        SyntaxKind::MethodSignature
+        | SyntaxKind::CallSignature
+        | SyntaxKind::FunctionType
+        | SyntaxKind::ConstructSignature
+        | SyntaxKind::ConstructorType => C::IS_CONTAINER
+            .union(C::IS_CONTROL_FLOW_CONTAINER)
+            .union(C::HAS_LOCALS)
+            .union(C::IS_FUNCTION_LIKE)
+            .union(C::PROPAGATES_THIS_KEYWORD),
+        SyntaxKind::FunctionExpression => C::IS_CONTAINER
+            .union(C::IS_CONTROL_FLOW_CONTAINER)
+            .union(C::HAS_LOCALS)
+            .union(C::IS_FUNCTION_LIKE)
+            .union(C::IS_FUNCTION_EXPRESSION)
+            .union(C::IS_THIS_CONTAINER),
+        SyntaxKind::ArrowFunction => C::IS_CONTAINER
+            .union(C::IS_CONTROL_FLOW_CONTAINER)
+            .union(C::HAS_LOCALS)
+            .union(C::IS_FUNCTION_LIKE)
+            .union(C::IS_FUNCTION_EXPRESSION)
+            .union(C::PROPAGATES_THIS_KEYWORD),
+        SyntaxKind::ModuleBlock => C::IS_CONTROL_FLOW_CONTAINER,
+        SyntaxKind::PropertyDeclaration => C::IS_CONTROL_FLOW_CONTAINER.union(C::IS_THIS_CONTAINER),
         SyntaxKind::CatchClause
         | SyntaxKind::ForStatement
         | SyntaxKind::ForInStatement
         | SyntaxKind::ForOfStatement
         | SyntaxKind::CaseBlock
-        | SyntaxKind::Block => {
-            ContainerFlags::IS_BLOCK_SCOPED_CONTAINER | ContainerFlags::HAS_LOCALS
-        }
-        _ => ContainerFlags::NONE,
+        | SyntaxKind::Block => C::IS_BLOCK_SCOPED_CONTAINER.union(C::HAS_LOCALS),
+        _ => C::NONE,
     }
 }
 
@@ -1182,6 +1145,17 @@ fn contains_narrowable_reference(expr: Node) -> bool {
         }
     }
     false
+}
+
+/// `is_narrowable_reference` of an access expression whose parent is bound.
+// PERF: `a.b` has the answer of `a.b.c`, which has a flow node when it is one.
+pub(super) fn is_narrowable_access(node: Node) -> bool {
+    let parent = node.parent();
+    if is_property_access_expression(parent) && parent.expression() == node {
+        parent.flow_node().is_some()
+    } else {
+        is_narrowable_reference(node)
+    }
 }
 
 // Go: binder/binder.go:2655 isNarrowableReference

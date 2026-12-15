@@ -112,13 +112,12 @@ Handles are nil when zero. Go `x == nil` -> `x.is_nil()`, `x != nil` ->
 `x.is_some()`. Do not use `Option<Handle>`. Pointer equality -> `==` on
 handles.
 
-Borrowing: types, symbols, signatures, nodes and their lists are objects of
-the compiler heap. Their handles are `Copy`, and a read or a write of a field
-borrows nothing, so a loop over a list can call `&mut self` methods. Do not
-copy a list to a `Vec` for it. Only the tables of `Checker` (the link stores,
-the caches, `inference_contexts`) are borrowed: after a call, read the links
-again (`self.value_symbol_links.get_by_id(s)`), and do not hold a reference
-across it.
+Borrowing: types, symbols, signatures, nodes, their links and their lists are
+objects of the compiler heap. Their handles are `Copy`, and a read or a write
+of a field borrows nothing, so a loop over a list can call `&mut self`
+methods. Do not copy a list to a `Vec` for it. Only the caches of `Checker`
+and its `inference_contexts` are borrowed: do not hold a reference into one
+across a call.
 
 ## Checker data (owned by checker_p01 and type_objects)
 
@@ -160,13 +159,13 @@ every object.
   `rare`, and its accessor gives Go's zero value while the box is absent. The
   first candidate of an `InferenceInfo` is inline, and the second one moves
   both to a box (`candidates()`, `contra_candidates()`).
-- Link stores: `mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>`
-  etc. with the Go field names (`value_symbol_links` is a
-  `ValueSymbolLinkStore`, whose reads give symbol ids; see Threads). A store
-  keeps its values in 64-key pages. A `LinkStore` page holds a value for each
-  key, used or not, so a value over 32 bytes (a compile-time check) goes in a
-  `Box`. A `SparseLinkStore` page holds only the values that its keys have, so
-  a store whose values few keys have uses it (`type_node_links`).
+- Links (`checker/links.rs`): `self.alias_symbol_links(s)` is Go
+  `c.aliasSymbolLinks.Get(s)`. It gives the handle of the struct, and makes
+  the struct when there is none. Hold the handle, as Go holds the pointer.
+  `self.find_alias_symbol_links(s)` makes none and gives nil, which reads as
+  zeros. The symbol, type and signature of a node have their own methods
+  (`linked_symbol(n)`, `link_symbol(n, s)`). `value_symbol_links(s)` gives the
+  symbol an id (see Threads).
 
 ## AST (owned by ast/)
 
@@ -222,7 +221,7 @@ at the top of each module has the details.
   a nil file, and give it the file later (`Diagnostic::set_file`).
 - Keys of maps: when the memory of a node is freed, a new node can get its
   handle. So a map that can live longer than its nodes has `n.id()` as the
-  key. The process gives an id only once. `LinkStore<Node, _>` does this.
+  key. The process gives an id only once. The links of nodes do this.
 - Order: handles and ids depend on the timing of the threads, so `Node` has
   no `Ord`. A sort or a hash loop that reaches output uses positions, paths
   or an index, never a handle or an id.
@@ -848,13 +847,13 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   threads and all programs of the process share the counters, and the first
   id stays. Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
   `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n, from
-  a block of 256 ids that the store takes (`ast::SymbolIdGenerator` in
-  `ValueSymbolLinkStore`). An explicit `ast.GetSymbolId` call (node builder,
-  symbol accessibility, key builder, enum relation key, emit resolver,
-  `compareSymbols`, private names, LS, API) gives a global id. The port gives
-  each kind where Go does. The store is a type of its own, so a read that
-  gives no id does not compile. `get_noted` (a pushed type resolution) and
-  `try_get_without_id` (the parameter memo) are the named exceptions.
+  a block of 256 ids that the checker takes (`ast::SymbolIdGenerator`). An
+  explicit `ast.GetSymbolId` call (node builder, symbol accessibility, key
+  builder, enum relation key, emit resolver, `compareSymbols`, private names,
+  LS, API) gives a global id. The port gives each kind where Go does:
+  `Checker::value_symbol_links` gives the id. `value_symbol_links_without_id`
+  is for a read that Go makes after another one of the same symbol (a pushed
+  type resolution).
   - Ids reach output. A late-bound name holds an id (`__@k@<id>`), the node
     builder counts its length toward truncation, and `compareSymbols`
     compares names as text before ids (the member order of a mapped type over

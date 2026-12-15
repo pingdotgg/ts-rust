@@ -345,7 +345,7 @@ impl<'a> Generator<'a> {
         .unwrap();
         writeln!(output).unwrap();
         output.push_str(
-            r#"/// Go `ast.Kind`: the kinds of tokens and nodes. A number with names, not an
+            r"/// Go `ast.Kind`: the kinds of tokens and nodes. A number with names, not an
 /// enum, so a node read gives a kind without a check. `match` works on it.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
@@ -356,7 +356,7 @@ goport_cell::scalar_newtype!(SyntaxKind: u16;);
 // The names are the names of Go.
 #[allow(non_upper_case_globals)]
 impl SyntaxKind {
-"#,
+",
         );
         for element in &self.schema.kinds.elements {
             match element {
@@ -432,7 +432,7 @@ impl SyntaxKind {
         writeln!(output, "}}").unwrap();
 
         output.push_str(
-            r#"
+            r"
 impl std::fmt::Debug for SyntaxKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
@@ -451,7 +451,7 @@ impl TryFrom<u16> for SyntaxKind {
     }
 }
 
-"#,
+",
         );
         writeln!(output, "static NAMES: [&str; SyntaxKind::COUNT] = [").unwrap();
         for kind in &self.kinds {

@@ -154,11 +154,15 @@ when the condition no longer holds.
 - The run merge of unions (`checker/union_runs.rs`) gives the list of Go's
   `slices.SortStableFunc(types, CompareTypes)`, and `find_type`, `contains_types`
   (`checker/checker_p29.rs`) and `types_not_in_named_unions` (`checker/checker_p28.rs`) find types by
-  handle in it. That is exact only while `CompareTypes` is a strict total order on types that do not
-  tie at one of the two places that the file names, and has no effect but the symbol ids of
-  `compareSymbolsWorker`. Check: each change of `CompareTypes`, `compareSymbolsWorker`,
-  `compareNodes`, `compareTypeMappers` and `compareTypeLists` (utilities.go). A new step that is not
-  transitive must set `TypeOrder::not_transitive`, and a new effect must set `needs_id`.
+  handle in it. That is exact only while each step of `CompareTypes` is transitive but the two that
+  the file names, and while it has no effect but the symbol ids of `compareSymbolsWorker`. Check: each
+  change of `CompareTypes`, `compareSymbolsWorker`, `compareNodes`, `compareTypeMappers` and
+  `compareTypeLists` (utilities.go). A new step that is not transitive must set
+  `TypeOrder::not_transitive`, and a new effect must set `needs_id`. The test for one of the two
+  places reads the symbol names, so all instantiation expression types must have one name
+  (checker.go:10924 at `3e9236361fa9`). Check:
+  `grep -n 'ObjectFlagsInstantiationExpressionType, ' internal/checker/*.go` for a second place that
+  makes such a type.
 
 ## Pins in microsoft/TypeScript
 

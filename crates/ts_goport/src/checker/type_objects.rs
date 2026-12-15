@@ -252,13 +252,13 @@ kind_facts! {
     /// KINDS: Mapped, Intersection.
     resolved_apparent_type: TypeId = 84;
     resolved_type_arguments: List<TypeId> = 36;
+    /// KINDS: EvolvingArray.
+    final_array_type: TypeId = 68;
     resolved_base_constructor_type: TypeId = 76;
     resolved_reduced_type: TypeId = 76;
     resolved_properties: List<SymbolId> = 72;
     /// Instantiation with type parameters mapped to never type.
     unique_literal_filled_instantiation: TypeId = 76;
-    /// KINDS: EvolvingArray.
-    final_array_type: TypeId = 68;
 }
 
 heap_bits! {
@@ -821,9 +821,9 @@ heap_struct! {
     pub struct SignatureId: (56) [
         resolved_return_type: TypeId = 28;
         resolved_type_predicate: TypePredicateId = 32;
-        isolated_signature_type: TypeId = 44;
-        /// PORT: Go `resolvedMinArgumentCount` + 1.
+        /// PORT: the count plus 1. Go has -1 for a count that is not known.
         resolved_min_argument_count: u32 = 12;
+        isolated_signature_type: TypeId = 44;
     ] {
         flags, set_flags: SignatureFlags = 0;
         /// The number of this signature in its checker, from 1.

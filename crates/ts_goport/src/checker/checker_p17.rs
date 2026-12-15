@@ -1784,9 +1784,7 @@ impl Checker {
                         }
                     }
                     if symbol.is_nil() && message.is_some() {
-                        let resolve_name = self.resolve_name.clone();
-                        resolve_name(
-                            self,
+                        self.resolve_name_or(
                             resolve_location,
                             name.text_name(),
                             meaning,
@@ -1796,9 +1794,7 @@ impl Checker {
                         );
                     }
                 } else {
-                    let resolve_name = self.resolve_name.clone();
-                    let resolved = resolve_name(
-                        self,
+                    let resolved = self.resolve_name_or(
                         resolve_location,
                         name.text_name(),
                         meaning,
