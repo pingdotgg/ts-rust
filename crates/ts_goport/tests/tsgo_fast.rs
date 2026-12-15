@@ -110,11 +110,11 @@ fn project_201() -> Vec<(String, String)> {
 
 /// The default path: Go's 4 checkers on 201 source files, and the same
 /// `Symbols` count as with the fast parts set off. `--fast` and
-/// `GOPORT_FAST=1` start one checker per core, up to 16 and at most one per
-/// 32 source files (7), but never fewer than 4. Each checker makes its own
-/// symbols, and the checkers of fast mode share out the files while they
-/// check, so `Symbols` changes from run to run there. Only the runs without
-/// fast mode compare it.
+/// `GOPORT_FAST=1` start more checkers on a machine with more cores, at most
+/// one per 32 source files (7), but never fewer than 4. Each checker makes
+/// its own symbols, and the checkers of fast mode share out the files while
+/// they check, so `Symbols` changes from run to run there. Only the runs
+/// without fast mode compare it.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
@@ -128,10 +128,13 @@ fn fast_mode_is_off_by_default() {
     assert_eq!(checkers, 4);
     assert_eq!(run("parts-off", &[], PARTS_OFF), (4, symbols));
 
-    let cores = std::thread::available_parallelism().map_or(4, usize::from);
-    // At most 16 and 7 (201 files / 32), at least 4.
-    let fast = cores.clamp(4, 7);
-    assert_eq!(run("flag", &["--fast"], &[]).0, fast);
+    // 7 (201 files / 32) with many cores, fewer with few cores: the unit test
+    // of `fast_mode` has the numbers.
+    let fast = run("flag", &["--fast"], &[]).0;
+    assert!((4..=7).contains(&fast), "{fast} checkers");
+    if std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 14) {
+        assert_eq!(fast, 7);
+    }
     assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]).0, fast);
     assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]).0, 4);
     fs::remove_dir_all(&dir).unwrap();
