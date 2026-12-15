@@ -21,7 +21,7 @@ use ts_goport::api::{
     GetTypeFromTypeNodeParams, GetTypePropertyParams, NodeHandle, ParseConfigFileParams,
     ParseJsonConfigFileContentParams, ReadConfigFileParams, SignatureToSignatureDeclarationParams,
     SnapshotID, SnapshotRequestChangesParams, SourceFileResponse, TranspileFromFileParams,
-    TypeToTypeNodeParams,
+    TranspileOptions, TranspileParams, TypeToTypeNodeParams,
 };
 use ts_goport::astdata::SyntaxKind;
 use ts_goport::flags::ScriptKind;
@@ -156,6 +156,7 @@ impl Api {
 }
 
 /// The text of the Go panic of `f`.
+#[track_caller]
 fn go_panic_text<R>(f: impl FnOnce() -> R) -> String {
     match std::panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(_) => panic!("no panic"),
@@ -918,6 +919,28 @@ child_test! {
             })
             .collect();
         assert_eq!(found, [(45, 46, (1, 14), (1, 15))]);
+        api.close();
+    }
+}
+
+child_test! {
+    // PORT: no Go counterpart (the GC keeps the file of a diagnostic). A file
+    // that this process parsed before is freed with its last holder, so the
+    // output of a transpile keeps the file of its diagnostics. Without that
+    // the second call panicked.
+    fn a_second_transpile_of_a_file_reports_its_diagnostics() {
+        let api = api_a();
+        let params = TranspileParams {
+            input: "let a = ;".to_string(),
+            options: TranspileOptions {
+                report_diagnostics: true,
+                ..Default::default()
+            },
+        };
+        let first = nil_error(api.session.handle_transpile(&api.ctx, &params, false));
+        assert_eq!(first.diagnostics.len(), 1);
+        let second = nil_error(api.session.handle_transpile(&api.ctx, &params, false));
+        assert_eq!(second, first);
         api.close();
     }
 }

@@ -204,16 +204,18 @@ fn a_node_keeps_the_list_that_it_was_made_with() {
 #[test]
 fn set_node_modifiers_skips_the_kinds_that_go_skips() {
     let f = NodeFactory::new();
+    let [a, t] = ["a", "T"].map(|name| f.new_identifier(name));
     let any = f.new_keyword_type_node(SyntaxKind::AnyKeyword);
+    let nil = Node::NIL;
+    let member = f.new_enum_member(a, nil);
+    let function = f.new_function_type_node(NodeList::NIL, f.new_node_list(&[]), any);
+    let parameter = f.new_type_parameter_declaration(ModifierList::NIL, t, nil, nil, nil);
     let export = f.new_modifier_list(&[f.new_modifier(SyntaxKind::ExportKeyword)]);
-    for n in [
-        f.new_enum_member(f.new_identifier("a"), Node::NIL),
-        f.new_function_type_node(NodeList::NIL, f.new_node_list(&[]), any),
-        Node::NIL,
-    ] {
+    for n in [member, function, parameter] {
         n.set_modifiers(export);
-        assert!(n.modifiers().is_nil(), "{:?}", n.kind());
     }
+    assert!(member.modifiers().is_nil() && function.modifiers().is_nil());
+    assert_eq!(parameter.modifiers(), export);
 }
 
 #[test]
@@ -465,10 +467,12 @@ fn a_dead_file_gives_its_memory_back_after_two_releases() {
     in_child(module_path!(), name, || {
         let file = parse_freeable("/dead.jsx", TEXT);
         let (root, probe) = (file.root, file_version_probe(file.root).expect("freeable"));
+        // `facts` pins the file, so it dies in the release.
         let (id, expected) = (file.id(), facts(root));
-        let live = live_bytes();
         drop(file);
+        release_file_version_pins();
         assert!(probe.is_freed());
+        let live = live_bytes();
         release_file_version_pins();
         assert_eq!(live_bytes(), live);
         assert_eq!(
@@ -686,20 +690,20 @@ fn flow_nodes<const N: usize>(text: &'static str, names: [&str; N]) -> [FlowNode
     })
 }
 
-/// The first reference sets `Referenced`, the next ones `Shared`. A label
-/// has its antecedents in the order of the source.
+/// The first reference sets `Referenced`, the next ones `Shared`. The flow
+/// node of a branch is in the label of the branch and in the label after the
+/// `if`. A label has its antecedents in the order of the source.
 #[test]
 fn reference_and_label_transitions_match_upstream() {
+    let [start, assigned] = flow_nodes("a; x = 1; b;", ["a", "b"]);
+    assert_eq!(start.flags(), FlowFlags::START | FlowFlags::REFERENCED);
+    assert_eq!(assigned.flags(), FlowFlags::ASSIGNMENT);
+
     let [start, b, c, end] = flow_nodes("a; if (x) { b; } else { c; } d;", ["a", "b", "c", "d"]);
-    assert_eq!(
-        start.flags(),
-        FlowFlags::START | FlowFlags::REFERENCED | FlowFlags::SHARED
-    );
-    assert_eq!(b.flags(), FlowFlags::TRUE_CONDITION | FlowFlags::REFERENCED);
-    assert_eq!(
-        c.flags(),
-        FlowFlags::FALSE_CONDITION | FlowFlags::REFERENCED
-    );
+    let shared = FlowFlags::REFERENCED | FlowFlags::SHARED;
+    assert_eq!(start.flags(), FlowFlags::START | shared);
+    assert_eq!(b.flags(), FlowFlags::TRUE_CONDITION | shared);
+    assert_eq!(c.flags(), FlowFlags::FALSE_CONDITION | shared);
     assert!(b.antecedent() == start && c.antecedent() == start);
     assert_eq!(end.flags(), FlowFlags::BRANCH_LABEL);
     assert_eq!(end.antecedents().into_iter().collect::<Vec<_>>(), [b, c]);

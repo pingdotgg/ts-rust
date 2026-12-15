@@ -25,7 +25,8 @@
 //!   `c-legacy-param` and `s-deco-legacy`.
 //! - In `legacy`, `es`, `legacy-param` and `deco-legacy` the JS part of
 //!   each file needs the checker (import elision), so the checker thread runs
-//!   both transforms and the emit pool prints them.
+//!   both transforms and the emit pool prints them. `legacy-param` has one
+//!   file: its checker thread prints it too.
 //! - In `legacy-vms` and `es-vms` (`verbatimModuleSyntax`) the JS part of
 //!   each file runs on the emit pool and the d.ts part on the checker.
 //!   `js-split` has both: `a.js` (allowJs, isolatedModules, `@type` tags on
@@ -57,7 +58,7 @@ struct Project {
     /// A JS part runs on the emit pool, apart from its d.ts part.
     split: bool,
     /// The JS transforms of a file run on its checker thread, and the pool
-    /// prints it.
+    /// prints it. An emit of one such file does not use the pool.
     checker: bool,
 }
 
@@ -65,7 +66,7 @@ const PROJECTS: [Project; 7] = [
     Project {
         name: "legacy-param",
         split: false,
-        checker: true,
+        checker: false,
     },
     Project {
         name: "deco-legacy",
