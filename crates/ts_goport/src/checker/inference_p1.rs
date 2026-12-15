@@ -49,16 +49,12 @@ impl std::hash::Hash for InferenceKey {
     }
 }
 
-// PORT: perf. The same words through an Fx mix, which is the hash that
-// `FxHashMap` computes for this key.
+// PORT: perf. Not `FxHasher`: on wasm32 only the low 15 bits of its hash are
+// good, so all keys of a larger table would go to one part of it.
 impl FlatKey for InferenceKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        use std::hash::Hasher;
-        let mut h = rustc_hash::FxHasher::default();
-        h.write_u64(self.ids_word());
-        h.write_u64(self.state_word());
-        h.finish()
+        mix(mix(self.ids_word()) ^ self.state_word())
     }
 }
 
