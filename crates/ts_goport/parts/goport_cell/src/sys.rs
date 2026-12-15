@@ -110,6 +110,7 @@ mod os {
         map_at(at, len, libc::PROT_READ) == Some(true)
     }
 
+    type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void);
     /// The handler of `SIGNAL` before `catch_nil_writes`.
     static BEFORE: OnceLock<libc::sigaction> = OnceLock::new();
     /// What a write to memory of `map_zeros` raises.
@@ -142,7 +143,6 @@ mod os {
     ) {
         // SAFETY: the system gives a valid `info`.
         crate::heap::check_nil_write(unsafe { (*info).si_addr() }.addr());
-        type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void);
         match BEFORE.get() {
             // SAFETY: a handler with `SA_SIGINFO` has this type.
             Some(before) if before.sa_flags & libc::SA_SIGINFO != 0 => unsafe {
