@@ -731,7 +731,7 @@ impl Checker {
     // reads its `StructuredType`. Callers resolve members first as Go does.
     pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
         t != self.any_function_type
-            && !t.has_properties()
+            && t.properties().is_empty()
             && t.signatures().is_empty()
             && t.index_infos().is_empty()
     }
@@ -1201,10 +1201,10 @@ impl Checker {
         {
             origin = self.new_index_type(t, IndexFlags::NONE);
         }
-        let props = self.get_properties_of_type(t);
+        let props = self.lazy_properties_of_type(t);
         let index_infos = self.get_index_infos_of_type(t);
         let mut types: Vec<TypeId> = Vec::with_capacity(props.len() + index_infos.len());
-        for prop in props {
+        for prop in props.declared() {
             let prop_type = self.get_literal_type_from_property(prop, include, false);
             types.push(prop_type);
         }

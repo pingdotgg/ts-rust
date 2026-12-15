@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Column, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -402,6 +402,20 @@ impl SymbolTable {
     #[must_use]
     pub fn symbol_at(self, i: usize) -> SymbolId {
         self.0.entry_at(i).1
+    }
+
+    /// The name of that symbol.
+    #[inline]
+    #[must_use]
+    pub fn name_at(self, i: usize) -> Name {
+        Name(self.0.entry_at(i).0)
+    }
+
+    /// The symbols in insert order. As for `position`.
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<SymbolId> {
+        self.0.column()
     }
 
     /// The number of entries, with deleted ones. PERF: `len` counts them.

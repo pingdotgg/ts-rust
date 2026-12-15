@@ -389,14 +389,13 @@ impl Checker {
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
             for current in d.types() {
-                let current_props = self.get_properties_of_type(current);
+                let current_props = self.lazy_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
                 // union usually stops after its first constituent, so the set
                 // and the list grow once.
                 checked.reserve(current_props.len());
                 props.reserve(current_props.len());
-                for prop in current_props {
-                    let prop_name = prop.name();
+                for prop_name in current_props.names() {
                     if checked.insert(prop_name) {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
@@ -431,13 +430,14 @@ impl Checker {
         let types = t.types();
         let mut props = Vec::new();
         for (i, current) in types.into_iter().enumerate() {
-            for prop in self.get_properties_of_type(current) {
-                let name = prop.name();
+            let current_props = self.lazy_properties_of_type(current);
+            for (k, declared) in current_props.declared().enumerate() {
+                let name = declared.name();
                 let mut others = types.into_iter().enumerate();
                 match others
                     .position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
                 {
-                    None => props.push(prop),
+                    None => props.push(self.property_at(current_props, k, declared)),
                     Some(j) if j < i => {} // in the list
                     Some(_) => {
                         let prop = self.get_property_of_union_or_intersection_type_key(
@@ -481,12 +481,34 @@ impl Checker {
         name: Name,
         next: &mut u32,
     ) -> SymbolId {
+        self.find_property_in_order(t, name, next, true)
+    }
+
+    /// True when `get_property_of_type_in_order` gives a property. It is not
+    /// made for this.
+    #[inline(always)]
+    pub fn has_property_of_type_in_order(&mut self, t: TypeId, name: Name, next: &mut u32) -> bool {
+        self.find_property_in_order(t, name, next, false).is_some()
+    }
+
+    #[inline(always)]
+    fn find_property_in_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+        make: bool,
+    ) -> SymbolId {
         if is_resolved_plain_object(t) {
             let members = t.layout_members();
             let declared = members.get_at(*next, name);
             if is_value_member(t, declared) {
                 *next += 1;
-                return self.member_at(t, *next - 1, declared);
+                return if make {
+                    self.member_at(t, *next - 1, declared)
+                } else {
+                    declared
+                };
             }
             if members.lacks(name)
                 && let Some(all) = &self.augment_filters.all
@@ -495,20 +517,25 @@ impl Checker {
                 return SymbolId::NIL;
             }
         }
-        self.get_property_of_type_out_of_order(t, name, next)
+        self.find_property_out_of_order(t, name, next, make)
     }
 
     #[inline(never)]
-    fn get_property_of_type_out_of_order(
+    fn find_property_out_of_order(
         &mut self,
         t: TypeId,
         name: Name,
         next: &mut u32,
+        make: bool,
     ) -> SymbolId {
         if is_resolved_plain_object(t) {
             let declared = t.layout_members().get_in_order(name, next);
             if is_value_member(t, declared) {
-                return self.member_at(t, *next - 1, declared);
+                return if make {
+                    self.member_at(t, *next - 1, declared)
+                } else {
+                    declared
+                };
             }
             if declared.is_nil() && self.augment_lookups_miss(t, &name) {
                 return SymbolId::NIL;
@@ -1555,7 +1582,9 @@ impl Checker {
     ) -> SignatureId {
         if t.flags().intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);
-            if allow_members || !resolved.has_properties() && resolved.index_infos().is_empty() {
+            if allow_members
+                || resolved.properties().is_empty() && resolved.index_infos().is_empty()
+            {
                 if kind == SignatureKind::CALL
                     && resolved.call_signatures().len() == 1
                     && resolved.construct_signatures().is_empty()
