@@ -179,8 +179,8 @@ run_set() {
   projects
   solution
   if [[ -n ${PGO_PROFILE_DIR:-} ]]; then
-    # On Windows a failed session is only a warning: the other runs are most of the profile.
-    python "$repo/scripts/goport/pgo-sessions.py" "$dir" "$dir/bin/tsc$exe" || [[ -n $exe ]]
+    # On macOS and Windows a failed session is only a warning: the other runs are most of the profile.
+    python "$repo/scripts/goport/pgo-sessions.py" "$dir" "$dir/bin/tsc$exe" || [[ $(uname -s) != Linux ]]
   fi
 }
 

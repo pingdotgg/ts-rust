@@ -42,6 +42,7 @@ def watch(train, out, tsc):
         shutil.copy(f"{train}/projects/hono/{name}", work)
     types_dir = f"{train}/deps/hono/node_modules/@types"
     args = [tsc, "--watch", "-p", "tsconfig.build.json", "--typeRoots", types_dir, "--noEmit", "--pretty", "false"]
+    signal.alarm(600)  # ends this script when the tsc does not see a change
     p = subprocess.Popen(args, cwd=work, env={**os.environ, **env("watch")}, stdout=subprocess.PIPE, text=True)
 
     def built():
@@ -60,6 +61,7 @@ def watch(train, out, tsc):
         built()
     p.send_signal(signal.SIGINT)
     p.wait(60)
+    signal.alarm(0)
 
 
 def lsp(train, out, tsc):
