@@ -2726,9 +2726,7 @@ class Fuzz:
         rank = lambda f: (f[0].startswith(("count", "exit", "trace")), f[0].startswith("count"), f[0].endswith(".map"))
         found = sorted(found, key=rank)
         key = found[0][0]
-        sig = f"{state} [{cause.rstrip('+')}]" if cause else state
-        if not cause or cause.endswith("+"):
-            sig += f" {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
+        sig = signature(state, cause, key, go)
         count = self.count(sig)
         id_ = f"{self.args.seed}-{self.block}-{self.part}"
         rec = {"id": id_, "state": state, "sig": sig, "cause": cause, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
@@ -2749,6 +2747,11 @@ class Fuzz:
             rec.update(small=len(text), tests=r.tests, small_mode=r.mode, small_keys=[k for k, _, _ in left][:8],
                        small_detail="\n".join(d for _, _, d in left[:3])[:2000])
             self.stats["reduced"] += 1
+            if not cause and our.state == "ok" and left:  # the program can have had more than one cause
+                cause = "".join(self.lab.causes(small, r.mode, seed, go, {short(k) for k, _, _ in left}, times=12 if r.tries > 1 else None))
+                if cause:
+                    rec.update(cause=cause, sig=signature(state, cause, left[0][0], go))
+                    self.count(rec["sig"])
         with open(self.out / "diffs.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
 
@@ -2759,6 +2762,13 @@ class Fuzz:
             f.write(b".")
             f.flush()
             return os.fstat(f.fileno()).st_size
+
+
+def signature(state, cause, key, go):
+    """The name of the group of a difference: its state and its cause, and its kind when the cause is not known (or has many kinds)."""
+    if cause and not cause.endswith("+"):
+        return f"{state} [{cause}]"
+    return (f"{state} [{cause.rstrip('+')}]" if cause else state) + f" {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
 
 
 PRELUDE = """declare var console: { log(...args: any[]): void; error(...args: any[]): void; warn(...args: any[]): void };
