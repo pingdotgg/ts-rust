@@ -248,8 +248,6 @@ impl Checker {
     }
 
     // Go: checker/jsx.go:198 inferJsxTypeArguments
-    // PORT: Go passes `context.inferences`; `infer_types` takes the context id
-    // (same as other ported callers).
     pub fn infer_jsx_type_arguments(
         &mut self,
         node: Node,
@@ -265,7 +263,7 @@ impl Checker {
             check_mode,
         );
         self.infer_types(
-            context,
+            context.inferences(),
             check_attr_type,
             param_type,
             InferencePriority::NONE,

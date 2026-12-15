@@ -106,7 +106,7 @@ impl Checker {
                         };
                         // Inferences made from return types have lower priority than all other inferences.
                         self.infer_types(
-                            context,
+                            context.inferences(),
                             inference_source_type,
                             inference_target_type,
                             InferencePriority::RETURN_TYPE,
@@ -121,12 +121,11 @@ impl Checker {
                     // replaced with inferences produced from the outer return type or preceding outer arguments.
                     // This protects against circular inferences, i.e. avoiding situations where inferences reference
                     // type parameters for which the inferences are being made.
-                    let context_flags = self.inference_context(context).flags;
                     let return_context = self.new_inference_context(
                         &signature.type_parameters(),
                         signature,
-                        context_flags,
-                        None,
+                        context.flags(),
+                        TypeComparer::Assignable,
                     );
                     let outer_return_mapper = if outer_context.is_some() {
                         self.create_outer_return_mapper(outer_context)
@@ -136,28 +135,16 @@ impl Checker {
                     let return_source_type =
                         self.instantiate_type(contextual_type, outer_return_mapper);
                     self.infer_types(
-                        return_context,
+                        return_context.inferences(),
                         return_source_type,
                         inference_target_type,
                         InferencePriority::NONE,
                         false,
                     );
-                    let count = self.inference_context(return_context).inferences.len();
-                    let mut any_candidates = false;
-                    for i in 0..count {
-                        if self.has_inference_candidates(return_context, i) {
-                            any_candidates = true;
-                            break;
-                        }
-                    }
-                    if any_candidates {
-                        let cloned = self.clone_inferred_part_of_context(return_context);
-                        let return_mapper = self.get_mapper_from_context(cloned);
-                        self.inference_context_mut(context).rare_mut().return_mapper =
-                            return_mapper;
-                    } else if let Some(rare) = &mut self.inference_context_mut(context).rare {
-                        rare.return_mapper = MapperId::NIL;
-                    }
+                    // PORT: the clone is nil when no inference has candidates, as Go
+                    // tests before it makes the clone.
+                    let cloned = self.clone_inferred_part_of_context(return_context);
+                    context.set_return_mapper(self.get_mapper_from_context(cloned));
                 }
             }
         }
@@ -167,18 +154,16 @@ impl Checker {
             arg_count = (self.get_parameter_count(signature) - 1).min(arg_count);
         }
         if rest_type.is_some() && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-            let info = self
-                .inference_context(context)
-                .inferences
+            let info = context
+                .inferences()
                 .iter()
-                .position(|info| info.type_parameter == rest_type);
+                .find(|info| info.type_parameter() == rest_type);
             if let Some(info) = info {
                 if !args[arg_count as usize..]
                     .iter()
                     .any(|&arg| is_spread_argument(arg))
                 {
-                    self.inference_context_mut(context).inferences[info].implied_arity =
-                        args.len() as i32 - arg_count;
+                    info.set_implied_arity(args.len() as i32 - arg_count);
                 }
             }
         }
@@ -187,7 +172,7 @@ impl Checker {
             let this_argument_node = self.get_this_argument_of_call(node);
             let this_argument_type = self.get_this_argument_type(this_argument_node);
             self.infer_types(
-                context,
+                context.inferences(),
                 this_argument_type,
                 this_type,
                 InferencePriority::NONE,
@@ -203,7 +188,7 @@ impl Checker {
                         arg, param_type, context, check_mode,
                     );
                     self.infer_types(
-                        context,
+                        context.inferences(),
                         arg_type,
                         param_type,
                         InferencePriority::NONE,
@@ -222,7 +207,7 @@ impl Checker {
                 check_mode,
             );
             self.infer_types(
-                context,
+                context.inferences(),
                 spread_type,
                 rest_type,
                 InferencePriority::NONE,
@@ -368,7 +353,7 @@ impl Checker {
             } else {
                 InferenceFlags::NONE
             },
-            None,
+            TypeComparer::Assignable,
         );
         let type_argument_types = self.infer_type_arguments(
             node,
@@ -1255,7 +1240,7 @@ impl Checker {
             // We have skipped a generic function during inferential typing. Obtain the inference context and
             // indicate this has occurred such that we know a second pass of inference is be needed.
             let context = self.get_inference_context(node);
-            self.inference_context_mut(context).flags |= InferenceFlags::SKIPPED_GENERIC_FUNCTION;
+            context.set_flags(context.flags() | InferenceFlags::SKIPPED_GENERIC_FUNCTION);
         }
     }
 
@@ -1503,17 +1488,18 @@ impl Checker {
                     if rest_type.is_some()
                         && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
                     {
-                        let non_fixing_mapper =
-                            self.inference_context(inference_context).non_fixing_mapper;
-                        instantiated_contextual_signature =
-                            self.instantiate_signature(contextual_signature, non_fixing_mapper);
+                        instantiated_contextual_signature = self.instantiate_signature(
+                            contextual_signature,
+                            inference_context.non_fixing_mapper(),
+                        );
                     }
                 }
                 if instantiated_contextual_signature.is_nil() {
                     if inference_context.is_some() {
-                        let mapper = self.inference_context(inference_context).mapper;
-                        instantiated_contextual_signature =
-                            self.instantiate_signature(contextual_signature, mapper);
+                        instantiated_contextual_signature = self.instantiate_signature(
+                            contextual_signature,
+                            inference_context.mapper(),
+                        );
                     } else {
                         instantiated_contextual_signature = contextual_signature;
                     }
@@ -1637,7 +1623,7 @@ impl Checker {
                 );
                 let target = self.get_type_at_position(context, i as i32);
                 self.infer_types(
-                    inference_context,
+                    inference_context.inferences(),
                     source,
                     target,
                     InferencePriority::NONE,
@@ -1652,7 +1638,7 @@ impl Checker {
                 let source = self.get_type_from_type_node(return_type_node);
                 let target = self.get_return_type_of_signature(context);
                 self.infer_types(
-                    inference_context,
+                    inference_context.inferences(),
                     source,
                     target,
                     InferencePriority::NONE,

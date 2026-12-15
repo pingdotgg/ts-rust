@@ -661,6 +661,12 @@ impl Frames {
         }
     }
 
+    /// Frames for a test that does not set `GOPORT_STORE`.
+    #[cfg(test)]
+    pub(super) fn turn_on(&mut self) {
+        self.values = goport_cell::frames::Frames::new(true);
+    }
+
     /// The check of a file has ended, and no other computation runs.
     pub(super) fn drop_private_values(&mut self) {
         self.values.clear();
@@ -819,9 +825,9 @@ impl Checker {
     /// The running computation makes inferences in `context`. When it has
     /// ended, the context does not change any more.
     pub(crate) fn open_inference_context(&mut self, context: InferenceContextId) {
+        let now = self.now();
+        context.set_time(now);
         if self.has_frames() {
-            let now = self.now();
-            self.inference_context_mut(context).time = now;
             self.frames.contexts.push((now, context));
             // So `end` closes the context.
             self.depends_on(now);
@@ -833,7 +839,7 @@ impl Checker {
             && time >= start
         {
             self.frames.contexts.pop();
-            self.inference_context_mut(context).time = FINAL;
+            context.set_time(FINAL);
         }
     }
 
