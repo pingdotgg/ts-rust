@@ -33,6 +33,12 @@ pub fn unmap_after_exit() {
     if crate::alloc::stats().bytes < SMALL || !orphans_are_reaped() {
         return;
     }
+    // valgrind does not know this kind of `clone` and would end the process
+    // with its own exit code. It has a library in each process that it runs.
+    let libraries = std::env::var_os("LD_PRELOAD").unwrap_or_default();
+    if libraries.to_string_lossy().contains("vgpreload") {
+        return;
+    }
     let stack = Box::leak(vec![0u128; STACK / 16].into_boxed_slice());
     let mut pipe = [0; 2];
     // SAFETY: the child runs on a stack of its own that is never freed. It

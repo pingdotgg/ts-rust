@@ -5,8 +5,9 @@
 //! A range grows in steps, when the program needs them (`map`). So the
 //! process has no address space that it does not use: it runs under
 //! `ulimit -v` and with `vm.overcommit_memory = 2`, and a core file is as
-//! large as the memory in use. When something else is in a range (a
-//! sanitizer, a debugger, a library), the range goes on after it.
+//! large as the memory in use. When something else is in a range (a debugger,
+//! a library), the range goes on after it. AddressSanitizer cannot run: its
+//! shadow memory has all addresses of the allocator.
 //!
 //! Linux puts other mappings near the stack, far from both ranges. macOS and
 //! Windows use low addresses first, so there the object heap reserves its
