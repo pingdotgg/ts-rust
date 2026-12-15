@@ -1050,9 +1050,8 @@ fn may_have_enum_declaration(source_file: Node) -> bool {
     let Some(node_bind) = go_file.node_bind.get() else {
         return true;
     };
-    let is_enum = |symbol: SymbolId| {
-        symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM)
-    };
+    let is_enum =
+        |symbol: SymbolId| symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM);
     crate::ast::frozen_store_any_symbol(file, is_enum).unwrap_or(true)
         || node_bind
             .extras()

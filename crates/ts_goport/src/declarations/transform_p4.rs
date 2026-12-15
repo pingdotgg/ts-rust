@@ -867,13 +867,7 @@ impl DeclarationTransformer {
         let left = node.left();
 
         let symbol = node.symbol();
-        // PORT: `symbol.Flags` of a binder symbol, read from the program's
-        // binder symbols (`program::bound_symbols`).
-        if symbol.is_nil()
-            || !symbol
-                .flags()
-                .intersects(SymbolFlags::ASSIGNMENT)
-        {
+        if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::ASSIGNMENT) {
             return;
         }
 

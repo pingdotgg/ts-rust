@@ -73,7 +73,8 @@ impl Name {
     #[inline]
     #[must_use]
     pub fn is_internal(self) -> bool {
-        self.as_str().starts_with(crate::ast::INTERNAL_SYMBOL_NAME_PREFIX)
+        self.as_str()
+            .starts_with(crate::ast::INTERNAL_SYMBOL_NAME_PREFIX)
     }
 
     /// True when the text is `INTERNAL_SYMBOL_NAME_DEFAULT` ("default").
@@ -474,7 +475,6 @@ impl SymbolId {
 
 // ── Flow node ─────────────────────────────────────────────────────────
 
-
 heap_struct! {
     // Go: ast/flow.go:43 FlowNode
     /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
@@ -506,4 +506,3 @@ impl FlowNodeId {
         if self.is_nil() { None } else { Some(self) }
     }
 }
-

@@ -37,10 +37,8 @@
 //! of the file is a scoped read of the pinned version
 //! (`ast::with_scoped_store_node`), and a list of its node data is a handle
 //! (`ast::StoreList`) that is read at each use.
-//! M3d: the binder lineage binds the version into symbol and table chunks
-//! of its own. After the version dies, the next bind frees them
-//! (`program::Lineage`), and each program copy of the lineage lets go of
-//! them when its release frees its tables (M2c, `program::bound_symbols`).
+//! M3d: each version is bound into an object heap of its own
+//! (`GoFile::file_bind`), which goes with its `GoFile`.
 //! When the last holder lets go, the version is dead: its id goes to
 //! `DEAD_FILES` and leaves the registry, its store and `GoFile` are freed
 //! (after it, on a free thread, when a pin release of the stdio API or
@@ -1090,8 +1088,7 @@ pub fn dead_file_versions() -> usize {
 }
 
 /// The ids of the file versions that died after the first `seen` dead ones,
-/// in the order they died, and the number of dead versions now. The binder
-/// lineage frees their symbol chunks (`program::Lineage`, lsshells M3d).
+/// in the order they died, and the number of dead versions now.
 pub(crate) fn dead_files_since(seen: usize) -> (Vec<usize>, usize) {
     let dead = lock(&DEAD_FILES);
     (dead[seen.min(dead.len())..].to_vec(), dead.len())

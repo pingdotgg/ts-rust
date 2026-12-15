@@ -49,7 +49,7 @@ impl ValueSymbolLinkStore {
     pub fn get_by_id(&mut self, symbol: SymbolId) -> &mut ValueSymbolLinks {
         let links = self.links.get(symbol);
         if !links.has_id {
-            give_id(&self.ids,symbol, links);
+            give_id(&self.ids, symbol, links);
         }
         links
     }
@@ -70,13 +70,10 @@ impl ValueSymbolLinkStore {
 
     /// Go `symbolLinkStore.TryGet`.
     #[inline]
-    pub fn try_get_by_id(
-        &self,
-        symbol: SymbolId,
-    ) -> Option<&ValueSymbolLinks> {
+    pub fn try_get_by_id(&self, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
         let links = self.links.try_get(symbol);
         if !links.is_some_and(|links| links.has_id) {
-            give_id_without_record(&self.ids,symbol);
+            give_id_without_record(&self.ids, symbol);
         }
         links
     }
@@ -112,11 +109,7 @@ impl ValueSymbolLinkStore {
 // PERF: out of line, so each inlined read adds only the test.
 #[cold]
 #[inline(never)]
-fn give_id(
-    ids: &SymbolIdGenerator,
-    symbol: SymbolId,
-    links: &mut ValueSymbolLinks,
-) {
+fn give_id(ids: &SymbolIdGenerator, symbol: SymbolId, links: &mut ValueSymbolLinks) {
     ids.get_symbol_id(symbol);
     links.has_id = true;
 }

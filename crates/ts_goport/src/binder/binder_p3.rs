@@ -397,13 +397,10 @@ impl Binder {
             let exception_antecedents = exception_label.antecedents();
             let return_antecedents = return_label.antecedents();
             let tail = self.combine_flow_lists(exception_antecedents, return_antecedents);
-            finally_label
-                .set_antecedents(self.combine_flow_lists(normal_exit_antecedents, tail));
+            finally_label.set_antecedents(self.combine_flow_lists(normal_exit_antecedents, tail));
             self.current_flow = finally_label;
             self.bind(finally_block);
-            if self.current_flow.flags()
-                .intersects(FlowFlags::UNREACHABLE)
-            {
+            if self.current_flow.flags().intersects(FlowFlags::UNREACHABLE) {
                 // If the end of the finally block is unreachable, the end of the entire try statement is unreachable.
                 self.current_flow = self.unreachable_flow;
             } else {
@@ -503,8 +500,7 @@ impl Binder {
             let clause = clauses.get(i);
             self.bind(clause);
             fallthrough_flow = self.current_flow;
-            if !self.current_flow.flags()
-                .intersects(FlowFlags::UNREACHABLE)
+            if !self.current_flow.flags().intersects(FlowFlags::UNREACHABLE)
                 && i != clauses.len() - 1
             {
                 // PORT: Go `clause.AsCaseOrDefaultClause().FallthroughFlowNode`. `NodeBindData` has no
@@ -1805,7 +1801,7 @@ pub fn get_optional_symbol_flag_for_node(node: Node, d: LoadedData) -> SymbolFla
 }
 
 // Go: binder/binder.go:2761 isFunctionSymbol
-pub fn is_function_symbol( symbol: SymbolId) -> bool {
+pub fn is_function_symbol(symbol: SymbolId) -> bool {
     let d = symbol.value_declaration();
     if d.is_some() {
         if is_function_declaration(d) {

@@ -1231,11 +1231,7 @@ fn build_type_descriptor(
     // Intersection types
     // Go: checker/tracer.go:128 IntersectionTypes
     if flags.intersects(TypeFlags::INTERSECTION) {
-        desc.intersection_types = map_type_ids(
-            &t
-                .as_intersection_type()
-                .types(),
-        );
+        desc.intersection_types = map_type_ids(&t.as_intersection_type().types());
     }
 
     // Alias type arguments

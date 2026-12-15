@@ -5563,8 +5563,7 @@ fn prefetch_parse(
     }));
     let (parse, names) = match parse {
         Ok((parse, names)) => {
-            let usable =
-                parse.store.is_self_contained() && synthetic_slot_count() == before;
+            let usable = parse.store.is_self_contained() && synthetic_slot_count() == before;
             (usable.then_some(parse), names.filter(|_| usable))
         }
         Err(_) => {
@@ -5619,8 +5618,7 @@ fn prefetch_mapped(
                 parse_source_file_detached(job.job, &opts, virtual_text, script_kind)
             }));
             match parse {
-                Ok(parse) => (parse.store.is_self_contained()
-                    && synthetic_slot_count() == before)
+                Ok(parse) => (parse.store.is_self_contained() && synthetic_slot_count() == before)
                     .then_some(parse),
                 Err(_) => {
                     let _ = take_detached_file_store();

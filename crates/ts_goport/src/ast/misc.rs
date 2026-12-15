@@ -14,11 +14,9 @@ use crate::prelude::*;
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
-// PORT: Go reads `symbol.Parent` directly; here the arena that owns the
-// symbol is passed in. The result is the SourceFile node (`Node::NIL` for
-// Go nil).
+// PORT: the result is the SourceFile node (`Node::NIL` for Go nil).
 #[must_use]
-pub fn get_source_file_of_symbol( symbol: SymbolId) -> Node {
+pub fn get_source_file_of_symbol(symbol: SymbolId) -> Node {
     go_assert!(symbol.is_some(), "Expected a symbol");
     let mut s = symbol;
     if s.flags().intersects(SymbolFlags::TRANSIENT) {
@@ -114,7 +112,7 @@ pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
 
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
-pub fn symbol_name( symbol: SymbolId) -> String {
+pub fn symbol_name(symbol: SymbolId) -> String {
     symbol_name_str(symbol).to_string()
 }
 
@@ -123,7 +121,7 @@ pub fn symbol_name( symbol: SymbolId) -> String {
 // only read the text (the node builder's `len(ast.SymbolName(...))`) use
 // this.
 #[must_use]
-pub fn symbol_name_str( symbol: SymbolId) -> &'static str {
+pub fn symbol_name_str(symbol: SymbolId) -> &'static str {
     let s = symbol;
     if s.value_declaration().is_some()
         && is_private_identifier_class_element_declaration(s.value_declaration())

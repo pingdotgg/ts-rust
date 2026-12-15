@@ -194,7 +194,9 @@ fn evaluate_expression(
                 // form of the joined Go string (see
                 // `scanner_util::GO_STRING_MARKER`).
                 return new_result(
-                    Some(LiteralValue::String(go_value_owned(left_str + &right_str).into())),
+                    Some(LiteralValue::String(
+                        go_value_owned(left_str + &right_str).into(),
+                    )),
                     is_syntactically_string,
                     resolved_other_files,
                     has_external_references,

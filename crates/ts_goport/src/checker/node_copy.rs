@@ -590,10 +590,7 @@ fn attach_symbol_visitor_func(node: Node, v: &mut AttachSymbolVisitor<'_>) -> No
         let mut name = Node::NIL;
         if st.sym.is_some() {
             let type_ = st.c.get_declared_type_of_symbol(st.sym);
-            if st.sym
-                .flags()
-                .intersects(SymbolFlags::TYPE_PARAMETER)
-            {
+            if st.sym.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                 name = st.c.type_parameter_to_name(st.b, type_);
             }
         }
@@ -705,10 +702,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             .c
             .resolve_entity_name(leftmost, meaning, true, true, Node::NIL);
         if ctx_enclosing.is_some()
-            && !(sym.is_some()
-                && sym
-                    .flags()
-                    .intersects(SymbolFlags::TYPE_PARAMETER))
+            && !(sym.is_some() && sym.flags().intersects(SymbolFlags::TYPE_PARAMETER))
         {
             sym = self
                 .ctx
@@ -869,10 +863,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
         if s.is_nil() {
             return Node::NIL; // ???
         }
-        if s
-            .flags()
-            .intersects(SymbolFlags::TYPE_PARAMETER)
-        {
+        if s.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             let declared_type = self.ctx.c.get_declared_type_of_symbol(s);
             let mapper = nb_ctx(self.ctx.b).borrow().mapper;
             if mapper.is_some()

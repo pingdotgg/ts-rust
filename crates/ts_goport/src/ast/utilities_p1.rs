@@ -44,7 +44,9 @@ pub fn get_node_id(node: Node) -> u64 {
 // PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`.
 #[inline]
 pub fn get_symbol_id(symbol: SymbolId) -> u64 {
-    symbol_id_or(symbol, || NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1)
+    symbol_id_or(symbol, || {
+        NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1
+    })
 }
 
 /// The id of `symbol`, from `give` when it has none.

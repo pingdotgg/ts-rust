@@ -272,7 +272,7 @@ pub fn is_exclusively_type_only_import_or_export(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3074 GetClassLikeDeclarationOfSymbol
-pub fn get_class_like_declaration_of_symbol( symbol: SymbolId) -> Node {
+pub fn get_class_like_declaration_of_symbol(symbol: SymbolId) -> Node {
     symbol
         .declarations()
         .iter()
@@ -1112,7 +1112,7 @@ pub fn is_external_module_augmentation(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3693 GetSourceFileOfModule
-pub fn get_source_file_of_module( module: SymbolId) -> Node {
+pub fn get_source_file_of_module(module: SymbolId) -> Node {
     let mut declaration = module.value_declaration();
     if declaration.is_nil() {
         declaration = get_non_augmentation_declaration(module);
@@ -1121,7 +1121,7 @@ pub fn get_source_file_of_module( module: SymbolId) -> Node {
 }
 
 // Go: ast/utilities.go:3701 GetNonAugmentationDeclaration
-pub fn get_non_augmentation_declaration( symbol: SymbolId) -> Node {
+pub fn get_non_augmentation_declaration(symbol: SymbolId) -> Node {
     symbol
         .declarations()
         .iter()

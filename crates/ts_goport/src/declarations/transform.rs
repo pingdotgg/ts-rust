@@ -478,7 +478,9 @@ impl DeclarationTransformer {
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
                 let export_equals = {
-                    node.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
+                    node.symbol()
+                        .exports()
+                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
                 };
                 if export_equals.is_some() {
                     let declarations = bound_symbol_declarations(export_equals);

@@ -2861,7 +2861,10 @@ fn identifier_name_slow(names: &mut IdentNames, text: &str) -> (Name, bool) {
 #[cold]
 #[inline(never)]
 fn intern_identifier(text: &str) -> (Name, bool) {
-    (Name::from(text), get_identifier_token(text) != SyntaxKind::Identifier)
+    (
+        Name::from(text),
+        get_identifier_token(text) != SyntaxKind::Identifier,
+    )
 }
 
 /// An identifier text as `IdentNames` compares it: its length and up to 24

@@ -92,8 +92,8 @@ kind_fields! {
     fresh_type, set_fresh_type: TypeId = 28;
     /// Regular version of type. KINDS: Literal, Union.
     regular_type, set_regular_type: TypeId = 32;
-    /// PORT: no Go field. The property name of a string or number literal,
-    /// set on first use by `get_property_name_from_type_as_name`, or empty.
+    /// PORT: no Go field. The property name of a number literal, set
+    /// on first use by `get_property_name_from_type_as_name`, or empty.
     property_name, set_property_name: Name = 36;
     /// The value of a number literal. No other literal has this field.
     literal_number, set_literal_number: Number = 40;
@@ -306,7 +306,11 @@ impl TypeKind {
         (Self::Union, 88, "UnionType"),
         (Self::Intersection, AFTER + 24, "IntersectionType"),
         (Self::Object, 64, "ObjectType"),
-        (Self::InstantiationExpression, AFTER, "InstantiationExpressionType"),
+        (
+            Self::InstantiationExpression,
+            AFTER,
+            "InstantiationExpressionType",
+        ),
         (Self::Mapped, AFTER + 24, "MappedType"),
         (Self::ReverseMapped, AFTER + 16, "ReverseMappedType"),
         (Self::EvolvingArray, AFTER + 8, "EvolvingArrayType"),
@@ -362,7 +366,10 @@ impl TypeKind {
 const _: () = {
     let mut i = 0;
     while i < TypeKind::ALL.len() {
-        assert!(TypeKind::ALL[i].0 as usize == i, "TypeKind::ALL is not in order");
+        assert!(
+            TypeKind::ALL[i].0 as usize == i,
+            "TypeKind::ALL is not in order"
+        );
         i += 1;
     }
 };
@@ -412,15 +419,18 @@ pub enum LiteralKind {
     BigInt,
     NegativeBigInt,
 }
-scalar_enum!(LiteralKind, [
-    LiteralKind::None,
-    LiteralKind::String,
-    LiteralKind::Number,
-    LiteralKind::False,
-    LiteralKind::True,
-    LiteralKind::BigInt,
-    LiteralKind::NegativeBigInt,
-]);
+scalar_enum!(
+    LiteralKind,
+    [
+        LiteralKind::None,
+        LiteralKind::String,
+        LiteralKind::Number,
+        LiteralKind::False,
+        LiteralKind::True,
+        LiteralKind::BigInt,
+        LiteralKind::NegativeBigInt,
+    ]
+);
 
 /// Go `LiteralType.value`: string | jsnum.Number | bool | PseudoBigInt.
 // PORT: Go has nil for a computed enum; here that is `Option::None`.
@@ -566,7 +576,8 @@ impl TypeId {
     #[inline]
     #[must_use]
     pub fn call_signatures(self) -> Span<SignatureId> {
-        self.signatures().span(0, self.call_signature_count() as usize)
+        self.signatures()
+            .span(0, self.call_signature_count() as usize)
     }
 
     // Go: checker/types.go:1139 StructuredType.ConstructSignatures
@@ -604,7 +615,10 @@ impl TypeId {
     // Go: checker/types.go:1302 TupleType.ElementFlags
     #[must_use]
     pub fn element_flags(self) -> SmallVec<[ElementFlags; 8]> {
-        self.element_infos().into_iter().map(TupleElementInfo::flags).collect()
+        self.element_infos()
+            .into_iter()
+            .map(TupleElementInfo::flags)
+            .collect()
     }
 
     // Go: checker/types.go:931 Type.Distributed
@@ -643,7 +657,11 @@ impl TypeId {
     // Go: checker/types.go:1093 LiteralType.String
     #[must_use]
     pub fn literal_string(self) -> String {
-        value_to_string(&self.literal_value().expect("unhandled value type in valueToString"))
+        value_to_string(
+            &self
+                .literal_value()
+                .expect("unhandled value type in valueToString"),
+        )
     }
 
     // Go: checker/types.go:981 Type.TargetInterfaceType

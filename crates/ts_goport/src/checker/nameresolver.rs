@@ -294,8 +294,7 @@ impl NameResolver {
                                 // technically for parameter list case here we might mix parameters and variables declared in function,
                                 // however it is detected separately when checking initializers of parameters
                                 // to make sure that they reference no variables declared after them.
-                                let value_declaration =
-                                    result.value_declaration();
+                                let value_declaration = result.value_declaration();
                                 use_result = last_location.kind() == SyntaxKind::Parameter
                                     || last_location.flags().intersects(NodeFlags::SYNTHESIZED)
                                     || last_location == location.type_()
@@ -396,9 +395,7 @@ impl NameResolver {
                                         info.common_js_module_indicator
                                     })
                                     .is_some()
-                                    && !result
-                                        .flags()
-                                        .intersects(SymbolFlags::TYPE)
+                                    && !result.flags().intersects(SymbolFlags::TYPE)
                                 {
                                     result = SymbolId::NIL;
                                 } else {
@@ -424,9 +421,7 @@ impl NameResolver {
                                 && self.compiler_options.get_isolated_modules()
                                 && !location.flags().intersects(NodeFlags::AMBIENT)
                                 && get_source_file_of_node(location)
-                                    != get_source_file_of_node(
-                                        result.value_declaration(),
-                                    )
+                                    != get_source_file_of_node(result.value_declaration())
                             {
                                 let isolated_modules_like_flag_name =
                                     if self.compiler_options.verbatim_module_syntax
@@ -436,9 +431,8 @@ impl NameResolver {
                                     } else {
                                         "isolatedModules"
                                     };
-                                let qualified = enum_symbol.name().to_string()
-                                    + "."
-                                    + name_key.as_str();
+                                let qualified =
+                                    enum_symbol.name().to_string() + "." + name_key.as_str();
                                 self.error(
                                     c,
                                     original_location,
@@ -923,7 +917,7 @@ impl NameResolver {
 }
 
 // Go: binder/nameresolver.go:452 GetLocalSymbolForExportDefault
-pub fn get_local_symbol_for_export_default( symbol: SymbolId) -> SymbolId {
+pub fn get_local_symbol_for_export_default(symbol: SymbolId) -> SymbolId {
     if !is_export_default_symbol(symbol) || symbol.declarations().is_empty() {
         return SymbolId::NIL;
     }
@@ -937,7 +931,7 @@ pub fn get_local_symbol_for_export_default( symbol: SymbolId) -> SymbolId {
 }
 
 // Go: binder/nameresolver.go:465 isExportDefaultSymbol
-pub fn is_export_default_symbol( symbol: SymbolId) -> bool {
+pub fn is_export_default_symbol(symbol: SymbolId) -> bool {
     symbol.is_some()
         && !symbol.declarations().is_empty()
         && has_syntactic_modifier(symbol.declarations()[0], ModifierFlags::DEFAULT)
@@ -976,10 +970,7 @@ pub fn get_is_deferred_context(location: Node, kind: SyntaxKind, last_location: 
 }
 
 // Go: binder/nameresolver.go:487 isTypeParameterSymbolDeclaredInContainer
-pub fn is_type_parameter_symbol_declared_in_container(
-    symbol: SymbolId,
-    container: Node,
-) -> bool {
+pub fn is_type_parameter_symbol_declared_in_container(symbol: SymbolId, container: Node) -> bool {
     for &decl in &symbol.declarations() {
         if decl.kind() == SyntaxKind::TypeParameter {
             let parent = decl.parent();

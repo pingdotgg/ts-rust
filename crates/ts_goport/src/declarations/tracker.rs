@@ -297,10 +297,7 @@ impl SymbolTracker for SymbolTrackerImpl {
                 let props = c
                     .get_emit_resolver()
                     .get_properties_of_container_function_worker(c, n);
-                props
-                    .into_iter()
-                    .map(|p| p.value_declaration())
-                    .collect()
+                props.into_iter().map(|p| p.value_declaration()).collect()
             });
         }
         if !self.is_child_of_bound_expando(Some(&mut *c), node) {

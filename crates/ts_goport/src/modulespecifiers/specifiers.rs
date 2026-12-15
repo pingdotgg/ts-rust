@@ -173,7 +173,10 @@ fn try_get_module_name_from_ambient_module(
             continue;
         }
 
-        let sym = possible_container.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+        let sym = possible_container
+            .symbol()
+            .exports()
+            .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if sym.is_nil() {
             continue;
         }
@@ -187,10 +190,7 @@ fn try_get_module_name_from_ambient_module(
         if export_symbol.is_nil() {
             continue;
         }
-        if export_symbol
-            .flags()
-            .intersects(SymbolFlags::ALIAS)
-        {
+        if export_symbol.flags().intersects(SymbolFlags::ALIAS) {
             export_symbol = checker.get_aliased_symbol(export_symbol);
         }
         // TODO: Possible strada bug - isn't this insufficient in the presence of merge symbols?

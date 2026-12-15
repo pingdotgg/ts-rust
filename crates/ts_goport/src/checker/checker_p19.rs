@@ -1845,8 +1845,8 @@ impl Checker {
         }
         (
             RelationKey::Plain(PlainRelationKey {
-                source: source.bits(),
-                target: target.bits(),
+                source: source.id(),
+                target: target.id(),
                 intersection_state: intersection_state.0,
             }),
             false,

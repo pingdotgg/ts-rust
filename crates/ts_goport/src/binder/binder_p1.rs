@@ -1085,7 +1085,9 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
         Some(class) => get_symbol_name_for_private_identifier(class, description),
         None => format!(
             "{}#{}@{}",
-            INTERNAL_SYMBOL_NAME_PREFIX, containing_class_symbol.bits(), description
+            INTERNAL_SYMBOL_NAME_PREFIX,
+            containing_class_symbol.bits(),
+            description
         ),
     }
 }
@@ -1099,14 +1101,14 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
 /// Only a symbol that a private identifier declares, in a class whose key
 /// the name holds, has such a name; a name that source text spells stays.
 #[must_use]
-pub fn go_symbol_name( symbol: SymbolId) -> String {
+pub fn go_symbol_name(symbol: SymbolId) -> String {
     go_private_name(symbol).unwrap_or_else(|| symbol.name().to_string())
 }
 
 /// `go_symbol_name` for a private identifier name only: None when the name
 /// of `symbol` holds no class key, so the caller keeps the name it has.
 #[must_use]
-pub fn go_private_name( symbol: SymbolId) -> Option<String> {
+pub fn go_private_name(symbol: SymbolId) -> Option<String> {
     let s = symbol;
     if !s.name().is_internal() {
         return None;
@@ -2492,7 +2494,11 @@ mod tests {
                     guard
                 });
                 let panicked = std::panic::catch_unwind(crate::program::bind_all).is_err();
-                assert_eq!(*TEST_PANIC_IN_BIND.lock().unwrap(), None, "b.ts was not bound");
+                assert_eq!(
+                    *TEST_PANIC_IN_BIND.lock().unwrap(),
+                    None,
+                    "b.ts was not bound"
+                );
                 crate::program::bind_all();
                 let data: Vec<FileBindData> = files.into_iter().map(file_bind_data).collect();
                 (data, panicked)

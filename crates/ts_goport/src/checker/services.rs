@@ -69,13 +69,8 @@ impl Checker {
                 if !meaning.is_empty() {
                     for symbol in source.values() {
                         // Similar condition as in `resolveNameHelper`
-                        if get_declaration_of_kind(symbol, SyntaxKind::ExportSpecifier)
-                            .is_nil()
-                            && get_declaration_of_kind(
-                                symbol,
-                                SyntaxKind::NamespaceExport,
-                            )
-                            .is_nil()
+                        if get_declaration_of_kind(symbol, SyntaxKind::ExportSpecifier).is_nil()
+                            && get_declaration_of_kind(symbol, SyntaxKind::NamespaceExport).is_nil()
                             && symbol.name() != INTERNAL_SYMBOL_NAME_DEFAULT
                         {
                             copy_symbol(c, symbol, meaning);
@@ -209,10 +204,7 @@ impl Checker {
 
         // forEachPropertyOfType
         let reduced_type = self.get_reduced_apparent_type(type_of_symbol);
-        if !reduced_type
-            .flags()
-            .intersects(TypeFlags::STRUCTURED_TYPE)
-        {
+        if !reduced_type.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             return;
         }
         let members = self.resolve_structured_type_members(reduced_type).members();
@@ -570,9 +562,7 @@ impl Checker {
                 self.signature_links.get(links_node).resolved_signature = resolved_signature;
             }
             for (symbol, resolved_type) in cached_types {
-                self.value_symbol_links
-                    .get_by_id(symbol)
-                    .resolved_type = resolved_type;
+                self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
             }
             return result;
         }
@@ -613,14 +603,8 @@ impl Checker {
 
     // Go: checker/services.go:421 getImmediateRootSymbols
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
-        if symbol
-            .check_flags()
-            .intersects(CheckFlags::SYNTHETIC)
-        {
-            let containing_type = self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .containing_type;
+        if symbol.check_flags().intersects(CheckFlags::SYNTHETIC) {
+            let containing_type = self.value_symbol_links.get_by_id(symbol).containing_type;
             let types = containing_type.types().to_vec();
             let name = symbol.name();
             // core.MapNonNil
@@ -661,10 +645,7 @@ impl Checker {
         let mut next = symbol;
         loop {
             if self.value_symbol_links.has_by_id(next) {
-                next = self
-                    .value_symbol_links
-                    .get_by_id(next)
-                    .target;
+                next = self.value_symbol_links.get_by_id(next).target;
             } else if self.export_type_links.has(next) {
                 next = self.export_type_links.get(next).target;
             } else {
@@ -1220,10 +1201,7 @@ impl Checker {
 
                 // An instantiation expression instantiates both call and construct signatures, so
                 // if both exist type arguments must be assignable to both constraints.
-                if construct_constraint
-                    .flags()
-                    .intersects(TypeFlags::NEVER)
-                {
+                if construct_constraint.flags().intersects(TypeFlags::NEVER) {
                     return call_constraint;
                 }
                 if call_constraint.flags().intersects(TypeFlags::NEVER) {
@@ -1501,7 +1479,11 @@ impl Checker {
             let global_symbol = self.get_global_symbol(name, SymbolFlags::TYPE, None);
             if global_symbol.is_some() && global_symbol == alias.symbol() {
                 // core.FirstOrNil
-                return alias.type_arguments().first().copied().unwrap_or(TypeId::NIL);
+                return alias
+                    .type_arguments()
+                    .first()
+                    .copied()
+                    .unwrap_or(TypeId::NIL);
             }
         }
         TypeId::NIL

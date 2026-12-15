@@ -373,11 +373,6 @@ impl Checker {
         self.get_properties_of_object_type(t)
     }
 
-    /// Go `len(c.getPropertiesOfType(t))`.
-    pub fn get_properties_of_type_count(&mut self, t: TypeId) -> usize {
-        self.get_properties_of_type(t).len()
-    }
-
     // Go: checker/checker.go:19290 getPropertiesOfObjectType
     pub fn get_properties_of_object_type(&mut self, t: TypeId) -> List<SymbolId> {
         if t.flags().intersects(TypeFlags::OBJECT) {
@@ -435,15 +430,6 @@ impl Checker {
         t: TypeId,
         name: impl Into<TableKey<'a>>,
     ) -> SymbolId {
-        self.get_property_of_type_ex(
-            t, name, false, /*skipObjectFunctionPropertyAugment*/
-            false, /*includeTypeOnlyMembers*/
-        )
-    }
-
-    // PORT: `get_property_of_type` for a caller that holds the `Name`. The
-    // member lookup compares name ids and hashes nothing.
-    pub fn get_property_of_type_name(&mut self, t: TypeId, name: &Name) -> SymbolId {
         self.get_property_of_type_ex(
             t, name, false, /*skipObjectFunctionPropertyAugment*/
             false, /*includeTypeOnlyMembers*/

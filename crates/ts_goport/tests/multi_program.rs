@@ -1068,34 +1068,33 @@ fn a_serial_bind_equals_the_parallel_bind() {
     write(&dir.join("a.ts"), SERIAL_BIND_SCRIPT);
     // The value of GOPORT_BIND_THREADS.
     let sides = [("serial", "1"), ("parallel", "4")];
-    let runs = sides
-        .map(|(side, threads)| {
-            let env = [("GOPORT_BIND_THREADS", threads)];
-            let out = dir.join(side);
-            let typesyms = Command::new(env!("CARGO_BIN_EXE_goport_typesyms"))
-                .args(["-p", "tsconfig.json", "-o"])
-                .arg(norm(&out))
-                .envs(env)
-                .current_dir(&dir)
-                .output()
-                .expect("run goport_typesyms");
-            assert!(
-                typesyms.status.success(),
-                "{side} goport_typesyms: {}",
-                String::from_utf8_lossy(&typesyms.stderr)
-            );
-            let check = Command::new(env!("CARGO_BIN_EXE_tsgo"))
-                .args(["-p", "tsconfig.json", "--listFiles", "--pretty", "false"])
-                .envs(env)
-                .current_dir(&dir)
-                .output()
-                .expect("run tsgo");
-            let check = Report {
-                stdout: String::from_utf8(check.stdout).expect("tsgo stdout is UTF-8"),
-                status: check.status.code().expect("tsgo exited with a code"),
-            };
-            (read_tree(&out), check)
-        });
+    let runs = sides.map(|(side, threads)| {
+        let env = [("GOPORT_BIND_THREADS", threads)];
+        let out = dir.join(side);
+        let typesyms = Command::new(env!("CARGO_BIN_EXE_goport_typesyms"))
+            .args(["-p", "tsconfig.json", "-o"])
+            .arg(norm(&out))
+            .envs(env)
+            .current_dir(&dir)
+            .output()
+            .expect("run goport_typesyms");
+        assert!(
+            typesyms.status.success(),
+            "{side} goport_typesyms: {}",
+            String::from_utf8_lossy(&typesyms.stderr)
+        );
+        let check = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+            .args(["-p", "tsconfig.json", "--listFiles", "--pretty", "false"])
+            .envs(env)
+            .current_dir(&dir)
+            .output()
+            .expect("run tsgo");
+        let check = Report {
+            stdout: String::from_utf8(check.stdout).expect("tsgo stdout is UTF-8"),
+            status: check.status.code().expect("tsgo exited with a code"),
+        };
+        (read_tree(&out), check)
+    });
     let (types, check) = &runs[0];
     // `--listFiles` lists the files after the errors.
     assert!(

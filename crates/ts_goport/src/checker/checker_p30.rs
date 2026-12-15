@@ -44,7 +44,7 @@ impl Checker {
                 }
                 return t;
             }
-            let prop = self.get_property_of_type_name(object_type, &prop_name);
+            let prop = self.get_property_of_type(object_type, &prop_name);
             if prop.is_some() {
                 if access_flags.intersects(AccessFlags::REPORT_DEPRECATED)
                     && access_node.is_some()
@@ -749,7 +749,7 @@ impl Checker {
         }
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
-            && self.get_properties_of_type_count(t) == 0
+            && self.get_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;

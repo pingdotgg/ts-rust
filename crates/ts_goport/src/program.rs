@@ -3552,8 +3552,7 @@ fn send_thread_job<R: Send + 'static>(
     let id = prog().id;
     // The pool borrow ends before the checker is made and before the job
     // runs: a job reads the pool (`checker_index_for_file`).
-    let slot =
-        with_pool(|pool| std::mem::replace(&mut pool.checkers[index], InlineChecker::Busy));
+    let slot = with_pool(|pool| std::mem::replace(&mut pool.checkers[index], InlineChecker::Busy));
     let checker = slot.into_checker(index);
     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
     WORKER_INDEX.with(|slot| slot.set(Some(index)));
@@ -6015,7 +6014,10 @@ mod tests {
             assert_eq!(names(a), ["C", "A", "B"], "the classes in binder order");
             assert_eq!(names(b), ["D"]);
             let ids = [b[0].1, a[0].1, a[1].1, a[2].1];
-            assert!(ids.is_sorted(), "Go gives the ids in this order: {classes:?}");
+            assert!(
+                ids.is_sorted(),
+                "Go gives the ids in this order: {classes:?}"
+            );
             // The output writes the internal prefix as U+FFFD, as Go's does.
             let (b, d) = (a[2].1, b[0].1);
             assert!(

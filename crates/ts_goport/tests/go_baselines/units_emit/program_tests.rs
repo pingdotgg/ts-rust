@@ -772,7 +772,11 @@ fn test_has_base_type_reads_resolved_base_types_in_place() {
 
                 for t in [a, b, j, cc, g, h, k, tuple] {
                     let base_types = c.get_base_types(t).to_vec();
-                    assert_eq!(resolved_base_types(t), Some(base_types), "base types of {t:?}");
+                    assert_eq!(
+                        resolved_base_types(t),
+                        Some(base_types),
+                        "base types of {t:?}"
+                    );
                 }
             }
             done.call();

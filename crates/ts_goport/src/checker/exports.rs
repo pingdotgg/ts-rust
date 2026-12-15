@@ -10,8 +10,7 @@ use crate::prelude::*;
 // PORT: Go package-level functions in this file (`IsTypeUsableAsPropertyName`,
 // `GetPropertyNameFromType`, `GetDeclarationModifierFlagsFromSymbol`,
 // `IsTupleType`) are Checker methods here.
-// PORT: a Go `[]*T` result is a `Vec<T>`. Where the twin returns a `List`,
-// the wrapper copies it into a `Vec`.
+// PORT: a Go `[]*T` result is a `Vec<T>` or a `List<T>`.
 
 impl Checker {
     // Go: checker/exports.go:8 GetStringType
