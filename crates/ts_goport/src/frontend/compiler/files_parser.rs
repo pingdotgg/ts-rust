@@ -1938,10 +1938,8 @@ fn take_file_load(loader: &FileLoader, task: &ParseTask) -> Option<Box<FileLoad>
             _ => return None,
         }
     };
-    for (index, (package_jsons, lookups)) in load.logs.drain(..).enumerate() {
-        if loader.note_worker_logs(&package_jsons, &lookups) && index == 0 {
-            loader.adopt_worker_package_jsons(&package_jsons);
-        }
+    for (package_jsons, lookups) in load.logs.drain(..) {
+        loader.note_worker_logs(&package_jsons, &lookups);
     }
     let mapper = loader.project_reference_file_mapper.borrow();
     if load.complete && !mapper.is_empty() {
@@ -2261,6 +2259,8 @@ struct WorkerResolveConfig {
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
     shared: Option<Arc<SharedResolutionCache>>,
+    /// The package.json entries of `shared`. With `None`, those of the workers.
+    package_jsons: Arc<SharedInfoCache>,
     /// The project references of the files in `redirects`: config name
     /// and options.
     references: Vec<(String, CompilerOptions)>,
@@ -2332,6 +2332,9 @@ impl WorkerResolveConfig {
             project_name: loader.opts.project_name.clone(),
             extra_extensions: loader.content_mapper_extensions.clone(),
             prep: shared.is_some() && load_prep_enabled(),
+            package_jsons: shared
+                .as_ref()
+                .map_or_else(Arc::default, |shared| shared.package_jsons.clone()),
             shared,
             references,
             redirects,
@@ -2351,12 +2354,14 @@ impl WorkerResolveConfig {
         {
             return None;
         }
+        let shared: Arc<SharedResolutionCache> = Arc::default();
         Some(WorkerResolveConfig {
             options: (**options).clone(),
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
-            shared: Some(Arc::default()),
+            package_jsons: shared.package_jsons.clone(),
+            shared: Some(shared),
             references: Vec::new(),
             redirects: FxHashMap::default(),
             prep: load_prep_enabled(),
@@ -3291,7 +3296,6 @@ impl<'s> PrefetchWorker<'s> {
             fs: Rc::new(WorkerFs {
                 fs: os_fs.clone(),
                 stats: shared.stats.clone(),
-                keep_package_jsons: None,
             }),
             os_fs,
             resolver: None,
@@ -3359,7 +3363,6 @@ impl<'s> PrefetchWorker<'s> {
             let resolver_fs: Rc<dyn Fs> = Rc::new(WorkerFs {
                 fs: self.os_fs.clone(),
                 stats: shared.stats.clone(),
-                keep_package_jsons: config.shared.clone(),
             });
             self.resolver = Some(WorkerResolver::new(
                 config,
@@ -3509,16 +3512,9 @@ impl WorkerResolver {
             publish: true,
             by_root: !log_lookups,
         });
-        // The worker keeps what it reads for each package.json entry (`fs`
-        // keeps the texts, `WorkerFs::keep_package_jsons`), and the lookups
-        // of the package scope walk for a file's metadata carry it. When the
-        // loader takes the metadata, it keeps those reads in its own cache as
-        // texts that the cache parses on the first lookup (`InfoCache::get`),
-        // as the Go loader finds the metadata with the program's resolver
-        // (`Caches::adopt_worker_package_jsons`). The other reads of the load
-        // go into that cache at its end
-        // (`SharedResolutionCache::end_package_json_reads`).
-        resolver.caches.worker_package_json_reads = Some(WorkerPackageJsonReads::default());
+        resolver
+            .package_json_info_cache
+            .share(config.package_jsons.clone());
         set_worker_lookup_log(log_lookups);
         WorkerResolver {
             resolver,
@@ -3572,17 +3568,11 @@ impl WorkerResolver {
             None => {
                 let caches = &self.resolver.caches;
                 caches.start_package_json_log();
-                let attach = caches
-                    .worker_package_json_reads
-                    .as_ref()
-                    .map(|reads| &reads.attach);
-                attach.inspect(|attach| attach.set(true));
                 let value = PackageScope::of(
                     self.resolver
                         .get_package_scope_for_path(&directory)
                         .as_deref(),
                 );
-                attach.inspect(|attach| attach.set(false));
                 let package_jsons = caches.take_package_json_log();
                 let lookups = caches.take_worker_lookup_log();
                 cache.store_scope(
@@ -4138,11 +4128,6 @@ impl BuildStatCache {
 pub(crate) struct SharedStatCache {
     own: StatCache,
     host: OnceLock<Arc<BuildStatCache>>,
-    /// The package.json texts that the workers' resolvers read
-    /// (`WorkerFs::read_file`), so that each is read once in the load. Go
-    /// reads each once into the resolver's package.json cache, which all
-    /// parse tasks share; each worker resolver here has its own cache.
-    package_jsons: StatMap<(Arc<str>, bool)>,
     /// The OS stat of each path that a `FileExists`, `DirectoryExists` or
     /// root file size (`PrefetchShared::rank_largest`) asked for in the load,
     /// as (is a directory, size), when there is no host cache. Go
@@ -4217,10 +4202,6 @@ impl SharedStatCache {
 struct WorkerFs {
     fs: Rc<dyn Fs>,
     stats: Arc<SharedStatCache>,
-    /// The file system of the worker's resolver: it keeps the text of each
-    /// package.json that it reads and the load has no read of yet
-    /// (`note_worker_package_json_read`, `SharedResolutionCache::has_package_json_read`).
-    keep_package_jsons: Option<Arc<SharedResolutionCache>>,
 }
 
 impl Fs for WorkerFs {
@@ -4241,20 +4222,7 @@ impl Fs for WorkerFs {
     }
 
     fn read_file(&self, path: &str) -> (String, bool) {
-        if !path.ends_with("/package.json") {
-            return self.fs.read_file(path);
-        }
-        let (text, ok) = self.stats.package_jsons.get_or_load(path, || {
-            let (text, ok) = self.fs.read_file(path);
-            (Arc::from(text), ok)
-        });
-        let read = (text.to_string(), ok);
-        if let Some(shared) = &self.keep_package_jsons
-            && !shared.has_package_json_read(path)
-        {
-            note_worker_package_json_read(path, &read.0);
-        }
-        read
+        self.fs.read_file(path)
     }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {

@@ -52,7 +52,7 @@ pub trait Resolver {
     // from the interface, module/types.go:38 GetResolutionData)
     // PORT: kept until the program takes Go N' `Program.newResolver`
     // (program.go:191): the program still asks its loader's resolver.
-    fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>>;
+    fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>>;
     fn package_json_cache_entries(
         &self,
         f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
@@ -145,7 +145,7 @@ impl Resolver for DefaultResolver {
         DefaultResolver::get_resolution_data(self)
     }
 
-    fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         DefaultResolver::get_package_scope_for_path(self, directory)
     }
 
