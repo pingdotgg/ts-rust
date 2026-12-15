@@ -681,6 +681,15 @@ impl Checker {
         if is_this_identifier(left) || !is_identifier(left) {
             return;
         }
+        // PERF: with the type of `left` known, all that follows only marks an
+        // alias. So a name that is resolved to no alias needs no walk to the root.
+        let resolved = self.linked_symbol(left);
+        if parent_type.is_some()
+            && resolved.is_some()
+            && !is_non_local_alias(resolved, SymbolFlags::VALUE)
+        {
+            return;
+        }
         if is_part_of_import_equals_module_reference(location) {
             return;
         }

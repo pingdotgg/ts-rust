@@ -748,6 +748,19 @@ static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
 ])
 .with(FUNCTION_LIKE_DECLARATION_KIND_LIST);
 
+// The kinds that Go `getControlFlowContainer` (checker.go:11672) tests.
+static CONTROL_FLOW_CONTAINER_KINDS: KindSet = FUNCTION_LIKE_KINDS.with(&[
+    SyntaxKind::ModuleBlock,
+    SyntaxKind::SourceFile,
+    SyntaxKind::PropertyDeclaration,
+]);
+
+/// The kinds of `Checker::get_control_flow_container`.
+#[inline]
+pub fn is_control_flow_container_kind(kind: SyntaxKind) -> bool {
+    CONTROL_FLOW_CONTAINER_KINDS.contains(kind)
+}
+
 // Go: ast/utilities.go:532 isFunctionLikeDeclarationKind
 #[inline]
 pub fn is_function_like_declaration_kind(kind: SyntaxKind) -> bool {

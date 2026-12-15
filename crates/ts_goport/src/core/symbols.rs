@@ -157,6 +157,16 @@ impl From<&String> for Name {
     }
 }
 
+impl From<TableKey<'_>> for Name {
+    #[inline]
+    fn from(key: TableKey<'_>) -> Self {
+        match key {
+            TableKey::Name(name) => name,
+            TableKey::Text(text) => text.into(),
+        }
+    }
+}
+
 impl From<&Name> for Name {
     fn from(s: &Name) -> Self {
         *s

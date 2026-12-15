@@ -800,8 +800,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
-    pub fn get_applicable_index_info_for_name(&mut self, t: TypeId, name: &str) -> IndexInfoId {
-        if is_late_bound_name(name) {
+    pub fn get_applicable_index_info_for_name<'a>(
+        &mut self,
+        t: TypeId,
+        name: impl Into<TableKey<'a>>,
+    ) -> IndexInfoId {
+        let name: TableKey<'a> = name.into();
+        if is_late_bound_name(name.text()) {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);
         }

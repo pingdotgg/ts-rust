@@ -1035,9 +1035,7 @@ impl Checker {
                     }
                     for candidate in index_info_candidates {
                         let index_info_type = c.get_type_from_index_infos_of_contextual_type(
-                            candidate,
-                            key.text(),
-                            name_type,
+                            candidate, key, name_type,
                         );
                         types =
                             c.append_contextual_property_type_constituent(types, index_info_type);
@@ -1066,7 +1064,7 @@ impl Checker {
                 if result.is_some() {
                     return result;
                 }
-                c.get_type_from_index_infos_of_contextual_type(t, key.text(), name_type)
+                c.get_type_from_index_infos_of_contextual_type(t, key, name_type)
             },
             true, /*noReductions*/
         )
@@ -1150,12 +1148,12 @@ impl Checker {
     pub fn get_type_from_index_infos_of_contextual_type(
         &mut self,
         t: TypeId,
-        name: &str,
+        name: TableKey<'_>,
         mut name_type: TypeId,
     ) -> TypeId {
         if self.is_tuple_type(t)
-            && is_numeric_literal_name(name)
-            && crate::jsnum::from_string(name) >= Number::new(0.0)
+            && is_numeric_literal_name(name.text())
+            && crate::jsnum::from_string(name.text()) >= Number::new(0.0)
         {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,

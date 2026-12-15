@@ -636,7 +636,7 @@ impl Checker {
         if prop_type.is_some() {
             return prop_type;
         }
-        let index_info = self.get_applicable_index_info_for_name(t, name.text());
+        let index_info = self.get_applicable_index_info_for_name(t, name);
         if index_info.is_some() {
             return self.add_optionality_ex(
                 index_info.value_type(),

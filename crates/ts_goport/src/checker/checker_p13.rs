@@ -265,7 +265,8 @@ impl Checker {
                     || !self.is_generic_object_type(left_type)
                     || self.is_this_type_parameter(left_type))
             {
-                index_info = self.get_applicable_index_info_for_name(apparent_type, right.text());
+                index_info =
+                    self.get_applicable_index_info_for_name(apparent_type, right.text_name());
             }
             if index_info.is_nil() {
                 let left_symbol = left_type.symbol();
@@ -363,10 +364,13 @@ impl Checker {
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
             self.link_symbol(node, prop);
+            // PERF: a write access to a property is always an assignment
+            // target, so most reads need no walk for their access kind.
+            let is_target = assignment_kind != AssignmentKind::NONE;
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,
-                is_write_access(node),
+                is_target && is_write_access(node),
                 apparent_type,
                 prop,
             );
@@ -380,7 +384,7 @@ impl Checker {
             }
             prop_type = if self.is_this_property_access_in_constructor(node, prop) {
                 self.auto_type
-            } else if write_only || is_write_only_access(node) {
+            } else if write_only || is_target && is_write_only_access(node) {
                 self.get_write_type_of_symbol(prop)
             } else {
                 self.get_type_of_symbol(prop)
@@ -486,10 +490,8 @@ impl Checker {
     // Go: checker/checker.go:11672 getControlFlowContainer
     pub fn get_control_flow_container(&mut self, node: Node) -> Node {
         find_ancestor(node.parent(), |node| {
-            is_function_like(node) && get_immediately_invoked_function_expression(node).is_nil()
-                || is_module_block(node)
-                || is_source_file(node)
-                || is_property_declaration(node)
+            is_control_flow_container_kind(node.kind())
+                && get_immediately_invoked_function_expression(node).is_nil()
         })
     }
 

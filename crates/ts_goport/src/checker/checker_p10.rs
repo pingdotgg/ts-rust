@@ -4,7 +4,7 @@
 //! applicability.
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 // PORT: Go `*Relation` is shared and mutated across calls, so it is
 // `Rc<RefCell<Relation>>`; a `*Relation` param is `&Rc<RefCell<Relation>>`.
@@ -855,6 +855,16 @@ impl Checker {
         signatures: &[SignatureId],
         call_chain_flags: SignatureFlags,
     ) -> SmallVec<[SignatureId; 4]> {
+        // PERF: one signature has no order. Go gets the symbol of its
+        // declaration, and only the late binding of that has an effect.
+        if let &[signature] = signatures {
+            self.get_late_bound_symbol(signature.declaration().symbol());
+            return smallvec![if call_chain_flags.0 != 0 {
+                self.get_optional_call_signature(signature, call_chain_flags)
+            } else {
+                signature
+            }];
+        }
         let mut last_parent = Node::NIL;
         let mut last_symbol = SymbolId::NIL;
         let mut index: i32 = 0;

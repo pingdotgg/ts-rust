@@ -166,8 +166,9 @@ impl Checker {
         let in_destructuring_pattern = is_assignment_target(node);
         // Grammar checking
         self.check_grammar_object_literal_expression(node, in_destructuring_pattern);
+        // PERF: only a spread reads this table. Go fills it for every literal.
         let mut all_properties_table = SymbolTable::NIL;
-        if self.strict_null_checks {
+        if self.strict_null_checks && node.properties().iter().any(is_spread_assignment) {
             all_properties_table = SymbolTable::new(&self.heap);
         }
         let properties_table = SymbolTable::new(&self.heap);
@@ -984,11 +985,7 @@ impl Checker {
 
     // PERF: Go walks up again from each child of an object or array literal.
     // Here the entry of the literal keeps the answer.
-    fn is_const_context_ex(
-        &mut self,
-        node: Node,
-        contextual_type: &mut Option<TypeId>,
-    ) -> bool {
+    fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
         let popped = &self.popped_contextual_info;
         if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
             return popped.is_const_context == Some(true);
