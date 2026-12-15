@@ -154,10 +154,11 @@ mod region {
         let _ = (at, len);
     }
 
-    /// Gives the memory of `len` bytes at `at` back. It then reads as zeros.
-    pub fn release(at: usize, len: usize) {
+    /// Makes `len` bytes at `at` zeros. Without `keep`, the system gets the
+    /// memory.
+    pub fn release(at: usize, len: usize, keep: bool) {
         // On macOS, a new mapping for each chunk costs more than the zeros.
-        let zeros = if cfg!(target_vendor = "apple") {
+        let zeros = if keep || cfg!(target_vendor = "apple") {
             at..at
         } else {
             // SAFETY: the range is one chunk inside the region, and the
@@ -223,7 +224,7 @@ mod region {
     #[cfg(miri)]
     pub fn fill(_at: usize, _len: usize) {}
 
-    pub fn release(at: usize, len: usize) {
+    pub fn release(at: usize, len: usize, _keep: bool) {
         // SAFETY: `at..at + len` is a chunk that `take_pages` gave out, so it
         // is live memory, and its `Bump` is being dropped.
         #[allow(unsafe_code)]
@@ -379,6 +380,16 @@ static LIVE_PAGES: AtomicU32 = AtomicU32::new(0);
 #[cfg(target_pointer_width = "64")]
 static FREE: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 
+/// The pages of `FREE` that kept their memory (`free_chunk`).
+#[cfg(target_pointer_width = "64")]
+static KEPT: AtomicU32 = AtomicU32::new(0);
+/// At most so many pages (32 MiB). The system gets the rest.
+// PERF: `tsc -b` drops a program and its checkers for each project. A page
+// that goes to the system and comes back costs more than its zeros, and all
+// threads stop for it. 40 small projects: half the page faults.
+#[cfg(target_pointer_width = "64")]
+const KEEP: u32 = (32 << 20) / PAGE as u32;
+
 /// The pages that this thread took from the region and that no `Bump` has.
 #[cfg(target_pointer_width = "64")]
 struct Run {
@@ -465,7 +476,22 @@ fn free_pages(n: u32) -> Option<u32> {
     } else {
         free[i] = (page + n, pages - n);
     }
+    // They can be pages without memory. So `KEPT` can be too small, by as
+    // much as the living owners have.
+    let less = |kept: u32| Some(kept.saturating_sub(n));
+    let _ = KEPT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
     Some(page)
+}
+
+/// The pages of a chunk that nothing uses go to `FREE`, as zeros.
+#[cfg(target_pointer_width = "64")]
+fn free_chunk(page: u32, n: u32) {
+    let keep = KEPT.fetch_add(n, Ordering::Relaxed) + n <= KEEP;
+    if !keep {
+        KEPT.fetch_sub(n, Ordering::Relaxed);
+    }
+    region::release(page_address(page), n as usize * PAGE, keep);
+    give_pages(page, n);
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
@@ -845,14 +871,14 @@ impl Drop for Pages {
         let mut chunk = self.chunks;
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
-            let at = address(chunk);
             if self.owner != 0 {
                 set_owner(chunk / PAGE_UNITS, pages, 0);
             }
-            region::release(at, pages as usize * PAGE);
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
+                let at = address(chunk);
+                region::release(at, pages as usize * PAGE, true);
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
                 // SAFETY: `take_pages` allocated the chunk with this layout.
@@ -863,7 +889,7 @@ impl Drop for Pages {
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            give_pages(chunk / PAGE_UNITS, pages);
+            free_chunk(chunk / PAGE_UNITS, pages);
             chunk = before;
         }
     }
