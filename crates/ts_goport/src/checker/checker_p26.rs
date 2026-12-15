@@ -1118,8 +1118,8 @@ impl Checker {
         regular_type.set_symbol(symbol);
         let fresh_type = self.new_literal_type(TypeFlags::ENUM, None, regular_type);
         fresh_type.set_symbol(symbol);
-        regular_type.as_literal_type().set_fresh_type(fresh_type);
-        fresh_type.as_literal_type().set_fresh_type(fresh_type);
+        regular_type.as_literal_type().fresh_type().init(fresh_type);
+        fresh_type.as_literal_type().fresh_type().init(fresh_type);
         regular_type
     }
 

@@ -382,40 +382,6 @@ fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
     )
 }
 
-/// Facts of several words. The words are fields of the type, and the slot is
-/// the flag that says that they are complete. The value is the type itself.
-macro_rules! flag_slots {
-    ($($(#[$doc:meta])*
-        $kind:ident: |$t:ident| $get:expr, |$set:pat_param, $shared:ident| $write:expr;
-    )*) => {$(
-        $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct $kind(pub TypeId);
-
-        impl Slot for $kind {
-            type Value = TypeId;
-            #[inline(always)]
-            fn load(self, _: &Checker) -> Option<TypeId> {
-                let $t = self.0;
-                $get.then_some($t)
-            }
-            #[inline(always)]
-            fn store(self, c: &mut Checker, value: TypeId) {
-                let ($t, $set, $shared) = (self.0, value.is_some(), c.has_frames());
-                $write;
-            }
-            #[inline(always)]
-            fn place(self) -> Place {
-                Place::$kind(self)
-            }
-            #[inline(always)]
-            fn code(self) -> u64 {
-                object_code(Kind::$kind, self.0.bits())
-            }
-        }
-    )*};
-}
-
 /// Go `ObjectFlagsMembersResolved`: the members, properties, signatures and
 /// index infos of a structured type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,9 +425,29 @@ impl Slot for Members {
     }
 }
 
-flag_slots! {
-    /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode).
-    NotGeneric: |t| t.known_not_generic(), |known, shared| t.put_known_not_generic(known, shared);
+/// PERF: no Go field. `is_generic_mapped_type` is false (fast mode). The value
+/// is the type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotGeneric(pub TypeId);
+
+impl Slot for NotGeneric {
+    type Value = TypeId;
+    #[inline(always)]
+    fn load(self, _: &Checker) -> Option<TypeId> {
+        self.0.known_not_generic().then_some(self.0)
+    }
+    fn store(self, c: &mut Checker, value: TypeId) {
+        self.0
+            .put_known_not_generic(value.is_some(), c.has_frames());
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::NotGeneric(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::NotGeneric, self.0.bits())
+    }
 }
 
 /// Go `ObjectFlagsIsNeverIntersection`: the never type, or the intersection

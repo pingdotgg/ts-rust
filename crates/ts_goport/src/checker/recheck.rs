@@ -1198,7 +1198,7 @@ impl Checker {
         let parameters = if a.kind() == TypeKind::TypeReference {
             self.get_outer_type_parameters(a.node(), true)
         } else {
-            target.instantiation_parameters().to_vec()
+            target.instantiation_parameters().plain().to_vec()
         };
         parameters.iter().all(|&parameter| {
             let a = self.get_mapped_type(parameter, a.mapper());

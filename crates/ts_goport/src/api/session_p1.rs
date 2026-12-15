@@ -4643,7 +4643,7 @@ impl Session {
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
         self.resolve_type_property_of_type(ctx, params, |t| {
-            cast_type(t, TypeKind::Literal).fresh_type()
+            cast_type(t, TypeKind::Literal).fresh_type().plain()
         })
     }
 

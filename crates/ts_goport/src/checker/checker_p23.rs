@@ -731,10 +731,12 @@ impl Checker {
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
             let literal = t.as_literal_type();
-            if literal.property_name().is_empty() {
-                literal.set_property_name(self.get_property_name_from_type(t).into());
+            let mut name = literal.property_name().plain();
+            if name.is_empty() {
+                name = self.get_property_name_from_type(t).into();
+                name = literal.property_name().put(name, self.has_frames());
             }
-            return literal.property_name();
+            return name;
         }
         if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return t.as_unique_es_symbol_type().name();
@@ -930,8 +932,9 @@ impl Checker {
                 crate::core::go_nil_dereference_at(0xc);
             }
             if !pushed {
-                let mapped_type = mapped_type.as_mapped_type();
-                mapped_type.put_contains_error(true, self.has_frames());
+                mapped_type
+                    .as_mapped_type()
+                    .put_contains_error(true, self.has_frames());
                 self.end(frame);
                 return self.error_type;
             }

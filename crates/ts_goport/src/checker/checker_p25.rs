@@ -33,13 +33,14 @@ impl Checker {
         let mut outer_type_parameters = if is_reference {
             List::NIL
         } else {
-            target.instantiation_parameters()
+            target.instantiation_parameters().plain()
         };
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
             if !is_reference && self.get_final(slot).is_some() {
-                target.set_instantiation_parameters(outer_type_parameters);
+                let field = target.instantiation_parameters();
+                outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
             }
         }
         if outer_type_parameters.is_empty() {
@@ -99,6 +100,8 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        // PORT: Go sets the flags after the type is in its map. Other threads
+        // must not find it without them: they would compute them in another way.
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
             #[cfg(debug_assertions)]
             self.note_call(
@@ -107,7 +110,8 @@ impl Checker {
             );
             let frame = self.begin_fact(Instantiation(key));
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
-            result = self.finish(frame, Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.finish(frame, Instantiation(key), result)
         } else {
             // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -115,8 +119,13 @@ impl Checker {
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
-            result = self.set(Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.set(Instantiation(key), result)
         }
+    }
+
+    /// The last part of Go `getObjectTypeInstantiation`.
+    fn carry_type_variable_flags(&mut self, result: TypeId, type_arguments: &[TypeId]) {
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -145,10 +154,9 @@ impl Checker {
                 } else {
                     ObjectFlags::NONE
                 };
-                result.set_object_flags(object_flags | extra);
+                result.add_object_flags(extra, self.has_frames());
             }
         }
-        result
     }
 
     /// The part of Go `getObjectTypeInstantiation` that finds the type
