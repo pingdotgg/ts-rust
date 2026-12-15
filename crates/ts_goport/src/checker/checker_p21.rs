@@ -1072,14 +1072,14 @@ impl Checker {
             } else if object_flags.intersects(ObjectFlags::MAPPED) {
                 self.resolve_mapped_type_members(t);
             } else {
-                panic!("Unhandled case in resolveStructuredTypeMembers");
+                crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
             }
         } else if flags.intersects(TypeFlags::UNION) {
             self.resolve_union_type_members(t);
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             self.resolve_intersection_type_members(t);
         } else {
-            panic!("Unhandled case in resolveStructuredTypeMembers");
+            crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
         }
         self.members_in_progress -= 1;
         self.infer_memo.partial -= 1;
