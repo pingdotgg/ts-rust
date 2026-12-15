@@ -7,16 +7,19 @@
 # env:   WASM_PROFILE    cargo profile (default wasm; release for a fast build)
 #        WASM_RUSTFLAGS  added to RUSTFLAGS (default none)
 #        WASM_OPT        wasm-opt flags (default: see `opt` below);
-#                        "none" skips wasm-opt and the function order
-# needs: rustup target add wasm32-wasip1; wasm-opt (binaryen 132 or later);
-#        node; for the `wasm` profile also rustup component add rust-src llvm-tools
-#
-# The default is the smallest module. For checks that are a bit faster in a
-# module that is 25% bigger: CARGO_PROFILE_WASM_OPT_LEVEL=s
+#                        "none" skips wasm-opt and the function order, and
+#                        the module keeps its function names
+# needs: rustup, node. The script gets the pinned tools: the toolchain of the
+#        `wasm` profile through rustup, and binaryen when wasm-opt is not
+#        that version. With WASM_PROFILE=release the toolchain is yours:
+#        rustup target add wasm32-wasip1
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:-$repo/npm/wasm/ts_rust.wasm}"
 profile="${WASM_PROFILE:-wasm}"
+target_dir="${CARGO_TARGET_DIR:-$repo/target}"
+tools="$target_dir/wasm-tools"
+mkdir -p "$tools" "$(dirname "$out")"
 
 cargo_cmd=(cargo)
 # The capped runner needs a systemd user session (Linux hosts such as
@@ -29,8 +32,12 @@ fi
 "${cargo_cmd[@]}" fetch --locked --manifest-path "$repo/Cargo.toml"
 
 rustflags="${WASM_RUSTFLAGS:-}"
-cargo_args=()
-link_args=()
+cargo_args=(--profile "$profile" -p ts_wasm --lib)
+# The link keeps the function names: order-functions.mjs and the check for
+# compiler_builtins need them. Only the final crate gets the flag: a profile
+# change would change every crate's hash, so every symbol name and some of
+# the code.
+link_args=(-Cstrip=debuginfo -Clink-arg=--fatal-warnings)
 target=wasm32-wasip1
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -38,9 +45,13 @@ trap 'rm -rf "$tmp"' EXIT
 features=(--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
   --enable-mutable-globals --enable-multivalue --enable-reference-types)
 if [[ "$profile" == wasm ]]; then
-  # The size settings. They are unstable, so a pinned stable toolchain
-  # needs RUSTC_BOOTSTRAP=1 for them.
-  export RUSTC_BOOTSTRAP=1
+  # The size settings. They are unstable, so the pinned stable toolchain
+  # needs RUSTC_BOOTSTRAP=1 for them. Its LLVM (23) is the first one with
+  # -force-remove-attribute.
+  export RUSTC_BOOTSTRAP=1 RUSTUP_TOOLCHAIN=1.100.1
+  parts="$(rustup component list --installed 2>/dev/null || true)"
+  [[ "$parts" == *llvm-tools* && "$parts" == *rust-src* && "$parts" == *rust-std-wasm32-wasip1* ]] ||
+    rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal -c llvm-tools -c rust-src -t wasm32-wasip1
   # Build std for size, with a panic that is one trap: no panic text, no
   # location, no hook. A Go panic and a panic with a text for the user end
   # the run themselves (gopanic.rs `end_run`).
@@ -52,7 +63,7 @@ if [[ "$profile" == wasm ]]; then
     -Zfmt-debug=none
     # `inline(always)` is for native speed. Here each function is inlined
     # only when that makes the code smaller, also in std and in hashbrown.
-    -Cllvm-args=-force-remove-attribute=alwaysinline
+    -Cllvm-args=-force-remove-attribute=alwaysinline -Cllvm-args=-inline-threshold=0
     # A struct copy is one `memory.copy`, not a load and a store per word.
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
     # Loop strength reduction adds locals: larger code on wasm.
@@ -70,14 +81,14 @@ if [[ "$profile" == wasm ]]; then
   # compiler_builtins does not fit this ABI (int128.ll tells why), so no
   # function may come from it: int128.ll is first in the link, `fma` and
   # `fmod` come from libc.a, and there is a check after the link.
-  target="$tmp/wasm32-wasip1.json"
+  target="$tools/wasm32-wasip1.json"
   rustc -Zunstable-options --print target-spec-json --target wasm32-wasip1 |
     node -e 'const spec = JSON.parse(require("fs").readFileSync(0)); spec["obj-is-bitcode"] = true; console.log(JSON.stringify(spec))' >"$target"
   cargo_args+=(-Zjson-target-spec)
-  "$(rustc --print target-libdir)/../bin/llvm-as" "$repo/scripts/wasm/int128.ll" -o "$tmp/int128.bc"
-  link_args=("-Zpre-link-arg=$tmp/int128.bc" -Clink-arg=--undefined=fma -Clink-arg=--undefined=fmod
-    -Clink-arg=--fatal-warnings -Clink-arg=--lto-O0 -Clink-arg=--lto-CGO2)
-  for option in -target-abi=experimental-mv -max-store-memcpy=1 -max-store-memmove=1 -disable-lsr; do
+  "$(rustc --print target-libdir)/../bin/llvm-as" "$repo/scripts/wasm/int128.ll" -o "$tools/int128.bc"
+  link_args+=("-Zpre-link-arg=$tools/int128.bc" -Clink-arg=--undefined=fma -Clink-arg=--undefined=fmod
+    -Clink-arg=--lto-O0 -Clink-arg=--lto-CGO2)
+  for option in -target-abi=experimental-mv -max-store-memcpy=1 -max-store-memmove=1 -disable-lsr -disable-machine-cse; do
     link_args+=(-Clink-arg=-mllvm "-Clink-arg=$option")
   done
   rustflags="${size_flags[*]}${rustflags:+ $rustflags}"
@@ -89,7 +100,25 @@ fi
 # its basic blocks, and the two -Oz runs then shrink it.
 # -ocimfs 0: a function with one caller stays a function. The module is
 # 0.2% larger, but gzip and brotli make it 1% smaller.
-opt="${WASM_OPT:--lmu --flatten --rereloop -Oz -Oz -ocimfs 0}"
+opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -Oz -Oz -ocimfs 0}"
+if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
+  binaryen=version_134.a
+  case "$(uname -sm)" in
+    "Linux x86_64") host=x86_64-linux sum=1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd ;;
+    "Linux aarch64") host=aarch64-linux sum=9dee1c7735f4aaff2a18bd62b6087147f49dff66e709de436ffa7560a208c4df ;;
+    "Darwin arm64") host=arm64-macos sum=59b85a599916ea2956cf2cd83d7daf26911b3aa695c2102bb1daf39b818d732c ;;
+    "Darwin x86_64") host=x86_64-macos sum=d79456af91d338282f04bce729445c84da569442b91fb1f0eab2c94175ed99ac ;;
+    *) echo "error: put wasm-opt of binaryen 134 on the PATH" >&2; exit 1 ;;
+  esac
+  if [[ ! -x "$tools/binaryen-$binaryen/bin/wasm-opt" ]]; then
+    curl -fsSL -o "$tmp/binaryen.tar.gz" "https://github.com/WebAssembly/binaryen/releases/download/$binaryen/binaryen-$binaryen-$host.tar.gz"
+    node -e 'const [file, sum] = process.argv.slice(1), { createHash } = require("crypto"), { readFileSync } = require("fs");
+      if (createHash("sha256").update(readFileSync(file)).digest("hex") !== sum) throw new Error(`the hash of ${file} is not ${sum}`)' \
+      "$tmp/binaryen.tar.gz" "$sum"
+    tar -xzf "$tmp/binaryen.tar.gz" -C "$tools"
+  fi
+  PATH="$tools/binaryen-$binaryen/bin:$PATH"
+fi
 
 # The module keeps the source path of each panic location (not with the
 # `wasm` profile). Map the paths that name the build host, as cargo's
@@ -108,25 +137,17 @@ for remap in "${remaps[@]}"; do
 done
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$rustflags"
 
-target_dir="${CARGO_TARGET_DIR:-$repo/target}"
 built="$target_dir/wasm32-wasip1/$profile/ts_wasm.wasm"
-mkdir -p "$(dirname "$out")"
 # Both paths use `cargo rustc`, so the capped runner builds with the default
 # toolchain, as CI and macOS do (it picks nightly only for `cargo build`).
-cargo_rustc=("${cargo_cmd[@]}" rustc --profile "$profile" -p ts_wasm --lib --target "$target" "${cargo_args[@]}")
+"${cargo_cmd[@]}" rustc "${cargo_args[@]}" --target "$target" -- "${link_args[@]}"
+if [[ "$profile" == wasm ]] && grep -qa 17compiler_builtins "$built"; then
+  echo "error: the module calls compiler_builtins, which does not fit its ABI: see link_args and int128.ll" >&2
+  exit 1
+fi
 if [[ "$opt" == none ]]; then
-  "${cargo_rustc[@]}"
   cp "$built" "$out"
 else
-  # order-functions.mjs needs the function names, so the link keeps them
-  # (-C strip=debuginfo). Only the final crate gets the flag: a profile
-  # change would change every crate's hash, so every symbol name and some
-  # of the code.
-  "${cargo_rustc[@]}" -- -C strip=debuginfo "${link_args[@]}"
-  if ((${#link_args[@]})) && grep -qa 17compiler_builtins "$built"; then
-    echo "error: the module calls compiler_builtins, which does not fit its ABI: see link_args and int128.ll" >&2
-    exit 1
-  fi
   # The order of the functions changes the compressed size a lot: at
   # 107d120d the order below saves 40 KB raw, 96 KB gzip and 22 KB brotli
   # (see order-functions.mjs). wasm-opt --reorder-functions made it worse.
