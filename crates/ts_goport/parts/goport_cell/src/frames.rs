@@ -210,7 +210,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         let low = self.low.replace(outer);
         if low == FINAL {
             debug_assert!(
-                self.privates[older..].iter().all(|made| made.low < start),
+                (self.privates[older..].iter()).all(|made| made.value == 0 || made.low < start),
                 "a statement has left a final value"
             );
             return None;

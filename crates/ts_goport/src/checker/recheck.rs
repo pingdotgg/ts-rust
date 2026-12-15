@@ -700,11 +700,13 @@ impl Checker {
                 c.get_key_property_name(slot.0);
             }),
             // The walk of a loop ends with its statement. Contextual types of
-            // parameters and values of enums are effects of a larger step.
+            // parameters, values of enums and assignments are effects of a
+            // larger step.
             Place::Field(_)
             | Place::FlowLoopType(_)
             | Place::ContextChecked(_)
-            | Place::EnumValues(_) => {}
+            | Place::EnumValues(_)
+            | Place::AssignmentsMarked(_) => {}
         }
     }
 
@@ -789,10 +791,9 @@ impl Checker {
             }
             Place::InitializerIsUndefined(InitializerIsUndefined(node)) => {
                 let links = self.node_links(node);
-                links.set_flags(links.flags().without(
-                    NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                        | NodeCheckFlags::INITIALIZER_IS_UNDEFINED,
-                ));
+                let flags = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
+                    | NodeCheckFlags::INITIALIZER_IS_UNDEFINED;
+                links.flag_bits().init(links.flags().without(flags));
             }
             // A relation of a store keeps its first result.
             Place::Related(Related(kind, key)) => {
