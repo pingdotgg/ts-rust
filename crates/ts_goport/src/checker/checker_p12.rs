@@ -280,14 +280,17 @@ impl Checker {
         node: Node,
         name: Node,
     ) {
-        // No need to check for require or exports for ES6 modules and later
-        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
-            return;
-        }
+        // PERF: Go tests the module format first. It needs the options and
+        // the metadata of the file, and almost no name is `require` or
+        // `exports`.
         if name.is_nil()
             || !self.need_collision_check_for_identifier(node, name, "require")
                 && !self.need_collision_check_for_identifier(node, name, "exports")
         {
+            return;
+        }
+        // No need to check for require or exports for ES6 modules and later
+        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
             return;
         }
         // Uninstantiated modules shouldnt do this check
