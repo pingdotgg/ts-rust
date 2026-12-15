@@ -14,6 +14,22 @@ pub fn read(bytes: &[u8], at: usize) -> Option<u128> {
     Some(u128::from_le_bytes(*window))
 }
 
+/// The 32 bytes from `at` on, when the text has them.
+#[inline(always)]
+#[must_use]
+pub fn read_two(bytes: &[u8], at: u32) -> Option<&[u8; 2 * WINDOW]> {
+    // PERF: one compare: the sum of a `u32` and 32 does not overflow.
+    let at = at as usize;
+    bytes.get(at..at + 2 * WINDOW)?.first_chunk()
+}
+
+/// The window at `at`, which is 0 or 1, of 32 bytes.
+#[inline(always)]
+#[must_use]
+pub fn at(two: &[u8; 2 * WINDOW], at: usize) -> u128 {
+    read(two, at & 1).unwrap_or(0)
+}
+
 /// The number of bytes at the start of `window` that continue an ASCII
 /// identifier: letters, digits, `_` and `$`.
 #[inline(always)]

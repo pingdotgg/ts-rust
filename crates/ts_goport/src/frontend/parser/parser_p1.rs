@@ -10,7 +10,7 @@
 use crate::frontend::prelude::*;
 // PORT: explicit imports. `scanner_util` (in the prelude) still has the old
 // `Scanner` and `new_scanner`. An explicit import wins over the glob.
-use crate::frontend::scanner::names::NameCache;
+use crate::frontend::scanner::names::{NameCache, Step};
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
@@ -627,30 +627,50 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:384 nextToken
+    // PERF: not inlined, also not by a build with a profile: it has 500 call
+    // sites, and copies of it cost more misses in the instruction cache than
+    // they save. The rare paths are calls at the end (tail calls), so the
+    // path of most tokens saves no register.
+    #[inline(never)]
     pub fn next_token(&mut self) -> SyntaxKind {
-        // if the keyword had an escape
-        // PERF: U1 (c). The escape flags are tested first. Both tests are
-        // pure, so the result is the same, and most tokens skip the load of
-        // `self.token` that was just stored.
         if self
             .scanner
             .token_flags()
             .intersects(TokenFlags::UNICODE_ESCAPE | TokenFlags::EXTENDED_UNICODE_ESCAPE)
-            && is_keyword(self.token)
         {
+            return self.next_token_after_escape();
+        }
+        self.next_token_without_check()
+    }
+
+    #[cold]
+    fn next_token_after_escape(&mut self) -> SyntaxKind {
+        // if the keyword had an escape
+        if is_keyword(self.token) {
             // issue a parse error for the escape
             self.parse_error_at_current_token(
                 diag::Keywords_cannot_contain_escape_characters,
                 args![],
             );
         }
-        self.token = self.scanner.scan();
-        self.token
+        self.next_token_without_check()
     }
 
     // Go: parser.go:394 nextTokenWithoutCheck
+    #[inline(always)]
     pub fn next_token_without_check(&mut self) -> SyntaxKind {
-        self.token = self.scanner.scan();
+        match self.scanner.scan_first() {
+            Step::Token(token) => {
+                self.token = token;
+                token
+            }
+            step => self.finish_token(step),
+        }
+    }
+
+    #[inline(never)]
+    fn finish_token(&mut self, step: Step) -> SyntaxKind {
+        self.token = self.scanner.scan_rest(step);
         self.token
     }
 

@@ -14,7 +14,7 @@ use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::prelude::*;
 use goport_cell::window::{self, WINDOW};
 
-use super::names::{FIRST, NameCache, WORD_MASKS, first};
+use super::names::{FIRST, NameCache, Step, WORD_MASKS, first};
 use super::regexp::{RegExpParser, RegularExpressionFlags, char_code_to_reg_exp_flag};
 
 // Go: scanner/scanner.go:21 identifierVariant (ts#63996)
@@ -580,7 +580,7 @@ pub struct Scanner<'a> {
     pub(crate) text_has_no_go_string_marker: bool,
 
     /// The scanner of a parser gives names to identifiers.
-    pub names: Option<Box<NameCache>>,
+    pub names: Option<NameCache>,
 }
 
 // Go: scanner/scanner.go:225 defaultScanner
@@ -842,78 +842,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Reads the ASCII name at `start`, whose first byte is `first::NAME`. `None`
-/// when it is not all ASCII, has an escape or is near the end of the text.
-#[inline(always)]
-fn scan_name(
-    state: &mut ScannerState<'_>,
-    names: &mut NameCache,
-    text: &str,
-    start: usize,
-) -> Option<SyntaxKind> {
-    let bytes = text.as_bytes();
-    let word = window::read(bytes, start)?;
-    let len = window::name_len(word);
-    if len == WINDOW {
-        return scan_long_name(state, names, text, start);
-    }
-    // Go: `ch < utf8.RuneSelf && ch != '\\'`.
-    let next = bytes.get(start + len)?;
-    if *next >= 0x80 || *next == b'\\' {
-        return None;
-    }
-    let (lo, hi) = WORD_MASKS[len];
-    let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
-    let name = names.short(lo, hi, || &text[start..start + len]);
-    state.token_start = start as i32;
-    state.pos = (start + len) as i32;
-    state.token = name.kind;
-    state.token_name = name.name;
-    Some(name.kind)
-}
-
-/// `scan_name` for a name whose first 16 bytes are at `start`.
-#[inline(never)]
-fn scan_long_name(
-    state: &mut ScannerState<'_>,
-    names: &mut NameCache,
-    text: &str,
-    start: usize,
-) -> Option<SyntaxKind> {
-    let bytes = text.as_bytes();
-    let first = window::read(bytes, start)?;
-    let mut end = start + WINDOW;
-    let mut word = window::read(bytes, end)?;
-    let mut len = window::name_len(word);
-    let is_short = len < WINDOW;
-    while len == WINDOW {
-        end += WINDOW;
-        word = window::read(bytes, end)?;
-        len = window::name_len(word);
-    }
-    end += len;
-    if bytes[end] >= 0x80 || bytes[end] == b'\\' {
-        return None;
-    }
-    let text = &text[start..end];
-    state.token_name = if is_short {
-        let (lo, hi) = WORD_MASKS[len];
-        let words = [
-            first as u64,
-            (first >> 64) as u64,
-            word as u64 & lo,
-            (word >> 64) as u64 & hi,
-        ];
-        names.long(words, text)
-    } else {
-        names.very_long(text)
-    };
-    state.token_start = start as i32;
-    state.pos = end as i32;
-    state.token = SyntaxKind::Identifier;
-    Some(SyntaxKind::Identifier)
-}
-
 // Go: scanner/scanner.go:380 hasJSDocTag
 // hasJSDocTag reports whether text starts with one of the given tag names followed
 // by a valid JSDoc tag terminator (whitespace, '}', '*', or end-of-string).
@@ -1108,69 +1036,155 @@ impl<'a> Scanner<'a> {
     }
 
     // Go: scanner/scanner.go:477 Scan
-    #[inline(always)]
     pub fn scan(&mut self) -> SyntaxKind {
-        self.scanner_state.full_start_pos = self.scanner_state.pos;
-        self.scanner_state.token_flags = TokenFlags::NONE;
-        if let Some(token) = self.scan_short() {
-            return token;
-        }
-        self.scan_any()
+        let step = self.scan_first();
+        self.scan_rest(step)
     }
 
-    /// `scan` of a parser for the most frequent tokens: a name (also a
-    /// keyword) or a single byte, after one blank, or a line break and the
-    /// blanks after it. `None`: `scan_any` reads the token.
+    /// The first step of `scan`. `scan_rest` gives the token.
+    // PERF: it has no call, so the parser can inline it and needs no stack
+    // for it. It reads about 80% of the tokens.
     #[inline(always)]
-    fn scan_short(&mut self) -> Option<SyntaxKind> {
-        let names = self.names.as_deref_mut()?;
+    pub(crate) fn scan_first(&mut self) -> Step {
+        self.scanner_state.full_start_pos = self.scanner_state.pos;
+        self.scanner_state.token_flags = TokenFlags::NONE;
+        self.scan_short()
+    }
+
+    #[inline]
+    pub(crate) fn scan_rest(&mut self, step: Step) -> SyntaxKind {
+        let token = match step {
+            Step::Token(token) => return token,
+            Step::Name(start) => self.scan_name(start as usize),
+            Step::Other => None,
+        };
+        token.unwrap_or_else(|| self.scan_any())
+    }
+
+    /// Reads one of the most frequent tokens of a parser: a name (also a
+    /// keyword) or a single byte, after one blank, or a line break and the
+    /// blanks after it.
+    #[inline(always)]
+    fn scan_short(&mut self) -> Step {
+        let Some(names) = &self.names else {
+            return Step::Other;
+        };
         let bytes = self.text.as_bytes();
-        let mut start = usize::try_from(self.scanner_state.pos).ok()?;
-        let mut byte = *bytes.get(start)?;
+        let mut start = self.scanner_state.pos.cast_unsigned();
+        // PERF: one bounds check for all bytes of the token.
+        let Some(mut head) = window::read_two(bytes, start) else {
+            return Step::Other;
+        };
+        let mut byte = head[0];
+        let mut blank = 0;
         if byte == b'\n' || byte == b'\r' {
             self.scanner_state.token_flags |= TokenFlags::PRECEDING_LINE_BREAK;
-            start = window::skip_blanks(bytes, start + 1);
-            byte = *bytes.get(start)?;
+            start = window::skip_blanks(bytes, start as usize + 1) as u32;
+            head = match window::read_two(bytes, start) {
+                Some(head) => head,
+                None => return Step::Other,
+            };
+            byte = head[0];
         } else {
             // PERF: an add, no branch: one blank or none is as good as random.
-            start += usize::from(byte == b' ');
-            byte = *bytes.get(start)?;
+            blank = usize::from(byte == b' ');
+            byte = head[blank];
+            start += blank as u32;
         }
         let kind = FIRST[usize::from(byte)];
         if kind == first::NAME {
-            return scan_name(&mut self.scanner_state, names, self.text, start);
+            let word = window::at(head, blank);
+            let len = window::name_len(word);
+            if len >= WINDOW {
+                return Step::Name(start);
+            }
+            // Go: `ch < utf8.RuneSelf && ch != '\\'`.
+            let next = head[blank + len];
+            if next >= 0x80 || next == b'\\' {
+                return Step::Other;
+            }
+            let (lo, hi) = WORD_MASKS[len];
+            let Some(name) = names.short(word as u64 & lo, (word >> 64) as u64 & hi) else {
+                return Step::Name(start);
+            };
+            self.scanner_state.token_start = start.cast_signed();
+            self.scanner_state.pos = (start + len as u32).cast_signed();
+            self.scanner_state.token = name.kind;
+            self.scanner_state.token_name = name.name;
+            return Step::Token(name.kind);
         }
         let mut kind = SyntaxKind(u16::from(kind));
         if kind.0 <= u16::from(first::DOT) {
-            let next = bytes.get(start + 1).copied().unwrap_or(b'0');
+            let next = head[blank + 1];
             if byte != b'.' || next == b'.' || next.is_ascii_digit() {
-                self.scanner_state.pos = start as i32;
-                return None;
+                self.scanner_state.pos = start.cast_signed();
+                return Step::Other;
             }
             kind = SyntaxKind::DotToken;
         }
-        self.scanner_state.token_start = start as i32;
-        self.scanner_state.pos = start as i32 + 1;
+        self.scanner_state.token_start = start.cast_signed();
+        self.scanner_state.pos = start.cast_signed() + 1;
         self.scanner_state.token = kind;
-        Some(kind)
+        Step::Token(kind)
     }
 
-    /// `scan_short` after a comment.
+    /// `scan` after a comment. `None`: `scan_any` reads the token.
     #[inline(never)]
-    fn scan_short_again(&mut self) -> Option<SyntaxKind> {
-        self.scan_short()
+    fn scan_after_comment(&mut self) -> Option<SyntaxKind> {
+        match self.scan_short() {
+            Step::Token(token) => Some(token),
+            Step::Name(start) => self.scan_name(start as usize),
+            Step::Other => None,
+        }
+    }
+
+    /// Reads the name at `start`, whose first byte is `first::NAME`. `None`
+    /// when it is not all ASCII, has an escape or is near the end of the
+    /// text.
+    #[inline(never)]
+    fn scan_name(&mut self, start: usize) -> Option<SyntaxKind> {
+        let names = self.names.as_mut()?;
+        let bytes = self.text.as_bytes();
+        let first = window::read(bytes, start)?;
+        let mut word = first;
+        let mut end = start;
+        let mut len = window::name_len(word);
+        while len == WINDOW {
+            end += WINDOW;
+            word = window::read(bytes, end)?;
+            len = window::name_len(word);
+        }
+        let windows = (end - start) / WINDOW;
+        end += len;
+        if *bytes.get(end)? >= 0x80 || bytes[end] == b'\\' {
+            return None;
+        }
+        let text = &self.text[start..end];
+        let (lo, hi) = WORD_MASKS[len];
+        let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
+        let name = match windows {
+            0 => names
+                .short(lo, hi)
+                .unwrap_or_else(|| names.add_short(lo, hi, text)),
+            1 => names.long([first as u64, (first >> 64) as u64, lo, hi], text),
+            _ => names.very_long(text),
+        };
+        self.scanner_state.token_start = start as i32;
+        self.scanner_state.pos = end as i32;
+        self.scanner_state.token = name.kind;
+        self.scanner_state.token_name = name.name;
+        Some(name.kind)
     }
 
     /// Reads the name at `pos` for `scan_js_doc_token`, where a name can have
     /// a `-`: then it is `None`, as for a name that is not all ASCII.
     pub(super) fn scan_js_doc_name(&mut self) -> Option<SyntaxKind> {
-        let names = self.names.as_deref_mut()?;
         let start = self.scanner_state.pos;
         let byte = *self.text.as_bytes().get(start as usize)?;
         if FIRST[usize::from(byte)] != first::NAME {
             return None;
         }
-        let kind = scan_name(&mut self.scanner_state, names, self.text, start as usize)?;
+        let kind = self.scan_name(start as usize)?;
         if self.char() == i32::from(b'-') {
             self.scanner_state.pos = start;
             return None;
@@ -1417,7 +1431,7 @@ impl<'a> Scanner<'a> {
                             );
 
                             if self.skip_trivia {
-                                if let Some(token) = self.scan_short_again() {
+                                if let Some(token) = self.scan_after_comment() {
                                     return token;
                                 }
                                 continue 'scan;
@@ -1486,7 +1500,7 @@ impl<'a> Scanner<'a> {
                             }
 
                             if self.skip_trivia {
-                                if let Some(token) = self.scan_short_again() {
+                                if let Some(token) = self.scan_after_comment() {
                                     return token;
                                 }
                                 continue 'scan;

@@ -16,6 +16,16 @@ pub(super) mod first {
     pub const OTHER: u8 = 0;
 }
 
+/// What `Scanner::scan_first` found.
+#[derive(Clone, Copy)]
+pub(crate) enum Step {
+    Token(SyntaxKind),
+    /// `scan_name` reads the name at this position.
+    Name(u32),
+    /// `scan_any` reads the token.
+    Other,
+}
+
 /// `first::*`, or the kind of the token that is this one byte in every
 /// context.
 pub(super) static FIRST: [u8; 256] = {
@@ -76,14 +86,20 @@ pub struct NameCache {
     long: Box<[LongSlot; 1 << LONG_BITS]>,
 }
 
+/// A name and the kind of its token.
+#[derive(Clone, Copy)]
+pub(super) struct NameToken {
+    pub name: Name,
+    pub kind: SyntaxKind,
+}
+
 /// A name of less than 16 bytes. The text is in `lo` and `hi`, with zeros
 /// after it.
 #[derive(Clone, Copy)]
-pub(super) struct NameSlot {
+struct NameSlot {
     lo: u64,
     hi: u64,
-    pub name: Name,
-    pub kind: SyntaxKind,
+    token: NameToken,
 }
 
 /// A longer name. A text of less than 32 bytes is in `words`, with zeros
@@ -92,85 +108,93 @@ pub(super) struct NameSlot {
 #[derive(Clone, Copy)]
 struct LongSlot {
     words: [u64; 4],
-    name: Name,
+    token: NameToken,
+}
+
+/// The token of the longer names: no keyword is as long.
+fn identifier(name: Name) -> NameToken {
+    NameToken {
+        name,
+        kind: SyntaxKind::Identifier,
+    }
 }
 
 thread_local! {
     /// The cache of this thread, when no parser has it.
-    static NAMES: Cell<Option<Box<NameCache>>> = const { Cell::new(None) };
+    static NAMES: Cell<Option<NameCache>> = const { Cell::new(None) };
 }
 
 impl NameCache {
     /// The cache of this thread. `give_back` returns it.
-    pub fn take() -> Box<Self> {
+    pub fn take() -> Self {
         NAMES.take().unwrap_or_else(|| {
             let short = NameSlot {
                 lo: 0,
                 hi: 0,
-                name: Name::EMPTY,
-                kind: SyntaxKind::Identifier,
+                token: identifier(Name::EMPTY),
             };
             let long = LongSlot {
                 words: [0; 4],
-                name: Name::EMPTY,
+                token: identifier(Name::EMPTY),
             };
             let short: Box<[NameSlot]> = vec![short; 1 << SHORT_BITS].into();
             let long: Box<[LongSlot]> = vec![long; 1 << LONG_BITS].into();
-            Box::new(Self {
+            Self {
                 short: short.try_into().ok().expect("the size of the slots"),
                 long: long.try_into().ok().expect("the size of the slots"),
-            })
+            }
         })
     }
 
-    pub fn give_back(self: Box<Self>) {
+    pub fn give_back(self) {
         NAMES.set(Some(self));
     }
 
-    /// The name and the token kind of a text of less than 16 bytes, which
-    /// are `lo` and `hi`. `text` gives it as a `str`.
+    /// The name whose text of less than 16 bytes is `lo` and `hi`, when it is
+    /// in the cache.
     #[inline(always)]
-    pub(super) fn short<'t>(
-        &mut self,
-        lo: u64,
-        hi: u64,
-        text: impl FnOnce() -> &'t str,
-    ) -> NameSlot {
-        let slot = &mut self.short[index(lo, hi, SHORT_BITS)];
-        if (slot.lo ^ lo) | (slot.hi ^ hi) != 0 {
-            fill(slot, lo, hi, text());
-        }
-        *slot
+    pub(super) fn short(&self, lo: u64, hi: u64) -> Option<NameToken> {
+        let slot = &self.short[index(lo, hi, SHORT_BITS)];
+        ((slot.lo ^ lo) | (slot.hi ^ hi) == 0).then_some(slot.token)
+    }
+
+    /// Puts the name `text`, which is `lo` and `hi`, in the cache.
+    pub(super) fn add_short(&mut self, lo: u64, hi: u64, text: &str) -> NameToken {
+        let token = NameToken {
+            name: Name::from(text),
+            kind: get_identifier_token(text),
+        };
+        self.short[index(lo, hi, SHORT_BITS)] = NameSlot { lo, hi, token };
+        token
     }
 
     /// The name of a text of 16 to 31 bytes, which are `words`.
-    #[inline(always)]
-    pub(super) fn long(&mut self, words: [u64; 4], text: &str) -> Name {
+    pub(super) fn long(&mut self, words: [u64; 4], text: &str) -> NameToken {
         let [a, b, c, d] = words;
         let mixed = (a ^ c.rotate_left(32), b ^ d.rotate_left(32));
         let slot = &mut self.long[index(mixed.0, mixed.1, LONG_BITS)];
         if (slot.words[0] ^ a) | (slot.words[1] ^ b) | (slot.words[2] ^ c) | (slot.words[3] ^ d)
             != 0
         {
-            let name = Name::from(text);
-            *slot = LongSlot { words, name };
+            let token = identifier(Name::from(text));
+            *slot = LongSlot { words, token };
         }
-        slot.name
+        slot.token
     }
 
     /// The name of a text of 32 bytes or more.
     #[inline(never)]
-    pub(super) fn very_long(&mut self, text: &str) -> Name {
+    pub(super) fn very_long(&mut self, text: &str) -> NameToken {
         let hash = hash_text(text.as_bytes());
         let key = u64::from(hash) | 1 << 63;
         let slot = &mut self.long[index(key, 0, LONG_BITS)];
-        if slot.words[0] != key || slot.name.as_str() != text {
+        if slot.words[0] != key || slot.token.name.as_str() != text {
             *slot = LongSlot {
                 words: [key, 0, 0, 0],
-                name: Name(Atom::with_hash(text, hash)),
+                token: identifier(Name(Atom::with_hash(text, hash))),
             };
         }
-        slot.name
+        slot.token
     }
 }
 
@@ -180,16 +204,6 @@ fn index(lo: u64, hi: u64, bits: u32) -> usize {
     const K2: u64 = 0xc2b2_ae3d_27d4_eb4f;
     let hash = (lo ^ hi.wrapping_mul(K2)).wrapping_mul(K1);
     (hash >> (64 - bits)) as usize
-}
-
-#[inline(never)]
-fn fill(slot: &mut NameSlot, lo: u64, hi: u64, text: &str) {
-    *slot = NameSlot {
-        lo,
-        hi,
-        name: Name::from(text),
-        kind: get_identifier_token(text),
-    };
 }
 
 #[cfg(test)]
@@ -205,22 +219,26 @@ mod tests {
                 let mut bytes = [0; WINDOW];
                 bytes[..text.len()].copy_from_slice(text.as_bytes());
                 let word = u128::from_le_bytes(bytes);
-                let slot = names.short(word as u64, (word >> 64) as u64, || &text);
-                assert_eq!(slot.name.as_str(), text);
-                assert_eq!(slot.kind, SyntaxKind::Identifier);
+                let (lo, hi) = (word as u64, (word >> 64) as u64);
+                let token = names.short(lo, hi);
+                let token = token.unwrap_or_else(|| names.add_short(lo, hi, &text));
+                assert_eq!(token.name.as_str(), text);
+                assert_eq!(token.kind, SyntaxKind::Identifier);
+                assert_eq!(names.short(lo, hi).map(|t| t.name), Some(token.name));
                 let text = format!("a_name_of_{i:010}");
                 let mut bytes = [0; 2 * WINDOW];
                 bytes[..text.len()].copy_from_slice(text.as_bytes());
                 let word = |i: usize| u64::from_le_bytes(*bytes[8 * i..].first_chunk().unwrap());
                 let words = [word(0), word(1), word(2), word(3)];
-                assert_eq!(names.long(words, &text).as_str(), text);
+                assert_eq!(names.long(words, &text).name.as_str(), text);
                 let text = format!("a_long_name_that_fills_more_than_32_bytes_{i}");
-                assert_eq!(names.very_long(&text).as_str(), text);
+                assert_eq!(names.very_long(&text).name.as_str(), text);
             }
         }
-        let word = u128::from_le_bytes(*b"instanceof\0\0\0\0\0\0");
-        let slot = names.short(word as u64, (word >> 64) as u64, || "instanceof");
-        assert_eq!(slot.kind, SyntaxKind::InstanceOfKeyword);
+        assert_eq!(
+            names.add_short(1, 0, "instanceof").kind,
+            SyntaxKind::InstanceOfKeyword
+        );
         names.give_back();
     }
 }
