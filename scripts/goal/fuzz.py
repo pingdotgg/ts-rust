@@ -26,7 +26,7 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
   --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
                   options and files), gen (random typed code), emit (random syntax, js emit only), project (random
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
-                  are nearly the same: 1, "+1", [+1], 0x1), clean (gen and batch
+                  are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), clean (gen and batch
                   without the statements that have an error: valid code, mostly for the fast modes)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
@@ -1818,6 +1818,71 @@ def names_module(rng, js=False):
     return "\n".join([head, code, *lines]) + "\n"
 
 
+JSX_NAMES = ["a", "b", "children", "kids", "key", "ref", "kind", '"a-b"', '"data-x"', "onClick", "render", '"x:y"', "className", "props", "f", "x"]
+JSX_TYPES = ["string", "number", "boolean", '"l1" | "l2"', "() => void", "(e: string) => void", "(e: { q: number }) => string", "{ q: 1 }", "JSX.Element", "JSX.Element[]",
+             "[JSX.Element, string]", "JSX.Element | string | (JSX.Element | string)[]", "any", "unknown", "never", "1 | 2", "string[]", "undefined", "T", "{}", "null", "typeof F0",
+             "(x: string) => JSX.Element", "[]", "readonly [JSX.Element]", "`d${string}`", "keyof JSX.IntrinsicElements"]
+
+
+def jsx_namespace(rng):
+    """The members of the namespace JSX: each one can be away or have an odd form."""
+    some = lambda text, chance=0.75: text if rng.random() < chance else ""
+    props = lambda: jsx_props(rng, False)
+    return "\n".join(x for x in (
+        choose(rng, ["interface Element { e: 1 }"] * 4 + ["type Element = any;", "interface Element extends ElementClass { }", ""]),
+        some(choose(rng, ["interface ElementClass { render(): any }"] * 3 + ["interface ElementClass { props: any }", "interface ElementClass { }"])),
+        some(choose(rng, ["interface ElementAttributesProperty { props: {} }"] * 4 + ["interface ElementAttributesProperty { }", "interface ElementAttributesProperty { props: {}; a: {} }", "interface ElementAttributesProperty { x: {} }"])),
+        some(choose(rng, ["interface ElementChildrenAttribute { children: {} }"] * 4 + ["interface ElementChildrenAttribute { kids: {} }", "interface ElementChildrenAttribute { children: {}; kids: {} }", "interface ElementChildrenAttribute { }"])),
+        some(choose(rng, ["type LibraryManagedAttributes<C, P> = C extends { defaultProps: infer D } ? Partial<Pick<P, keyof P & keyof D>> & Omit<P, keyof D> : P;",
+                          "type LibraryManagedAttributes<C, P> = P & { key?: 1 };", "type LibraryManagedAttributes<C, P> = { [K in keyof P]: P[K] };", "type LibraryManagedAttributes<P> = P;",
+                          "type LibraryManagedAttributes<C, P> = C extends { propTypes: infer T; } ? T : P extends { kind: 'a' } ? { a: 1 } : P;"]), 0.5),
+        some("interface IntrinsicAttributes { key?: string | number }", 0.6), some("interface IntrinsicClassAttributes<T> { ref?: (x: T) => void }", 0.5),
+        some(choose(rng, ["type ElementType = string | ((p: any) => any) | (new (p: any) => any);", "type ElementType = 'div' | ((p: any) => Element);", "type ElementType<P = any> = { [K in keyof IntrinsicElements]: P extends IntrinsicElements[K] ? K : never }[keyof IntrinsicElements] | ((p: P) => any);"]), 0.2),
+        some(f"interface IntrinsicElements {{ div: {props()}; a: {props()}; 'my-tag': {props()}; span: any; {some('[k: string]: any;', 0.2)} {some('p: {};')} {some('ns: { b: 1 };')} 'ns:b': {{ b?: 1 }} }}", 0.95)) if x)
+
+
+def jsx_props(rng, generic=True):
+    one = lambda: "{ " + " ".join(f"{choose(rng, JSX_NAMES)}{choose(rng, ['', '?', '?'])}: {choose(rng, [t for t in JSX_TYPES if generic or t not in ('T', 'typeof F0')])};" for _ in range(rng.choice([0, 1, 2, 2, 3, 4]))) + " }"
+    r = rng.random()
+    if r < 0.6:
+        return one()
+    if r < 0.8:
+        return f"({{ kind: 'a'; a: {choose(rng, JSX_TYPES[:8])} }} | {{ kind: 'b'; b?: {choose(rng, JSX_TYPES[:8])} }} | {one()})"
+    return choose(rng, ["any", "{}", f"{one()} & {one()}", f"{one()} | {one()}", f"Partial<{one()}>", f"Readonly<{one()}>", "never", "unknown", "undefined", "Record<string, number>"])
+
+
+def jsx_module(rng):
+    """One .tsx module: components of all kinds and elements that use them."""
+    tags = ["F0", "F1", "C0", "C1", "G0", "O0", "U0", "S0", "A0", "N0.M", "N0.C", "div", "a", "my-tag", "span", "p", "ns:b", "none", "this", "None", "L0", "K0"]
+    lit = lambda: choose(rng, ['"l1"', '"s"', "1", "true", "null", "() => 1", "e => e", "(e) => e.q", "e => { e.nope; }", "{ q: 1 }", "[]", "x0", "undefined", "[1]", "G0", "`d1`", "s0"])
+
+    def attribute():
+        n = choose(rng, JSX_NAMES).strip('"')
+        return rng.choice([f"{n}={{{lit()}}}"] * 6 + [n, f'{n}="l1"', f"{n}='l2'", f"{n}={{<{choose(rng, tags[:4])} />}}", f"{{...{choose(rng, ['x0', 'p0', 'a0', '{ a: 1, b: x0 }', '{}', 'null', 'p1'])}}}", f"{n}=<div />", f"{n}={{}}"])
+
+    def child(depth):
+        return rng.choice(["text", " ", "\n  ", "{1}", "{x0}", "{e => e}", "{(e) => e.q}", "{}", "{/* c */}", "{...a1}", "&nbsp;", "{'s'}", "{[<div />]}", "{null}"] + [element(depth + 1)] * (0 if depth > 2 else 5))
+
+    def element(depth=0):
+        tag = choose(rng, tags) if rng.random() < 0.9 else ""
+        attributes = " ".join(attribute() for _ in range(rng.choice([0, 1, 1, 2, 2, 3, 4]))) if tag else ""
+        types = f"<{choose(rng, JSX_TYPES[:8])}>" if tag in ("G0", "F0", "O0", "div") and rng.random() < 0.15 else ""
+        if tag and rng.random() < 0.5:
+            return f"<{tag}{types} {attributes} />"
+        return f"<{tag}{types} {attributes}>{''.join(child(depth) for _ in range(rng.choice([0, 1, 1, 2, 3])))}</{tag}>".replace("< ", "<").replace("  >", ">")
+    head = [f"declare function F0(p: {jsx_props(rng, False).replace('typeof F0', 'any')}): JSX.Element;", f"const F1 = (p: {jsx_props(rng, False)}) => {choose(rng, ['<div />', 'null', '1', '<F0 {...p} />', 'x0'])};",
+            f"declare class C0<P = {{}}> {{ constructor(p: P); props: P; render(): JSX.Element; {choose(rng, ['', 'static defaultProps: { a: string };'])} }}",
+            f"class C1 extends C0<{jsx_props(rng, False)}> {{ {choose(rng, ['', 'static defaultProps = { a: 1, b: 2 };', 'x = 1;'])} render() {{ return {element()}; }} }}",
+            f"function G0<T>(p: {jsx_props(rng)}) {{ return {choose(rng, ['<div />', '<F0 {...p} />', '<G0 {...p} />', 'x0'])}; }}",
+            f"declare const O0: {{ (p: {jsx_props(rng, False)}): JSX.Element; (p: {jsx_props(rng, False)}): JSX.Element }};", "declare const U0: typeof F0 | typeof C0; declare const L0: 'div' | 'a'; declare const K0: keyof JSX.IntrinsicElements;",
+            f"const S0 = {choose(rng, ['\"div\"', '\"none\"', '\"div\" as string'])}; declare const A0: any; declare const N0: {{ M: typeof F0; C: typeof C0 }};",
+            f"declare let x0: any, s0: string, a1: any[], p0: {jsx_props(rng, False)}, a0: {{ a: string; b?: number }}, p1: JSX.Element;"]
+    lines = [rng.choice([f"{element()};", f"export const e{k} = {element()};", f"export const e{k} = s0 ? {element()} : {element()};", f"let v{k}: JSX.Element = {element()};", f"({element()}).nope;",
+                         f"export function W{k}(p: {jsx_props(rng, False)}) {{ return {element()}; }}\n<W{k} {attribute()} />;", f"F1({{ children: {element()} }} as any);", f"type P{k} = JSX.LibraryManagedAttributes<typeof C1, {{ a: 1; b: 2 }}>; let q{k}: P{k} = {{ a: 1 }};"])
+             for k in range(rng.randint(2, 7))]
+    return "\n".join(head + lines) + "\nexport {};\n"
+
+
 def big_module(rng):
     """One module with a few long things of the same size that meet each other."""
     n = choose(rng, SIZES)
@@ -2847,6 +2912,26 @@ class Fuzz:
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]} if go and parser_errors(go) else ()
                 files = {n: t for n, t in files.items() if n not in bad}
                 if not bad or not files:
+                    break
+
+    def block_jsx(self, rng):
+        for _ in range(3):
+            files = {f"j{k:02}.tsx": jsx_module(rng) for k in range(rng.randint(8, 25))}
+            o = random_options(rng)
+            o.pop("isolatedModules", None), o.pop("verbatimModuleSyntax", None)
+            o["jsx"] = choose(rng, ["preserve", "react", "react", "react-jsx", "react-jsxdev", "react-native"])
+            space = "namespace JSX {\n" + jsx_namespace(rng) + "\n}"
+            files["jsx.d.ts"] = "declare " + space + "\ndeclare var React: any;\n"
+            if o["jsx"] in ("react-jsx", "react-jsxdev") or rng.random() < 0.2:  # the namespace of the module, not the global one
+                names = "jsx jsxs jsxDEV Fragment createElement".split()
+                for m in ("jsx-runtime", "jsx-dev-runtime"):
+                    files[f"node_modules/react/{m}.d.ts"] = (space if rng.random() < 0.5 else "").replace("namespace", "export namespace", 1) + "\n" + "".join(f"export declare const {n}: any;\n" for n in names)
+                files["node_modules/react/index.d.ts"] = "export declare const a: any;\n"
+            for _ in range(2):
+                go = self.semantic(rng, files, dict(o), "jsx")
+                bad = {at[0] for at, _ in diagnostics(go.out)[0]} if go and parser_errors(go) else ()
+                files = {n: t for n, t in files.items() if n not in bad or n.endswith(".d.ts")}
+                if not bad:
                     break
 
     def block_big(self, rng):
