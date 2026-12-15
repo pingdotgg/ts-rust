@@ -541,11 +541,8 @@ pub fn convert_config_file_to_object(
     source_file: Node,
     json_conversion_notifier: Option<&mut JsonConversionNotifier<'_>>,
 ) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     if root_expression.is_some() && root_expression.kind() != SyntaxKind::ObjectLiteralExpression {
         let mut base_file_name = "tsconfig.json";
         if get_base_file_name(source_file_file_name(source_file)) == "jsconfig.json" {
@@ -699,7 +696,7 @@ pub fn convert_json_option_of_list_type(
             .enumerate()
             .map(|(index, v)| {
                 if value_expression.is_some() {
-                    expression = value_expression.elements().get(index);
+                    expression = value_expression.elements()[index];
                 }
                 let (result, err) = convert_json_option(
                     elements,
@@ -946,7 +943,7 @@ pub fn get_extends_config_path_or_array(
         for (index, file_name) in values.iter().enumerate() {
             let mut expression = Node::NIL;
             if value_expression.is_some() {
-                expression = value_expression.elements().get(index);
+                expression = value_expression.elements()[index];
             }
             if let CompilerOptionsValue::String(file_name) = file_name {
                 let (val, err) =
@@ -1652,11 +1649,8 @@ fn normalize_json_value(value: CompilerOptionsValue) -> CompilerOptionsValue {
 // convertToObject converts the json syntax tree into the json value
 // Go: tsoptions/tsconfigparsing.go:832 convertToObject
 pub fn convert_to_object(source_file: Node) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     convert_to_json(
         source_file,
         root_expression,

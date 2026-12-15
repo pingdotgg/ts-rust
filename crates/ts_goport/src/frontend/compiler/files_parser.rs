@@ -5486,9 +5486,9 @@ fn prefetch_mapped(
 /// file of `opts`, whose text it read as `content`: the worker's transform
 /// result, and its parse of the virtual text when that parse equals what
 /// `contentmapper::parse_result` would make here now. Waits for a running
-/// worker. `None`, so that the
-/// loader sends the transform itself: no worker started the job (the
-/// loader takes it), the worker read other text, or it sent nothing.
+/// worker. `None`, so that the loader sends the transform itself: no worker
+/// started the job (the loader takes it), the worker read other text, or it
+/// sent nothing.
 // PORT: not in Go (see `PrefetchJob::mapped`).
 pub(crate) fn take_prefetched_mapped(
     opts: &SourceFileParseOptions,
@@ -5571,10 +5571,10 @@ pub(crate) fn take_prefetched_mapped(
 /// What the loader can take from the parse workers for the file of
 /// `opts`: the worker parse, when it equals what
 /// `parse_source_file(opts, text, script_kind)` would make now, or else the
-/// text the worker read. Waits for a running worker
-/// parse. `text` is the loader's own read of the file, which the worker's
-/// text must equal; `None` takes the worker's read as the file text (the
-/// host shows the plain OS file system, `CompilerHost::is_plain_os_fs`).
+/// text the worker read. Waits for a running worker parse. `text` is the
+/// loader's own read of the file, which the worker's text must equal;
+/// `None` takes the worker's read as the file text (the host shows the
+/// plain OS file system, `CompilerHost::is_plain_os_fs`).
 pub fn take_prefetched(
     opts: &SourceFileParseOptions,
     script_kind: ScriptKind,

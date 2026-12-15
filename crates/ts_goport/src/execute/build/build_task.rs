@@ -380,8 +380,8 @@ impl TaskResult {
 /// Go drops the task's program when the task is built (outside tests) or
 /// `t.result` after `report`.
 /// This frees the checker pool and the frontend of the program. Its static
-/// files stay published, and the task holds the freeable file versions
-/// that `t.errors` point at (`BuildTask::held_file_versions`), so the
+/// files stay, and the task holds the freeable file versions that
+/// `t.errors` point at (`BuildTask::held_file_versions`), so the
 /// diagnostics in `t.errors` can still be written.
 // PORT: Go frees the program in the background GC. The checker threads
 // free their checkers while the build goes on
@@ -1088,7 +1088,7 @@ impl BuildTask {
         let parse_start = sys.now();
         // Go: compiler.NewProgram(compiler.ProgramOptions{Config, Host})
         // PORT: in `tsc -b --watch` the new parses of files that an earlier
-        // build published are freeable file versions (watchfree1,
+        // build parsed are freeable file versions (watchfree1,
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
         let program = crate::program::new_program_version(&np, None);

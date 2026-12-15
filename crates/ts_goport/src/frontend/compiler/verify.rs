@@ -258,18 +258,17 @@ impl NewProgram {
                         key,
                         |key_props: Node| {
                             let initializer = key_props.initializer();
-                            if is_array_literal_expression(initializer) {
-                                let elements = initializer.element_list();
-                                if elements.is_some() && elements.nodes().len() > value_index {
-                                    let diag = create_diagnostic_for_node_in_source_file(
-                                        syntax.source_file,
-                                        elements.nodes().get(value_index),
-                                        message,
-                                        args.to_vec(),
-                                    );
-                                    self.program_diagnostics.push(diag);
-                                    return Some(self.program_diagnostics.len() - 1);
-                                }
+                            if is_array_literal_expression(initializer)
+                                && initializer.elements().len() > value_index
+                            {
+                                let diag = create_diagnostic_for_node_in_source_file(
+                                    syntax.source_file,
+                                    initializer.elements()[value_index],
+                                    message,
+                                    args.to_vec(),
+                                );
+                                self.program_diagnostics.push(diag);
+                                return Some(self.program_diagnostics.len() - 1);
                             }
                             None
                         },

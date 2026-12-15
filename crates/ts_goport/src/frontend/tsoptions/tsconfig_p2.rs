@@ -1476,7 +1476,7 @@ pub fn create_diagnostic_at_reference_syntax(
             if value.len() > index {
                 return Some(create_diagnostic_for_node_in_source_file(
                     source_file,
-                    value.get(index),
+                    value[index],
                     message,
                     args.clone(),
                 ));
@@ -1501,16 +1501,14 @@ fn create_diagnostic_at_project_reference_property(
         node = for_each_tsconfig_prop_array(source_file.source_file, "references", |property| {
             if is_array_literal_expression(property.initializer()) {
                 let elements = property.initializer().elements();
-                if elements.len() > index && is_object_literal_expression(elements.get(index)) {
-                    if let Some(property_node) = for_each_property_assignment(
-                        elements.get(index),
+                if elements.len() > index && is_object_literal_expression(elements[index]) {
+                    let property_node = for_each_property_assignment(
+                        elements[index],
                         property_name,
-                        |property| Some(property.initializer()),
+                        |property| property.initializer().get(),
                         &[],
-                    ) {
-                        return Some(property_node);
-                    }
-                    return Some(elements.get(index));
+                    );
+                    return property_node.or(Some(elements[index]));
                 }
             }
             None
@@ -1575,19 +1573,17 @@ fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: &str) -> No
         if index < 0 || index as usize >= elements.len() {
             return Some(property.initializer());
         }
-        let element = elements.get(index as usize);
-        if !sub_key.is_empty() && is_object_literal_expression(element) {
-            let node = for_each_property_assignment(
+        let element = elements[index as usize];
+        if !sub_key.is_empty()
+            && is_object_literal_expression(element)
+            && let Some(node) = for_each_property_assignment(
                 element,
                 sub_key,
-                |property| Some(property.initializer()),
+                |property| property.initializer().get(),
                 &[],
-            );
-            if let Some(node) = node
-                && node.is_some()
-            {
-                return Some(node);
-            }
+            )
+        {
+            return Some(node);
         }
         Some(element)
     })
@@ -1627,7 +1623,7 @@ pub fn get_content_mapper_option_diagnostic_location(
             if let Ok(i) = usize::try_from(segment.index)
                 && i < elements.len()
             {
-                next = elements.get(i);
+                next = elements[i];
             }
         } else if !segment.is_index && is_object_literal_expression(node) {
             next = for_each_property_assignment(
@@ -1671,14 +1667,13 @@ fn get_content_mappers_key_syntax(source_file: Node) -> Node {
 // mapper at index, falling back to the "extensions" array or the mapper element.
 fn get_content_mapper_extension_syntax(source_file: Node, index: i32, ext: &str) -> Node {
     let node = get_content_mapper_syntax(source_file, index, "extensions");
-    if node.is_some() && is_array_literal_expression(node) {
-        if let Some(element) = node
+    if is_array_literal_expression(node)
+        && let Some(element) = node
             .elements()
             .iter()
             .find(|element| is_string_literal(*element) && element.text() == ext)
-        {
-            return element;
-        }
+    {
+        return element;
     }
     node
 }
@@ -1725,14 +1720,11 @@ pub fn for_each_property_assignment<T>(
 
 // Go: tsoptions/tsconfigparsing.go:1759 getTsConfigObjectLiteralExpression
 fn get_tsconfig_object_literal_expression(tsconfig_source_file: Node) -> Node {
-    if tsconfig_source_file.is_some() {
-        let statements = tsconfig_source_file.statements();
-        if !statements.is_empty() {
-            let expression = statements.get(0).expression();
-            if is_object_literal_expression(expression) {
-                return expression;
-            }
-        }
+    if tsconfig_source_file.is_some()
+        && let Some(statement) = tsconfig_source_file.statements().first()
+        && is_object_literal_expression(statement.expression())
+    {
+        return statement.expression();
     }
     Node::NIL
 }
