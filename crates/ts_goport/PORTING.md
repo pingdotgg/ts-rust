@@ -1234,7 +1234,7 @@ program version:
 | `go f()` that waits for other-thread work (a child process, a channel), then touches dispatch-thread state | the wait on a `std::thread::spawn` thread that calls `post()` on the handle of `gostd::local::post_later(Box::new(rest))` when it ends; `rest` then runs in `local::run_pending()`, with no poll before (ATA npm) |
 | `sync.WaitGroup`, `wg.Go`, `core.WorkGroup`, `errgroup` over dispatch-thread state | serial, in Go start order, like Go's single-threaded `WorkGroup`; keep the `ctx.err()` checks (the cross-project search is the one exception, see "Threads") |
 | `errgroup.WithContext` over `Send` loops | `gostd::errgroup` (real threads) |
-| `chan T` with capacity n / unbuffered | `std::sync::mpsc::sync_channel(n)` / `sync_channel(0)`; `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
+| `chan T` with capacity n | `gostd::chan::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
 | `sync.Mutex`, `RWMutex`, `atomic.*` on dispatch-thread data | a plain field, `Cell` or `RefCell` (drop the lock) |
 | the same on cross-thread data | `std::sync::{Mutex, RwLock, atomic}` |
 | `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock`, `LazyLock`, or a `Cell<bool>` guard |
@@ -1419,7 +1419,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   a unit struct; `*Response` aliases are `pub type`; `(v *X) resolve()` is
   `X::resolve(v: Option<&X>)`.
 - Go `any` in `RequestMessage.Params` and `ResponseMessage.Result` is
-  `Box<dyn AnyValue>`. Read it with `downcast_ref::<HoverParams>()`.
+  `AnyValue`: a box that knows the shape of its type. Make it with
+  `AnyValue::new(v)`, read it with `downcast_ref::<HoverParams>()`.
 - Client capabilities in a context:
   `lsproto::with_client_capabilities(&ctx, caps) -> Context` and
   `lsproto::get_client_capabilities(&ctx) -> Arc<ResolvedClientCapabilities>`.
@@ -1429,18 +1430,24 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 
 ### JSON
 
-- All JSON uses `frontend/json.rs` (`MarshalerTo`, `UnmarshalerFrom`,
-  `JsonDecoder`) and `frontend/json_ext.rs` (the Go JSON v2 default
-  arshalers for integers, floats, `Option`, `Box`, `Vec`, `[u32; 2]`,
-  `IndexMap`, `LspAny`, `JsonValue`, one-line field helpers, and
-  `marshal_indent`). No serde.
-- A hand-written Go struct with `json:"..."` tags (Go marshals it by
-  reflection) gets a hand-written `MarshalerTo` and `UnmarshalerFrom` with
-  the v2 default rules: fields in declaration order; `omitzero` skips the
-  zero value; `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit
-  `None` writes `null`; a non-omit nil slice or map writes `[]` or `{}`;
-  input names match exactly and unknown names are skipped; `null` input
-  sets the zero value.
+- Each type with a JSON form has a table, its `Shape`
+  (`goport_cell::shape`): the kind of the type, and the offset, JSON name
+  and flags of each field. One engine reads and writes all of them, so a
+  new type adds data and no code: `frontend/json_shape.rs` (the Go JSON v2
+  default arshalers and the generated LSP methods), `json_map.rs` (maps),
+  `json_union.rs` (LSP unions), `json_ext.rs` (`LspAny`, `JsonValue`,
+  numbers and error texts) and `json.rs` (decoder and quote).
+  `MarshalerTo` and `UnmarshalerFrom` exist for every type with a shape. Do
+  not implement them by hand. No serde.
+- A Go struct with `json:"..."` tags gets a `json_struct!` table with the
+  fields in declaration order. A Go named string or number gets
+  `shape_newtype!`. A Go type with its own JSON methods gets `Custom<Json>`
+  and `shape_custom!`. Give each table the Go name of the type, also for a
+  private type (`"packagejson" "typeScriptFields"`): error texts show it.
+- The rules of the engine for a struct: `omitzero` skips the zero value;
+  `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit `None` writes
+  `null`; a non-omit nil slice or map writes `[]` or `{}`; input names match
+  exactly and unknown names are skipped; `null` input sets the zero value.
 - Go `json.Value` is `JsonValue(Vec<u8>)`. Go `map[string]any` is
   `IndexMap<String, LspAny>`.
 - A `float64` field writes the ES6 number text (as v2). An integer field

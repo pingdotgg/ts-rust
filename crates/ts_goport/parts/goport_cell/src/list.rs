@@ -285,7 +285,7 @@ macro_rules! fact_field {
         $(#[$meta])*
         #[inline(always)]
         pub fn $get(self) -> $ty {
-            self.$fact().get()
+            self.$fact().published()
         }
         /// Sets the field when it is still nil, and returns its value.
         #[inline]
