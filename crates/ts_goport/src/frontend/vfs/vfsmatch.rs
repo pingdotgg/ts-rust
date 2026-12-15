@@ -1,5 +1,8 @@
 use crate::frontend::prelude::*;
 use std::borrow::Cow;
+use std::sync::{Condvar, Mutex, PoisonError};
+
+use super::osvfs::osvfs_fs;
 
 // This file ports vfs/vfsmatch/vfsmatch.go and stringer_generated.go.
 // It implements the glob matching algorithm specified in MATCHING_ALGORITHM.md.
@@ -54,6 +57,31 @@ pub fn read_directory(
         current_dir,
         depth,
         host,
+        1,
+    )
+}
+
+/// `read_directory` with no depth limit on the OS file system (`host` is
+/// `is_wrapped_os_fs`). Up to `threads` threads list the directories.
+#[must_use]
+pub fn read_os_directory(
+    host: &dyn Fs,
+    current_dir: &str,
+    extensions: &[String],
+    excludes: &[String],
+    includes: &[String],
+    threads: usize,
+) -> Vec<String> {
+    match_files(
+        current_dir,
+        extensions,
+        excludes,
+        includes,
+        host.use_case_sensitive_file_names(),
+        current_dir,
+        UNLIMITED_DEPTH,
+        host,
+        threads,
     )
 }
 
@@ -1099,14 +1127,179 @@ struct MatcherPrefixStates {
 // Go: vfs/vfsmatch/vfsmatch.go:582 globVisitor
 /// Traverses directories matching files against glob patterns.
 /// PORT: Go `vfs.FS` is a borrowed `&dyn Fs` for the length of the walk.
+/// What the walk reads of one directory is in `GlobMatchers::list`, which
+/// other threads can do ahead (`list_ahead`).
 struct GlobVisitor<'a> {
     host: &'a dyn Fs,
-    file_matcher: GlobMatcher,
-    directory_matcher: GlobMatcher,
-    extensions: Vec<&'a str>,
+    matchers: GlobMatchers<'a>,
     use_case_sensitive_file_names: bool,
     visited: FxHashSet<String>,
     results: Vec<Vec<String>>,
+    ahead: FxHashMap<String, Listing>,
+}
+
+struct GlobMatchers<'a> {
+    files: GlobMatcher,
+    directories: GlobMatcher,
+    extensions: Vec<&'a str>,
+}
+
+/// What the walk reads of one directory.
+struct Listing {
+    /// The files that match, each with the index of its include.
+    files: Vec<(usize, String)>,
+    directories: Vec<ListedDirectory>,
+}
+
+/// A directory that can have files that match.
+struct ListedDirectory {
+    name: String,
+    path: String,
+    absolute_path: String,
+    /// True when it is not a link, so its real path is the one of its parent
+    /// and its name.
+    is_real: bool,
+}
+
+impl GlobMatchers<'_> {
+    /// Lists `absolute_path` on `host`. `path` is its name in the results.
+    fn list(&self, host: &dyn Fs, path: &str, absolute_path: &str) -> Listing {
+        let entries = host.get_accessible_entries(absolute_path);
+
+        let path_prefix = ensure_trailing_slash(path);
+        let abs_prefix = ensure_trailing_slash(absolute_path);
+
+        // PERF (cfgwalk1): match the parts of `abs_prefix` once for all
+        // entries (see `GlobPattern::prefix_states`). `abs_prefix` ends in
+        // '/' unless it is empty, and the states need the '/'.
+        let use_states = abs_prefix.ends_with('/');
+
+        let mut files = Vec::new();
+        let file_states = (use_states && !entries.files.is_empty())
+            .then(|| self.files.prefix_states(&abs_prefix));
+        for file in &entries.files {
+            if !self.extensions.is_empty() && !file_extension_is_one_of(file, &self.extensions) {
+                continue;
+            }
+            let matched = match &file_states {
+                Some(states) => self.files.matches_file_in(states, &abs_prefix, file),
+                None => self.files.matches_file_parts(&abs_prefix, file),
+            };
+            if let Some(idx) = matched {
+                files.push((idx, [&*path_prefix, file].concat()));
+            }
+        }
+
+        let mut directories = Vec::new();
+        let directory_states = (use_states && !entries.directories.is_empty())
+            .then(|| self.directories.prefix_states(&abs_prefix));
+        for name in entries.directories {
+            let matched = match &directory_states {
+                Some(states) => self
+                    .directories
+                    .matches_directory_in(states, &abs_prefix, &name),
+                None => self
+                    .directories
+                    .matches_directory_parts(&abs_prefix, &name),
+            };
+            if matched {
+                directories.push(ListedDirectory {
+                    path: [&*path_prefix, &name].concat(),
+                    absolute_path: [&*abs_prefix, &name].concat(),
+                    // If Symlinks is nil, the FS doesn't track symlinks.
+                    is_real: entries
+                        .symlinks
+                        .as_ref()
+                        .is_some_and(|symlinks| !symlinks.contains(&name)),
+                    name,
+                });
+            }
+        }
+        Listing { files, directories }
+    }
+}
+
+/// Listings that `list_ahead` makes at first on one thread. A tree with no
+/// more directories than this gets no other thread.
+const LISTINGS_BEFORE_THREADS: usize = 8;
+
+/// Lists the directories `roots` (path and absolute path) and below, on up
+/// to `threads` threads, for a walk on the OS file system.
+// PERF: VS Code has 1,700 directories: 22 ms on one thread. A link is left
+// to the walk, which knows if it was in that directory before.
+fn list_ahead(
+    matchers: &GlobMatchers,
+    roots: Vec<(String, String)>,
+    threads: usize,
+) -> FxHashMap<String, Listing> {
+    struct Queue {
+        waiting: Vec<(String, String)>,
+        /// The threads that list a directory now.
+        busy: usize,
+    }
+    let queue = Mutex::new(Queue {
+        waiting: roots,
+        busy: 0,
+    });
+    let changed = Condvar::new();
+    let lock = || queue.lock().unwrap_or_else(PoisonError::into_inner);
+    // Lists until the queue is empty and no thread can add to it, or until
+    // `stop` says so.
+    let run = |stop: &dyn Fn(usize, usize) -> bool| {
+        let fs = osvfs_fs();
+        let mut listed = Vec::new();
+        let mut state = lock();
+        loop {
+            if stop(listed.len(), state.waiting.len()) {
+                return listed;
+            }
+            let Some((path, absolute_path)) = state.waiting.pop() else {
+                if state.busy == 0 {
+                    changed.notify_all();
+                    return listed;
+                }
+                state = changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            state.busy += 1;
+            drop(state);
+            let listing = matchers.list(&*fs, &path, &absolute_path);
+            state = lock();
+            state.busy -= 1;
+            let real = listing.directories.iter().filter(|dir| dir.is_real);
+            state
+                .waiting
+                .extend(real.map(|dir| (dir.path.clone(), dir.absolute_path.clone())));
+            changed.notify_all();
+            listed.push((absolute_path, listing));
+        }
+    };
+    let mut listed: FxHashMap<String, Listing> = FxHashMap::default();
+    listed.extend(run(&|listed, waiting| {
+        listed >= LISTINGS_BEFORE_THREADS && waiting > 1
+    }));
+    if lock().waiting.is_empty() {
+        return listed;
+    }
+    std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..threads)
+            .filter_map(|_| {
+                std::thread::Builder::new()
+                    .name("goport-glob".to_string())
+                    .spawn_scoped(scope, || run(&|_, _| false))
+                    .ok()
+            })
+            .collect();
+        listed.extend(run(&|_, _| false));
+        for helper in helpers {
+            listed.extend(
+                helper
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            );
+        }
+    });
+    listed
 }
 
 impl GlobVisitor<'_> {
@@ -1130,38 +1323,16 @@ impl GlobVisitor<'_> {
         };
         let canonical_path =
             get_canonical_file_name(&real_path, self.use_case_sensitive_file_names);
-        if self.visited.contains(&canonical_path) {
+        if !self.visited.insert(canonical_path) {
             return;
         }
-        self.visited.insert(canonical_path);
 
-        let entries = self.host.get_accessible_entries(absolute_path);
-
-        let path_prefix = ensure_trailing_slash(path);
-        let abs_prefix = ensure_trailing_slash(absolute_path);
-
-        // PERF (cfgwalk1): match the parts of `abs_prefix` once for all
-        // entries (see `GlobPattern::prefix_states`). `abs_prefix` ends in
-        // '/' unless it is empty, and the states need the '/'.
-        let use_states = abs_prefix.ends_with('/');
-
-        let file_states = (use_states && !entries.files.is_empty())
-            .then(|| self.file_matcher.prefix_states(&abs_prefix));
-        for file in &entries.files {
-            if !self.extensions.is_empty() && !file_extension_is_one_of(file, &self.extensions) {
-                continue;
-            }
-            let matched = match &file_states {
-                Some(states) => self.file_matcher.matches_file_in(states, &abs_prefix, file),
-                None => self.file_matcher.matches_file_parts(&abs_prefix, file),
-            };
-            if let Some(idx) = matched {
-                // PERF: `format!` without the formatter.
-                let mut name = String::with_capacity(path_prefix.len() + file.len());
-                name.push_str(&path_prefix);
-                name.push_str(file);
-                self.results[idx].push(name);
-            }
+        let Listing { files, directories } = self
+            .ahead
+            .remove(absolute_path)
+            .unwrap_or_else(|| self.matchers.list(self.host, path, absolute_path));
+        for (idx, name) in files {
+            self.results[idx].push(name);
         }
 
         if depth != UNLIMITED_DEPTH {
@@ -1171,38 +1342,15 @@ impl GlobVisitor<'_> {
             }
         }
 
-        let directory_states = (use_states && !entries.directories.is_empty())
-            .then(|| self.directory_matcher.prefix_states(&abs_prefix));
-        for dir in &entries.directories {
-            let matched = match &directory_states {
-                Some(states) => {
-                    self.directory_matcher
-                        .matches_directory_in(states, &abs_prefix, dir)
-                }
-                None => self
-                    .directory_matcher
-                    .matches_directory_parts(&abs_prefix, dir),
+        for dir in directories {
+            let child_real_path = if dir.is_real {
+                // Non-symlink directory: compute realpath incrementally.
+                combine_paths(&real_path, &[dir.name.as_str()])
+            } else {
+                // Empty: call Realpath.
+                String::new()
             };
-            if !matched {
-                continue;
-            }
-            let abs_dir = format!("{abs_prefix}{dir}");
-            let mut child_real_path = String::new();
-            if let Some(symlinks) = &entries.symlinks {
-                if !symlinks.contains(dir) {
-                    // Non-symlink directory: compute realpath incrementally.
-                    child_real_path = combine_paths(&real_path, &[dir.as_str()]);
-                }
-                // else: symlink directory; leave child_real_path empty to force Realpath call.
-            }
-            // If Symlinks is nil, the FS doesn't track symlinks;
-            // leave child_real_path empty to call Realpath (preserving old behavior).
-            self.visit(
-                &format!("{path_prefix}{dir}"),
-                &abs_dir,
-                depth,
-                child_real_path,
-            );
+            self.visit(&dir.path, &dir.absolute_path, depth, child_real_path);
         }
     }
 }
@@ -1219,6 +1367,7 @@ fn match_files(
     current_directory: &str,
     depth: i32,
     host: &dyn Fs,
+    threads: usize,
 ) -> Vec<String> {
     let path = normalize_path(path);
     let current_directory = normalize_path(current_directory);
@@ -1240,19 +1389,35 @@ fn match_files(
     );
 
     let results_len = file_matcher.includes.len().max(1);
+    let matchers = GlobMatchers {
+        files: file_matcher,
+        directories: directory_matcher,
+        extensions: extensions.iter().map(String::as_str).collect(),
+    };
+    let base_paths: Vec<(String, String)> =
+        get_base_paths(&path, includes, use_case_sensitive_file_names)
+            .into_iter()
+            .map(|base_path| {
+                let abs = combine_paths(&current_directory, &[base_path.as_str()]);
+                (base_path, abs)
+            })
+            .collect();
+    let ahead = if threads > 1 {
+        list_ahead(&matchers, base_paths.clone(), threads)
+    } else {
+        FxHashMap::default()
+    };
     let mut v = GlobVisitor {
         host,
-        file_matcher,
-        directory_matcher,
-        extensions: extensions.iter().map(String::as_str).collect(),
+        matchers,
         use_case_sensitive_file_names,
         visited: FxHashSet::default(),
         results: vec![Vec::new(); results_len],
+        ahead,
     };
 
-    for base_path in get_base_paths(&path, includes, use_case_sensitive_file_names) {
-        let abs = combine_paths(&current_directory, &[base_path.as_str()]);
-        v.visit(&base_path, &abs, depth, String::new());
+    for (base_path, abs) in &base_paths {
+        v.visit(base_path, abs, depth, String::new());
     }
 
     // Fast path: a single include bucket (or no includes) doesn't need flattening.

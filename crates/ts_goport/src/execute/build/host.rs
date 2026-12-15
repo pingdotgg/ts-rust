@@ -1023,6 +1023,7 @@ impl ParseConfigHost for BuildHost {
                 options,
                 &*fs,
                 extra_extensions,
+                1,
             ),
         }
     }

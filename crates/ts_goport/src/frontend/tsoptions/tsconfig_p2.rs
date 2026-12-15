@@ -1995,7 +1995,7 @@ fn has_file_with_higher_priority_extension(
 // PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn remove_wildcard_files_with_lower_priority_extension(
     file: &str,
-    wildcard_files: &mut crate::core::FxIndexMap<String, String>,
+    wildcard_files: &mut crate::core::FxIndexMap<String, Option<String>>,
     priority: &mut ExtensionPriority<'_>,
     use_case_sensitive_file_names: bool,
 ) {
@@ -2023,6 +2023,7 @@ fn remove_wildcard_files_with_lower_priority_extension(
 // options is the Compiler options.
 // host is the host used to resolve files and directories.
 // extraExtensions are additional file extensions (e.g. from content mappers) to treat as supported.
+// threads: more than 1 only when host is the OS file system (`read_os_directory`).
 // Go: tsoptions/tsconfigparsing.go:1851 getFileNamesFromConfigSpecs
 // PORT: Go `options` can be nil only after a config cycle; Go
 // `GetSupportedExtensions` then panics on the nil pointer, and so does this
@@ -2033,6 +2034,7 @@ pub(crate) fn get_file_names_from_config_specs(
     options: Option<&CompilerOptions>,
     host: &dyn Fs,
     extra_extensions: &[String],
+    threads: usize,
 ) -> (Vec<String>, i32) {
     let base_path = normalize_path(base_path);
     let key_mappper = |value: &str| -> String {
@@ -2047,7 +2049,8 @@ pub(crate) fn get_file_names_from_config_specs(
     // Wildcard paths (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard, and to handle extension priority.
-    let mut wildcard_file_map: crate::core::FxIndexMap<String, String> = Default::default();
+    // PERF: the value is `None` when it is the key.
+    let mut wildcard_file_map: crate::core::FxIndexMap<String, Option<String>> = Default::default();
     // Wildcard paths of json files (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard of *.json kind
@@ -2090,16 +2093,28 @@ pub(crate) fn get_file_names_from_config_specs(
             .flatten()
             .cloned()
             .collect();
-        let files = read_directory(
-            host,
-            &base_path,
-            &base_path,
-            &flat_extensions,
-            validated_exclude_specs,
-            validated_include_specs,
-            UNLIMITED_DEPTH,
-        );
-        for file in &files {
+        let files = if threads > 1 {
+            read_os_directory(
+                host,
+                &base_path,
+                &flat_extensions,
+                validated_exclude_specs,
+                validated_include_specs,
+                threads,
+            )
+        } else {
+            read_directory(
+                host,
+                &base_path,
+                &base_path,
+                &flat_extensions,
+                validated_exclude_specs,
+                validated_include_specs,
+                UNLIMITED_DEPTH,
+            )
+        };
+        for file_name in files {
+            let file = &file_name;
             if file_extension_is(file, EXTENSION_JSON) {
                 if json_only_include_matchers.is_none() {
                     let includes: Vec<String> = validated_include_specs
@@ -2157,19 +2172,28 @@ pub(crate) fn get_file_names_from_config_specs(
                 &mut priority,
                 use_case_sensitive_file_names,
             );
-            let key = key_mappper(file);
-            if !literal_file_map.contains_key(&key) && !wildcard_file_map.contains_key(&key) {
-                wildcard_file_map.insert(key, file.clone());
+            let (key, value) = if use_case_sensitive_file_names {
+                (file_name, None)
+            } else {
+                (key_mappper(file), Some(file_name))
+            };
+            if !literal_file_map.contains_key(&key) {
+                wildcard_file_map.entry(key).or_insert(value);
             }
         }
     }
     let mut files: Vec<String> = Vec::with_capacity(
         literal_file_map.len() + wildcard_file_map.len() + wild_card_json_file_map.len(),
     );
-    files.extend(literal_file_map.values().cloned());
-    files.extend(wildcard_file_map.values().cloned());
-    files.extend(wild_card_json_file_map.values().cloned());
-    (files, literal_file_map.len() as i32)
+    let literal_file_count = literal_file_map.len() as i32;
+    files.extend(literal_file_map.into_values());
+    files.extend(
+        wildcard_file_map
+            .into_iter()
+            .map(|(key, value)| value.unwrap_or(key)),
+    );
+    files.extend(wild_card_json_file_map.into_values());
+    (files, literal_file_count)
 }
 
 /// Go `[][]string` copy of a tspath extension table.

@@ -329,6 +329,7 @@ pub fn process_all_program_files(
         .clone()
         .expect("projectReferenceFileMapper.host is set until processing ends");
     let mut resolve_ahead = None;
+    let mut roots_are_listed = false;
     let resolver_options = ResolverOptions {
         host: Some(resolver_host),
         compiler_options: Some(compiler_options.clone()),
@@ -367,7 +368,9 @@ pub fn process_all_program_files(
         {
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
-            let shared = super::files_parser::early_shared_resolution(&loader).unwrap_or_default();
+            let early = super::files_parser::early_shared_resolution(&loader);
+            roots_are_listed = early.is_some();
+            let shared = early.unwrap_or_default();
             resolver.caches.shared = Some(SharedResolutionLink {
                 cache: shared.clone(),
                 publish: false,
@@ -406,6 +409,14 @@ pub fn process_all_program_files(
         )
     });
     crate::timeline::mark("root tasks start");
+    // PERF: an early pool starts right after the config parse. So the glob
+    // listed its files just now, and Go's stat of each says that it exists.
+    // VS Code has 7,000: 10 ms.
+    let first_listed = if roots_are_listed {
+        root_files.len() - config.globbed_file_names().len()
+    } else {
+        root_files.len()
+    };
     for (index, root_file) in root_files.iter().enumerate() {
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
@@ -413,6 +424,7 @@ pub fn process_all_program_files(
         loader.add_root_file_task(
             root_file,
             reference_text,
+            index >= first_listed,
             None,
             new_file_include_reason(
                 FileIncludeKind::ROOT_FILE,
@@ -931,6 +943,7 @@ impl FileLoader {
         &mut self,
         file_name: &str,
         reference_text: &str,
+        exists: bool,
         lib_file: Option<Rc<LibFile>>,
         include_reason: Rc<FileIncludeReason>,
     ) {
@@ -939,7 +952,7 @@ impl FileLoader {
         let abs_path =
             get_normalized_absolute_path(file_name, &self.compare_paths_options.current_directory);
         let (resolved_file, diagnostic) =
-            self.get_source_file_from_reference(&abs_path, reference_text);
+            self.get_source_file_from_reference(&abs_path, reference_text, exists);
         // A borrowed result is `abs_path` itself (or empty with a
         // diagnostic), so the task takes `abs_path` and no copy is made.
         let resolved_file = match resolved_file {
@@ -1454,10 +1467,12 @@ impl FileLoader {
     // a diagnostic, so a caller that owns `file_name` copies no name (Go
     // returns its string).
     // The canonical name and the diagnostic text are made only when read.
+    // `exists`: the caller knows that `file_name` exists.
     pub fn get_source_file_from_reference<'a>(
         &self,
         file_name: &'a str,
         reference_text: &str,
+        exists: bool,
     ) -> (Cow<'a, str>, Option<SourceFileFromReferenceDiagnostic>) {
         let options = self.opts.config.compiler_options();
         let allow_non_ts_extensions = options.allow_non_ts_extensions.is_true();
@@ -1497,7 +1512,7 @@ impl FileLoader {
                 });
             }
 
-            if !fs.file_exists(file_name) {
+            if !exists && !fs.file_exists(file_name) {
                 return failed(SourceFileFromReferenceDiagnostic {
                     message: diag::File_0_not_found,
                     args: args![diagnostic_file_name()],
@@ -1562,7 +1577,7 @@ impl FileLoader {
         );
 
         let (resolved_file_name, diagnostic) =
-            self.get_source_file_from_reference(&normalized_file_name, module_name);
+            self.get_source_file_from_reference(&normalized_file_name, module_name, false);
         if let Some(diagnostic) = diagnostic {
             return (
                 None,
