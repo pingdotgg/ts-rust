@@ -51,7 +51,7 @@ pub fn get_compiler_option_value_type_string(option: &CommandLineOption) -> Stri
             )
         }
         CommandLineOptionKind::LIST => "Array".to_string(),
-        _ => option.kind.0.to_string(),
+        _ => option.kind.as_str().to_string(),
     }
 }
 

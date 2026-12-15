@@ -674,7 +674,7 @@ fn get_possible_values(option: &CommandLineOption) -> String {
         || option.kind == CommandLineOptionKind::NUMBER
         || option.kind == CommandLineOptionKind::BOOLEAN
     {
-        return option.kind.0.to_string();
+        return option.kind.as_str().to_string();
     }
     if option.kind == CommandLineOptionKind::LIST
         || option.kind == CommandLineOptionKind::LIST_OR_ELEMENT

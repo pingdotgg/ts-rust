@@ -899,32 +899,36 @@ fn config_path_parsers(path: &str) -> Option<fn(&LspAny) -> FieldValue> {
     }
 }
 
-// PORT: one Go struct field as `reflect` sees it: the Go field name, the Go
-// `raw`, `config` and `fallbackConfig` tags, and accessors that stand for the
-// Go field index path.
+// PORT: one Go struct field as `reflect` sees it: the Go `raw` tag, the Go
+// `config` and `fallbackConfig` tags with a ";" between them, and accessors
+// that stand for the Go field index path.
 struct StructField {
-    name: &'static str,
     raw_tag: &'static str,
-    config_tag: &'static str,
-    fallback_config_tag: &'static str,
+    config_tags: &'static str,
     get: fn(&UserPreferences) -> FieldValue,
     set: fn(&mut UserPreferences, FieldValue),
 }
 
-// PORT: builds one `StructField`. `$variant` is the Go field type and the
-// path is the field inside `UserPreferences`. `set` panics like Go
-// `reflect.Value.Set` when the value has another type. The form with
-// `fallback:` sets the Go `fallbackConfig` tag.
+// PORT: builds one `StructField`. `$name` is the Go field name, `$variant`
+// the Go field type and the path is the field inside `UserPreferences`. `set`
+// panics like Go `reflect.Value.Set` when the value has another type. The
+// form with `fallback:` sets the Go `fallbackConfig` tag. Go panics at run
+// time for a field with no tag; here it does not compile.
 macro_rules! pref_field {
-    ($name:literal, $raw:literal, $config:literal, $variant:ident, $($path:ident).+) => {
-        pref_field!($name, $raw, $config, fallback: "", $variant, $($path).+)
-    };
     ($name:literal, $raw:literal, $config:literal, fallback: $fallback:literal, $variant:ident, $($path:ident).+) => {
+        pref_field!($name, $raw, concat!($config, ";", $fallback), $variant, $($path).+)
+    };
+    ($name:literal, $raw:literal, $config:expr, $variant:ident, $($path:ident).+) => {
         StructField {
-            name: $name,
             raw_tag: $raw,
-            config_tag: $config,
-            fallback_config_tag: $fallback,
+            config_tags: {
+                const CONFIG_TAGS: &str = $config;
+                assert!(
+                    !($raw.is_empty() && CONFIG_TAGS.is_empty()),
+                    concat!("raw or config tag required for field ", $name)
+                );
+                CONFIG_TAGS
+            },
             get: |p| FieldValue::$variant(p.$($path).+.clone()),
             set: |p, v| match v {
                 FieldValue::$variant(x) => p.$($path).+ = x,
@@ -1575,21 +1579,13 @@ static UNSTABLE_NAME_INDEX: LazyLock<FxHashMap<&'static str, usize>> = LazyLock:
 // Go: ls/lsutil/userpreferences.go:577 collectFieldInfos (at 673a5f17d713; removed by ts#64554, which generates the per-field code in ls/lsutil/userpreferences_generated.go)
 // PORT: Go takes a `reflect.Type` and an index path and recurses into
 // untagged struct fields. The field table is already flat, so every entry
-// is a tagged field; the Go panic for an untagged non-struct field stays.
+// is a tagged field.
 fn collect_field_infos(fields: &'static [StructField]) -> Vec<FieldInfo> {
     let mut infos = Vec::new();
     for field in fields {
         let raw_tag = field.raw_tag;
-        let config_tag = field.config_tag;
-
-        if raw_tag.is_empty() && config_tag.is_empty() {
-            crate::core::go_panic(format!(
-                "raw or config tag required for field {}",
-                field.name
-            ));
-        }
-
-        let fallback_config_tag = field.fallback_config_tag;
+        let mut config_tags = field.config_tags.split(';');
+        let config_tag = config_tags.next().unwrap_or("");
 
         let mut info = FieldInfo {
             raw_name: "",
@@ -1618,11 +1614,8 @@ fn collect_field_infos(fields: &'static [StructField]) -> Vec<FieldInfo> {
             info.config_path = config_path.path;
             info.config_invert = config_path.invert;
         }
-        if !fallback_config_tag.is_empty() {
-            for tag in fallback_config_tag.split(';') {
-                info.fallback_config_paths.push(parse_config_path_tag(tag));
-            }
-        }
+        info.fallback_config_paths
+            .extend(config_tags.map(parse_config_path_tag));
 
         infos.push(info);
     }

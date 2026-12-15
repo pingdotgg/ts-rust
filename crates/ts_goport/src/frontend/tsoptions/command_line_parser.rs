@@ -525,7 +525,10 @@ pub fn parse_list_type_option(
         | CommandLineOptionKind::NUMBER => {
             // do nothing: only string and enum/object types currently allowed as list entries
             // 				!!! we don't actually have number list options, so I didn't implement number list parsing
-            panic!("List of {} is not yet supported.", elements_opt.kind.0);
+            panic!(
+                "List of {} is not yet supported.",
+                elements_opt.kind.as_str()
+            );
         }
         _ => {
             let mut result: Vec<CompilerOptionsValue> = Vec::new();
