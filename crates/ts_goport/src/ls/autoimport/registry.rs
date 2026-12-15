@@ -600,7 +600,7 @@ impl Registry {
             let dir = dir.borrow();
             if dir.has_node_modules {
                 dirs.insert(
-                    tspath::Path(tspath::combine_paths(dir_path, &["node_modules"])),
+                    tspath::Path::from(tspath::combine_paths(dir_path, &["node_modules"])),
                     tspath::combine_paths(&dir.name, &["node_modules"]),
                 );
             }
@@ -1165,10 +1165,9 @@ impl RegistryBuilder {
                     // ts#64159: registry.go:749 `SplitAtCanonicalComponent`: a
                     // "node_modules" component, also the last one (a deleted
                     // node_modules directory), below the root.
-                    if let Some(dir_path) =
-                        split_before_canonical_component(&path.0, "node_modules")
+                    if let Some(dir_path) = split_before_canonical_component(&path, "node_modules")
                     {
-                        let dir_path = tspath::Path(dir_path.to_string());
+                        let dir_path = tspath::Path::from(dir_path);
                         if clean_node_modules_buckets.contains(&dir_path) {
                             let entry = self
                                 .node_modules

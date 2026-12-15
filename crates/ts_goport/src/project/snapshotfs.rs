@@ -613,7 +613,7 @@ impl SnapshotFSBuilder {
                 .borrow()
                 .realpath_path
                 .clone();
-            if realpath_path.0.is_empty() {
+            if realpath_path.is_empty() {
                 continue;
             }
             if let (Some(entry), true) = self.node_modules_realpath_aliases.load(&realpath_path) {
@@ -679,7 +679,7 @@ impl SnapshotFSBuilder {
         file.borrow().file_base.hash.set(source.hash());
         let (entry, loaded) = self.cache_files.load_or_store(path.clone(), file);
         let entry = entry?;
-        if !loaded && path.0.contains("/node_modules/") {
+        if !loaded && path.contains("/node_modules/") {
             self.record_realpath_alias(&entry, file_name, path);
         }
         self.reload_entry_if_needed(&entry)
@@ -704,7 +704,7 @@ impl SnapshotFSBuilder {
             })),
         );
         if let Some(entry) = entry {
-            if !loaded && path.0.contains("/node_modules/") {
+            if !loaded && path.contains("/node_modules/") {
                 self.record_realpath_alias(&entry, file_name, path);
             }
             if force_reload {
@@ -871,7 +871,7 @@ impl SnapshotFSBuilder {
         self.cache_files.range(&mut |entry: &Rc<
             dirty::SyncMapEntry<tspath::Path, Rc<RefCell<CachedFile>>>,
         >| {
-            if entry.key().0.contains("/node_modules/") {
+            if entry.key().contains("/node_modules/") {
                 entry.change(&mut |file: &Rc<RefCell<CachedFile>>| {
                     file.borrow_mut().needs_reload = true;
                 });

@@ -34,7 +34,7 @@ fn parse(name: &str, text: &str, kind: ScriptKind) -> Arc<SourceFile> {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name),
             ..Default::default()
         },
         FileText::Shared(text.into()),

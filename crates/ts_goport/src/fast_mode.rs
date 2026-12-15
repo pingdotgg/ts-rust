@@ -43,15 +43,17 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 /// The CLI flag that `take_flag` removes.
 pub const FLAG: &str = "--fast";
 
-/// The most checkers fast mode starts by default (fastmode1: on a 16 vCPU
-/// testbox, 16 checkers were the fastest on VS Code and Sentry; more than 16
-/// was not measured).
-pub const MAX_CHECKERS: usize = 16;
-
-/// Fast mode starts at most one checker per this many program files that
-/// are not declaration files, and never fewer than Go's 4: a checker costs
-/// its start and a copy of the types it reads.
-pub const FILES_PER_CHECKER: usize = 32;
+/// What `checker_count` reads of a program.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Size {
+    /// The files that are not declaration files.
+    pub source_files: usize,
+    /// The AST nodes of those files: the work that the checkers share.
+    pub source_nodes: usize,
+    /// The AST nodes of the declaration files. Their types are the work that
+    /// each checker does again.
+    pub declaration_nodes: usize,
+}
 
 /// 0: not read yet, 1: off, 2: on.
 static STATE: AtomicU8 = AtomicU8::new(0);
@@ -184,23 +186,24 @@ pub fn random_split() -> Option<u64> {
     split.strip_prefix("random:")?.parse().ok()
 }
 
-/// The checker count of fast mode for a program with `source_files` files
-/// that are not declaration files, without an explicit `--checkers`: one
-/// per core (`available_parallelism`, which reads the CPU affinity and
-/// cgroup quota), at most `MAX_CHECKERS`, at most one per
-/// `FILES_PER_CHECKER` of those files, and at least Go's 4. Go's 4 in
-/// `tsc -b`.
+/// The checker count of fast mode without an explicit `--checkers`: at most
+/// one per core (`available_parallelism`, which reads the CPU affinity and
+/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b`.
+// PERF (sched): measured with 4 to 16 checkers on 16 vCPUs (8 cores). With
+// more than 8, only projects with much source for their declarations get
+// faster: VS Code (20 source nodes for each declaration node), TypeORM (5)
+// and Sentry (4). The T3 apps (1 or less) get up to 30% slower. More than 16
+// was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
 #[must_use]
-pub fn checker_count(source_files: usize) -> usize {
+pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
     }
     static CORES: OnceLock<usize> = OnceLock::new();
     let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(4, Into::into));
-    cores
-        .min(MAX_CHECKERS)
-        .min(source_files.div_ceil(FILES_PER_CHECKER))
-        .max(4)
+    let useful = 8 + 2 * (size.source_nodes / size.declaration_nodes.max(1));
+    let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
+    cores.min(16).min(useful).min(filled).max(4)
 }
 
 #[cfg(test)]

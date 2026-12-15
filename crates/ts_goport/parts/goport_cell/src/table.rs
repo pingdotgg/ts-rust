@@ -7,7 +7,7 @@
 
 use crate::atom::Atom;
 use crate::heap::{Bump, NIL, raw};
-use crate::list::{Scalar, Word, debug_handle};
+use crate::list::{Column, Scalar, Word, debug_handle};
 use std::marker::PhantomData;
 
 /// Go `map[string]V` for a `V` of 4 bytes, in insert order. 4 bytes, `Copy`:
@@ -216,6 +216,13 @@ impl<V: Word> NameMap<V> {
         let value = raw::load32(entries, i * 8 + 4);
         debug_assert!(value != NIL, "entry {i} was removed");
         (Atom::of(raw::load32(entries, i * 8)), V::from_bits(value))
+    }
+
+    /// The values in insert order. As for `position`.
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<V> {
+        Column::new(raw::load32(self.0, ENTRIES), VALUE, 8, self.slots())
     }
 
     /// Go `m[name] = value`.

@@ -6,6 +6,7 @@ use goport_cell::map::HMap;
 use smallvec::{SmallVec, smallvec};
 
 use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
+use super::member_layout::Properties;
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -101,7 +102,7 @@ impl Checker {
             self.get_signatures_of_structured_type(source, SignatureKind::CALL);
         let type_construct_signatures =
             self.get_signatures_of_structured_type(source, SignatureKind::CONSTRUCT);
-        let type_properties = self.get_properties_of_object_type(source);
+        let type_properties = self.lazy_properties_of_object_type(source);
         if (!type_call_signatures.is_empty() || !type_construct_signatures.is_empty())
             && type_properties.is_empty()
         {
@@ -168,28 +169,34 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
+        let target_props = self.lazy_properties_of_type(target);
         let mut next = 0;
-        for target_prop in self.get_properties_of_type(target) {
+        for (i, declared) in target_props.declared().enumerate() {
             if require_optional_properties
-                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
-                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+                || !declared.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !declared.check_flags().intersects(CheckFlags::PARTIAL)
             {
                 // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
                 // PORT: Go tests this before the flags. Neither test has an
                 // effect, and most properties of a JSX target are optional.
-                if self.is_static_private_identifier_property(target_prop) {
+                if self.is_static_private_identifier_property(declared) {
                     continue;
                 }
-                let source_prop =
-                    self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
-                if source_prop.is_nil() {
+                let has_source_prop =
+                    self.has_property_of_type_in_order(source, declared.name(), &mut next);
+                if has_source_prop && !match_discriminant_properties {
+                    continue;
+                }
+                let target_prop = self.property_at(target_props, i, declared);
+                if !has_source_prop {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
                         Some(out) => out.push(target_prop),
                     }
-                } else if match_discriminant_properties {
+                } else {
                     let target_type = self.get_type_of_symbol(target_prop);
                     if target_type.flags().intersects(TypeFlags::UNIT) {
+                        let source_prop = self.get_property_of_type(source, target_prop.name());
                         let source_type = self.get_type_of_symbol(source_prop);
                         if !(source_type.flags().intersects(TypeFlags::ANY) || {
                             let a = self.get_regular_type_of_literal_type(source_type);
@@ -208,10 +215,11 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`,
-    /// with the property of `source` for each property of `target` that the
-    /// last loop there reads. `Err`: the unmatched property. A nil property
-    /// of `source` is one that Go looks up only in the last loop.
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`:
+    /// the properties of `target` that the last loop there reads (the
+    /// arguments of `property_at`), and the property of `source` for each.
+    /// `Err`: the unmatched property. A nil property of `source` is one that
+    /// Go looks up only in the last loop.
     ///
     /// PERF: Go looks a required property up in both loops. And a JSX element
     /// has some attributes where its props type has hundreds of optional
@@ -219,14 +227,13 @@ impl Checker {
     pub fn pair_properties(
         &mut self,
         source: TypeId,
-        target: TypeId,
+        target_props: Properties,
         require_optional_properties: bool,
-    ) -> Result<SmallVec<[(SymbolId, SymbolId); 16]>, SymbolId> {
+    ) -> Result<SmallVec<[(u32, SymbolId, SymbolId); 16]>, SymbolId> {
         let mut pairs = SmallVec::new();
-        let target_props = self.get_properties_of_type(target);
         let mut next = 0;
         let mut filter = None;
-        for target_prop in target_props {
+        for (i, target_prop) in target_props.declared().enumerate() {
             let mut source_prop = SymbolId::NIL;
             if require_optional_properties
                 || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
@@ -237,7 +244,7 @@ impl Checker {
                     source_prop =
                         self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
                     if source_prop.is_nil() {
-                        return Err(target_prop);
+                        return Err(self.property_at(target_props, i, target_prop));
                     }
                 }
             } else if filter
@@ -248,7 +255,7 @@ impl Checker {
             {
                 continue;
             }
-            pairs.push((target_prop, source_prop));
+            pairs.push((i as u32, target_prop, source_prop));
         }
         Ok(pairs)
     }

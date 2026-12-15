@@ -30,7 +30,7 @@ fn create_overlay_fs() -> Rc<OverlayFS> {
         test_fs,
         IndexMap::default(),
         lsproto::PositionEncodingKind::UTF16,
-        Rc::new(|file_name: &str| tspath::Path(file_name.to_string())),
+        Rc::new(|file_name: &str| tspath::Path::from(file_name.to_string())),
     )
 }
 
@@ -321,7 +321,7 @@ fn overlay_fs_file_system() {
     );
     let mut overlays: IndexMap<tspath::Path, Rc<Overlay>> = IndexMap::default();
     overlays.insert(
-        tspath::Path("/virtual/nested/file.ts".to_string()),
+        tspath::Path::from("/virtual/nested/file.ts"),
         Rc::new(new_overlay(
             "/virtual/nested/file.ts",
             "overlay".to_string(),
@@ -333,7 +333,7 @@ fn overlay_fs_file_system() {
         host,
         overlays,
         lsproto::PositionEncodingKind::UTF16,
-        Rc::new(|file_name: &str| tspath::Path(file_name.to_string())),
+        Rc::new(|file_name: &str| tspath::Path::from(file_name.to_string())),
     );
 
     assert!(Fs::directory_exists(&*file_system, "/virtual"));
