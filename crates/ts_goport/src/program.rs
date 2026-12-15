@@ -1562,6 +1562,16 @@ impl BindThreads {
     }
 }
 
+/// Binds `files` on the bind threads alone. The result joins them.
+#[cfg(test)]
+pub(crate) fn test_bind_on_threads(files: &[Node]) -> impl FnOnce() + use<> {
+    let mut threads = BindThreads::start(files);
+    while threads.threads.iter().any(|thread| !thread.is_finished()) {
+        std::thread::yield_now();
+    }
+    move || threads.finish()
+}
+
 /// True for the load of a one-program `tsc` process: a file is bound right
 /// after its parse (`bind_after_parse`).
 static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);

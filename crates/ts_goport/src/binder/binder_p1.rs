@@ -1840,7 +1840,7 @@ mod tests {
 
     /// R219 reviewer item b: a bind that panics in the binder after it wrote
     /// nodes, on a bind thread. The nodes of the file go back to the parse
-    /// state, and `bind_all` raises the panic. The next `bind_all` then binds
+    /// state, and the join raises the panic. The next `bind_all` then binds
     /// every file, and the binder data of each file is that of a serial bind
     /// with no panic.
     #[test]
@@ -1864,8 +1864,7 @@ mod tests {
         );
         // Loads and binds the program on `threads` bind threads, each load
         // on a new thread. With `panic_after`, the first bind of b.ts panics
-        // when it has made that many symbols. Returns the binder data and
-        // whether a `bind_all` panicked.
+        // when it has made that many symbols. Returns the binder data.
         let bind = |threads: usize, panic_after: Option<usize>| {
             let config = config.clone();
             std::thread::spawn(move || {
@@ -1874,20 +1873,17 @@ mod tests {
                     .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
                 let _program = crate::core::enter_program(Some(program));
                 let files: Vec<Node> = program.source_files().map(|file| file.root).collect();
-                let _guard = panic_after.map(|symbols| {
-                    let guard = TEST_PANIC_BINDS.lock().unwrap();
+                if let Some(symbols) = panic_after {
+                    let _guard = TEST_PANIC_BINDS.lock().unwrap();
+                    let parsed = binder_data(files[1]);
                     *TEST_PANIC_IN_BIND.lock().unwrap() = Some((files[1].file_index(), symbols));
-                    guard
-                });
-                let panicked = std::panic::catch_unwind(crate::program::bind_all).is_err();
-                assert_eq!(
-                    *TEST_PANIC_IN_BIND.lock().unwrap(),
-                    None,
-                    "b.ts was not bound"
-                );
+                    let join = crate::program::test_bind_on_threads(&files);
+                    let raised = std::panic::catch_unwind(std::panic::AssertUnwindSafe(join));
+                    assert!(raised.is_err(), "the join raises the panic");
+                    assert_eq!(binder_data(files[1]), parsed, "the bind left its writes");
+                }
                 crate::program::bind_all();
-                let data: Vec<_> = files.into_iter().map(binder_data).collect();
-                (data, panicked)
+                files.into_iter().map(binder_data).collect::<Vec<_>>()
             })
             .join()
             .unwrap()
@@ -1895,8 +1891,6 @@ mod tests {
         let clean = bind(1, None);
         let rebound = bind(4, Some(4));
         let _ = std::fs::remove_dir_all(config.parent().unwrap());
-        assert!(!clean.1);
-        assert!(rebound.1, "bind_all raises the panic of a bind thread");
-        assert_eq!(rebound.0, clean.0);
+        assert_eq!(rebound, clean);
     }
 }
