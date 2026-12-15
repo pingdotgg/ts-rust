@@ -22,7 +22,7 @@ use goport_cell::shape::{Mut, Ref};
 use std::cell::RefCell;
 
 /// Go `any` holding a value that the LSP layer can marshal
-/// (`RequestMessage.Params`, `ResponseMessage.Result`, `Message.msg`).
+/// (`RequestMessage.Params`, `ResponseMessage.Result`).
 /// Read it with `downcast_ref::<T>()`. Inbound LSP params and results are a
 /// raw `JsonValue`; `lsproto::unmarshal_params` and `unmarshal_result`
 /// decode them.

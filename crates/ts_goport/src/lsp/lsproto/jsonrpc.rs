@@ -1,12 +1,13 @@
 //! Port of internal/lsp/lsproto/jsonrpc.go.
 //!
-//! PORT: Go `any` fields (`Message.msg`, `RequestMessage.Params`,
-//! `ResponseMessage.Result`) are `Option<AnyValue>` (`None` is nil). An inbound message keeps its params as the raw `JsonValue`; the
-//! handler decodes them (`lsp.rs` `unmarshal_params`). Go `UnmarshalJSON`
-//! methods are kept as `unmarshal_json`, which returns the `GoError` chain
-//! (`errors::is(&err, &from_value(ErrorCode::X))` works on it). `Custom` of
-//! `Message` calls it and keeps only the error text, so callers that test
-//! the error code call `unmarshal_json`.
+//! PORT: the Go `any` fields `RequestMessage.Params` and
+//! `ResponseMessage.Result` are `Option<AnyValue>` (`None` is nil), and
+//! `Message.msg` is `Msg`. An inbound message keeps its params as the raw
+//! `JsonValue`; the handler decodes them (`lsp.rs` `unmarshal_params`). Go
+//! `UnmarshalJSON` methods are kept as `unmarshal_json`, which returns the
+//! `GoError` chain (`errors::is(&err, &from_value(ErrorCode::X))` works on
+//! it). `Custom` calls it and keeps only the error text, so callers that
+//! test the error code call `unmarshal_json`.
 
 use crate::lsp::lsproto::prelude::*;
 
