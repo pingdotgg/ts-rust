@@ -906,12 +906,11 @@ impl NewProgram {
             .get_or_init(|| {
                 let files = || -> Vec<String> {
                     // `check` only reads the files outside of the root.
-                    if !self.processed_files.outside_root {
-                        return Vec::new();
-                    }
+                    // Without a root, this list has every source file.
                     self.processed_files
-                        .files
+                        .outside_root
                         .iter()
+                        .filter_map(|path| self.processed_files.files_by_path.get(path))
                         .filter(|file| {
                             // #4699: Go `sourceFileMayBeEmitted(file, p, false
                             // /*forceDtsEmit*/, false /*forceJsEmit*/)`.

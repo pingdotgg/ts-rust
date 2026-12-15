@@ -188,9 +188,9 @@ impl RedirectsFile {
 #[derive(Clone)]
 pub struct ProcessedFiles {
     pub resolver: Option<Rc<dyn Resolver>>,
-    /// False when no source file is outside the root directory
-    /// (`NewProgram::common_source_directory`).
-    pub(super) outside_root: bool,
+    /// The source files outside the root directory, in the order of `files`
+    /// (`is_outside_root`).
+    pub(super) outside_root: Vec<Path>,
     pub files: Vec<Rc<ParsedSourceFile>>,
     // duplicateSourceFiles tracks parsed files loaded during program construction
     // that were later dropped from the final program, such as losing filename

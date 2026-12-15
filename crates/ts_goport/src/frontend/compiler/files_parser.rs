@@ -414,8 +414,6 @@ pub struct FilesParser {
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
     may_differ_in_case: bool,
-    /// True when a loaded file is outside the root (`is_outside_root`).
-    outside_root: bool,
     /// The lookups that the loader and the parse workers of `parse` shared
     /// (`HostStatCache::Load`), until `get_processed_files` moves them to
     /// the program.
@@ -435,7 +433,6 @@ impl FilesParser {
             waits: 0,
             case_hashes: FxHashSet::default(),
             may_differ_in_case: false,
-            outside_root: false,
             load_stats: None,
         }
     }
@@ -887,7 +884,6 @@ impl FilesParser {
                 self.tasks[task].load(loader);
                 let case_hash = self.tasks[task].case_hash;
                 self.may_differ_in_case |= !self.case_hashes.insert(case_hash);
-                self.outside_root |= self.tasks[task].outside_root;
                 if self.tasks[task].redirected {
                     // Always load redirected task
                     load_sub_tasks = true;
@@ -980,6 +976,7 @@ impl FilesParser {
         let mut duplicate_source_files: Vec<DuplicateSourceFile> = Vec::new();
         let mut files: Vec<Rc<ParsedSourceFile>> =
             Vec::with_capacity(total_file_count - lib_file_count);
+        let mut outside_root: Vec<Path> = Vec::new();
         // totalFileCount here since we append files to it later to construct the final list
         let mut lib_files: Vec<Rc<ParsedSourceFile>> = Vec::with_capacity(total_file_count);
 
@@ -1030,6 +1027,7 @@ impl FilesParser {
             missing_files: &'a mut Vec<String>,
             duplicate_source_files: &'a mut Vec<DuplicateSourceFile>,
             files: &'a mut Vec<Rc<ParsedSourceFile>>,
+            outside_root: &'a mut Vec<Path>,
             lib_files: &'a mut Vec<Rc<ParsedSourceFile>>,
             files_by_path: &'a mut FxHashMap<Path, Rc<ParsedSourceFile>>,
             /// `None` when no two loaded paths differ only in case.
@@ -1272,6 +1270,9 @@ impl FilesParser {
                     } else {
                         self.files.push(file.clone());
                     }
+                    if task.outside_root {
+                        self.outside_root.push(path.clone());
+                    }
                     self.files_by_path.insert(path.clone(), file);
                     // PORT: Go adds an empty map too, which no reader sees.
                     if !task.type_resolutions_in_file.is_empty() {
@@ -1317,6 +1318,7 @@ impl FilesParser {
                 missing_files: &mut missing_files,
                 duplicate_source_files: &mut duplicate_source_files,
                 files: &mut files,
+                outside_root: &mut outside_root,
                 lib_files: &mut lib_files,
                 files_by_path: &mut files_by_path,
                 include_processor: &mut include_processor,
@@ -1380,7 +1382,7 @@ impl FilesParser {
         ProcessedFiles {
             synthetic_owner: Some(Rc::clone(&loader.synthetic_owner)),
             finished_processing: true,
-            outside_root: self.outside_root,
+            outside_root,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
             resolver: loader.resolver.clone(),
             files: all_files,
