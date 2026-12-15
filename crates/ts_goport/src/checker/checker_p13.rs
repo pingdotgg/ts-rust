@@ -365,10 +365,7 @@ impl Checker {
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
-            // The node keeps the first one. It can be of other types than `prop`:
-            // Go checks an expression in a loop also with types that are not
-            // complete.
-            let _ = self.link_symbol(node, prop);
+            self.link_property(node, prop);
             // PERF: a write access to a property is always an assignment
             // target, so most reads need no walk for their access kind.
             let is_target = assignment_kind != AssignmentKind::NONE;

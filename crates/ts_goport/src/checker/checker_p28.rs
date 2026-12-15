@@ -274,7 +274,7 @@ impl Checker {
         resolved: ResolvedMembers,
         members: SymbolTable,
     ) {
-        self.set_unfinished(Members(t), resolved);
+        self.set_unfinished_cycle(Members(t), resolved);
         self.write_type_members(resolved, members, &[], &[], &[]);
     }
 

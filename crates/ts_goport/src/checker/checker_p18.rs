@@ -254,7 +254,16 @@ impl Checker {
         let table = self
             .members_and_exports_links(symbol)
             .table(resolution_kind);
-        let mut resolved = self.get(table);
+        let mut resolved = self.get_final(table);
+        if resolved.is_some() {
+            return resolved;
+        }
+        resolved = self.get(table);
+        if resolved.is_some() && self.is_unfinished(table) {
+            // The type of a late name asks for the table that shall have it.
+            // Who starts with the type gets another answer.
+            self.reach_limit();
+        }
         if resolved.is_nil() {
             let frame = self.begin();
             let mut early_symbols = symbol.exports();
@@ -264,7 +273,7 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             // The early symbols can be seen while this runs.
-            self.show_part(table, early_symbols);
+            self.show_cycle(table, early_symbols);
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -796,6 +805,7 @@ impl Checker {
                 self.end(frame);
                 return self.unknown_symbol;
             }
+            let start = self.now();
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!(
@@ -829,6 +839,12 @@ impl Checker {
                 if repeats && immediate_target.is_some() && self.names_are_final() {
                     let kept = links.kept_target();
                     let _ = kept.put(immediate_target, self.has_frames());
+                }
+                if self.waits_for_older(start) {
+                    // The members of a module are computed now, and they ask
+                    // for this alias. For who starts here the alias is in a
+                    // circle, and Go reports that.
+                    self.reach_limit();
                 }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {
