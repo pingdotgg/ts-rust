@@ -629,7 +629,7 @@ impl Checker {
             i += 1;
         }
         // Go (#4825) replaces the set so its storage is freed.
-        self.source_file_links(context).deferred_nodes = IndexSet::default();
+        self.source_file_links(context).deferred_nodes = Default::default();
     }
 
     // Go: checker/checker.go:2570 checkDeferredNode

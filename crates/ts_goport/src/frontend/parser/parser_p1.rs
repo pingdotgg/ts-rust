@@ -188,6 +188,8 @@ pub struct Parser<'a> {
     pub has_decorated_parameter: bool,
     /// `SourceFileInfo::has_enum_declaration`
     pub has_enum_declaration: bool,
+    /// `SourceFileInfo::has_arguments_identifier`
+    pub has_arguments_identifier: bool,
 
     /// The owner of a JSDoc text whose cut splits a char, given by the
     /// caller of the parse (see `parse_js_doc_comment`).
@@ -238,6 +240,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
         has_enum_declaration: false,
+        has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
         jsdoc_discards: FxHashMap::default(),
@@ -762,6 +765,7 @@ impl<'a> Parser<'a> {
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
             has_enum_declaration: self.has_enum_declaration,
+            has_arguments_identifier: self.has_arguments_identifier,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
             identifier_count: self.identifier_count,

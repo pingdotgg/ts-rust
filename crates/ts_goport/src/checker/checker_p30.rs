@@ -1300,6 +1300,10 @@ impl Checker {
         node_for_check_write_only: Node,
         is_self_type_access: bool,
     ) {
+        // PERF: the binder looked for a private modifier or name.
+        if prop.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
+            return;
+        }
         let value_declaration = prop.value_declaration();
         if !prop.flags().intersects(SymbolFlags::CLASS_MEMBER) || value_declaration.is_nil() {
             return;

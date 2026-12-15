@@ -73,6 +73,10 @@ pub fn has_readonly_modifier(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
+        // PERF: the binder looked for a private name.
+        if s.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
+            return false;
+        }
         let value_declaration = s.value_declaration();
         is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
@@ -1316,6 +1320,10 @@ impl Checker {
                 return access_modifier | ModifierFlags::STATIC;
             }
             return access_modifier;
+        }
+        // PERF: the binder looked at the declarations.
+        if check_flags.intersects(CheckFlags::NO_MODIFIERS) {
+            return ModifierFlags::NONE;
         }
         if s.value_declaration().is_some() {
             let mut declaration = Node::NIL;
