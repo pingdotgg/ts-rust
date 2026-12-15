@@ -477,18 +477,20 @@ fn free_pages(n: u32) -> Option<u32> {
         free[i] = (page + n, pages - n);
     }
     // They can be pages without memory. So `KEPT` can be too small, by as
-    // much as the living owners have.
-    let less = |kept: u32| Some(kept.saturating_sub(n));
-    let _ = KEPT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+    // much as the living owners have. Only this makes it smaller, and only
+    // one thread has the lock.
+    let kept = KEPT.load(Ordering::Relaxed);
+    KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
     Some(page)
 }
 
 /// The pages of a chunk that nothing uses go to `FREE`, as zeros.
 #[cfg(target_pointer_width = "64")]
 fn free_chunk(page: u32, n: u32) {
-    let keep = KEPT.fetch_add(n, Ordering::Relaxed) + n <= KEEP;
-    if !keep {
-        KEPT.fetch_sub(n, Ordering::Relaxed);
+    // Threads that do this at the same time can keep a bit more.
+    let keep = KEPT.load(Ordering::Relaxed) + n <= KEEP;
+    if keep {
+        KEPT.fetch_add(n, Ordering::Relaxed);
     }
     region::release(page_address(page), n as usize * PAGE, keep);
     give_pages(page, n);
