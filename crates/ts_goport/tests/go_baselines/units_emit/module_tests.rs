@@ -2158,7 +2158,7 @@ fn test_module_specifier_contains_node_modules() {
 // and completion of this layout (config skeptic, LSP battery skp-dotdot).
 #[test]
 fn test_get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
-    use indexmap::IndexMap;
+    use goport_cell::index_map::IndexMap;
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let host = mock_host(KnownSymlinks::new("/project", true));

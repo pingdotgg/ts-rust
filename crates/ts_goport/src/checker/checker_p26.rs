@@ -650,7 +650,7 @@ impl Checker {
         type_arguments: &[TypeId],
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut t = self.get_declared_type_of_symbol(symbol);
+        let t = self.get_declared_type_of_symbol(symbol);
         if t == self.intrinsic_marker_type {
             let name = symbol.name();
             if let Some(&type_kind) = INTRINSIC_TYPE_KINDS.get(name.as_str()) {
@@ -666,7 +666,6 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         let key = instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
@@ -680,11 +679,13 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
+            let mut t = t;
             if self.has_frames() {
                 // Again, because the value depends on it and the key does not
                 // say it.
                 t = self.get_declared_type_of_symbol(symbol);
             }
+            let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,
@@ -1149,8 +1150,8 @@ impl Checker {
         let slot = EnumValues(node);
         if self.get(slot) == NodeCheckFlags::NONE {
             let frame = self.begin();
-            // A member can read the values of those before it.
-            self.set_unfinished(slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            // The values can be seen one by one.
+            self.show_part(slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1168,7 +1169,7 @@ impl Checker {
                 }
                 previous = member;
             }
-            let _ = self.finish(frame, slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            let _ = self.settle_part(frame, slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
         }
     }
 

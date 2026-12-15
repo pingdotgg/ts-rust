@@ -2,7 +2,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 pub static VITEST_RUNNER_PACKAGE_DESCRIPTOR: LazyLock<PackageSourceFileDescriptor> =
     LazyLock::new(|| new_package_source_file_descriptor("@vitest/runner", None));

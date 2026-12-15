@@ -529,12 +529,12 @@ impl Checker {
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
                     {
                         let frame = self.begin();
-                        self.set_unfinished(slot, known);
+                        self.show_part(slot, known);
                         let prop_type = self.get_type_of_symbol(prop);
                         if !self.is_generic_type(prop_type) {
                             known |= CheckFlags::IS_DISCRIMINANT;
                         }
-                        known = self.finish(frame, slot, known);
+                        known = self.settle_part(frame, slot, known);
                     } else {
                         known = self.set_final(slot, known);
                     }
@@ -964,7 +964,7 @@ impl Checker {
                 )
             });
             if let Some(stack_index) = self.get_variance_stack_index(symbol) {
-                self.depends_on(self.variance_stack[stack_index].time);
+                self.sees_unfinished(self.variance_stack[stack_index].time);
                 // We've detected a circularity. Since we may compute different variances depending on where
                 // we enter a circularity, we find the generic type with the "smallest" symbol in the circular
                 // region of the variance stack and restart the computation from there if necessary. This
@@ -1027,11 +1027,11 @@ impl Checker {
                             self.create_marker_type(symbol, tp, marker_super_type);
                         let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                         variance =
-                            (if self.is_marker_assignable_to(type_with_sub, type_with_super) {
+                            (if self.is_type_assignable_to(type_with_sub, type_with_super) {
                                 VarianceFlags::COVARIANT
                             } else {
                                 VarianceFlags::default()
-                            }) | (if self.is_marker_assignable_to(type_with_super, type_with_sub) {
+                            }) | (if self.is_type_assignable_to(type_with_super, type_with_sub) {
                                 VarianceFlags::CONTRAVARIANT
                             } else {
                                 VarianceFlags::default()
@@ -1044,7 +1044,7 @@ impl Checker {
                             let marker_other_type = self.marker_other_type;
                             let type_with_other =
                                 self.create_marker_type(symbol, tp, marker_other_type);
-                            self.is_marker_assignable_to(type_with_other, type_with_super)
+                            self.is_type_assignable_to(type_with_other, type_with_super)
                         } {
                             variance = VarianceFlags::INDEPENDENT;
                         }
@@ -1097,26 +1097,11 @@ impl Checker {
             }
         }
         let variances = self.get(slot);
-        // An open computation can show an empty list.
-        self.infer_memo.unsettled += u32::from(variances.is_empty());
-        variances
-    }
-
-    /// `is_type_assignable_to` for two marker types. When the relation is
-    /// known, that gives only the answer. Go does not know it here, but
-    /// another thread can have computed it. So the reliability flags come
-    /// from the entry.
-    fn is_marker_assignable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        let is_assignable = self.is_type_assignable_to(source, target);
-        if self.has_frames() {
-            let (id, _) =
-                self.get_relation_key(source, target, IntersectionState::NONE, false, false);
-            let known = self.get(Related(RelationKind::Assignable, id));
-            self.reliability_flags |= known
-                & (RelationComparisonResult::REPORTS_UNMEASURABLE
-                    | RelationComparisonResult::REPORTS_UNRELIABLE);
+        if variances.is_empty() {
+            // The marker of an open computation.
+            lazy::touch();
         }
-        is_assignable
+        variances
     }
 
     /// Fast mode: the variances of `symbol` that a checker has shared.

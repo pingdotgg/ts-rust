@@ -270,8 +270,7 @@ impl Checker {
         // cases we increment the tail recursion counter and stop after 1000 iterations.
         loop {
             if tail_count == 1000 {
-                // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-                self.const_type_variable_memo.mark += 1;
+                lazy::touch();
                 self.error_at_current_node(
                     diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                     args![],
@@ -1247,9 +1246,6 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
-        if self.get(NotGeneric(t)).is_some() {
-            return false;
-        }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         if self.is_generic_index_type(constraint) {
             return true;
@@ -1264,13 +1260,6 @@ impl Checker {
             let instantiated = self.instantiate_type(name_type, mapper);
             if self.is_generic_index_type(instantiated) {
                 return true;
-            }
-            // PERF: each indexed access asks this again for its object type
-            // (Sentry: 0.6 M times for 40,000 types). Go repeats the
-            // instantiation, which counts. Fast mode does not keep the count.
-            // `any` can come from the instantiation limits, so it is not final.
-            if crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY) {
-                let _ = self.set(NotGeneric(t), t);
             }
         }
         false

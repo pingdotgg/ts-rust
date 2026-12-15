@@ -84,7 +84,11 @@ impl SharedRules {
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode() -> SharedRules {
         let names = std::env::var("GOPORT_SHARED_RULES").ok();
-        let mode = if crate::fast_mode::enabled() { "all" } else { "" };
+        let mode = if crate::fast_mode::enabled() {
+            "all"
+        } else {
+            ""
+        };
         SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 
@@ -130,7 +134,6 @@ impl InferencePriority {
     /// creators decide (`ExpandingFlags::is_unsure`).
     pub const UNSURE: InferencePriority = InferencePriority(-2);
 }
-
 
 /// True when the word `default` is in the text of `file`, so that its code
 /// can read the `default` of a module.
@@ -213,7 +216,7 @@ impl Checker {
         let (t, depth) = self.get_with_depth(key);
         if depth > 0 {
             // A kept answer (`Checker::effects`) would not count it again.
-            self.infer_memo.unsettled += 1;
+            lazy::touch();
             let depth = self.instantiation_stack.len() + usize::from(depth);
             self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
             if depth > 100 {

@@ -448,11 +448,6 @@ impl Checker {
         let decl_name = declaration_name_to_string(next_declaration_name);
         let first_type_string = self.type_to_string(first_type);
         let next_type_string = self.type_to_string(next_type);
-        // PORT: Go calls `c.error` (which adds the diagnostic) and then mutates
-        // the returned `*ast.Diagnostic` with `AddRelatedInfo`. Diagnostics are
-        // owned values here, so the related info is attached first and the
-        // diagnostic is added afterwards. `c.error` is exactly
-        // `NewDiagnosticForNode` + `addDiagnostic`, so the result is the same.
         let mut err = new_diagnostic_for_node(
             next_declaration_name,
             message,
@@ -465,7 +460,7 @@ impl Checker {
                 args![decl_name],
             )));
         }
-        self.add_diagnostic(err);
+        self.add_diagnostic_then_related(err);
     }
 
     // Go: checker/checker.go:6158 checkVarDeclaredNamesNotShadowed

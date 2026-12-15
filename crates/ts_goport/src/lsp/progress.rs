@@ -7,8 +7,8 @@
 
 use crate::lsp::prelude::*;
 
-use crate::gostd::chan::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use crate::gostd::context::Done;
+use goport_cell::channel::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

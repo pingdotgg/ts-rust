@@ -222,14 +222,16 @@ impl Checker {
         // PORT: Go has a flag for a type whose base is computed or in work.
         // Here the base of a type without one is the type itself.
         let mut base = self.get(slot);
-        if base.is_nil() {
+        if base.is_some() {
+            self.infer_memo.read(t.bits());
+        } else {
             let frame = self.begin();
-            self.set_unfinished(slot, t);
+            self.show_record(slot, t, t.bits());
             base = self.compute_single_base_for_non_augmenting_subtype(t, target);
             if base.is_nil() {
                 base = t;
             }
-            base = self.finish(frame, slot, base);
+            base = self.settle_record(frame, slot, base);
         }
         if base == t { TypeId::NIL } else { base }
     }

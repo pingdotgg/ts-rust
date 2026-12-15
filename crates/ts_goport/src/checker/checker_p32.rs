@@ -670,7 +670,6 @@ impl Checker {
      * @returns the contextual type of an expression.
      */
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
-        self.contextual_type_reads += 1;
         if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
@@ -685,8 +684,9 @@ impl Checker {
             return self.contextual_infos[index as usize].t;
         }
         // PERF: Go gets the type of an object or array literal again after its check.
-        let popped = &self.popped_contextual_info;
-        if popped.node == node && popped.is_settled && context_flags == ContextFlags::NONE {
+        if context_flags == ContextFlags::NONE
+            && let Some(popped) = self.popped_contextual_info(node)
+        {
             self.depends_on(popped.low);
             return popped.t;
         }
@@ -1469,8 +1469,6 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.linked_signature(call_target) == self.resolving_signature {
-            // The answer is another one after the resolution.
-            self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

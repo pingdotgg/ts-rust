@@ -1,6 +1,6 @@
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
 // Port of checker/services.go (all except GetConstantValue at services.go:859,
 // which is in emit_resolver_p2.rs).
@@ -521,9 +521,7 @@ impl Checker {
                     is_call_like_or_function_like_expression,
                 );
             }
-            self.forget_settled_signatures();
             let result = f(self);
-            self.forget_settled_signatures();
             for (links_node, resolved_signature) in cached_resolved_signatures {
                 let _ = self.link_signature(links_node, resolved_signature);
             }

@@ -27,10 +27,11 @@ use crate::execute::incremental::emit_files::fs_error_text;
 use crate::frontend::json_ext::append_float;
 use crate::prelude::*;
 
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // ---------------------------------------------------------------------------
 // Session

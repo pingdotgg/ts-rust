@@ -6,7 +6,7 @@
 //! their real path, and they are read like any other file.
 
 use crate::frontend::prelude::*;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 // Go: noembed.go:16 embedded
 // PORT: renamed; the Go names `Embedded` and `embedded` share a snake name.

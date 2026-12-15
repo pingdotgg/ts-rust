@@ -1334,7 +1334,7 @@ impl Checker {
     // PORT: Go returns `iter.Seq[*Type]` over the map values; this returns
     // them as a `Vec` (map order, like Go).
     pub fn union_types(&self) -> Vec<TypeId> {
-        self.tables.union_types.own().values().copied().collect()
+        self.tables.union_types.own().values().collect()
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion

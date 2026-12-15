@@ -457,9 +457,8 @@ impl Checker {
     ) -> TypeId {
         for (i, inference) in n.inferences().iter().enumerate() {
             if t == inference.type_parameter() {
-                self.depends_on(n.time());
                 // The inferred type can change until the inference is fixed.
-                self.infer_memo.unsettled += 1;
+                self.sees_unfinished(n.time());
                 if fixing && !inference.is_fixed() && !self.is_closed(n) {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.

@@ -14,25 +14,24 @@
 //!
 //! Work is kept only when it left the checker as it was and read only values
 //! that are final. Then Go takes the same path the next time:
-//! - It allocated nothing in the heap. All types, symbols, signatures,
-//!   mappers and their lists live there. So it made no type, and filled no
-//!   lazy field with a new object. It took no type id either: a kept union
-//!   call takes one for the origin type that Go makes (`UnionCalls`).
-//! - It instantiated nothing, reported nothing and set no reliability flag.
-//! - It read no value that can still change (`unsettled`): the circular
-//!   answer of `push_type_resolution`, `get_actual_type_variable` of a type
-//!   that is not resolved and the instantiation limits
-//!   (`ConstTypeVariableMemo::mark`), a return type or a signature in
-//!   resolution, the empty variance list of an open computation, the answer
-//!   "not empty" for an anonymous type without members, an inference of
-//!   another context, the cache of an active mapper, a checked expression.
-//! - No call was open that shows a part of its result before its end
-//!   (`partial`): base types, members, late-bound members, and the flag of a
-//!   reduced intersection.
-//! - No later write changed a last-writer-wins field that it can have read
-//!   (`ConstTypeVariableMemo::overwrites`).
-//!
-//! The other lazy fields get one value, once.
+//! - It read no lazy field without a value and wrote none (`lazy::touches`).
+//!   This is also the note of code that reads another value that can still
+//!   change: the type of an inference that is not fixed, the cache of an
+//!   active mapper, a circular answer, an empty variance list. A reported
+//!   error counts too (`Checker::keeps_errors`).
+//! - No computation was open that shows a part of its result before its end
+//!   (`open`): the members of an anonymous or mapped type, a flag before its
+//!   answer, a field with a first value that is replaced. When such a
+//!   computation does much other work, only the work that reads the part is
+//!   not kept (`open_record`, `read`).
+//! - It made nothing in the heap, instantiated nothing, checked no
+//!   expression and set no reliability flag. All types, symbols, signatures,
+//!   mappers and their lists live in the heap. It took no type id either: a
+//!   kept union call takes one for the origin type that Go makes
+//!   (`UnionCalls`).
+//! - Since then no value was replaced (`lazy::changes`). Go writes many
+//!   lazy fields again when the computation of the value asked for the same
+//!   field, and the last write stays.
 //!
 //! A walk itself changes only the priority, the top level flag and the
 //! candidates of the inferences (Go inferFromTypes, inference.go:154), and Go
@@ -58,6 +57,17 @@ pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId)
 /// A call of `invoke_once`. The state of the walk is that of the key.
 pub type InferenceCall = (InferenceKey, InferenceAction);
 
+/// An `InferenceCall` with the address of its action.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ActionKey(InferenceKey, usize);
+
+impl FlatKey for ActionKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        self.0.flat_hash() ^ self.1 as u64
+    }
+}
+
 /// `Checker::infer_memo`.
 #[derive(Default)]
 pub struct InferMemo {
@@ -67,18 +77,21 @@ pub struct InferMemo {
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
     /// A call to the calls that its action made: a range of `calls`.
-    actions: FxHashMap<InferenceCall, (u32, u32)>,
+    actions: ClearMap<ActionKey, (u32, u32)>,
     calls: Vec<InferenceCall>,
-    /// The `ConstTypeVariableMemo::overwrites` of `actions`.
-    overwrites: u32,
+    /// The runs of `calls` that are open.
+    replays: u32,
+    /// The `lazy::changes` of `walks` and `actions`.
+    changes: u64,
     /// Calls of `infer_from_types`.
     pub steps: u32,
-    /// Moves when a value is read that can still change.
-    pub unsettled: u32,
     /// A checked expression can read and write any state.
     pub checked_expressions: u32,
-    /// The open calls that show a part of their result before their end.
+    /// The computations that are open (`open`).
     pub partial: u32,
+    /// The types and signatures that show only a part now, but whose
+    /// computation does much other work (`open_record`).
+    open_records: Vec<u32>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -89,6 +102,52 @@ impl InferMemo {
     pub fn ask(&self) {
         self.asked.set(self.asked.get().wrapping_add(1));
     }
+
+    /// The start of a computation that shows a part of its result before its
+    /// end.
+    pub fn open(&mut self) {
+        self.partial += 1;
+    }
+
+    /// The end of the computation.
+    pub fn close(&mut self) {
+        self.partial -= 1;
+        lazy::touch();
+    }
+
+    /// `open` for one type or signature: only the work that reads it (`read`)
+    /// is not kept.
+    pub fn open_record(&mut self, record: u32) {
+        self.open_records.push(record);
+    }
+
+    pub fn close_record(&mut self) {
+        self.open_records.pop();
+    }
+
+    /// Notes a read of `record`. True when it is open.
+    #[inline]
+    pub fn read(&self, record: u32) -> bool {
+        let is_open = self.open_records.contains(&record);
+        if is_open {
+            lazy::touch();
+        }
+        is_open
+    }
+
+    /// Drops all when a value was replaced.
+    #[inline]
+    fn forget_changed(&mut self) {
+        let changes = lazy::changes();
+        if self.changes != changes {
+            self.changes = changes;
+            self.walks.clear();
+            self.actions.clear();
+            if self.replays == 0 {
+                self.calls.clear();
+            }
+        }
+    }
 }
 
 impl Checker {
@@ -96,9 +155,9 @@ impl Checker {
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
         self.heap.place()
-            + self.effects()
+            + self.lasting_effects()
             + u64::from(self.infer_memo.checked_expressions)
-            + self.unfinished_reads()
+            + lazy::changes()
     }
 
     /// Appends all that a walk reads and writes of `inferences`.
@@ -140,6 +199,7 @@ impl Checker {
         if s.inferences.len() > MAX_INFERENCES {
             return self.infer_from_types(s, source, target);
         }
+        self.infer_memo.forget_changed();
         let mut key = std::mem::take(&mut self.infer_memo.key);
         key.clear();
         key.extend([
@@ -147,7 +207,6 @@ impl Checker {
             target.bits(),
             s.priority.bits() as u32,
             u32::from(s.contravariant),
-            self.const_type_variable_memo.overwrites,
         ]);
         let inferences = key.len();
         Self::push_inferences(s.inferences, &mut key);
@@ -177,7 +236,6 @@ impl Checker {
         self.infer_from_types(s, source, target);
         if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS
             && mark == self.infer_memo_mark()
-            && self.infer_memo.partial == 0
             && self.reliability_flags == RelationComparisonResult::NONE
         {
             let mut after = Vec::new();
@@ -214,18 +272,20 @@ impl Checker {
     pub fn infer_action(&mut self, n: &mut InferenceState, call: InferenceCall) {
         let (key, action) = call;
         let caller = n.open_action.take();
-        let overwrites = self.const_type_variable_memo.overwrites;
-        if self.infer_memo.overwrites != overwrites {
-            self.infer_memo.overwrites = overwrites;
-            self.infer_memo.actions.clear();
-        }
-        if let Some(&(start, end)) = self.infer_memo.actions.get(&call) {
+        self.infer_memo.forget_changed();
+        let action_key = ActionKey(key, action as usize);
+        if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
+            self.infer_memo.replays += 1;
+            // What the kept action read does not change before the last call:
+            // only a computation that was open then can replace it, and that
+            // one goes on after these calls.
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
                 (n.priority, n.contravariant, n.bivariant) =
                     (call.priority, call.contravariant, call.bivariant);
                 self.invoke_once(n, call.source, call.target, action);
             }
+            self.infer_memo.replays -= 1;
             (n.priority, n.contravariant, n.bivariant) =
                 (key.priority, key.contravariant, key.bivariant);
         } else {
@@ -233,17 +293,94 @@ impl Checker {
             n.open_action = Some(self.action_mark());
             action(self, n, key.source, key.target);
             if n.open_action == Some(self.action_mark())
-                && self.infer_memo.partial == 0
                 && self.reliability_flags == RelationComparisonResult::NONE
             {
                 let memo = &mut self.infer_memo;
                 let first = memo.calls.len() as u32;
                 memo.calls.extend_from_slice(&n.calls[start..]);
-                memo.actions.insert(call, (first, memo.calls.len() as u32));
+                let calls = (first, memo.calls.len() as u32);
+                memo.actions.insert(action_key, calls);
             }
             n.calls.truncate(start);
         }
         // The work of the calls is not work of the caller.
         n.open_action = caller.map(|_| self.action_mark());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+
+    /// Each program infers from a value while the checker computes it, and
+    /// again when it is there: the type of a property, of a parameter, of a
+    /// parameter with a pattern, a type predicate, and the members of a type.
+    /// The errors are those of Go at the pin.
+    #[test]
+    fn no_memo_keeps_an_answer_from_an_open_computation() {
+        let cases: [(&str, &[&str]); 5] = [
+            (
+                "class Signal<T> { constructor(public value: T) {} listeners: ((v: T) => void)[] = []; }
+                declare function read<U>(x: { count: Signal<U> }): U;
+                declare function signal<T>(v: T, equal?: (a: T, b: T) => boolean): Signal<T>;
+                function watch(s: Store<string>) { s.count.value.toFixed(); }
+                declare const store: Store<string>;
+                class Store<K> { key!: K; count = signal(0, () => read(store) === read(store)); }
+                const n: number = read(store).valueOf();
+                read(store).toFixed();",
+                &["TS7022: 'count'", "TS7024: Function"],
+            ),
+            (
+                "interface Box<T> { v: T; set(v: T): void }
+                declare function call<T>(v: T, f: (a: { x?: any }, b: Box<T>) => void): void;
+                declare function probe<U>(f: (a: any, b: Box<U>) => void): U;
+                call(1, function F({ x = [probe(F), probe(F), probe(F)] }, b) {
+                    const y: never = probe(F);
+                });",
+                &["TS2322: Type 'number' is"],
+            ),
+            (
+                "interface Box<T> { v: T; set(v: T): void }
+                declare function probe<U>(f: (a: { x?: Box<U> }) => void): U;
+                declare function make<T>(v: T): Box<T>;
+                declare function call<T>(f: (a: T) => void): T;
+                call(function F({ x = (probe(F), probe(F), probe(F), make(1)) }) {
+                    const y: never = probe(F);
+                });",
+                &["TS2345: Argument", "TS2322: Type 'number' is"],
+            ),
+            (
+                "declare function guard<S extends string | number>(f: (x: string | number, n: number) => x is S): S;
+                declare function guard(f: Function): undefined;
+                function isStr(x: string | number, n: number) {
+                    return (guard(isStr), guard(isStr), guard(isStr), typeof x === 'string');
+                }
+                const r: never = guard(isStr);",
+                &["TS2322: Type 'string' is"],
+            ),
+            (
+                "declare let m: M;
+                m.a;
+                declare function f<T>(x: T): (n: number) => void;
+                type M = { a: (n: number) => void; [x: string]: typeof other };
+                const other = f({ a: (n) => { n.x; } } satisfies M);
+                const r: M = { a: (n) => { n.x; } };",
+                &["TS7006: Parameter 'n'", "TS2339: Property 'x'"],
+            ),
+        ];
+        for (text, errors) in cases {
+            let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
+            let found =
+                with_diagnostics_of_a(&[("a.ts", text.into())], options, |_, diagnostics, _| {
+                    let lines = diagnostics.iter().map(crate::program::format_diagnostic);
+                    lines.collect::<Vec<String>>()
+                });
+            let is_equal = found.len() == errors.len()
+                && found
+                    .iter()
+                    .zip(errors)
+                    .all(|(line, error)| line.contains(error));
+            assert!(is_equal, "{text}\n{found:#?}");
+        }
     }
 }

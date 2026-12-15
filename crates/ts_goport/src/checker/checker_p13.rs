@@ -660,7 +660,7 @@ impl Checker {
                         diag::The_declaration_of_0_that_you_probably_intended_to_use_is_defined_here,
                         args![diag_name],
                     )));
-                    self.add_diagnostic(diagnostic);
+                    self.add_diagnostic_then_related(diagnostic);
                     return true;
                 }
             }
@@ -1074,7 +1074,7 @@ impl Checker {
                 diag::X_0_is_declared_here,
                 args![right.text()],
             )));
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         }
     }
 
@@ -1677,7 +1677,7 @@ impl Checker {
                         )));
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         if t.is_nil() {

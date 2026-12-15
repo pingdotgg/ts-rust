@@ -1488,11 +1488,7 @@ impl Checker {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
-            let alias_links = self.alias_symbol_links(symbol);
-            let mut export_symbol = SymbolId::NIL;
-            if alias_links.search_repeats() {
-                export_symbol = self.get(alias_links.immediate_target());
-            }
+            let mut export_symbol = self.kept_alias_target(symbol);
             if export_symbol.is_nil() {
                 let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
                 export_symbol = self.get_target_of_alias_declaration(alias_declaration);

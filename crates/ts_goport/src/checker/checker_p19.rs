@@ -335,7 +335,7 @@ impl Checker {
                     )));
                 }
             }
-            self.add_diagnostic(err);
+            self.add_diagnostic_then_related(err);
             return self.error_type;
         }
         base_constructor_type
@@ -718,10 +718,6 @@ impl Checker {
             } else {
                 self.get_union_type(&[true_constraint, false_constraint])
             };
-            // constvar1: the computation can write the field first.
-            let old = self.get(d.resolved_default_constraint());
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != resolved);
             resolved = self.finish(frame, d.resolved_default_constraint(), resolved);
         }
         resolved
@@ -795,10 +791,6 @@ impl Checker {
         if constraint.is_nil() {
             let frame = self.begin();
             constraint = self.compute_constraint_of_distributive_conditional_type(t);
-            // constvar1: the instantiation can write the field first.
-            let old = self.get(slot);
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != constraint);
             constraint = self.finish(frame, slot, constraint);
         }
         if constraint == self.no_constraint_type {

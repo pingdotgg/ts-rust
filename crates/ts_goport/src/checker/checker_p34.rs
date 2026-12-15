@@ -29,35 +29,6 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
 
-/// PERF, not in Go: a small table of answers that another evaluation gives
-/// again, with no effect (see `Checker::effects`). An answer takes the slot of
-/// its hash.
-pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
-
-impl<T: Copy + Default> Default for SettledAnswers<T> {
-    fn default() -> Self {
-        Self([Default::default(); 256])
-    }
-}
-
-impl<T: Copy> SettledAnswers<T> {
-    #[inline]
-    fn slot((a, b): (u32, u32)) -> usize {
-        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
-    }
-
-    #[inline]
-    pub fn get(&self, key: (u32, u32)) -> Option<T> {
-        let (kept, answer) = self.0[Self::slot(key)];
-        (kept == key).then_some(answer)
-    }
-
-    #[inline]
-    pub fn put(&mut self, key: (u32, u32), answer: T) {
-        self.0[Self::slot(key)] = (key, answer);
-    }
-}
-
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
@@ -86,11 +57,12 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
-        let effects = self.effects();
+        let (effects, changes) = (self.effects(), lazy::changes());
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
         let is_settled = self.effects() == effects;
-        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
+        let info = self.contextual_infos.last_mut().unwrap();
+        (info.is_settled, info.changes) = (is_settled, changes);
     }
 
     // Go: checker/checker.go:31520 pushContextualType
@@ -123,31 +95,59 @@ impl Checker {
     /// the contextual types and the inference contexts on the stacks are the
     /// same. So it does not have to run.
     ///
-    /// It does not move when a frame ends without a final value: the next
-    /// evaluation finds the private one. So a kept answer also needs `low`,
-    /// or an equal `unfinished_reads` when it lives longer than the
-    /// computation.
+    /// In a store it does not move when the evaluation reads unfinished state
+    /// (`frames`): the kept answer needs its `low`. An answer that lives
+    /// longer than the running computation needs `lasting_effects`.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)
             + u64::from(self.symbol_count)
             + u64::from(self.signature_count)
             + u64::from(self.total_instantiation_count)
-            + self.job.diagnostics.count as u64
-            + self.job.suggestion_diagnostics.count as u64
             + self.job.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
-            + u64::from(self.infer_memo.unsettled)
-            + self.const_type_variable_memo.mark
+            + self.lazy_touches()
     }
 
-    /// PERF, not in Go: drops the kept answers that can read the resolved
-    /// signature of a call.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn forget_settled_signatures(&mut self) {
-        self.settled_callees = Default::default();
-        self.popped_contextual_info = Default::default();
+    /// `effects` for an answer that lives longer than the running computation.
+    #[inline]
+    pub(crate) fn lasting_effects(&self) -> u64 {
+        self.effects() + self.unfinished_reads()
+    }
+
+    /// `lazy::touches`. It is another value each time while a part of a result
+    /// can be seen (`InferMemo::open`).
+    #[inline]
+    fn lazy_touches(&self) -> u64 {
+        if self.infer_memo.partial != 0 {
+            lazy::touch();
+        }
+        lazy::touches()
+    }
+
+    /// Moves when the running computation reads a value that can still change
+    /// or reports an error. A memo that lives longer than the computation
+    /// keeps its result only when this did not move. Who knows such values:
+    /// in exact mode the counters of `goport_cell::lazy`, which see each lazy
+    /// value without a value, and in a store the frames (`unfinished_reads`).
+    #[inline]
+    pub(crate) fn touches(&self) -> u64 {
+        self.lazy_touches() + self.unfinished_reads()
+    }
+
+    /// Moves when a value that the running computation has read can be another
+    /// one now, for a result that is used again while other work runs. In exact
+    /// mode a value was replaced (`lazy::changes`). In a store only an
+    /// unfinished value can be replaced, so this moves when one is read.
+    #[inline]
+    pub(crate) fn changes(&self) -> u64 {
+        lazy::changes() + self.unfinished_reads()
+    }
+
+    /// True while a member table or another result can be seen that is not the
+    /// last one.
+    pub(crate) fn shows_part(&self) -> bool {
+        self.members_in_progress != 0 || self.infer_memo.partial != 0
     }
 
     /// PERF, not in Go: the index of the cached entry of `node`, when the
@@ -155,13 +155,34 @@ impl Checker {
     /// entry of a child that is checked now.
     ///
     /// Its answers depend on its `low`.
-    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
-        let infos = &self.contextual_infos;
-        (0..infos.len())
+    pub(crate) fn cached_contextual_info(&mut self, node: Node) -> Option<usize> {
+        let infos = &mut self.contextual_infos;
+        let index = (0..infos.len())
             .rev()
             .take(2)
             .take_while(|&i| infos[i].is_cache)
-            .find(|&i| infos[i].node == node)
+            .find(|&i| infos[i].node == node)?;
+        let (info, changes) = (&mut infos[index], lazy::changes());
+        if info.changes != changes {
+            *info = ContextualInfo {
+                time: info.time,
+                low: info.low,
+                node,
+                t: info.t,
+                is_cache: true,
+                changes,
+                ..Default::default()
+            };
+        }
+        Some(index)
+    }
+
+    /// PERF, not in Go: the cached entry that was popped last, when it is of
+    /// `node` and its type would be the same again.
+    #[inline]
+    pub(crate) fn popped_contextual_info(&self, node: Node) -> Option<&ContextualInfo> {
+        let info = &self.popped_contextual_info;
+        (info.node == node && info.is_settled && info.changes == lazy::changes()).then_some(info)
     }
 
     // Go: checker/checker.go:31530 findContextualNode
@@ -1270,9 +1291,6 @@ impl Checker {
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {
-                // constvar1: this call can read lazy state that
-                // `ConstTypeVariableMemo` does not guard.
-                self.const_type_variable_memo.mark += 1;
                 return self.get_indexed_access_type(object_type, index_type);
             }
         }

@@ -72,19 +72,19 @@ heap_struct! {
 /// Fields that only some kinds have. They are separate from `heap_struct!`
 /// above because the size of the object depends on the kind.
 macro_rules! kind_fields {
-    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr;)*) => {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr $(, $lazy:ident)?;)*) => {
         impl TypeId {
             $(
                 $(#[$meta])*
                 #[inline(always)]
                 pub fn $get(self) -> $ty {
                     const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
-                    <$ty as goport_cell::list::Scalar>::load(self.bits(), $offset)
+                    goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
                 }
                 #[inline(always)]
                 pub fn $set(self, value: $ty) {
                     debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
-                    <$ty as goport_cell::list::Scalar>::store(self.bits(), $offset, value);
+                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);
                 }
             )*
         }
@@ -345,8 +345,6 @@ heap_bits! {
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference, put_long_inference = 14;
-    /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
-    known_not_generic, set_known_not_generic, put_known_not_generic = 15;
 }
 
 heap_struct! {

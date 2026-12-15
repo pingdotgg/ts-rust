@@ -94,38 +94,19 @@ pub fn as_recursion_id<T: Into<RecursionId>>(value: T) -> RecursionId {
     value.into()
 }
 
-/// Hasher for maps keyed by `CacheHashKey`. The key is already an xxh3 hash
-/// and `CacheHashKey` hashes only its low half, so that half is the map hash
-/// as is. Iteration order differs from `FxHashMap`, so use it only for maps
-/// that no code iterates.
-#[derive(Clone, Copy, Default)]
-pub struct CacheKeyHasher(u64);
+/// A map keyed by `CacheHashKey`.
+pub type CacheKeyMap<V> = FlatMap<CacheHashKey, V>;
 
-impl std::hash::Hasher for CacheKeyHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value;
-    }
-
-    // Only reached if a key other than `CacheHashKey` is used.
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-}
-
-/// A map keyed by `CacheHashKey` that hashes with `CacheKeyHasher`.
-pub type CacheKeyMap<V> =
-    std::collections::HashMap<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+/// A `CacheKeyMap` of values that are computed between the lookup and the
+/// insert. So a nested computation can insert the same key first.
+pub type LazyCacheKeyMap<V> = lazy::Cache<CacheKeyMap<V>>;
+/// A `FlatMap` of such values.
+pub type LazyFlatMap<K, V> = lazy::Cache<FlatMap<K, V>>;
+/// An `FxHashMap` of such values.
+pub type LazyMap<K, V> = lazy::Cache<FxHashMap<K, V>>;
 
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
-// low half as is (the same bits `CacheKeyHasher` uses).
+// low half as is.
 impl FlatKey for CacheHashKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -140,7 +121,7 @@ impl FlatKey for CacheHashKey {
 // key (`'g'`, with type references) stays Go's xxh3 hash. Go's xxh3 keys
 // collide with a chance of about 2^-128; plain keys here never do.
 /// Go `getRelationKey` result: the key of a `Relation` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelationKey {
     /// A key without generic type references, as its key bytes.
     Plain(PlainRelationKey),
@@ -150,11 +131,23 @@ pub enum RelationKey {
 
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
     pub intersection_state: u32,
+}
+
+// PERF: at opt level z the derived code calls `memcmp` for 12 bytes.
+impl PartialEq for PlainRelationKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        (self.source ^ other.source)
+            | (self.target ^ other.target)
+            | (self.intersection_state ^ other.intersection_state)
+            == 0
+    }
 }
 
 /// Bits of the source and of the target id in a packed plain key.
@@ -194,20 +187,25 @@ pub(crate) fn fold_mul(x: u64, y: u64) -> u64 {
     (p >> 64) as u64 ^ p as u64
 }
 
-// One `u64`, because `CacheKeyHasher` of `RelationKeySet` takes it as the hash.
-impl std::hash::Hash for RelationKey {
+/// The key that no pair has: it marks an empty slot of `FlatMap`.
+impl Default for RelationKey {
+    fn default() -> Self {
+        RelationKey::Plain(PlainRelationKey::default())
+    }
+}
+
+impl FlatKey for RelationKey {
     #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        state.write_u64(match self {
+    fn flat_hash(&self) -> u64 {
+        match self {
             RelationKey::Plain(key) => key.flat_hash(),
             RelationKey::Generic(key) => key.lo,
-        });
+        }
     }
 }
 
 /// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet =
-    std::collections::HashSet<RelationKey, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+pub type RelationKeySet = FlatMap<RelationKey, ()>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;
@@ -268,6 +266,9 @@ impl PlainResultTable {
             loop {
                 let old = self.slots[i];
                 if old >> RESULT_BITS == packed {
+                    if old != entry {
+                        lazy::change();
+                    }
                     self.slots[i] = entry;
                     return;
                 }
@@ -349,13 +350,14 @@ pub struct Relation {
     // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
     // assignable results. Each was a cache miss in `plain`. The templates of
     // a mapped type have ids side by side.
-    templates: FxHashMap<(u32, u32), TemplateResults>,
+    templates: FlatMap<(u32, u32), TemplateResults>,
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
     /// In a store, instead of `plain`, `plain_wide` and `templates`.
     store: Option<Arc<StoreResults>>,
-    /// The results of this checker that `StoreResults::size` does not have.
-    new_results: usize,
+    /// The results that `Checker::managed_attributes` did not make again. In a
+    /// store all results of this checker (`StoreResults::count`).
+    counted: usize,
     /// For `recheck_facts`: a key that has no result, and the result that it
     /// gets then.
     #[cfg(debug_assertions)]
@@ -414,8 +416,7 @@ impl Relation {
     #[inline]
     fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
         let word = (source.id(), target.id() / 64);
-        let results = self.templates.entry(word).or_default();
-        (results, 1 << (target.id() % 64))
+        (self.templates.at(word), 1 << (target.id() % 64))
     }
 
     /// Stores that `source` failed against the template literal type
@@ -501,15 +502,20 @@ impl Relation {
             *first = result;
             return result;
         }
-        match key {
-            RelationKey::Plain(key) => self.set_plain(key, result),
+        let old = match key {
+            RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
                 if let Some(store) = &self.store {
-                    store.count(&mut self.new_results);
+                    store.count(&mut self.counted, 1);
+                    return self.generic.insert(heap, key, result);
                 }
-                self.generic.insert(heap, key, result)
+                self.generic.insert_own(key, result)
             }
+        };
+        if let Some(old) = old {
+            lazy::overwrites(old, result);
         }
+        result
     }
 
     #[inline]
@@ -519,14 +525,16 @@ impl Relation {
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
         if let Some(store) = &self.store {
-            store.count(&mut self.new_results);
+            store.count(&mut self.counted, 1);
             let map = &store.plain[key.intersection_state as usize];
             return map.insert(pair(key.source, key.target), result);
         }
         match key.packed() {
             Some(packed) => self.plain.insert(packed, result),
             None => {
-                self.plain_wide.insert(key, result);
+                if let Some(old) = self.plain_wide.insert(key, result) {
+                    lazy::overwrites(old, result);
+                }
             }
         }
         result
@@ -538,28 +546,49 @@ impl Relation {
     #[inline]
     pub fn size(&self) -> i32 {
         if let Some(store) = &self.store {
-            return store.size(self.new_results);
+            return store.size(self.counted);
         }
         let plain = self.plain.used + self.plain_wide.len();
-        (plain + self.generic.own().len() + self.failed_templates) as i32
+        (plain + self.generic.own().len() + self.failed_templates + self.counted) as i32
+    }
+
+    /// `size` with the results of this checker only.
+    pub(super) fn own_size(&self) -> u32 {
+        if self.store.is_some() {
+            self.counted as u32
+        } else {
+            self.size() as u32
+        }
+    }
+
+    /// Counts `n` results without a key.
+    pub(super) fn add_skipped(&mut self, n: usize) {
+        match &self.store {
+            Some(store) => store.count(&mut self.counted, n),
+            None => self.counted += n,
+        }
     }
 }
 
 impl StoreResults {
-    #[inline(never)]
-    fn size(&self, new: usize) -> i32 {
-        (self.size.load(Ordering::Relaxed) + new) as i32
-    }
-
-    /// Counts a result of a checker. `new` is what `size` does not have.
+    /// `size` has the results of a checker in steps.
     // PERF: a write to `size` for each result makes the checkers wait for
     // each other.
+    const STEP: usize = 1024;
+
+    #[inline(never)]
+    fn size(&self, counted: usize) -> i32 {
+        (self.size.load(Ordering::Relaxed) + counted % Self::STEP) as i32
+    }
+
+    /// Adds `n` results to the `counted` ones of a checker.
     #[inline]
-    fn count(&self, new: &mut usize) {
-        *new += 1;
-        if *new == 1024 {
-            self.size.fetch_add(*new, Ordering::Relaxed);
-            *new = 0;
+    fn count(&self, counted: &mut usize, n: usize) {
+        let steps = *counted / Self::STEP;
+        *counted += n;
+        let steps = *counted / Self::STEP - steps;
+        if steps != 0 {
+            self.size.fetch_add(steps * Self::STEP, Ordering::Relaxed);
         }
     }
 }
@@ -743,6 +772,12 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
+                if self.has_frames() {
+                    // Go computes the relation of two marker types here, so
+                    // its variances get the flags. Another thread that needs
+                    // the same variances can be faster.
+                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
@@ -2342,7 +2377,10 @@ impl Checker {
                     // The type arguments of a deferred reference are lazy.
                     Self::for_each_mapper_target(t.mapper(), f);
                 } else {
-                    t.resolved_type_arguments().plain().into_iter().for_each(give);
+                    t.resolved_type_arguments()
+                        .plain()
+                        .into_iter()
+                        .for_each(give);
                 }
             }
             _ => {}

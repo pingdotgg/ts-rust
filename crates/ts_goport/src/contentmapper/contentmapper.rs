@@ -17,9 +17,9 @@ use crate::contentmapper::prelude::*;
 use goport_util::json_struct;
 // PORT: the package's `Result` (host.go) comes with the glob import; this
 // file uses only `std::result::Result`, so the explicit import picks it.
-use std::collections::BTreeMap;
+use goport_cell::once::LazyLock;
+use goport_cell::sorted_map::SortedMap;
 use std::result::Result;
-use std::sync::LazyLock;
 
 // Go: contentmapper/contentmapper.go:29 ErrProjectUnavailable
 pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
@@ -28,7 +28,7 @@ pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
 // Go: contentmapper/contentmapper.go:33 Definition
 // Definition is a content mapper as declared in a tsconfig's "contentMappers": the npm package that
 // implements the mapper and the otherwise unsupported file extensions it registers.
-// PORT: a Go `map[string]string` is a `BTreeMap`, so its keys iterate in the
+// PORT: a Go `map[string]string` is a `SortedMap`, so its keys iterate in the
 // order of Go's `slices.Sorted(maps.Keys(...))`. A nil Go map is `None`: an
 // empty `outputExtensions` object is not the same as no object (ts#64581).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,7 +36,7 @@ pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
     // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
-    pub output_extensions: Option<BTreeMap<String, String>>,
+    pub output_extensions: Option<SortedMap<String, String>>,
     pub options: JsonValue,
 }
 
@@ -61,7 +61,7 @@ pub struct Manifest {
     pub exec: Vec<String>,
     pub compiler_options: Vec<String>,
     pub dynamic_config: bool,
-    pub default_output_extensions: Option<BTreeMap<String, String>>,
+    pub default_output_extensions: Option<SortedMap<String, String>>,
 }
 
 // Go: contentmapper/contentmapper.go:55 Mapper
@@ -307,7 +307,7 @@ mod tests {
         let definition = Definition {
             package: "mapper".to_string(),
             extensions: vec![".vue".to_string()],
-            output_extensions: Some(BTreeMap::new()),
+            output_extensions: Some(SortedMap::new()),
             ..Default::default()
         };
         let data = json_marshal(&definition, &[]).expect("marshal");
@@ -318,14 +318,16 @@ mod tests {
             definition: parsed,
             ..Default::default()
         };
-        mapper.manifest.default_output_extensions =
-            Some(BTreeMap::from([(".vue".to_string(), ".js".to_string())]));
+        mapper.manifest.default_output_extensions = Some(SortedMap::from_iter([(
+            ".vue".to_string(),
+            ".js".to_string(),
+        )]));
         assert_eq!(
             mapper
                 .definition
                 .output_extensions
                 .as_ref()
-                .map_or(0, BTreeMap::len),
+                .map_or(0, SortedMap::len),
             0
         );
     }
