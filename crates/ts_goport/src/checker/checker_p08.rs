@@ -1330,12 +1330,12 @@ impl Checker {
             if is_call_chain(expr) {
                 return self.get_return_type_of_single_non_generic_signature_of_call_chain(expr);
             }
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_quick_callee(expr.expression());
             return self
                 .get_return_type_of_single_non_generic_signature(func_type, SignatureKind::CALL);
         }
         if is_new_expression(expr) {
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_quick_callee(expr.expression());
             return self.get_return_type_of_single_non_generic_signature(
                 func_type,
                 SignatureKind::CONSTRUCT,
@@ -1348,6 +1348,18 @@ impl Checker {
             return self.check_expression(node);
         }
         TypeId::NIL
+    }
+
+    /// Go `checkNonNullExpression` of a callee whose call is perhaps not
+    /// checked yet. The check of the call can report another error there.
+    fn check_quick_callee(&mut self, node: Node) -> TypeId {
+        let func_type = self.check_expression(node);
+        let seen = self.job.diagnostics.count;
+        let func_type = self.check_non_null_type(func_type, node);
+        if self.job.diagnostics.count != seen {
+            self.cycle_decides();
+        }
+        func_type
     }
 
     // Go: checker/checker.go:7585 getReturnTypeOfSingleNonGenericSignature

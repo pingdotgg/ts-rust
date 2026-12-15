@@ -440,11 +440,15 @@ impl Pass {
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
         checker.first_file_decides = false;
+        checker.cycle_decides = false;
         let diagnostics = check(checker, file);
         if checker.first_file_decides && !is_new {
             return false;
         }
-        let mut depends_on_order = checker.limit_decides || checker.first_file_decides;
+        // The errors do not tell each cycle.
+        let has_cycle = std::mem::take(&mut checker.cycle_decides);
+        let mut depends_on_order =
+            checker.limit_decides || checker.first_file_decides || has_cycle && !self.workers;
         let mut asked = Vec::new();
         let mut cycles = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
@@ -460,7 +464,7 @@ impl Pass {
                 }
             }
         }
-        if !depends_on_order && cycles.iter().any(|cycle| cycle.1 == i) {
+        if !depends_on_order && (has_cycle || cycles.iter().any(|cycle| cycle.1 == i)) {
             depends_on_order = !Self::is_same_backwards(checker, file, check, &diagnostics);
         }
         let found_globals = checker.get_global_diagnostics();

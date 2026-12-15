@@ -7,8 +7,9 @@
 //! depend on this: which of two types is newer, whether a value is computed
 //! yet, whether a limit is reached. Each rule replaces such an answer with one
 //! that depends only on the types. Where that is not possible, the rule leaves
-//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`), and
-//! `fast_check` checks the file or the program again.
+//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`,
+//! `Checker::cycle_decides`), and `fast_check` checks the file or the program
+//! again.
 //!
 //! A type store that checkers share needs the same rules.
 
@@ -287,6 +288,15 @@ impl Checker {
     #[inline(never)]
     pub fn first_decides(&mut self) {
         self.first_file_decides |= self.shared_rules.creators;
+    }
+
+    /// A value needs itself. It gets another type or an error where the cycle
+    /// started, so the first file that asks for one of its values decides
+    /// all of them.
+    #[cold]
+    #[inline(never)]
+    pub fn cycle_decides(&mut self) {
+        self.cycle_decides = true;
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the

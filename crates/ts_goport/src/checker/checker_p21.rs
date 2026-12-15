@@ -212,10 +212,22 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
+            let start = resolution_cycle_start_index as usize;
+            self.note_cycle(start);
+            for i in start..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
             return false;
+        }
+        // A call hides the resolutions around it from the search above, so a
+        // value can be asked for again in itself.
+        if !self.open_tables.is_empty()
+            && self
+                .type_resolutions
+                .iter()
+                .any(|r| r.target == target && r.property_name == property_name)
+        {
+            self.cycle_decides();
         }
         self.type_resolutions.push(TypeResolution {
             time: self.now(),
@@ -224,6 +236,34 @@ impl Checker {
             result: true,
         });
         true
+    }
+
+    /// Fast mode: the last value that is computed needs the value at `start`
+    /// of the stack. Does the file that asks first decide a type?
+    #[cold]
+    fn note_cycle(&mut self, start: usize) {
+        let (last, others) = self
+            .type_resolutions
+            .split_last()
+            .expect("cycle of nothing");
+        let decides = match last.property_name {
+            // All base constraints of a cycle get the same answer.
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => false,
+            // A cycle of one value has one start. But when a call in the
+            // value hides it (`resolution_start`), it is computed two times,
+            // and the file that asks first gets the type of the first time
+            // (checker.go:16967).
+            _ if start == others.len() => {
+                last.property_name == TypeSystemPropertyName::TYPE
+                    && others.iter().any(|other| {
+                        other.target == last.target && other.property_name == last.property_name
+                    })
+            }
+            _ => true,
+        };
+        if decides {
+            self.cycle_decides();
+        }
     }
 
     // Go: checker/checker.go:19211 popTypeResolution
