@@ -211,6 +211,10 @@ kind_fields! {
     // Go: checker/types.go:1443 TemplateLiteralType
     /// Always one element longer than types.
     texts, set_texts: List<Name> = 32;
+    /// PERF: no Go field. `text_ends` of the first and the last text, and a
+    /// mask of its bytes that are in the texts.
+    text_ends, set_text_ends: u64 = 40;
+    text_ends_mask, set_text_ends_mask: u64 = 48;
 
     // Go: checker/types.go:1459 SubstitutionType
     base_type, set_base_type: TypeId = 24;
@@ -303,7 +307,7 @@ impl TypeKind {
         (Self::TypeParameter, 48, "TypeParameter"),
         (Self::Index, 40, "IndexType"),
         (Self::IndexedAccess, 40, "IndexedAccessType"),
-        (Self::TemplateLiteral, 40, "TemplateLiteralType"),
+        (Self::TemplateLiteral, 56, "TemplateLiteralType"),
         (Self::StringMapping, 32, "StringMappingType"),
         (Self::Substitution, 40, "SubstitutionType"),
         (Self::Conditional, 72, "ConditionalType"),

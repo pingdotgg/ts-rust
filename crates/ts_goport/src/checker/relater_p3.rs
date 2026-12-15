@@ -851,19 +851,89 @@ impl Checker {
         if !flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             return true;
         }
-        let source_texts = source.as_template_literal_type().texts();
-        if *source_texts == *target.as_template_literal_type().texts() {
-            return false;
-        }
+        // Go first compares the text lists. Equal lists pass this test too.
         let (source_start, source_end) = template_literal_end_texts(source);
         let (target_start, target_end) = template_literal_end_texts(target);
         !literal_part_ends_match(
             &source_start,
             &source_end,
-            source_texts.len() == 1,
+            false,
             &target_start,
             &target_end,
         )
+    }
+
+    /// The `text_ends` of the string or template literal type `t`. None for
+    /// another type, and for a template with a generic placeholder, whose
+    /// constraint can add to the ends.
+    pub(crate) fn literal_text_ends(&self, t: TypeId) -> Option<u64> {
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            let value = self.string_literal_go_bytes(t);
+            return Some(text_ends(&value, &value));
+        }
+        let is_plain_template = t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && t.types().into_iter().all(|t| {
+                t.flags().intersects(TypeFlags::PRIMITIVE)
+                    && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+            });
+        is_plain_template.then(|| t.text_ends())
+    }
+
+    /// True when Go `isTypeRelatedTo(source, target)` is false for the
+    /// template literal type `target` because the start or the end text of
+    /// the string or template literal `source` differs.
+    // PERF: a mapped type over template keys asks this for each pair of a key
+    // and an index signature (Sentry: 7.8 M pairs, 99.9% rejected). Go makes
+    // no type for such a pair, so no relater is needed. Upstream does the
+    // same test (#65734), but it also drops the counts below.
+    #[inline(never)]
+    pub fn template_literal_rejects(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        if self.tracer.is_some() || is_template && kind == RelationKind::Comparable {
+            return false;
+        }
+        let Some(ends) = self.literal_text_ends(source) else {
+            return false;
+        };
+        if !misses_text_ends(ends, target)
+            && !self.template_literal_match_fails_early(source, target)
+        {
+            return false;
+        }
+        // What Go counts for a new pair: one relation result, and one
+        // instantiation (which gives `source` back) for a template literal.
+        // A pair that would reach a limit takes Go's path. Fast mode does
+        // not keep Go's counts.
+        if !crate::fast_mode::enabled() {
+            let key = RelationKey::Plain(PlainRelationKey {
+                source: source.id(),
+                target: target.id(),
+                intersection_state: 0,
+            });
+            let mut relation = self.relation_of(kind).borrow_mut();
+            if relation.get(key) == RelationComparisonResult::NONE {
+                if relation.size() >= 15_000_000
+                    || is_template
+                        && (self.instantiation_stack.len() == 100
+                            || self.instantiation_count >= 5_000_000
+                            || self.find_active_mapper(self.report_unreliable_mapper) != -1)
+                {
+                    return false;
+                }
+                relation.set(key, RelationComparisonResult::FAILED);
+                drop(relation);
+                if is_template {
+                    self.total_instantiation_count += 1;
+                    self.instantiation_count += 1;
+                }
+            }
+        }
+        true
     }
 
     /// The Go bytes of the value of the string literal type `t`.
@@ -1305,6 +1375,8 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go: the results of `relation_type_names` in this run.
+    pub type_names: FxHashMap<(TypeId, TypeId), (u64, [String; 2])>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 
@@ -1435,6 +1507,7 @@ impl Checker {
                 expanding_flags,
                 overflow,
                 relation_count,
+                type_names,
                 next,
             } = &mut *rb;
             *error_node = Node::NIL;
@@ -1453,6 +1526,9 @@ impl Checker {
             *expanding_flags = ExpandingFlags::NONE;
             *overflow = false;
             *relation_count = 0;
+            if !type_names.is_empty() {
+                *type_names = FxHashMap::default();
+            }
             *next = self.free_relater.take();
         }
         self.free_relater = Some(r);
@@ -1999,6 +2075,25 @@ fn template_literal_end_texts(t: TypeId) -> (Cow<'static, [u8]>, Cow<'static, [u
         go_bytes_of(texts[0], plain),
         go_bytes_of(texts[texts.len() - 1], plain),
     )
+}
+
+/// The first 4 bytes of `start` and the last 4 bytes of `end`, and 0 for each
+/// byte that they do not have.
+pub(crate) fn text_ends(start: &[u8], end: &[u8]) -> u64 {
+    let mut bytes = [0; 8];
+    let starts = bytes.iter_mut().zip(start.iter().take(4));
+    starts.for_each(|(to, &from)| *to = from);
+    let ends = bytes.iter_mut().rev().zip(end.iter().rev().take(4));
+    ends.for_each(|(to, &from)| *to = from);
+    u64::from_le_bytes(bytes)
+}
+
+/// True when a string or template literal with these `text_ends` does not
+/// start or end as the template literal type `target` does.
+#[inline]
+pub(crate) fn misses_text_ends(ends: u64, target: TypeId) -> bool {
+    target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+        && (ends ^ target.text_ends()) & target.text_ends_mask() != 0
 }
 
 /// The start and end texts (Go bytes) of the template literals in a list of
