@@ -58,7 +58,7 @@ impl Checker {
         let forced_lookup_location = self.get_jsx_element_properties_name(ns);
         let mut attributes_type;
         match forced_lookup_location.as_str() {
-            INTERNAL_SYMBOL_NAME_MISSING => {
+            name if name == INTERNAL_SYMBOL_NAME_MISSING.as_str() => {
                 let unknown_type = self.unknown_type;
                 attributes_type =
                     self.get_type_of_first_parameter_of_signature_with_fallback(sig, unknown_type);

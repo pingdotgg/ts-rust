@@ -651,7 +651,7 @@ pub fn property_name_text(name: Node) -> Cow<'static, str> {
                 }
                 return Cow::Borrowed(text);
             }
-            return Cow::Borrowed(INTERNAL_SYMBOL_NAME_MISSING);
+            return Cow::Borrowed(INTERNAL_SYMBOL_NAME_MISSING.as_str());
         }
         _ => {}
     }

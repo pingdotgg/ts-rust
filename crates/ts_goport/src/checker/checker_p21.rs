@@ -126,7 +126,7 @@ impl Checker {
         node: Node,
     ) -> (Cow<'static, str>, bool) {
         let name = property_name_text(node);
-        if name != INTERNAL_SYMBOL_NAME_MISSING {
+        if name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return (name, true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
@@ -161,7 +161,7 @@ impl Checker {
             // identifier character; a missing identifier has the text ""),
             // so the identifier name is always Go's `(name, true)`.
             let name = node.text_name();
-            debug_assert_ne!(name.as_str(), INTERNAL_SYMBOL_NAME_MISSING);
+            debug_assert_ne!(name.as_str(), INTERNAL_SYMBOL_NAME_MISSING.as_str());
             return Some(name);
         }
         let (text, ok) = self.get_effective_property_name_for_property_name_node(node);

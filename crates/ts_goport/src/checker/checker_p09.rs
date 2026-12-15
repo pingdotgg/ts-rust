@@ -1181,7 +1181,7 @@ impl Checker {
         }
         if self.is_generic_object_type(object_type) {
             let property_name = self.get_property_name_from_index(index_type, access_node);
-            if property_name != INTERNAL_SYMBOL_NAME_MISSING {
+            if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
                 let property_symbol = self.get_constituent_property(object_type, &property_name);
                 if property_symbol.is_some()
                     && self

@@ -336,7 +336,7 @@ impl SymbolExtractor<'_> {
             return;
         }
 
-        if name == INTERNAL_SYMBOL_NAME_EXPORT_STAR {
+        if name == INTERNAL_SYMBOL_NAME_EXPORT_STAR.as_str() {
             let mut checker_lease = CheckerLease { used: false };
             let symbol_parent = symbol.parent();
             let mut all_exports = self.checker.get_exports_of_module_exported(symbol_parent);
@@ -741,9 +741,9 @@ pub fn get_syntax(symbol: SymbolId) -> ExportSyntax {
 pub fn is_unusable_name(name: &str) -> bool {
     name.is_empty()
         || name == "_default"
-        || name == INTERNAL_SYMBOL_NAME_EXPORT_STAR
-        || name == INTERNAL_SYMBOL_NAME_DEFAULT
-        || name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+        || name == INTERNAL_SYMBOL_NAME_EXPORT_STAR.as_str()
+        || name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
+        || name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
 }
 
 // Go: ls/autoimport/extract.go:461 fileNameForDefaultExportName

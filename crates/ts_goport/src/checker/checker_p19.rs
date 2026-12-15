@@ -55,7 +55,8 @@ impl Checker {
                 continue;
             }
             let name = self.get_property_name_from_binding_element(e);
-            if name != INTERNAL_SYMBOL_NAME_MISSING && self.get_property_of_type(t, &name).is_nil()
+            if name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+                && self.get_property_of_type(t, &name).is_nil()
             {
                 missing_elements.push(e);
             }

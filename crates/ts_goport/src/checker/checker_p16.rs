@@ -992,7 +992,7 @@ impl Checker {
         {
             export_module_dot_exports_symbol = self.resolve_export_by_name(
                 module_symbol,
-                INTERNAL_SYMBOL_NAME_MODULE_EXPORTS,
+                INTERNAL_SYMBOL_NAME_MODULE_EXPORTS.as_str(),
                 node,
                 dont_resolve_alias,
             );
@@ -1008,7 +1008,7 @@ impl Checker {
         } else {
             export_default_symbol = self.resolve_export_by_name(
                 module_symbol,
-                INTERNAL_SYMBOL_NAME_DEFAULT,
+                INTERNAL_SYMBOL_NAME_DEFAULT.as_str(),
                 node,
                 dont_resolve_alias,
             );
@@ -1127,7 +1127,7 @@ impl Checker {
         dont_resolve_alias: bool,
     ) -> SymbolId {
         let exports = module_symbol.exports();
-        let export_value = exports.get(*EXPORT_EQUALS_NAME);
+        let export_value = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         let export_symbol = if export_value.is_some() {
             let t = self.get_type_of_symbol(export_value);
             self.get_property_of_type_ex(
@@ -1261,7 +1261,10 @@ impl Checker {
                 // PORT: Go `moduleSymbol.Exports[...]` with a nil `moduleSymbol`
                 // is guarded by `moduleSymbol != nil`.
                 let has_export_equals = module_symbol.is_some()
-                    && module_symbol.exports().get(*EXPORT_EQUALS_NAME).is_some();
+                    && module_symbol
+                        .exports()
+                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
+                        .is_some();
                 let mut symbol_from_variable;
                 // First check if module was specified with "export=". If so, get the member from the resolved type
                 if has_export_equals {
@@ -1278,7 +1281,10 @@ impl Checker {
                     self.resolve_symbol_ex(symbol_from_variable, dont_resolve_alias);
                 let mut export_container = target_symbol;
                 let has_export_equals = module_symbol.is_some()
-                    && module_symbol.exports().get(*EXPORT_EQUALS_NAME).is_some();
+                    && module_symbol
+                        .exports()
+                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
+                        .is_some();
                 if has_export_equals {
                     // For `export =` modules, supplemental type/namespace exports live on the original module symbol.
                     export_container = module_symbol;
@@ -1289,7 +1295,8 @@ impl Checker {
                     specifier,
                     dont_resolve_alias,
                 );
-                if symbol_from_module.is_nil() && name_text == INTERNAL_SYMBOL_NAME_DEFAULT {
+                if symbol_from_module.is_nil() && name_text == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
+                {
                     let file = module_symbol
                         .declarations()
                         .iter()
@@ -1330,7 +1337,7 @@ impl Checker {
                         module_symbol,
                         import_attributes_type,
                     )
-                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT
+                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                 {
                     let module_kind_string = self.module_kind.string();
                     self.error(
@@ -1545,7 +1552,7 @@ impl Checker {
             // (its inline comments are misplaced); ported literally.
             let default_export_symbol = self.resolve_export_by_name(
                 module_symbol,
-                INTERNAL_SYMBOL_NAME_DEFAULT,
+                INTERNAL_SYMBOL_NAME_DEFAULT.as_str(),
                 Node::NIL,
                 true,
             ); // Dont resolve alias because we want the immediately exported symbol's declaration

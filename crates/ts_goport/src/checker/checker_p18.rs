@@ -543,7 +543,9 @@ impl Checker {
         };
         let mut original_module = SymbolId::NIL;
         if module_symbol.is_some() {
-            let export_equals = module_symbol.exports().get(&*EXPORT_EQUALS_NAME);
+            let export_equals = module_symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             if self
                 .resolve_symbol_ex(export_equals, false /*dontResolveAlias*/)
                 .is_some()
@@ -658,7 +660,7 @@ impl Checker {
                 // PERF: the empty test is first; it skips most entries without
                 // a text compare. The three tests have no side effects.
                 if s.exports_with_duplicate.is_empty()
-                    || id == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+                    || *id == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     || symbols.get(id).is_some()
                 {
                     continue;

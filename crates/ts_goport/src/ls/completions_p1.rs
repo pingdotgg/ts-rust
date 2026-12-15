@@ -2146,7 +2146,7 @@ impl GetCompletionDataState<'_> {
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in exports {
             let name = symbol_name(symbol);
-            if name != INTERNAL_SYMBOL_NAME_DEFAULT && !existing.contains(name.as_str()) {
+            if name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str() && !existing.contains(name.as_str()) {
                 uniques.push(symbol);
             }
         }

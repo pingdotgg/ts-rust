@@ -1159,7 +1159,7 @@ impl QuickInfoWriter<'_> {
                 }
                 let symbol_name = symbol.name().as_str();
                 let symbol_parent = symbol.parent();
-                if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+                if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
                     && symbol_parent.is_some()
                     && symbol_parent.flags().intersects(SymbolFlags::MODULE)
                 {

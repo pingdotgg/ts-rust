@@ -822,8 +822,8 @@ impl Checker {
             let s_name = symbol_from_symbol_table.name().as_str();
             let s_decls = symbol_from_symbol_table.declarations();
             // for every non-default, non-export= alias symbol in scope, check if it refers to or can chain to the target symbol
-            if s_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-                && s_name != INTERNAL_SYMBOL_NAME_DEFAULT
+            if s_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+                && s_name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                 && !(is_umd_export_symbol(symbol_from_symbol_table)
                     && ctx.enclosing_declaration.is_some()
                     && is_external_module(get_source_file_of_node(ctx.enclosing_declaration)))

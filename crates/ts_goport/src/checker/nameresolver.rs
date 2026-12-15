@@ -17,7 +17,6 @@ use std::cell::Cell;
 
 // PORT: Go `ast.InternalSymbolNameDefault` ("default"). Kept private here so
 // this file does not depend on the constant's Rust name in the ast files.
-const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default";
 
 /// Go `func(location, message, args ...any) *ast.Diagnostic`.
 pub type NameResolverErrorFn =

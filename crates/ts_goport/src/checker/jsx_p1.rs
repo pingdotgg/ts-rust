@@ -394,7 +394,7 @@ impl Checker {
         let jsx_children_property_name = self.get_jsx_element_children_property_name(jsx_namespace);
         if !(attributes_type.is_some()
             && !self.is_type_any(attributes_type)
-            && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING
+            && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
             && !jsx_children_property_name.is_empty())
         {
             return TypeId::NIL;
@@ -526,7 +526,7 @@ impl Checker {
             let containing_element = node.parent().parent(); // Containing JSXElement
             let jsx_namespace = self.get_jsx_namespace_at(node);
             let mut children_prop_name = self.get_jsx_element_children_property_name(jsx_namespace);
-            if children_prop_name == INTERNAL_SYMBOL_NAME_MISSING {
+            if children_prop_name == INTERNAL_SYMBOL_NAME_MISSING.as_str() {
                 children_prop_name = "children".to_string();
             }
             let children_name_type = self.get_string_literal_type(&children_prop_name);
@@ -912,21 +912,25 @@ impl Checker {
                         );
                         self.report_diagnostic(diag, diagnostic_output.as_deref_mut());
                     } else {
-                        let target_is_optional = prop_name != INTERNAL_SYMBOL_NAME_MISSING && {
-                            let mut p = self
-                                .get_property_of_type(tuple_or_array_like_target_parts, &prop_name);
-                            if p.is_nil() {
-                                p = self.unknown_symbol;
-                            }
-                            p.flags().intersects(SymbolFlags::OPTIONAL)
-                        };
-                        let source_is_optional = prop_name != INTERNAL_SYMBOL_NAME_MISSING && {
-                            let mut p = self.get_property_of_type(source, &prop_name);
-                            if p.is_nil() {
-                                p = self.unknown_symbol;
-                            }
-                            p.flags().intersects(SymbolFlags::OPTIONAL)
-                        };
+                        let target_is_optional = prop_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+                            && {
+                                let mut p = self.get_property_of_type(
+                                    tuple_or_array_like_target_parts,
+                                    &prop_name,
+                                );
+                                if p.is_nil() {
+                                    p = self.unknown_symbol;
+                                }
+                                p.flags().intersects(SymbolFlags::OPTIONAL)
+                            };
+                        let source_is_optional = prop_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+                            && {
+                                let mut p = self.get_property_of_type(source, &prop_name);
+                                if p.is_nil() {
+                                    p = self.unknown_symbol;
+                                }
+                                p.flags().intersects(SymbolFlags::OPTIONAL)
+                            };
                         target_prop_type =
                             self.remove_missing_type(target_prop_type, target_is_optional);
                         source_prop_type = self.remove_missing_type(
@@ -1517,7 +1521,7 @@ impl Checker {
             let child_types: Vec<TypeId> =
                 self.check_jsx_children(opening_like_element.parent(), check_mode);
             if !has_spread_any_type
-                && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING
+                && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
                 && !jsx_children_property_name.is_empty()
             {
                 // Error if there is a attribute named "children" explicitly specified and children element.

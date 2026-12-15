@@ -1735,14 +1735,14 @@ impl Binder {
                 self.bind_anonymous_declaration(
                     node,
                     SymbolFlags::TYPE_LITERAL,
-                    INTERNAL_SYMBOL_NAME_TYPE,
+                    INTERNAL_SYMBOL_NAME_TYPE.as_str(),
                 );
             }
             SyntaxKind::ObjectLiteralExpression => {
                 self.bind_anonymous_declaration(
                     node,
                     SymbolFlags::OBJECT_LITERAL,
-                    INTERNAL_SYMBOL_NAME_OBJECT,
+                    INTERNAL_SYMBOL_NAME_OBJECT.as_str(),
                 );
             }
             SyntaxKind::FunctionExpression | SyntaxKind::ArrowFunction => {
@@ -2134,7 +2134,7 @@ impl Binder {
         self.bind_anonymous_declaration(
             node,
             SymbolFlags::OBJECT_LITERAL,
-            INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES,
+            INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES.as_str(),
         );
     }
 

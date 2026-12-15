@@ -1231,7 +1231,7 @@ impl Checker {
             return self.get_regular_type_of_literal_type(t);
         }
         let property_name = property_name_text(name);
-        if property_name != INTERNAL_SYMBOL_NAME_MISSING {
+        if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);
         }
         if is_expression(name) {

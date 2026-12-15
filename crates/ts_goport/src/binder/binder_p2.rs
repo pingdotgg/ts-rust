@@ -212,7 +212,11 @@ impl Binder {
             self.set_flow_node(node, current_flow);
         }
         if has_dynamic_name_in(node, d) {
-            self.bind_anonymous_declaration(node, symbol_flags, INTERNAL_SYMBOL_NAME_COMPUTED);
+            self.bind_anonymous_declaration(
+                node,
+                symbol_flags,
+                INTERNAL_SYMBOL_NAME_COMPUTED.as_str(),
+            );
         } else {
             self.declare_symbol_and_add_to_symbol_table(node, symbol_flags, symbol_excludes);
         }
@@ -341,7 +345,7 @@ impl Binder {
                 self.bind_anonymous_declaration(
                     node,
                     SymbolFlags::PROPERTY | SymbolFlags::ASSIGNMENT,
-                    INTERNAL_SYMBOL_NAME_COMPUTED,
+                    INTERNAL_SYMBOL_NAME_COMPUTED.as_str(),
                 );
                 self.add_late_bound_assignment_declaration_to_symbol(node, symbol);
             } else {

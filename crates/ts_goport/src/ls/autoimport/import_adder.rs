@@ -673,8 +673,8 @@ pub fn try_get_auto_importable_reference_from_type_node(
 // instead, which searches for names of re-exported defaults/namespaces in target files.
 fn get_name_for_exported_symbol(symbol: SymbolId, prefer_capitalized: bool) -> String {
     let symbol_name = symbol.name().as_str();
-    if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-        || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT
+    if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+        || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     {
         // Names for default exports:
         // - export default foo => foo

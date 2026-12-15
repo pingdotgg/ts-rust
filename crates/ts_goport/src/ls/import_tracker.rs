@@ -681,7 +681,8 @@ impl SearchesFromDirectImports<'_> {
     fn is_name_match(&self, name: &str) -> bool {
         // Use name of "default" even in `export =` case because we may have allowSyntheticDefaultImports
         name == self.export_symbol.name().as_str()
-            || self.export_kind != ExportKind::NAMED && name == INTERNAL_SYMBOL_NAME_DEFAULT
+            || self.export_kind != ExportKind::NAMED
+                && name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
     // Go: ls/importTracker.go:366 handleNamespaceImportLike (closure)
@@ -1000,7 +1001,7 @@ pub fn get_import_or_export_symbol(
         // (All imports returned from this function will be ignored anyway if we are in rename and this is a not a named export.)
         let imported_name = symbol_name_no_default(imported_symbol);
         if imported_name.is_empty()
-            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT
+            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
             || imported_name == symbol.name().as_str()
         {
             return Some(ImportExportSymbol {
