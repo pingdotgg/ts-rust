@@ -147,9 +147,11 @@ pub struct TypeParser<'c> {
 /// Go `EffectLinks`: the per-checker caches. A present key with a `None`
 /// value is a cached Go nil, as `LinkStore.TryGet` gives.
 ///
-/// PORT: the caches keep Go's keys and entries. The large node caches are
-/// `LinkStore`s, as rules ask about most nodes of a file. On the effect
-/// project these caches held about 110 MB in hash maps (effcache1).
+/// PORT: the caches keep Go's keys and entries, but
+/// `parse_effect_fn_opportunity` has only functions and
+/// `effect_yield_generator_function` only generator bodies. The large node
+/// caches are `LinkStore`s, as rules ask about most nodes of a file. On the
+/// effect project these caches held about 110 MB in hash maps (effcache1).
 #[derive(Default)]
 pub struct EffectLinks {
     pub type_at_location: LinkStore<TypeId>,
@@ -208,11 +210,11 @@ pub struct EffectLinks {
 
     pub effect_gen_call: FxHashMap<Node, Option<Rc<EffectGenCallResult>>>,
     pub effect_fn_call: FxHashMap<Node, Option<Rc<EffectFnCallResult>>>,
-    pub parse_effect_fn_opportunity: NodeOptCache<EffectFnOpportunityResult>,
+    pub parse_effect_fn_opportunity: FxHashMap<Node, Option<Rc<EffectFnOpportunityResult>>>,
     pub parse_pipe_call: FxHashMap<Node, Option<Rc<ParsedPipeCallResult>>>,
     pub execution_flow: FxHashMap<Node, Option<Rc<ExecutionFlow>>>,
     pub effect_context_flags: LinkStore<EffectContextFlags>,
-    pub effect_yield_generator_function: LinkStore<Node>,
+    pub effect_yield_generator_function: FxHashMap<Node, Node>,
 
     pub discover_packages_computed: bool,
     pub discover_packages_value: Vec<DiscoveredPackage>,
@@ -223,42 +225,6 @@ pub struct EffectLinks {
     pub expected_and_real_types: FxHashMap<Node, Rc<Vec<ExpectedAndRealType>>>,
     pub piping_flows_with_effect_fn: FxHashMap<Node, Rc<Vec<Rc<PipingFlow>>>>,
     pub piping_flows_without_effect_fn: FxHashMap<Node, Rc<Vec<Rc<PipingFlow>>>>,
-}
-
-/// Go `core.LinkStore[*ast.Node, *T]` for a cache that rules fill for
-/// nearly every node of a file and that is nil for most of them
-/// (`ParseEffectFnOpportunity`): a map holds the results that are not nil.
-pub struct NodeOptCache<T> {
-    cached: LinkStore<()>,
-    values: FxHashMap<Node, Rc<T>>,
-}
-
-impl<T> Default for NodeOptCache<T> {
-    fn default() -> Self {
-        Self {
-            cached: LinkStore::default(),
-            values: FxHashMap::default(),
-        }
-    }
-}
-
-impl<T> NodeOptCache<T> {
-    /// Go `store.TryGet(node)`: `None` when `node` is not cached.
-    #[must_use]
-    pub fn get(&self, node: Node) -> Option<Option<Rc<T>>> {
-        self.cached
-            .has(node)
-            .then(|| self.values.get(&node).cloned())
-    }
-
-    /// Go `*store.Get(node) = value`.
-    pub fn insert(&mut self, node: Node, value: Option<Rc<T>>) {
-        self.cached.get(node);
-        match value {
-            Some(value) => self.values.insert(node, value),
-            None => self.values.remove(&node),
-        };
-    }
 }
 
 /// Go `Cached(&tp.links.<field>, key, compute)`: the cached value, or
@@ -325,17 +291,8 @@ mod tests {
         let mut types: LinkStore<TypeId> = LinkStore::default();
         for node in nodes {
             assert!(types.try_get(node).is_none());
-            *types.get(node) = TypeId::NIL;
-            assert_eq!(types.try_get(node), Some(&TypeId::NIL));
-        }
-
-        let mut opt: NodeOptCache<u32> = NodeOptCache::default();
-        for node in nodes {
-            assert_eq!(opt.get(node), None);
-            opt.insert(node, Some(Rc::new(1)));
-            assert_eq!(opt.get(node), Some(Some(Rc::new(1))));
-            opt.insert(node, None);
-            assert_eq!(opt.get(node), Some(None));
+            types.set(node, TypeId::NIL);
+            assert_eq!(types.try_get(node), Some(TypeId::NIL));
         }
     }
 }

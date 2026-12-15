@@ -249,9 +249,10 @@ impl Checker {
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
             if links.resolved_type() == self.unknown_type {
-                let binding_pattern_type =
-                    self.get_type_from_binding_pattern(declaration.name(), false, false);
-                links.set_resolved_type(binding_pattern_type);
+                let binding_pattern_type = self.show_partly(|c| {
+                    c.get_type_from_binding_pattern(declaration.name(), false, false)
+                });
+                lazy::settle(|| links.set_resolved_type(binding_pattern_type));
             }
             let resolved_type = links.resolved_type();
             self.assign_binding_element_types(declaration.name(), resolved_type);
