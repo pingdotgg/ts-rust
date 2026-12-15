@@ -167,12 +167,11 @@ pub fn convert_to_ts_config(
     for f in config_parse_result.file_names() {
         let normalized_file_path =
             get_normalized_absolute_path(f, config_parse_result.get_current_directory());
-        let relative_path = get_relative_path_from_file(
-            &normalized_config_path,
+        files.push(serialize_compiler_option_path(
             &normalized_file_path,
+            &normalized_config_path,
             &compare_paths_options,
-        );
-        files.push(relative_path);
+        ));
     }
 
     // Serialize compiler options
@@ -365,9 +364,9 @@ fn serialize_compiler_options(
                         let mut rel_paths: Vec<String> = Vec::with_capacity(strs.len());
                         for s in strs {
                             let abs_path = get_normalized_absolute_path(s, &config_dir);
-                            rel_paths.push(get_relative_path_from_file(
-                                config_file_path,
+                            rel_paths.push(serialize_compiler_option_path(
                                 &abs_path,
+                                config_file_path,
                                 compare_paths_options,
                             ));
                         }
@@ -412,9 +411,9 @@ fn serialize_compiler_options(
                             let abs_path = get_normalized_absolute_path(s, &config_dir);
                             result.insert(
                                 name.to_string(),
-                                CompilerOptionsValue::String(get_relative_path_from_file(
-                                    config_file_path,
+                                CompilerOptionsValue::String(serialize_compiler_option_path(
                                     &abs_path,
+                                    config_file_path,
                                     compare_paths_options,
                                 )),
                             );
@@ -487,6 +486,26 @@ fn serialize_enum_value(
     }
     // Fallback: direct comparison
     get_name_of_compiler_option_value(value, enum_map)
+}
+
+// Go: tsoptions/showconfig.go:154 serializeCompilerOptionPath
+/// `value` relative to the config file, or `value` when the relative path
+/// looks rooted: another volume, or a file of the directory "^" ("^/a.ts").
+// PORT: also for the root files (showconfig.go:69), which Go does in place.
+fn serialize_compiler_option_path(
+    value: &str,
+    config_file_path: &str,
+    compare_paths_options: &ComparePathsOptions,
+) -> String {
+    relative_path_from_directory(
+        &get_directory_path(config_file_path),
+        value,
+        compare_paths_options.use_case_sensitive_file_names,
+    )
+    .map_or_else(
+        || value.to_string(),
+        |path| ensure_path_is_non_module_name(&path),
+    )
 }
 
 // Go: tsoptions/showconfig.go:176 addImpliedOptions

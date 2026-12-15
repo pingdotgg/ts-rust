@@ -9,7 +9,7 @@
 //!   `None`. `shouldContinueSearching()` is `is_none()`.
 //! - Go `*tracer` is `Option<Rc<RefCell<Tracer>>>`. The resolver shares it
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
-//! - Go `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`. Go
+//! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`. Go
 //!   embedding is nesting (`contents.fields.path_fields.exports.json_value`).
 //! - Go `*core.CompilerOptions` is `Rc<CompilerOptions>`. The state compares
 //!   it by pointer with the resolver options.
@@ -36,7 +36,7 @@ fn resolved_is_resolved(resolved: &Option<Resolved>) -> bool {
 }
 
 /// Go `(*packagejson.InfoCacheEntry).Exists` on a possibly nil entry.
-fn entry_exists(info: &Option<Rc<InfoCacheEntry>>) -> bool {
+fn entry_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
@@ -457,7 +457,7 @@ impl DefaultResolver {
     }
 
     // Go: module/resolver.go:408 GetPackageScopeForPath
-    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         ResolutionState::zero(self, self.compiler_options.clone())
             .get_package_scope_for_path(directory)
     }
@@ -1259,12 +1259,12 @@ impl ResolutionState<'_> {
     }
 
     // Go: module/resolver.go:707 getPackageScopeForPath
-    pub fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         let resolver = self.resolver;
         for_each_ancestor_directory_stopping_at_global_cache(
             &resolver.typings_location,
             directory,
-            |directory: &str| -> (Option<Rc<InfoCacheEntry>>, bool) {
+            |directory: &str| -> (Option<Arc<InfoCacheEntry>>, bool) {
                 let result = self.get_package_json_info(directory);
                 if result.is_some() {
                     return (result, true);
@@ -1533,7 +1533,7 @@ impl ResolutionState<'_> {
     // Go: module/resolver.go:876 loadModuleFromExports
     pub fn load_module_from_exports(
         &mut self,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
         ext: Extensions,
         subpath: &str,
     ) -> Option<Resolved> {
@@ -1612,7 +1612,7 @@ impl ResolutionState<'_> {
         extensions: Extensions,
         module_name: &str,
         lookup_table: &IndexMap<String, ExportsOrImports>,
-        scope: &Rc<InfoCacheEntry>,
+        scope: &Arc<InfoCacheEntry>,
         is_imports: bool,
     ) -> Option<Resolved> {
         if !module_name.ends_with('/') && !module_name.contains('*') {
@@ -1706,7 +1706,7 @@ impl ResolutionState<'_> {
         &mut self,
         extensions: Extensions,
         module_name: &str,
-        scope: &Rc<InfoCacheEntry>,
+        scope: &Arc<InfoCacheEntry>,
         is_imports: bool,
         target: &ExportsOrImports,
         subpath: &str,
@@ -2290,7 +2290,7 @@ impl ResolutionState<'_> {
             return continue_searching();
         }
 
-        let mut root_package_info: Option<Rc<InfoCacheEntry>> = None;
+        let mut root_package_info: Option<Arc<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
         let mut package_info = self.get_package_json_info(&candidate_directory);
         // But only if we're not respecting export maps (if we are, we might redirect around this location)

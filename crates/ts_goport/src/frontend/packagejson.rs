@@ -11,15 +11,16 @@
 //!   error. The resolver stores such a file with `Parseable == false` and
 //!   empty fields, so an invalid file acts like a file with no fields.
 //! - Go `any` in `JSONValue.Value` is the `JsonAny` enum.
-//! - Go `*collections.OrderedMap` is `Rc<IndexMap>`. Go slices and pointers
-//!   share their data on copy, so `Rc` keeps that.
+//! - Go `*collections.OrderedMap` is `Arc<IndexMap>`. Go slices and pointers
+//!   share their data on copy, so `Arc` keeps that.
 
 use crate::diagnostics::Message;
 use crate::frontend::json_shape::{Custom, Json};
+use crate::frontend::module::cache::{SharedMap, key_hash};
 use crate::frontend::prelude::*;
+use crate::switch::OfThreads;
 use goport_util::json_struct;
-use std::cell::OnceCell;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 // ---------------------------------------------------------------------------
 // jsonvalue.go
@@ -73,10 +74,10 @@ pub enum JsonAny {
     String(String),
     Number(f64),
     Bool(bool),
-    Array(Rc<Vec<JSONValue>>),
-    Object(Rc<IndexMap<String, JSONValue>>),
-    ExportsArray(Rc<Vec<ExportsOrImports>>),
-    ExportsObject(Rc<IndexMap<String, ExportsOrImports>>),
+    Array(Arc<Vec<JSONValue>>),
+    Object(Arc<IndexMap<String, JSONValue>>),
+    ExportsArray(Arc<Vec<ExportsOrImports>>),
+    ExportsObject(Arc<IndexMap<String, ExportsOrImports>>),
 }
 
 // Go: jsonvalue.go:41 JSONValue
@@ -172,11 +173,11 @@ impl JSONValue {
     ) -> Result<(), JsonError> {
         fn read<T: UnmarshalerFrom + Default>(
             dec: &mut JsonDecoder<'_>,
-            wrap: fn(Rc<T>) -> JsonAny,
+            wrap: fn(Arc<T>) -> JsonAny,
         ) -> Result<JsonAny, JsonError> {
             let mut v = T::default();
             json_unmarshal_decode(dec, &mut v)?;
-            Ok(wrap(Rc::new(v)))
+            Ok(wrap(Arc::new(v)))
         }
         let v = self;
         match dec.peek_kind() {
@@ -804,12 +805,12 @@ static TYPE_SCRIPT_VERSION: LazyLock<Version> =
 
 // Go: cache.go:15 PackageJson
 // PORT: Go `sync.Once` plus the `versionPaths` and `versionTraces` fields is
-// one `OnceCell`. Go embeds `Fields`; `Deref` promotes it.
+// one `OnceLock`. Go embeds `Fields`; `Deref` promotes it.
 #[derive(Clone, Debug, Default)]
 pub struct PackageJson {
     pub fields: Fields,
     pub parseable: bool,
-    pub version_paths: OnceCell<(VersionPaths, Vec<DiagnosticAndArgs>)>,
+    pub version_paths: OnceLock<(VersionPaths, Vec<DiagnosticAndArgs>)>,
 }
 
 impl std::ops::Deref for PackageJson {
@@ -897,7 +898,7 @@ impl PackageJson {
                 let version_paths = VersionPaths {
                     version: key.clone(),
                     paths_json: Some(paths_json.clone()),
-                    paths: OnceCell::new(),
+                    paths: OnceLock::new(),
                 };
                 return (version_paths, version_traces);
             }
@@ -914,12 +915,12 @@ impl PackageJson {
 
 // Go: cache.go:88 VersionPaths
 // PORT: Go caches `paths` through a pointer field. Copies made before the
-// first `GetPaths` call do not share the cache; `OnceCell` clones the same.
+// first `GetPaths` call do not share the cache; `OnceLock` clones the same.
 #[derive(Clone, Debug, Default)]
 pub struct VersionPaths {
     pub version: String,
-    paths_json: Option<Rc<IndexMap<String, JSONValue>>>,
-    paths: OnceCell<IndexMap<String, Option<Vec<String>>>>,
+    paths_json: Option<Arc<IndexMap<String, JSONValue>>>,
+    paths: OnceLock<IndexMap<String, Option<Vec<String>>>>,
 }
 
 impl VersionPaths {
@@ -958,13 +959,13 @@ impl VersionPaths {
 }
 
 // Go: cache.go:182 InfoCacheEntry
-// PORT: Go `*InfoCacheEntry` is `Rc<InfoCacheEntry>`; a nil entry is `None`
+// PORT: Go `*InfoCacheEntry` is `Arc<InfoCacheEntry>`; a nil entry is `None`
 // at the call site, so the nil-receiver checks are gone.
 #[derive(Clone, Debug, Default)]
 pub struct InfoCacheEntry {
     pub package_directory: String,
     pub directory_exists: bool,
-    pub contents: Option<Rc<PackageJson>>,
+    pub contents: Option<Arc<PackageJson>>,
 }
 
 impl InfoCacheEntry {
@@ -976,7 +977,7 @@ impl InfoCacheEntry {
 
     // Go: cache.go:192 GetContents
     #[must_use]
-    pub fn get_contents(&self) -> Option<&Rc<PackageJson>> {
+    pub fn get_contents(&self) -> Option<&Arc<PackageJson>> {
         self.contents.as_ref()
     }
 
@@ -999,11 +1000,14 @@ impl InfoCacheEntry {
     // shallow copy when they diverge.
     // See https://github.com/microsoft/TypeScript/pull/50740.
     #[must_use]
-    pub fn with_package_directory(self: &Rc<Self>, package_directory: &str) -> Rc<InfoCacheEntry> {
+    pub fn with_package_directory(
+        self: &Arc<Self>,
+        package_directory: &str,
+    ) -> Arc<InfoCacheEntry> {
         if self.package_directory == package_directory {
             return self.clone();
         }
-        Rc::new(InfoCacheEntry {
+        Arc::new(InfoCacheEntry {
             package_directory: package_directory.to_string(),
             directory_exists: self.directory_exists,
             contents: self.contents.clone(),
@@ -1011,51 +1015,20 @@ impl InfoCacheEntry {
     }
 }
 
-/// A package.json read that a parse worker made first in the program load,
-/// before the loader's cache has an entry for it (`InfoCache::add_pending`).
-// PORT: not in Go. Go's parse tasks share the resolver's one cache, so the
-// first read of a load is the cache entry. A worker's entry has `Rc`
-// contents on the worker's thread, so the loader keeps the text and parses
-// it only when a lookup asks for the entry (`InfoCache::get`).
-#[derive(Clone, Debug)]
-pub struct PendingInfo {
-    pub package_directory: String,
-    pub directory_exists: bool,
-    /// The text of the package.json. `None`: it does not exist.
-    pub text: Option<Box<str>>,
-}
-
-impl PendingInfo {
-    /// The cache entry of the read, with the text parsed as Go
-    /// `getPackageJsonInfo` parses it (module/resolver.go:1776).
-    fn into_entry(self) -> Rc<InfoCacheEntry> {
-        let contents = self.text.map(|text| {
-            let parsed = parse(&go_string_bytes(&text));
-            let parseable = parsed.is_ok();
-            Rc::new(PackageJson {
-                fields: parsed.unwrap_or_default(),
-                parseable,
-                ..Default::default()
-            })
-        });
-        Rc::new(InfoCacheEntry {
-            package_directory: self.package_directory,
-            directory_exists: self.directory_exists,
-            contents,
-        })
-    }
-}
-
 // Go: cache.go:219 InfoCache
 // PORT: Go `collections.SyncMap` is a `RefCell` map. The cache is shared as
-// `Rc<InfoCache>`, so its methods take `&self`.
-#[derive(Debug, Default)]
+// `Rc<InfoCache>`, so its methods take `&self`. The parse tasks of a Go load
+// share one cache. Here each thread of a load has its own, and what one reads
+// goes into `shared` too (`share`), so the load parses each package.json once.
+#[derive(Default)]
 pub struct InfoCache {
-    cache: RefCell<FxHashMap<Path, Rc<InfoCacheEntry>>>,
-    /// PORT: not in Go. The reads of the parse workers that no lookup has
-    /// asked for yet (`add_pending`). They are not entries: `get` makes the
-    /// entry, and `range` and `contains_key` do not see them.
-    pending: RefCell<FxHashMap<Path, PendingInfo>>,
+    cache: RefCell<FxHashMap<Path, Arc<InfoCacheEntry>>>,
+    /// The entries of all threads of the load that runs now.
+    shared: RefCell<Option<OfThreads<SharedInfoCache>>>,
+    /// What only the parse workers of an earlier load read (`end_load`). `range`
+    /// and `contains_key` do not see it, nor `shared`: `get` makes the entry of
+    /// this cache.
+    pending: RefCell<FxHashMap<Path, Arc<InfoCacheEntry>>>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
 }
@@ -1064,22 +1037,40 @@ pub struct InfoCache {
 #[must_use]
 pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
     InfoCache {
-        cache: RefCell::new(FxHashMap::default()),
-        pending: RefCell::new(FxHashMap::default()),
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
+        ..Default::default()
+    }
+}
+
+/// The package.json entries of the threads of one load, by path (`InfoCache`).
+#[derive(Default)]
+pub struct SharedInfoCache(SharedMap<Path, Arc<InfoCacheEntry>>);
+
+impl SharedInfoCache {
+    fn get(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        self.0.shard(key_hash(key)).get(key).cloned()
+    }
+
+    /// `InfoCache::set`: the first stored entry wins and is returned.
+    fn set(&self, key: &Path, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
+        self.0
+            .shard(key_hash(key))
+            .entry(key.clone())
+            .or_insert(info)
+            .clone()
     }
 }
 
 // Go: packagejson/cache.go:230 (*InfoCache).Clone (ts#64519)
 /// A new cache table with the entries of this one. The entries are shared;
 /// later entries of either cache are not in the other.
-// PORT: the pending reads of the parse workers (`add_pending`) are copied
-// too: Go's cache already holds them as entries.
+// PORT: the pending entries are copied too: Go's cache already holds them.
 impl Clone for InfoCache {
     fn clone(&self) -> Self {
         InfoCache {
             cache: RefCell::new(self.cache.borrow().clone()),
+            shared: RefCell::default(),
             pending: RefCell::new(self.pending.borrow().clone()),
             current_directory: self.current_directory.clone(),
             use_case_sensitive_file_names: self.use_case_sensitive_file_names,
@@ -1088,15 +1079,49 @@ impl Clone for InfoCache {
 }
 
 impl InfoCache {
+    /// Starts the part of this thread in a load whose threads share `shared`.
+    // PORT: not in Go.
+    pub fn share(&self, shared: OfThreads<SharedInfoCache>) {
+        *self.shared.borrow_mut() = Some(shared);
+    }
+
+    /// Ends the load, on the loading thread. A later lookup (Go
+    /// `Program.GetPackageJsonInfo`) still finds what a worker read.
+    // PORT: not in Go.
+    pub fn end_load(&self) {
+        let Some(shared) = self.shared.take() else {
+            return;
+        };
+        let cache = self.cache.borrow();
+        let mut pending = self.pending.borrow_mut();
+        for (key, entry) in shared.0.take() {
+            if !cache.contains_key(&key) {
+                pending.entry(key).or_insert(entry);
+            }
+        }
+    }
+
+    /// The entry of `key` that this cache does not have itself.
+    fn find_shared(&self, key: &Path) -> Option<Arc<InfoCacheEntry>> {
+        let mut pending = self.pending.borrow_mut();
+        let entry = if pending.is_empty() {
+            None
+        } else {
+            pending.remove(key)
+        };
+        let entry = entry.or_else(|| self.shared.borrow().as_ref()?.get(key));
+        #[cfg(test)]
+        FOUND_SHARED.with(|count| count.set(count.get() + usize::from(entry.is_some())));
+        entry
+    }
+
     // Go: cache.go:247 Get
-    // PORT: a pending read of the key (`add_pending`) becomes its entry
-    // here, as Go's cache holds the first read of the load.
     // PERF (modpath1): the lookup uses the key text, which is
     // `package_json_path` itself for a rooted normal name on a
     // case-sensitive file system (`to_path_cow`, Go `PathKey`), so a hit
     // copies nothing.
     #[must_use]
-    pub fn get(&self, package_json_path: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get(&self, package_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         let key = Path::find(&to_path_cow(
             package_json_path,
             &self.current_directory,
@@ -1105,22 +1130,8 @@ impl InfoCache {
         if let Some(entry) = self.cache.borrow().get(&key) {
             return Some(entry.clone());
         }
-        if self.pending.borrow().is_empty() {
-            return None;
-        }
-        let pending = self.pending.borrow_mut().remove(&key)?;
-        let entry = pending.into_entry();
+        let entry = self.find_shared(&key)?;
         Some(self.cache.borrow_mut().entry(key).or_insert(entry).clone())
-    }
-
-    /// PORT: not in Go. Keeps `read`, a parse worker's first read of
-    /// `package_json_path` in the program load, for `get`, unless the cache
-    /// has an entry or a pending read for the key: Go `Set` keeps the first.
-    pub fn add_pending(&self, package_json_path: &str, read: PendingInfo) {
-        let key = self.key(package_json_path);
-        if !self.cache.borrow().contains_key(&key) {
-            self.pending.borrow_mut().entry(key).or_insert(read);
-        }
     }
 
     /// PORT: not in Go. The key of `package_json_path` (the `toPath` of
@@ -1141,39 +1152,24 @@ impl InfoCache {
     }
 
     // Go: cache.go:254 Set
-    // PORT: Go `LoadOrStore`: the first stored entry wins and is returned.
-    // A pending read of the key (`add_pending`) is a parse worker's read
-    // from earlier in the load, which Go's shared cache stored first, so it
-    // becomes the entry and `info` is dropped. The one caller
-    // (`get_package_json_info`, module/resolver.go:1985) calls `get` first,
-    // which takes the pending read, and adds no pending read between its
-    // `get` and `set`, so it never meets one here.
-    pub fn set(&self, package_json_path: &str, info: Rc<InfoCacheEntry>) -> Rc<InfoCacheEntry> {
-        let key = to_path(
-            package_json_path,
-            &self.current_directory,
-            self.use_case_sensitive_file_names,
-        );
-        let pending = if self.pending.borrow().is_empty() {
-            None
-        } else {
-            self.pending.borrow_mut().remove(&key)
+    // PORT: Go `LoadOrStore`: the first stored entry wins and is returned, also
+    // when another thread of the load stored it.
+    pub fn set(&self, package_json_path: &str, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
+        let key = self.key(package_json_path);
+        let info = match (self.find_shared(&key), &*self.shared.borrow()) {
+            (Some(first), _) => first,
+            (None, Some(shared)) => shared.set(&key, info),
+            (None, None) => info,
         };
-        let mut cache = self.cache.borrow_mut();
-        let entry = cache.entry(key);
-        match pending {
-            Some(pending) => entry.or_insert_with(|| pending.into_entry()),
-            None => entry.or_insert(info),
-        }
-        .clone()
+        self.cache.borrow_mut().entry(key).or_insert(info).clone()
     }
 
     // Go: cache.go:259 Range
     // PORT: Go `SyncMap.Range` allows writes to the map from `f`. The entries
     // are copied first, so `f` can call `set` without a `RefCell` panic. The
     // order is not defined, as in Go. The cache holds no nil entry.
-    pub fn range(&self, mut f: impl FnMut(&Path, &Rc<InfoCacheEntry>) -> bool) {
-        let entries: Vec<(Path, Rc<InfoCacheEntry>)> = self
+    pub fn range(&self, mut f: impl FnMut(&Path, &Arc<InfoCacheEntry>) -> bool) {
+        let entries: Vec<(Path, Arc<InfoCacheEntry>)> = self
             .cache
             .borrow()
             .iter()
@@ -1189,25 +1185,41 @@ impl InfoCache {
     /// Drops every entry (`module::Caches::release`).
     // PORT: not in Go. Go's GC frees the cache with its last resolver.
     pub fn clear(&self) {
-        let entries = std::mem::take(&mut *self.cache.borrow_mut());
-        let pending = std::mem::take(&mut *self.pending.borrow_mut());
-        drop(entries);
-        drop(pending);
+        let entries = self.cache.take();
+        let pending = self.pending.take();
+        let shared = self.shared.take();
+        drop((entries, pending, shared));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The entries that the caches on this thread took from other threads.
+    static FOUND_SHARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The entries that the caches on this thread took from other threads so far.
+#[cfg(test)]
+pub(crate) fn found_shared() -> usize {
+    FOUND_SHARED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
 mod info_cache_tests {
     use super::*;
 
-    /// A parse worker's read of the package.json `{ "name": name }` in
-    /// `/p/<dir>` (`InfoCache::add_pending`).
-    fn read(dir: &str, name: &str) -> PendingInfo {
-        PendingInfo {
+    /// The entry of the package.json `{ "name": name }` in `/p/<dir>`.
+    fn read(dir: &str, name: &str) -> Arc<InfoCacheEntry> {
+        let fields = parse(format!(r#"{{ "name": "{name}" }}"#).as_bytes()).unwrap();
+        Arc::new(InfoCacheEntry {
             package_directory: format!("/p/{dir}"),
             directory_exists: true,
-            text: Some(format!(r#"{{ "name": "{name}" }}"#).into()),
-        }
+            contents: Some(Arc::new(PackageJson {
+                fields,
+                parseable: true,
+                ..Default::default()
+            })),
+        })
     }
 
     /// The `name` field of the package.json of `entry`.
@@ -1218,27 +1230,35 @@ mod info_cache_tests {
 
     // followups32: Go `InfoCache.Set` (packagejson/cache.go:190
     // `LoadOrStore`) keeps the first stored entry, and Go's parse tasks
-    // store their reads in that one cache. A pending read is a parse
-    // worker's read from earlier in the load, so a later `set` of its key
-    // gets the worker's entry and drops its own, and the pending read goes.
-    // With no pending read, `set` stores its entry, and a later pending
-    // read of the key is not kept. A `get` takes a pending read first.
+    // store their reads in that one cache. A pending entry is a parse
+    // worker's read of an earlier load (`end_load`), so a later `set` of its
+    // key gets the worker's entry and drops its own, and the pending entry
+    // goes. With no pending entry, `set` stores its entry, and a worker's later
+    // read of the key is not kept. A `get` takes a pending entry first.
     #[test]
     fn set_keeps_a_pending_read_as_the_first_entry() {
         let cache = new_info_cache("/p", true);
-        cache.add_pending("/p/a/package.json", read("a", "a-worker"));
-        let stored = cache.set("/p/a/package.json", read("a", "a-set").into_entry());
+        let load = |file_name: &str, entry: Arc<InfoCacheEntry>| {
+            let shared = OfThreads::new(SharedInfoCache::default());
+            cache.share(shared.clone());
+            let worker = new_info_cache("/p", true);
+            worker.share(shared);
+            worker.set(file_name, entry);
+            cache.end_load();
+        };
+        load("/p/a/package.json", read("a", "a-worker"));
+        let stored = cache.set("/p/a/package.json", read("a", "a-set"));
         assert_eq!(name(&stored).as_deref(), Some("a-worker"));
         let got = cache.get("/p/a/package.json").expect("the entry of a");
-        assert!(Rc::ptr_eq(&got, &stored), "set stores the pending read");
+        assert!(Arc::ptr_eq(&got, &stored), "set stores the pending read");
         assert!(
             cache.pending.borrow().is_empty(),
             "set takes the pending read"
         );
 
-        let stored = cache.set("/p/b/package.json", read("b", "b-set").into_entry());
+        let stored = cache.set("/p/b/package.json", read("b", "b-set"));
         assert_eq!(name(&stored).as_deref(), Some("b-set"));
-        cache.add_pending("/p/b/package.json", read("b", "b-worker"));
+        load("/p/b/package.json", read("b", "b-worker"));
         assert!(
             cache.pending.borrow().is_empty(),
             "the entry of b came first"
@@ -1246,10 +1266,10 @@ mod info_cache_tests {
         let got = cache.get("/p/b/package.json").expect("the entry of b");
         assert_eq!(name(&got).as_deref(), Some("b-set"));
 
-        cache.add_pending("/p/c/package.json", read("c", "c-worker"));
+        load("/p/c/package.json", read("c", "c-worker"));
         let got = cache.get("/p/c/package.json").expect("the entry of c");
-        let stored = cache.set("/p/c/package.json", read("c", "c-set").into_entry());
-        assert!(Rc::ptr_eq(&got, &stored), "get stored the pending read");
+        let stored = cache.set("/p/c/package.json", read("c", "c-set"));
+        assert!(Arc::ptr_eq(&got, &stored), "get stored the pending read");
         assert_eq!(name(&stored).as_deref(), Some("c-worker"));
 
         let mut entries = 0;

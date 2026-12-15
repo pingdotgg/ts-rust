@@ -70,6 +70,8 @@ pub struct FileLoader {
     pub root_tasks: Vec<SubTask>,
     /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
     pub root_diagnostics: Vec<Rc<ProcessingDiagnostic>>,
+    /// The root files from this index on got no stat (`missing_listed_root`).
+    first_listed_root: usize,
 
     pub total_file_count: Cell<i32>,
     pub lib_file_count: Cell<i32>,
@@ -278,6 +280,7 @@ pub fn process_all_program_files(
             root_files.len() + compiler_options.lib.as_ref().map_or(0, Vec::len),
         ),
         root_diagnostics: Vec::new(),
+        first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
         content_mapper_extensions: opts.config.content_mapper_extensions(),
@@ -353,8 +356,17 @@ pub fn process_all_program_files(
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
             let early = super::files_parser::early_shared_resolution(&loader);
-            roots_are_listed = early.is_some();
+            // A redirect of a project reference comes after Go's stat.
+            roots_are_listed = early.is_some()
+                && loader
+                    .opts
+                    .config
+                    .resolved_project_reference_paths()
+                    .is_empty();
             let shared = early.unwrap_or_default();
+            resolver
+                .package_json_info_cache
+                .share(shared.package_jsons.clone());
             resolver.caches.shared = Some(SharedResolutionLink {
                 cache: shared.clone(),
                 publish: false,
@@ -393,13 +405,12 @@ pub fn process_all_program_files(
         )
     });
     // PERF: an early pool starts right after the config parse. So the glob
-    // listed its files just now, and Go's stat of each says that it exists.
-    // VS Code has 7,000: 10 ms.
-    let first_listed = if roots_are_listed {
-        root_files.len() - config.globbed_file_names().len()
-    } else {
-        root_files.len()
-    };
+    // listed its files just now, and a file that can be read needs no stat.
+    // The others get it later (`missing_listed_root`). VS Code has 7,000
+    // files: 10 ms.
+    if roots_are_listed {
+        loader.first_listed_root -= config.globbed_file_names().len();
+    }
     for (index, root_file) in root_files.iter().enumerate() {
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
@@ -407,7 +418,7 @@ pub fn process_all_program_files(
         loader.add_root_file_task(
             root_file,
             reference_text,
-            index >= first_listed,
+            index >= loader.first_listed_root,
             None,
             new_file_include_reason(
                 FileIncludeKind::ROOT_FILE,
@@ -474,15 +485,13 @@ pub fn process_all_program_files(
     }
 
     // The parse workers have ended: the program resolver's package.json
-    // cache keeps the package.json texts that they read first and the
-    // loader did not take, and parses one only when a lookup asks for it.
-    if let Some(shared) = &loader.shared_resolution
-        && let Some(resolver) = loader
-            .resolver
-            .as_ref()
-            .and_then(|resolver| resolver.as_default_resolver())
+    // cache keeps what only they read.
+    if let Some(resolver) = loader
+        .resolver
+        .as_ref()
+        .and_then(|resolver| resolver.as_default_resolver())
     {
-        shared.end_package_json_reads(&resolver.package_json_info_cache);
+        resolver.package_json_info_cache.end_load();
     }
 
     // PORT: Go ts#64519 keeps the loader and the host in a
@@ -938,6 +947,37 @@ impl FileLoader {
                 ));
         }
         self.root_tasks.push(root_task);
+    }
+
+    /// The diagnostic of `task`, which has no file, when it is a root file
+    /// that got no stat (`first_listed_root`): the stat of
+    /// `add_root_file_task` comes now. A listed file is not always there: its
+    /// name can have a backslash or bytes that are not UTF-8, or its
+    /// directory allows no access.
+    // PORT: not in Go.
+    pub fn missing_listed_root(&self, task: &ParseTask) -> Option<Rc<ProcessingDiagnostic>> {
+        let reason = task.include_reason.as_ref()?;
+        let FileIncludeData::Index(index) = reason.data else {
+            return None;
+        };
+        let index = index as usize;
+        // A `FailedLookup` has its diagnostic already.
+        if task.kind != TaskKind::File
+            || reason.kind != FileIncludeKind::ROOT_FILE
+            || index < self.first_listed_root
+        {
+            return None;
+        }
+        let reference_text = self.opts.config.root_file_name_for_diagnostic(index);
+        let (_, diagnostic) =
+            self.get_source_file_from_reference(&task.normalized_file_path, reference_text, false);
+        diagnostic.map(|diagnostic| {
+            new_explaining_processing_diagnostic(
+                task.include_reason.clone(),
+                diagnostic.message,
+                diagnostic.args,
+            )
+        })
     }
 
     // Go: fileloader.go:278 (*fileLoader).addAutomaticTypeDirectiveTasks
@@ -1884,19 +1924,19 @@ impl FileLoader {
     /// (`take_file_load`), once per log (`noted_worker_logs`): the
     /// package.json lookups for the build info, and the `tsc -b` stat
     /// lookups for the build host's cache, as the resolver notes a shared
-    /// answer that it reads. True when it noted the package.json lookups.
+    /// answer that it reads.
     // PORT: not in Go (loadpar1).
     pub(crate) fn note_worker_logs(
         &self,
         package_jsons: &Arc<[PackageJsonLookup]>,
         lookups: &Option<Arc<[StatLookup]>>,
-    ) -> bool {
+    ) {
         let Some(resolver) = self
             .resolver
             .as_ref()
             .and_then(|resolver| resolver.as_default_resolver())
         else {
-            return false;
+            return;
         };
         let new = |logs: *const ()| self.noted_worker_logs.borrow_mut().insert(logs as usize);
         if let Some(lookups) = lookups
@@ -1905,11 +1945,9 @@ impl FileLoader {
         {
             resolver.caches.note_worker_lookups(&Some(lookups.clone()));
         }
-        let first = !package_jsons.is_empty() && new(Arc::as_ptr(package_jsons).cast());
-        if first {
+        if !package_jsons.is_empty() && new(Arc::as_ptr(package_jsons).cast()) {
             resolver.caches.note_worker_package_jsons(package_jsons);
         }
-        first
     }
 
     /// Counts a file of the program (Go totalFileCount, libFileCount).
@@ -1917,23 +1955,6 @@ impl FileLoader {
         self.total_file_count.set(self.total_file_count.get() + 1);
         self.lib_file_count
             .set(self.lib_file_count.get() + i32::from(is_lib));
-    }
-
-    /// Keeps the package.json reads of the package scope walk of a file's
-    /// metadata that a parse worker made in the program resolver's cache
-    /// (`Caches::adopt_worker_package_jsons`), when the load takes the
-    /// metadata (`take_file_load`). The cache parses a read only when
-    /// a lookup asks for it.
-    // PORT: not in Go (loadpar1). Go finds the metadata with the program's
-    // resolver (fileloader.go:389).
-    pub(crate) fn adopt_worker_package_jsons(&self, package_jsons: &[PackageJsonLookup]) {
-        if let Some(resolver) = self
-            .resolver
-            .as_ref()
-            .and_then(|resolver| resolver.as_default_resolver())
-        {
-            resolver.adopt_worker_package_jsons(package_jsons);
-        }
     }
 
     // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
@@ -3413,10 +3434,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     }
 
     // The parse workers find the package scope of each file for its
-    // metadata, and the loader keeps the package.json reads of that walk
-    // in the program resolver's cache when it takes the metadata
-    // (`Caches::adopt_worker_package_jsons`), as the Go loader finds the
-    // metadata with the program's resolver (fileloader.go:389,
+    // metadata, and the program resolver's cache finds the package.json
+    // files that this walk read (`InfoCache::share`), as the Go loader finds
+    // the metadata with the program's resolver (fileloader.go:389,
     // module/resolver.go:1755 getPackageJsonInfo, packagejson/cache.go:190
     // Set keeps the first). A lookup on the loading thread after the load
     // (Go `Program.GetPackageJsonInfo`, compiler/program.go:157) finds what
@@ -3447,7 +3467,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let workers = super::super::files_parser::parse_workers_enabled();
         for prep in [true, false] {
             set_load_prep(Some(prep));
-            let before = crate::frontend::module::cache::adopted_package_jsons();
+            let before = crate::frontend::packagejson::found_shared();
             let (processed, dir, cwd) =
                 load_with_workers(&format!("keeps_package_jsons_{prep}"), tsconfig, &files);
             for path in ["package.json", "node_modules/lib/package.json"] {
@@ -3474,7 +3494,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 name(&format!("{cwd}/src")),
                 name(&format!("{real}/node_modules/lib")),
             );
-            let adopted = crate::frontend::module::cache::adopted_package_jsons() - before;
+            let found = crate::frontend::packagejson::found_shared() - before;
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(
                 names,
@@ -3482,19 +3502,18 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 "prep {prep}"
             );
             if prep && workers {
-                assert!(adopted > 0, "no worker package.json taken");
+                assert!(found > 0, "no worker package.json taken");
             }
         }
         set_load_prep(None);
     }
 
-    // followups32: when the loader takes a file's metadata from its parse
-    // worker, it keeps the package.json reads of the worker's package scope
-    // walk in the program resolver's cache (`Caches::adopt_worker_package_jsons`),
-    // so its own lookups later in the load find them and do not read the
-    // files again, as the Go loader finds the metadata with the program's
-    // resolver (fileloader.go:389, module/resolver.go:1755
-    // getPackageJsonInfo, packagejson/cache.go:190 Set). The loader takes the
+    // followups32: the program resolver's cache finds what a worker's package
+    // scope walk read for the metadata of a file (`InfoCache::share`), so the
+    // loader's own lookups later in the load do not read the files again, as
+    // the Go loader finds the metadata with the program's resolver
+    // (fileloader.go:389, module/resolver.go:1755 getPackageJsonInfo,
+    // packagejson/cache.go:190 Set). The loader takes the
     // package scope of `src` with the load of `src/a.ts`. Its own lookup of
     // the scope after the load reads no file.
     #[test]
@@ -3531,10 +3550,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             },
         );
         set_load_prep(Some(true));
-        let before = crate::frontend::module::cache::adopted_package_jsons();
+        let before = crate::frontend::packagejson::found_shared();
         let (processed, dir, cwd) =
             load_with_workers_on("no_package_json_reads", tsconfig, &files, fs);
-        let adopted = crate::frontend::module::cache::adopted_package_jsons() - before;
         set_load_prep(None);
         let _ = std::fs::remove_dir_all(&dir);
         let resolver = processed
@@ -3543,8 +3561,9 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             .and_then(|resolver| resolver.as_default_resolver())
             .expect("the default resolver");
         let cache = &resolver.package_json_info_cache;
-        assert!(adopted > 0, "no worker package.json taken");
         let entry = cache.get(&format!("{cwd}/package.json"));
+        let found = crate::frontend::packagejson::found_shared() - before;
+        assert!(found > 0, "no worker package.json taken");
         assert!(
             entry.is_some_and(|entry| entry.exists()),
             "the loader's cache has no package scope of src"
@@ -3644,11 +3663,10 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
     }
 
     // lazypj1: the parse workers also read package.json files for the
-    // module answers that the loader takes. At the end of the load those
-    // reads go into the program resolver's cache, which parses one only
-    // when a lookup asks for it (`SharedResolutionCache::end_package_json_reads`,
-    // `InfoCache::get`), as Go's parse tasks put every read into the
-    // resolver's one cache (module/resolver.go:1755 getPackageJsonInfo,
+    // module answers that the loader takes. The program resolver's cache
+    // finds those too, also after the load (`InfoCache::end_load`), as Go's
+    // parse tasks put every read into the resolver's one cache
+    // (module/resolver.go:1755 getPackageJsonInfo,
     // packagejson/cache.go:190 Set keeps the first). The package.json of
     // `lib` is in no file's package scope (its types are under `sub`, which
     // has its own package.json), so only the answer for "lib" reads it. A
@@ -4341,7 +4359,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         fn get_resolution_data(&self) -> Rc<ResolutionData> {
             self.0.get_resolution_data()
         }
-        fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+        fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
             self.0.get_package_scope_for_path(directory)
         }
         fn package_json_cache_entries(

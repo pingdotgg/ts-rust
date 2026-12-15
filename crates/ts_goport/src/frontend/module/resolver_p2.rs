@@ -15,7 +15,7 @@
 //!   Its methods take `&mut self`.
 //! - Go `*tracer` is `Option<Rc<RefCell<Tracer>>>`. The resolver shares it
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
-//! - Go `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`.
+//! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`.
 //!   Go embedding is nesting (`contents.fields.path_fields.exports`).
 //! - Go `*ResolvedModule` and `*ResolvedTypeReferenceDirective` results are
 //!   owned values. The functions here never return nil for them.
@@ -44,7 +44,7 @@ fn is_resolved(resolved: &Option<Resolved>) -> bool {
 }
 
 /// Go `(*packagejson.InfoCacheEntry).Exists` on a possibly nil entry.
-fn info_exists(info: &Option<Rc<InfoCacheEntry>>) -> bool {
+fn info_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
@@ -838,7 +838,7 @@ impl ResolutionState<'_> {
         candidate: &str,
         consider_package_json: bool,
     ) -> Option<Resolved> {
-        let mut package_info: Option<Rc<InfoCacheEntry>> = None;
+        let mut package_info: Option<Arc<InfoCacheEntry>> = None;
         if consider_package_json {
             package_info = self.get_package_json_info(candidate);
         }
@@ -851,7 +851,7 @@ impl ResolutionState<'_> {
         &mut self,
         ext: Extensions,
         candidate: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> Option<Resolved> {
         let mut package_file = String::new();
         let mut version_paths = VersionPaths::default();
@@ -1058,7 +1058,7 @@ impl ResolutionState<'_> {
     pub fn get_package_file(
         &mut self,
         extensions: Extensions,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> (String, bool) {
         if !info_exists(package_info) {
             return (String::new(), false);
@@ -1102,7 +1102,10 @@ impl ResolutionState<'_> {
     }
 
     // Go: module/resolver.go:1985 getPackageJsonInfo
-    pub fn get_package_json_info(&mut self, package_directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get_package_json_info(
+        &mut self,
+        package_directory: &str,
+    ) -> Option<Arc<InfoCacheEntry>> {
         let package_json_path = combine_paths(package_directory, &["package.json"]);
 
         if let Some(existing) = self
@@ -1140,10 +1143,10 @@ impl ResolutionState<'_> {
             let parseable = parsed.is_ok();
             let package_json_content = parsed.unwrap_or_default();
             trace_write!(self, diag::Found_package_json_at_0, &package_json_path);
-            let result = Rc::new(InfoCacheEntry {
+            let result = Arc::new(InfoCacheEntry {
                 package_directory: package_directory.to_string(),
                 directory_exists: true,
-                contents: Some(Rc::new(PackageJson {
+                contents: Some(Arc::new(PackageJson {
                     fields: package_json_content,
                     parseable,
                     ..Default::default()
@@ -1161,7 +1164,7 @@ impl ResolutionState<'_> {
             }
             let stored = self.resolver.package_json_info_cache.set(
                 &package_json_path,
-                Rc::new(InfoCacheEntry {
+                Arc::new(InfoCacheEntry {
                     package_directory: package_directory.to_string(),
                     directory_exists,
                     contents: None,
@@ -1176,7 +1179,7 @@ impl ResolutionState<'_> {
     pub fn get_package_id(
         &mut self,
         resolved_file_name: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> PackageId {
         if info_exists(package_info) {
             let package_info = package_info.as_ref().unwrap();
@@ -1210,7 +1213,7 @@ impl ResolutionState<'_> {
     // Go: module/resolver.go:2056 readPackageJsonPeerDependencies
     pub fn read_package_json_peer_dependencies(
         &mut self,
-        package_json_info: &Rc<InfoCacheEntry>,
+        package_json_info: &Arc<InfoCacheEntry>,
     ) -> String {
         let contents = package_json_info.contents.clone().unwrap();
         let peer_dependencies = &contents.fields.dependency_fields.peer_dependencies;
