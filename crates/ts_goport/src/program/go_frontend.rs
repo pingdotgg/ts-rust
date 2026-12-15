@@ -1084,7 +1084,9 @@ fn build_program(
     // PERF (serialgap1): a program that needs its full tables builds their
     // per-file part on two threads while this thread makes and publishes
     // the Go files (`TableParts::build`). Port only: Go has no tables.
+    crate::timeline::mark("publish start");
     let parts = if replaced.is_none() {
+        let publish = || { publish(); crate::timeline::mark("published"); };
         Some(TableParts::build(np, publish))
     } else {
         publish();
@@ -1101,9 +1103,11 @@ fn build_program(
             // PERF (bindgap1): the files bind while this thread builds the
             // tables, only when this program published every file and no
             // file has a syntactic diagnostic (`start_early_bind`).
+            crate::timeline::mark("table parts built");
             if early_bind && parsed.len() == files.len() {
                 super::start_early_bind(files);
             }
+            crate::timeline::mark("early bind started");
             true
         }
         Entry::Version => {
@@ -1160,6 +1164,7 @@ fn build_program(
         tables: TablesSlot::new(tables, one_program),
     };
     assert!(program.state.set(program_state).is_ok());
+    crate::timeline::mark("tables built");
     program
 }
 

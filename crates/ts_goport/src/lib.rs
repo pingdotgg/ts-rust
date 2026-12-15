@@ -25,6 +25,7 @@ compile_error!("build ts_goport for wasm with --no-default-features, as crates/t
 
 // The port below the language service (crate split step 2): each module keeps its path.
 pub use goport_core::{
+    timeline,
     ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations, diag,
     diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend, fswatch,
     gostd, ipc, jsnum, jsonrpc, leak_arena, locale, modulespecifiers, options, options_json, pprof,

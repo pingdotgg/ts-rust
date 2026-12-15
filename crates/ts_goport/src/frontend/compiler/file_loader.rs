@@ -319,7 +319,9 @@ pub fn process_all_program_files(
         opts,
         host,
     };
+    crate::timeline::mark("loader made");
     loader.add_project_reference_tasks(single_threaded);
+    crate::timeline::mark("project references");
     let resolver_host: Rc<dyn ResolutionHost> = loader
         .project_reference_file_mapper
         .borrow()
@@ -403,6 +405,7 @@ pub fn process_all_program_files(
             false,
         )
     });
+    crate::timeline::mark("root tasks start");
     for (index, root_file) in root_files.iter().enumerate() {
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
@@ -449,8 +452,10 @@ pub fn process_all_program_files(
         loader.add_automatic_type_directive_tasks();
     }
 
+    crate::timeline::mark("root tasks end");
     let root_tasks = loader.root_tasks.clone();
     loader.files_parser.borrow_mut().parse(&loader, &root_tasks);
+    crate::timeline::mark("parse end");
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -496,7 +501,9 @@ pub fn process_all_program_files(
     }
 
     let files_parser = loader.files_parser.borrow();
+    crate::timeline::mark("collect start");
     let processed_files = files_parser.get_processed_files(&loader);
+    crate::timeline::mark("collect end");
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
     drop(files_parser);
     drop(root_tasks);

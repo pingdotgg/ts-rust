@@ -441,6 +441,7 @@ pub fn tsc_compilation(
     let compile_times = Rc::new(RefCell::new(CompileTimes::default()));
     let mut command_line_raw: Option<IndexMap<String, CompilerOptionsValue>> = None;
     let mut config_for_compilation = if !config_file_name.is_empty() {
+        crate::timeline::mark("config start");
         let config_start = sys.now();
         if let CompilerOptionsValue::Map(raw) = &command_line.raw {
             // Wrap command line options in a "compilerOptions" key to match tsconfig.json structure
@@ -460,6 +461,7 @@ pub fn tsc_compilation(
             Some(extended_config_cache_ref),
         );
         compile_times.borrow_mut().config_time = since(&*sys, config_start);
+        crate::timeline::mark("config end");
         if !errors.is_empty() {
             // these are unrecoverable errors--exit to report them as diagnostics
             for e in &errors {
@@ -652,7 +654,9 @@ fn perform_incremental_compilation(
     hooks: &dyn TscCompilationHooks,
 ) -> CommandLineResult {
     let sys: &dyn System = &**sys_rc;
+    crate::timeline::mark("prefetch start");
     start_lib_prefetch(sys, &config, testing.is_some(), true);
+    crate::timeline::mark("prefetch started");
     let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
     let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
@@ -774,7 +778,9 @@ fn perform_compilation(
     start_tracing_if_needed(sys, &config, testing.is_some());
 
     let parse_start = sys.now();
+    crate::timeline::mark("install_program");
     install_program(host, config.clone());
+    crate::timeline::mark("program installed");
     compile_times.borrow_mut().parse_time = since(sys, parse_start);
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.borrow_mut().content_mapper_times = content_mapper_host.timings();
