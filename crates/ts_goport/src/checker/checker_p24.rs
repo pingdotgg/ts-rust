@@ -1971,9 +1971,9 @@ impl Checker {
     pub fn pop_active_mapper(&mut self) {
         // PORT: clearing costs time in the map capacity, so a mostly empty
         // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<K, V, S: Default>(map: &mut std::collections::HashMap<K, V, S>) {
+        fn drop_or_clear<V>(map: &mut CacheKeyMap<V>) {
             if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = std::collections::HashMap::default();
+                *map = CacheKeyMap::default();
             } else if !map.is_empty() {
                 map.clear();
             }

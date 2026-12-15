@@ -17,23 +17,27 @@
 //!   key type. The value type is not in their type,
 //! - methods of `RawTable<(K, V), A>` that turn the pointers back into references.
 
-use super::{Bucket, Fallibility, RawTable, RawTableInner, SizedTypeProperties, TableLayout};
+use super::{
+    Bucket, Fallibility, RawIterRange, RawTable, RawTableInner, SizedTypeProperties, TableLayout,
+};
 use crate::Equivalent;
 use crate::alloc::{Allocator, Shared};
-use crate::control::{Tag, TagSliceExt};
+use crate::control::{Group, Tag, TagSliceExt};
 use crate::scopeguard::{ScopeGuard, guard};
 use core::hash::{BuildHasher, Hash};
-use core::mem::offset_of;
+use core::mem::{ManuallyDrop, MaybeUninit, offset_of, transmute};
 use core::ptr::{self, NonNull};
 
-/// What the shared code must know about the elements of a table.
+/// What the shared code must know about the elements of a table. The program has one or two of
+/// them for each map type, so they are small.
 pub(super) struct Elem {
-    layout: TableLayout,
-    /// The offsets of the key and the value in the element. 0 in a table without keys.
-    key: usize,
-    value: usize,
     /// Drops an element. `None` when that does nothing.
     drop: Option<unsafe fn(*mut u8)>,
+    size: u32,
+    ctrl_align: u32,
+    /// The offsets of the key and the value in the element. 0 in a table without keys.
+    key: u32,
+    value: u32,
 }
 
 /// The hash of the key at the pointer.
@@ -43,15 +47,34 @@ type EqFn = unsafe fn(*const u8, *const u8) -> bool;
 
 impl Elem {
     const fn new<T>(key: usize, value: usize) -> Self {
+        let TableLayout { size, ctrl_align } = TableLayout::new::<T>();
+        assert!(size <= u32::MAX as usize && ctrl_align <= u32::MAX as usize);
         Self {
-            layout: TableLayout::new::<T>(),
-            key,
-            value,
+            // Pointers to all sized types have the same ABI.
             drop: if T::NEEDS_DROP {
-                Some(|ptr| unsafe { ptr::drop_in_place(ptr.cast::<T>()) })
+                Some(unsafe {
+                    transmute::<unsafe fn(*mut T), unsafe fn(*mut u8)>(ptr::drop_in_place::<T>)
+                })
             } else {
                 None
             },
+            size: size as u32,
+            ctrl_align: ctrl_align as u32,
+            key: key as u32,
+            value: value as u32,
+        }
+    }
+
+    #[inline]
+    fn size(&self) -> usize {
+        self.size as usize
+    }
+
+    #[inline]
+    fn layout(&self) -> TableLayout {
+        TableLayout {
+            size: self.size as usize,
+            ctrl_align: self.ctrl_align as usize,
         }
     }
 }
@@ -64,16 +87,16 @@ impl RawTableInner {
     /// The element at `index`.
     #[inline]
     unsafe fn elem_ptr(&self, index: usize, elem: &Elem) -> *mut u8 {
-        unsafe { self.bucket_ptr(index, elem.layout.size) }
+        unsafe { self.bucket_ptr(index, elem.size()) }
     }
 
     /// The value of the key that is equal to the query, or null.
     unsafe fn find_elem(&self, hash: u64, query: *const u8, eq: EqFn, elem: &Elem) -> *mut u8 {
         unsafe {
             match self.find_inner(hash, &mut |index| {
-                eq(query, self.elem_ptr(index, elem).add(elem.key))
+                eq(query, self.elem_ptr(index, elem).add(elem.key as usize))
             }) {
-                Some(index) => self.elem_ptr(index, elem).add(elem.value),
+                Some(index) => self.elem_ptr(index, elem).add(elem.value as usize),
                 None => ptr::null_mut(),
             }
         }
@@ -95,9 +118,9 @@ impl RawTableInner {
             let _ = self.reserve_rehash_inner(
                 &Shared,
                 additional,
-                &|table, index| rehash(table.elem_ptr(index, elem).add(elem.key)),
+                &|table, index| rehash(table.elem_ptr(index, elem).add(elem.key as usize)),
                 Fallibility::Infallible,
-                elem.layout,
+                elem.layout(),
                 elem.drop,
             );
         }
@@ -116,14 +139,25 @@ impl RawTableInner {
         unsafe {
             self.reserve_elems(1, rehash, elem);
             match self.find_or_find_insert_index_inner(hash, &mut |index| {
-                eq(query, self.elem_ptr(index, elem).add(elem.key))
+                eq(query, self.elem_ptr(index, elem).add(elem.key as usize))
             }) {
-                Ok(index) => (self.elem_ptr(index, elem).add(elem.value), true),
+                Ok(index) => (self.elem_ptr(index, elem).add(elem.value as usize), true),
                 Err(index) => {
                     let old = *self.ctrl(index);
                     self.record_item_insert_at(index, old, Tag::full(hash));
-                    (self.elem_ptr(index, elem).add(elem.value), false)
+                    (self.elem_ptr(index, elem).add(elem.value as usize), false)
                 }
+            }
+        }
+    }
+
+    /// Writes a value to its place. When there is an old one, it goes to `value`.
+    unsafe fn put_value(place: *mut u8, value: *mut u8, size: usize, found: bool) {
+        unsafe {
+            if found {
+                ptr::swap_nonoverlapping(place, value, size);
+            } else {
+                ptr::copy_nonoverlapping(value, place, size);
             }
         }
     }
@@ -161,7 +195,7 @@ impl RawTableInner {
                     drop(self.elem_ptr(index, elem));
                 }
             }
-            self.free_buckets(&Shared, elem.layout);
+            self.free_buckets(&Shared, elem.layout());
         }
     }
 
@@ -184,7 +218,7 @@ impl RawTableInner {
         unsafe {
             let result = Self::new_uninitialized(
                 &Shared,
-                elem.layout,
+                elem.layout(),
                 self.num_buckets(),
                 Fallibility::Infallible,
             );
@@ -257,6 +291,33 @@ where
     }
 }
 
+/// Puts a key and a value in the table. `true` when the table had the key: it keeps its own key, and
+/// the old value is now at `value`. The caller must not drop the key, nor the value after `false`.
+unsafe fn insert_key<K, S>(
+    table: &mut RawTableInner,
+    key: *mut K,
+    value: *mut u8,
+    value_size: usize,
+    elem: &Elem,
+) -> bool
+where
+    K: Hash + Eq,
+    S: BuildHasher,
+{
+    unsafe {
+        let (place, found) = find_or_take_key::<K, S>(table, &*key, elem);
+        RawTableInner::put_value(place, value, value_size, found);
+        if found {
+            key.drop_in_place();
+        } else {
+            let elem_ptr = place.sub(elem.value as usize);
+            let place = elem_ptr.add(elem.key as usize).cast::<K>();
+            place.copy_from_nonoverlapping(key, 1);
+        }
+        found
+    }
+}
+
 /// The hash of the key and its value. When that is null, the table has room for one element.
 unsafe fn entry_of_key<K, S>(table: &mut RawTableInner, key: &K, elem: &Elem) -> (u64, *mut u8)
 where
@@ -283,7 +344,7 @@ where
     unsafe {
         let ptr = find_key::<K, Q, S>(table, query, elem);
         if !ptr.is_null() {
-            table.erase_elem(ptr.sub(elem.value), elem.layout.size);
+            table.erase_elem(ptr.sub(elem.value as usize), elem.size());
         }
         ptr
     }
@@ -339,14 +400,27 @@ impl<K, V, A: Allocator> RawTable<(K, V), A> {
         K: Hash + Eq,
         S: BuildHasher,
     {
+        if size_of::<(K, V)>() <= 16 && !<(K, V)>::NEEDS_DROP {
+            // The hot maps have such elements. A typed write is faster, and not larger.
+            return unsafe {
+                let (place, found) = find_or_take_key::<K, S>(&mut self.table, &key, Self::ELEM);
+                let place = place.cast::<V>();
+                if found {
+                    return Some(place.replace(value));
+                }
+                (&raw mut (*Self::elem_of(place.cast())).0).write(key);
+                place.write(value);
+                None
+            };
+        }
+        let mut key = ManuallyDrop::new(key);
+        let mut value = MaybeUninit::new(value);
         unsafe {
-            let (place, found) = find_or_take_key::<K, S>(&mut self.table, &key, Self::ELEM);
-            if found {
-                return Some(place.cast::<V>().replace(value));
-            }
-            (&raw mut (*Self::elem_of(place)).0).write(key);
-            place.cast::<V>().write(value);
-            None
+            let key = &raw mut *key;
+            let place = value.as_mut_ptr().cast();
+            let size = size_of::<V>();
+            insert_key::<K, S>(&mut self.table, key, place, size, Self::ELEM)
+                .then(|| value.assume_init())
         }
     }
 
@@ -418,6 +492,37 @@ impl<T, A: Allocator> RawTable<T, A> {
             self.table.clone_elems(Self::ANY, |from, to| {
                 to.cast::<T>().write((*from.cast::<T>()).clone());
             })
+        }
+    }
+}
+
+/// The next element of a range that has one more.
+unsafe fn next_elem(range: &mut RawIterRange<u8>, size: usize) -> NonNull<u8> {
+    unsafe {
+        loop {
+            if let Some(index) = range.current_group.next() {
+                return range.data.ptr.sub(index * size);
+            }
+            let group = Group::load_aligned(range.next_ctrl.cast());
+            range.current_group = group.match_full().into_iter();
+            range.data.ptr = range.data.ptr.sub(Group::WIDTH * size);
+            range.next_ctrl = range.next_ctrl.add(Group::WIDTH);
+        }
+    }
+}
+
+impl<T> RawIterRange<T> {
+    /// `next_impl::<false>`, with one copy of its code for all element types. All maps use it.
+    #[inline(always)]
+    pub(super) unsafe fn next_elem(&mut self) -> Bucket<T> {
+        unsafe {
+            if T::IS_ZERO_SIZED {
+                return self.next_impl::<false>().unwrap_unchecked();
+            }
+            // The two types have the same layout: `T` is only behind a pointer.
+            let range = (&raw mut *self).cast::<RawIterRange<u8>>();
+            let ptr = next_elem(&mut *range, size_of::<T>()).cast();
+            Bucket { ptr }
         }
     }
 }

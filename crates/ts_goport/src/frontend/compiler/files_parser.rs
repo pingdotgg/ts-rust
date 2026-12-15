@@ -366,10 +366,9 @@ fn set_task_path(loader: &FileLoader, task: &mut ParseTask) {
 }
 
 /// Go `filesParser.taskDataByPath`.
-// PERF (loadfree1 C6): hashbrown's map (the map of std) with
-// `FxBuildHasher`, as `FxHashMap`: `start` looks a path up with the hash
-// that a parse worker made (`ParseTask::path_hash`).
-pub type TaskDataByPath = hashbrown::HashMap<Path, Rc<RefCell<ParseTaskData>>, FxBuildHasher>;
+// PERF (loadfree1 C6): `start` looks a path up with the hash that a parse
+// worker made (`ParseTask::path_hash`), with the `raw_entry` of hashbrown.
+pub type TaskDataByPath = FxHashMap<Path, Rc<RefCell<ParseTaskData>>>;
 
 /// One queued run of the closure that Go `filesParser.start` passes to
 /// `wg.Queue`, with the values it captures.

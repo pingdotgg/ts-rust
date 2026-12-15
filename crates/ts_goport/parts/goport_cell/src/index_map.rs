@@ -4,11 +4,11 @@
 //! They have the part of the API of the `indexmap` crate that this repo uses.
 //! That crate makes a copy of its code for each key and value type: 113 map
 //! types took 260 KB. Here `Core` holds the entries as bytes, and its methods
-//! know an entry by an `Elem`: its layout, the offset of its key and its drop
-//! function. There are three layers:
+//! know an entry by an `Elem`: its size, the offsets of its key and value and
+//! its drop function. There are three layers:
 //! - the methods of `Core` are not generic: one copy in the program,
-//! - `find`, `find_or_add` are generic over the key and the query: one copy
-//!   for each key type,
+//! - `find`, `find_or_add` and `insert` are generic over the key and the
+//!   query: one copy for each key type,
 //! - the methods of `IndexMap` turn the pointers back into references.
 //!
 //! The entries are an array in insertion order, so no table detail reaches
@@ -28,7 +28,7 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::marker::PhantomData;
-use std::mem::{ManuallyDrop, offset_of};
+use std::mem::{ManuallyDrop, MaybeUninit, needs_drop, offset_of, transmute};
 use std::ops::Index;
 use std::ptr::{self, NonNull};
 
@@ -36,12 +36,20 @@ use std::ptr::{self, NonNull};
 
 /// What the shared code must know about an entry.
 struct Elem {
-    layout: Layout,
-    /// The offsets of the key and the value.
-    key: usize,
-    value: usize,
     /// Drops an entry. `None` when that does nothing.
     drop: Option<unsafe fn(*mut u8)>,
+    size: u32,
+    align: u32,
+    /// The offsets of the key and the value.
+    key: u32,
+    value: u32,
+}
+
+impl Elem {
+    #[inline]
+    fn size(&self) -> usize {
+        self.size as usize
+    }
 }
 
 struct Core {
@@ -95,18 +103,18 @@ impl Core {
     unsafe fn at(&self, index: usize, elem: &Elem) -> *mut u8 {
         debug_assert!(index <= self.len as usize);
         // SAFETY: the array has `len` entries of this size.
-        unsafe { self.ptr.as_ptr().add(index * elem.layout.size()) }
+        unsafe { self.ptr.as_ptr().add(index * elem.size()) }
     }
 
     /// The index of the entry that has `ptr` in it.
     unsafe fn index_of(&self, ptr: *const u8, elem: &Elem) -> usize {
-        (ptr as usize - self.ptr.as_ptr() as usize) / elem.layout.size().max(1)
+        (ptr as usize - self.ptr.as_ptr() as usize) / elem.size().max(1)
     }
 
     /// The layout of the array.
     fn array(cap: u32, elem: &Elem) -> Layout {
-        let size = elem.layout.size().checked_mul(cap as usize);
-        size.and_then(|size| Layout::from_size_align(size, elem.layout.align()).ok())
+        let size = elem.size().checked_mul(cap as usize);
+        size.and_then(|size| Layout::from_size_align(size, elem.align as usize).ok())
             .expect("capacity overflow")
     }
 
@@ -213,7 +221,7 @@ impl Core {
         // SAFETY: both ranges are in the array.
         unsafe {
             let to = self.at(index, elem);
-            to.copy_from(to.add(elem.layout.size()), after * elem.layout.size());
+            to.copy_from(to.add(elem.size()), after * elem.size());
         }
         self.len -= 1;
     }
@@ -224,7 +232,7 @@ impl Core {
         if let Some(drop) = elem.drop {
             for i in from..len {
                 // SAFETY: the entry was initialized and is no longer in the map.
-                unsafe { drop(self.ptr.as_ptr().add(i * elem.layout.size())) }
+                unsafe { drop(self.ptr.as_ptr().add(i * elem.size())) }
             }
         }
     }
@@ -286,10 +294,10 @@ impl Core {
         for (i, &hash) in hashes.iter().enumerate() {
             // SAFETY: `i` and `kept` are in the array, and `kept <= i`.
             unsafe {
-                let from = self.ptr.as_ptr().add(i * elem.layout.size());
+                let from = self.ptr.as_ptr().add(i * elem.size());
                 if keep(from) {
-                    let to = self.ptr.as_ptr().add(kept * elem.layout.size());
-                    to.copy_from(from, elem.layout.size());
+                    let to = self.ptr.as_ptr().add(kept * elem.size());
+                    to.copy_from(from, elem.size());
                     self.put(slot(hash, kept));
                     kept += 1;
                 } else if let Some(drop) = elem.drop {
@@ -332,8 +340,8 @@ where
             // key at this offset.
             unsafe {
                 let ptr = core.at(index_of_slot(s), elem);
-                if (*ptr.add(elem.key).cast::<K>()).borrow() == query {
-                    return ptr.add(elem.value);
+                if (*ptr.add(elem.key as usize).cast::<K>()).borrow() == query {
+                    return ptr.add(elem.value as usize);
                 }
             }
         }
@@ -351,10 +359,36 @@ unsafe fn find_or_add<K: Hash + Eq>(core: &mut Core, key: &K, elem: &Elem) -> (*
     unsafe {
         let ptr = find_hash::<K, K>(core, hash, key, elem);
         if ptr.is_null() {
-            (core.add(hash, elem).add(elem.value), false)
+            (core.add(hash, elem).add(elem.value as usize), false)
         } else {
             (ptr, true)
         }
+    }
+}
+
+/// Puts a key and a value in the map. `true` when the map had the key: it keeps
+/// its own key, and the old value is now at `value`. The caller must not drop
+/// the key, nor the value after `false`.
+#[allow(unsafe_code)]
+unsafe fn insert<K: Hash + Eq>(
+    core: &mut Core,
+    key: *mut K,
+    value: *mut u8,
+    value_size: usize,
+    elem: &Elem,
+) -> bool {
+    // SAFETY: the contract of this function. The places are in an entry.
+    unsafe {
+        let (place, found) = find_or_add(core, &*key, elem);
+        if found {
+            ptr::swap_nonoverlapping(place, value, value_size);
+            key.drop_in_place();
+        } else {
+            ptr::copy_nonoverlapping(value, place, value_size);
+            let entry = place.sub(elem.value as usize);
+            entry.add(elem.key as usize).cast::<K>().write(key.read());
+        }
+        found
     }
 }
 
@@ -374,30 +408,25 @@ unsafe impl<K: Send, V: Send> Send for IndexMap<K, V> {}
 unsafe impl<K: Sync, V: Sync> Sync for IndexMap<K, V> {}
 
 impl<K, V> IndexMap<K, V> {
-    const ELEM: &'static Elem = &Elem {
-        layout: {
-            let layout = Layout::new::<(K, V)>();
-            assert!(layout.align() <= align_of::<u128>());
-            layout
-        },
-        key: offset_of!((K, V), 0),
-        value: offset_of!((K, V), 1),
-        drop: if std::mem::needs_drop::<(K, V)>() {
-            // SAFETY: `Core` calls it once for each entry.
-            #[allow(unsafe_code)]
-            Some(|ptr| unsafe { ptr.cast::<(K, V)>().drop_in_place() })
-        } else {
-            None
-        },
+    const ELEM: &'static Elem = {
+        let layout = Layout::new::<(K, V)>();
+        assert!(layout.size() <= u32::MAX as usize && layout.align() <= align_of::<u128>());
+        &Elem {
+            drop: if needs_drop::<(K, V)>() {
+                // SAFETY: pointers to all sized types have the same ABI.
+                #[allow(unsafe_code)]
+                Some(unsafe {
+                    transmute::<unsafe fn(*mut (K, V)), unsafe fn(*mut u8)>(ptr::drop_in_place)
+                })
+            } else {
+                None
+            },
+            size: layout.size() as u32,
+            align: layout.align() as u32,
+            key: offset_of!((K, V), 0) as u32,
+            value: offset_of!((K, V), 1) as u32,
+        }
     };
-
-    /// The entry of a value.
-    #[inline(always)]
-    #[allow(unsafe_code)]
-    unsafe fn entry_of(value: *mut u8) -> *mut (K, V) {
-        // SAFETY: the value is in an entry.
-        unsafe { value.sub(offset_of!((K, V), 1)).cast() }
-    }
 
     #[inline]
     #[must_use]
@@ -647,16 +676,14 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
 
     /// Sets the value of a key. A key that is in the map keeps its place.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        // SAFETY: an entry of the map, or a new one that is written here.
+        let mut key = ManuallyDrop::new(key);
+        let mut value = MaybeUninit::new(value);
+        // SAFETY: `insert` takes the key. It gives a value back when it says so.
         #[allow(unsafe_code)]
         unsafe {
-            let (place, found) = find_or_add(&mut self.core, &key, Self::ELEM);
-            if found {
-                return Some(place.cast::<V>().replace(value));
-            }
-            (&raw mut (*Self::entry_of(place)).0).write(key);
-            place.cast::<V>().write(value);
-            None
+            let (key, place) = (&raw mut *key, value.as_mut_ptr().cast());
+            insert(&mut self.core, key, place, size_of::<V>(), Self::ELEM)
+                .then(|| value.assume_init())
         }
     }
 

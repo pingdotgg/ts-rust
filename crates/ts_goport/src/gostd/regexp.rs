@@ -544,7 +544,7 @@ impl<'a> Machine<'a> {
 
 /// Go `regexp/syntax`.
 pub mod syntax {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     use std::fmt;
     use goport_cell::once::LazyLock;
 
@@ -830,9 +830,9 @@ pub mod syntax {
         /// product of all repetitions seen
         repeats: i64,
         /// regexp height, for height limit check
-        height: Option<HashMap<usize, usize>>,
+        height: Option<FxHashMap<usize, usize>>,
         /// regexp compiled size, for size limit check
-        size: Option<HashMap<usize, i64>>,
+        size: Option<FxHashMap<usize, i64>>,
         /// the node arena
         nodes: Vec<Regexp>,
     }
@@ -903,7 +903,7 @@ pub mod syntax {
                 // We need to start tracking size.
                 // Make the map and belatedly populate it
                 // with info about everything we've constructed so far.
-                self.size = Some(HashMap::new());
+                self.size = Some(FxHashMap::default());
                 for re in self.stack.clone() {
                     self.check_size(re)?;
                 }
@@ -975,7 +975,7 @@ pub mod syntax {
                 return Ok(());
             }
             if self.height.is_none() {
-                self.height = Some(HashMap::new());
+                self.height = Some(FxHashMap::default());
                 for re in self.stack.clone() {
                     self.check_height(re)?;
                 }
@@ -2713,8 +2713,8 @@ pub mod syntax {
     /// but with the keys passed through canonicalName, to support inexact matches.
     // PORT: a LazyLock replaces the struct's sync.Once.
     struct Aliases {
-        categories: HashMap<String, &'static str>,
-        scripts: HashMap<String, &'static str>,
+        categories: FxHashMap<String, &'static str>,
+        scripts: FxHashMap<String, &'static str>,
     }
 
     static ALIASES: LazyLock<Aliases> = LazyLock::new(init_aliases);
@@ -2723,8 +2723,8 @@ pub mod syntax {
     /// initAliases initializes categoryAliases by canonicalizing unicode.CategoryAliases.
     fn init_aliases() -> Aliases {
         let mut aliases = Aliases {
-            categories: HashMap::new(),
-            scripts: HashMap::new(),
+            categories: FxHashMap::default(),
+            scripts: FxHashMap::default(),
         };
         for &(name, actual) in unicode_tables::CATEGORY_ALIASES {
             aliases.categories.insert(canonical_name(name), actual);

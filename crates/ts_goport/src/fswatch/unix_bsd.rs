@@ -312,8 +312,8 @@ pub fn openat(dirfd: i32, path: &str, flags: i32, mode: u32) -> Result<i32, GoEr
 pub fn read_dirent(fd: i32, buf: &mut [u8]) -> Result<i32, GoError> {
     let mut dirs = DIRS.lock().unwrap();
     let state = match dirs.entry(fd) {
-        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-        std::collections::hash_map::Entry::Vacant(e) => {
+        hashbrown::hash_map::Entry::Occupied(e) => e.into_mut(),
+        hashbrown::hash_map::Entry::Vacant(e) => {
             let f = lookup_fd(fd)?;
             let dir = rustix::fs::Dir::read_from(&*f).map_err(errno_error)?;
             e.insert(DirState { dir, pending: None })

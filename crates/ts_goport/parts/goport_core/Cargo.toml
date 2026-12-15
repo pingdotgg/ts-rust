@@ -16,8 +16,9 @@ goport_util = { path = "../goport_util" }
 # ast/store.rs `ZeroOnceLock`: the registry entry arrays in `.bss`.
 goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
-# The map of std, with lookups by a hash made before (raw-entry): the loader
-# finds the task data of a path with the hash that a parse worker made
+# The crate behind `rustc_hash::FxHashMap` (crates/vendor/README.md), for its
+# `Entry` and for lookups by a hash made before (raw-entry): the loader finds
+# the task data of a path with the hash that a parse worker made
 # (frontend/compiler/files_parser.rs `task_data_by_path`).
 hashbrown = { version = "=0.17.1", default-features = false, features = ["raw-entry"] }
 memchr = "=2.8.2"
