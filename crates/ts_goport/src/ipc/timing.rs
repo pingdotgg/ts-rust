@@ -31,7 +31,7 @@ pub struct ServerRequestTiming {
     pub timestamp: i64,
 }
 
-json_struct!("ipc" ServerRequestTiming {
+json_struct!("ipc" "serverRequestTiming" ServerRequestTiming {
     method: "method" plain,
     processing_time_ms: "processingTimeMs" plain,
     timestamp: "timestamp" plain,
@@ -47,7 +47,7 @@ pub struct ServerTimingTotals {
     pub total_processing_time_ms: f64,
 }
 
-json_struct!("ipc" ServerTimingTotals {
+json_struct!("ipc" "serverTimingTotals" ServerTimingTotals {
     request_count: "requestCount" plain,
     total_processing_time_ms: "totalProcessingTimeMs" plain,
 });
@@ -66,7 +66,7 @@ pub struct ServerTimingInfo {
     pub recent_requests: Vec<ServerRequestTiming>,
 }
 
-json_struct!("ipc" ServerTimingInfo {
+json_struct!("ipc" "serverTimingInfo" ServerTimingInfo {
     enabled: "enabled" plain,
     totals: "totals" plain,
     recent_requests: "recentRequests" plain,

@@ -2692,10 +2692,6 @@ fn create_checkers() -> CheckerPool {
     if let Some(np) = go_frontend_program() {
         go_frontend::fill_include_diagnostics(&np);
     }
-    if prog().single_threaded() && !crate::core::is_multi_program() {
-        // The emit waits for the check (`early_emit_options_allow`).
-        goport_cell::heap::raw::set_one_thread();
-    }
     let count = checker_count();
     let mut pool = start_checkers(count);
     let tables = held_tables(prog());
