@@ -292,6 +292,8 @@ impl Checker {
         // live on the stack up to their inline size.
         let mut prop_set: SmallVec<[SymbolId; 8]> = SmallVec::new();
         let mut prop_set_index: FxHashSet<SymbolId> = FxHashSet::default();
+        // Each property found, one time when neighbors have the same.
+        let mut found: SmallVec<[SymbolId; 8]> = SmallVec::new();
         let mut index_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let is_union = containing_type.flags().intersects(TypeFlags::UNION);
         // Flags we want to propagate to the result if they exist in all source symbols
@@ -306,9 +308,7 @@ impl Checker {
         // PERF: Go `getApplicableIndexInfoForName(t, name)` tests
         // `isLateBoundName(name)` and makes or finds the string literal type
         // of `name` for each constituent that lacks the property. Here the
-        // test is made once, and the type at the first such constituent,
-        // where Go first makes it; later constituents use it.
-        let late_bound_name = is_late_bound_name(name.text());
+        // first such constituent does it, and later constituents use the type.
         let mut name_literal_type = TypeId::NIL;
         for current in containing_type.types() {
             let t = self.get_apparent_type(current);
@@ -319,19 +319,11 @@ impl Checker {
                     skip_object_function_property_augment,
                     false,
                 );
-                let modifiers;
                 if prop.is_some() {
-                    modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
-                    let write_modifiers = self
-                        .get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
-                    let prop_symbol_flags = prop.flags();
-                    if prop_symbol_flags.intersects(SymbolFlags::CLASS_MEMBER) {
-                        if is_union {
-                            optional_flag |= prop_symbol_flags & SymbolFlags::OPTIONAL;
-                        } else {
-                            optional_flag = optional_flag & prop_symbol_flags;
-                        }
+                    if found.last() != Some(&prop) {
+                        found.push(prop);
                     }
+                    let prop_symbol_flags = prop.flags();
                     if single_prop.is_nil() {
                         single_prop = prop;
                         let accessor = prop_symbol_flags & SymbolFlags::ACCESSOR;
@@ -387,42 +379,9 @@ impl Checker {
                                 prop_flags.without(SymbolFlags::ACCESSOR) | SymbolFlags::PROPERTY;
                         }
                     }
-                    if is_union && self.is_readonly_symbol(prop) {
-                        check_flags |= CheckFlags::READONLY;
-                    } else if !is_union && !self.is_readonly_symbol(prop) {
-                        check_flags = check_flags.without(CheckFlags::READONLY);
-                    }
-                    if modifiers.intersects(ModifierFlags::PROTECTED)
-                        && !modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_PROTECTED;
-                    } else if modifiers.intersects(ModifierFlags::PRIVATE)
-                        && !modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_PRIVATE;
-                    } else {
-                        check_flags |= CheckFlags::CONTAINS_PUBLIC;
-                    }
-                    if write_modifiers.intersects(ModifierFlags::PROTECTED)
-                        && !write_modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PROTECTED;
-                    } else if write_modifiers.intersects(ModifierFlags::PRIVATE)
-                        && !write_modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PRIVATE;
-                    } else {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PUBLIC;
-                    }
-                    if modifiers.intersects(ModifierFlags::STATIC) {
-                        check_flags |= CheckFlags::CONTAINS_STATIC;
-                    }
-                    if !self.is_prototype_property(prop) {
-                        synthetic_flag = CheckFlags::SYNTHETIC_PROPERTY;
-                    }
                 } else if is_union {
                     let mut index_info = IndexInfoId::NIL;
-                    if !late_bound_name {
+                    if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
                             name_literal_type = self.get_string_literal_type(table_key_name(name));
                         }
@@ -461,33 +420,6 @@ impl Checker {
             // No property was found
             return SymbolId::NIL;
         }
-        if is_union
-            && (!prop_set.is_empty() || check_flags.intersects(CheckFlags::PARTIAL))
-            && check_flags.intersects(
-                CheckFlags::CONTAINS_PRIVATE
-                    | CheckFlags::CONTAINS_PROTECTED
-                    | CheckFlags::CONTAINS_WRITE_PRIVATE
-                    | CheckFlags::CONTAINS_WRITE_PROTECTED,
-            )
-            && !(!prop_set.is_empty() && self.has_common_declaration(&prop_set))
-        {
-            // A property in a union has a private or protected declaration in one constituent, but is missing
-            // or has a different declaration in another constituent. If the private or protected declaration is
-            // for reading, we don't create a property.
-            if check_flags.intersects(CheckFlags::CONTAINS_PRIVATE | CheckFlags::CONTAINS_PROTECTED)
-            {
-                return SymbolId::NIL;
-            }
-            // Otherwise, if the private or protected declaration is for writing, reduce accessibility to that of
-            // the most restricted constituent.
-            if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PRIVATE) {
-                check_flags = check_flags.without(
-                    CheckFlags::CONTAINS_WRITE_PUBLIC | CheckFlags::CONTAINS_WRITE_PROTECTED,
-                );
-            } else if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PROTECTED) {
-                check_flags = check_flags.without(CheckFlags::CONTAINS_WRITE_PUBLIC);
-            }
-        }
         if prop_set.is_empty()
             && !check_flags.intersects(CheckFlags::READ_PARTIAL)
             && index_types.is_empty()
@@ -524,6 +456,82 @@ impl Checker {
             links.mapper = single_prop_mapper;
             links.write_type = write_type;
             return clone;
+        }
+        // PORT: Go reads the flags of each property in the loop above, and
+        // makes the private test below before the return of a single property.
+        // PERF: most names have a single property, which needs neither.
+        for &prop in &found {
+            let modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
+            let write_modifiers =
+                self.get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
+            let prop_symbol_flags = prop.flags();
+            if prop_symbol_flags.intersects(SymbolFlags::CLASS_MEMBER) {
+                if is_union {
+                    optional_flag |= prop_symbol_flags & SymbolFlags::OPTIONAL;
+                } else {
+                    optional_flag = optional_flag & prop_symbol_flags;
+                }
+            }
+            if is_union && self.is_readonly_symbol(prop) {
+                check_flags |= CheckFlags::READONLY;
+            } else if !is_union && !self.is_readonly_symbol(prop) {
+                check_flags = check_flags.without(CheckFlags::READONLY);
+            }
+            if modifiers.intersects(ModifierFlags::PROTECTED)
+                && !modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_PROTECTED;
+            } else if modifiers.intersects(ModifierFlags::PRIVATE)
+                && !modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_PRIVATE;
+            } else {
+                check_flags |= CheckFlags::CONTAINS_PUBLIC;
+            }
+            if write_modifiers.intersects(ModifierFlags::PROTECTED)
+                && !write_modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PROTECTED;
+            } else if write_modifiers.intersects(ModifierFlags::PRIVATE)
+                && !write_modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PRIVATE;
+            } else {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PUBLIC;
+            }
+            if modifiers.intersects(ModifierFlags::STATIC) {
+                check_flags |= CheckFlags::CONTAINS_STATIC;
+            }
+            if !self.is_prototype_property(prop) {
+                synthetic_flag = CheckFlags::SYNTHETIC_PROPERTY;
+            }
+        }
+        if is_union
+            && (!prop_set.is_empty() || check_flags.intersects(CheckFlags::PARTIAL))
+            && check_flags.intersects(
+                CheckFlags::CONTAINS_PRIVATE
+                    | CheckFlags::CONTAINS_PROTECTED
+                    | CheckFlags::CONTAINS_WRITE_PRIVATE
+                    | CheckFlags::CONTAINS_WRITE_PROTECTED,
+            )
+            && !(!prop_set.is_empty() && self.has_common_declaration(&prop_set))
+        {
+            // A property in a union has a private or protected declaration in one constituent, but is missing
+            // or has a different declaration in another constituent. If the private or protected declaration is
+            // for reading, we don't create a property.
+            if check_flags.intersects(CheckFlags::CONTAINS_PRIVATE | CheckFlags::CONTAINS_PROTECTED)
+            {
+                return SymbolId::NIL;
+            }
+            // Otherwise, if the private or protected declaration is for writing, reduce accessibility to that of
+            // the most restricted constituent.
+            if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PRIVATE) {
+                check_flags = check_flags.without(
+                    CheckFlags::CONTAINS_WRITE_PUBLIC | CheckFlags::CONTAINS_WRITE_PROTECTED,
+                );
+            } else if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PROTECTED) {
+                check_flags = check_flags.without(CheckFlags::CONTAINS_WRITE_PUBLIC);
+            }
         }
         if prop_set.is_empty() {
             prop_set.push(single_prop);

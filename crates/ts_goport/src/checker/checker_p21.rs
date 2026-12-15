@@ -385,9 +385,19 @@ impl Checker {
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
+            let t_flags = t.flags();
+            if t_flags.intersects(TypeFlags::INTERSECTION)
+                && d.types().into_iter().all(|u| {
+                    is_resolved_plain_object(u)
+                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+                })
+            {
+                let props = self.get_properties_of_object_intersection(t);
+                d.set_resolved_properties(self.list_non_nil(&props));
+                return d.resolved_properties();
+            }
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            let t_flags = t.flags();
             for current in d.types() {
                 let current_props = self.get_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
@@ -420,6 +430,38 @@ impl Checker {
             d.set_resolved_properties(self.list_non_nil(&props));
         }
         d.resolved_properties()
+    }
+
+    /// `get_properties_of_union_or_intersection_type` for an intersection of
+    /// object types with a complete member table. Not in Go.
+    // PERF: most names are in one constituent. Its property is the property
+    // of the intersection, so this looks in the other tables and does not
+    // fill the property cache.
+    fn get_properties_of_object_intersection(&mut self, t: TypeId) -> Vec<SymbolId> {
+        let types = t.types();
+        let mut props = Vec::new();
+        for (i, current) in types.into_iter().enumerate() {
+            for prop in self.get_properties_of_type(current) {
+                let name = prop.name();
+                let mut others = types.into_iter().enumerate();
+                match others.position(|(j, u)| j != i && is_value_member(u, u.members().get(name)))
+                {
+                    None => props.push(prop),
+                    Some(j) if j < i => {} // in the list
+                    Some(_) => {
+                        let prop = self.get_property_of_union_or_intersection_type_key(
+                            t,
+                            TableKey::Name(name),
+                            true, /*skipObjectFunctionPropertyAugment*/
+                        );
+                        if prop.is_some() {
+                            props.push(prop);
+                        }
+                    }
+                }
+            }
+        }
+        props
     }
 
     // Go: checker/checker.go:19323 getPropertyOfType
