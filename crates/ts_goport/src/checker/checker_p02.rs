@@ -524,8 +524,8 @@ impl Checker {
                 }
             }
         }
-        // PORT: port-only. Lets `get_suggestion_for_symbol_name_lookup` keep
-        // results from the globals table (see there).
+        // PORT: port-only. Lets `get_suggestion_for_symbol_name_lookup` and
+        // the users of `merge_mark` keep results from the globals table.
         self.globals_complete = true;
     }
 

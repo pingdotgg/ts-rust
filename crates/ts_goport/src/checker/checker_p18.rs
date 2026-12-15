@@ -791,15 +791,17 @@ impl Checker {
                 );
             }
             let effects = self.effects();
+            let merge_mark = self.merge_mark();
             let immediate_target = self.get_target_of_alias_declaration(node);
-            // PERF: Go searches for the target again in getTypeOfAlias and in
-            // getImmediateAliasedSymbol. A search that changed nothing gives
-            // the same answer again, if it saw no members that were half made.
+            // PERF: Go searches for the target again in
+            // `getImmediateAliasedSymbol`. A search that changed nothing and
+            // saw no half made members gives the same answer again, until a
+            // merge gives a name another symbol.
             let repeats = immediate_target.is_some()
+                && merge_mark != 0
                 && effects == self.effects()
                 && self.infer_memo.partial == 0
-                && self.serialization_level == 0
-                && self.globals_complete;
+                && self.serialization_level < MAX_SERIALIZATION_LEVEL;
             let mut target = immediate_target;
             if is_non_local_alias(
                 target,
@@ -823,9 +825,9 @@ impl Checker {
                 );
                 let unknown_symbol = self.unknown_symbol;
                 links.set_alias_target(unknown_symbol);
-            } else if repeats {
+            } else if repeats && links.immediate_target().is_nil() {
                 links.set_immediate_target(immediate_target);
-                links.set_search_repeats(true);
+                links.set_kept_at(merge_mark);
             }
         }
         links.alias_target()

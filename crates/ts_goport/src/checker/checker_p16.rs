@@ -628,6 +628,17 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// PERF: not in Go. A memo of a search for a name keeps this number and is
+    /// good while the number is the same: a merge can give the name another
+    /// symbol. 0 while the start of the checker still fills the globals: then
+    /// nothing is kept.
+    pub(crate) fn merge_mark(&self) -> u32 {
+        if !self.globals_complete {
+            return 0;
+        }
+        u32::try_from(self.merge_version + 1).unwrap_or(0)
+    }
+
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
