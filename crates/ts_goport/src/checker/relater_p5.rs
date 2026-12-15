@@ -619,24 +619,21 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let unmatched_property = self.get_unmatched_property(
-            source,
-            target,
-            require_optional_properties,
-            false, /*matchDiscriminantProperties*/
-        );
-        if unmatched_property.is_some() {
-            if report_errors && self.should_report_unmatched_property_error(source, target) {
-                self.report_unmatched_property(
-                    r,
-                    source,
-                    target,
-                    unmatched_property,
-                    require_optional_properties,
-                );
+        let pairs = match self.pair_properties(source, target, require_optional_properties) {
+            Ok(pairs) => pairs,
+            Err(unmatched_property) => {
+                if report_errors && self.should_report_unmatched_property_error(source, target) {
+                    self.report_unmatched_property(
+                        r,
+                        source,
+                        target,
+                        unmatched_property,
+                        require_optional_properties,
+                    );
+                }
+                return Ternary::FALSE;
             }
-            return Ternary::FALSE;
-        }
+        };
         if self.is_object_literal_type(target) {
             let source_props = self.get_properties_of_type(source);
             for source_prop in self.exclude_properties(source_props, excluded_properties) {
@@ -659,16 +656,18 @@ impl Checker {
         }
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
-        let properties = self.get_properties_of_type(target);
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        for target_prop in self.exclude_properties(properties, excluded_properties) {
+        for (target_prop, mut source_prop) in pairs {
             let name = target_prop.name();
             let target_prop_flags = target_prop.flags();
-            if !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
+            if !excluded_properties.contains(&name)
+                && !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                let source_prop = self.get_property_of_type(source, name);
+                if source_prop.is_nil() {
+                    source_prop = self.get_property_of_type(source, name);
+                }
                 if source_prop.is_some() && source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(
@@ -922,7 +921,7 @@ impl Checker {
             false, /*matchDiscriminantProperties*/
         );
         if props.len() == 1 {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+            let [source_type, target_type] = self.relation_type_names(r, source, target);
             let prop_name = self.symbol_to_string(unmatched_property);
             self.report_error(
                 r,
@@ -941,7 +940,7 @@ impl Checker {
         } else if self
             .try_elaborate_array_like_errors(r, source, target, false /*reportErrors*/)
         {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+            let [source_type, target_type] = self.relation_type_names(r, source, target);
             if props.len() > 5 {
                 let names: Vec<String> = props[..4]
                     .iter()
@@ -1745,6 +1744,49 @@ impl Checker {
         }
     }
 
+    /// `get_type_names_for_error_display(source, target)` for the error text
+    /// of the relation check `r`. Not in Go.
+    // PERF: a check against a large union or intersection reports the same
+    // failures again and again, and drops the text when it succeeds later
+    // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
+    // The memo gives Go's text and hides no effect of a print:
+    // - It is filled only by a print that made no type, symbol, signature or
+    //   instantiation and saw no circular resolution and no depth limit
+    //   (`mark`). So each lazy field that the print reads has its value, and
+    //   a repeat makes nothing either.
+    // - It ends with the run of `r`. A resolution that is not complete at the
+    //   first print started before the run, so it is in the same state at the
+    //   repeat. `mark` also moves when a field gets a new value.
+    fn relation_type_names(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> [String; 2] {
+        let state = |c: &Checker| {
+            (
+                c.const_type_variable_memo.mark,
+                c.type_count,
+                c.symbol_count,
+                c.signature_count,
+                c.total_instantiation_count,
+            )
+        };
+        let before = state(self);
+        if let Some((mark, names)) = r.borrow().type_names.get(&(source, target))
+            && *mark == before.0
+        {
+            return names.clone();
+        }
+        let names: [String; 2] = self.get_type_names_for_error_display(source, target).into();
+        if state(self) == before {
+            let mut rb = r.borrow_mut();
+            rb.type_names
+                .insert((source, target), (before.0, names.clone()));
+        }
+        names
+    }
+
     // Go: checker/relater.go:4784 reportRelationError
     pub fn report_relation_error(
         &mut self,
@@ -1769,7 +1811,7 @@ impl Checker {
                 }
             }
         }
-        let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+        let [source_type, target_type] = self.relation_type_names(r, source, target);
         let mut generalized_source = source;
         let mut generalized_source_type = source_type.clone();
         // Don't generalize on 'never' - we really want the original type

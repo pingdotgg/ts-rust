@@ -815,6 +815,7 @@ go_flags!(NodeCheckFlags, u32 {
     IN_CHECK_IDENTIFIER = 0x400000; // NodeCheckFlagsInCheckIdentifier
     INITIALIZER_IS_UNDEFINED = 0x1000000; // NodeCheckFlagsInitializerIsUndefined
     INITIALIZER_IS_UNDEFINED_COMPUTED = 0x2000000; // NodeCheckFlagsInitializerIsUndefinedComputed
+    SIGNATURE_DEFERRED = 0x4000000; // PORT: not in Go (`Checker::is_foreign_file_node`)
 });
 
 go_flags!(TypeFlags, u32 {

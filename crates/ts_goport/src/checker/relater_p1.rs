@@ -522,6 +522,12 @@ impl Checker {
             return true;
         }
         let is_identity = kind == RelationKind::Identity;
+        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && !is_identity
+            && self.template_literal_rejects(source, target, kind)
+        {
+            return false;
+        }
         if !is_identity {
             if kind == RelationKind::Comparable
                 && !target.flags().intersects(TypeFlags::NEVER)

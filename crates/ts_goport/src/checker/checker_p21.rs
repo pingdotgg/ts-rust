@@ -8,6 +8,8 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
+use super::relater_p3::misses_text_ends;
+
 impl Checker {
     // Go: checker/checker.go:19065 addOptionality
     pub fn add_optionality(&mut self, t: TypeId) -> TypeId {
@@ -664,11 +666,7 @@ impl Checker {
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
         if g.flags().intersects(TypeFlags::OBJECT) {
-            for (name, _) in g.layout_members() {
-                let (a, b) = augment_filter_bits(&name);
-                bits[a >> 6] |= 1 << (a & 63);
-                bits[b >> 6] |= 1 << (b & 63);
-            }
+            augment_filter_add_members(&mut bits, g);
         }
         let globals = self.augment_globals();
         let filters = &mut self.augment_filters;
@@ -794,7 +792,7 @@ impl Checker {
     // Go: checker/checker.go:19447 getApplicableIndexInfo
     pub fn get_applicable_index_info(&mut self, t: TypeId, key_type: TypeId) -> IndexInfoId {
         let index_infos = self.get_index_infos_of_type(t);
-        self.find_applicable_index_info(&index_infos, key_type)
+        self.find_applicable_index_info(index_infos, key_type)
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
@@ -810,19 +808,48 @@ impl Checker {
     // Go: checker/checker.go:19458 findApplicableIndexInfo
     pub fn find_applicable_index_info(
         &mut self,
-        index_infos: &[IndexInfoId],
+        index_infos: List<IndexInfoId>,
         key_type: TypeId,
     ) -> IndexInfoId {
+        // PERF: a mapped type over template keys has hundreds of index infos,
+        // and asks for each of its keys. Another mapped type over it asks for
+        // the same keys again (Sentry: 7,937 calls, 3,197 distinct).
+        if index_infos.len() <= 8 {
+            return self.find_applicable_index_info_worker(index_infos, key_type);
+        }
+        let key = (index_infos.bits(), key_type);
+        if let Some(&info) = self.applicable_index_infos.get(&key) {
+            return info;
+        }
+        let info = self.find_applicable_index_info_worker(index_infos, key_type);
+        self.applicable_index_infos.insert(key, info);
+        info
+    }
+
+    fn find_applicable_index_info_worker(
+        &mut self,
+        index_infos: List<IndexInfoId>,
+        key_type: TypeId,
+    ) -> IndexInfoId {
+        // PERF: fast mode does not keep the counts of
+        // `template_literal_rejects`, so it tests the text ends here.
+        let ends = if crate::fast_mode::enabled() && self.tracer.is_none() {
+            self.literal_text_ends(key_type)
+        } else {
+            None
+        };
         // Index signatures for type 'string' are considered only when no other index signatures apply.
         let mut string_index_info = IndexInfoId::NIL;
         // PORT: most types have a few index infos, so the lists stay on the
         // stack.
         let mut applicable_infos: SmallVec<[IndexInfoId; 8]> = SmallVec::new();
-        for &info in index_infos {
+        for info in index_infos {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if self.is_applicable_index_type(key_type, info_key_type) {
+            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.is_applicable_index_type(key_type, info_key_type)
+            {
                 applicable_infos.push(info);
             }
         }
@@ -873,7 +900,7 @@ impl Checker {
         target == self.number_type
             && (source == self.numeric_string_type
                 || source.flags().intersects(TypeFlags::STRING_LITERAL)
-                    && is_numeric_literal_name(self.get_string_literal_value_ref(source)))
+                    && is_numeric_literal_name(self.get_string_literal_value(source)))
     }
 
     // Go: checker/checker.go:19501 resolveStructuredTypeMembers
@@ -892,6 +919,9 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        self.members_in_progress += 1;
+        // The members can be seen before all of them are there.
+        self.infer_memo.partial += 1;
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -913,6 +943,8 @@ impl Checker {
         } else {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
+        self.members_in_progress -= 1;
+        self.infer_memo.partial -= 1;
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1093,6 +1125,8 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
+            // The base types can be seen one by one.
+            self.infer_memo.partial += 1;
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1125,6 +1159,7 @@ impl Checker {
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
+            self.infer_memo.partial -= 1;
         }
         data.resolved_base_types()
     }
@@ -1757,6 +1792,15 @@ pub const AUGMENT_OBJECT: usize = 3;
 pub(crate) fn augment_filter_bits(name: &Name) -> (usize, usize) {
     let mixed = name.id().wrapping_mul(0x9E37_79B9);
     ((mixed >> 24) as usize, ((mixed >> 16) & 255) as usize)
+}
+
+/// Adds the names of the members of the resolved type `t` to `filter`.
+pub(crate) fn augment_filter_add_members(filter: &mut [u64; 4], t: TypeId) {
+    for (name, _) in t.layout_members() {
+        let (a, b) = augment_filter_bits(&name);
+        filter[a >> 6] |= 1 << (a & 63);
+        filter[b >> 6] |= 1 << (b & 63);
+    }
 }
 
 /// False when `filter` rejects the name with `bits`.

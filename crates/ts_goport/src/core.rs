@@ -151,10 +151,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
-    // The file order of the program (`source_file_order`) is in its tables,
-    // so a release frees it (lsshells M2c).
-    /// Program state (`program::state()`). Set once, after the files are
-    /// published.
+    /// Program state (`program::state()`). Set once, when the program is
+    /// loaded. It has the tables of the version, which a release frees.
     // PORT: the shell (this struct with its state) stays leaked, because
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.

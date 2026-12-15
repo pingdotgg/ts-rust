@@ -22,10 +22,7 @@ use crate::transformers::modifier_visitor::extract_modifiers;
 use crate::transformers::transformer::{
     TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
 };
-use crate::transformers::utilities::{
-    convert_variable_declaration_to_assignment_expression, is_generated_identifier, is_local_name,
-    single_or_many,
-};
+use crate::transformers::utilities::{is_generated_identifier, single_or_many};
 
 /// Names the Go visitor fields of `CommonJSModuleTransformer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

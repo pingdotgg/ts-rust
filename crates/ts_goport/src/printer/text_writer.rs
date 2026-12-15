@@ -271,7 +271,7 @@ impl EmitTextWriter for TextWriter {
     }
 
     // Go: printer/textwriter.go:210 WriteSymbol
-    fn write_symbol(&mut self, text: &str, symbol: SymbolId) {
+    fn write_symbol(&mut self, text: &str, _symbol: SymbolId) {
         self.write(text);
     }
 

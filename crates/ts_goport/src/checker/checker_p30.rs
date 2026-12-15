@@ -535,9 +535,9 @@ impl Checker {
             .into_iter()
             .filter(|t| t.flags().intersects(TypeFlags::STRING_LITERAL));
         get_spelling_suggestion_with_max_candidate_count(
-            self.get_string_literal_value_ref(source),
+            self.get_string_literal_value(source),
             candidates,
-            |&t: &TypeId| self.get_string_literal_value_ref(t),
+            |&t: &TypeId| self.get_string_literal_value(t),
             |&a: &TypeId, &b: &TypeId| self.compare_types(a, b),
             1000,
         )

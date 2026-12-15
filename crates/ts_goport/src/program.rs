@@ -496,28 +496,6 @@ pub fn emit_pool_sender(files: usize) -> EmitPoolSender {
     })
 }
 
-/// wasm has no emit pool (`emit_thread_count`, `emit_pool_enabled`).
-#[cfg(target_family = "wasm")]
-pub fn emit_pool_sender(_files: usize) -> EmitPoolSender {
-    unreachable!("emit pool on wasm")
-}
-
-/// wasm has no emit pool, so no value of this type.
-#[cfg(target_family = "wasm")]
-#[derive(Clone)]
-pub enum EmitPoolSender {}
-
-#[cfg(target_family = "wasm")]
-impl EmitPoolSender {
-    pub fn send<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
-        match *self {}
-    }
-
-    pub fn send_first<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
-        match *self {}
-    }
-}
-
 /// Work for one checker worker. It runs on the worker thread, where
 /// `with_checker_at` reaches that worker's checker.
 type Job = Box<dyn FnOnce() + Send>;
@@ -580,6 +558,8 @@ pub(crate) struct VersionTables {
     steal_pass_done: AtomicBool,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
+    /// Fast mode: see `with_shared_variances`. Not in Go.
+    shared_variances: Mutex<FxHashMap<Node, Vec<crate::flags::VarianceFlags>>>,
     /// The file system answers of Go `p.Host().FS()`, a `cachedvfs.FS`
     /// (compiler/host.go:52), that worker threads read
     /// (`go_frontend::file_exists`). Only its `file_exists` part is used.
@@ -618,6 +598,7 @@ impl VersionTables {
             file_associations: OnceLock::new(),
             steal_pass_done: AtomicBool::new(false),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
+            shared_variances: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
             go: None,
@@ -762,13 +743,6 @@ impl GoProgram {
     pub fn source_files(&'static self) -> impl Iterator<Item = crate::ast::FileRef<SourceFile>> {
         let tables = held_tables(self);
         (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
-    }
-
-    /// The file ids of `source_files`, in the same order.
-    #[must_use]
-    pub fn source_file_order(&'static self) -> Vec<usize> {
-        let tables = held_tables(self);
-        tables.source_files.iter().map(|f| f.file_index()).collect()
     }
 
     // Go: compiler/program.go:596 (*Program).SingleThreaded
@@ -3573,6 +3547,20 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     // Go `LoadOrStore`: keep the first stored value.
     with_declaration_diagnostic_cache(|cache| {
         cache.entry(source_file).or_insert(diagnostics).clone()
+    })
+}
+
+/// Fast mode: the variances of the generic types of the current program that
+/// a checker computed (`get_variances_worker`), by the first declaration of
+/// the type. Not in Go.
+pub(crate) fn with_shared_variances<R>(
+    f: impl FnOnce(&mut FxHashMap<Node, Vec<crate::flags::VarianceFlags>>) -> R,
+) -> R {
+    with_tables(|tables| {
+        f(&mut tables
+            .shared_variances
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
     })
 }
 

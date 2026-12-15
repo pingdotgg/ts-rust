@@ -22,6 +22,7 @@ use super::util::{
     needs_scope_marker,
 };
 use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFlags};
+use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::frontend::tspath;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
@@ -251,6 +252,7 @@ impl DeclarationTransformer {
             }
 
             let text = source_file_text(source_file);
+            let factory = self.emit_context.factory().as_node_factory();
             let mut comment_ranges: Vec<CommentRange> = Vec::new();
 
             if previous_sibling.is_some() {
@@ -265,8 +267,8 @@ impl DeclarationTransformer {
                         ..Default::default()
                     }),
                 );
-                comment_ranges.extend(get_trailing_comment_ranges(&text, trailing_pos));
-                comment_ranges.extend(get_leading_comment_ranges(&text, node.pos()));
+                comment_ranges.extend(get_trailing_comment_ranges(factory, &text, trailing_pos));
+                comment_ranges.extend(get_leading_comment_ranges(factory, &text, node.pos()));
             } else {
                 let trailing_pos = skip_trivia_ex(
                     &text,
@@ -276,7 +278,7 @@ impl DeclarationTransformer {
                         ..Default::default()
                     }),
                 );
-                comment_ranges.extend(get_trailing_comment_ranges(&text, trailing_pos));
+                comment_ranges.extend(get_trailing_comment_ranges(factory, &text, trailing_pos));
             }
 
             if let Some(last) = comment_ranges.last() {
@@ -302,7 +304,11 @@ impl DeclarationTransformer {
         if node.is_nil() || node.kind() == SyntaxKind::JsxText {
             return Vec::new();
         }
-        get_leading_comment_ranges(&source_file_text(source_file), node.pos())
+        get_leading_comment_ranges(
+            self.emit_context.factory().as_node_factory(),
+            &source_file_text(source_file),
+            node.pos(),
+        )
     }
 
     // Go: transformers/declarations/transform.go:225 DeclarationTransformer.visit
@@ -965,201 +971,11 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
 // PORT: `getLibReferences` and `getTypeReferences` have the same loop over a
 // different field; it is shared here.
 fn retained_references(refs: &[FileReference]) -> Vec<FileReference> {
-    let mut result = Vec::new();
-    for r#ref in refs {
-        if !r#ref.preserve {
-            continue;
-        }
-        result.push(FileReference {
+    let preserved = refs.iter().filter(|r#ref| r#ref.preserve);
+    preserved
+        .map(|r#ref| FileReference {
             range: TextRange::new(-1, -1),
-            file_name: r#ref.file_name.clone(),
-            resolution_mode: r#ref.resolution_mode,
-            preserve: r#ref.preserve,
-        });
-    }
-    result
-}
-
-// Go: scanner/scanner.go:2800 GetLeadingCommentRanges
-// PORT: Go takes the node factory only to allocate the ranges; it is dropped.
-// The Go iterator is collected into a Vec; every caller reads all of it.
-fn get_leading_comment_ranges(text: &str, pos: i32) -> Vec<CommentRange> {
-    iterate_comment_ranges(text, pos, false)
-}
-
-// Go: scanner/scanner.go:2804 GetTrailingCommentRanges
-// PORT: see get_leading_comment_ranges.
-fn get_trailing_comment_ranges(text: &str, pos: i32) -> Vec<CommentRange> {
-    iterate_comment_ranges(text, pos, true)
-}
-
-/// Go `utf8.DecodeRuneInString(text[pos:])` for `pos < len(text)`. A
-/// position that is not a char boundary gives `(RuneError, 1)`, like Go on
-/// invalid UTF-8.
-fn decode_rune(text: &str, pos: usize) -> (char, usize) {
-    match text.get(pos..).and_then(|rest| rest.chars().next()) {
-        Some(ch) => (ch, ch.len_utf8()),
-        None => (char::REPLACEMENT_CHARACTER, 1),
-    }
-}
-
-// Go: scanner/scanner.go:2475 isShebangTrivia
-// PORT: the scanner_util copy is private.
-fn is_shebang_trivia(text: &str, pos: usize) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 {
-        return false;
-    }
-    assert!(
-        pos == 0,
-        "Shebangs check must only be done at the start of the file"
-    );
-    bytes[0] == b'#' && bytes[1] == b'!'
-}
-
-// Go: scanner/scanner.go:2485 scanShebangTrivia
-// PORT: the scanner_util copy is private.
-fn scan_shebang_trivia(text: &str, pos: usize) -> usize {
-    let mut pos = pos + 2;
-    while pos < text.len() {
-        let (ch, size) = decode_rune(text, pos);
-        if is_line_break(ch) {
-            break;
-        }
-        pos += size;
-    }
-    pos
-}
-
-// Go: scanner/scanner.go:2814 iterateCommentRanges
-/*
-Returns an iterator over each comment range following the provided position.
-
-Single-line comment ranges include the leading double-slash characters but not the ending
-line break. Multi-line comment ranges include the leading slash-asterisk and trailing
-asterisk-slash characters.
-*/
-// PORT: Go yields lazily; this collects the ranges into a Vec.
-fn iterate_comment_ranges(text: &str, pos: i32, trailing: bool) -> Vec<CommentRange> {
-    let mut out = Vec::new();
-    let new_comment_range =
-        |kind: SyntaxKind, pos: usize, end: usize, has_trailing_new_line: bool| CommentRange {
-            text_range: TextRange::new(pos as i32, end as i32),
-            kind,
-            has_trailing_new_line,
-        };
-    if pos < 0 {
-        return out;
-    }
-    let mut pos = pos as usize;
-    let bytes = text.as_bytes();
-    let mut pending_pos: usize = 0;
-    let mut pending_end: usize = 0;
-    let mut pending_kind = SyntaxKind::Unknown;
-    let mut pending_has_trailing_new_line = false;
-    let mut has_pending_comment_range = false;
-    let mut collecting = trailing;
-    if pos == 0 {
-        collecting = true;
-        if is_shebang_trivia(text, pos) {
-            pos = scan_shebang_trivia(text, pos);
-        }
-    }
-    'scan: while pos < text.len() {
-        let (ch, size) = decode_rune(text, pos);
-        match ch {
-            '\r' | '\n' => {
-                if ch == '\r' && pos + 1 < text.len() && bytes[pos + 1] == b'\n' {
-                    pos += 1;
-                }
-                pos += 1;
-                if trailing {
-                    break 'scan;
-                }
-
-                collecting = true;
-                if has_pending_comment_range {
-                    pending_has_trailing_new_line = true;
-                }
-
-                continue;
-            }
-            '\t' | '\u{000B}' | '\u{000C}' | ' ' => {
-                pos += 1;
-                continue;
-            }
-            '/' => {
-                let next_char = if pos + 1 < text.len() {
-                    bytes[pos + 1]
-                } else {
-                    0
-                };
-                let mut has_trailing_new_line = false;
-                if next_char == b'/' || next_char == b'*' {
-                    let kind = if next_char == b'/' {
-                        SyntaxKind::SingleLineCommentTrivia
-                    } else {
-                        SyntaxKind::MultiLineCommentTrivia
-                    };
-
-                    let start_pos = pos;
-                    pos += 2;
-                    if next_char == b'/' {
-                        while pos < text.len() {
-                            let (c, s) = decode_rune(text, pos);
-                            if is_line_break(c) {
-                                has_trailing_new_line = true;
-                                break;
-                            }
-                            pos += s;
-                        }
-                    } else if let Some(i) = bytes[pos..].windows(2).position(|w| w == b"*/") {
-                        pos += i + 2;
-                    } else {
-                        pos = text.len();
-                    }
-
-                    if collecting {
-                        if has_pending_comment_range {
-                            out.push(new_comment_range(
-                                pending_kind,
-                                pending_pos,
-                                pending_end,
-                                pending_has_trailing_new_line,
-                            ));
-                        }
-
-                        pending_pos = start_pos;
-                        pending_end = pos;
-                        pending_kind = kind;
-                        pending_has_trailing_new_line = has_trailing_new_line;
-                        has_pending_comment_range = true;
-                    }
-
-                    continue;
-                }
-                break 'scan;
-            }
-            _ => {
-                if !ch.is_ascii() && is_white_space_like(ch) {
-                    if has_pending_comment_range && is_line_break(ch) {
-                        pending_has_trailing_new_line = true;
-                    }
-                    pos += size;
-                    continue;
-                }
-                break 'scan;
-            }
-        }
-    }
-
-    if has_pending_comment_range {
-        out.push(new_comment_range(
-            pending_kind,
-            pending_pos,
-            pending_end,
-            pending_has_trailing_new_line,
-        ));
-    }
-    out
+            ..r#ref.clone()
+        })
+        .collect()
 }
