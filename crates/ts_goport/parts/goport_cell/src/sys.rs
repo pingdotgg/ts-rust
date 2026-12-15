@@ -45,25 +45,34 @@ mod os {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const FLAGS: libc::c_int = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
 
-    /// Maps new pages at `at`. Returns false when something else is there,
-    /// and `None` when the system gives no memory.
-    fn map_at(at: usize, len: usize, access: libc::c_int) -> Option<bool> {
+    fn mmap(at: usize, len: usize, access: libc::c_int, flags: libc::c_int) -> *mut libc::c_void {
         // SAFETY: a new private mapping. The flags do not let it replace one
-        // (NOREPLACE; before Linux 4.17 and elsewhere, the address is only a
-        // wish, and the mapping can be at another place).
-        let p = unsafe {
+        // (NOREPLACE; before Linux 4.17, without it and elsewhere, the address
+        // is only a wish, and the mapping can be at another place).
+        unsafe {
             libc::mmap(
                 std::ptr::without_provenance_mut(at),
                 len,
                 access,
-                FLAGS,
+                flags,
                 -1,
                 0,
             )
-        };
+        }
+    }
+
+    /// Maps new pages at `at`. Returns false when something else is there,
+    /// and `None` when the system gives no memory.
+    fn map_at(at: usize, len: usize, access: libc::c_int) -> Option<bool> {
+        let mut p = mmap(at, len, access, FLAGS);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if p == libc::MAP_FAILED && !matches!(error(), Some(libc::EEXIST | libc::ENOMEM)) {
+            // A sandbox or an emulator can refuse a flag that it does not
+            // know.
+            p = mmap(at, len, access, FLAGS & !libc::MAP_FIXED_NOREPLACE);
+        }
         if p == libc::MAP_FAILED {
-            let error = std::io::Error::last_os_error().raw_os_error();
-            return (error == Some(libc::EEXIST)).then_some(false);
+            return (error() == Some(libc::EEXIST)).then_some(false);
         }
         if p.expose_provenance() != at {
             // SAFETY: the mapping made just now. Nothing uses it.
@@ -71,6 +80,10 @@ mod os {
             return Some(false);
         }
         Some(true)
+    }
+
+    fn error() -> Option<i32> {
+        std::io::Error::last_os_error().raw_os_error()
     }
 
     /// Maps `len` bytes of zeros at `at`, or when something else is there, a
