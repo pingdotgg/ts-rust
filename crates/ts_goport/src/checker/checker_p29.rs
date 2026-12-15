@@ -710,26 +710,25 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
-        let resolved = self.get(Members(t)).is_some();
-        let empty = resolved && self.is_empty_resolved_type(t)
+        let resolved = self.get(Members(t));
+        let empty = resolved.is_some() && self.is_empty_resolved_type(t, resolved)
             || symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
                 && self.get_members_of_symbol(symbol).is_empty();
         // The answer can be another one after the members are resolved.
-        self.infer_memo.unsettled += u32::from(!resolved && !empty);
+        self.infer_memo.unsettled += u32::from(resolved.is_nil() && !empty);
         empty
     }
 
     // Go: checker/checker.go:27082 isEmptyResolvedType
-    // PORT: Go takes the `*StructuredType` of a type. Every Go caller passes
-    // `t.AsStructuredType()` or `resolveStructuredTypeMembers(t)` (which is
-    // `t.AsStructuredType()` after resolving), so this takes the type `t` and
-    // reads its `StructuredType`. Callers resolve members first as Go does.
-    pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
+    // PORT: Go takes the `*StructuredType` of a type and compares it with
+    // `anyFunctionType.AsStructuredType()`. Here `resolved` are the members of
+    // `t`.
+    pub fn is_empty_resolved_type(&self, t: TypeId, resolved: ResolvedMembers) -> bool {
         t != self.any_function_type
-            && t.properties().is_empty()
-            && t.signatures().is_empty()
-            && t.index_infos().is_empty()
+            && resolved.properties().is_empty()
+            && resolved.signatures().is_empty()
+            && resolved.index_infos().is_empty()
     }
 
     // Go: checker/checker.go:27086 isEmptyObjectType
@@ -739,8 +738,8 @@ impl Checker {
             if self.is_generic_mapped_type(t) {
                 return false;
             }
-            self.resolve_structured_type_members(t);
-            return self.is_empty_resolved_type(t);
+            let resolved = self.resolve_structured_type_members(t);
+            return self.is_empty_resolved_type(t, resolved);
         }
         if flags.intersects(TypeFlags::NON_PRIMITIVE) {
             return true;

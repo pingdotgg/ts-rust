@@ -1085,8 +1085,9 @@ impl Checker {
         t.set_all_type_parameters(self.list(&type_parameters));
         t.set_target(t);
         t.resolved_type_arguments().init(resolved_type_arguments);
-        t.set_declared_members_resolved(true);
-        t.set_declared_members(members);
+        let declared = DeclaredMembers::alloc(&self.heap);
+        declared.set_members(members);
+        t.resolved_declared_members().init(declared);
         t.set_element_infos(self.list(element_infos));
         t.set_min_length(min_length);
         t.set_fixed_length(fixed_length);

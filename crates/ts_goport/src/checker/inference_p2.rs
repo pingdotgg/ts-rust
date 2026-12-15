@@ -231,7 +231,7 @@ impl Checker {
     }
 
     // Go: checker/inference.go:1110 resolveReverseMappedTypeMembers
-    pub fn resolve_reverse_mapped_type_members(&mut self, t: TypeId) {
+    pub fn resolve_reverse_mapped_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let r = t.as_reverse_mapped_type();
         let string_type = self.string_type;
         let index_info = self.get_index_info_of_type(r.source(), string_type);
@@ -323,7 +323,7 @@ impl Checker {
             }
             members.set(&self.heap, prop.name(), inferred_prop);
         }
-        self.write_type_members(t, members, &[], &[], &index_infos);
+        self.write_type_members(resolved, members, &[], &[], &index_infos);
     }
 
     // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol

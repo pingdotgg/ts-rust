@@ -779,6 +779,13 @@ pub mod raw {
         at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
+    /// `or32` for a field of 16 bits.
+    #[inline(always)]
+    pub fn or16(h: u32, offset: usize, bits: u16) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at16(h, offset).fetch_or(bits, Ordering::Release);
+    }
+
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
     /// handle after it wrote them, and nothing writes them again.
     #[inline(always)]

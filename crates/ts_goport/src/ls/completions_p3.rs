@@ -626,7 +626,8 @@ pub fn set_member_declared_by_spread_assignment(
     }
     let mut properties: List<SymbolId> = List::NIL;
     if t.is_some() && t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-        properties = type_checker.get_properties(t);
+        // PORT: Go reads the field of a type that perhaps has no members yet.
+        properties = type_checker.get_properties(ResolvedMembers::of(t.bits()));
     }
     for property in properties {
         members.insert(property.name().as_str());

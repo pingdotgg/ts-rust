@@ -276,7 +276,7 @@ impl Checker {
                         ));
                         return self.undefined_type;
                     } else if index_flags.intersects(TypeFlags::NUMBER | TypeFlags::STRING) {
-                        let properties = self.get_properties(object_type);
+                        let properties = self.get_properties_of_object_type(object_type);
                         let mut types: Vec<TypeId> = Vec::with_capacity(properties.len() + 1);
                         for prop in properties {
                             types.push(self.get_type_of_symbol(prop));

@@ -22,9 +22,8 @@ use goport_cell::map::{HashIndex, PairMap, hash_words};
 use goport_cell::shared::{self, HandleSet, pair};
 use smallvec::SmallVec;
 
-/// The places of the two fields. KINDS: Object and the kinds that embed it,
-/// Union, Intersection. A type with `has_lazy_members` has its `LazyMembers`
-/// in the first one, and in the second one the full list or nil.
+/// The places of the two fields of `ResolvedMembers`. With `has_lazy_members` the
+/// first one has the `LazyMembers`, and the second one the full list or nil.
 const MEMBERS: usize = 40;
 const PROPERTIES: usize = 44;
 
@@ -277,7 +276,7 @@ impl MemberLayout {
     }
 }
 
-impl TypeId {
+impl ResolvedMembers {
     /// Nil for a type that has its table and list.
     #[inline]
     pub(super) fn lazy_members(self) -> LazyMembers {
@@ -290,7 +289,7 @@ impl TypeId {
 
     #[inline]
     fn property_list(self) -> List<SymbolId> {
-        self.property_field().published()
+        self.property_field().plain()
     }
 
     #[inline]
@@ -330,7 +329,6 @@ impl TypeId {
     /// Go `t.members = members`.
     #[inline]
     pub(super) fn set_members(self, members: SymbolTable) {
-        debug_assert!(self.kind().is_structured(), "{:?}", self.kind());
         self.set_has_lazy_members(false);
         SymbolTable::store(self.bits(), MEMBERS, members);
     }
@@ -339,6 +337,11 @@ impl TypeId {
     /// new type `t`.
     pub(super) fn share_members(self, other: Self) {
         self.set_has_lazy_members(other.has_lazy_members());
+        self.copy_tables(other);
+    }
+
+    /// `share_members` without `has_lazy_members`.
+    pub(super) fn copy_tables(self, other: Self) {
         SymbolTable::store(
             self.bits(),
             MEMBERS,
@@ -354,13 +357,17 @@ impl TypeId {
     }
 }
 
-// The readers. `t` is a structured type (`resolve_structured_type_members`).
+// The readers.
 impl Checker {
     /// Go `t.members[name]`: the member, or nil.
     // Go: checker/types.go getMember (ts#64915)
     // PERF: always inline, so a type with a table pays only one test.
     #[inline(always)]
-    pub fn get_member<'a>(&mut self, t: TypeId, name: impl Into<TableKey<'a>>) -> SymbolId {
+    pub fn get_member<'a>(
+        &mut self,
+        t: ResolvedMembers,
+        name: impl Into<TableKey<'a>>,
+    ) -> SymbolId {
         if t.has_lazy_members() {
             match name.into().name() {
                 Some(name) => self.get_lazy_member(t, name),
@@ -373,7 +380,7 @@ impl Checker {
 
     /// The member that `layout_members` has as `declared` at place `i`.
     #[inline(always)]
-    pub(super) fn member_at(&mut self, t: TypeId, i: u32, declared: SymbolId) -> SymbolId {
+    pub(super) fn member_at(&mut self, t: ResolvedMembers, i: u32, declared: SymbolId) -> SymbolId {
         if t.has_lazy_members() {
             self.lazy_member_at(t.lazy_members(), i as usize)
         } else {
@@ -382,7 +389,7 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn get_lazy_member(&mut self, t: TypeId, name: Name) -> SymbolId {
+    fn get_lazy_member(&mut self, t: ResolvedMembers, name: Name) -> SymbolId {
         let lazy = t.lazy_members();
         match lazy.layout().members().position(name) {
             Some(i) => self.lazy_member_at(lazy, i),
@@ -392,7 +399,7 @@ impl Checker {
 
     /// Go `t.members`. Makes a new table for a type with lazy members.
     // Go: checker/types.go getMembers (ts#64915)
-    pub fn get_members(&mut self, t: TypeId) -> SymbolTable {
+    pub fn get_members(&mut self, t: ResolvedMembers) -> SymbolTable {
         if !t.has_lazy_members() {
             return t.layout_members();
         }
@@ -405,7 +412,7 @@ impl Checker {
     /// Go `t.properties`: all members, in property order.
     // Go: checker/types.go getProperties (ts#64915)
     #[inline]
-    pub fn get_properties(&mut self, t: TypeId) -> List<SymbolId> {
+    pub fn get_properties(&mut self, t: ResolvedMembers) -> List<SymbolId> {
         let properties = t.property_list();
         if properties.is_nil() && t.has_lazy_members() {
             self.make_all_members(t)
@@ -415,7 +422,7 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn make_all_members(&mut self, t: TypeId) -> List<SymbolId> {
+    fn make_all_members(&mut self, t: ResolvedMembers) -> List<SymbolId> {
         let lazy = t.lazy_members();
         let n = lazy.layout().members().slots();
         for i in 0..n {
@@ -423,7 +430,7 @@ impl Checker {
         }
         if n != 0 {
             // Each checker that does this has the same list.
-            let list = lazy.slots().published().as_list();
+            let list = lazy.slots().plain().as_list();
             let _ = t.property_field().put(list, self.links.is_shared());
         }
         t.property_list()
@@ -469,7 +476,7 @@ impl Checker {
     // Go: checker/types.go getPropertyAt (ts#64915)
     #[inline]
     pub(super) fn lazy_member_at(&mut self, lazy: LazyMembers, i: usize) -> SymbolId {
-        let slots = lazy.slots().published();
+        let slots = lazy.slots().plain();
         if slots.is_some() {
             let member = slots.get(i);
             if member.is_some() {
@@ -507,7 +514,7 @@ impl Checker {
             member
         };
         let shared = self.links.is_shared();
-        let mut slots = lazy.slots().published();
+        let mut slots = lazy.slots().plain();
         if slots.is_nil() {
             let new = Slots::new(&self.heap, layout.members().slots());
             slots = lazy.slots().put(new, shared);
@@ -676,7 +683,7 @@ impl Checker {
                 properties: self.get_properties_of_type(t),
             };
         }
-        self.resolve_structured_type_members(t);
+        let t = self.resolve_structured_type_members(t);
         LayoutBase {
             lazy: t.lazy_members(),
             properties: t.property_list(),
@@ -687,7 +694,7 @@ impl Checker {
     /// members of `t`. `source` declares the members `named`.
     pub(super) fn set_lazy_members(
         &mut self,
-        t: TypeId,
+        t: ResolvedMembers,
         source: TypeId,
         lazy: LazyMembers,
         named: NamedMembers,
@@ -927,20 +934,21 @@ type T1 = Derived<string>;
             |c, diagnostics, types| {
                 assert!(diagnostics.is_empty());
                 let (t, other) = (types[0], types[1]);
-                c.resolve_structured_type_members(other);
+                let other = c.resolve_structured_type_members(other);
                 let count = c.symbol_count;
                 let value = c.get_property_of_type(t, "value");
                 let own = c.get_property_of_type(t, "own");
                 // `own` of `t` and `value` of its base; the types of the others
                 // are known and have no type parameter.
                 assert_eq!(c.symbol_count - count, 2);
-                let lazy = t.lazy_members();
+                let members = c.resolve_structured_type_members(t);
+                let lazy = members.lazy_members();
                 assert!(lazy.layout() == other.lazy_members().layout());
-                let made: Vec<SymbolId> = (0..3).map(|i| lazy.slots().published().get(i)).collect();
+                let made: Vec<SymbolId> = (0..3).map(|i| lazy.slots().plain().get(i)).collect();
                 assert_eq!(made, [own, SymbolId::NIL, value]);
-                assert_eq!(lazy.bases()[0].slots().published().get(0), value);
+                assert_eq!(lazy.bases()[0].slots().plain().get(0), value);
                 let properties: Vec<String> = c
-                    .get_properties(t)
+                    .get_properties(members)
                     .into_iter()
                     .map(|p| {
                         let ty = c.get_type_of_symbol(p);
@@ -951,7 +959,8 @@ type T1 = Derived<string>;
                     properties,
                     ["own: number", "shared: \"derived\"", "value: number[]"]
                 );
-                assert!(c.get_properties(t)[0] == own && c.get_members(t).get("value") == value);
+                assert!(c.get_properties(members)[0] == own);
+                assert!(c.get_members(members).get("value") == value);
             },
         );
     }
@@ -1001,9 +1010,10 @@ type T1 = Derived<string>;
     fn a_plain_type_shares_the_declared_table() {
         let text = "interface Plain { (): void; a: number; }\ntype T0 = Plain;\n";
         with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, types| {
-            let t = c.resolve_structured_type_members(types[0]);
-            assert!(!t.has_lazy_members());
-            assert!(c.get_members(t) == t.declared_members());
+            let members = c.resolve_structured_type_members(types[0]);
+            assert!(!members.has_lazy_members());
+            let declared = c.resolve_declared_members(types[0]);
+            assert!(c.get_members(members) == declared.members());
         });
     }
 

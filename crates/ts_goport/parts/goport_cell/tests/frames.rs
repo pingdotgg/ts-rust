@@ -3,7 +3,7 @@
 //! runs small ones. A long run needs a release build:
 //! `STRESS_SECONDS=1800 cargo test --release --test frames -- --ignored`
 
-use goport_cell::fact::{Write, commit};
+use goport_cell::fact::{Write, commit, wait_for};
 use goport_cell::frames::{Ended, FINAL, Frames, Private, Time};
 use goport_cell::heap::{Bump, raw};
 use goport_cell::list::List;
@@ -18,9 +18,10 @@ goport_cell::heap_struct! {
         parts, set_parts: List<Thing> = 4;
         maker, set_maker: u32 = 8;
     }
-    /// The place of a fact: one word, or three words with a flag. `guard` is
-    /// the empty list for half of the facts, so two threads often have the
-    /// same guard for different words. The flag is in the first word.
+    /// The place of a fact: one word, or three words with a flag. `guard`
+    /// says which thread writes the others. It is the empty list for half of
+    /// the facts, so two threads often have the same guard for different
+    /// words. The flag is in the first word.
     struct Slot: (32) [
         word, publish_word, word_fact: Thing = 4;
         guard, publish_guard, guard_fact: List<Thing> = 8;
@@ -215,7 +216,7 @@ impl Thread<'_> {
             Place::Word(slot) => slot.publish_word(value),
             Place::Wide(_) | Place::Table(_) => {
                 self.commit(&[(place, value)]);
-                self.load(place)
+                wait_for(|| Some(self.load(place)).filter(|thing| thing.is_some()))
             }
             Place::Memo(_) => unreachable!(),
         }
@@ -277,23 +278,24 @@ impl Thread<'_> {
                 Place::Table(_) => {}
             }
         }
-        let won = commit(&mut writes, || {
-            for &(place, value) in values {
-                if let Place::Wide(slot) = place {
+        if !commit(&mut writes) {
+            return false;
+        }
+        for &(place, value) in values {
+            match place {
+                Place::Word(_) | Place::Memo(_) => {}
+                Place::Wide(slot) => {
+                    self.pause();
                     slot.set_a(value);
                     slot.set_b(value);
                     slot.mark_wide();
                 }
-            }
-        });
-        if won {
-            for &(place, value) in values {
-                if let Place::Table(i) = place {
+                Place::Table(i) => {
                     self.table.insert(i, value);
                 }
             }
         }
-        won
+        true
     }
 
     /// The value of fact `i`, or nil in a cycle.

@@ -272,11 +272,17 @@ pub fn get_resolved_base_types_of_type_if_materialized(
     {
         return (Vec::new(), false);
     }
-    let data = t.as_interface_type();
-    if c.get(BaseTypes(t)).is_nil() {
-        return (Vec::new(), false);
+    let resolved = c.get(t.as_interface_type().resolved_base_types());
+    (resolved.to_vec(), resolved.is_some())
+}
+
+/// The members of an object type when the checker has resolved them, else nil.
+fn known_members_of_object(c: &Checker, t: TypeId) -> ResolvedMembers {
+    if t.flags().intersects(TypeFlags::OBJECT) {
+        c.get(Members(t))
+    } else {
+        ResolvedMembers::NIL
     }
-    (data.resolved_base_types().to_vec(), true)
 }
 
 // Go: shim/checker/integration.go GetResolvedMembersOfTypeIfMaterialized
@@ -289,10 +295,11 @@ pub fn get_resolved_members_of_type_if_materialized(
     c: &mut Checker,
     t: TypeId,
 ) -> (SymbolTable, bool) {
-    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
+    let resolved = known_members_of_object(c, t);
+    if resolved.is_nil() {
         return (SymbolTable::NIL, false);
     }
-    (c.get_members(t), true)
+    (c.get_members(resolved), true)
 }
 
 // Go: shim/checker/integration.go GetResolvedSignaturesOfTypeIfMaterialized
@@ -305,14 +312,13 @@ pub fn get_resolved_signatures_of_type_if_materialized(
     t: TypeId,
     kind: SignatureKind,
 ) -> (Vec<SignatureId>, bool) {
-    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
-        return (Vec::new(), false);
-    }
-    let data = t.as_structured_type();
-    if kind == SignatureKind::CALL {
-        return (data.call_signatures().to_vec(), true);
-    }
-    (data.construct_signatures().to_vec(), true)
+    let resolved = known_members_of_object(c, t);
+    let signatures = if kind == SignatureKind::CALL {
+        resolved.call_signatures()
+    } else {
+        resolved.construct_signatures()
+    };
+    (signatures.to_vec(), resolved.is_some())
 }
 
 // Go: shim/checker/integration.go GetResolvedIndexInfosOfTypeIfMaterialized
@@ -324,10 +330,8 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
     c: &Checker,
     t: TypeId,
 ) -> (Vec<IndexInfoId>, bool) {
-    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
-        return (Vec::new(), false);
-    }
-    (t.as_structured_type().index_infos().to_vec(), true)
+    let resolved = known_members_of_object(c, t);
+    (resolved.index_infos().to_vec(), resolved.is_some())
 }
 
 // Go: shim/checker/integration.go GetInstantiatedSymbolMapper
