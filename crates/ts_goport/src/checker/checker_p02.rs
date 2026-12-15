@@ -915,8 +915,7 @@ impl Checker {
             // We have a match, but the reference occurred within a property initializer and the identifier also binds
             // to a local variable in the constructor where the code will be emitted. Note that this is actually allowed
             // with emitStandardClassFields because the scope semantics are different.
-            let prop = property_with_invalid_initializer;
-            let prop_type = prop.type_();
+            let prop_type = property_with_invalid_initializer.type_();
             let message = if error_location.is_some()
                 && prop_type.is_some()
                 && prop_type.loc().contains_inclusive(error_location.pos())
@@ -928,7 +927,10 @@ impl Checker {
             self.error(
                 error_location,
                 message,
-                args![declaration_name_to_string(prop.name()), name],
+                args![
+                    declaration_name_to_string(property_with_invalid_initializer.name()),
+                    name
+                ],
             );
             return true;
         }
@@ -1690,25 +1692,33 @@ impl Checker {
             }
         }
         // If we're in a parameter initializer or binding name, we can't reference the values of the parameter whose initializer we're within or parameters to the right
-        let assoc = associated_declaration_for_containing_initializer_or_binding_name;
-        if assoc.is_some()
+        if associated_declaration_for_containing_initializer_or_binding_name.is_some()
             && !within_deferred_context
             && (meaning & SymbolFlags::VALUE) == SymbolFlags::VALUE
         {
             let late_bound = self.get_late_bound_symbol(result);
             let candidate = self.get_merged_symbol(late_bound);
-            let root = get_root_declaration(assoc);
+            let root = get_root_declaration(
+                associated_declaration_for_containing_initializer_or_binding_name,
+            );
             // A parameter initializer or binding pattern initializer within a parameter cannot refer to itself
-            if candidate == self.get_symbol_of_declaration(assoc) {
+            if candidate
+                == self.get_symbol_of_declaration(
+                    associated_declaration_for_containing_initializer_or_binding_name,
+                )
+            {
                 self.error(
                     error_location,
                     diag::Parameter_0_cannot_reference_itself,
-                    args![declaration_name_to_string(assoc.name())],
+                    args![declaration_name_to_string(
+                        associated_declaration_for_containing_initializer_or_binding_name.name()
+                    )],
                 );
             } else {
                 let candidate_value_declaration = candidate.value_declaration();
                 if candidate_value_declaration.is_some()
-                    && candidate_value_declaration.pos() > assoc.pos()
+                    && candidate_value_declaration.pos()
+                        > associated_declaration_for_containing_initializer_or_binding_name.pos()
                     && root.parent().locals().is_some()
                     && self.get_symbol(root.parent().locals(), candidate.name(), meaning)
                         == candidate
@@ -1717,7 +1727,10 @@ impl Checker {
                         error_location,
                         diag::Parameter_0_cannot_reference_identifier_1_declared_after_it,
                         args![
-                            declaration_name_to_string(assoc.name()),
+                            declaration_name_to_string(
+                                associated_declaration_for_containing_initializer_or_binding_name
+                                    .name()
+                            ),
                             declaration_name_to_string(error_location)
                         ],
                     );

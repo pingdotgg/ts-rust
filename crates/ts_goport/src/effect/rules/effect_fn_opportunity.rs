@@ -247,8 +247,7 @@ fn get_param_names_string(fn_node: Node) -> String {
 
     let mut names: Vec<String> = Vec::new();
     for p in params.nodes().iter() {
-        let pd = p;
-        let name = pd.name();
+        let name = p.name();
         if name.is_some() && name.kind() == SyntaxKind::Identifier {
             names.push(get_text_of_node(name));
         } else {

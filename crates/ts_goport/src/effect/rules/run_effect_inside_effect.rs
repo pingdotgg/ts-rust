@@ -124,14 +124,13 @@ fn analyze_run_effect_inside_effect_node(
     if node.kind() != SyntaxKind::CallExpression {
         return (RunEffectInsideEffectMatch::default(), false);
     }
-    let call = node;
 
     // Must have at least one argument (matching the TS reference: node.arguments.length === 0 => continue)
-    if call.argument_list().is_nil() || call.arguments().is_empty() {
+    if node.argument_list().is_nil() || node.arguments().is_empty() {
         return (RunEffectInsideEffectMatch::default(), false);
     }
 
-    let callee = call.expression();
+    let callee = node.expression();
 
     // Check if the callee is one of the Effect.run* APIs
     let method_name = match_run_effect_api(tp, callee);

@@ -11,28 +11,26 @@ pub fn object_literal_property_initializer(node: Node, name: &str) -> Node {
     if node.is_nil() || node.kind() != SyntaxKind::ObjectLiteralExpression {
         return Node::NIL;
     }
-    let object = node;
-    if object.property_list().is_nil() {
+    if node.property_list().is_nil() {
         return Node::NIL;
     }
-    for property_node in object.properties().iter() {
+    for property_node in node.properties().iter() {
         if property_node.is_nil() || property_node.kind() != SyntaxKind::PropertyAssignment {
             continue;
         }
-        let property = property_node;
-        if property.name().is_nil() {
+        if property_node.name().is_nil() {
             continue;
         }
-        let property_name = property.name();
+        let property_name = property_node.name();
         match property_name.kind() {
             SyntaxKind::Identifier => {
                 if property_name.text() == name {
-                    return property.initializer();
+                    return property_node.initializer();
                 }
             }
             SyntaxKind::StringLiteral => {
                 if property_name.text() == name {
-                    return property.initializer();
+                    return property_node.initializer();
                 }
             }
             _ => {}

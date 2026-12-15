@@ -26,14 +26,13 @@ impl TypeParser<'_> {
         if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
             return None;
         }
-        let call = node;
-        if call.expression().is_nil() || call.argument_list().is_nil() || call.arguments().len() < 2
+        if node.expression().is_nil() || node.argument_list().is_nil() || node.arguments().len() < 2
         {
             return None;
         }
-        let call_arguments = call.arguments().to_vec();
+        let call_arguments = node.arguments();
 
-        for &arg in &call_arguments {
+        for arg in call_arguments {
             if arg.is_nil() || arg.kind() == SyntaxKind::SpreadElement {
                 return None;
             }
@@ -58,7 +57,7 @@ impl TypeParser<'_> {
         if resolved_declaration.is_some() && resolved_symbol.is_nil() {
             return None;
         }
-        let callee_type = self.get_type_at_location(call.expression());
+        let callee_type = self.get_type_at_location(node.expression());
         if callee_type.is_nil() {
             return None;
         }
@@ -142,8 +141,8 @@ impl TypeParser<'_> {
                     return None;
                 }
                 matched = Some(Rc::new(ParsedDataFirstOrLastCall {
-                    node: call,
-                    callee: call.expression(),
+                    node,
+                    callee: node.expression(),
                     subject: call_arguments[subject_index],
                     args,
                     subject_index: subject_index as i32,

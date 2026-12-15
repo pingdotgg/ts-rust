@@ -114,16 +114,15 @@ pub fn analyze_run_of_exit_to_run_exit(
         node: Node,
     ) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
-            if call.is_some()
-                && call.expression().is_some()
-                && call.argument_list().is_some()
-                && !call.arguments().is_empty()
+            if node.is_some()
+                && node.expression().is_some()
+                && node.argument_list().is_some()
+                && !node.arguments().is_empty()
             {
                 let (runner_callee, runner_name_node, runner_name, replacement_name) =
-                    run_of_exit_runner(tp, call.expression());
+                    run_of_exit_runner(tp, node.expression());
                 if !runner_name.is_empty() {
-                    let argument_flow = tp.longest_piping_flow_at(call.arguments().get(0), false);
+                    let argument_flow = tp.longest_piping_flow_at(node.arguments().get(0), false);
                     if let Some(argument_flow) = argument_flow
                         && !argument_flow.transformations.is_empty()
                     {
@@ -142,7 +141,7 @@ pub fn analyze_run_of_exit_to_run_exit(
                                     source_file: sf,
                                     location: run_of_exit_location(
                                         sf,
-                                        call.expression(),
+                                        node.expression(),
                                         runner_name_node,
                                     ),
                                     exit_transformation: exit_transformation.clone(),
@@ -208,11 +207,10 @@ fn run_of_exit_runner(
 
     let mut target = callee;
     if callee.kind() == SyntaxKind::CallExpression {
-        let call = callee;
-        if call.is_nil() || call.expression().is_nil() {
+        if callee.is_nil() || callee.expression().is_nil() {
             return (Node::NIL, Node::NIL, "", "");
         }
-        target = call.expression();
+        target = callee.expression();
     }
 
     for (runner, replacement) in [

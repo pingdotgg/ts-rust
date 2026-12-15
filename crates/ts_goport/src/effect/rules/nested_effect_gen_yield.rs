@@ -56,16 +56,15 @@ pub fn analyze_nested_effect_gen_yield(
         node: Node,
     ) {
         if node.kind() == SyntaxKind::YieldExpression {
-            let yield_expr = node;
-            if yield_expr.asterisk_token().is_some()
-                && yield_expr.expression().is_some()
+            if node.asterisk_token().is_some()
+                && node.expression().is_some()
                 && tp
                     .get_effect_context_flags(node)
                     .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
-                && tp.effect_gen_call(yield_expr.expression()).is_some()
+                && tp.effect_gen_call(node.expression()).is_some()
             {
                 matches.push(NestedEffectGenYieldMatch {
-                    location: get_error_range_for_node(sf, yield_expr.expression()),
+                    location: get_error_range_for_node(sf, node.expression()),
                 });
             }
         }

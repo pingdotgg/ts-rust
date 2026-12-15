@@ -87,10 +87,7 @@ fn is_option_some_mapper(tp: &mut TypeParser<'_>, node: Node) -> bool {
         return false;
     }
     if parameter.is_some() {
-        let parameter_declaration = parameter;
-        if parameter_declaration.is_nil()
-            || parameter_declaration.question_token().is_some()
-            || parameter_declaration.type_().is_some()
+        if parameter.is_nil() || parameter.question_token().is_some() || parameter.type_().is_some()
         {
             return false;
         }

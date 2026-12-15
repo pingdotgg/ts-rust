@@ -110,8 +110,7 @@ fn catch_to_ignore_methods(
     }
     let mut effect_module_node = Node::NIL;
     if callee.kind() == SyntaxKind::PropertyAccessExpression {
-        let prop = callee;
-        effect_module_node = prop.expression();
+        effect_module_node = callee.expression();
     }
     if tp.is_node_reference_to_effect_module_api(callee, member!("catch")) {
         ("catch", "ignore", effect_module_node, true)

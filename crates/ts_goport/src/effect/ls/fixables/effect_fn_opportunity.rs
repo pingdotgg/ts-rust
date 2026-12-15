@@ -265,13 +265,12 @@ fn effect_fn_build_replacement(
     }
 
     if is_func_decl {
-        let decl = target;
         let mut declaration_prefix = String::new();
-        let modifiers = decl.modifiers();
+        let modifiers = target.modifiers();
         if modifiers.is_some() {
             declaration_prefix = slice(start, modifiers.end()).into_owned() + " ";
         }
-        prefix = declaration_prefix + "const " + &get_text_of_node(decl.name()) + " = " + &prefix;
+        prefix = declaration_prefix + "const " + &get_text_of_node(target.name()) + " = " + &prefix;
     }
 
     let mut cursor = body.end();

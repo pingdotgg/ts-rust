@@ -57,9 +57,8 @@ fn check_global_error_in_effect_catch(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
     if !is_global_error_catch_callee(ctx.tp, callee) {
         return None;
     }

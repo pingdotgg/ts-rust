@@ -42,11 +42,10 @@ fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
         match node.kind() {
             SyntaxKind::CallExpression => {
-                let call = node;
-                if call.expression().is_some()
-                    && call.expression().kind() == SyntaxKind::PropertyAccessExpression
+                if node.expression().is_some()
+                    && node.expression().kind() == SyntaxKind::PropertyAccessExpression
                 {
-                    let prop_access = call.expression();
+                    let prop_access = node.expression();
                     if prop_access.name().is_some()
                         && prop_access.name().kind() == SyntaxKind::Identifier
                     {

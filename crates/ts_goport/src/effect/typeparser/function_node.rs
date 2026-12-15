@@ -10,21 +10,18 @@ use crate::prelude::*;
 pub fn get_function_like_name(node: Node) -> String {
     match node.kind() {
         SyntaxKind::FunctionDeclaration => {
-            let fd = node;
-            if fd.name().is_some() {
-                return fd.name().text().to_string();
+            if node.name().is_some() {
+                return node.name().text().to_string();
             }
         }
         SyntaxKind::FunctionExpression => {
-            let fe = node;
-            if fe.name().is_some() {
-                return fe.name().text().to_string();
+            if node.name().is_some() {
+                return node.name().text().to_string();
             }
         }
         SyntaxKind::MethodDeclaration => {
-            let md = node;
-            if md.name().is_some() && md.name().kind() == SyntaxKind::Identifier {
-                return md.name().text().to_string();
+            if node.name().is_some() && node.name().kind() == SyntaxKind::Identifier {
+                return node.name().text().to_string();
             }
         }
         _ => {}
@@ -47,27 +44,23 @@ pub fn get_function_like_name(node: Node) -> String {
 pub fn get_function_like_body(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::FunctionDeclaration => {
-            let fd = node;
-            if fd.body().is_some() {
-                return fd.body();
+            if node.body().is_some() {
+                return node.body();
             }
         }
         SyntaxKind::FunctionExpression => {
-            let fe = node;
-            if fe.body().is_some() {
-                return fe.body();
+            if node.body().is_some() {
+                return node.body();
             }
         }
         SyntaxKind::ArrowFunction => {
-            let af = node;
-            if af.body().is_some() {
-                return af.body();
+            if node.body().is_some() {
+                return node.body();
             }
         }
         SyntaxKind::MethodDeclaration => {
-            let md = node;
-            if md.body().is_some() {
-                return md.body();
+            if node.body().is_some() {
+                return node.body();
             }
         }
         _ => {}

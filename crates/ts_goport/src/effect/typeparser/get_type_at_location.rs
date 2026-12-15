@@ -119,7 +119,6 @@ pub fn is_type_only_heritage_clause(node: Node) -> bool {
         return false;
     }
 
-    let heritage_clause = node;
     let container = node.parent();
     if container.is_nil() {
         return false;
@@ -129,5 +128,5 @@ pub fn is_type_only_heritage_clause(node: Node) -> bool {
         return true;
     }
 
-    is_class_like(container) && heritage_clause.token() == SyntaxKind::ImplementsKeyword
+    is_class_like(container) && node.token() == SyntaxKind::ImplementsKeyword
 }

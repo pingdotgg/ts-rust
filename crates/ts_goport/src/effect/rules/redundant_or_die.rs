@@ -206,11 +206,7 @@ fn analyze_redundant_generator_or_die_candidate(
             return false;
         }
 
-        let yield_expr = expr;
-        if yield_expr.is_nil()
-            || yield_expr.asterisk_token().is_nil()
-            || yield_expr.expression().is_nil()
-        {
+        if expr.is_nil() || expr.asterisk_token().is_nil() || expr.expression().is_nil() {
             return false;
         }
 

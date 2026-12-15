@@ -2226,7 +2226,6 @@ impl Checker {
             .expect("the recording of this walk");
         let after = self.flow_skip_snapshot(calls.get());
         self.resolve_name = resolve_name;
-        let expected = before;
         let problem = if result != declared_type {
             let result_text = self.type_to_string(result);
             let declared_text = self.type_to_string(declared_type);
@@ -2235,7 +2234,7 @@ impl Checker {
                 result.id(),
                 declared_type.id(),
             ))
-        } else if after != expected {
+        } else if after != before {
             Some(format!(
                 "the walk changed state: before {before:?} after {after:?}"
             ))

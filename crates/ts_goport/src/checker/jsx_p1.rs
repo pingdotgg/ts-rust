@@ -399,7 +399,7 @@ impl Checker {
         {
             return TypeId::NIL;
         }
-        let real_children = get_semantic_jsx_children(&node.children().nodes().to_vec());
+        let real_children = get_semantic_jsx_children(&node.children().nodes());
         let child_index: i32 = real_children
             .iter()
             .position(|&c| c == child)
@@ -471,7 +471,7 @@ impl Checker {
                 let name = s.name();
                 if name == jsx_children_property_name
                     && is_jsx_element(element)
-                    && !get_semantic_jsx_children(&element.children().nodes().to_vec()).is_empty()
+                    && !get_semantic_jsx_children(&element.children().nodes()).is_empty()
                 {
                     false
                 } else {
@@ -531,8 +531,7 @@ impl Checker {
             }
             let children_name_type = self.get_string_literal_type(&children_prop_name);
             let children_target_type = self.get_indexed_access_type(target, children_name_type);
-            let valid_children =
-                get_semantic_jsx_children(&containing_element.children().nodes().to_vec());
+            let valid_children = get_semantic_jsx_children(&containing_element.children().nodes());
             if valid_children.is_empty() {
                 return reported_error;
             }
@@ -711,7 +710,7 @@ pub struct JsxChildrenIterator {
 impl JsxChildrenIterator {
     // Go: checker/jsx.go:376 generateJsxChildren (loop body)
     pub fn next(&mut self, c: &mut Checker) -> Option<JsxElaborationElement> {
-        let children = self.node.children().nodes().to_vec();
+        let children = self.node.children().nodes();
         while self.index < children.len() {
             let i = self.index;
             self.index += 1;
@@ -1088,9 +1087,9 @@ impl Checker {
                     None,
                     None,
                 );
-                let type_arguments = node.type_arguments().to_vec();
+                let type_arguments = node.type_arguments();
                 if !type_arguments.is_empty() {
-                    self.check_source_elements(type_arguments.iter().copied());
+                    self.check_source_elements(type_arguments);
                     let source_file = get_source_file_of_node(node);
                     let type_argument_list = node.type_argument_list();
                     let loc = TextRange::new(
@@ -1503,16 +1502,16 @@ impl Checker {
             if parent.is_nil() {
                 return false;
             }
-            let mut children: Vec<Node> = Vec::new();
+            let mut children = NodeSlice::NIL;
 
             if is_jsx_element(parent) {
                 // We have to check that openingElement of the parent is the one we are visiting as this may not be true for selfClosingElement
                 if parent.opening_element() == opening_like_element {
-                    children = parent.children().nodes().to_vec();
+                    children = parent.children().nodes();
                 }
             } else if is_jsx_fragment(parent) {
                 if parent.opening_fragment() == opening_like_element {
-                    children = parent.children().nodes().to_vec();
+                    children = parent.children().nodes();
                 }
             }
             !get_semantic_jsx_children(&children).is_empty()

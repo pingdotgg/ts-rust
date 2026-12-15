@@ -521,7 +521,6 @@ impl Checker {
                 // this may happen when producing region diagnostics where not all nodes
                 // will have been visited.
                 // TODO: enable this code once we support region diagnostics again.
-                let first = offset;
 
                 let mut last = offset;
                 for i in (offset + 1)..statements.len() {
@@ -535,7 +534,7 @@ impl Checker {
                     self.reported_unreachable_nodes.insert(next_node);
                 }
 
-                start_node = statements[first];
+                start_node = statements[offset];
                 end_node = statements[last];
             }
         }
@@ -880,7 +879,6 @@ impl Checker {
                     };
                     let target = self.create_marker_type(symbol, type_parameter, target_marker);
                     // PORT: Go saves `typeParameter` (not the previous value) and restores it; kept as is.
-                    let save_variance_type_parameter = type_parameter;
                     self.variance_type_parameter = type_parameter;
                     self.check_type_assignable_to(
                         source,
@@ -888,7 +886,7 @@ impl Checker {
                         node,
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
-                    self.variance_type_parameter = save_variance_type_parameter;
+                    self.variance_type_parameter = type_parameter;
                 }
             }
         }

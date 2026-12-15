@@ -341,19 +341,18 @@ pub fn extract_layer_graph(
 
         // Case 2: Call expression
         if !opts.skip_explode && current.kind() == SyntaxKind::CallExpression {
-            let call_expr = current;
             let mut should_explode = !opts.explode_only_layer_calls;
             if opts.explode_only_layer_calls {
-                if is_layer_module_call(call_expr, &layer_module_name) {
+                if is_layer_module_call(current, &layer_module_name) {
                     should_explode = true;
                 }
             }
             if should_explode {
-                let args: Vec<Node> = call_expr.arguments().to_vec();
+                let args = current.arguments();
                 if !visited {
                     // First pass: push self back, then all arguments.
                     append_node_to_visit(&mut depth_budget, &mut stack, current, current_depth);
-                    for &arg in &args {
+                    for arg in args {
                         append_node_to_visit(&mut depth_budget, &mut stack, arg, current_depth);
                     }
                     visited_nodes.insert(current, true);
@@ -396,12 +395,11 @@ pub fn extract_layer_graph(
             && opts.array_literal_as_merge
             && current.kind() == SyntaxKind::ArrayLiteralExpression
         {
-            let array_expr = current;
-            let elements: Vec<Node> = array_expr.elements().to_vec();
+            let elements = current.elements();
             if !visited {
                 // First pass: push self back, then all elements.
                 append_node_to_visit(&mut depth_budget, &mut stack, current, current_depth);
-                for &elem in &elements {
+                for elem in elements {
                     append_node_to_visit(&mut depth_budget, &mut stack, elem, current_depth);
                 }
                 visited_nodes.insert(current, true);
@@ -615,10 +613,9 @@ fn is_simple_identifier(node: Node) -> bool {
         return true;
     }
     if node.kind() == SyntaxKind::PropertyAccessExpression {
-        let prop = node;
-        return prop.name().is_some()
-            && prop.name().kind() == SyntaxKind::Identifier
-            && is_simple_identifier(prop.expression());
+        return node.name().is_some()
+            && node.name().kind() == SyntaxKind::Identifier
+            && is_simple_identifier(node.expression());
     }
     false
 }
@@ -631,11 +628,10 @@ fn is_layer_module_call(call_expr: Node, layer_module_name: &str) -> bool {
     if expr.kind() != SyntaxKind::PropertyAccessExpression {
         return false;
     }
-    let prop_access = expr;
-    if prop_access.expression().kind() != SyntaxKind::Identifier {
+    if expr.expression().kind() != SyntaxKind::Identifier {
         return false;
     }
-    get_text_of_node(prop_access.expression()) == layer_module_name
+    get_text_of_node(expr.expression()) == layer_module_name
 }
 
 // Go: findLayerModuleName
@@ -649,11 +645,10 @@ fn find_layer_module_name(sf: Node) -> String {
         if stmt.kind() != SyntaxKind::ImportDeclaration {
             continue;
         }
-        let import_decl = stmt;
-        if import_decl.module_specifier().is_nil() {
+        if stmt.module_specifier().is_nil() {
             continue;
         }
-        let mut module_name = get_text_of_node(import_decl.module_specifier());
+        let mut module_name = get_text_of_node(stmt.module_specifier());
         // Strip quotes from module specifier.
         let bytes = module_name.as_bytes();
         if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') {
@@ -664,10 +659,10 @@ fn find_layer_module_name(sf: Node) -> String {
             continue;
         }
         // Look for named imports.
-        if import_decl.import_clause().is_nil() {
+        if stmt.import_clause().is_nil() {
             continue;
         }
-        let clause = import_decl.import_clause();
+        let clause = stmt.import_clause();
         if clause.named_bindings().is_nil()
             || clause.named_bindings().kind() != SyntaxKind::NamedImports
         {
@@ -675,16 +670,15 @@ fn find_layer_module_name(sf: Node) -> String {
         }
         let named_imports = clause.named_bindings();
         for elem in named_imports.elements() {
-            let spec = elem;
             // The "real" name is PropertyName if set (import { Layer as X }),
             // otherwise Name.
-            let imported_name = if spec.property_name().is_some() {
-                get_text_of_node(spec.property_name())
+            let imported_name = if elem.property_name().is_some() {
+                get_text_of_node(elem.property_name())
             } else {
-                get_text_of_node(spec.name())
+                get_text_of_node(elem.name())
             };
             if imported_name == "Layer" {
-                return get_text_of_node(spec.name());
+                return get_text_of_node(elem.name());
             }
         }
     }

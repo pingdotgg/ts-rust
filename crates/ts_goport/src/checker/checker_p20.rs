@@ -413,8 +413,8 @@ impl Checker {
         include_pattern_in_type: bool,
         report_errors: bool,
     ) -> TypeId {
-        let elements = pattern.elements().to_vec();
-        let last_element = elements.last().copied().unwrap_or(Node::NIL);
+        let elements = pattern.elements();
+        let last_element = elements.last().unwrap_or(Node::NIL);
         let mut rest_element = Node::NIL;
         if last_element.is_some()
             && is_binding_element(last_element)
@@ -442,7 +442,7 @@ impl Checker {
         let mut element_types: Vec<TypeId> = vec![TypeId::NIL; elements.len()];
         let mut element_infos: Vec<TupleElementInfo> =
             vec![TupleElementInfo::default(); elements.len()];
-        for (i, &e) in elements.iter().enumerate() {
+        for (i, e) in elements.iter().enumerate() {
             let t = if e.name().is_nil() {
                 self.any_type
             } else {
@@ -883,7 +883,7 @@ impl Checker {
                     if (is_call_signature_declaration(parent)
                         || is_method_signature_declaration(parent)
                         || is_function_type_node(parent))
-                        && parent.parameters().to_vec().contains(&declaration)
+                        && parent.parameters().contains(&declaration)
                         && (is_type_node_kind(original_keyword_kind)
                             || self
                                 .resolve_name(

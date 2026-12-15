@@ -25,13 +25,10 @@ impl TypeParser<'_> {
                 if element.is_nil() {
                     continue;
                 }
-                let extends_expression = element;
-                if extends_expression.is_nil()
-                    || !is_call_expression(extends_expression.expression())
-                {
+                if element.is_nil() || !is_call_expression(element.expression()) {
                     continue;
                 }
-                let outer_call = extends_expression.expression();
+                let outer_call = element.expression();
                 if outer_call.is_nil() || !is_call_expression(outer_call.expression()) {
                     continue;
                 }

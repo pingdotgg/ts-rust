@@ -85,13 +85,12 @@ pub fn analyze_return_effect_in_gen(
 /// is returning an Effect-able type (which would cause nested Effect<Effect<...>>).
 // Go: rules/return_effect_in_gen.go checkReturnEffectInGenScope
 fn check_return_effect_in_gen_scope(tp: &mut TypeParser<'_>, _sf: Node, n: Node) -> bool {
-    let return_stmt = n;
-    if return_stmt.is_nil() || return_stmt.expression().is_nil() {
+    if n.is_nil() || n.expression().is_nil() {
         return false;
     }
 
     // return yield* ... is the correct pattern, skip it
-    if return_stmt.expression().kind() == SyntaxKind::YieldExpression {
+    if n.expression().kind() == SyntaxKind::YieldExpression {
         return false;
     }
 
@@ -102,7 +101,7 @@ fn check_return_effect_in_gen_scope(tp: &mut TypeParser<'_>, _sf: Node, n: Node)
         return false;
     }
 
-    let t = tp.get_type_at_location(return_stmt.expression());
+    let t = tp.get_type_at_location(n.expression());
     if t.is_nil() {
         return false;
     }

@@ -9,7 +9,7 @@ use crate::prelude::*;
 // shared state; the closures are the `instantiation_expression_*` methods.
 struct InstantiationExpressionTypeState {
     node: Node,
-    type_arguments: Vec<Node>,
+    type_arguments: NodeSlice,
     has_some_applicable_signature: bool,
     non_applicable_type: TypeId,
 }
@@ -612,7 +612,7 @@ impl Checker {
         }
         let mut state = InstantiationExpressionTypeState {
             node,
-            type_arguments: type_arguments.nodes().to_vec(),
+            type_arguments: type_arguments.nodes(),
             has_some_applicable_signature: false,
             non_applicable_type: TypeId::NIL,
         };
@@ -650,11 +650,11 @@ impl Checker {
         state: &mut InstantiationExpressionTypeState,
         signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let type_arguments = &state.type_arguments;
+        let type_arguments = state.type_arguments;
         let mut applicable_signatures: Vec<SignatureId> = Vec::new();
         for sig in signatures.iter().copied() {
             if !sig.type_parameters().is_empty()
-                && self.has_correct_type_argument_arity(sig, type_arguments)
+                && self.has_correct_type_argument_arity(sig, &type_arguments)
             {
                 applicable_signatures.push(sig);
             }
@@ -662,7 +662,7 @@ impl Checker {
         let mut result = Vec::with_capacity(applicable_signatures.len());
         for sig in applicable_signatures {
             let type_argument_types =
-                self.check_type_arguments(sig, type_arguments, true /*reportErrors*/, None);
+                self.check_type_arguments(sig, &type_arguments, true /*reportErrors*/, None);
             if let Some(type_argument_types) = type_argument_types {
                 result.push(self.get_signature_instantiation(
                     sig,

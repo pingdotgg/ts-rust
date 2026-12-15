@@ -102,12 +102,11 @@ fn detect_floating_effect(tp: &mut TypeParser<'_>, node: Node) -> Option<Floatin
         return None;
     }
 
-    let expr_stmt = node;
-    if expr_stmt.expression().is_nil() {
+    if node.expression().is_nil() {
         return None;
     }
 
-    let expr = expr_stmt.expression();
+    let expr = node.expression();
 
     // Exclude assignment expressions
     if is_assignment_expression(expr) {
@@ -154,13 +153,12 @@ fn is_assignment_expression(node: Node) -> bool {
         return false;
     }
 
-    let bin_expr = node;
-    if bin_expr.operator_token().is_nil() {
+    if node.operator_token().is_nil() {
         return false;
     }
 
     matches!(
-        bin_expr.operator_token().kind(),
+        node.operator_token().kind(),
         SyntaxKind::EqualsToken
             | SyntaxKind::QuestionQuestionEqualsToken
             | SyntaxKind::AmpersandAmpersandEqualsToken

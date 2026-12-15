@@ -47,14 +47,13 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
         node: Node,
     ) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
             let in_effect = ctx
                 .tp
                 .get_effect_context_flags(node)
                 .intersects(EffectContextFlags::IN_EFFECT);
             if in_effect == check_in_effect
                 && ctx.tp.is_node_reference_to_global_member(
-                    call.expression(),
+                    node.expression(),
                     "crypto",
                     "randomUUID",
                 )

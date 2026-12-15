@@ -32,8 +32,7 @@ fn run_new_promise(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
         node: Node,
     ) {
         if node.kind() == SyntaxKind::NewExpression {
-            let new_expr = node;
-            let sym = ctx.tp.get_symbol_at_location(new_expr.expression());
+            let sym = ctx.tp.get_symbol_at_location(node.expression());
             if ctx.tp.resolve_to_global_symbol(sym) == promise_symbol {
                 diags.push(ctx.new_diagnostic(
                     ctx.source_file,

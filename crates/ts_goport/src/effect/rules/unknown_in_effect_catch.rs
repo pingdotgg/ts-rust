@@ -52,9 +52,8 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
     if !is_unknown_catch_callee(ctx.tp, callee) {
         return None;
     }

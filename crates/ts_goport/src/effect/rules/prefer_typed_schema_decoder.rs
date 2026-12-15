@@ -98,20 +98,19 @@ pub fn analyze_prefer_typed_schema_decoder(
         node: Node,
     ) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
-            if call.argument_list().is_some()
-                && !call.arguments().is_empty()
-                && call.expression().is_some()
-                && call.expression().kind() == SyntaxKind::CallExpression
+            if node.argument_list().is_some()
+                && !node.arguments().is_empty()
+                && node.expression().is_some()
+                && node.expression().kind() == SyntaxKind::CallExpression
             {
-                let factory = call.expression();
+                let factory = node.expression();
                 if factory.argument_list().is_some() && !factory.arguments().is_empty() {
                     if let Some(m) = analyze_typed_schema_decoder_application(
                         tp,
                         sf,
                         factory.expression(),
                         factory.arguments().get(0),
-                        call.arguments().get(0),
+                        node.arguments().get(0),
                         TypeId::NIL,
                     ) {
                         if !handled_decoder_names.contains(&m.decoder_name) {

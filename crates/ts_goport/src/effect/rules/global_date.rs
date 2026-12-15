@@ -75,10 +75,9 @@ fn visit(
 
         match node.kind() {
             SyntaxKind::CallExpression => {
-                let call = node;
                 matched =
                     ctx.tp
-                        .is_node_reference_to_global_member(call.expression(), "Date", "now");
+                        .is_node_reference_to_global_member(node.expression(), "Date", "now");
                 if matched && check_in_effect {
                     message = diag::This_Effect_code_uses_Date_now_time_access_in_Effect_code_is_represented_through_Clock_from_Effect_effect_globalDateInEffect;
                 }

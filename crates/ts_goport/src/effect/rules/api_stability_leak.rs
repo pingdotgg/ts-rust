@@ -406,8 +406,7 @@ fn api_stability_forwarding_stability(
     }
     let mut best = ApiStabilityLevel::Stable;
     let mut present = false;
-    let statements: Vec<Node> = ctx.source_file.statements().iter().collect();
-    for statement in statements {
+    for statement in ctx.source_file.statements() {
         if statement.is_nil() || statement.kind() != SyntaxKind::ExportDeclaration {
             continue;
         }
@@ -1054,9 +1053,8 @@ fn api_stability_module_of_entity(ctx: &mut RuleContext<'_, '_>, entity: Node) -
 // Go: rules/api_stability_leak.go apiStabilityReexportLocation
 fn api_stability_reexport_location(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -> Node {
     let mut fallback = Node::NIL;
-    let statements: Vec<Node> = ctx.source_file.statements().iter().collect();
     let c = &mut *ctx.tp.checker;
-    for statement in statements {
+    for statement in ctx.source_file.statements() {
         if statement.is_nil() || statement.kind() != SyntaxKind::ExportDeclaration {
             continue;
         }

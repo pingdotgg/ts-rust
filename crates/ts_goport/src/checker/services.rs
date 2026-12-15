@@ -608,12 +608,10 @@ impl Checker {
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         if symbol.check_flags().intersects(CheckFlags::SYNTHETIC) {
             let containing_type = self.value_symbol_links.get_by_id(symbol).containing_type;
-            let types = containing_type.types().to_vec();
-            let name = symbol.name();
             // core.MapNonNil
             let mut result = Vec::new();
-            for t in types {
-                let prop = self.get_property_of_type(t, name.as_str());
+            for t in containing_type.types() {
+                let prop = self.get_property_of_type(t, symbol.name());
                 if prop.is_some() {
                     result.push(prop);
                 }
@@ -1542,9 +1540,8 @@ impl Checker {
         if filtered_types.is_empty() && discriminated_property_symbols.is_empty() {
             // Bad discriminant -- do again without discriminating
             // core.MapNonNil
-            let types = contextual_type.types().to_vec();
             let mut result = Vec::new();
-            for t in types {
+            for t in contextual_type.types() {
                 let symbol = self.get_property_of_type(t, &name);
                 if symbol.is_some() {
                     result.push(symbol);

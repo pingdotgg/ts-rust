@@ -1035,7 +1035,7 @@ impl Checker {
 
     // Go: checker/checker.go:7384 reportUnusedVariables
     pub fn report_unused_variables(&mut self, node: Node) {
-        let declarations = node.declarations().nodes().to_vec();
+        let declarations = node.declarations().nodes();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1058,13 +1058,12 @@ impl Checker {
 
     // Go: checker/checker.go:7393 reportUnusedParameters
     pub fn report_unused_parameters(&mut self, node: Node) {
-        let parameters = node.parameters().to_vec();
-        self.report_unused_variable_declarations(&parameters);
+        self.report_unused_variable_declarations(&node.parameters());
     }
 
     // Go: checker/checker.go:7397 reportUnusedBindingElements
     pub fn report_unused_binding_elements(&mut self, node: Node) {
-        let declarations = node.elements().to_vec();
+        let declarations = node.elements();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1106,8 +1105,7 @@ impl Checker {
             return true;
         }
         if is_binding_pattern(name) {
-            let elements = node.name().elements().to_vec();
-            return self.every_unreferenced_variable_declaration(&elements);
+            return self.every_unreferenced_variable_declaration(&name.elements());
         }
         let symbol = self.get_symbol_of_declaration(node);
         if self

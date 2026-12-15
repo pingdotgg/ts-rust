@@ -646,15 +646,14 @@ impl NameResolver {
                 // - optional chaining pre-es2020
                 // - nullish coalesce pre-es2020
                 // - spread assignment in binding pattern pre-es2017
-                let function_location = location;
                 let mut declaration_requires_scope_change = Tristate::Unknown;
                 if let Some(get_requires_scope_change_cache) = &self.get_requires_scope_change_cache
                 {
                     declaration_requires_scope_change =
-                        get_requires_scope_change_cache(c.hook_checker(), function_location);
+                        get_requires_scope_change_cache(c.hook_checker(), location);
                 }
                 if declaration_requires_scope_change == Tristate::Unknown {
-                    declaration_requires_scope_change = if function_location
+                    declaration_requires_scope_change = if location
                         .parameters()
                         .iter()
                         .any(|p| self.requires_scope_change(p))
@@ -668,7 +667,7 @@ impl NameResolver {
                     {
                         set_requires_scope_change_cache(
                             c.hook_checker(),
-                            function_location,
+                            location,
                             declaration_requires_scope_change,
                         );
                     }

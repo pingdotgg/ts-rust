@@ -255,8 +255,7 @@ fn match_custom_pattern(
 
     while let Some(current) = nodes_to_visit.pop_front() {
         if is_call_expression(current) {
-            let call = current;
-            let arguments = call.argument_list();
+            let arguments = current.argument_list();
             if arguments.is_some() {
                 for (i, arg) in arguments.nodes().iter().enumerate() {
                     if !is_string_literal(arg) {

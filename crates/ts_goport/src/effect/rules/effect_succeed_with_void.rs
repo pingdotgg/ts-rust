@@ -82,16 +82,15 @@ pub fn analyze_effect_succeed_with_void(
         n: Node,
     ) {
         if n.kind() == SyntaxKind::CallExpression {
-            let call = n;
-            if call.expression().is_some()
-                && tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed"))
+            if n.expression().is_some()
+                && tp.is_node_reference_to_effect_module_api(n.expression(), member!("succeed"))
             {
-                if call.argument_list().is_some() && !call.arguments().is_empty() {
-                    let arg = call.arguments().get(0);
+                if n.argument_list().is_some() && !n.arguments().is_empty() {
+                    let arg = n.arguments().get(0);
                     if is_void_expression(arg) {
                         let mut effect_module = Node::NIL;
-                        if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-                            effect_module = call.expression().expression();
+                        if n.expression().kind() == SyntaxKind::PropertyAccessExpression {
+                            effect_module = n.expression().expression();
                         }
                         matches.push(EffectSucceedWithVoidMatch {
                             source_file: sf,

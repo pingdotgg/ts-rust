@@ -36,10 +36,9 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if node.kind() == SyntaxKind::ClassDeclaration {
-            let class_decl = node;
             if node.name().is_some()
-                && class_decl.type_parameter_list().is_some()
-                && class_decl.heritage_clauses().is_some()
+                && node.type_parameter_list().is_some()
+                && node.heritage_clauses().is_some()
             {
                 let class_sym = ctx.tp.get_symbol_at_location(node.name());
                 if class_sym.is_some() {

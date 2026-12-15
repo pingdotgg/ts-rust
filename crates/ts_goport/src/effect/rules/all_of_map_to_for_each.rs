@@ -146,12 +146,11 @@ fn analyze_all_of_map_to_for_each_call(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let all_call = node;
-    let all_args = all_call.arguments().to_vec();
-    if all_call.expression().is_nil() || all_args.is_empty() || all_args.len() > 2 {
+    let all_args = node.arguments();
+    if node.expression().is_nil() || all_args.is_empty() || all_args.len() > 2 {
         return None;
     }
-    if !tp.is_node_reference_to_effect_module_api(all_call.expression(), member!("all"))
+    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("all"))
         || contains_spread_element(&all_args)
     {
         return None;
@@ -164,10 +163,10 @@ fn analyze_all_of_map_to_for_each_call(
     let mut m = analyze_all_of_map_to_for_each_receiver(
         tp,
         sf,
-        all_call.expression(),
+        node.expression(),
         all_args[0],
         options,
-        has_call_type_arguments(all_call),
+        has_call_type_arguments(node),
     )?;
     m.call_node = node;
     m.can_fix = true;
@@ -189,16 +188,15 @@ fn analyze_all_of_map_to_for_each_receiver(
     if map_node.is_nil() || map_node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let map_call = map_node;
-    let map_args = map_call.arguments().to_vec();
-    if map_call.expression().is_nil()
-        || map_call.expression().kind() != SyntaxKind::PropertyAccessExpression
+    let map_args = map_node.arguments();
+    if map_node.expression().is_nil()
+        || map_node.expression().kind() != SyntaxKind::PropertyAccessExpression
         || map_args.len() != 1
         || contains_spread_element(&map_args)
     {
         return None;
     }
-    let map_access = map_call.expression();
+    let map_access = map_node.expression();
     if map_access.name().is_nil()
         || map_access.name().text() != "map"
         || map_access.expression().is_nil()
@@ -249,7 +247,7 @@ fn analyze_all_of_map_to_for_each_receiver(
         receiver: map_access.expression(),
         callback,
         options,
-        has_type_arguments: all_type_arguments || has_call_type_arguments(map_call),
+        has_type_arguments: all_type_arguments || has_call_type_arguments(map_node),
         can_fix: false,
     })
 }

@@ -99,23 +99,21 @@ fn parse_json_method(node: Node) -> Node {
         return Node::NIL;
     }
 
-    let call = node;
-    if call.expression().is_nil() {
+    if node.expression().is_nil() {
         return Node::NIL;
     }
 
-    let expr = call.expression();
+    let expr = node.expression();
     if expr.kind() != SyntaxKind::PropertyAccessExpression {
         return Node::NIL;
     }
 
-    let prop = expr;
-    if prop.expression().is_nil() || prop.name().is_nil() {
+    if expr.expression().is_nil() || expr.name().is_nil() {
         return Node::NIL;
     }
 
     // Check that the object is an identifier "JSON"
-    let object_expr = prop.expression();
+    let object_expr = expr.expression();
     if object_expr.kind() != SyntaxKind::Identifier {
         return Node::NIL;
     }
@@ -124,7 +122,7 @@ fn parse_json_method(node: Node) -> Node {
     }
 
     // Check that the method is "parse" or "stringify"
-    let method_name = get_text_of_node(prop.name());
+    let method_name = get_text_of_node(expr.name());
     if method_name != "parse" && method_name != "stringify" {
         return Node::NIL;
     }
@@ -142,20 +140,19 @@ fn check_effect_try_simple(tp: &mut TypeParser<'_>, node: Node, is_v4: bool) -> 
     if node.kind() != SyntaxKind::CallExpression {
         return Node::NIL;
     }
-    let call = node;
 
     // Check callee is Effect.try
-    if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("try")) {
+    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("try")) {
         return Node::NIL;
     }
 
     // Must have at least one argument
-    if call.argument_list().is_nil() || call.arguments().is_empty() {
+    if node.argument_list().is_nil() || node.arguments().is_empty() {
         return Node::NIL;
     }
 
     // Parse the first argument as a lazy expression (thunk=false, like the TS reference)
-    let Some(lazy_expr) = parse_lazy_expression(call.arguments().get(0), LazyExpressionFlags::NONE)
+    let Some(lazy_expr) = parse_lazy_expression(node.arguments().get(0), LazyExpressionFlags::NONE)
     else {
         return Node::NIL;
     };
@@ -168,41 +165,38 @@ fn check_effect_try_object(tp: &mut TypeParser<'_>, node: Node) -> Node {
     if node.kind() != SyntaxKind::CallExpression {
         return Node::NIL;
     }
-    let call = node;
 
     // Check callee is Effect.try
-    if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("try")) {
+    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("try")) {
         return Node::NIL;
     }
 
     // Must have at least one argument
-    if call.argument_list().is_nil() || call.arguments().is_empty() {
+    if node.argument_list().is_nil() || node.arguments().is_empty() {
         return Node::NIL;
     }
 
     // First argument must be an object literal
-    let arg = call.arguments().get(0);
+    let arg = node.arguments().get(0);
     if arg.is_nil() || arg.kind() != SyntaxKind::ObjectLiteralExpression {
         return Node::NIL;
     }
 
-    let obj_lit = arg;
-    if obj_lit.property_list().is_nil() {
+    if arg.property_list().is_nil() {
         return Node::NIL;
     }
 
     // Find the "try" property
     let mut try_initializer = Node::NIL;
-    for prop in obj_lit.properties().iter() {
+    for prop in arg.properties().iter() {
         if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
             continue;
         }
-        let pa = prop;
-        if pa.name().is_nil() {
+        if prop.name().is_nil() {
             continue;
         }
-        if pa.name().kind() == SyntaxKind::Identifier && get_text_of_node(pa.name()) == "try" {
-            try_initializer = pa.initializer();
+        if prop.name().kind() == SyntaxKind::Identifier && get_text_of_node(prop.name()) == "try" {
+            try_initializer = prop.initializer();
             break;
         }
     }

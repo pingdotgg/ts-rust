@@ -60,7 +60,7 @@ fn check_effect_fn_implicit_any(
     if gen_fn.is_nil() || gen_fn.parameter_list().is_nil() {
         return Vec::new();
     }
-    check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters().to_vec())
+    check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters())
 }
 
 // Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAnyBody
@@ -75,18 +75,16 @@ fn check_effect_fn_implicit_any_body(
 
     match fn_node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = fn_node;
-            if fn_.parameter_list().is_nil() {
+            if fn_node.parameter_list().is_nil() {
                 return Vec::new();
             }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_.parameters().to_vec())
+            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = fn_node;
-            if fn_.parameter_list().is_nil() {
+            if fn_node.parameter_list().is_nil() {
                 return Vec::new();
             }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_.parameters().to_vec())
+            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
         _ => Vec::new(),
     }

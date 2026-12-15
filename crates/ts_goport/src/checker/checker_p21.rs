@@ -1293,10 +1293,9 @@ impl Checker {
             // The class derives from a "class-like" constructor function, check that we have at least one construct signature
             // with a matching number of type parameters and use the return type of the first instantiated signature. Elsewhere
             // we check that all instantiated signatures return the same type.
-            let type_argument_nodes = base_type_node.type_arguments().to_vec();
             let constructors = self.get_instantiated_constructors_for_type_arguments(
                 base_constructor_type,
-                &type_argument_nodes,
+                &base_type_node.type_arguments(),
                 base_type_node,
             );
             if constructors.is_empty() {

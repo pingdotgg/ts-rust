@@ -95,16 +95,15 @@ fn check_service_not_as_class(
     sf: Node,
     node: Node,
 ) -> Option<ServiceNotAsClassMatch> {
-    let var_decl = node;
-    if var_decl.is_nil() || var_decl.initializer().is_nil() {
+    if node.is_nil() || node.initializer().is_nil() {
         return None;
     }
 
-    if var_decl.initializer().kind() != SyntaxKind::CallExpression {
+    if node.initializer().kind() != SyntaxKind::CallExpression {
         return None;
     }
 
-    let call_expr = var_decl.initializer();
+    let call_expr = node.initializer();
     if call_expr.type_argument_list().is_nil() || call_expr.type_arguments().is_empty() {
         return None;
     }
@@ -174,9 +173,9 @@ fn check_service_not_as_class(
 
     Some(ServiceNotAsClassMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, var_decl.initializer()),
+        location: get_error_range_for_node(sf, node.initializer()),
         suggested_usage,
-        call_expr_node: var_decl.initializer(),
+        call_expr_node: node.initializer(),
         variable_name,
         type_args_text,
         args_text,

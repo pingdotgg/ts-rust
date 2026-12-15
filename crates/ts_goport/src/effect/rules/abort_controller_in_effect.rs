@@ -50,8 +50,7 @@ fn visit(
             .get_effect_context_flags(node)
             .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
     {
-        let new_expr = node;
-        let sym = ctx.tp.get_symbol_at_location(new_expr.expression());
+        let sym = ctx.tp.get_symbol_at_location(node.expression());
         if ctx.tp.resolve_to_global_symbol(sym) == abort_controller_symbol {
             diags.push(ctx.new_diagnostic(
                 ctx.source_file,

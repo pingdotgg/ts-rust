@@ -105,12 +105,11 @@ impl TypeParser<'_> {
             {
                 break;
             }
-            let decl = value_declaration;
-            if decl.initializer().is_nil() {
+            if value_declaration.initializer().is_nil() {
                 break;
             }
 
-            let mut next = self.get_symbol_at_location(decl.initializer());
+            let mut next = self.get_symbol_at_location(value_declaration.initializer());
             if next.is_nil() {
                 break;
             }

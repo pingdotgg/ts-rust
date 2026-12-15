@@ -560,9 +560,8 @@ impl Checker {
         }
 
         if initializer.kind() == SyntaxKind::VariableDeclarationList {
-            let variable_list = initializer;
-            if !self.check_grammar_variable_declaration_list(variable_list) {
-                let declarations = variable_list.declarations().nodes();
+            if !self.check_grammar_variable_declaration_list(initializer) {
+                let declarations = initializer.declarations().nodes();
 
                 // declarations.length can be zero if there is an error in variable declaration in for-of or for-in
                 // See http://www.ecma-international.org/ecma-262/6.0/#sec-for-in-and-for-of-statements for details

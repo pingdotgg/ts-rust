@@ -205,7 +205,7 @@ impl Checker {
     // PORT: Go nil is an empty `Vec` (see computeExhaustiveSwitchStatement).
     pub fn get_switch_clause_type_of_witnesses(&mut self, node: Node) -> Vec<String> {
         if !self.switch_statement_links.get(node).witnesses_computed {
-            let clauses = node.case_block().clauses().nodes().to_vec();
+            let clauses = node.case_block().clauses().nodes();
             let mut witnesses: Vec<String> = vec![String::new(); clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
                 if clause.kind() == SyntaxKind::CaseClause {
@@ -253,10 +253,10 @@ impl Checker {
     // Go: checker/flow.go:2026 getSwitchClauseTypes
     pub fn get_switch_clause_types(&mut self, node: Node) -> Vec<TypeId> {
         if !self.switch_statement_links.get(node).switch_types_computed {
-            let clauses = node.case_block().clauses().nodes().to_vec();
+            let clauses = node.case_block().clauses().nodes();
             let mut types: Vec<TypeId> = vec![TypeId::NIL; clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
-                types[i] = self.get_type_of_switch_clause(*clause);
+                types[i] = self.get_type_of_switch_clause(clause);
             }
             let links = self.switch_statement_links.get(node);
             links.switch_types = types;

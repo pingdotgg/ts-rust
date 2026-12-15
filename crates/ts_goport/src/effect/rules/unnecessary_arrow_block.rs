@@ -67,13 +67,11 @@ pub fn analyze_unnecessary_arrow_block(
 
 // Go: rules/unnecessary_arrow_block.go analyzeUnnecessaryArrowBlockNode
 fn analyze_unnecessary_arrow_block_node(sf: Node, n: Node) -> Option<UnnecessaryArrowBlockMatch> {
-    let arrow_fn = n;
-    if arrow_fn.is_nil() || arrow_fn.body().is_nil() || arrow_fn.body().kind() != SyntaxKind::Block
-    {
+    if n.is_nil() || n.body().is_nil() || n.body().kind() != SyntaxKind::Block {
         return None;
     }
 
-    let body = arrow_fn.body();
+    let body = n.body();
     // PORT: Go also returns nil for a nil `Statements` list; an empty slice
     // has the same result.
     if body.statements().len() != 1 {
@@ -92,9 +90,9 @@ fn analyze_unnecessary_arrow_block_node(sf: Node, n: Node) -> Option<Unnecessary
 
     Some(UnnecessaryArrowBlockMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, arrow_fn.body()),
+        location: get_error_range_for_node(sf, n.body()),
         arrow_function: n,
-        body_block: arrow_fn.body(),
+        body_block: n.body(),
         returned_expression,
     })
 }

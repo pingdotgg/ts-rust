@@ -64,13 +64,12 @@ pub fn analyze_unnecessary_fail_yieldable_error(
         n: Node,
     ) {
         if n.kind() == SyntaxKind::YieldExpression {
-            let yield_ = n;
             // Must be yield* (not plain yield)
-            if yield_.asterisk_token().is_some()
-                && yield_.expression().is_some()
-                && yield_.expression().kind() == SyntaxKind::CallExpression
+            if n.asterisk_token().is_some()
+                && n.expression().is_some()
+                && n.expression().kind() == SyntaxKind::CallExpression
             {
-                let call = yield_.expression();
+                let call = n.expression();
                 if call.expression().is_some()
                     && tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail"))
                 {
@@ -82,7 +81,7 @@ pub fn analyze_unnecessary_fail_yieldable_error(
                                 source_file: sf,
                                 location: get_error_range_for_node(sf, n),
                                 yield_node: n,
-                                call_node: yield_.expression(),
+                                call_node: n.expression(),
                                 fail_argument: arg,
                             });
                         }

@@ -3492,11 +3492,8 @@ pub fn safety_type_parameter_defaults(symbol: SymbolId) -> Vec<Node> {
 // Go: typeparser/api_stability_safety.go functionLikeParameterNodes
 /// functionLikeParameterNodes returns the declared parameters of a function-like
 /// node, or nil when it declares none.
-pub fn function_like_parameter_nodes(function_like: Node) -> Vec<Node> {
-    if function_like.is_nil() {
-        return Vec::new();
-    }
-    function_like.parameter_list().nodes().iter().collect()
+pub fn function_like_parameter_nodes(function_like: Node) -> NodeSlice {
+    function_like.parameter_list().nodes()
 }
 
 // Go: typeparser/api_stability_safety.go declarationAnnotationNodeOf

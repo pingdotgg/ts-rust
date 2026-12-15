@@ -179,7 +179,7 @@ impl Checker {
         //   and Expr must be an expression of type Any, an object type, or a type parameter type.
         let initializer = node.initializer();
         if is_variable_declaration_list(initializer) {
-            let declarations = initializer.declarations().nodes().to_vec();
+            let declarations = initializer.declarations().nodes();
             if !declarations.is_empty() && is_binding_pattern(declarations[0].name()) {
                 self.error(
                     declarations[0].name(),
@@ -758,9 +758,9 @@ impl Checker {
                 let static_base_type = self.get_apparent_type(base_constructor_type);
                 self.check_base_type_accessibility(static_base_type, base_type_node);
                 self.check_source_element(base_type_node.expression());
-                let type_argument_nodes = base_type_node.type_arguments().to_vec();
+                let type_argument_nodes = base_type_node.type_arguments();
                 if !type_argument_nodes.is_empty() {
-                    self.check_source_elements(type_argument_nodes.iter().copied());
+                    self.check_source_elements(type_argument_nodes);
                     for constructor in self.get_constructors_for_type_arguments(
                         static_base_type,
                         &type_argument_nodes,
@@ -832,7 +832,7 @@ impl Checker {
                     // that all instantiated base constructor signatures return the same type.
                     let constructors = self.get_instantiated_constructors_for_type_arguments(
                         static_base_type,
-                        &base_type_node.type_arguments().to_vec(),
+                        &base_type_node.type_arguments(),
                         base_type_node,
                     );
                     let mut all_same = true;
@@ -928,7 +928,7 @@ impl Checker {
             if tags.is_nil() {
                 continue;
             }
-            for tag in tags.nodes().to_vec() {
+            for tag in tags.nodes() {
                 if tag.kind() != SyntaxKind::JsDocAugmentsTag {
                     continue;
                 }

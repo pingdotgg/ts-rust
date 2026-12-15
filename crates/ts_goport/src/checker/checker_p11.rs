@@ -282,12 +282,11 @@ impl Checker {
         if type_parameters.is_empty() {
             return candidate;
         }
-        let type_argument_nodes: Vec<Node> =
-            if self.call_like_expression_may_have_type_arguments(node) {
-                node.type_arguments().to_vec()
-            } else {
-                Vec::new()
-            };
+        let type_argument_nodes = if self.call_like_expression_may_have_type_arguments(node) {
+            node.type_arguments()
+        } else {
+            NodeSlice::NIL
+        };
         let instantiated = if !type_argument_nodes.is_empty() {
             let type_arguments =
                 self.get_type_arguments_from_nodes(&type_argument_nodes, &type_parameters);
@@ -610,10 +609,9 @@ impl Checker {
             );
             self.add_diagnostic(d);
         } else if s.candidate_for_type_argument_error.is_some() {
-            let type_arguments = s.node.type_arguments().to_vec();
             self.check_type_arguments(
                 s.candidate_for_type_argument_error,
-                &type_arguments,
+                &s.node.type_arguments(),
                 true, /*reportErrors*/
                 head_message,
             );

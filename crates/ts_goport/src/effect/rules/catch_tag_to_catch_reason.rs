@@ -149,26 +149,25 @@ fn analyze_catch_tags_transformation(
     if cases_node.is_nil() || cases_node.kind() != SyntaxKind::ObjectLiteralExpression {
         return None;
     }
-    let cases = cases_node;
-    if cases.property_list().is_nil() {
+    if cases_node.property_list().is_nil() {
         return None;
     }
 
     let mut candidate: Option<CatchTagToCatchReasonHandler> = None;
-    for property_node in cases.properties().iter() {
+    for property_node in cases_node.properties().iter() {
         if property_node.is_nil() || property_node.kind() != SyntaxKind::PropertyAssignment {
             continue;
         }
-        let property = property_node;
-        if property.name().is_nil() || property.initializer().is_nil() {
+        if property_node.name().is_nil() || property_node.initializer().is_nil() {
             continue;
         }
-        let (_, ok) = catch_tags_property_name(property.name());
+        let (_, ok) = catch_tags_property_name(property_node.name());
         if !ok {
             continue;
         }
 
-        let (handler, ok) = analyze_catch_tag_to_catch_reason_handler(tp, property.initializer());
+        let (handler, ok) =
+            analyze_catch_tag_to_catch_reason_handler(tp, property_node.initializer());
         if !ok {
             continue;
         }
@@ -347,14 +346,10 @@ fn catch_reason_tag_reference(
     if node.is_nil() || node.kind() != SyntaxKind::PropertyAccessExpression {
         return (Node::NIL, false);
     }
-    let reason_access = node;
-    if reason_access.expression().is_nil()
-        || reason_access.name().is_nil()
-        || reason_access.name().text() != "reason"
-    {
+    if node.expression().is_nil() || node.name().is_nil() || node.name().text() != "reason" {
         return (Node::NIL, false);
     }
-    let root = unwrap_transparent_expression(reason_access.expression());
+    let root = unwrap_transparent_expression(node.expression());
     if root.is_nil()
         || root.kind() != SyntaxKind::Identifier
         || !same_catch_reason_symbol(tp, root, parameter_symbol)
@@ -369,12 +364,11 @@ pub fn catch_tag_re_fail_parameter(
     expression: Node,
     parameter_symbol: SymbolId,
 ) -> (Node, bool) {
-    let expression = unwrap_transparent_expression(expression);
-    if expression.is_nil() {
+    let call = unwrap_transparent_expression(expression);
+    if call.is_nil() {
         return (Node::NIL, false);
     }
-    if expression.kind() == SyntaxKind::CallExpression {
-        let call = expression;
+    if call.kind() == SyntaxKind::CallExpression {
         if call.expression().is_some()
             && call.argument_list().is_some()
             && call.arguments().len() == 1

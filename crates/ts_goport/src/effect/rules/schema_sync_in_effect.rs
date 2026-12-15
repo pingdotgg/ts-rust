@@ -89,9 +89,8 @@ fn check_schema_sync_in_effect(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
 
     // Check if the callee is one of the Schema sync methods (try both ParseResult and SchemaParser modules)
     let method_name = match_schema_sync_method(ctx.tp, callee, sync_to_effect_method);

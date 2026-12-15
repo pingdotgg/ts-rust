@@ -459,14 +459,17 @@ impl Checker {
             };
         }
 
-        let context_file = enclosing_file;
         let mut resolution_mode = override_import_mode;
         if resolution_mode == ResolutionMode::NONE && original_module_specifier.is_some() {
-            resolution_mode = get_mode_for_usage_location(context_file, original_module_specifier);
-        } else if resolution_mode == ResolutionMode::NONE && context_file.is_some() {
-            resolution_mode = get_default_resolution_mode_for_file(context_file);
+            resolution_mode =
+                get_mode_for_usage_location(enclosing_file, original_module_specifier);
+        } else if resolution_mode == ResolutionMode::NONE && enclosing_file.is_some() {
+            resolution_mode = get_default_resolution_mode_for_file(enclosing_file);
         }
-        let cache_key = (source_file_info(context_file).path().0.clone(), resolution_mode);
+        let cache_key = (
+            source_file_info(enclosing_file).path().0.clone(),
+            resolution_mode,
+        );
         let cached = {
             let mut nb = b.borrow_mut();
             let links = nb.symbol_links.get(symbol);
@@ -500,7 +503,7 @@ impl Checker {
                 symbol,
                 self,
                 specifier_compiler_options,
-                &context_file,
+                &enclosing_file,
                 &host,
                 &ms::UserPreferences {
                     import_module_specifier_preference: specifier_pref,

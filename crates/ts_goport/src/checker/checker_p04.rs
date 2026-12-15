@@ -93,7 +93,7 @@ impl Checker {
                 if result {
                     let type_argument = type_arguments.as_ref().unwrap()[i];
                     let instantiated = self.instantiate_type(constraint, mapper);
-                    let error_node = element_or_nil_p04(&node.type_arguments().to_vec(), i);
+                    let error_node = element_or_nil_p04(&node.type_arguments(), i);
                     result = self.check_type_assignable_to(
                         type_argument,
                         instantiated,

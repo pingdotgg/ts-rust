@@ -679,7 +679,7 @@ impl Checker {
         });
         let link_key = AccessibleChainCacheKey {
             use_only_external_aliasing: ctx.use_only_external_aliasing,
-            location: first_relevant_location,
+            location: first_relevant_location.id(),
             meaning: ctx.meaning,
         };
         if let Some(existing) = self

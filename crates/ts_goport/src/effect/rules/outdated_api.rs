@@ -95,12 +95,11 @@ fn check_outdated_api_property_access(
     n: Node,
 ) -> Option<OutdatedApiMatch> {
     // Go: prop := n.AsPropertyAccessExpression()
-    let prop = n;
-    if prop.is_nil() {
+    if n.is_nil() {
         return None;
     }
 
-    let name_node = prop.name();
+    let name_node = n.name();
     if name_node.is_nil() {
         return None;
     }
@@ -118,7 +117,7 @@ fn check_outdated_api_property_access(
     }
 
     // Get the type of the expression (left side of the property access)
-    let expr = prop.expression();
+    let expr = n.expression();
     if expr.is_nil() {
         return None;
     }

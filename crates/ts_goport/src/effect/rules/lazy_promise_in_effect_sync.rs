@@ -21,14 +21,13 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
 
     fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
             if ctx
                 .tp
-                .is_node_reference_to_effect_module_api(call.expression(), member!("sync"))
-                && call.argument_list().is_some()
-                && !call.arguments().is_empty()
+                .is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+                && node.argument_list().is_some()
+                && !node.arguments().is_empty()
             {
-                let lazy_arg = call.arguments().get(0);
+                let lazy_arg = node.arguments().get(0);
                 let lazy_arg_type = ctx.tp.get_type_at_location(lazy_arg);
                 if lazy_arg_type.is_some() && thunk_returns_promise(ctx.tp, lazy_arg_type) {
                     diags.push(ctx.new_diagnostic(

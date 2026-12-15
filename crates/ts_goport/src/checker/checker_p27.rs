@@ -158,11 +158,11 @@ impl Checker {
     // Go: checker/checker.go:24811 getTypeFromTemplateTypeNode
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
         if self.type_node_links.get(node).resolved_type.is_nil() {
-            let spans = node.template_spans().nodes().to_vec();
+            let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
             texts[0] = node.head().text().to_string();
-            for (i, span) in spans.iter().copied().enumerate() {
+            for (i, span) in spans.iter().enumerate() {
                 texts[i + 1] = span.literal().text().to_string();
                 types[i] = self.get_type_from_type_node(span.type_());
             }

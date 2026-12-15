@@ -1417,7 +1417,7 @@ pub fn is_rest_parameter(param: Node) -> bool {
 pub fn get_name_from_index_info(info: IndexInfoId) -> String {
     let declaration = info.declaration();
     if declaration.is_some() {
-        return declaration_name_to_string(declaration.parameters().to_vec()[0].name());
+        return declaration_name_to_string(declaration.parameters()[0].name());
     }
     "x".to_string()
 }

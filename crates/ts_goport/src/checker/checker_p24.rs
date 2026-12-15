@@ -2437,7 +2437,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
         let got = with_alias_types(SOURCE, |c, types| {
             c.fast_never_order = true;
             let (d, i) = (types[0], types[1]);
-            let constituents = i.types().to_vec();
+            let constituents = i.types();
             let props: Vec<SymbolId> = constituents[..2]
                 .iter()
                 .map(|&u| {

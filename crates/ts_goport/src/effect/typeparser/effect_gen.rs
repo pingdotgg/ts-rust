@@ -26,19 +26,16 @@ impl TypeParser<'_> {
         }
 
         cached!(self, effect_gen_call, node, 'compute: {
-            let call = node;
-            if call.argument_list().is_nil() || call.arguments().is_empty() {
+            if node.argument_list().is_nil() || node.arguments().is_empty() {
                 break 'compute None;
             }
 
-            let (options_node, body_arg, pipe_args) =
-                split_effect_fn_arguments(&call.arguments().to_vec());
+            let (options_node, body_arg, pipe_args) = split_effect_fn_arguments(&node.arguments());
             if !is_generator_function_node(body_arg) {
                 break 'compute None;
             }
-            let gen_fn = body_arg;
 
-            let expr = call.expression();
+            let expr = node.expression();
             if expr.is_nil() || !self.is_node_reference_to_effect_module_api(expr, member!("gen")) {
                 break 'compute None;
             }
@@ -49,11 +46,11 @@ impl TypeParser<'_> {
             }
 
             Some(Rc::new(EffectGenCallResult {
-                call,
+                call: node,
                 effect_module,
                 options_node,
-                generator_function: gen_fn,
-                body: gen_fn.body(),
+                generator_function: body_arg,
+                body: body_arg.body(),
                 pipe_arguments: pipe_args,
             }))
         })

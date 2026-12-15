@@ -244,7 +244,9 @@ pub struct MarkedAssignmentSymbolLinks {
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct AccessibleChainCacheKey {
     pub use_only_external_aliasing: bool,
-    pub location: Node,
+    /// The `Node::id` of Go `location`: it can be a node of a to-string call
+    /// or of an emit, which is freed before the cache.
+    pub location: u32,
     pub meaning: SymbolFlags,
 }
 

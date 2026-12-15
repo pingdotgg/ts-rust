@@ -502,7 +502,7 @@ impl Checker {
     // each property is checked once and not on every inference pass.
     pub fn check_contextual_deprecations(&mut self, node: Node) {
         let contextual_type = self.get_apparent_type_of_contextual_type(node, ContextFlags::NONE);
-        for property in node.properties().to_vec() {
+        for property in node.properties() {
             if self.is_canceled() {
                 return;
             }

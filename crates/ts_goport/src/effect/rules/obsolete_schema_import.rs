@@ -59,56 +59,52 @@ pub fn analyze_obsolete_schema_import(
     for stmt in sf.statements() {
         match stmt.kind() {
             SyntaxKind::ImportDeclaration => {
-                let import_decl = stmt;
-                if import_decl.module_specifier().is_nil()
-                    || import_decl.module_specifier().kind() != SyntaxKind::StringLiteral
+                if stmt.module_specifier().is_nil()
+                    || stmt.module_specifier().kind() != SyntaxKind::StringLiteral
                 {
                     continue;
                 }
-                let specifier = import_decl.module_specifier().text();
+                let specifier = stmt.module_specifier().text();
                 if is_obsolete_schema_specifier(specifier) {
                     matches.push(ObsoleteSchemaImportMatch {
                         source_file: sf,
-                        location: get_error_range_for_node(sf, import_decl.module_specifier()),
+                        location: get_error_range_for_node(sf, stmt.module_specifier()),
                         imported_specifier: specifier.to_string(),
                     });
                 }
             }
 
             SyntaxKind::ExportDeclaration => {
-                let export_decl = stmt;
-                if export_decl.module_specifier().is_nil()
-                    || export_decl.module_specifier().kind() != SyntaxKind::StringLiteral
+                if stmt.module_specifier().is_nil()
+                    || stmt.module_specifier().kind() != SyntaxKind::StringLiteral
                 {
                     continue;
                 }
-                let specifier = export_decl.module_specifier().text();
+                let specifier = stmt.module_specifier().text();
                 if is_obsolete_schema_specifier(specifier) {
                     matches.push(ObsoleteSchemaImportMatch {
                         source_file: sf,
-                        location: get_error_range_for_node(sf, export_decl.module_specifier()),
+                        location: get_error_range_for_node(sf, stmt.module_specifier()),
                         imported_specifier: specifier.to_string(),
                     });
                 }
             }
 
             SyntaxKind::VariableStatement => {
-                let var_stmt = stmt;
-                if var_stmt.declaration_list().is_nil() {
+                if stmt.declaration_list().is_nil() {
                     continue;
                 }
-                let decl_list = var_stmt.declaration_list();
+                let decl_list = stmt.declaration_list();
                 if decl_list.declarations().is_nil() {
                     continue;
                 }
                 for decl_node in decl_list.declarations().nodes() {
-                    let decl = decl_node;
-                    if decl.initializer().is_nil()
-                        || decl.initializer().kind() != SyntaxKind::CallExpression
+                    if decl_node.initializer().is_nil()
+                        || decl_node.initializer().kind() != SyntaxKind::CallExpression
                     {
                         continue;
                     }
-                    let call_expr = decl.initializer();
+                    let call_expr = decl_node.initializer();
                     if call_expr.expression().is_nil()
                         || call_expr.expression().kind() != SyntaxKind::Identifier
                     {

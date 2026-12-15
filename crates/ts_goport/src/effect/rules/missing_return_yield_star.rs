@@ -76,10 +76,9 @@ fn visit(
         let expr = n.expression();
         let unwrapped = skip_outer_expressions(expr, OuterExpressionKinds::OEK_ALL);
         if unwrapped.is_some() && unwrapped.kind() == SyntaxKind::YieldExpression {
-            let yield_ = unwrapped;
-            if yield_.asterisk_token().is_some()
-                && yield_.expression().is_some()
-                && should_report_missing_return_yield_star(tp, n, unwrapped, yield_.expression())
+            if unwrapped.asterisk_token().is_some()
+                && unwrapped.expression().is_some()
+                && should_report_missing_return_yield_star(tp, n, unwrapped, unwrapped.expression())
             {
                 matches.push(MissingReturnYieldStarMatch {
                     source_file: sf,

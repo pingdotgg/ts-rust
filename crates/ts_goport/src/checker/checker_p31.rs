@@ -1156,13 +1156,8 @@ impl Checker {
             return node;
         }
         match node.kind() {
-            SyntaxKind::IntersectionType => {
-                let types = node.types().nodes().to_vec();
-                self.get_entity_name_for_decorator_metadata_from_type_list(&types)
-            }
-            SyntaxKind::UnionType => {
-                let types = node.types().nodes().to_vec();
-                self.get_entity_name_for_decorator_metadata_from_type_list(&types)
+            SyntaxKind::IntersectionType | SyntaxKind::UnionType => {
+                self.get_entity_name_for_decorator_metadata_from_type_list(&node.types().nodes())
             }
             SyntaxKind::ConditionalType => {
                 let types = [node.true_type(), node.false_type()];
