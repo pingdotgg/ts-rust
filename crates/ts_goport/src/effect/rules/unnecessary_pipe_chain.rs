@@ -39,9 +39,9 @@ pub struct UnnecessaryPipeChainMatch {
     /// The pre-computed error range for this match
     pub location: TextRange,
     /// The outer pipe call parse result
-    pub outer: Rc<ParsedPipeCallResult>,
+    pub outer: ParsedPipeCallResult,
     /// The inner pipe call parse result (subject of outer)
-    pub inner: Rc<ParsedPipeCallResult>,
+    pub inner: ParsedPipeCallResult,
 }
 
 /// AnalyzeUnnecessaryPipeChain finds all chained pipe() and .pipe() calls

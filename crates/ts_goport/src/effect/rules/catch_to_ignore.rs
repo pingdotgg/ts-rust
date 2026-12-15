@@ -55,19 +55,19 @@ pub fn analyze_catch_to_ignore(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchTo
     let mut matches = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
+    for flow in flows {
+        for transformation in flow.transformations() {
             let (catch_method_name, ignore_method_name, effect_module_node, ok) =
-                catch_to_ignore_methods(tp, transformation.callee);
+                catch_to_ignore_methods(tp, transformation.callee());
             if !ok {
                 continue;
             }
 
-            if transformation.args.is_empty() {
+            if transformation.args().is_empty() {
                 continue;
             }
 
-            let lazy = parse_lazy_expression(transformation.args[0], LazyExpressionFlags::NONE);
+            let lazy = parse_lazy_expression(transformation.args()[0], LazyExpressionFlags::NONE);
             let Some(lazy) = lazy else {
                 continue;
             };
@@ -75,7 +75,7 @@ pub fn analyze_catch_to_ignore(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchTo
                 continue;
             }
 
-            let effect = tp.strict_effect_type(transformation.out_type);
+            let effect = tp.strict_effect_type(transformation.out_type());
             let Some(effect) = effect else {
                 continue;
             };
@@ -85,8 +85,8 @@ pub fn analyze_catch_to_ignore(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchTo
 
             matches.push(CatchToIgnoreMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                transformation: transformation.clone(),
+                location: get_error_range_for_node(sf, transformation.callee()),
+                transformation: transformation,
                 effect_module_node,
                 catch_method_name: catch_method_name.to_string(),
                 ignore_method_name: ignore_method_name.to_string(),

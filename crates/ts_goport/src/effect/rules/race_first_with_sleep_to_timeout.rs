@@ -52,63 +52,53 @@ pub fn analyze_race_first_with_sleep_to_timeout(
 
     let mut matches: Vec<RaceFirstWithSleepToTimeoutMatch> = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for i in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[i];
-            if transformation.callee.is_nil() {
+    for flow in flows {
+        for i in 0..flow.transformations().len() {
+            let transformation = flow.transformations()[i];
+            if transformation.callee().is_nil() {
                 continue;
             }
 
-            let mut left: Option<Rc<PartialPipingFlow>> = None;
-            let mut right: Option<Rc<PartialPipingFlow>> = None;
+            let left;
+            let right;
             if tp
-                .is_node_reference_to_effect_module_api(transformation.callee, member!("raceFirst"))
+                .is_node_reference_to_effect_module_api(transformation.callee(), member!("raceFirst"))
             {
                 // An onWinner option has observable behavior that timeoutOrElse
                 // cannot carry over, so only match the two-arm form.
-                if transformation.args.len() != 1 {
+                if transformation.args().len() != 1 {
                     continue;
                 }
-                left = flow.copy_prefix(i as i32);
-                if let Some(right_flow) = tp.longest_piping_flow_at(transformation.args[0], true) {
-                    right = Some(Rc::new(right_flow.partial_piping_flow.clone()));
-                }
+                left = Some(flow.copy_prefix(&tp.checker.heap, i));
+                right = tp.longest_piping_flow_at(transformation.args()[0], true);
             } else if tp.is_node_reference_to_effect_module_api(
-                transformation.callee,
+                transformation.callee(),
                 member!("raceAllFirst"),
             ) {
-                let input = flow.copy_prefix(i as i32);
-                let Some(input) = input else {
-                    continue;
-                };
-                if input.subject.node.is_nil() {
+                if flow.subject_node().is_nil() {
                     continue;
                 }
-                let array = skip_parentheses(input.subject.node);
+                let array = skip_parentheses(flow.subject_node());
                 if array.is_nil()
                     || array.kind() != SyntaxKind::ArrayLiteralExpression
                     || array.elements().len() != 2
                 {
                     continue;
                 }
-                if let Some(left_flow) = tp.longest_piping_flow_at(array.elements().get(0), true) {
-                    left = Some(Rc::new(left_flow.partial_piping_flow.clone()));
-                }
-                if let Some(right_flow) = tp.longest_piping_flow_at(array.elements().get(1), true) {
-                    right = Some(Rc::new(right_flow.partial_piping_flow.clone()));
-                }
+                left = tp.longest_piping_flow_at(array.elements().get(0), true);
+                right = tp.longest_piping_flow_at(array.elements().get(1), true);
             } else {
                 continue;
             }
 
-            if is_race_first_timer_flow(tp, left.as_deref())
-                == is_race_first_timer_flow(tp, right.as_deref())
+            if is_race_first_timer_flow(tp, left)
+                == is_race_first_timer_flow(tp, right)
             {
                 continue;
             }
             matches.push(RaceFirstWithSleepToTimeoutMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
+                location: get_error_range_for_node(sf, transformation.callee()),
             });
         }
     }
@@ -116,24 +106,24 @@ pub fn analyze_race_first_with_sleep_to_timeout(
 }
 
 // Go: rules/race_first_with_sleep_to_timeout.go isRaceFirstTimerFlow
-fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<&PartialPipingFlow>) -> bool {
+fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PartialPipingFlow>) -> bool {
     let Some(flow) = flow else {
         return false;
     };
-    if flow.transformations.is_empty() {
+    if flow.transformations().is_empty() {
         return false;
     }
 
-    for i in 0..flow.transformations.len() {
-        let transformation = &flow.transformations[i];
-        if transformation.callee.is_nil() {
+    for i in 0..flow.transformations().len() {
+        let transformation = flow.transformations()[i];
+        if transformation.callee().is_nil() {
             continue;
         }
-        if tp.is_node_reference_to_effect_module_api(transformation.callee, member!("sleep")) {
-            return i == 0 && timer_trailing_transformations(tp, &flow.transformations[i + 1..]);
+        if tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("sleep")) {
+            return i == 0 && timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
         }
-        if tp.is_node_reference_to_effect_module_api(transformation.callee, member!("delay")) {
-            return timer_trailing_transformations(tp, &flow.transformations[i + 1..]);
+        if tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("delay")) {
+            return timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
         }
     }
     false
@@ -145,7 +135,7 @@ fn timer_trailing_transformations(
     transformations: &[PipingFlowTransformation],
 ) -> bool {
     for t in transformations {
-        let callee = t.callee;
+        let callee = t.callee();
         if callee.is_nil()
             || !tp.is_node_reference_to_effect_module_api(callee, member!("flatMap"))
                 && !tp.is_node_reference_to_effect_module_api(callee, member!("andThen"))

@@ -11,7 +11,7 @@ impl TypeParser<'_> {
     /// For v4: tries EffectType first; if that fails, looks for an asEffect property,
     /// checks if it's callable, and tries EffectType on the return type of each call signature.
     /// Returns nil if the type is not an Effect and not yieldable.
-    pub fn effect_yieldable_type(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn effect_yieldable_type(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }

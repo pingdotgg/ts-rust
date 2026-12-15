@@ -52,27 +52,27 @@ pub fn analyze_catch_if_tag_to_catch_tag(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if transformation.callee.is_nil()
+    for flow in flows {
+        for transformation in flow.transformations() {
+            if transformation.callee().is_nil()
                 || !tp.is_node_reference_to_effect_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("catchIf"),
                 )
-                || transformation.args.len() != 2
+                || transformation.args().len() != 2
             {
                 continue;
             }
-            let (tag, ok) = catch_if_tag_predicate(tp, transformation.args[0]);
+            let (tag, ok) = catch_if_tag_predicate(tp, transformation.args()[0]);
             if !ok {
                 continue;
             }
             matches.push(CatchIfTagToCatchTagMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                transformation: transformation.clone(),
+                location: get_error_range_for_node(sf, transformation.callee()),
+                transformation: transformation,
                 tag,
-                handler: transformation.args[1],
+                handler: transformation.args()[1],
                 can_fix: true,
             });
         }

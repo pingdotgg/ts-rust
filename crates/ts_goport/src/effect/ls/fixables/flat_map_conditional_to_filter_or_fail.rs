@@ -45,7 +45,7 @@ fn run_flat_map_conditional_to_filter_or_fail_fix(
                 }
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement {
                         callee,
                         type_arguments: NodeList::NIL,

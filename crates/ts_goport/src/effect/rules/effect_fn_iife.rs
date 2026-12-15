@@ -37,7 +37,7 @@ fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
             m.location,
             diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife,
             Vec::new(),
-            vec![effect_module_name, result.variant.clone(), with_span_hint],
+            vec![effect_module_name, result.variant.to_string(), with_span_hint],
         ));
     }
     diags
@@ -49,17 +49,17 @@ fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 pub struct EffectFnIifeMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub result: Rc<EffectFnIifeResult>,
+    pub result: EffectFnIifeResult,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectFnIifeResult {
     pub outer_call: Node,
     pub inner_call: Node,
     pub effect_module: Node,
-    pub variant: String,
+    pub variant: &'static str,
     pub generator_function: Node,
-    pub pipe_arguments: Vec<Node>,
+    pub pipe_arguments: List<Node>,
     pub trace_expression: Node,
 }
 
@@ -87,7 +87,7 @@ pub fn analyze_effect_fn_iife(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectFn
     matches
 }
 
-fn parse_effect_fn_iife(tp: &mut TypeParser<'_>, node: Node) -> Option<Rc<EffectFnIifeResult>> {
+fn parse_effect_fn_iife(tp: &mut TypeParser<'_>, node: Node) -> Option<EffectFnIifeResult> {
     if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
         return None;
     }
@@ -102,15 +102,15 @@ fn parse_effect_fn_iife(tp: &mut TypeParser<'_>, node: Node) -> Option<Rc<Effect
     }
 
     if let Some(result) = tp.effect_fn_call(inner_node) {
-        return Some(Rc::new(EffectFnIifeResult {
+        return Some(EffectFnIifeResult {
             outer_call: node,
             inner_call: inner_node,
             effect_module: result.effect_module,
-            variant: result.variant.as_str().to_string(),
+            variant: result.variant.as_str(),
             generator_function: result.generator_function(),
             pipe_arguments: result.pipe_arguments.clone(),
             trace_expression: result.trace_expression,
-        }));
+        });
     }
 
     None

@@ -72,10 +72,10 @@ fn analyze_option_match_calls(
     let mut matches = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            let callee = transformation.callee;
-            let args = &transformation.args;
+    for flow in flows {
+        for transformation in flow.transformations() {
+            let callee = transformation.callee();
+            let args = &transformation.args();
             if args.len() != 1
                 || !tp.is_node_reference_to_effect_option_module_api(callee, member!("match"))
             {
@@ -90,7 +90,7 @@ fn analyze_option_match_calls(
             let m = OptionMatchToFromOptionMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, callee),
-                transformation: Some(transformation.clone()),
+                transformation: Some(transformation),
                 effect_module_node: effect_module,
                 failure_node: failure,
                 default_failure: is_default_no_such_element_error(tp, failure),
@@ -98,7 +98,7 @@ fn analyze_option_match_calls(
                 ..Default::default()
             };
 
-            match transformation.kind {
+            match transformation.kind() {
                 TransformationKind::Pipe
                 | TransformationKind::Pipeable
                 | TransformationKind::DataFirst

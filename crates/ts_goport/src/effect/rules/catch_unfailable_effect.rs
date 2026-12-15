@@ -30,17 +30,17 @@ fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     let mut diags = Vec::new();
 
     let flows = ctx.tp.piping_flows(ctx.source_file, true);
-    for flow in flows.iter() {
-        for (i, transformation) in flow.transformations.iter().enumerate() {
-            if !is_catch_callee(ctx.tp, transformation.callee) {
+    for flow in flows {
+        for (i, transformation) in flow.transformations().iter().enumerate() {
+            if !is_catch_callee(ctx.tp, transformation.callee()) {
                 continue;
             }
 
             // Determine the input type for this transformation
             let input_type = if i == 0 {
-                flow.subject.out_type
+                flow.subject_type()
             } else {
-                flow.transformations[i - 1].out_type
+                flow.transformations()[i - 1].out_type()
             };
             if input_type.is_nil() {
                 continue;
@@ -57,8 +57,8 @@ fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
             }
 
             diags.push(ctx.new_diagnostic(
-                get_source_file_of_node(transformation.callee),
-                ctx.get_error_range(transformation.callee),
+                get_source_file_of_node(transformation.callee()),
+                ctx.get_error_range(transformation.callee()),
                 diag::The_previous_Effect_does_not_fail_so_this_error_handling_branch_will_never_run_effect_catchUnfailableEffect,
                 Vec::new(),
                 Vec::new(),

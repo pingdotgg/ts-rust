@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 /// EffectModelClassResult holds the parsed result of a class extending Model.Class
 /// from effect/schema.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectModelClassResult {
     /// The class name identifier
     pub class_name: Node,
@@ -29,7 +29,7 @@ impl TypeParser<'_> {
     pub fn extends_effect_model_class(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<EffectModelClassResult>> {
+    ) -> Option<EffectModelClassResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -84,10 +84,10 @@ impl TypeParser<'_> {
                     continue;
                 }
 
-                break 'compute Some(Rc::new(EffectModelClassResult {
+                break 'compute Some(EffectModelClassResult {
                     class_name: class_node.name(),
                     self_type_node: inner_type_arguments.nodes().get(0),
-                }));
+                });
             }
 
             None

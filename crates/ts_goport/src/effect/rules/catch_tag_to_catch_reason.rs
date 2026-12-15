@@ -71,18 +71,18 @@ pub fn analyze_catch_tag_to_catch_reason(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if transformation.callee.is_nil() {
+    for flow in flows {
+        for transformation in flow.transformations() {
+            if transformation.callee().is_nil() {
                 continue;
             }
-            if tp.is_node_reference_to_effect_module_api(transformation.callee, member!("catchTag"))
+            if tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("catchTag"))
             {
                 if let Some(m) = analyze_catch_tag_transformation(tp, sf, Some(transformation)) {
                     matches.push(m);
                 }
             } else if tp
-                .is_node_reference_to_effect_module_api(transformation.callee, member!("catchTags"))
+                .is_node_reference_to_effect_module_api(transformation.callee(), member!("catchTags"))
             {
                 if let Some(m) = analyze_catch_tags_transformation(tp, sf, Some(transformation)) {
                     matches.push(m);
@@ -98,30 +98,30 @@ pub fn analyze_catch_tag_to_catch_reason(
 fn analyze_catch_tag_transformation(
     tp: &mut TypeParser<'_>,
     sf: Node,
-    transformation: Option<&PipingFlowTransformation>,
+    transformation: Option<PipingFlowTransformation>,
 ) -> Option<CatchTagToCatchReasonMatch> {
     let Some(transformation) = transformation else {
         return None;
     };
-    if transformation.args.len() != 2 {
+    if transformation.args().len() != 2 {
         return None;
     }
 
-    let outer_tag = unwrap_transparent_expression(transformation.args[0]);
+    let outer_tag = unwrap_transparent_expression(transformation.args()[0]);
     if outer_tag.is_nil() || !is_string_literal(outer_tag) {
         return None;
     }
 
-    let (handler, ok) = analyze_catch_tag_to_catch_reason_handler(tp, transformation.args[1]);
+    let (handler, ok) = analyze_catch_tag_to_catch_reason_handler(tp, transformation.args()[1]);
     if !ok {
         return None;
     }
 
     Some(CatchTagToCatchReasonMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, transformation.callee),
-        transformation: transformation.clone(),
-        callee: transformation.callee,
+        location: get_error_range_for_node(sf, transformation.callee()),
+        transformation: transformation,
+        callee: transformation.callee(),
         outer_tag,
         parameter_name: handler.parameter_name,
         catch_method_name: "catchTag".to_string(),
@@ -133,16 +133,16 @@ fn analyze_catch_tag_transformation(
 fn analyze_catch_tags_transformation(
     tp: &mut TypeParser<'_>,
     sf: Node,
-    transformation: Option<&PipingFlowTransformation>,
+    transformation: Option<PipingFlowTransformation>,
 ) -> Option<CatchTagToCatchReasonMatch> {
     let Some(transformation) = transformation else {
         return None;
     };
-    if transformation.args.len() != 1 {
+    if transformation.args().len() != 1 {
         return None;
     }
 
-    let cases_node = unwrap_transparent_expression(transformation.args[0]);
+    let cases_node = unwrap_transparent_expression(transformation.args()[0]);
     if cases_node.is_nil() || cases_node.kind() != SyntaxKind::ObjectLiteralExpression {
         return None;
     }
@@ -177,9 +177,9 @@ fn analyze_catch_tags_transformation(
 
     Some(CatchTagToCatchReasonMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, transformation.callee),
-        transformation: transformation.clone(),
-        callee: transformation.callee,
+        location: get_error_range_for_node(sf, transformation.callee()),
+        transformation: transformation,
+        callee: transformation.callee(),
         outer_tag: Node::NIL,
         parameter_name: candidate.parameter_name,
         catch_method_name: "catchTags".to_string(),

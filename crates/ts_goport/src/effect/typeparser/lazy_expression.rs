@@ -7,7 +7,7 @@ use crate::prelude::*;
 /// ParsedLazyExpression represents a parsed arrow function or function expression
 /// with its inner expression extracted.
 // Go: typeparser/lazy_expression.go ParsedLazyExpression
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct ParsedLazyExpression {
     /// The original ArrowFunction or FunctionExpression node
     pub node: Node,
@@ -40,7 +40,7 @@ go_flags!(LazyExpressionFlags, u8 {
 pub fn parse_lazy_expression(
     node: Node,
     flags: LazyExpressionFlags,
-) -> Option<Rc<ParsedLazyExpression>> {
+) -> Option<ParsedLazyExpression> {
     let node = skip_parentheses(node);
     if node.is_nil() {
         return None;
@@ -111,10 +111,10 @@ pub fn parse_lazy_expression(
         expr = body;
     }
 
-    Some(Rc::new(ParsedLazyExpression {
+    Some(ParsedLazyExpression {
         node,
         params: params.nodes(),
         body,
         expression: expr,
-    }))
+    })
 }

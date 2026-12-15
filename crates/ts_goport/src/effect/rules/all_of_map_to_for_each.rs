@@ -70,30 +70,30 @@ pub fn analyze_all_of_map_to_for_each(
     // Data-last Effect.all references inside piping flows. A bare reference is
     // invisible to the call walk above because it never appears as a call.
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        let mut any_transformation = |_: &mut TypeParser<'_>, _: &PipingFlowTransformation| true;
+    for flow in flows {
+        let mut any_transformation = |_: &mut TypeParser<'_>, _: PipingFlowTransformation| true;
         let mut all_reference =
-            |tp: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| {
-                transformation.args.is_empty()
-                    && (transformation.kind == TransformationKind::Pipe
-                        || transformation.kind == TransformationKind::Pipeable)
-                    && transformation.callee.is_some()
+            |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| {
+                transformation.args().is_empty()
+                    && (transformation.kind() == TransformationKind::Pipe
+                        || transformation.kind() == TransformationKind::Pipeable)
+                    && transformation.callee().is_some()
                     && tp.is_node_reference_to_effect_module_api(
-                        transformation.callee,
+                        transformation.callee(),
                         member!("all"),
                     )
             };
         let mut predicates: [&mut PipingFlowTransformationPredicate<'_>; 2] =
             [&mut any_transformation, &mut all_reference];
         let sequences = flow.find_transformation_sequences(tp, &mut predicates);
-        for sequence in &sequences {
-            let start = sequence.start as usize;
-            let transformation = &flow.transformations[start + 1];
-            let map_node = transformation_application_node(&flow.transformations[start]);
+        for sequence in sequences {
+            let start = sequence as usize;
+            let transformation = flow.transformations()[start + 1];
+            let map_node = transformation_application_node(flow.transformations()[start]);
             if let Some(m) = analyze_all_of_map_to_for_each_receiver(
                 tp,
                 sf,
-                transformation.callee,
+                transformation.callee(),
                 map_node,
                 Node::NIL,
                 false,
@@ -120,15 +120,15 @@ fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<AllOfMapToForEachM
 /// transformationApplicationNode returns the call expression that applies the
 /// transformation's callee, when that application is represented in the tree.
 /// Bare pipeable references have no application of their own and return nil.
-fn transformation_application_node(transformation: &PipingFlowTransformation) -> Node {
-    if transformation.callee.is_nil()
-        || transformation.callee.parent().is_nil()
-        || !is_call_expression(transformation.callee.parent())
+fn transformation_application_node(transformation: PipingFlowTransformation) -> Node {
+    if transformation.callee().is_nil()
+        || transformation.callee().parent().is_nil()
+        || !is_call_expression(transformation.callee().parent())
     {
         return Node::NIL;
     }
-    let call = transformation.callee.parent();
-    if call.expression() != transformation.callee {
+    let call = transformation.callee().parent();
+    if call.expression() != transformation.callee() {
         return Node::NIL;
     }
     call

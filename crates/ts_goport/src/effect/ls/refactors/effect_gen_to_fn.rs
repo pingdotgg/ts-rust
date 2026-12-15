@@ -24,7 +24,7 @@ struct EffectGenParsed {
     /// The function-like node (arrow, declaration, expression, method)
     func_node: Node,
     /// The parsed Effect.gen call
-    gen_call: Rc<EffectGenCallResult>,
+    gen_call: EffectGenCallResult,
     /// Collected pipe arguments (from .pipe() or pipe() wrappers)
     pipe_args: Vec<Node>,
 }
@@ -135,9 +135,7 @@ fn parse_function_returning_effect_gen(
     let mut pipe_args: Vec<Node> = Vec::new();
     while let Some(pipe_result) = tp.parse_pipe_call(subject) {
         // Prepend args (inner pipes go first)
-        let mut args = pipe_result.args.clone();
-        args.append(&mut pipe_args);
-        pipe_args = args;
+        pipe_args.splice(..0, pipe_result.args);
         subject = pipe_result.subject;
     }
 
@@ -333,14 +331,14 @@ mod tests {
         let parsed = EffectGenParsed {
             func_node: call.parent(),
             // typeparser EffectGenCall gives no module for a named import.
-            gen_call: Rc::new(EffectGenCallResult {
+            gen_call: EffectGenCallResult {
                 call,
                 effect_module: Node::NIL,
                 options_node: Node::NIL,
                 generator_function,
                 body: generator_function.body(),
                 pipe_arguments: Vec::new(),
-            }),
+            },
             pipe_args: Vec::new(),
         };
         let fn_name = get_function_like_name(parsed.func_node);

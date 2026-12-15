@@ -69,10 +69,10 @@ pub fn analyze_prefer_typed_schema_decoder(
     let mut handled_decoder_names: FxHashSet<Node> = FxHashSet::default();
 
     let flows = tp.piping_flows(sf, false);
-    for flow in flows.iter() {
-        let mut input_node = flow.subject.node;
-        let mut input_type = flow.subject.out_type;
-        for transformation in &flow.transformations {
+    for flow in flows {
+        let mut input_node = flow.subject_node();
+        let mut input_type = flow.subject_type();
+        for transformation in flow.transformations() {
             let (callee, schema) = schema_decoder_transformation(transformation);
             if callee.is_some() && schema.is_some() {
                 if let Some(m) = analyze_typed_schema_decoder_application(
@@ -83,7 +83,7 @@ pub fn analyze_prefer_typed_schema_decoder(
                 }
             }
             input_node = Node::NIL;
-            input_type = transformation.out_type;
+            input_type = transformation.out_type();
         }
     }
 
@@ -134,11 +134,11 @@ pub fn analyze_prefer_typed_schema_decoder(
 }
 
 // Go: rules/prefer_typed_schema_decoder.go schemaDecoderTransformation
-fn schema_decoder_transformation(transformation: &PipingFlowTransformation) -> (Node, Node) {
-    if transformation.callee.is_nil() || transformation.args.is_empty() {
+fn schema_decoder_transformation(transformation: PipingFlowTransformation) -> (Node, Node) {
+    if transformation.callee().is_nil() || transformation.args().is_empty() {
         return (Node::NIL, Node::NIL);
     }
-    (transformation.callee, transformation.args[0])
+    (transformation.callee(), transformation.args()[0])
 }
 
 // Go: rules/prefer_typed_schema_decoder.go analyzeTypedSchemaDecoderApplication

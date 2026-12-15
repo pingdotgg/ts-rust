@@ -151,20 +151,20 @@ fn schema_number_has_finite_method_check(tp: &mut TypeParser<'_>, node: Node) ->
 fn schema_number_has_finite_piping_check(
     tp: &mut TypeParser<'_>,
     reference: Node,
-    flows: &[Rc<PipingFlow>],
+    flows: &[PipingFlow],
 ) -> bool {
     for flow in flows {
-        if flow.subject.node.is_nil() || !schema_number_node_contains(flow.subject.node, reference)
+        if flow.subject_node().is_nil() || !schema_number_node_contains(flow.subject_node(), reference)
         {
             continue;
         }
-        for transformation in &flow.transformations {
-            if transformation.callee.is_some()
+        for transformation in flow.transformations() {
+            if transformation.callee().is_some()
                 && tp.is_node_reference_to_effect_schema_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("check"),
                 )
-                && schema_number_has_finite_predicate(tp, &transformation.args)
+                && schema_number_has_finite_predicate(tp, &transformation.args())
             {
                 return true;
             }

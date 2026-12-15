@@ -7,7 +7,7 @@ use crate::prelude::*;
 pub const SERVICE_TYPE_ID: &str = "~effect/Context/Service";
 
 /// Service represents parsed v4 service type parameters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Service {
     /// The service identifier/tag type
     pub identifier: TypeId,
@@ -18,7 +18,7 @@ pub struct Service {
 impl TypeParser<'_> {
     // Go: typeparser/service_type.go parseServiceVarianceStruct
     /// parseServiceVarianceStruct extracts Identifier and Shape from a Service variance struct type.
-    pub fn parse_service_variance_struct(&mut self, t: TypeId) -> Option<Rc<Service>> {
+    pub fn parse_service_variance_struct(&mut self, t: TypeId) -> Option<Service> {
         let identifier = self.extract_invariant_type(t, "_Identifier");
         if identifier.is_nil() {
             return None;
@@ -29,13 +29,13 @@ impl TypeParser<'_> {
             return None;
         }
 
-        Some(Rc::new(Service { identifier, shape }))
+        Some(Service { identifier, shape })
     }
 
     // Go: typeparser/service_type.go ServiceType
     /// ServiceType parses a v4 service type and extracts Identifier, Shape parameters.
     /// Returns nil if the type is not a v4 service.
-    pub fn service_type(&mut self, t: TypeId) -> Option<Rc<Service>> {
+    pub fn service_type(&mut self, t: TypeId) -> Option<Service> {
         if t.is_nil() {
             return None;
         }
@@ -60,7 +60,7 @@ impl TypeParser<'_> {
                 break 'compute None;
             }
 
-            Some(Rc::new(Service { identifier, shape }))
+            Some(Service { identifier, shape })
         })
     }
 

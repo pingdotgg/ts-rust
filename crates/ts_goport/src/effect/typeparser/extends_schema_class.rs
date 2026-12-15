@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// SchemaClassResult holds the parsed result of a class extending Schema.Class or Schema.RequestClass.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SchemaClassResult {
     /// The class name identifier
     pub class_name: Node,
@@ -26,7 +26,7 @@ impl TypeParser<'_> {
     /// and the inner call resolves to Schema.Class.
     ///
     /// Returns nil if the class does not extend Schema.Class.
-    pub fn extends_schema_class(&mut self, class_node: Node) -> Option<Rc<SchemaClassResult>> {
+    pub fn extends_schema_class(&mut self, class_node: Node) -> Option<SchemaClassResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -43,7 +43,7 @@ impl TypeParser<'_> {
     pub fn extends_schema_request_class(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<SchemaClassResult>> {
+    ) -> Option<SchemaClassResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -58,7 +58,7 @@ impl TypeParser<'_> {
         &mut self,
         class_node: Node,
         member: &ExportMember,
-    ) -> Option<Rc<SchemaClassResult>> {
+    ) -> Option<SchemaClassResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -116,10 +116,10 @@ impl TypeParser<'_> {
                 continue;
             }
 
-            return Some(Rc::new(SchemaClassResult {
+            return Some(SchemaClassResult {
                 class_name: class_node.name(),
                 self_type_node: inner_type_arguments.nodes().get(0),
-            }));
+            });
         }
 
         None

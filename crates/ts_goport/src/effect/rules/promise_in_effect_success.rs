@@ -227,15 +227,15 @@ fn has_explicit_promise_success_type_arguments(tp: &mut TypeParser<'_>, node: No
     let Some(flow) = tp.longest_piping_flow_at(node, true) else {
         return false;
     };
-    if flow.transformations.is_empty() {
+    if flow.transformations().is_empty() {
         return false;
     }
-    let last = flow.transformations.len() - 1;
-    let final_kind = flow.transformations[last].kind;
+    let last = flow.transformations().len() - 1;
+    let final_kind = flow.transformations()[last].kind();
     let pipe_rooted =
         final_kind == TransformationKind::Pipe || final_kind == TransformationKind::Pipeable;
-    for i in 0..flow.transformations.len() {
-        if !is_explicit_promise_success_transformation(tp, Some(&flow.transformations[i])) {
+    for i in 0..flow.transformations().len() {
+        if !is_explicit_promise_success_transformation(tp, Some(flow.transformations()[i])) {
             continue;
         }
         if pipe_rooted || i == last {
@@ -251,15 +251,15 @@ fn has_explicit_promise_success_type_arguments(tp: &mut TypeParser<'_>, node: No
 // Go: rules/promise_in_effect_success.go isExplicitPromiseSuccessTransformation
 fn is_explicit_promise_success_transformation(
     tp: &mut TypeParser<'_>,
-    transformation: Option<&PipingFlowTransformation>,
+    transformation: Option<PipingFlowTransformation>,
 ) -> bool {
     let Some(transformation) = transformation else {
         return false;
     };
-    if transformation.type_arguments.is_nil() || transformation.type_arguments.nodes().is_empty() {
+    if transformation.type_arguments().is_nil() || transformation.type_arguments().nodes().is_empty() {
         return false;
     }
-    let mut callee = skip_parentheses(transformation.callee);
+    let mut callee = skip_parentheses(transformation.callee());
     if callee.is_nil() {
         return false;
     }

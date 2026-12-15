@@ -21,7 +21,7 @@ pub(crate) struct SchemaVarInfo {
     pub identifier: Node,
     /// the enclosing VariableStatement
     pub var_statement: Node,
-    pub schema_types: Rc<SchemaTypes>,
+    pub schema_types: SchemaTypes,
 }
 
 // Go: refactors/make_schema_opaque.go:31 findSchemaVariableDeclaration

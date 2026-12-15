@@ -43,7 +43,7 @@ fn run_effect_fn_opportunity(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 pub struct EffectFnOpportunityMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub result: Rc<EffectFnOpportunityResult>,
+    pub result: EffectFnOpportunityResult,
 }
 
 /// AnalyzeEffectFnOpportunity finds all functions that can be converted to Effect.fn

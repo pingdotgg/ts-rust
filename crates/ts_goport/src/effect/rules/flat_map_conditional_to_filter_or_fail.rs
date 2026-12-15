@@ -62,11 +62,11 @@ pub fn analyze_flat_map_conditional_to_filter_or_fail(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for index in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[index];
-            let callee = transformation.callee;
-            let args = &transformation.args;
+    for flow in flows {
+        for index in 0..flow.transformations().len() {
+            let transformation = flow.transformations()[index];
+            let callee = transformation.callee();
+            let args = &transformation.args();
             if callee.is_nil()
                 || args.len() != 1
                 || !tp.is_node_reference_to_effect_module_api(callee, member!("flatMap"))
@@ -133,7 +133,7 @@ pub fn analyze_flat_map_conditional_to_filter_or_fail(
             let m = FlatMapConditionalToFilterOrFailMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, callee),
-                transformation: transformation.clone(),
+                transformation: transformation,
                 effect_module_node: effect_module,
                 parameter_node: parameter,
                 predicate_node: branch.condition.subject,

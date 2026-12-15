@@ -50,11 +50,11 @@ pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Cat
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        let mut input_type = flow.subject.out_type;
-        for transformation in &flow.transformations {
-            let callee = transformation.callee;
-            let args = &transformation.args;
+    for flow in flows {
+        let mut input_type = flow.subject_type();
+        for transformation in flow.transformations() {
+            let callee = transformation.callee();
+            let args = &transformation.args();
             let (method_name, effect_module, ok) = catch_die_method(tp, callee);
             if ok && args.len() == 1 {
                 let (handler, _, _) = tp.unwrap_identity_forwarder(args[0]);
@@ -67,7 +67,7 @@ pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Cat
                         matches.push(CatchDieToOrDieMatch {
                             source_file: sf,
                             location: get_error_range_for_node(sf, callee),
-                            transformation: transformation.clone(),
+                            transformation: transformation,
                             effect_module,
                             catch_method_name: method_name,
                             has_type_arguments: catch_die_has_type_arguments(Some(transformation)),
@@ -76,7 +76,7 @@ pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Cat
                 }
             }
 
-            input_type = transformation.out_type;
+            input_type = transformation.out_type();
         }
     }
 
@@ -105,8 +105,8 @@ fn catch_die_method(tp: &mut TypeParser<'_>, callee: Node) -> (String, Node, boo
 }
 
 // Go: rules/catch_die_to_or_die.go catchDieHasTypeArguments
-pub fn catch_die_has_type_arguments(transformation: Option<&PipingFlowTransformation>) -> bool {
+pub fn catch_die_has_type_arguments(transformation: Option<PipingFlowTransformation>) -> bool {
     transformation.is_some_and(|transformation| {
-        transformation.type_arguments.is_some() && !transformation.type_arguments.nodes().is_empty()
+        transformation.type_arguments().is_some() && !transformation.type_arguments().nodes().is_empty()
     })
 }

@@ -31,7 +31,7 @@ fn run_catch_die_to_or_die_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeActi
                 let or_die = effect_module_method(tracker, sf, m.effect_module, "orDie");
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement::callee(or_die),
                 );
             })

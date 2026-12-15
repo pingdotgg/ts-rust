@@ -153,17 +153,17 @@ pub struct TypeParser<'c> {
 #[derive(Default)]
 pub struct EffectLinks {
     pub type_at_location: LinkStore<TypeId>,
-    pub effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
-    pub stream_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
-    pub strict_effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
-    pub effect_subtype: FxHashMap<TypeId, Option<Rc<Effect>>>,
-    pub fiber_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
-    pub effect_yieldable_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
+    pub effect_type: FxHashMap<TypeId, Option<Effect>>,
+    pub stream_type: FxHashMap<TypeId, Option<Effect>>,
+    pub strict_effect_type: FxHashMap<TypeId, Option<Effect>>,
+    pub effect_subtype: FxHashMap<TypeId, Option<Effect>>,
+    pub fiber_type: FxHashMap<TypeId, Option<Effect>>,
+    pub effect_yieldable_type: FxHashMap<TypeId, Option<Effect>>,
     pub has_effect_type_id: FxHashMap<TypeId, bool>,
-    pub layer_type: FxHashMap<TypeId, Option<Rc<Layer>>>,
-    pub service_type: FxHashMap<TypeId, Option<Rc<Service>>>,
-    pub context_tag: FxHashMap<TypeId, Option<Rc<Service>>>,
-    pub effect_schema_types: FxHashMap<TypeId, Option<Rc<SchemaTypes>>>,
+    pub layer_type: FxHashMap<TypeId, Option<Layer>>,
+    pub service_type: FxHashMap<TypeId, Option<Service>>,
+    pub context_tag: FxHashMap<TypeId, Option<Service>>,
+    pub effect_schema_types: FxHashMap<TypeId, Option<SchemaTypes>>,
     pub is_scope_type: FxHashMap<TypeId, bool>,
     pub is_pipeable_type: FxHashMap<TypeId, bool>,
     pub promise_type: FxHashMap<TypeId, TypeId>,
@@ -192,24 +192,24 @@ pub struct EffectLinks {
         FxHashMap<ApiStabilitySurfaceTypeKey, ApiStabilitySharedSurface>,
     pub api_stability_surface_signature: FxHashMap<SignatureId, ApiStabilitySharedSurface>,
 
-    pub extends_context_tag: FxHashMap<Node, Option<Rc<ContextTagResult>>>,
-    pub extends_data_tagged_error: FxHashMap<Node, Option<Rc<DataTaggedErrorResult>>>,
-    pub extends_effect_model_class: FxHashMap<Node, Option<Rc<EffectModelClassResult>>>,
-    pub extends_effect_service: FxHashMap<Node, Option<Rc<EffectServiceResult>>>,
-    pub extends_effect_tag: FxHashMap<Node, Option<Rc<EffectTagResult>>>,
-    pub extends_schema_class: FxHashMap<Node, Option<Rc<SchemaClassResult>>>,
-    pub extends_schema_opaque: FxHashMap<Node, Option<Rc<SchemaOpaqueResult>>>,
-    pub extends_schema_request_class: FxHashMap<Node, Option<Rc<SchemaClassResult>>>,
-    pub extends_schema_tagged_class: FxHashMap<Node, Option<Rc<SchemaTaggedResult>>>,
-    pub extends_schema_tagged_error: FxHashMap<Node, Option<Rc<SchemaTaggedResult>>>,
-    pub extends_schema_tagged_request: FxHashMap<Node, Option<Rc<SchemaTaggedResult>>>,
-    pub extends_service_map_service: FxHashMap<Node, Option<Rc<ServiceMapServiceResult>>>,
-    pub extends_effect_sql_model_class: FxHashMap<Node, Option<Rc<SqlModelClassResult>>>,
+    pub extends_context_tag: FxHashMap<Node, Option<ContextTagResult>>,
+    pub extends_data_tagged_error: FxHashMap<Node, Option<DataTaggedErrorResult>>,
+    pub extends_effect_model_class: FxHashMap<Node, Option<EffectModelClassResult>>,
+    pub extends_effect_service: FxHashMap<Node, Option<EffectServiceResult>>,
+    pub extends_effect_tag: FxHashMap<Node, Option<EffectTagResult>>,
+    pub extends_schema_class: FxHashMap<Node, Option<SchemaClassResult>>,
+    pub extends_schema_opaque: FxHashMap<Node, Option<SchemaOpaqueResult>>,
+    pub extends_schema_request_class: FxHashMap<Node, Option<SchemaClassResult>>,
+    pub extends_schema_tagged_class: FxHashMap<Node, Option<SchemaTaggedResult>>,
+    pub extends_schema_tagged_error: FxHashMap<Node, Option<SchemaTaggedResult>>,
+    pub extends_schema_tagged_request: FxHashMap<Node, Option<SchemaTaggedResult>>,
+    pub extends_service_map_service: FxHashMap<Node, Option<ServiceMapServiceResult>>,
+    pub extends_effect_sql_model_class: FxHashMap<Node, Option<SqlModelClassResult>>,
 
-    pub effect_gen_call: FxHashMap<Node, Option<Rc<EffectGenCallResult>>>,
-    pub effect_fn_call: FxHashMap<Node, Option<Rc<EffectFnCallResult>>>,
+    pub effect_gen_call: FxHashMap<Node, Option<EffectGenCallResult>>,
+    pub effect_fn_call: FxHashMap<Node, Option<EffectFnCallResult>>,
     pub parse_effect_fn_opportunity: NodeOptCache<EffectFnOpportunityResult>,
-    pub parse_pipe_call: FxHashMap<Node, Option<Rc<ParsedPipeCallResult>>>,
+    pub parse_pipe_call: FxHashMap<Node, Option<ParsedPipeCallResult>>,
     pub execution_flow: FxHashMap<Node, Option<Rc<ExecutionFlow>>>,
     pub effect_context_flags: LinkStore<EffectContextFlags>,
     pub effect_yield_generator_function: LinkStore<Node>,
@@ -221,8 +221,8 @@ pub struct EffectLinks {
     pub package_json_for_source_file: FxHashMap<Node, Option<PackageJsonRef>>,
     pub effect_context_analyzed: FxHashMap<Node, bool>,
     pub expected_and_real_types: FxHashMap<Node, Rc<Vec<ExpectedAndRealType>>>,
-    pub piping_flows_with_effect_fn: FxHashMap<Node, Rc<Vec<Rc<PipingFlow>>>>,
-    pub piping_flows_without_effect_fn: FxHashMap<Node, Rc<Vec<Rc<PipingFlow>>>>,
+    /// Go `PipingFlowsWithEffectFn` and `PipingFlowsWithoutEffectFn`.
+    pub piping_flows: FxHashMap<(Node, bool), List<PipingFlow>>,
 }
 
 /// Go `core.LinkStore[*ast.Node, *T]` for a cache that rules fill for
@@ -230,7 +230,7 @@ pub struct EffectLinks {
 /// (`ParseEffectFnOpportunity`): a map holds the results that are not nil.
 pub struct NodeOptCache<T> {
     cached: LinkStore<()>,
-    values: FxHashMap<Node, Rc<T>>,
+    values: FxHashMap<Node, T>,
 }
 
 impl<T> Default for NodeOptCache<T> {
@@ -242,17 +242,17 @@ impl<T> Default for NodeOptCache<T> {
     }
 }
 
-impl<T> NodeOptCache<T> {
+impl<T: Copy> NodeOptCache<T> {
     /// Go `store.TryGet(node)`: `None` when `node` is not cached.
     #[must_use]
-    pub fn get(&self, node: Node) -> Option<Option<Rc<T>>> {
+    pub fn get(&self, node: Node) -> Option<Option<T>> {
         self.cached
             .has(node)
-            .then(|| self.values.get(&node).cloned())
+            .then(|| self.values.get(&node).copied())
     }
 
     /// Go `*store.Get(node) = value`.
-    pub fn insert(&mut self, node: Node, value: Option<Rc<T>>) {
+    pub fn insert(&mut self, node: Node, value: Option<T>) {
         self.cached.get(node);
         match value {
             Some(value) => self.values.insert(node, value),
@@ -332,8 +332,8 @@ mod tests {
         let mut opt: NodeOptCache<u32> = NodeOptCache::default();
         for node in nodes {
             assert_eq!(opt.get(node), None);
-            opt.insert(node, Some(Rc::new(1)));
-            assert_eq!(opt.get(node), Some(Some(Rc::new(1))));
+            opt.insert(node, Some(1));
+            assert_eq!(opt.get(node), Some(Some(1)));
             opt.insert(node, None);
             assert_eq!(opt.get(node), Some(None));
         }

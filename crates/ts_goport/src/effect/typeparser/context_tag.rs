@@ -8,7 +8,7 @@ impl TypeParser<'_> {
     // Go: typeparser/context_tag.go ContextTag
     /// ContextTag parses a v3 Context.Tag type and extracts Identifier, Shape parameters.
     /// Returns nil if the type is not a v3 Context.Tag.
-    pub fn context_tag(&mut self, t: TypeId) -> Option<Rc<Service>> {
+    pub fn context_tag(&mut self, t: TypeId) -> Option<Service> {
         if t.is_nil() {
             return None;
         }

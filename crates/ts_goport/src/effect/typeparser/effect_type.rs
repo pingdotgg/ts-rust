@@ -16,7 +16,7 @@ pub static EFFECT_PACKAGE_EXPORT_DESCRIPTOR: LazyLock<PackageSourceFileDescripto
 pub const EFFECT_TYPE_ID: &str = "~effect/Effect";
 
 /// Effect represents parsed Effect<A, E, R> type parameters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Effect {
     /// Success type
     pub a: TypeId,
@@ -31,7 +31,7 @@ impl TypeParser<'_> {
     /// Returns nil if the type is not an Effect.
     /// The detection strategy is chosen based on the detected Effect version:
     /// v4 uses direct symbol lookup, v3/unknown uses property iteration.
-    pub fn effect_type(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn effect_type(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }
@@ -96,7 +96,7 @@ impl TypeParser<'_> {
     }
 
     /// parseVarianceStruct extracts A, E, R from a variance struct type.
-    pub fn parse_variance_struct(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn parse_variance_struct(&mut self, t: TypeId) -> Option<Effect> {
         let a = self.extract_covariant_type(t, "_A");
         if a.is_nil() {
             return None;
@@ -112,7 +112,7 @@ impl TypeParser<'_> {
             return None;
         }
 
-        Some(Rc::new(Effect { a, e, r }))
+        Some(Effect { a, e, r })
     }
 
     /// IsEffectType returns true if the type has the Effect variance struct.
@@ -123,7 +123,7 @@ impl TypeParser<'_> {
     /// StrictEffectType returns the parsed Effect type only if the type's symbol name
     /// is "Effect". This filters out types like Stream, Layer, HttpApp.Default that
     /// carry the variance struct but are not Effect itself.
-    pub fn strict_effect_type(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn strict_effect_type(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }
@@ -145,7 +145,7 @@ impl TypeParser<'_> {
 
     /// EffectSubtype detects types that have the Effect variance struct AND a "_tag" or "get"
     /// marker property (e.g., Exit, Option, Either, Pool). Returns nil if not an Effect subtype.
-    pub fn effect_subtype(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn effect_subtype(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }
@@ -168,7 +168,7 @@ impl TypeParser<'_> {
 
     /// FiberType detects types that have the Effect variance struct AND both "await" and "poll"
     /// properties. Returns nil if the type is not a Fiber.
-    pub fn fiber_type(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn fiber_type(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }

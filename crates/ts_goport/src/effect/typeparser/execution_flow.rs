@@ -95,29 +95,20 @@ pub struct GraphSlice {
 pub struct ExecutionCollector<'a, 'c> {
     pub tp: &'a mut TypeParser<'c>,
     pub g: ExecutionFlow,
-    pub parsed: FxHashMap<Node, Option<Rc<GraphSlice>>>,
-    pub usage_target: Option<Rc<GraphSlice>>,
-}
-
-/// Go pointer equality of two `*GraphSlice`.
-fn same_graph_slice(a: &Option<Rc<GraphSlice>>, b: &Option<Rc<GraphSlice>>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-        _ => false,
-    }
+    pub parsed: FxHashMap<Node, Option<GraphSlice>>,
+    pub usage_target: Option<GraphSlice>,
 }
 
 impl ExecutionCollector<'_, '_> {
-    pub fn build_slice(&mut self, node: ExecutionNode) -> Option<Rc<GraphSlice>> {
+    pub fn build_slice(&mut self, node: ExecutionNode) -> Option<GraphSlice> {
         let node_index = self.g.add_node(node);
-        Some(Rc::new(GraphSlice {
+        Some(GraphSlice {
             leading: node_index,
             trailing: node_index,
-        }))
+        })
     }
 
-    pub fn build_value_node(&mut self, node: Node) -> Option<Rc<GraphSlice>> {
+    pub fn build_value_node(&mut self, node: Node) -> Option<GraphSlice> {
         let type_ = self.tp.get_type_at_location(node);
         self.build_slice(ExecutionNode {
             kind: ExecutionNodeKind::Value,
@@ -139,10 +130,10 @@ impl ExecutionCollector<'_, '_> {
 
     pub fn connect_slices(
         &mut self,
-        from_slice: Option<Rc<GraphSlice>>,
-        to_slice: Option<Rc<GraphSlice>>,
+        from_slice: Option<GraphSlice>,
+        to_slice: Option<GraphSlice>,
         kind: ExecutionLinkKind,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let Some(from) = from_slice else {
             return to_slice;
         };
@@ -150,10 +141,10 @@ impl ExecutionCollector<'_, '_> {
             return Some(from);
         };
         if from.trailing == to.leading {
-            return Some(Rc::new(GraphSlice {
+            return Some(GraphSlice {
                 leading: from.leading,
                 trailing: to.trailing,
-            }));
+            });
         }
         self.g.add_edge(
             from.trailing,
@@ -163,13 +154,13 @@ impl ExecutionCollector<'_, '_> {
                 node: Node::NIL,
             },
         );
-        Some(Rc::new(GraphSlice {
+        Some(GraphSlice {
             leading: from.leading,
             trailing: to.trailing,
-        }))
+        })
     }
 
-    pub fn visit_node(&mut self, node: Node) -> Option<Rc<GraphSlice>> {
+    pub fn visit_node(&mut self, node: Node) -> Option<GraphSlice> {
         // avoid double traversal
         if node.is_nil() {
             return None;
@@ -207,7 +198,7 @@ impl ExecutionCollector<'_, '_> {
     pub fn visit_nodes_and_connect_slice(
         &mut self,
         nodes: &[Node],
-        target_slice: Option<Rc<GraphSlice>>,
+        target_slice: Option<GraphSlice>,
         kind: ExecutionLinkKind,
     ) -> bool {
         for n in nodes {
@@ -219,7 +210,7 @@ impl ExecutionCollector<'_, '_> {
     pub fn visit_node_and_connect_slice(
         &mut self,
         n: Node,
-        target_slice: Option<Rc<GraphSlice>>,
+        target_slice: Option<GraphSlice>,
         kind: ExecutionLinkKind,
     ) -> bool {
         let node_slice = self.visit_node(n);
@@ -240,7 +231,7 @@ impl ExecutionCollector<'_, '_> {
     pub fn visit_each_child_with_usage_target(
         &mut self,
         node: Node,
-        target: Option<Rc<GraphSlice>>,
+        target: Option<GraphSlice>,
     ) -> bool {
         if node.is_nil() {
             return false;
@@ -254,27 +245,25 @@ impl ExecutionCollector<'_, '_> {
     pub fn visit_expression_node(
         &mut self,
         node: Node,
-        parent_expression: Option<Rc<GraphSlice>>,
-    ) -> Option<Rc<GraphSlice>> {
-        let mut root_expr = parent_expression.clone();
+        parent_expression: Option<GraphSlice>,
+    ) -> Option<GraphSlice> {
+        let mut built = None;
         if parent_expression.is_none()
             && is_expression_node(node)
             && !is_inside_type_only_heritage_expression(node)
         {
-            root_expr = self.build_value_node(node);
+            built = self.build_value_node(node);
         }
-        self.visit_each_child_with_usage_target(node, root_expr.clone());
-        if !same_graph_slice(&root_expr, &parent_expression) {
-            return root_expr;
-        }
-        None
+        self.visit_each_child_with_usage_target(node, parent_expression.or(built));
+        // PORT: Go compares the slice with the one of the parent, by pointer.
+        built
     }
 
     pub fn visit_pipe_call(
         &mut self,
         p: &ParsedPipeCallResult,
         _node: Node,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let mut s = self.visit_node(p.subject);
         for (i, piped_transform) in p.args.iter().copied().enumerate() {
             // TODO: OOB argsouttype check
@@ -306,7 +295,7 @@ impl ExecutionCollector<'_, '_> {
         &mut self,
         p: &EffectGenCallResult,
         node: Node,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let type_ = self.tp.get_type_at_location(node);
         let s = self.build_slice(ExecutionNode {
             kind: ExecutionNodeKind::LogicMerge,
@@ -346,7 +335,7 @@ impl ExecutionCollector<'_, '_> {
         &mut self,
         p: &EffectFnCallResult,
         node: Node,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let mut s_exit = self.build_slice(ExecutionNode {
             kind: ExecutionNodeKind::LogicMerge,
             node: p.function_node,
@@ -424,7 +413,7 @@ impl ExecutionCollector<'_, '_> {
         &mut self,
         p: &ParsedSingleArgInlineCallTransform,
         node: Node,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let mut s = self.visit_node(p.subject);
         let (callee, args) = self.extract_callee_and_args(p.transform);
         let type_ = self.tp.get_type_at_location(node);
@@ -449,7 +438,7 @@ impl ExecutionCollector<'_, '_> {
         &mut self,
         p: &ParsedDataFirstOrLastCall,
         node: Node,
-    ) -> Option<Rc<GraphSlice>> {
+    ) -> Option<GraphSlice> {
         let mut s = self.visit_node(p.subject);
         let type_ = self.tp.get_type_at_location(node);
         let transform_slice = self.build_slice(ExecutionNode {
@@ -465,7 +454,7 @@ impl ExecutionCollector<'_, '_> {
         s
     }
 
-    pub fn visit_function_like_declaration(&mut self, node: Node) -> Option<Rc<GraphSlice>> {
+    pub fn visit_function_like_declaration(&mut self, node: Node) -> Option<GraphSlice> {
         let type_ = self.tp.get_type_at_location(node);
         let s = self.build_slice(ExecutionNode {
             kind: ExecutionNodeKind::Function,
@@ -534,7 +523,7 @@ impl TypeParser<'_> {
     pub fn single_arg_inline_call(
         &mut self,
         node: Node,
-    ) -> Option<Rc<ParsedSingleArgInlineCallTransform>> {
+    ) -> Option<ParsedSingleArgInlineCallTransform> {
         if node.is_nil() {
             return None;
         }
@@ -563,9 +552,9 @@ impl TypeParser<'_> {
             return None;
         }
 
-        Some(Rc::new(ParsedSingleArgInlineCallTransform {
+        Some(ParsedSingleArgInlineCallTransform {
             subject: outer_call_args.get(0),
             transform: outer_call_expr_expression,
-        }))
+        })
     }
 }

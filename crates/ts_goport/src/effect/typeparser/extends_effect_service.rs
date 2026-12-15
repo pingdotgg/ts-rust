@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// EffectServiceResult holds the parsed result of a class extending Effect.Service.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectServiceResult {
     /// The class name identifier
     pub class_name: Node,
@@ -33,7 +33,7 @@ impl TypeParser<'_> {
     pub fn extends_effect_v3_service(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<EffectServiceResult>> {
+    ) -> Option<EffectServiceResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -113,12 +113,12 @@ impl TypeParser<'_> {
                     options = outer_arguments.nodes().get(1);
                 }
 
-                break 'compute Some(Rc::new(EffectServiceResult {
+                break 'compute Some(EffectServiceResult {
                     class_name: class_node.name(),
                     self_type_node: inner_type_arguments.nodes().get(0),
                     options,
                     key_string_literal,
-                }));
+                });
             }
 
             None

@@ -37,7 +37,7 @@ fn run_option_match_to_from_option_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<
                 if callee.is_nil() {
                     return;
                 }
-                if let Some(transformation) = &m.transformation {
+                if let Some(transformation) = m.transformation {
                     tracker.replace_piping_flow_transformation(
                         sf,
                         transformation,

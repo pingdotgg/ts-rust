@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// SchemaOpaqueResult holds the type argument from a class extending Schema.Opaque.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SchemaOpaqueResult {
     pub self_type_node: Node,
 }
@@ -16,7 +16,7 @@ impl TypeParser<'_> {
     /// ```text
     /// class X extends Schema.Opaque<X>()(schema) {}
     /// ```
-    pub fn extends_schema_opaque(&mut self, class_node: Node) -> Option<Rc<SchemaOpaqueResult>> {
+    pub fn extends_schema_opaque(&mut self, class_node: Node) -> Option<SchemaOpaqueResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -45,9 +45,9 @@ impl TypeParser<'_> {
                     inner_call.expression(),
                     member!("Opaque"),
                 ) {
-                    break 'compute Some(Rc::new(SchemaOpaqueResult {
+                    break 'compute Some(SchemaOpaqueResult {
                         self_type_node: inner_type_arguments.nodes().get(0),
-                    }));
+                    });
                 }
             }
             None

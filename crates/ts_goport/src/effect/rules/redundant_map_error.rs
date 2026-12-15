@@ -65,7 +65,7 @@ pub fn analyze_redundant_generator_map_error(
     let mut candidates_by_generator: IndexMap<Node, IndexMap<Node, RedundantMapErrorCandidate>> =
         IndexMap::new();
 
-    for flow in tp.piping_flows(sf, true).iter() {
+    for flow in tp.piping_flows(sf, true) {
         let (candidate, gen_fn, gen_call_node, ok) =
             analyze_redundant_map_error_flow_candidate(tp, sf, flow);
         if !ok {
@@ -103,7 +103,7 @@ pub fn analyze_redundant_generator_map_error(
 fn analyze_redundant_map_error_flow_candidate(
     tp: &mut TypeParser<'_>,
     sf: Node,
-    flow: &PipingFlow,
+    flow: PipingFlow,
 ) -> (RedundantMapErrorCandidate, Node, Node, bool) {
     let fail = || {
         (
@@ -113,22 +113,22 @@ fn analyze_redundant_map_error_flow_candidate(
             false,
         )
     };
-    if sf.is_nil() || flow.node.is_nil() || flow.transformations.is_empty() {
+    if sf.is_nil() || flow.node().is_nil() || flow.transformations().is_empty() {
         return fail();
     }
 
-    let last_transform = &flow.transformations[flow.transformations.len() - 1];
-    if last_transform.callee.is_nil() || last_transform.args.is_empty() {
+    let last_transform = flow.transformations()[flow.transformations().len() - 1];
+    if last_transform.callee().is_nil() || last_transform.args().is_empty() {
         return fail();
     }
-    if !tp.is_node_reference_to_effect_module_api(last_transform.callee, member!("mapError")) {
+    if !tp.is_node_reference_to_effect_module_api(last_transform.callee(), member!("mapError")) {
         return fail();
     }
 
-    let yield_expr = enclosing_yield_expression(flow.node);
+    let yield_expr = enclosing_yield_expression(flow.node());
     if yield_expr.is_nil()
         || yield_expr.expression().is_nil()
-        || yield_expr.expression() != flow.node
+        || yield_expr.expression() != flow.node()
         || yield_expr.asterisk_token().is_nil()
     {
         return fail();
@@ -150,7 +150,7 @@ fn analyze_redundant_map_error_flow_candidate(
         return fail();
     }
 
-    let mapper_node = unwrap_transparent_expression(last_transform.args[0]);
+    let mapper_node = unwrap_transparent_expression(last_transform.args()[0]);
     let mapper_text = node_source_text(sf, mapper_node);
     if mapper_node.is_nil() || mapper_text.is_empty() {
         return fail();
@@ -159,7 +159,7 @@ fn analyze_redundant_map_error_flow_candidate(
     (
         RedundantMapErrorCandidate {
             yield_expression: yield_expr,
-            map_error_node: last_transform.callee,
+            map_error_node: last_transform.callee(),
             mapper_node,
             mapper_text,
         },

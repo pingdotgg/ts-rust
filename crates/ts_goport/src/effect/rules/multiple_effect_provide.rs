@@ -61,7 +61,7 @@ pub fn analyze_multiple_effect_provide(
     let is_effect_v4 = tp.supported_effect_version() == EffectMajorVersion::V4;
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
+    for flow in flows {
         // Track chunks of consecutive Effect.provide calls with Layer arguments.
         let mut current_chunk: Vec<Node> = Vec::new();
         let mut current_layer_args: Vec<Node> = Vec::new();
@@ -86,9 +86,9 @@ pub fn analyze_multiple_effect_provide(
             *current_effect_module_node = Node::NIL;
         };
 
-        for transformation in &flow.transformations {
+        for transformation in flow.transformations() {
             // Check if this is an Effect.provide call
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("provide"))
+            if !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("provide"))
             {
                 finalize_chunk(
                     &mut matches,
@@ -100,7 +100,7 @@ pub fn analyze_multiple_effect_provide(
             }
 
             // Must have arguments
-            if transformation.args.is_empty() {
+            if transformation.args().is_empty() {
                 finalize_chunk(
                     &mut matches,
                     &mut current_chunk,
@@ -111,8 +111,8 @@ pub fn analyze_multiple_effect_provide(
             }
 
             let mut is_local_provide = false;
-            if is_effect_v4 && transformation.args.len() > 1 {
-                let options = transformation.args[1];
+            if is_effect_v4 && transformation.args().len() > 1 {
+                let options = transformation.args()[1];
                 if options.is_some() && options.kind() == SyntaxKind::ObjectLiteralExpression {
                     for property in options.properties().iter() {
                         if property.is_nil() || property.kind() != SyntaxKind::PropertyAssignment {
@@ -141,7 +141,7 @@ pub fn analyze_multiple_effect_provide(
             }
 
             // Check if the first argument is a Layer type
-            let arg = transformation.args[0];
+            let arg = transformation.args()[0];
             let arg_type = tp.get_type_at_location(arg);
             if arg_type.is_nil() {
                 finalize_chunk(
@@ -165,7 +165,7 @@ pub fn analyze_multiple_effect_provide(
             }
 
             // Find the enclosing call expression for this provide
-            let call_node = find_ancestor_kind(transformation.callee, SyntaxKind::CallExpression);
+            let call_node = find_ancestor_kind(transformation.callee(), SyntaxKind::CallExpression);
             if call_node.is_nil() {
                 finalize_chunk(
                     &mut matches,
@@ -178,9 +178,9 @@ pub fn analyze_multiple_effect_provide(
 
             // Capture Effect module node from the callee's property access expression
             if current_chunk.is_empty()
-                && transformation.callee.kind() == SyntaxKind::PropertyAccessExpression
+                && transformation.callee().kind() == SyntaxKind::PropertyAccessExpression
             {
-                current_effect_module_node = transformation.callee.expression();
+                current_effect_module_node = transformation.callee().expression();
             }
 
             current_chunk.push(call_node);

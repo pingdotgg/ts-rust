@@ -35,8 +35,8 @@ fn run_prefer_succeed_some_or_none(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
 pub struct PreferSucceedSomeOrNoneMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub flow: Option<Rc<PipingFlow>>,
-    pub transformation_count: i32,
+    pub flow: Option<PipingFlow>,
+    pub transformation_count: usize,
     pub effect_module_node: Node,
     pub replacement_name: String,
     pub value_node: Node,
@@ -63,15 +63,15 @@ pub fn analyze_prefer_succeed_some_or_none(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
+    for flow in flows {
         let mut is_succeed =
-            |tp: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| -> bool {
-                transformation.callee.is_some()
-                    && transformation.args.is_empty()
-                    && (transformation.type_arguments.is_nil()
-                        || transformation.type_arguments.nodes().is_empty())
+            |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| -> bool {
+                transformation.callee().is_some()
+                    && transformation.args().is_empty()
+                    && (transformation.type_arguments().is_nil()
+                        || transformation.type_arguments().nodes().is_empty())
                     && tp.is_node_reference_to_effect_module_api(
-                        transformation.callee,
+                        transformation.callee(),
                         member!("succeed"),
                     )
             };
@@ -92,18 +92,18 @@ pub fn analyze_prefer_succeed_some_or_none(
         }
 
         let mut is_some =
-            |tp: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| -> bool {
-                transformation.callee.is_some()
-                    && transformation.args.is_empty()
+            |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| -> bool {
+                transformation.callee().is_some()
+                    && transformation.args().is_empty()
                     && tp.is_node_reference_to_effect_option_module_api(
-                        transformation.callee,
+                        transformation.callee(),
                         member!("some"),
                     )
             };
         let sequences =
             flow.find_transformation_sequences(tp, &mut [&mut is_some, &mut is_succeed]);
-        for sequence in &sequences {
-            let option_index = sequence.start;
+        for sequence in sequences {
+            let option_index = sequence as usize;
             matches.push(prefer_succeed_some_or_none_match(
                 sf,
                 flow,
@@ -111,8 +111,8 @@ pub fn analyze_prefer_succeed_some_or_none(
                 &NormalizedOptionInput {
                     replacement_name: "succeedSome".to_string(),
                     value_node: flow.transformation_input_node(option_index),
-                    value_type_arguments: flow.transformations[option_index as usize]
-                        .type_arguments,
+                    value_type_arguments: flow.transformations()[option_index]
+                        .type_arguments(),
                 },
             ));
         }
@@ -122,18 +122,18 @@ pub fn analyze_prefer_succeed_some_or_none(
 
 fn prefer_succeed_some_or_none_match(
     sf: Node,
-    flow: &Rc<PipingFlow>,
-    succeed_index: i32,
+    flow: PipingFlow,
+    succeed_index: usize,
     option_input: &NormalizedOptionInput,
 ) -> PreferSucceedSomeOrNoneMatch {
-    let transformation = &flow.transformations[succeed_index as usize];
+    let transformation = flow.transformations()[succeed_index];
     let mut effect_module_node = Node::NIL;
-    if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-        effect_module_node = transformation.callee.expression();
+    if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
+        effect_module_node = transformation.callee().expression();
     }
     let mut m = PreferSucceedSomeOrNoneMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, transformation.callee),
+        location: get_error_range_for_node(sf, transformation.callee()),
         flow: None,
         transformation_count: 0,
         effect_module_node,
@@ -141,9 +141,9 @@ fn prefer_succeed_some_or_none_match(
         value_node: option_input.value_node,
         value_type_arguments: option_input.value_type_arguments,
     };
-    if transformation.kind == TransformationKind::Call
-        || transformation.kind == TransformationKind::Pipe
-        || transformation.kind == TransformationKind::Pipeable
+    if transformation.kind() == TransformationKind::Call
+        || transformation.kind() == TransformationKind::Pipe
+        || transformation.kind() == TransformationKind::Pipeable
     {
         m.flow = Some(flow.clone());
         m.transformation_count = succeed_index + 1;

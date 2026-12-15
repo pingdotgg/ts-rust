@@ -23,7 +23,7 @@ static EFFECT_SCHEMA_PARSER_MODULE_DESCRIPTOR: LazyLock<PackageSourceFileDescrip
 pub const SCHEMA_TYPE_ID: &str = "~effect/Schema/Schema";
 
 /// SchemaTypes holds the A (Type) and E (Encoded) types extracted from a Schema type.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SchemaTypes {
     pub a: TypeId,
     pub e: TypeId,
@@ -39,7 +39,7 @@ impl TypeParser<'_> {
     // Go: typeparser/schema_type.go EffectSchemaTypes
     /// EffectSchemaTypes extracts the A (Type) and E (Encoded) types from a Schema type.
     /// Returns nil if the type is not a recognized Schema type or types cannot be extracted.
-    pub fn effect_schema_types(&mut self, t: TypeId) -> Option<Rc<SchemaTypes>> {
+    pub fn effect_schema_types(&mut self, t: TypeId) -> Option<SchemaTypes> {
         if t.is_nil() {
             return None;
         }
@@ -58,10 +58,10 @@ impl TypeParser<'_> {
                 if a_type.is_nil() || e_type.is_nil() {
                     break 'compute None;
                 }
-                break 'compute Some(Rc::new(SchemaTypes {
+                break 'compute Some(SchemaTypes {
                     a: a_type,
                     e: e_type,
-                }));
+                });
             }
 
             // V3: check for 'ast' property first
@@ -98,7 +98,7 @@ impl TypeParser<'_> {
                 if r.is_nil() {
                     continue;
                 }
-                break 'compute Some(Rc::new(SchemaTypes { a, e: i }));
+                break 'compute Some(SchemaTypes { a, e: i });
             }
 
             None

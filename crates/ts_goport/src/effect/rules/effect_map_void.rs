@@ -107,26 +107,26 @@ pub fn analyze_effect_map_void(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectM
     let mut matches: Vec<EffectMapVoidMatch> = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for index in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[index];
-            if transformation.args.len() != 1
-                || transformation.callee.is_nil()
-                || !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("map"))
+    for flow in flows {
+        for index in 0..flow.transformations().len() {
+            let transformation = flow.transformations()[index];
+            if transformation.args().len() != 1
+                || transformation.callee().is_nil()
+                || !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("map"))
             {
                 continue;
             }
-            if !is_void_callback(transformation.args[0]) {
+            if !is_void_callback(transformation.args()[0]) {
                 continue;
             }
             let mut effect_module = Node::NIL;
-            if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                effect_module = transformation.callee.expression();
+            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                effect_module = transformation.callee().expression();
             }
             matches.push(EffectMapVoidMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                transformation: transformation.clone(),
+                location: get_error_range_for_node(sf, transformation.callee()),
+                transformation: transformation,
                 effect_module_node: effect_module,
             });
         }

@@ -47,29 +47,29 @@ pub struct MapSomeToAsSomeMatch {
 // Go: rules/map_some_to_as_some.go AnalyzeMapSomeToAsSome
 pub fn analyze_map_some_to_as_some(tp: &mut TypeParser<'_>, sf: Node) -> Vec<MapSomeToAsSomeMatch> {
     let mut matches = Vec::new();
-    for flow in tp.piping_flows(sf, true).iter() {
-        for transformation in &flow.transformations {
-            if transformation.args.len() != 1
-                || transformation.callee.is_nil()
-                || !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("map"))
+    for flow in tp.piping_flows(sf, true) {
+        for transformation in flow.transformations() {
+            if transformation.args().len() != 1
+                || transformation.callee().is_nil()
+                || !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("map"))
             {
                 continue;
             }
 
-            if transformation.type_arguments.is_some()
-                && !transformation.type_arguments.nodes().is_empty()
-                || !is_option_some_mapper(tp, transformation.args[0])
+            if transformation.type_arguments().is_some()
+                && !transformation.type_arguments().nodes().is_empty()
+                || !is_option_some_mapper(tp, transformation.args()[0])
             {
                 continue;
             }
             let mut effect_module_node = Node::NIL;
-            if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                effect_module_node = transformation.callee.expression();
+            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                effect_module_node = transformation.callee().expression();
             }
             matches.push(MapSomeToAsSomeMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                transformation: transformation.clone(),
+                location: get_error_range_for_node(sf, transformation.callee()),
+                transformation: transformation,
                 effect_module_node,
             });
         }

@@ -56,18 +56,18 @@ pub fn analyze_flat_map_ignored_param_to_and_then(
     let mut matches = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            let callee = transformation.callee;
+    for flow in flows {
+        for transformation in flow.transformations() {
+            let callee = transformation.callee();
             if callee.is_nil()
-                || transformation.args.len() != 1
+                || transformation.args().len() != 1
                 || !tp.is_node_reference_to_effect_module_api(callee, member!("flatMap"))
             {
                 continue;
             }
 
             let Some(callback) =
-                parse_lazy_expression(transformation.args[0], LazyExpressionFlags::THUNK)
+                parse_lazy_expression(transformation.args()[0], LazyExpressionFlags::THUNK)
             else {
                 continue;
             };

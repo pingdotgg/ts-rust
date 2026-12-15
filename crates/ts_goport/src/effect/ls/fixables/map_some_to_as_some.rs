@@ -28,7 +28,7 @@ fn run_map_some_to_as_some_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeActi
                 let as_some = effect_module_method(tracker, sf, m.effect_module_node, "asSome");
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement::callee(as_some),
                 );
             })

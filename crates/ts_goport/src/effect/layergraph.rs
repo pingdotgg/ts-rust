@@ -26,7 +26,7 @@ pub struct LayerGraphNodeInfo {
     /// The node used for display (e.g. variable name instead of initializer)
     pub display_node: Node,
     /// Parsed Layer type (ROut, E, RIn) or nil
-    pub layer_type: Option<Rc<Layer>>,
+    pub layer_type: Option<Layer>,
     /// Individual service types from ROut (unrolled intersection, Never filtered)
     pub provides: Vec<TypeId>,
     /// Provides minus pass-through (types also in Requires)

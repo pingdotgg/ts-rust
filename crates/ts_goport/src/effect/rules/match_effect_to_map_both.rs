@@ -49,12 +49,12 @@ pub fn analyze_match_effect_to_map_both(
     }
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if transformation.args.len() != 1
-                || transformation.callee.is_nil()
+    for flow in flows {
+        for transformation in flow.transformations() {
+            if transformation.args().len() != 1
+                || transformation.callee().is_nil()
                 || !tp.is_node_reference_to_effect_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("matchEffect"),
                 )
             {
@@ -62,9 +62,9 @@ pub fn analyze_match_effect_to_map_both(
             }
 
             let on_failure =
-                object_literal_property_initializer(transformation.args[0], "onFailure");
+                object_literal_property_initializer(transformation.args()[0], "onFailure");
             let on_success =
-                object_literal_property_initializer(transformation.args[0], "onSuccess");
+                object_literal_property_initializer(transformation.args()[0], "onSuccess");
             if on_failure.is_nil() || on_success.is_nil() {
                 continue;
             }
@@ -87,13 +87,13 @@ pub fn analyze_match_effect_to_map_both(
                 continue;
             }
             let mut callee_name = Node::NIL;
-            if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                callee_name = transformation.callee.name();
+            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                callee_name = transformation.callee().name();
             }
             matches.push(MatchEffectToMapBothMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                callee_node: transformation.callee,
+                location: get_error_range_for_node(sf, transformation.callee()),
+                callee_node: transformation.callee(),
                 callee_name_node: callee_name,
                 handler_results: [failure_result, success_result],
                 constructor_args: [failure_argument, success_argument],

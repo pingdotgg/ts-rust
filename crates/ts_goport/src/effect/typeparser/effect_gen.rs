@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 /// EffectGenCallResult represents a parsed Effect.gen(...) call.
 // Go: typeparser/effect_gen.go EffectGenCallResult
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct EffectGenCallResult {
     pub call: Node,
     /// Namespace receiver for Effect.gen; nil for named imports and local aliases.
@@ -13,14 +13,14 @@ pub struct EffectGenCallResult {
     pub options_node: Node,
     pub generator_function: Node,
     pub body: Node,
-    pub pipe_arguments: Vec<Node>,
+    pub pipe_arguments: List<Node>,
 }
 
 impl TypeParser<'_> {
     /// EffectGenCall parses a node as Effect.gen(<generator>).
     /// Returns nil when the node is not an Effect.gen call.
     // Go: typeparser/effect_gen.go EffectGenCall
-    pub fn effect_gen_call(&mut self, node: Node) -> Option<Rc<EffectGenCallResult>> {
+    pub fn effect_gen_call(&mut self, node: Node) -> Option<EffectGenCallResult> {
         if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
             return None;
         }
@@ -30,7 +30,8 @@ impl TypeParser<'_> {
                 break 'compute None;
             }
 
-            let (options_node, body_arg, pipe_args) = split_effect_fn_arguments(&node.arguments());
+            let arguments = node.arguments();
+            let (options_node, body_arg, trailing_count) = split_effect_fn_arguments(&arguments);
             if !is_generator_function_node(body_arg) {
                 break 'compute None;
             }
@@ -45,14 +46,17 @@ impl TypeParser<'_> {
                 effect_module = expr.expression();
             }
 
-            Some(Rc::new(EffectGenCallResult {
+            Some(EffectGenCallResult {
                 call: node,
                 effect_module,
                 options_node,
                 generator_function: body_arg,
                 body: body_arg.body(),
-                pipe_arguments: pipe_args,
-            }))
+                pipe_arguments: List::new(
+                    &self.checker.heap,
+                    &arguments[arguments.len() - trailing_count..],
+                ),
+            })
         })
     }
 }

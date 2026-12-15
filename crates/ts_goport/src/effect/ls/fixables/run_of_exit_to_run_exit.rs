@@ -31,7 +31,7 @@ fn run_run_of_exit_to_run_exit_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Code
 
         let description = format!("Replace with Effect.{}", m.replacement_name);
         if let Some(action) = ctx.new_fix_action(description, |tracker| {
-            if !remove_exit_transformation(tracker, sf, &m.exit_transformation) {
+            if !remove_exit_transformation(tracker, sf, m.exit_transformation) {
                 return;
             }
             replace_effect_method_callee(
@@ -55,15 +55,15 @@ fn run_run_of_exit_to_run_exit_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Code
 fn remove_exit_transformation(
     tracker: &mut Tracker,
     sf: Node,
-    transformation: &PipingFlowTransformation,
+    transformation: PipingFlowTransformation,
 ) -> bool {
-    if sf.is_nil() || transformation.callee.is_nil() {
+    if sf.is_nil() || transformation.callee().is_nil() {
         return false;
     }
 
-    match transformation.kind {
+    match transformation.kind() {
         TransformationKind::DataFirst | TransformationKind::DataLast | TransformationKind::Call => {
-            let call_node = direct_call_for_callee(transformation.callee);
+            let call_node = direct_call_for_callee(transformation.callee());
             if call_node.is_nil()
                 || call_node.argument_list().is_nil()
                 || call_node.arguments().len() != 1
@@ -78,20 +78,20 @@ fn remove_exit_transformation(
         }
         TransformationKind::Pipe | TransformationKind::Pipeable => {
             let (call_node, argument_index) =
-                containing_call_argument_for_exit(transformation.callee);
+                containing_call_argument_for_exit(transformation.callee());
             if call_node.is_nil() || call_node.argument_list().is_nil() || argument_index < 0 {
                 return false;
             }
             let arguments = call_node.arguments();
             let argument_index = argument_index as usize;
-            let minimum_arguments = if transformation.kind == TransformationKind::Pipe {
+            let minimum_arguments = if transformation.kind() == TransformationKind::Pipe {
                 2 // Function.pipe also contains its subject.
             } else {
                 1
             };
             if arguments.len() == minimum_arguments {
                 let mut subject = Node::NIL;
-                if transformation.kind == TransformationKind::Pipe {
+                if transformation.kind() == TransformationKind::Pipe {
                     subject = arguments.get(0);
                 } else if call_node.expression().is_some()
                     && call_node.expression().kind() == SyntaxKind::PropertyAccessExpression

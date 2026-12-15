@@ -61,25 +61,25 @@ pub fn analyze_run_of_exit_to_run_exit(
 
     let mut matches: Vec<RunOfExitToRunExitMatch> = Vec::new();
     let flows = tp.piping_flows(sf, false);
-    for flow in flows.iter() {
-        let mut is_exit = |tp: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| {
-            transformation.callee.is_some()
-                && transformation.args.is_empty()
-                && tp.is_node_reference_to_effect_module_api(transformation.callee, member!("exit"))
+    for flow in flows {
+        let mut is_exit = |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| {
+            transformation.callee().is_some()
+                && transformation.args().is_empty()
+                && tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("exit"))
         };
-        let mut is_runner = |tp: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| {
-            let (_, _, runner_name, _) = run_of_exit_runner(tp, transformation.callee);
+        let mut is_runner = |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| {
+            let (_, _, runner_name, _) = run_of_exit_runner(tp, transformation.callee());
             !runner_name.is_empty()
         };
         let mut predicates: [&mut PipingFlowTransformationPredicate<'_>; 2] =
             [&mut is_exit, &mut is_runner];
         let sequences = flow.find_transformation_sequences(tp, &mut predicates);
-        for sequence in &sequences {
-            let start = sequence.start as usize;
-            let exit_transformation = &flow.transformations[start];
-            let runner_transformation = &flow.transformations[start + 1];
+        for sequence in sequences {
+            let start = sequence as usize;
+            let exit_transformation = flow.transformations()[start];
+            let runner_transformation = flow.transformations()[start + 1];
             let (runner_callee, runner_name_node, runner_name, replacement_name) =
-                run_of_exit_runner(tp, runner_transformation.callee);
+                run_of_exit_runner(tp, runner_transformation.callee());
 
             append_run_of_exit_match(
                 &mut matches,
@@ -87,7 +87,7 @@ pub fn analyze_run_of_exit_to_run_exit(
                     source_file: sf,
                     location: run_of_exit_location(
                         sf,
-                        runner_transformation.callee,
+                        runner_transformation.callee(),
                         runner_name_node,
                     ),
                     exit_transformation: exit_transformation.clone(),
@@ -121,14 +121,14 @@ pub fn analyze_run_of_exit_to_run_exit(
                 if !runner_name.is_empty() {
                     let argument_flow = tp.longest_piping_flow_at(node.arguments().get(0), false);
                     if let Some(argument_flow) = argument_flow
-                        && !argument_flow.transformations.is_empty()
+                        && !argument_flow.transformations().is_empty()
                     {
                         let exit_transformation =
-                            &argument_flow.transformations[argument_flow.transformations.len() - 1];
-                        if exit_transformation.callee.is_some()
-                            && exit_transformation.args.is_empty()
+                            &argument_flow.transformations()[argument_flow.transformations().len() - 1];
+                        if exit_transformation.callee().is_some()
+                            && exit_transformation.args().is_empty()
                             && tp.is_node_reference_to_effect_module_api(
-                                exit_transformation.callee,
+                                exit_transformation.callee(),
                                 member!("exit"),
                             )
                         {

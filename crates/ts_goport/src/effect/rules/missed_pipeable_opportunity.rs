@@ -41,7 +41,7 @@ pub struct MissedPipeableOpportunityMatch {
     pub location: TextRange,
     pub pipeable_start_index: i32,
     pub pipeable_transformations: Vec<PipingFlowTransformation>,
-    pub flow: Rc<PipingFlow>,
+    pub flow: PipingFlow,
     pub subject_text: String,
     pub after_transformations: Vec<PipingFlowTransformation>,
 }
@@ -56,19 +56,19 @@ pub fn analyze_missed_pipeable_opportunity(
 
     let mut matches = Vec::new();
 
-    for flow in flows.iter() {
-        let n = flow.transformations.len();
+    for flow in flows {
+        let n = flow.transformations().len();
         // Skip flows with too few transformations
         if (n as i64) < min_arg_count {
             continue;
         }
 
         // Skip if final output type is callable (has call signatures)
-        let last_transformation = &flow.transformations[n - 1];
-        if last_transformation.out_type.is_some() {
+        let last_transformation = flow.transformations()[n - 1];
+        if last_transformation.out_type().is_some() {
             let call_sigs = tp
                 .checker
-                .get_signatures_of_type_exported(last_transformation.out_type, SignatureKind::CALL);
+                .get_signatures_of_type_exported(last_transformation.out_type(), SignatureKind::CALL);
             if !call_sigs.is_empty() {
                 continue;
             }
@@ -96,8 +96,8 @@ pub fn analyze_missed_pipeable_opportunity(
             let mut pipeable_transformations: Vec<PipingFlowTransformation> = Vec::new();
 
             for i in first_pipeable_index..n {
-                let t = &flow.transformations[i];
-                if !tp.is_safely_pipeable_callee(t.callee) {
+                let t = flow.transformations()[i];
+                if !tp.is_safely_pipeable_callee(t.callee()) {
                     break;
                 }
                 pipeable_transformations.push(t.clone());
@@ -106,7 +106,7 @@ pub fn analyze_missed_pipeable_opportunity(
             // Count "call" kind transformations
             let mut call_kind_count: i64 = 0;
             for t in &pipeable_transformations {
-                if t.kind == TransformationKind::Call {
+                if t.kind() == TransformationKind::Call {
                     call_kind_count += 1;
                 }
             }
@@ -117,11 +117,11 @@ pub fn analyze_missed_pipeable_opportunity(
                 // Get subject text for the diagnostic message
                 let subject_text = get_subject_text(sf, flow, first_pipeable_index);
 
-                let after_transformations = flow.transformations[pipeable_end_index..].to_vec();
+                let after_transformations = flow.transformations()[pipeable_end_index..].to_vec();
 
                 matches.push(MissedPipeableOpportunityMatch {
                     source_file: sf,
-                    location: get_error_range_for_node(sf, flow.node),
+                    location: get_error_range_for_node(sf, flow.node()),
                     pipeable_start_index: first_pipeable_index as i32,
                     pipeable_transformations,
                     flow: flow.clone(),
@@ -143,36 +143,36 @@ pub fn analyze_missed_pipeable_opportunity(
 
 // isPipeableAtIndex checks if the type at a given index in a flow is pipeable.
 // Index 0 = subject, index > 0 = transformations[index - 1].outType
-fn is_pipeable_at_index(tp: &mut TypeParser<'_>, flow: &PipingFlow, index: usize) -> bool {
+fn is_pipeable_at_index(tp: &mut TypeParser<'_>, flow: PipingFlow, index: usize) -> bool {
     if index == 0 {
-        let subject_type = flow.subject.out_type;
+        let subject_type = flow.subject_type();
         if subject_type.is_nil() {
             return false;
         }
         return tp.is_pipeable_type(subject_type);
     }
 
-    let t = &flow.transformations[index - 1];
-    if t.out_type.is_nil() {
+    let t = flow.transformations()[index - 1];
+    if t.out_type().is_nil() {
         return false;
     }
-    tp.is_pipeable_type(t.out_type)
+    tp.is_pipeable_type(t.out_type())
 }
 
 // getSubjectText extracts the subject text for the diagnostic message.
 // If the pipeable segment starts at index 0, uses the subject node text directly.
 // Otherwise, traverses the flow node to find the node at the right depth.
-fn get_subject_text(sf: Node, flow: &PipingFlow, first_pipeable_index: usize) -> String {
+fn get_subject_text(sf: Node, flow: PipingFlow, first_pipeable_index: usize) -> String {
     if first_pipeable_index == 0 {
-        return trimmed_node_text(sf, flow.subject.node);
+        return trimmed_node_text(sf, flow.subject_node());
     }
 
     // Traverse from flow.node into arguments to find the node at the right depth
-    let mut current = flow.node;
-    let mut i = flow.transformations.len();
+    let mut current = flow.node();
+    let mut i = flow.transformations().len();
     while i > first_pipeable_index {
-        let t = &flow.transformations[i - 1];
-        if t.kind == TransformationKind::Call && is_call_expression(current) {
+        let t = flow.transformations()[i - 1];
+        if t.kind() == TransformationKind::Call && is_call_expression(current) {
             let call = current;
             if !call.arguments().is_empty() {
                 current = call.arguments().get(0);

@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 /// EffectFnOpportunityResult represents a function that can be converted to Effect.fn.
 // Go: typeparser/effect_fn_opportunity.go EffectFnOpportunityResult
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct EffectFnOpportunityResult {
     /// The function node being reported
     pub target_node: Node,
@@ -14,13 +14,13 @@ pub struct EffectFnOpportunityResult {
     /// Non-nil for gen opportunity, nil for regular
     pub generator_function: Node,
     /// Pipe args from piped Effect.gen (may be empty)
-    pub pipe_arguments: Vec<Node>,
+    pub pipe_arguments: List<Node>,
     /// Span name from Effect.withSpan if last pipe arg, or nil
     pub explicit_trace_expression: Node,
     /// The local function/variable name for suggested span
-    pub suggested_trace_name: String,
+    pub suggested_trace_name: &'static str,
     /// Context-aware name (e.g., "ServiceTag.member" or exported name)
-    pub inferred_trace_name: String,
+    pub inferred_trace_name: &'static str,
     /// The Effect module identifier
     pub effect_module: Node,
     /// True for gen opportunity, false for regular
@@ -65,7 +65,7 @@ impl TypeParser<'_> {
     pub fn parse_effect_fn_opportunity(
         &mut self,
         node: Node,
-    ) -> Option<Rc<EffectFnOpportunityResult>> {
+    ) -> Option<EffectFnOpportunityResult> {
         if node.is_nil() {
             return None;
         }
@@ -77,7 +77,7 @@ impl TypeParser<'_> {
         let result = self.parse_effect_fn_opportunity_inner(node);
         self.links()
             .parse_effect_fn_opportunity
-            .insert(node, result.clone());
+            .insert(node, result);
         result
     }
 
@@ -86,7 +86,7 @@ impl TypeParser<'_> {
     fn parse_effect_fn_opportunity_inner(
         &mut self,
         node: Node,
-    ) -> Option<Rc<EffectFnOpportunityResult>> {
+    ) -> Option<EffectFnOpportunityResult> {
         // Step 1: Filter by node kind
         match node.kind() {
             SyntaxKind::FunctionExpression
@@ -184,13 +184,14 @@ impl TypeParser<'_> {
         if name_identifier.is_nil() {
             return None;
         }
-        let trace_name = get_text_of_node(name_identifier);
+        let trace_name = self.text(&get_text_of_node(name_identifier));
         if trace_name.is_empty() {
             return None;
         }
 
         // Step 8b: Compute suggestedTraceName (local name) and inferredTraceName (context-aware name)
-        let inferred_trace_name = self.get_inferred_trace_name(node, &trace_name);
+        let inferred_trace_name = self.get_inferred_trace_name(node, trace_name);
+        let inferred_trace_name = self.text(&inferred_trace_name);
 
         // Detect whether the target function is a property value inside a Layer service definition
         let is_layer_member = !inferred_trace_name.is_empty() && inferred_trace_name != trace_name;
@@ -211,34 +212,34 @@ impl TypeParser<'_> {
             {
                 return None;
             }
-            return Some(Rc::new(EffectFnOpportunityResult {
+            return Some(EffectFnOpportunityResult {
                 target_node: node,
                 name_identifier,
                 generator_function: result.generator_function,
-                pipe_arguments: result.pipe_arguments.clone(),
+                pipe_arguments: result.pipe_arguments,
                 explicit_trace_expression: result.explicit_trace_expression,
                 suggested_trace_name: trace_name,
                 inferred_trace_name,
                 effect_module: result.effect_module,
                 has_gen_body: true,
                 is_layer_member,
-            }));
+            });
         }
 
         // Step 10: Try regular opportunity (block body with >5 statements, relaxed in Layer context)
         if try_parse_regular_opportunity(node, is_layer_member) {
-            return Some(Rc::new(EffectFnOpportunityResult {
+            return Some(EffectFnOpportunityResult {
                 target_node: node,
                 name_identifier,
                 generator_function: Node::NIL,
-                pipe_arguments: Vec::new(),
+                pipe_arguments: List::NIL,
                 explicit_trace_expression: Node::NIL,
                 suggested_trace_name: trace_name,
                 inferred_trace_name,
                 effect_module: Node::NIL,
                 has_gen_body: false,
                 is_layer_member,
-            }));
+            });
         }
 
         None
@@ -327,11 +328,11 @@ fn has_return_type_annotation(node: Node) -> bool {
 
 /// genOpportunityResult holds the parsed gen opportunity data.
 // Go: typeparser/effect_fn_opportunity.go genOpportunityResult
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct GenOpportunityResult {
     pub effect_module: Node,
     pub generator_function: Node,
-    pub pipe_arguments: Vec<Node>,
+    pub pipe_arguments: List<Node>,
     pub explicit_trace_expression: Node,
 }
 
@@ -340,22 +341,17 @@ impl TypeParser<'_> {
     /// The function body must contain a single return statement (or expression body for arrows)
     /// that is an Effect.gen call (possibly piped).
     // Go: typeparser/effect_fn_opportunity.go tryParseGenOpportunity
-    fn try_parse_gen_opportunity(&mut self, fn_node: Node) -> Option<Rc<GenOpportunityResult>> {
+    fn try_parse_gen_opportunity(&mut self, fn_node: Node) -> Option<GenOpportunityResult> {
         let body_expr = get_body_expression(fn_node);
         if body_expr.is_nil() {
             return None;
         }
 
         // Try to parse as a pipe call first to get subject and pipe args
-        let subject: Node;
-        let mut outer_pipe_args: Vec<Node> = Vec::new();
-
-        if let Some(pipe_result) = self.parse_pipe_call(body_expr) {
-            subject = pipe_result.subject;
-            outer_pipe_args = pipe_result.args.clone();
-        } else {
-            subject = body_expr;
-        }
+        let (subject, outer_pipe_args) = match self.parse_pipe_call(body_expr) {
+            Some(pipe_result) => (pipe_result.subject, pipe_result.args),
+            None => (body_expr, List::NIL),
+        };
 
         // The subject must be an Effect.gen call
         let gen_result = self.effect_gen_call(subject)?;
@@ -364,9 +360,15 @@ impl TypeParser<'_> {
         if gen_result.options_node.is_some() {
             return None;
         }
-        let mut pipe_args: Vec<Node> = gen_result.pipe_arguments.clone();
-        pipe_args.extend(outer_pipe_args);
-        for &arg in &pipe_args {
+        let mut pipe_args = gen_result.pipe_arguments;
+        if !outer_pipe_args.is_empty() {
+            let inner = pipe_args;
+            pipe_args = List::build(&self.checker.heap, inner.len() + outer_pipe_args.len(), |i| {
+                let outer = i.checked_sub(inner.len());
+                outer.map_or_else(|| inner[i], |i| outer_pipe_args[i])
+            });
+        }
+        for arg in pipe_args {
             // A spread can contain bare pipeables, but cannot itself be wrapped as
             // a unary callback. Keep the original pipe call in this case.
             if arg.kind() == SyntaxKind::SpreadElement {
@@ -384,12 +386,12 @@ impl TypeParser<'_> {
             }
         }
 
-        Some(Rc::new(GenOpportunityResult {
+        Some(GenOpportunityResult {
             effect_module: gen_result.effect_module,
             generator_function: gen_result.generator_function,
             pipe_arguments: pipe_args,
             explicit_trace_expression,
-        }))
+        })
     }
 }
 

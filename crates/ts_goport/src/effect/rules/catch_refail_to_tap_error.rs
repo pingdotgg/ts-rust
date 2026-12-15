@@ -20,31 +20,31 @@ fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
     }
     let mut diagnostics = Vec::new();
     let flows = ctx.tp.piping_flows(ctx.source_file, true);
-    for flow in flows.iter() {
-        for i in 0..flow.transformations.len() {
-            let step = &flow.transformations[i];
-            if step.args.len() != 1
+    for flow in flows {
+        for i in 0..flow.transformations().len() {
+            let step = flow.transformations()[i];
+            if step.args().len() != 1
                 || !ctx
                     .tp
-                    .is_node_reference_to_effect_module_api(step.callee, member!("catch"))
+                    .is_node_reference_to_effect_module_api(step.callee(), member!("catch"))
             {
                 continue;
             }
             let input = ctx
                 .tp
-                .strict_effect_type(flow.transformation_input_type(i as i32));
+                .strict_effect_type(flow.transformation_input_type(i));
             let Some(input) = input else {
                 continue;
             };
             if input.e.is_nil()
                 || input.e.flags().intersects(TypeFlags::NEVER)
-                || !catch_handler_refails_original_error(ctx.tp, step.args[0])
+                || !catch_handler_refails_original_error(ctx.tp, step.args()[0])
             {
                 continue;
             }
             diagnostics.push(ctx.new_diagnostic(
                 ctx.source_file,
-                get_error_range_for_node(ctx.source_file, step.callee),
+                get_error_range_for_node(ctx.source_file, step.callee()),
                 diag::Use_Effect_tapError_to_observe_the_error_and_preserve_the_original_failure_without_having_to_re_fail_it_effect_catchRefailToTapError,
                 Vec::new(),
                 Vec::new(),
@@ -78,27 +78,27 @@ fn catch_handler_refails_original_error(tp: &mut TypeParser<'_>, handler: Node) 
     let Some(flow) = tp.longest_piping_flow_at(lazy.expression, false) else {
         return false;
     };
-    if flow.transformations.is_empty() {
+    if flow.transformations().is_empty() {
         return false;
     }
-    let last = flow.transformations.len() - 1;
-    let step = &flow.transformations[last];
-    if step.args.len() != 1
+    let last = flow.transformations().len() - 1;
+    let step = flow.transformations()[last];
+    if step.args().len() != 1
         || tp
-            .strict_effect_type(flow.transformation_input_type(last as i32))
+            .strict_effect_type(flow.transformation_input_type(last))
             .is_none()
     {
         return false;
     }
 
-    let mut refail = step.args[0];
-    if tp.is_node_reference_to_effect_module_api(step.callee, member!("andThen")) {
+    let mut refail = step.args()[0];
+    if tp.is_node_reference_to_effect_module_api(step.callee(), member!("andThen")) {
         // andThen accepts both an Effect and a callback. Only a zero-argument
         // callback can be discarded without binding the preceding success value.
         if let Some(thunk) = parse_lazy_expression(refail, LazyExpressionFlags::THUNK) {
             refail = thunk.expression;
         }
-    } else if tp.is_node_reference_to_effect_module_api(step.callee, member!("flatMap")) {
+    } else if tp.is_node_reference_to_effect_module_api(step.callee(), member!("flatMap")) {
         let Some(thunk) = parse_lazy_expression(refail, LazyExpressionFlags::THUNK) else {
             return false;
         };
@@ -122,9 +122,9 @@ fn catch_handler_refails_original_error(tp: &mut TypeParser<'_>, handler: Node) 
                 && tp.get_symbol_at_location(node) == error_symbol
         },
         &mut [
-            &mut |tp: &mut TypeParser<'_>, step: &PipingFlowTransformation| {
-                step.args.is_empty()
-                    && tp.is_node_reference_to_effect_module_api(step.callee, member!("fail"))
+            &mut |tp: &mut TypeParser<'_>, step: PipingFlowTransformation| {
+                step.args().is_empty()
+                    && tp.is_node_reference_to_effect_module_api(step.callee(), member!("fail"))
             },
         ],
     )

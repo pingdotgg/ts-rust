@@ -40,7 +40,7 @@ fn run_catch_tag_to_catch_reason_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Co
                 };
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement {
                         callee,
                         type_arguments: NodeList::NIL,

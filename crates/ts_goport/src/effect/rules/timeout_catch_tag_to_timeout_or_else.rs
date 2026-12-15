@@ -28,7 +28,7 @@ fn run_timeout_catch_tag_to_timeout_or_else(ctx: &mut RuleContext<'_, '_>) -> Ve
 }
 
 pub struct TimeoutCatchTagToTimeoutOrElseMatch {
-    pub flow: Rc<PipingFlow>,
+    pub flow: PipingFlow,
     pub start: i32,
     pub end: i32,
     pub location: TextRange,
@@ -51,38 +51,38 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
     // Check both alternatives in one pass: collecting and sorting matches per
     // pattern adds work and allocations to this frequently run analysis.
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
+    for flow in flows {
         let mut i = 0;
-        while i + 1 < flow.transformations.len() {
-            let timeout = &flow.transformations[i];
-            if timeout.args.len() != 1
-                || !tp.is_node_reference_to_effect_module_api(timeout.callee, member!("timeout"))
+        while i + 1 < flow.transformations().len() {
+            let timeout = flow.transformations()[i];
+            if timeout.args().len() != 1
+                || !tp.is_node_reference_to_effect_module_api(timeout.callee(), member!("timeout"))
             {
                 i += 1;
                 continue;
             }
             let mut end = i + 1;
-            let option = timeout_as_some(tp, &flow.transformations[end]);
+            let option = timeout_as_some(tp, flow.transformations()[end]);
             if option {
                 end += 1;
             }
-            if end >= flow.transformations.len() {
+            if end >= flow.transformations().len() {
                 i += 1;
                 continue;
             }
-            let catch = &flow.transformations[end];
-            if catch.args.len() != 2
-                || !tp.is_node_reference_to_effect_module_api(catch.callee, member!("catchTag"))
+            let catch = flow.transformations()[end];
+            if catch.args().len() != 2
+                || !tp.is_node_reference_to_effect_module_api(catch.callee(), member!("catchTag"))
             {
                 i += 1;
                 continue;
             }
-            let tag = skip_parentheses(catch.args[0]);
+            let tag = skip_parentheses(catch.args()[0]);
             if tag.kind() != SyntaxKind::StringLiteral || tag.text() != "TimeoutError" {
                 i += 1;
                 continue;
             }
-            let handler = skip_parentheses(catch.args[1]);
+            let handler = skip_parentheses(catch.args()[1]);
             if !timeout_ignores_error(tp, handler) {
                 i += 1;
                 continue;
@@ -91,7 +91,7 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
                 i += 1;
                 continue;
             }
-            let input_type = flow.transformation_input_type(i as i32);
+            let input_type = flow.transformation_input_type(i);
             let input = tp.strict_effect_type(input_type);
             let Some(input) = input else {
                 i += 1;
@@ -105,7 +105,7 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
             for j in i..=end {
                 has_type_args = has_type_args
                     || super::catch_die_to_or_die::catch_die_has_type_arguments(Some(
-                        &flow.transformations[j],
+                        flow.transformations()[j],
                     ));
             }
             if has_type_args {
@@ -117,18 +117,18 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
                 name = "timeoutOption";
             }
             let mut module = Node::NIL;
-            if catch.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                module = catch.callee.expression();
+            if catch.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                module = catch.callee().expression();
             }
             matches.push(TimeoutCatchTagToTimeoutOrElseMatch {
                 flow: flow.clone(),
                 start: i as i32,
                 end: end as i32,
-                location: get_error_range_for_node(sf, catch.callee),
+                location: get_error_range_for_node(sf, catch.callee()),
                 replacement_name: name.to_string(),
                 effect_module: module,
-                duration: timeout.args[0],
-                handler: catch.args[1],
+                duration: timeout.args()[0],
+                handler: catch.args()[1],
             });
             i += 1;
         }
@@ -137,12 +137,12 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
 }
 
 // Go: rules/timeout_catch_tag_to_timeout_or_else.go timeoutAsSome
-fn timeout_as_some(tp: &mut TypeParser<'_>, step: &PipingFlowTransformation) -> bool {
-    step.args.is_empty()
-        && tp.is_node_reference_to_effect_module_api(step.callee, member!("asSome"))
-        || step.args.len() == 1
-            && tp.is_node_reference_to_effect_module_api(step.callee, member!("map"))
-            && tp.is_node_reference_to_effect_option_module_api(step.args[0], member!("some"))
+fn timeout_as_some(tp: &mut TypeParser<'_>, step: PipingFlowTransformation) -> bool {
+    step.args().is_empty()
+        && tp.is_node_reference_to_effect_module_api(step.callee(), member!("asSome"))
+        || step.args().len() == 1
+            && tp.is_node_reference_to_effect_module_api(step.callee(), member!("map"))
+            && tp.is_node_reference_to_effect_option_module_api(step.args()[0], member!("some"))
 }
 
 // Go: rules/timeout_catch_tag_to_timeout_or_else.go timeoutReturnsNone
@@ -167,10 +167,10 @@ fn timeout_returns_none(tp: &mut TypeParser<'_>, handler: Node) -> bool {
             super::prefer_succeed_some_or_none::is_option_none_call(tp, subject.node)
         },
         &mut [
-            &mut |tp: &mut TypeParser<'_>, step: &PipingFlowTransformation| {
-                step.args.is_empty()
-                    && (step.type_arguments.is_nil() || step.type_arguments.nodes().is_empty())
-                    && tp.is_node_reference_to_effect_module_api(step.callee, member!("succeed"))
+            &mut |tp: &mut TypeParser<'_>, step: PipingFlowTransformation| {
+                step.args().is_empty()
+                    && (step.type_arguments().is_nil() || step.type_arguments().nodes().is_empty())
+                    && tp.is_node_reference_to_effect_module_api(step.callee(), member!("succeed"))
             },
         ],
     )

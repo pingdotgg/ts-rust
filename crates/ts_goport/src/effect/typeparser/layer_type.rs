@@ -12,7 +12,7 @@ static EFFECT_LAYER_MODULE_DESCRIPTOR: LazyLock<PackageSourceFileDescriptor> =
 pub const LAYER_TYPE_ID: &str = "~effect/Layer";
 
 /// Layer represents parsed Layer<ROut, E, RIn> type parameters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Layer {
     /// Provided services (contravariant)
     pub r_out: TypeId,
@@ -25,7 +25,7 @@ pub struct Layer {
 impl TypeParser<'_> {
     // Go: typeparser/layer_type.go parseLayerVarianceStruct
     /// parseLayerVarianceStruct extracts ROut, E, RIn from a Layer variance struct type.
-    pub fn parse_layer_variance_struct(&mut self, t: TypeId) -> Option<Rc<Layer>> {
+    pub fn parse_layer_variance_struct(&mut self, t: TypeId) -> Option<Layer> {
         let r_out = self.extract_contravariant_type(t, "_ROut");
         if r_out.is_nil() {
             return None;
@@ -41,7 +41,7 @@ impl TypeParser<'_> {
             return None;
         }
 
-        Some(Rc::new(Layer { r_out, e, r_in }))
+        Some(Layer { r_out, e, r_in })
     }
 
     // Go: typeparser/layer_type.go LayerType
@@ -49,7 +49,7 @@ impl TypeParser<'_> {
     /// Returns nil if the type is not a Layer.
     /// The detection strategy is chosen based on the detected Effect version:
     /// v4 uses direct symbol lookup, v3/unknown uses property iteration.
-    pub fn layer_type(&mut self, t: TypeId) -> Option<Rc<Layer>> {
+    pub fn layer_type(&mut self, t: TypeId) -> Option<Layer> {
         if t.is_nil() {
             return None;
         }

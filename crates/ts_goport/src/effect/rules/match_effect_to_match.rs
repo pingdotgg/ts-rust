@@ -52,19 +52,19 @@ pub fn analyze_match_effect_to_match(
     }
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if transformation.args.len() != 1 || transformation.callee.is_nil() {
+    for flow in flows {
+        for transformation in flow.transformations() {
+            if transformation.args().len() != 1 || transformation.callee().is_nil() {
                 continue;
             }
             let (match_effect_name, replacement_name) = if tp
                 .is_node_reference_to_effect_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("matchEffect"),
                 ) {
                 ("matchEffect", "match")
             } else if tp.is_node_reference_to_effect_module_api(
-                transformation.callee,
+                transformation.callee(),
                 member!("matchCauseEffect"),
             ) {
                 ("matchCauseEffect", "matchCause")
@@ -73,9 +73,9 @@ pub fn analyze_match_effect_to_match(
             };
 
             let on_failure =
-                object_literal_property_initializer(transformation.args[0], "onFailure");
+                object_literal_property_initializer(transformation.args()[0], "onFailure");
             let on_success =
-                object_literal_property_initializer(transformation.args[0], "onSuccess");
+                object_literal_property_initializer(transformation.args()[0], "onSuccess");
             if on_failure.is_nil() || on_success.is_nil() {
                 continue;
             }
@@ -90,13 +90,13 @@ pub fn analyze_match_effect_to_match(
                 continue;
             }
             let mut callee_name = Node::NIL;
-            if transformation.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                callee_name = transformation.callee.name();
+            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                callee_name = transformation.callee().name();
             }
             matches.push(MatchEffectToMatchMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                callee_node: transformation.callee,
+                location: get_error_range_for_node(sf, transformation.callee()),
+                callee_node: transformation.callee(),
                 callee_name_node: callee_name,
                 match_effect_name: match_effect_name.to_string(),
                 replacement_name: replacement_name.to_string(),
@@ -126,15 +126,15 @@ pub fn match_effect_constructor_handler(
     let Some(flow) = tp.longest_piping_flow_at(lazy.expression, false) else {
         return (Node::NIL, Node::NIL, false);
     };
-    if flow.transformations.is_empty() {
+    if flow.transformations().is_empty() {
         return (Node::NIL, Node::NIL, false);
     }
-    let last = flow.transformations.len() - 1;
-    let transformation = &flow.transformations[last];
-    if !tp.is_node_reference_to_effect_module_api(transformation.callee, constructor_name) {
+    let last = flow.transformations().len() - 1;
+    let transformation = flow.transformations()[last];
+    if !tp.is_node_reference_to_effect_module_api(transformation.callee(), constructor_name) {
         return (Node::NIL, Node::NIL, false);
     }
-    let argument = flow.transformation_input_node(last as i32);
+    let argument = flow.transformation_input_node(last);
     if argument.is_nil() {
         return (Node::NIL, Node::NIL, false);
     }

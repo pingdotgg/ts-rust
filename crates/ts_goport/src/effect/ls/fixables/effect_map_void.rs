@@ -32,7 +32,7 @@ fn run_effect_map_void_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction> 
                 let as_void = effect_module_method(tracker, sf, m.effect_module_node, "asVoid");
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement::callee(as_void),
                 );
             })

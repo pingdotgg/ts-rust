@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// SqlModelClassResult holds the parsed result of a class extending Model.Class.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SqlModelClassResult {
     /// The class name identifier
     pub class_name: Node,
@@ -27,7 +27,7 @@ impl TypeParser<'_> {
     pub fn extends_effect_sql_model_class(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<SqlModelClassResult>> {
+    ) -> Option<SqlModelClassResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -86,10 +86,10 @@ impl TypeParser<'_> {
                         continue;
                     }
 
-                    break 'compute Some(Rc::new(SqlModelClassResult {
+                    break 'compute Some(SqlModelClassResult {
                         class_name: class_node.name(),
                         self_type_node: inner_type_arguments.nodes().get(0),
-                    }));
+                    });
                 }
 
                 None

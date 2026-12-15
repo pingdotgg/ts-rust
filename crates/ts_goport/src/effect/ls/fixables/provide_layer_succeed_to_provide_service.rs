@@ -41,7 +41,7 @@ fn run_provide_layer_succeed_to_provide_service_fix(
                 ]);
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.provide_transformation,
+                    m.provide_transformation,
                     PipingFlowTransformationReplacement {
                         callee,
                         type_arguments: NodeList::NIL,

@@ -48,10 +48,10 @@ pub fn analyze_flat_map_to_map(tp: &mut TypeParser<'_>, sf: Node) -> Vec<FlatMap
     let mut matches = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            let callee = transformation.callee;
-            let args = &transformation.args;
+    for flow in flows {
+        for transformation in flow.transformations() {
+            let callee = transformation.callee();
+            let args = &transformation.args();
 
             if args.is_empty() || callee.is_nil() {
                 continue;

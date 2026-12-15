@@ -60,7 +60,7 @@ pub fn analyze_multiple_catch_tag(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Mult
             let callee = chain[0]
                 .transformation
                 .as_ref()
-                .map_or(Node::NIL, |t| t.callee);
+                .map_or(Node::NIL, |t| t.callee());
             matches.push(MultipleCatchTagMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, callee),
@@ -74,13 +74,13 @@ pub fn analyze_multiple_catch_tag(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Mult
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
+    for flow in flows {
         let mut chain: Vec<MultipleCatchTagCandidate> = Vec::new();
         let mut introduced_tags: Vec<TypeId> = Vec::new();
 
-        for transformation in &flow.transformations {
+        for transformation in flow.transformations() {
             if !tp.is_node_reference_to_effect_package_export(
-                transformation.callee,
+                transformation.callee(),
                 member!("catchTag"),
             ) {
                 flush(sf, &mut matches, &mut chain, &mut introduced_tags);
@@ -109,14 +109,14 @@ pub fn analyze_multiple_catch_tag(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Mult
 
 fn analyze_multiple_catch_tag_candidate(
     tp: &mut TypeParser<'_>,
-    transformation: Option<&PipingFlowTransformation>,
+    transformation: Option<PipingFlowTransformation>,
 ) -> Option<MultipleCatchTagCandidate> {
     let transformation = transformation?;
-    if transformation.callee.is_nil() || transformation.args.len() != 2 {
+    if transformation.callee().is_nil() || transformation.args().len() != 2 {
         return None;
     }
 
-    let tag_arg = super::redundant_map_error::unwrap_transparent_expression(transformation.args[0]);
+    let tag_arg = super::redundant_map_error::unwrap_transparent_expression(transformation.args()[0]);
     if tag_arg.is_nil() || !is_string_literal(tag_arg) {
         return None;
     }
@@ -126,7 +126,7 @@ fn analyze_multiple_catch_tag_candidate(
         return None;
     }
 
-    let handler_type = tp.get_type_at_location(transformation.args[1]);
+    let handler_type = tp.get_type_at_location(transformation.args()[1]);
     if handler_type.is_nil() {
         return None;
     }
@@ -151,7 +151,7 @@ fn analyze_multiple_catch_tag_candidate(
     }
 
     Some(MultipleCatchTagCandidate {
-        transformation: Some(transformation.clone()),
+        transformation: Some(transformation),
         handled_tag_type,
         introduced_tags: collect_error_tag_types(tp, error_channel),
     })
@@ -221,10 +221,10 @@ fn collect_multiple_catch_tag_nodes(chain: &[MultipleCatchTagCandidate]) -> Vec<
         let Some(transformation) = &candidate.transformation else {
             continue;
         };
-        if transformation.callee.is_nil() {
+        if transformation.callee().is_nil() {
             continue;
         }
-        nodes.push(transformation.callee);
+        nodes.push(transformation.callee());
     }
     nodes
 }

@@ -48,11 +48,11 @@ fn build_missed_pipeable_replacement(
     sf: Node,
     m: &MissedPipeableOpportunityMatch,
 ) {
-    let flow = &m.flow;
+    let flow = m.flow;
 
     // Build the subject node for the pipe call
     let subject_node = if m.pipeable_start_index == 0 {
-        tracker.node_factory().deep_clone_node(flow.subject.node)
+        tracker.node_factory().deep_clone_node(flow.subject().node)
     } else {
         // Need to find the original subject node at the right depth in the AST
         let subject_node = find_subject_node_at_depth(tracker, flow, m.pipeable_start_index);
@@ -66,10 +66,10 @@ fn build_missed_pipeable_replacement(
     // Build pipe arguments from transformations
     let mut pipe_args = Vec::with_capacity(m.pipeable_transformations.len());
     for t in &m.pipeable_transformations {
-        let arg = if !t.args.is_empty() {
+        let arg = if !t.args().is_empty() {
             // It's a function call like Effect.map((x) => x + 1) -> create callee(args...)
-            let cloned_callee = f.deep_clone_node(t.callee);
-            let cloned_args: Vec<Node> = t.args.iter().map(|&a| f.deep_clone_node(a)).collect();
+            let cloned_callee = f.deep_clone_node(t.callee());
+            let cloned_args: Vec<Node> = t.args().iter().map(|&a| f.deep_clone_node(a)).collect();
             f.new_call_expression(
                 cloned_callee,
                 Node::NIL,
@@ -79,7 +79,7 @@ fn build_missed_pipeable_replacement(
             )
         } else {
             // It's a constant like Effect.asVoid
-            f.deep_clone_node(t.callee)
+            f.deep_clone_node(t.callee())
         };
         pipe_args.push(arg);
     }
@@ -107,7 +107,7 @@ fn build_missed_pipeable_replacement(
     };
 
     set_parent_in_children(replacement_node);
-    tracker.replace_node(sf, flow.node, replacement_node, None);
+    tracker.replace_node(sf, flow.node(), replacement_node, None);
 }
 
 // Go: fixables/missed_pipeable_opportunity.go:110 findSubjectNodeAtDepth
@@ -115,14 +115,14 @@ fn build_missed_pipeable_replacement(
 /// then deep-clones it.
 fn find_subject_node_at_depth(
     tracker: &Tracker,
-    flow: &PipingFlow,
+    flow: PipingFlow,
     first_pipeable_index: i32,
 ) -> Node {
-    let mut current = flow.node;
-    let mut i = flow.transformations.len() as i32;
+    let mut current = flow.node();
+    let mut i = flow.transformations().len() as i32;
     while i > first_pipeable_index {
-        let t = &flow.transformations[(i - 1) as usize];
-        if t.kind == TransformationKind::Call && is_call_expression(current) {
+        let t = flow.transformations()[(i - 1) as usize];
+        if t.kind() == TransformationKind::Call && is_call_expression(current) {
             if current.argument_list().is_some() && !current.arguments().is_empty() {
                 current = current.arguments().get(0);
             } else {
@@ -149,14 +149,15 @@ fn wrap_with_after_transformations(
     let f = tracker.node_factory();
     let mut result = inner;
     for t in transformations {
-        if t.kind == TransformationKind::EffectFn || t.kind == TransformationKind::EffectFnUntraced
+        if t.kind() == TransformationKind::EffectFn
+            || t.kind() == TransformationKind::EffectFnUntraced
         {
             continue;
         }
 
-        let cloned_callee = f.deep_clone_node(t.callee);
+        let cloned_callee = f.deep_clone_node(t.callee());
 
-        if t.kind == TransformationKind::Call {
+        if t.kind() == TransformationKind::Call {
             // Single-arg call: callee(result)
             result = f.new_call_expression(
                 cloned_callee,
@@ -165,10 +166,10 @@ fn wrap_with_after_transformations(
                 f.new_node_list(&[result]),
                 NodeFlags::NONE,
             );
-        } else if !t.args.is_empty() {
+        } else if !t.args().is_empty() {
             // Pipe or pipeable transformation
             // Curried form: callee(args...)(result)
-            let cloned_args: Vec<Node> = t.args.iter().map(|&a| f.deep_clone_node(a)).collect();
+            let cloned_args: Vec<Node> = t.args().iter().map(|&a| f.deep_clone_node(a)).collect();
             let curried_call = f.new_call_expression(
                 cloned_callee,
                 Node::NIL,

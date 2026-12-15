@@ -68,7 +68,7 @@ pub fn analyze_catch_chain_to_first_success_of(
             let outermost = &chain[chain.len() - 1].transformation;
             matches.push(CatchChainToFirstSuccessOfMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, outermost.callee),
+                location: get_error_range_for_node(sf, outermost.callee()),
             });
         }
         chain.clear();
@@ -77,13 +77,13 @@ pub fn analyze_catch_chain_to_first_success_of(
     }
 
     let mut matches = Vec::new();
-    for flow in tp.piping_flows(sf, true).iter() {
+    for flow in tp.piping_flows(sf, true) {
         let mut chain: Vec<CatchChainToFirstSuccessOfCandidate> = Vec::new();
         let mut initial_error = TypeId::NIL;
         let mut output_error = TypeId::NIL;
 
-        for i in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[i];
+        for i in 0..flow.transformations().len() {
+            let transformation = flow.transformations()[i];
             let (candidate, ok) =
                 analyze_catch_chain_to_first_success_of_candidate(tp, transformation);
             if !ok {
@@ -99,9 +99,9 @@ pub fn analyze_catch_chain_to_first_success_of(
             }
 
             if chain.is_empty() {
-                let mut input_type = flow.subject.out_type;
+                let mut input_type = flow.subject_type();
                 if i > 0 {
-                    input_type = flow.transformations[i - 1].out_type;
+                    input_type = flow.transformations()[i - 1].out_type();
                 }
                 let input_effect = tp.strict_effect_type(input_type);
                 let Some(input_effect) = input_effect.filter(|e| e.e.is_some()) else {
@@ -118,7 +118,7 @@ pub fn analyze_catch_chain_to_first_success_of(
                 initial_error = input_effect.e;
             }
 
-            let output_effect = tp.strict_effect_type(transformation.out_type);
+            let output_effect = tp.strict_effect_type(transformation.out_type());
             let Some(output_effect) = output_effect.filter(|e| e.e.is_some()) else {
                 flush(
                     tp.checker,
@@ -151,21 +151,21 @@ pub fn analyze_catch_chain_to_first_success_of(
 // PORT: Go returns a zero candidate with `false`; the port returns `None` there.
 fn analyze_catch_chain_to_first_success_of_candidate(
     tp: &mut TypeParser<'_>,
-    transformation: &PipingFlowTransformation,
+    transformation: PipingFlowTransformation,
 ) -> (Option<CatchChainToFirstSuccessOfCandidate>, bool) {
-    if transformation.callee.is_nil()
-        || !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("catch"))
-        || transformation.args.len() != 1
+    if transformation.callee().is_nil()
+        || !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("catch"))
+        || transformation.args().len() != 1
     {
         return (None, false);
     }
 
-    let lazy = parse_lazy_expression(transformation.args[0], LazyExpressionFlags::THUNK);
+    let lazy = parse_lazy_expression(transformation.args()[0], LazyExpressionFlags::THUNK);
     if lazy.as_ref().is_none_or(|lazy| lazy.expression.is_nil()) {
         return (None, false);
     }
 
-    let handler_type = tp.get_type_at_location(transformation.args[0]);
+    let handler_type = tp.get_type_at_location(transformation.args()[0]);
     if handler_type.is_nil() {
         return (None, false);
     }
@@ -186,7 +186,7 @@ fn analyze_catch_chain_to_first_success_of_candidate(
 
     (
         Some(CatchChainToFirstSuccessOfCandidate {
-            transformation: transformation.clone(),
+            transformation: transformation,
             error_type: fallback_type.e,
         }),
         true,

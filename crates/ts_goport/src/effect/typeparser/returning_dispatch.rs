@@ -59,7 +59,7 @@ pub struct ParsedReturningDispatch {
     pub node: Node,
     pub params: NodeSlice,
     pub body: Node,
-    pub dispatch: Rc<ResultDispatch>,
+    pub dispatch: ResultDispatch,
 }
 
 /// Go `resultDispatchSyntax`.
@@ -75,7 +75,7 @@ pub struct ResultDispatchSyntax {
 /// expression or block into source-ordered branches and an optional
 /// fallback. False-arm conditional chains are flattened; conditionals in a
 /// true arm are rejected.
-pub fn parse_result_dispatch(node: Node) -> Option<Rc<ResultDispatch>> {
+pub fn parse_result_dispatch(node: Node) -> Option<ResultDispatch> {
     if node.is_nil() {
         return None;
     }
@@ -83,11 +83,11 @@ pub fn parse_result_dispatch(node: Node) -> Option<Rc<ResultDispatch>> {
     if syntax.branches.is_empty() {
         return None;
     }
-    Some(Rc::new(ResultDispatch {
+    Some(ResultDispatch {
         node,
         branches: syntax.branches,
         fallback: syntax.fallback,
-    }))
+    })
 }
 
 /// Go `ParseReturningDispatch`: decodes an arrow function or function
@@ -95,7 +95,7 @@ pub fn parse_result_dispatch(node: Node) -> Option<Rc<ResultDispatch>> {
 /// It recognizes conditional expressions, returned conditional expressions,
 /// if/else-if, sequential returning if statements, and returning switch
 /// cases.
-pub fn parse_returning_dispatch(node: Node) -> Option<Rc<ParsedReturningDispatch>> {
+pub fn parse_returning_dispatch(node: Node) -> Option<ParsedReturningDispatch> {
     let node = unwrap_result_dispatch_expression(node);
     if node.is_nil()
         || (node.kind() != SyntaxKind::ArrowFunction
@@ -113,12 +113,12 @@ pub fn parse_returning_dispatch(node: Node) -> Option<Rc<ParsedReturningDispatch
     }
 
     let dispatch = parse_result_dispatch(body)?;
-    Some(Rc::new(ParsedReturningDispatch {
+    Some(ParsedReturningDispatch {
         node,
         params: get_function_like_parameters(node).nodes(),
         body,
         dispatch,
-    }))
+    })
 }
 
 fn parse_result_dispatch_body(node: Node) -> Option<ResultDispatchSyntax> {

@@ -19,10 +19,10 @@ fn run_prefer_succeed_some_or_none_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<
         if !m.location.intersects(ctx.span) && !ctx.span.contained_by(m.location) {
             continue;
         }
-        let Some(flow) = m.flow.as_deref() else {
+        let Some(flow) = m.flow else {
             continue;
         };
-        if m.transformation_count <= 0
+        if m.transformation_count == 0
             || m.replacement_name == "succeedSome" && m.value_node.is_nil()
         {
             continue;

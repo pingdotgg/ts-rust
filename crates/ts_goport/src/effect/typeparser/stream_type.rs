@@ -9,7 +9,7 @@ pub const STREAM_TYPE_ID: &str = "~effect/Stream";
 impl TypeParser<'_> {
     /// StreamType parses a Stream type and extracts A, E, R parameters.
     /// For v3, Stream carries the Effect variance struct, so this delegates to EffectType.
-    pub fn stream_type(&mut self, t: TypeId) -> Option<Rc<Effect>> {
+    pub fn stream_type(&mut self, t: TypeId) -> Option<Effect> {
         if t.is_nil() {
             return None;
         }

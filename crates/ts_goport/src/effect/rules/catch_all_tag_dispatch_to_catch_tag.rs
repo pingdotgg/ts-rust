@@ -64,22 +64,22 @@ pub fn analyze_catch_all_tag_dispatch_to_catch_tag(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            let (catch_method, ok) = catch_all_tag_dispatch_method(tp, transformation.callee);
-            if !ok || transformation.args.len() != 1 {
+    for flow in flows {
+        for transformation in flow.transformations() {
+            let (catch_method, ok) = catch_all_tag_dispatch_method(tp, transformation.callee());
+            if !ok || transformation.args().len() != 1 {
                 continue;
             }
             let (parameter_name, branches, can_fix, ok) =
-                analyze_catch_all_tag_dispatch_handler(tp, transformation.args[0]);
+                analyze_catch_all_tag_dispatch_handler(tp, transformation.args()[0]);
             if !ok {
                 continue;
             }
             matches.push(CatchAllTagDispatchMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                transformation: transformation.clone(),
-                callee: transformation.callee,
+                location: get_error_range_for_node(sf, transformation.callee()),
+                transformation: transformation,
+                callee: transformation.callee(),
                 parameter_name,
                 catch_method_name: catch_method,
                 branches,

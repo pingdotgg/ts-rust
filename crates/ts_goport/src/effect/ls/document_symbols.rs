@@ -262,31 +262,31 @@ fn collect_flow_document_symbols(
 
     let mut symbols = Vec::with_capacity(flows.len());
     for (i, flow) in flows.iter().enumerate() {
-        if flow.node.is_nil() {
+        if flow.node().is_nil() {
             continue;
         }
 
-        let mut children = Vec::with_capacity(flow.transformations.len() + 1);
-        if flow.subject.node.is_some() {
-            let detail = type_to_detail(tp, flow.subject.out_type, flow.subject.node);
+        let mut children = Vec::with_capacity(flow.transformations().len() + 1);
+        if flow.subject().node.is_some() {
+            let detail = type_to_detail(tp, flow.subject().out_type, flow.subject().node);
             children.push(new_named_document_symbol(
                 sf,
                 lang_service,
-                flow.subject.node,
-                debug_flow_node_text(sf, flow.subject.node),
+                flow.subject().node,
+                debug_flow_node_text(sf, flow.subject().node),
                 detail,
-                layer_symbol_kind(flow.subject.node),
+                layer_symbol_kind(flow.subject().node),
             ));
         }
-        for (j, transformation) in flow.transformations.iter().enumerate() {
-            if transformation.callee.is_nil() {
+        for (j, transformation) in flow.transformations().into_iter().enumerate() {
+            if transformation.callee().is_nil() {
                 continue;
             }
-            let detail = type_to_detail(tp, transformation.out_type, transformation.callee);
+            let detail = type_to_detail(tp, transformation.out_type(), transformation.callee());
             children.push(new_named_document_symbol(
                 sf,
                 lang_service,
-                transformation.callee,
+                transformation.callee(),
                 j.to_string() + ": " + &debug_flow_transformation_text(sf, transformation),
                 detail,
                 lsproto::SymbolKind::FUNCTION,
@@ -296,7 +296,7 @@ fn collect_flow_document_symbols(
         let flow_symbol = new_named_document_symbol(
             sf,
             lang_service,
-            flow.node,
+            flow.node(),
             "Flow ".to_string() + &i.to_string(),
             None,
             lsproto::SymbolKind::VARIABLE,
@@ -416,11 +416,11 @@ fn debug_flow_node_text(sf: Node, node: Node) -> String {
 }
 
 // Go: etslshooks/document_symbols.go:333 debugFlowTransformationText
-fn debug_flow_transformation_text(sf: Node, transformation: &PipingFlowTransformation) -> String {
-    if transformation.callee.is_nil() {
+fn debug_flow_transformation_text(sf: Node, transformation: PipingFlowTransformation) -> String {
+    if transformation.callee().is_nil() {
         return "<unknown>".to_string();
     }
-    debug_flow_node_text(sf, transformation.callee)
+    debug_flow_node_text(sf, transformation.callee())
 }
 
 // Go: etslshooks/document_symbols.go:340 layerSymbolDetail

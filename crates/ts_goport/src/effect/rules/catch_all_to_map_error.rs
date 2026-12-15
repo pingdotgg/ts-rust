@@ -61,21 +61,21 @@ pub fn analyze_catch_all_to_map_error(
     let mut matches: Vec<CatchAllToMapErrorMatch> = Vec::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for transformation in &flow.transformations {
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("catch"))
+    for flow in flows {
+        for transformation in flow.transformations() {
+            if !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("catch"))
                 && !tp.is_node_reference_to_effect_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("catchAll"),
                 )
             {
                 continue;
             }
 
-            if transformation.args.is_empty() {
+            if transformation.args().is_empty() {
                 continue;
             }
-            let callback = transformation.args[0];
+            let callback = transformation.args()[0];
 
             let Some(lazy) = parse_lazy_expression(callback, LazyExpressionFlags::NONE) else {
                 continue;
@@ -99,7 +99,7 @@ pub fn analyze_catch_all_to_map_error(
             // Extract the "catch" name node from the PropertyAccessExpression callee
             let mut callee_name_node = Node::NIL;
             let mut catch_method_name = "catch".to_string();
-            let callee = transformation.callee;
+            let callee = transformation.callee();
             if callee.kind() == SyntaxKind::PropertyAccessExpression {
                 if callee.is_some() && callee.name().is_some() {
                     callee_name_node = callee.name();
@@ -109,8 +109,8 @@ pub fn analyze_catch_all_to_map_error(
 
             matches.push(CatchAllToMapErrorMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
-                callee: transformation.callee,
+                location: get_error_range_for_node(sf, transformation.callee()),
+                callee: transformation.callee(),
                 callee_name_node,
                 catch_method_name,
                 fail_call_expression: expr,

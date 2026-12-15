@@ -4,6 +4,12 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
+    /// A copy of `text` in the heap of the checker, so plain data can hold it.
+    #[must_use]
+    pub fn text(&self, text: &str) -> &'static str {
+        self.checker.heap.str(text).as_str()
+    }
+
     /// extractCovariantType gets the type argument from a covariant property.
     /// Covariant<A> is encoded as () => A, so we get the return type.
     pub fn extract_covariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {

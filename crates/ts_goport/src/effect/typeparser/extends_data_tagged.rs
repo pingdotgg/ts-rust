@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// DataTaggedErrorResult holds the parsed result of a class extending Data.TaggedError.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct DataTaggedErrorResult {
     /// The class name identifier
     pub class_name: Node,
@@ -29,7 +29,7 @@ impl TypeParser<'_> {
     pub fn extends_data_tagged_error(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<DataTaggedErrorResult>> {
+    ) -> Option<DataTaggedErrorResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -84,10 +84,10 @@ impl TypeParser<'_> {
                     }
                 }
 
-                break 'compute Some(Rc::new(DataTaggedErrorResult {
+                break 'compute Some(DataTaggedErrorResult {
                     class_name: class_node.name(),
                     key_string_literal,
-                }));
+                });
             }
 
             None

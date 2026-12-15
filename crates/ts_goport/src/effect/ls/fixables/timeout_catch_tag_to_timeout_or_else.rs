@@ -81,7 +81,7 @@ fn run_timeout_catch_tag_to_timeout_or_else_fix(
                 let arguments = f.new_node_list(&[argument]);
                 t.collapse_piping_flow_transformations(
                     sf,
-                    &m.flow,
+                    m.flow,
                     m.start,
                     m.end,
                     PipingFlowTransformationReplacement {

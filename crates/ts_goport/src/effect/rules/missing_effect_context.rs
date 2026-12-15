@@ -138,11 +138,11 @@ fn find_related_provide_location(
         return ProvideLocation::default();
     }
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        if flow.node.is_nil() {
+    for flow in flows {
+        if flow.node().is_nil() {
             continue;
         }
-        if !node_contains(flow.node, error_node) {
+        if !node_contains(flow.node(), error_node) {
             continue;
         }
         let error_transformation_index =
@@ -152,15 +152,15 @@ fn find_related_provide_location(
         }
         let mut i = error_transformation_index - 1;
         while i >= 0 {
-            let transformation = &flow.transformations[i as usize];
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("provide"))
+            let transformation = flow.transformations()[i as usize];
+            if !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("provide"))
             {
                 i -= 1;
                 continue;
             }
             return ProvideLocation {
-                layer_node: first_node(&transformation.args),
-                location: get_error_range_for_node(sf, transformation.callee),
+                layer_node: first_node(&transformation.args()),
+                location: get_error_range_for_node(sf, transformation.callee()),
             };
         }
     }
@@ -291,13 +291,13 @@ fn first_node(nodes: &[Node]) -> Node {
 
 // Go: findTransformationIndexContainingNode
 // PORT: Go returns -1 for a nil flow; the port's flow is never nil.
-fn find_transformation_index_containing_node(flow: &PipingFlow, target: Node) -> i32 {
+fn find_transformation_index_containing_node(flow: PipingFlow, target: Node) -> i32 {
     if target.is_nil() {
         return -1;
     }
     let target = skip_parentheses(target);
-    for (i, transformation) in flow.transformations.iter().enumerate() {
-        let callee = skip_parentheses(transformation.callee);
+    for (i, transformation) in flow.transformations().iter().enumerate() {
+        let callee = skip_parentheses(transformation.callee());
         if callee == target
             || callee.is_some() && callee.pos() == target.pos() && target.end() >= callee.end()
         {

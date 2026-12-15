@@ -39,7 +39,7 @@ pub struct UnnecessaryPipeMatch {
     /// The pre-computed error range for this match
     pub location: TextRange,
     /// The parsed pipe call (contains Subject node and call Node)
-    pub result: Rc<ParsedPipeCallResult>,
+    pub result: ParsedPipeCallResult,
 }
 
 // Go: rules/unnecessary_pipe.go AnalyzeUnnecessaryPipe

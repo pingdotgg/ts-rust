@@ -66,34 +66,34 @@ pub fn analyze_catch_conditional_refail_to_catch_if(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for index in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[index];
-            if transformation.callee.is_nil() {
+    for flow in flows {
+        for index in 0..flow.transformations().len() {
+            let transformation = flow.transformations()[index];
+            if transformation.callee().is_nil() {
                 continue;
             }
-            let (methods, ok) = conditional_refail_methods(tp, transformation.callee);
-            if !ok || transformation.args.len() != 1 {
+            let (methods, ok) = conditional_refail_methods(tp, transformation.callee());
+            if !ok || transformation.args().len() != 1 {
                 continue;
             }
 
-            let mut input_type = flow.subject.out_type;
+            let mut input_type = flow.subject_type();
             if index > 0 {
-                input_type = flow.transformations[index - 1].out_type;
+                input_type = flow.transformations()[index - 1].out_type();
             }
             if tp.strict_effect_type(input_type).is_none() {
                 continue;
             }
 
             let (preferred_method_name, ok) =
-                analyze_conditional_refail_handler(tp, transformation.args[0], methods);
+                analyze_conditional_refail_handler(tp, transformation.args()[0], methods);
             if !ok {
                 continue;
             }
 
             matches.push(CatchConditionalRefailToCatchIfMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee),
+                location: get_error_range_for_node(sf, transformation.callee()),
                 catch_method_name: methods.catch_method_name.to_string(),
                 fail_method_name: methods.fail_method_name.name.to_string(),
                 preferred_method_name,

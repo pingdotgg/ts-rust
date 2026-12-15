@@ -43,33 +43,33 @@ pub fn analyze_effect_map_flatten(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Effe
     let mut matches = Vec::new();
 
     let flows = tp.piping_flows(sf, false);
-    for flow in flows.iter() {
+    for flow in flows {
         let is_map: &mut PipingFlowTransformationPredicate<'_> = &mut |tp, transformation| {
-            !transformation.args.is_empty()
-                && tp.is_node_reference_to_effect_module_api(transformation.callee, member!("map"))
+            !transformation.args().is_empty()
+                && tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("map"))
         };
         let is_flatten: &mut PipingFlowTransformationPredicate<'_> = &mut |tp, transformation| {
-            transformation.args.is_empty()
+            transformation.args().is_empty()
                 && tp.is_node_reference_to_effect_module_api(
-                    transformation.callee,
+                    transformation.callee(),
                     member!("flatten"),
                 )
         };
         let sequences = flow.find_transformation_sequences(tp, &mut [is_map, is_flatten]);
         for sequence in sequences {
-            let map_transformation = &flow.transformations[sequence.start as usize];
-            let flatten_transformation = &flow.transformations[sequence.start as usize + 1];
-            if (map_transformation.kind != TransformationKind::Pipe
-                && map_transformation.kind != TransformationKind::Pipeable)
-                || flatten_transformation.kind != map_transformation.kind
+            let map_transformation = flow.transformations()[sequence as usize];
+            let flatten_transformation = flow.transformations()[sequence as usize + 1];
+            if (map_transformation.kind() != TransformationKind::Pipe
+                && map_transformation.kind() != TransformationKind::Pipeable)
+                || flatten_transformation.kind() != map_transformation.kind()
             {
                 continue;
             }
 
             matches.push(EffectMapFlattenMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, flatten_transformation.callee),
-                node: flatten_transformation.callee,
+                location: get_error_range_for_node(sf, flatten_transformation.callee()),
+                node: flatten_transformation.callee(),
             });
         }
     }

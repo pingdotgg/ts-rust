@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// ContextTagResult holds the parsed result of a class extending Context.Tag.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ContextTagResult {
     /// The class name identifier
     pub class_name: Node,
@@ -28,7 +28,7 @@ impl TypeParser<'_> {
     /// (inner call: Context.Tag("key")), and the inner call's expression resolves to Context.Tag.
     ///
     /// Returns nil if the class does not extend Context.Tag.
-    pub fn extends_context_tag(&mut self, class_node: Node) -> Option<Rc<ContextTagResult>> {
+    pub fn extends_context_tag(&mut self, class_node: Node) -> Option<ContextTagResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -98,11 +98,11 @@ impl TypeParser<'_> {
                     }
                 }
 
-                break 'compute Some(Rc::new(ContextTagResult {
+                break 'compute Some(ContextTagResult {
                     class_name: class_node.name(),
                     self_type_node: outer_type_arguments.nodes().get(0),
                     key_string_literal,
-                }));
+                });
             }
 
             None

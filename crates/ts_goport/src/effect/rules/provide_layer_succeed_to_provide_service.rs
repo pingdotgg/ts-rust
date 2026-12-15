@@ -51,17 +51,17 @@ pub fn analyze_provide_layer_succeed_to_provide_service(
 
     let mut matches = Vec::new();
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
-        for provide in &flow.transformations {
-            if provide.callee.is_nil()
-                || !tp.is_node_reference_to_effect_module_api(provide.callee, member!("provide"))
-                || provide.args.len() != 1
+    for flow in flows {
+        for provide in flow.transformations() {
+            if provide.callee().is_nil()
+                || !tp.is_node_reference_to_effect_module_api(provide.callee(), member!("provide"))
+                || provide.args().len() != 1
             {
                 continue;
             }
 
             let Some((service, implementation, replacement)) =
-                inline_single_service_layer(tp, provide.args[0])
+                inline_single_service_layer(tp, provide.args()[0])
             else {
                 continue;
             };
@@ -73,12 +73,12 @@ pub fn analyze_provide_layer_succeed_to_provide_service(
             }
 
             let mut effect_module_node = Node::NIL;
-            if provide.callee.kind() == SyntaxKind::PropertyAccessExpression {
-                effect_module_node = provide.callee.expression();
+            if provide.callee().kind() == SyntaxKind::PropertyAccessExpression {
+                effect_module_node = provide.callee().expression();
             }
             matches.push(ProvideLayerSucceedToProvideServiceMatch {
                 source_file: sf,
-                location: get_error_range_for_node(sf, provide.callee),
+                location: get_error_range_for_node(sf, provide.callee()),
                 provide_transformation: provide.clone(),
                 effect_module_node,
                 service_node: service,
@@ -101,27 +101,27 @@ fn inline_single_service_layer(
     let mut subject_pred =
         |_: &mut TypeParser<'_>, subject: &PipingFlowSubject| -> bool { subject.node.is_some() };
     let mut transformation_pred =
-        |_: &mut TypeParser<'_>, transformation: &PipingFlowTransformation| -> bool {
-            transformation.callee.is_some()
-                && transformation.args.len() == 1
-                && (transformation.type_arguments.is_nil()
-                    || transformation.type_arguments.nodes().is_empty())
+        |_: &mut TypeParser<'_>, transformation: PipingFlowTransformation| -> bool {
+            transformation.callee().is_some()
+                && transformation.args().len() == 1
+                && (transformation.type_arguments().is_nil()
+                    || transformation.type_arguments().nodes().is_empty())
         };
-    if flow.node != node
+    if flow.node() != node
         || !flow.matches_exactly(tp, &mut subject_pred, &mut [&mut transformation_pred])
     {
         return None;
     }
-    let transformation = &flow.transformations[0];
+    let transformation = flow.transformations()[0];
     let replacement;
-    if tp.is_node_reference_to_effect_layer_module_api(transformation.callee, member!("succeed")) {
+    if tp.is_node_reference_to_effect_layer_module_api(transformation.callee(), member!("succeed")) {
         replacement = "provideService".to_string();
     } else if tp
-        .is_node_reference_to_effect_layer_module_api(transformation.callee, member!("effect"))
+        .is_node_reference_to_effect_layer_module_api(transformation.callee(), member!("effect"))
     {
         replacement = "provideServiceEffect".to_string();
     } else {
         return None;
     }
-    Some((transformation.args[0], flow.subject.node, replacement))
+    Some((transformation.args()[0], flow.subject_node(), replacement))
 }

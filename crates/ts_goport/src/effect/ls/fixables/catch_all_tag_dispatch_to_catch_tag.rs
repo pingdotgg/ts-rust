@@ -34,7 +34,7 @@ fn run_catch_all_tag_dispatch_to_catch_tag_fix(
                 {
                     tracker.replace_piping_flow_transformation(
                         sf,
-                        &m.transformation,
+                        m.transformation,
                         PipingFlowTransformationReplacement {
                             callee,
                             type_arguments: NodeList::NIL,

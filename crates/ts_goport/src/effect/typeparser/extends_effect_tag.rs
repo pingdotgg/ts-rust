@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// EffectTagResult holds the parsed result of a class extending Effect.Tag.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectTagResult {
     /// The class name identifier
     pub class_name: Node,
@@ -28,7 +28,7 @@ impl TypeParser<'_> {
     /// (inner call: Effect.Tag("key")), and the inner call's expression resolves to Effect.Tag.
     ///
     /// Returns nil if the class does not extend Effect.Tag.
-    pub fn extends_effect_tag(&mut self, class_node: Node) -> Option<Rc<EffectTagResult>> {
+    pub fn extends_effect_tag(&mut self, class_node: Node) -> Option<EffectTagResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -98,11 +98,11 @@ impl TypeParser<'_> {
                     }
                 }
 
-                break 'compute Some(Rc::new(EffectTagResult {
+                break 'compute Some(EffectTagResult {
                     class_name: class_node.name(),
                     self_type_node: outer_type_arguments.nodes().get(0),
                     key_string_literal,
-                }));
+                });
             }
 
             None

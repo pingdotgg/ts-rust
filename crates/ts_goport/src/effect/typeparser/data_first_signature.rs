@@ -4,12 +4,12 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// Go `ParsedDataFirstOrLastCall`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ParsedDataFirstOrLastCall {
     pub node: Node,
     pub callee: Node,
     pub subject: Node,
-    pub args: Vec<Node>,
+    pub args: List<Node>,
     pub subject_index: i32,
 }
 
@@ -22,7 +22,7 @@ pub struct PipeableSignatureWitness {
 
 impl TypeParser<'_> {
     // Go: typeparser/data_first_signature.go TypeParser.DataFirstOrLastCall
-    pub fn data_first_or_last_call(&mut self, node: Node) -> Option<Rc<ParsedDataFirstOrLastCall>> {
+    pub fn data_first_or_last_call(&mut self, node: Node) -> Option<ParsedDataFirstOrLastCall> {
         if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
             return None;
         }
@@ -80,7 +80,7 @@ impl TypeParser<'_> {
             }
         }
 
-        let mut matched: Option<Rc<ParsedDataFirstOrLastCall>> = None;
+        let mut matched: Option<ParsedDataFirstOrLastCall> = None;
         for subject_index in subject_indexes {
             let subject_type = self.get_type_at_location(call_arguments[subject_index]);
             if subject_type.is_nil() {
@@ -136,17 +136,17 @@ impl TypeParser<'_> {
                             resolved_parameters[matched.subject_index as usize],
                         )
                     {
-                        return Some(matched.clone());
+                        return Some(*matched);
                     }
                     return None;
                 }
-                matched = Some(Rc::new(ParsedDataFirstOrLastCall {
+                matched = Some(ParsedDataFirstOrLastCall {
                     node,
                     callee: node.expression(),
                     subject: call_arguments[subject_index],
-                    args,
+                    args: List::new(&self.checker.heap, &args),
                     subject_index: subject_index as i32,
-                }));
+                });
                 break;
             }
         }

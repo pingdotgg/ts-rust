@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// SchemaTaggedResult holds the parsed result of a class extending Schema.TaggedClass/TaggedError/TaggedRequest.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SchemaTaggedResult {
     /// The class name identifier
     pub class_name: Node,
@@ -34,7 +34,7 @@ impl TypeParser<'_> {
         &mut self,
         class_node: Node,
         member: &ExportMember,
-    ) -> Option<Rc<SchemaTaggedResult>> {
+    ) -> Option<SchemaTaggedResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -112,12 +112,12 @@ impl TypeParser<'_> {
                 }
             }
 
-            return Some(Rc::new(SchemaTaggedResult {
+            return Some(SchemaTaggedResult {
                 class_name: class_node.name(),
                 self_type_node: inner_type_arguments.nodes().get(0),
                 key_string_literal,
                 tag_string_literal,
-            }));
+            });
         }
 
         None
@@ -128,7 +128,7 @@ impl TypeParser<'_> {
     pub fn extends_schema_tagged_class(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<SchemaTaggedResult>> {
+    ) -> Option<SchemaTaggedResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -142,7 +142,7 @@ impl TypeParser<'_> {
     pub fn extends_schema_tagged_error(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<SchemaTaggedResult>> {
+    ) -> Option<SchemaTaggedResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -156,7 +156,7 @@ impl TypeParser<'_> {
     pub fn extends_schema_tagged_request(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<SchemaTaggedResult>> {
+    ) -> Option<SchemaTaggedResult> {
         if class_node.is_nil() {
             return None;
         }

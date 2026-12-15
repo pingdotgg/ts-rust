@@ -33,7 +33,7 @@ fn run_catch_to_ignore_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction> 
                 let ignore_access = catch_to_ignore_replacement_access(tracker, sf, &m);
                 tracker.replace_piping_flow_transformation(
                     sf,
-                    &m.transformation,
+                    m.transformation,
                     PipingFlowTransformationReplacement::callee(ignore_access),
                 );
             },

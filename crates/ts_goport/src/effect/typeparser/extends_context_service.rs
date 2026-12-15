@@ -4,7 +4,7 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// ServiceMapServiceResult holds the parsed result of a class extending Context.Service.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ServiceMapServiceResult {
     /// The class name identifier
     pub class_name: Node,
@@ -31,7 +31,7 @@ impl TypeParser<'_> {
     pub fn extends_context_service(
         &mut self,
         class_node: Node,
-    ) -> Option<Rc<ServiceMapServiceResult>> {
+    ) -> Option<ServiceMapServiceResult> {
         if class_node.is_nil() {
             return None;
         }
@@ -101,11 +101,11 @@ impl TypeParser<'_> {
                     }
                 }
 
-                break 'compute Some(Rc::new(ServiceMapServiceResult {
+                break 'compute Some(ServiceMapServiceResult {
                     class_name: class_node.name(),
                     self_type_node: inner_type_arguments.nodes().get(0),
                     key_string_literal,
-                }));
+                });
             }
 
             None

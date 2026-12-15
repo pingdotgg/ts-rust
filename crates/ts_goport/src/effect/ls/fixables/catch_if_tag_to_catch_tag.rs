@@ -25,7 +25,7 @@ fn run_catch_if_tag_to_catch_tag_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Co
             continue;
         }
         let action = ctx.new_fix_action("Replace with Effect.catchTag".to_string(), |tracker| {
-            let transformation_callee = m.transformation.callee;
+            let transformation_callee = m.transformation.callee();
             let receiver = if transformation_callee.kind() == SyntaxKind::PropertyAccessExpression {
                 transformation_callee.expression()
             } else {
@@ -39,7 +39,7 @@ fn run_catch_if_tag_to_catch_tag_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Co
             ]);
             tracker.replace_piping_flow_transformation(
                 sf,
-                &m.transformation,
+                m.transformation,
                 PipingFlowTransformationReplacement {
                     callee,
                     type_arguments: NodeList::NIL,

@@ -31,7 +31,7 @@ impl std::fmt::Display for EffectFnVariant {
 
 /// EffectFnCallResult represents a parsed Effect.fn-family call.
 // Go: typeparser/effect_fn.go EffectFnCallResult
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct EffectFnCallResult {
     pub call: Node,
     pub variant: EffectFnVariant,
@@ -41,8 +41,8 @@ pub struct EffectFnCallResult {
     pub function_node: Node,
     pub function_return_type: TypeId,
     /// Transformation args after the body (may be empty/nil)
-    pub pipe_arguments: Vec<Node>,
-    pub pipe_args_out_type: Vec<TypeId>,
+    pub pipe_arguments: List<Node>,
+    pub pipe_args_out_type: List<TypeId>,
     /// The name string from curried Effect.fn("name")(...), or nil
     pub trace_expression: Node,
 }
@@ -87,7 +87,9 @@ impl EffectFnCallResult {
 }
 
 // Go: typeparser/effect_fn.go splitEffectFnArguments
-pub fn split_effect_fn_arguments(args: &[Node]) -> (Node, Node, Vec<Node>) {
+/// The options node, the function node and the number of the arguments after it.
+// PORT: Go gives the slice of these arguments.
+pub fn split_effect_fn_arguments(args: &[Node]) -> (Node, Node, usize) {
     let mut start = 0;
     let mut options = Node::NIL;
     if !args.is_empty() {
@@ -107,15 +109,12 @@ pub fn split_effect_fn_arguments(args: &[Node]) -> (Node, Node, Vec<Node>) {
         }
         match arg.kind() {
             SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression => {
-                if i + 1 < args.len() {
-                    return (options, arg, args[i + 1..].to_vec());
-                }
-                return (options, arg, Vec::new());
+                return (options, arg, args.len() - i - 1);
             }
             _ => {}
         }
     }
-    (options, Node::NIL, Vec::new())
+    (options, Node::NIL, 0)
 }
 
 // Go: typeparser/effect_fn.go isGeneratorFunctionNode
@@ -133,12 +132,8 @@ impl TypeParser<'_> {
         call: Node,
         trailing_start_index: usize,
         pipe_args: &[Node],
-    ) -> Vec<TypeId> {
+    ) -> List<TypeId> {
         let mut out_types = vec![TypeId::NIL; pipe_args.len()];
-        if call.is_nil() {
-            return out_types;
-        }
-
         for i in 0..pipe_args.len() {
             let arg_index = trailing_start_index + i;
             let contextual_type = self
@@ -158,7 +153,7 @@ impl TypeParser<'_> {
                 .get_return_type_of_signature_exported(call_sigs[0]);
         }
 
-        out_types
+        List::new(&self.checker.heap, &out_types)
     }
 
     // Go: typeparser/effect_fn.go buildEffectFnFunctionReturnType
@@ -219,7 +214,7 @@ impl TypeParser<'_> {
     /// EffectFnCall parses a node as an Effect.fn-family call.
     /// It supports fn, fnUntraced, and fnUntracedEager, both regular and generator forms.
     // Go: typeparser/effect_fn.go EffectFnCall
-    pub fn effect_fn_call(&mut self, node: Node) -> Option<Rc<EffectFnCallResult>> {
+    pub fn effect_fn_call(&mut self, node: Node) -> Option<EffectFnCallResult> {
         if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
             return None;
         }
@@ -230,11 +225,12 @@ impl TypeParser<'_> {
             }
 
             let arguments = node.arguments();
-            let (options_node, body_arg, pipe_args) = split_effect_fn_arguments(&arguments);
+            let (options_node, body_arg, trailing_count) = split_effect_fn_arguments(&arguments);
             if body_arg.is_nil() {
                 break 'compute None;
             }
-            let trailing_start_index = arguments.len() - pipe_args.len();
+            let trailing_start_index = arguments.len() - trailing_count;
+            let pipe_args = &arguments[trailing_start_index..];
 
             // Determine the expression to check for Effect.fn reference.
             // For curried calls like Effect.fn("name")(regularFn), call.Expression is a CallExpression.
@@ -292,7 +288,7 @@ impl TypeParser<'_> {
                 effect_module = expression_to_check.expression();
             }
 
-            Some(Rc::new(EffectFnCallResult {
+            Some(EffectFnCallResult {
                 call: node,
                 variant,
                 effect_module,
@@ -301,16 +297,16 @@ impl TypeParser<'_> {
                 function_return_type: self.build_effect_fn_function_return_type(
                     node,
                     trailing_start_index,
-                    &pipe_args,
+                    pipe_args,
                 ),
                 pipe_args_out_type: self.build_effect_fn_pipe_args_out_type(
                     node,
                     trailing_start_index,
-                    &pipe_args,
+                    pipe_args,
                 ),
-                pipe_arguments: pipe_args,
+                pipe_arguments: List::new(&self.checker.heap, pipe_args),
                 trace_expression,
-            }))
+            })
         })
     }
 }

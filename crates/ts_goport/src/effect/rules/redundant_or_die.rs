@@ -65,9 +65,9 @@ pub fn analyze_redundant_generator_or_die(
         IndexMap::new();
 
     let flows = tp.piping_flows(sf, true);
-    for flow in flows.iter() {
+    for flow in flows {
         let (candidate, gen_fn, gen_call_node, ok) =
-            analyze_redundant_or_die_flow_candidate(tp, sf, Some(&**flow));
+            analyze_redundant_or_die_flow_candidate(tp, sf, Some(flow));
         if !ok {
             continue;
         }
@@ -98,7 +98,7 @@ pub fn analyze_redundant_generator_or_die(
 fn analyze_redundant_or_die_flow_candidate(
     tp: &mut TypeParser<'_>,
     sf: Node,
-    flow: Option<&PipingFlow>,
+    flow: Option<PipingFlow>,
 ) -> (RedundantOrDieCandidate, Node, Node, bool) {
     let none = (
         RedundantOrDieCandidate::default(),
@@ -109,22 +109,22 @@ fn analyze_redundant_or_die_flow_candidate(
     let Some(flow) = flow else {
         return none;
     };
-    if sf.is_nil() || flow.node.is_nil() || flow.transformations.is_empty() {
+    if sf.is_nil() || flow.node().is_nil() || flow.transformations().is_empty() {
         return none;
     }
 
-    let last_transform = &flow.transformations[flow.transformations.len() - 1];
-    if last_transform.callee.is_nil() {
+    let last_transform = flow.transformations()[flow.transformations().len() - 1];
+    if last_transform.callee().is_nil() {
         return none;
     }
-    if !tp.is_node_reference_to_effect_module_api(last_transform.callee, member!("orDie")) {
+    if !tp.is_node_reference_to_effect_module_api(last_transform.callee(), member!("orDie")) {
         return none;
     }
 
-    let yield_expr = super::redundant_map_error::enclosing_yield_expression(flow.node);
+    let yield_expr = super::redundant_map_error::enclosing_yield_expression(flow.node());
     if yield_expr.is_nil()
         || yield_expr.expression().is_nil()
-        || yield_expr.expression() != flow.node
+        || yield_expr.expression() != flow.node()
         || yield_expr.asterisk_token().is_nil()
     {
         return none;
@@ -149,7 +149,7 @@ fn analyze_redundant_or_die_flow_candidate(
     (
         RedundantOrDieCandidate {
             yield_expression: yield_expr,
-            or_die_node: last_transform.callee,
+            or_die_node: last_transform.callee(),
         },
         gen_fn,
         gen_call_node,
