@@ -9,9 +9,9 @@ use super::*;
 use crate::diagnostics::Message;
 use crate::frontend::bundled;
 use crate::frontend::compiler::{
-    JsxRuntimeImportSpecifier, LibFile, NewProgram, ProgramOptions, TraceFn,
-    find_source_file_from_reference, new_cached_fs_compiler_host, new_program,
-    start_default_lib_prefetch, with_loader_state_forgotten,
+    JsxRuntimeImportSpecifier, LibFile, NewProgram, OnlyProgram, ProgramOptions, TraceFn,
+    find_source_file_from_reference, load_only_program, new_cached_fs_compiler_host, new_program,
+    start_default_lib_prefetch,
 };
 use crate::frontend::module::ModeAwareCache;
 use crate::frontend::tsoptions::{
@@ -756,31 +756,27 @@ fn load_config(
 
 /// Go `compiler.NewProgram` for a config that is already parsed. It installs
 /// the program for the process. Call it once. With `early_bind` the files
-/// start to bind here (`program::start_early_bind`).
+/// start to bind when they are loaded (`program::EarlyBind`).
 pub(super) fn install_new_program(
     opts: ProgramOptions,
     early_bind: bool,
 ) -> Result<&'static GoProgram, String> {
     let cwd = current_directory()?;
     // PERF: the program of a one-program process is never freed, so its
-    // loader state is not freed either (`with_loader_state_forgotten`). The
+    // loader state is not freed either (`load_only_program`). The
     // forgotten clone keeps the program when `FRONTENDS` drops at process
     // exit, so the exit does not free it either.
-    let new_program = Rc::new(with_loader_state_forgotten(|| new_program(opts)));
+    let new_program = Rc::new(load_only_program(OnlyProgram { early_bind }, || {
+        new_program(opts)
+    }));
     std::mem::forget(Rc::clone(&new_program));
-    Ok(build_program(
-        &new_program,
-        Entry::Only { early_bind },
-        cwd,
-        None,
-    ))
+    Ok(build_program(&new_program, Entry::Only, cwd, None))
 }
 
 /// How `build_program` makes a program known.
 enum Entry {
-    /// The program of a one-program process (`core::set_prog`). With
-    /// `early_bind` its files start to bind (`program::start_early_bind`).
-    Only { early_bind: bool },
+    /// The program of a one-program process (`core::set_prog`).
+    Only,
     /// A program version of a multi-program process
     /// (`core::register_program_version`). The caller parses and builds it
     /// inside `core::enter_program(None)`.
@@ -797,7 +793,7 @@ fn build_program(
     cwd: String,
     previous: Option<&'static GoProgram>,
 ) -> &'static GoProgram {
-    let one_program = matches!(entry, Entry::Only { .. });
+    let one_program = matches!(entry, Entry::Only);
     // PERF (serialgap1): the checker split of a one-program process runs
     // beside the rest of the load and the bind (`start_checker_associations`).
     if one_program {
@@ -816,12 +812,7 @@ fn build_program(
         assert!(old.is_none(), "program {} already loaded", program.id);
     });
     match entry {
-        Entry::Only { early_bind } => {
-            set_prog(program);
-            if early_bind {
-                super::start_early_bind(np.source_files());
-            }
-        }
+        Entry::Only => set_prog(program),
         Entry::Version => register_program_version(program),
     }
     // The state is made with the program current, like the lazy Go reads
@@ -1834,7 +1825,7 @@ pub(super) mod tests {
     // bindgap1 round 2 (R235 reviewer B2): Go binds a program with a
     // syntactic diagnostic only to emit it or for `--diagnostics`
     // (program.go:2066-2080), so the `tsc` install starts no early bind for
-    // it (`start_early_bind`). The cases: a parse error, a JS-only syntax
+    // it (`EarlyBind`). The cases: a parse error, a JS-only syntax
     // error, and a parameter decorator in an unchecked JS file, which only
     // the decorator check of the program finds (Go TS1206). A program with
     // none starts one. A process installs one program, so each case runs in

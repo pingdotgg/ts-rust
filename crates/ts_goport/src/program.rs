@@ -705,7 +705,7 @@ fn slot_tables(id: u32, slot: &Mutex<Option<Arc<VersionTables>>>) -> Arc<Version
 
 /// A copy of the tables of the current program, for a new thread
 /// (`WorkerSeed`). None for the program of a one-program process, also
-/// before `build_program` gives it its state (`start_early_bind`).
+/// before `build_program` gives it its state (`EarlyBind`).
 fn current_tables() -> Option<(u32, Arc<VersionTables>)> {
     let program = prog();
     program.state.get()?;
@@ -1080,7 +1080,7 @@ pub fn try_load_timed(
 // files bind on any thread in any order. Go gives symbol ids in the bind of
 // a class with private names; here they come after the binds
 // (`give_private_name_class_ids`). In a one-program `tsc` process the bind
-// threads start when the load ends (`start_early_bind`), and this waits for
+// threads start when the load ends (`EarlyBind`), and this waits for
 // them. The first `Checker::new` of a program calls it.
 pub fn bind_all() {
     let program = prog();
@@ -1104,7 +1104,7 @@ pub fn bind_all() {
             }
         } else {
             early
-                .get_or_insert_with(|| BindThreads::start(&unbound))
+                .get_or_insert_with(|| BindThreads::start(with_node_counts(&unbound)))
                 .finish();
             // The files that an early bind did not have.
             for &file in &unbound {
@@ -1363,7 +1363,11 @@ pub struct ThreadBudget {
 static THREAD_BUDGET: OnceLock<ThreadBudget> = OnceLock::new();
 
 /// The bind threads of a program on enough cores.
-const BIND_THREADS: usize = 8;
+// PERF: on 12 CPUs the checkers of VS Code start after 223, 212 and 202 ms
+// with 8, 10 and 12 threads, and those of Sentry after 141, 140 and 145 ms: an
+// early bind (`EarlyBind`) leaves two CPUs to the threads that make the
+// program.
+const BIND_THREADS: usize = 10;
 
 impl ThreadBudget {
     /// A process that loads several programs at once (`goport_build`: about
@@ -1444,11 +1448,13 @@ struct BindQueue {
 }
 
 impl BindQueue {
-    fn new(files: &[Node]) -> Self {
-        let mut files = files.to_vec();
-        files.sort_by_cached_key(|&file| std::cmp::Reverse(source_file(file).node_count));
+    /// The queue of `files`, each with its number of nodes. A file can be in it
+    /// twice.
+    fn new(mut files: Vec<(usize, Node)>) -> Self {
+        files.sort_unstable_by_key(|&(nodes, file)| (std::cmp::Reverse(nodes), file.file_index()));
+        files.dedup();
         BindQueue {
-            files,
+            files: files.into_iter().map(|(_, file)| file).collect(),
             next: AtomicUsize::new(0),
             install: AtomicBool::new(false),
         }
@@ -1469,30 +1475,39 @@ impl BindQueue {
     }
 }
 
+/// Each file with its number of nodes.
+fn with_node_counts(files: &[Node]) -> Vec<(usize, Node)> {
+    let count = |&file: &Node| (source_file(file).node_count, file);
+    files.iter().map(count).collect()
+}
+
 /// The threads of a parallel bind (`bind_all`).
 struct BindThreads {
     queue: Arc<BindQueue>,
     threads: Vec<std::thread::JoinHandle<Vec<BoundFile>>>,
 }
 
-/// The bind threads that `start_early_bind` started, until `bind_all` takes
-/// them.
+/// The bind threads that `EarlyBind` started, until `bind_all` takes them.
 static EARLY_BIND: Mutex<Option<BindThreads>> = Mutex::new(None);
 
 impl BindThreads {
     /// Starts the bind of `files` on `bind_thread_count` threads, less the
     /// thread that calls `finish`.
-    fn start(files: &[Node]) -> Self {
+    fn start(files: Vec<(usize, Node)>) -> Self {
         let queue = Arc::new(BindQueue::new(files));
-        let count = bind_thread_count(files.len()).min(files.len());
+        let files = queue.files.len();
+        let count = bind_thread_count(files).min(files);
         let threads = (1..count)
             .map(|_| {
                 let queue = Arc::clone(&queue);
-                let seed = WorkerSeed::take_unbuilt();
+                // An early bind starts before the program is made.
+                let seed = crate::core::try_prog().map(|_| WorkerSeed::take_unbuilt());
                 crate::core::GoThread::new()
                     .stack_size(crate::gostd::stack::max_stack_size())
                     .spawn(move || {
-                        seed.install();
+                        if let Some(seed) = seed {
+                            seed.install();
+                        }
                         queue.run()
                     })
             })
@@ -1534,54 +1549,61 @@ impl BindThreads {
     }
 }
 
-/// Starts the parallel bind of `program_files`, the files of a one-program
-/// `tsc` process, when they are loaded (`go_frontend::build_program`, after
-/// `set_prog`). `bind_all` waits for it, and only then the files get their
-/// output. Off with `--singleThreaded`, with tracing, with fewer than 2 bind
-/// threads, with `GOPORT_EARLY_BIND=0` and when a file has a syntactic
-/// diagnostic.
+/// The files of a one-program `tsc` process. They bind on the bind threads
+/// from the end of the load on, while the program is made. `bind_all` waits for
+/// the binds, and only then the files get their output.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
 // output when nothing sees it before `bind_all`: `file_bind` stays empty
 // until then, so the "Symbols" sum and the file format lines read no bind. A
 // bind writes the binder fields of the nodes and the binder bits of their
-// flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
-// `bind_all` reads them (bindgap1 report section 2).
+// flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the end of the load
+// to `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
 // `--diagnostics` (program.go:2066-2080), so such a program starts no
 // early bind: an early bind could crash a program that Go never binds (a
 // deep file overflows the bind thread stack; R235 reviewer B2). A program
 // that does not reach `bind_all` (the `program_created` hook of
 // `goport_emit` can stop it) keeps the binds until the process ends.
-// PERF: the binds run while this thread makes the program state and the
-// syntactic diagnostics.
-pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
-    if single_threaded()
-        || crate::tracing::get().is_some()
-        || std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
-    {
-        return;
+#[derive(Default)]
+pub(crate) struct EarlyBind {
+    /// Each file with its number of nodes. A file can be in it twice, and a
+    /// file that the program does not take can be in it.
+    files: Vec<(usize, Node)>,
+    /// True when a file has a syntactic diagnostic.
+    syntactic: bool,
+}
+
+impl EarlyBind {
+    /// `None` with tracing and with `GOPORT_EARLY_BIND=0`.
+    pub fn new() -> Option<Self> {
+        let on = crate::tracing::get().is_none()
+            && std::env::var_os("GOPORT_EARLY_BIND").is_none_or(|value| value != "0");
+        on.then(Self::default)
     }
-    let options = &prog().options;
-    let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
-    for file in program_files {
-        if has_syntactic_diagnostics(file, options) {
+
+    /// Adds a file of the load.
+    // PERF: this reads several cache lines of the file. The loading thread
+    // mostly waits for the parse workers then, and the binds wait for it when
+    // it does this after the load (1.4 ms for 3,000 files).
+    pub fn add(&mut self, file: &SourceFile, options: &CompilerOptions) {
+        self.syntactic = self.syntactic || has_syntactic_diagnostics(file, options);
+        self.files.push((file.node_count, file.root));
+    }
+
+    /// Starts the binds, when there are 2 bind threads for them.
+    pub fn start(self) {
+        let files = self.files.len();
+        if self.syntactic || bind_thread_count(files).min(files) < 2 {
             return;
         }
-        if file.file_bind.get().is_none() {
-            files.push(file.root);
-        }
+        let old = EARLY_BIND
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(BindThreads::start(self.files));
+        assert!(old.is_none(), "two early binds");
     }
-    if bind_thread_count(files.len()).min(files.len()) < 2 {
-        return;
-    }
-    let early = BindThreads::start(&files);
-    let old = EARLY_BIND
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .replace(early);
-    assert!(old.is_none(), "two early binds");
 }
 
 // ---------------------------------------------------------------------------
@@ -1822,7 +1844,7 @@ pub fn get_source_of_project_reference_if_output_included(file: Node) -> String 
 /// Go `compiler.NewProgram` for a config that is already parsed, in a
 /// one-program process (`tsc`, `goport`). It installs the program for the
 /// process, so call it once. `opts.host` carries the trace writer. The
-/// files start to bind when the load ends (`start_early_bind`): the caller
+/// files start to bind when the load ends (`EarlyBind`): the caller
 /// must not read their bind data before `bind_all`.
 pub fn install_new_program(
     opts: crate::frontend::compiler::ProgramOptions,
@@ -3231,7 +3253,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 /// a decorated parameter (`SourceFile::has_decorated_parameter`), so
 /// only such a file is walked. The walk reads the subtree facts of each
 /// top-level statement, which computes the facts of the whole file.
-/// `start_early_bind` uses it.
+/// `EarlyBind` uses it.
 // PORT: Go `GetSyntacticDiagnostics` filters the list (`filterAndSortDiagnostics`
 // drops some unnecessary-code suggestions of a mapped file). This does not,
 // so it can be true where Go's list is empty; then a program only binds late.
@@ -3284,7 +3306,7 @@ fn get_additional_js_syntactic_diagnostics(
 
 // Go: compiler/program.go:816 GetBindDiagnostics
 // PORT: Go binds one file when given one. This binds every file: bind
-// threads can be at work on the files (`start_early_bind`).
+// threads can be at work on the files (`EarlyBind`).
 pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     bind_all();
     collect_diagnostics(source_file, &mut |file| {
@@ -4902,7 +4924,7 @@ mod tests {
         assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 3, 3]), 3);
     }
 
-    // bindgap1: the threads of an early bind (`start_early_bind`) bind every
+    // bindgap1: the threads of an early bind (`EarlyBind`) bind every
     // file, and no file has its binder output until the join
     // (`BindThreads::finish`). Without the join no file is bound.
     #[test]
@@ -4916,7 +4938,7 @@ mod tests {
         for release in [true, false] {
             with_small_program("goport-bind-held", 3, &files, move |program| {
                 let roots: Vec<Node> = program.source_files().map(|file| file.root).collect();
-                let mut threads = BindThreads::start(&roots);
+                let mut threads = BindThreads::start(with_node_counts(&roots));
                 assert_eq!(threads.threads.len(), 2);
                 // Every file is bound, and none has its output.
                 while threads.threads.iter().any(|thread| !thread.is_finished()) {

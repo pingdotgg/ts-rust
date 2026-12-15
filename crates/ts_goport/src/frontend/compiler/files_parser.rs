@@ -420,6 +420,8 @@ pub struct FilesParser {
     workers: Option<Arc<PrefetchShared>>,
     /// The number of `data` entries that wait for a parse worker.
     waits: usize,
+    /// The loaded files, when they bind at the end of the load.
+    pub(super) early_bind: Option<crate::program::EarlyBind>,
     /// The hashes of the loaded paths in lower case.
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
@@ -441,6 +443,7 @@ impl FilesParser {
             single_threaded,
             workers: None,
             waits: 0,
+            early_bind: None,
             case_hashes: FxHashSet::default(),
             may_differ_in_case: false,
             load_stats: None,
@@ -888,6 +891,11 @@ impl FilesParser {
             let mut load_sub_tasks = start_sub_tasks;
             if !self.tasks[task].loaded {
                 self.tasks[task].load(loader);
+                if let Some(early_bind) = &mut self.early_bind
+                    && let Some(file) = &self.tasks[task].file
+                {
+                    early_bind.add(file, loader.opts.config.compiler_options());
+                }
                 let case_hash = self.tasks[task].case_hash;
                 self.may_differ_in_case |= !self.case_hashes.insert(case_hash);
                 if self.tasks[task].redirected {
