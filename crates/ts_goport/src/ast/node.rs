@@ -202,12 +202,13 @@ static NODE_IDS: Ids = Ids::new();
 
 thread_local! {
     /// The ids for nodes that mostly link to a symbol, to a signature, and to
-    /// a type.
-    // PERF: the links of a checker are in one table for each of the three
+    /// a type, and for literals.
+    // PERF: the links of a checker are in one table for each of the four
     // (`checker/links.rs`). With one block for all nodes, each table would
     // have memory for each id.
-    static ID_BLOCKS: [IdBlock; 3] = const { [const { IdBlock::new((0, 0)) }; 3] };
+    static ID_BLOCKS: [IdBlock; BLOCKS] = const { [const { IdBlock::new((0, 0)) }; BLOCKS] };
 }
+const BLOCKS: usize = 4;
 
 /// The number of the block for a node of this kind.
 #[inline]
@@ -215,10 +216,9 @@ fn id_block(kind: SyntaxKind) -> usize {
     match kind {
         SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => 0,
         SyntaxKind::CallExpression | SyntaxKind::NewExpression | SyntaxKind::Decorator => 1,
-        // The table of signatures has the types of literals too.
         SyntaxKind::StringLiteral
         | SyntaxKind::NoSubstitutionTemplateLiteral
-        | SyntaxKind::NumericLiteral => 1,
+        | SyntaxKind::NumericLiteral => 3,
         _ if is_function_like_kind(kind) => 1,
         _ => 2,
     }
@@ -274,7 +274,7 @@ pub struct FileIds(Vec<u32>);
 
 /// The ids for `FileIds` while the parser makes the nodes, as `ID_BLOCKS`.
 #[derive(Default)]
-pub(super) struct NewFileIds([OwnedIds; 3]);
+pub(super) struct NewFileIds([OwnedIds; BLOCKS]);
 
 impl NewFileIds {
     /// Gives a new node its id.

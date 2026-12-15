@@ -1158,21 +1158,18 @@ pub fn to_any<T: Shaped<Json> + Send + 'static>(v: T) -> Option<AnyValue> {
 }
 
 /// Go's cast of a type to the struct of `kind`. The client names the type, so
-/// it can have any kind. The casts of `TypeId` check only in debug builds.
-fn cast_type(t: TypeId, kind: TypeKind) -> TypeId {
+/// it can have any kind.
+// Go: checker/types.go:820 castType
+pub(super) fn cast_type(t: TypeId, kind: TypeKind) -> TypeId {
     if t.kind() != kind {
-        crate::core::go_panic(format!(
-            "interface conversion: checker.TypeData is *checker.{}, not *checker.{}",
-            t.kind().go_struct_name(),
-            kind.go_struct_name()
-        ));
+        crate::core::go_panic("Invalid type cast".to_string());
     }
     t
 }
 
 /// Go `t.AsInterfaceType()` for a field read. Go's cast of a type of another
 /// kind is nil, and the read panics.
-fn cast_interface_type(t: TypeId) -> TypeId {
+pub(super) fn cast_interface_type(t: TypeId) -> TypeId {
     if !t.kind().is_interface() {
         crate::core::go_nil_dereference();
     }
