@@ -58,6 +58,17 @@ pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId)
 /// A call of `invoke_once`. The state of the walk is that of the key.
 pub type InferenceCall = (InferenceKey, InferenceAction);
 
+/// An `InferenceCall` with the address of its action.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ActionKey(InferenceKey, usize);
+
+impl FlatKey for ActionKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        self.0.flat_hash() ^ self.1 as u64
+    }
+}
+
 /// `Checker::infer_memo`.
 #[derive(Default)]
 pub struct InferMemo {
@@ -67,7 +78,7 @@ pub struct InferMemo {
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
     /// A call to the calls that its action made: a range of `calls`.
-    actions: FxHashMap<InferenceCall, (u32, u32)>,
+    actions: ClearMap<ActionKey, (u32, u32)>,
     calls: Vec<InferenceCall>,
     /// The `ConstTypeVariableMemo::overwrites` of `actions`.
     overwrites: u32,
@@ -218,7 +229,8 @@ impl Checker {
             self.infer_memo.overwrites = overwrites;
             self.infer_memo.actions.clear();
         }
-        if let Some(&(start, end)) = self.infer_memo.actions.get(&call) {
+        let action_key = ActionKey(key, action as usize);
+        if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
                 (n.priority, n.contravariant, n.bivariant) =
@@ -238,7 +250,8 @@ impl Checker {
                 let memo = &mut self.infer_memo;
                 let first = memo.calls.len() as u32;
                 memo.calls.extend_from_slice(&n.calls[start..]);
-                memo.actions.insert(call, (first, memo.calls.len() as u32));
+                let calls = (first, memo.calls.len() as u32);
+                memo.actions.insert(action_key, calls);
             }
             n.calls.truncate(start);
         }

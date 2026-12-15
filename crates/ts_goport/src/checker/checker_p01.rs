@@ -736,78 +736,25 @@ fn nil_iteration_types_resolver() -> Rc<IterationTypesResolver> {
 /// The instantiation cache of one active mapper (an entry of Go
 /// `activeTypeMappersCaches`, keyed by a `keyBuilder` hash).
 // PERF: Go hashes a key with no alias from the type id and a 0 byte, a
-// bijection of the id, so `plain` keys it by the type id itself, in a
-// `FlatMap` with 8-byte entries (the key and value share a cache line). A
-// key with an alias stays a hashed key in `aliased`. The maps are never
-// iterated, so their layout cannot change any output.
+// bijection of the id, so `plain` keys it by the type id itself. A key with
+// an alias stays a hashed key in `aliased`. The maps are never iterated, so
+// their layout cannot change any output.
 #[derive(Default)]
 pub struct ActiveMapperCache {
-    /// Written only through `insert_plain` and `clear_plain`, so
-    /// `plain_keys` stays in sync.
-    plain: FlatMap<TypeId, TypeId>,
-    /// The first keys put in `plain` since it was last empty, up to the
-    /// inline size. The list never spills to the heap.
-    plain_keys: smallvec::SmallVec<[TypeId; 8]>,
-    pub aliased: CacheKeyMap<TypeId>,
+    pub plain: ClearMap<TypeId, TypeId>,
+    pub aliased: ClearMap<CacheHashKey, TypeId>,
 }
 
 impl ActiveMapperCache {
-    #[inline]
-    #[must_use]
-    pub fn get_plain(&self, key: TypeId) -> Option<&TypeId> {
-        self.plain.get(&key)
-    }
-
-    #[inline]
-    pub fn insert_plain(&mut self, key: TypeId, value: TypeId) {
-        if self.plain.insert(key, value).is_none()
-            && self.plain_keys.len() < self.plain_keys.inline_size()
-        {
-            self.plain_keys.push(key);
-        }
-    }
-
-    /// Whether both maps are empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.plain.len() == 0 && self.aliased.is_empty()
+        self.plain.is_empty() && self.aliased.is_empty()
     }
 
-    /// Empties `plain` and keeps its table for reuse.
-    ///
-    /// PERF: most calls find `plain` empty, so that test is inline and the
-    /// rest is out of line (`clear_plain_keys`). The test is exact:
-    /// `plain_keys` holds only keys of `plain`, so it is empty too.
     #[inline]
-    pub fn clear_plain(&mut self, drop_sparse: bool) {
-        if self.plain.len() == 0 {
-            return;
-        }
-        self.clear_plain_keys(drop_sparse);
-    }
-
-    /// `clear_plain` for a `plain` with keys.
-    ///
-    /// PERF: a popped mapper often leaves a few keys in a large table. When
-    /// every key is in `plain_keys`, only those keys are removed, instead of
-    /// a reset of every slot. Else, with `drop_sparse`, a table of more than
-    /// 256 keys that is less than 1/8 full is dropped, because a clear costs
-    /// time in the table size, and any other table is cleared.
-    #[inline(never)]
-    fn clear_plain_keys(&mut self, drop_sparse: bool) {
-        let plain = &mut self.plain;
-        if plain.len() == self.plain_keys.len() {
-            for key in self.plain_keys.drain(..) {
-                plain.remove(&key);
-            }
-            return;
-        }
-        self.plain_keys.clear();
-        if drop_sparse && plain.capacity() > 256 && plain.len() < plain.capacity() / 8 {
-            *plain = FlatMap::default();
-        } else {
-            plain.clear();
-        }
+    pub fn clear(&mut self) {
+        self.plain.clear();
+        self.aliased.clear();
     }
 }
 

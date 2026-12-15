@@ -2,9 +2,8 @@
 //! of the checker: the results of a `Relation`, `Checker::instantiations` and
 //! the other tables that find a type by its content, `Checker::cached_types`
 //! and `InferenceStack::top`. An `FxHashMap` runs code that does not know its
-//! types (`crates/vendor`), so a lookup costs more there.
-//! `InferenceState::visited` has its own map of this kind
-//! (`InferenceVisitedMap`).
+//! types (`crates/vendor`), so a lookup costs more there. `ClearMap` is the
+//! map of this kind for a cache that is emptied often.
 //!
 //! All slots are `(key, value)` pairs in one array, with linear probing and a
 //! power-of-two capacity. A probe reads the key from the same cache line as
@@ -134,24 +133,33 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     }
 
     /// The slot of `key`, and whether `key` is new there.
+    // PERF: always inlined, because a call costs as much as the search.
+    #[inline(always)]
     fn place(&mut self, key: K) -> (usize, bool) {
-        if self.used == self.max_used() {
-            self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
-        }
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        loop {
-            let slot = &mut self.slots[i];
-            if slot.0 == key {
-                return (i, false);
+        if !self.slots.is_empty() {
+            let max_used = self.max_used();
+            let mask = self.slots.len() - 1;
+            let mut i = (key.flat_hash() as usize) & mask;
+            loop {
+                let slot = &mut self.slots[i];
+                if slot.0 == key {
+                    return (i, false);
+                }
+                if slot.0 == K::default() {
+                    if self.used < max_used {
+                        slot.0 = key;
+                        self.used += 1;
+                        return (i, true);
+                    }
+                    break;
+                }
+                i = (i + 1) & mask;
             }
-            if slot.0 == K::default() {
-                slot.0 = key;
-                self.used += 1;
-                return (i, true);
-            }
-            i = (i + 1) & mask;
         }
+        // The key is absent and the table is empty or full to its load.
+        self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
+        self.used += 1;
+        (self.insert_absent(key, V::default()), true)
     }
 
     /// Removes a key. Returns its value, like `HashMap::remove`.
@@ -246,13 +254,24 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     #[cold]
     fn rehash(&mut self, new_len: usize) {
         let old = std::mem::replace(&mut self.slots, empty_slots(new_len));
-        self.used = 0;
-        for &(key, value) in &*old {
-            if key != K::default() {
-                let (i, _) = self.place(key);
-                self.slots[i].1 = value;
+        for &(k, v) in &*old {
+            if k != K::default() {
+                self.insert_absent(k, v);
             }
         }
+    }
+
+    /// Writes a key that is not in `slots` into its first empty slot. The
+    /// caller keeps `used` and makes sure an empty slot exists.
+    #[inline]
+    fn insert_absent(&mut self, key: K, value: V) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut i = (key.flat_hash() as usize) & mask;
+        while self.slots[i].0 != K::default() {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = (key, value);
+        i
     }
 }
 
@@ -266,6 +285,150 @@ fn slots_for(n: usize) -> usize {
 
 fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Box<[(K, V)]> {
     vec![(K::default(), V::default()); len].into_boxed_slice()
+}
+
+/// A `FlatMap` for a cache that is emptied often. Each slot keeps the
+/// generation that wrote it, and a slot of another generation is empty. So
+/// `clear` starts a new generation and writes no slot. The map keeps the slots
+/// of its largest use: on T3 server a `FlatMap::clear` of
+/// `InferenceState::visited` wrote 454 slots for 5 keys on average.
+pub struct ClearMap<K, V> {
+    /// Empty until the first insert; else a power of two.
+    slots: Box<[ClearSlot<K, V>]>,
+    /// Keys of the current generation.
+    used: usize,
+    /// Never 0: new slots have generation 0, so they are empty.
+    pub(crate) generation: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClearSlot<K, V> {
+    key: K,
+    value: V,
+    generation: u32,
+}
+
+impl<K, V> Default for ClearMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Box::default(),
+            used: 0,
+            generation: 1,
+        }
+    }
+}
+
+impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
+    #[inline]
+    #[must_use]
+    pub fn get(&self, key: &K) -> Option<V> {
+        if self.used == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = (key.flat_hash() as usize) & mask;
+        loop {
+            let slot = &self.slots[i];
+            if slot.generation != self.generation {
+                return None;
+            }
+            if slot.key == *key {
+                return Some(slot.value);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// Inserts or overwrites. The table grows before it is half full.
+    #[inline]
+    pub fn insert(&mut self, key: K, value: V) {
+        let generation = self.generation;
+        if !self.slots.is_empty() {
+            let max_used = self.slots.len() / 2;
+            let mask = self.slots.len() - 1;
+            let mut i = (key.flat_hash() as usize) & mask;
+            loop {
+                let slot = &mut self.slots[i];
+                if slot.generation != generation {
+                    if self.used < max_used {
+                        *slot = ClearSlot {
+                            key,
+                            value,
+                            generation,
+                        };
+                        self.used += 1;
+                        return;
+                    }
+                    break;
+                }
+                if slot.key == key {
+                    slot.value = value;
+                    return;
+                }
+                i = (i + 1) & mask;
+            }
+        }
+        // The key is absent and the table is empty or full to its load.
+        self.grow();
+        self.insert_absent(ClearSlot {
+            key,
+            value,
+            generation,
+        });
+        self.used += 1;
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.used
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.used == 0
+    }
+
+    /// Removes all keys: the slots of the old generation become empty.
+    #[inline]
+    pub fn clear(&mut self) {
+        if self.used == 0 {
+            return;
+        }
+        self.used = 0;
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            // After 2^32 - 1 clears, old slots would match a generation again.
+            self.slots.fill(ClearSlot::default());
+            self.generation = 1;
+        }
+    }
+
+    /// Doubles the slot count and puts back the keys of this generation.
+    #[cold]
+    fn grow(&mut self) {
+        let len = (self.slots.len() * 2).max(MIN_SLOTS);
+        let new = vec![ClearSlot::default(); len].into_boxed_slice();
+        let old = std::mem::replace(&mut self.slots, new);
+        for &slot in &*old {
+            if slot.generation == self.generation {
+                self.insert_absent(slot);
+            }
+        }
+    }
+
+    /// Writes a slot whose key is absent into the first empty slot of its
+    /// probe run. The caller keeps `used` and makes sure an empty slot exists.
+    #[inline]
+    fn insert_absent(&mut self, slot: ClearSlot<K, V>) {
+        let mask = self.slots.len() - 1;
+        let mut i = (slot.key.flat_hash() as usize) & mask;
+        while self.slots[i].generation == self.generation {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = slot;
+    }
 }
 
 #[cfg(test)]

@@ -1790,10 +1790,10 @@ impl Checker {
             let cache_index = index as usize;
             let cache = &self.active_type_mappers_caches[cache_index];
             let cached = match &alias_key {
-                None => cache.get_plain(t),
+                None => cache.plain.get(&t),
                 Some(key) => cache.aliased.get(key),
             };
-            if let Some(&cached_type) = cached {
+            if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
                 self.infer_memo.unsettled += 1;
                 return cached_type;
@@ -1816,10 +1816,8 @@ impl Checker {
             Some((cache_index, alias_key)) => {
                 let cache = &mut self.active_type_mappers_caches[cache_index];
                 match alias_key {
-                    None => cache.insert_plain(t, result),
-                    Some(key) => {
-                        cache.aliased.insert(key, result);
-                    }
+                    None => cache.plain.insert(t, result),
+                    Some(key) => cache.aliased.insert(key, result),
                 }
             }
         }
@@ -1922,15 +1920,7 @@ impl Checker {
     pub fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
-        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        cache.clear_plain(true);
-        // The same rule as for `plain` with keys that were not recorded.
-        let aliased = &mut cache.aliased;
-        if aliased.capacity() > 256 && aliased.len() < aliased.capacity() / 8 {
-            *aliased = CacheKeyMap::default();
-        } else {
-            aliased.clear();
-        }
+        self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
     // Go: checker/checker.go:22697 findActiveMapper
@@ -1954,8 +1944,7 @@ impl Checker {
                 .all(ActiveMapperCache::is_empty)
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
-            cache.clear_plain(false);
-            cache.aliased.clear();
+            cache.clear();
         }
     }
 
