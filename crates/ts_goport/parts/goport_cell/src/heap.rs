@@ -289,6 +289,8 @@ pub(crate) fn out_of_memory() -> ! {
 /// address 0 is memory that nothing uses.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
+    #[cfg(target_os = "linux")]
+    crate::thp::before_main();
     region::reserve();
     if region_pages(1 + OWNER_PAGES + KNOWN_PAGES) != 0 {
         fail(&format_args!(
