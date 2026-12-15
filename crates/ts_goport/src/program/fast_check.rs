@@ -468,7 +468,7 @@ impl Pass {
         let file = self.files[i];
         checker.limit_decides = false;
         checker.first_file_decides = false;
-        checker.unsettled.clear();
+        checker.unsettled = None;
         let mut answer = self.ask(checker, file, check);
         let (limit, first) = (checker.limit_decides, checker.first_file_decides);
         if first && !is_new {

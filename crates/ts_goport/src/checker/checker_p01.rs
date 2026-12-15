@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::shared_rules::{RulesOfMode, SharedRules};
+use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
@@ -814,7 +814,7 @@ pub struct Checker {
     pub first_file_decides: bool,
     /// Fast mode, not in Go: the comparisons that end in two ways, in the
     /// check of the current file (`Checker::settle_doubt`).
-    pub unsettled: FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>,
+    pub unsettled: Option<Box<Unsettled>>,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -1090,7 +1090,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
-            unsettled: FxHashMap::default(),
+            unsettled: None,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

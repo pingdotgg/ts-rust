@@ -153,10 +153,14 @@ impl ExpandingFlags {
         self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
     }
 
-    /// The flags when the unsure ones are set.
+    /// The flag for this unsure one (or `NONE`) in this run of a comparison.
+    #[inline]
     #[must_use]
-    pub fn with_unsure(self) -> ExpandingFlags {
-        ExpandingFlags((self.0 | self.0 >> 2) & 3)
+    pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
+        if self != ExpandingFlags::NONE && doubt.as_ref().is_some_and(|doubt| doubt.is_nested) {
+            return ExpandingFlags(self.0 >> 2);
+        }
+        self
     }
 }
 
@@ -166,15 +170,27 @@ impl InferencePriority {
     pub const UNSURE: InferencePriority = InferencePriority(-2);
 }
 
+/// The results that a comparison found in its two runs, when they are not the
+/// same (`Checker::settle_doubt`).
+pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
+
 /// The comparison of a relater depends on an open question
 /// (`Checker::settle_doubt`).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Doubt {
     /// The answer that this run takes.
     pub is_nested: bool,
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
+}
+
+impl Doubt {
+    #[cold]
+    #[inline(never)]
+    fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        self.results.insert(key, result);
+    }
 }
 
 /// True when `a` and `b` print the same.
@@ -303,15 +319,16 @@ impl Checker {
         self.first_file_decides |= self.shared_rules.creators;
     }
 
-    /// The end of the outermost comparison `compare` with the relater `r`. It
-    /// has met an open question: only the first creator of a type decides if
-    /// that type is nested too deep (`ExpandingFlags::is_unsure`).
+    /// The end of the outermost comparison with the relater `r`. It has met an
+    /// open question: only the first creator of a type decides if that type is
+    /// nested too deep (`ExpandingFlags::is_unsure`).
     ///
     /// Go takes types that are nested too deep as related and does not look
     /// at them. So the more of them there are, the more types are related. The
-    /// first run took "no" as the answer of each question, a second one takes
-    /// "yes". When both end with the same answer, flags and error, the
-    /// comparison ends so for each creator. Else the first file decides.
+    /// first run took "no" as the answer of each question. A second one,
+    /// `compare`, takes "yes". When both end with the same answer, flags and
+    /// error, the comparison ends so for each creator. Else the first file
+    /// decides.
     ///
     /// A result inside of them that is not the same stays open
     /// (`Checker::unsettled`): who asks for it has an open question, too. A
@@ -327,19 +344,24 @@ impl Checker {
         compare: impl FnOnce(&mut Checker) -> Ternary,
     ) {
         let take = |r: &mut Relater, next| {
-            let results = std::mem::replace(&mut r.doubt, next).map(|doubt| doubt.results);
+            let doubt = std::mem::replace(&mut r.doubt, next).unwrap_or_default();
             let error = ErrorState {
                 error_chain: r.error_chain.take(),
                 related_info: std::mem::take(&mut r.related_info),
             };
-            (results.unwrap_or_default(), error)
-        };
-        let nested = Doubt {
-            is_nested: true,
-            ..Doubt::default()
+            (doubt.results, error)
         };
         let flags = std::mem::replace(&mut self.reliability_flags, flags_before);
-        let (first, error) = take(&mut r.borrow_mut(), Some(Box::new(nested)));
+        let (first, error) = {
+            let rb = &mut *r.borrow_mut();
+            let size = self.relation_of(rb.kind).borrow().size();
+            rb.relation_count = (16_000_000 - size) / 8;
+            let nested = Doubt {
+                is_nested: true,
+                ..Doubt::default()
+            };
+            take(rb, Some(Box::new(nested)))
+        };
         let other_answer = compare(self);
         let rb = &mut *r.borrow_mut();
         let (second, other_error) = take(rb, None);
@@ -351,17 +373,19 @@ impl Checker {
         }
         self.reliability_flags = flags;
         (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
+        let mut unsettled = self.unsettled.take().unwrap_or_default();
         let only_second = second.keys().filter(|&key| !first.contains_key(key));
         for &key in first.keys().chain(only_second) {
-            let [mut fewest, mut most] = self.unsettled.remove(&(rb.kind, key)).unwrap_or_default();
+            let [mut fewest, mut most] = unsettled.remove(&(rb.kind, key)).unwrap_or_default();
             fewest = first.get(&key).copied().unwrap_or(fewest);
             most = second.get(&key).copied().unwrap_or(most);
             if fewest == most {
                 let _ = self.set(Related(rb.kind, key), fewest);
             } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
-                self.unsettled.insert((rb.kind, key), [fewest, most]);
+                unsettled.insert((rb.kind, key), [fewest, most]);
             }
         }
+        self.unsettled = Some(unsettled);
     }
 
     /// The result for `key` in this run of the relater `r`. `known` is the one
@@ -379,7 +403,9 @@ impl Checker {
         if let Some(&result) = own {
             return result;
         }
-        let Some(&[fewest, most]) = self.unsettled.get(&(rb.kind, key)) else {
+        let unsettled = self.unsettled.as_ref();
+        let Some(&[fewest, most]) = unsettled.and_then(|results| results.get(&(rb.kind, key)))
+        else {
             return known;
         };
         let result = if rb.doubt.get_or_insert_default().is_nested {
@@ -492,19 +518,20 @@ impl Checker {
         origin_of_reference(target) == Some(origin)
     }
 
-    /// Go `relation.set(key, result)` for a result that the relater `r` has
-    /// found. In a doubt only its run knows it.
+    /// Go `relation.set(key, result)` for a result of a comparison. In a doubt
+    /// only this run knows it.
     #[inline]
     pub fn keep_relation(
         &mut self,
-        r: &mut Relater,
+        doubt: &mut Option<Box<Doubt>>,
+        kind: RelationKind,
         key: RelationKey,
         result: RelationComparisonResult,
     ) {
-        if let Some(doubt) = &mut r.doubt {
-            doubt.results.insert(key, result);
+        if let Some(doubt) = doubt {
+            doubt.keep(key, result);
         } else {
-            let _ = self.set(Related(r.kind, key), result);
+            let _ = self.set(Related(kind, key), result);
         }
     }
 

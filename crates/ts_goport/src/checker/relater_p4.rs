@@ -623,9 +623,9 @@ impl Checker {
         recursion_flags: RecursionFlags,
     ) -> Ternary {
         // PORT: perf. One borrow of `r` for `overflow` and the relation.
-        let (overflow, kind, in_doubt) = {
+        let (overflow, kind) = {
             let rb = r.borrow();
-            (rb.overflow, rb.kind, rb.doubt.is_some())
+            (rb.overflow, rb.kind)
         };
         if overflow {
             // Note that stack depth overflows can cause _any_ relation involving structured types to become false, so it is
@@ -650,7 +650,7 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
-        if in_doubt || !self.unsettled.is_empty() {
+        if self.unsettled.is_some() {
             entry = self.related_in_doubt(r, id, entry);
         }
         if entry != RelationComparisonResult::NONE {
@@ -750,8 +750,8 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
                 } else {
-                    rb.expanding_flags |=
-                        self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
+                    let unsure = self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
+                    rb.expanding_flags |= unsure.answer(&rb.doubt);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -766,12 +766,9 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
                 } else {
-                    rb.expanding_flags |=
-                        self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
+                    let unsure = self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
+                    rb.expanding_flags |= unsure.answer(&rb.doubt);
                 }
-            }
-            if rb.doubt.as_ref().is_some_and(|doubt| doubt.is_nested) {
-                rb.expanding_flags = rb.expanding_flags.with_unsure();
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
@@ -831,6 +828,7 @@ impl Checker {
                     || propagating_variance_flags != RelationComparisonResult::NONE)
             {
                 rb.doubt.get_or_insert_default();
+                self.unsettled.get_or_insert_default();
             }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
         };
@@ -855,7 +853,7 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if !(report_errors && self.has_frames()) {
                 let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
-                self.keep_relation(&mut rb, id, failed);
+                self.keep_relation(&mut rb.doubt, kind, id, failed);
             }
             rb.relation_count -= 1;
             drop(rb);
@@ -866,6 +864,7 @@ impl Checker {
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
+    #[inline(always)]
     pub fn reset_maybe_stack(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -878,9 +877,9 @@ impl Checker {
         let rb = &mut *guard;
         let maybe_start = maybe_start as usize;
         if mark_all_as_succeeded {
-            for i in maybe_start..rb.maybe_keys.len() {
+            for &(key, _) in &rb.maybe_keys[maybe_start..] {
                 let succeeded = RelationComparisonResult::SUCCEEDED | propagating_variance_flags;
-                self.keep_relation(rb, rb.maybe_keys[i].0, succeeded);
+                self.keep_relation(&mut rb.doubt, rb.kind, key, succeeded);
                 rb.relation_count -= 1;
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {

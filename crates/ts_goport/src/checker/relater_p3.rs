@@ -1474,6 +1474,8 @@ impl Relater {
     // PORT: perf. Replaces the `maybeKeysSet.Delete` calls and the
     // `maybeKeys[:maybeStart]` cut of Go resetMaybeStack (relater.go:3201).
     // A cut to the scan limit or less clears the set in one step.
+    // `inline(always)`: else it is a call, 0.1% of all instructions.
+    #[inline(always)]
     pub fn truncate_maybe_keys(&mut self, maybe_start: usize) {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
             clear_maybe_keys_set(&mut self.maybe_keys_set);
@@ -1571,7 +1573,7 @@ impl Checker {
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
-        *doubt = None;
+        debug_assert!(doubt.is_none());
     }
 }
 
