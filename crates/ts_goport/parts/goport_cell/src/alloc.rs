@@ -1613,10 +1613,12 @@ mod tests {
         // SAFETY: the memory was mapped just now.
         unsafe { other.write(7) };
         let mut random = Random(5);
-        let blocks: Vec<_> = (0..64)
-            .map(|_| Block::new(2 << 20, 8, &mut random))
-            .collect();
-        assert!(blocks.iter().any(|block| block.p > other));
+        let mut blocks: Vec<Block> = Vec::new();
+        // What other tests freed is used first.
+        while blocks.last().is_none_or(|block| block.p < other) {
+            assert!(blocks.len() < 1000, "the region did not go on");
+            blocks.push(Block::new(2 << 20, 8, &mut random));
+        }
         drop(blocks);
         // SAFETY: as above.
         assert_eq!(unsafe { other.read() }, 7);
