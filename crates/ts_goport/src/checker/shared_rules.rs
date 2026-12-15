@@ -163,6 +163,8 @@ impl Checker {
     #[inline]
     pub fn known_instantiation(&mut self, known: Instantiation) -> TypeId {
         if known.depth > 0 {
+            // A kept answer (`Checker::effects`) would not count it again.
+            self.infer_memo.unsettled += 1;
             let depth = self.instantiation_stack.len() + usize::from(known.depth);
             self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
             if depth > 100 {
