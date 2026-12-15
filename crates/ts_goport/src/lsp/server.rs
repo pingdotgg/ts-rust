@@ -2978,6 +2978,154 @@ pub fn handlers() -> &'static HandlerMap {
     &HANDLERS
 }
 
+/// What a handler function can use, beside its params.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    s: &'a Rc<Server>,
+    ctx: &'a Context,
+    req: &'a Rc<lsproto::RequestMessage>,
+    ls: Option<&'a ls::LanguageService>,
+    projects: Option<&'a dyn ls::CrossProjectOrchestrator>,
+}
+
+/// The result of a handler function. A notification has no value.
+type Reply = Result<Option<Box<dyn AnyValue>>, GoError>;
+
+/// The part of a handler that depends on the type of its params: it decodes
+/// them. All handlers of a kind share the rest (`sync_handler`,
+/// `document_handler`, ...).
+trait Spec: Send + Sync {
+    fn decode(&self, req: &lsproto::RequestMessage) -> Result<Box<dyn Bound>, GoError>;
+}
+
+/// The function of a handler with its decoded params.
+trait Bound {
+    fn uri(&self) -> lsproto::DocumentUri;
+    fn run(&self, call: Call) -> Reply;
+}
+
+/// The function of a handler, the document of its params, and the params:
+/// `()` before the decode (`Spec`), `Req` after it (`Bound`).
+struct Typed<Req, P, F> {
+    uri: fn(&Req) -> lsproto::DocumentUri,
+    run: F,
+    params: P,
+}
+
+impl<Req, F> Spec for Typed<Req, (), F>
+where
+    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
+    F: Fn(Call, &Req) -> Reply + Copy + Send + Sync + 'static,
+{
+    fn decode(&self, req: &lsproto::RequestMessage) -> Result<Box<dyn Bound>, GoError> {
+        Ok(Box::new(Typed {
+            uri: self.uri,
+            run: self.run,
+            params: lsproto::unmarshal_params::<Req>(req)?,
+        }))
+    }
+}
+
+impl<Req, F: Fn(Call, &Req) -> Reply> Bound for Typed<Req, Req, F> {
+    fn uri(&self) -> lsproto::DocumentUri {
+        (self.uri)(&self.params)
+    }
+
+    fn run(&self, call: Call) -> Reply {
+        (self.run)(call, &self.params)
+    }
+}
+
+/// A `Spec` of a request with no document.
+fn spec<Req, F>(run: F) -> Box<dyn Spec>
+where
+    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
+    F: Fn(Call, &Req) -> Reply + Copy + Send + Sync + 'static,
+{
+    Box::new(Typed {
+        uri: |_: &Req| lsproto::DocumentUri::default(),
+        run,
+        params: (),
+    })
+}
+
+/// A `Spec` of a request on a document.
+fn document_spec<Req, F>(run: F) -> Box<dyn Spec>
+where
+    Req: HasTextDocumentURI + crate::frontend::json::UnmarshalerFrom + Default + 'static,
+    F: Fn(Call, &Req) -> Reply + Copy + Send + Sync + 'static,
+{
+    Box::new(Typed {
+        uri: Req::text_document_uri,
+        run,
+        params: (),
+    })
+}
+
+fn reply<Resp: AnyValue>(resp: Result<Resp, GoError>) -> Reply {
+    Ok(Some(Box::new(resp?)))
+}
+
+impl<'a> Call<'a> {
+    /// The language service of a request on a document.
+    fn ls(self) -> &'a ls::LanguageService {
+        self.ls.expect("a document request has a language service")
+    }
+
+    /// Sends the value of a handler function, unless the request is canceled.
+    fn send(self, reply: Reply) -> Result<(), GoError> {
+        let resp = reply?;
+        if let Some(err) = self.ctx.err() {
+            return Err(err);
+        }
+        match resp {
+            Some(resp) => self.s.shared.send_result(self.req.id.clone(), resp),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A handler with no async part. Only the method `first` can come before the
+/// session exists.
+fn sync_handler(first: lsproto::Method, spec: Box<dyn Spec>) -> Handler {
+    Box::new(move |s, ctx, req| {
+        if s.session.borrow().is_none() && req.method != first {
+            return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
+        }
+
+        let call = Call {
+            s,
+            ctx,
+            req,
+            ls: None,
+            projects: None,
+        };
+        call.send(spec.decode(req)?.run(call))?;
+        Ok(None)
+    })
+}
+
+/// The async part of a handler: sends the value of `run`. It owns what `run`
+/// captures until the response is sent.
+fn async_work(
+    s: &Rc<Server>,
+    ctx: &Context,
+    req: &Rc<lsproto::RequestMessage>,
+    mut run: Box<dyn FnMut(Call) -> Reply>,
+) -> Option<AsyncWork> {
+    let (s, ctx, req) = (s.clone(), ctx.clone(), req.clone());
+    Some(Box::new(move || {
+        let call = Call {
+            s: &s,
+            ctx: &ctx,
+            req: &req,
+            ls: None,
+            projects: None,
+        };
+        s.recover_guard(&req, || Ok(()), || call.send(run(call)))
+    }))
+}
+
 // Go: server.go:1337 registerNotificationHandler
 // PORT: Go `fn func(*Server, context.Context, Req) error`. `Req` is a
 // pointer type (or `NoParams`), so the handler gets `Option<&Req>` (`None`
@@ -2990,25 +3138,10 @@ pub fn register_notification_handler<
     info: lsproto::NotificationInfo<Req>,
     fn_: fn(&Rc<Server>, &Context, Option<&Req>) -> Result<(), GoError>,
 ) {
+    let spec = spec(move |c, params: &Req| fn_(c.s, c.ctx, Some(params)).map(|()| None));
     handlers.insert(
         info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZED {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
-
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                fn_(s, ctx, Some(&params))?;
-                match ctx.err() {
-                    Some(err) => Err(err),
-                    None => Ok(None),
-                }
-            },
-        ),
+        sync_handler(lsproto::Method::INITIALIZED, spec),
     );
 }
 
@@ -3027,27 +3160,8 @@ pub fn register_request_handler<
         &Rc<lsproto::RequestMessage>,
     ) -> Result<Resp, GoError>,
 ) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZE {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
-
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let resp = fn_(s, ctx, Some(&params), req)?;
-                if let Some(err) = ctx.err() {
-                    return Err(err);
-                }
-                s.shared.send_result(req.id.clone(), Box::new(resp))?;
-                Ok(None)
-            },
-        ),
-    );
+    let spec = spec(move |c, params: &Req| reply(fn_(c.s, c.ctx, Some(params), c.req)));
+    handlers.insert(info.method, sync_handler(lsproto::Method::INITIALIZE, spec));
 }
 
 // Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
@@ -3062,40 +3176,26 @@ pub fn register_language_service_document_request_handler<
     info: lsproto::RequestInfo<Req, Resp>,
     fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
 ) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let ls = s
-                    .session_ref()
-                    .get_language_service(ctx, &params.text_document_uri())?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let result = fn_(&s, &ctx, &ls, &params);
-                            // After any language service request, check if new global diagnostics were
-                            // discovered during checking and push updated tsconfig diagnostics if so.
-                            s.session_ref().enqueue_publish_global_diagnostics();
-                            let resp = result?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
-                            }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+    let spec = document_spec(move |c, params: &Req| reply(fn_(c.s, c.ctx, c.ls(), params)));
+    handlers.insert(info.method, document_handler(spec));
+}
+
+fn document_handler(spec: Box<dyn Spec>) -> Handler {
+    Box::new(move |s, ctx, req| {
+        let params = spec.decode(req)?;
+        let ls = s.session_ref().get_language_service(ctx, &params.uri())?;
+        let run = move |call: Call| {
+            let result = params.run(Call {
+                ls: Some(&ls),
+                ..call
+            });
+            // After any language service request, check if new global diagnostics were
+            // discovered during checking and push updated tsconfig diagnostics if so.
+            call.s.session_ref().enqueue_publish_global_diagnostics();
+            result
+        };
+        Ok(async_work(s, ctx, req, Box::new(run)))
+    })
 }
 
 // Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
@@ -3108,65 +3208,52 @@ pub fn register_language_service_with_auto_imports_request_handler<
     info: lsproto::RequestInfo<Req, Resp>,
     fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
 ) {
-    let method = info.method.clone();
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-            let params = lsproto::unmarshal_params::<Req>(req)?;
-            let uri = params.text_document_uri();
-            let s = s.clone();
-            let ctx = ctx.clone();
-            let req = req.clone();
-            let method = method.clone();
-            let session = s.session_ref();
-            session.with_language_service_and_snapshot(
-                &ctx.clone(),
-                &uri.clone(),
-                move |language_service, snapshot| {
-                    Ok(Some(Box::new(move || {
-                        s.recover_guard(
-                            &req,
-                            || -> Result<(), GoError> { Ok(()) },
-                            || {
-                                let mut language_service = language_service;
-                                let mut result = fn_(&s, &ctx, &language_service, &params);
-                                if let Err(ls_err) = &result {
-                                    if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                        language_service = s
-                                            .session_ref()
-                                            .get_language_service_with_auto_imports(
-                                                &ctx, &snapshot, &uri,
-                                            )?;
-                                        if let Some(err) = ctx.err() {
-                                            return Err(err);
-                                        }
-                                        result = fn_(&s, &ctx, &language_service, &params);
-                                        if let Err(ls_err) = &result {
-                                            if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                                crate::core::go_panic(format!(
-                                                    "{} returned ErrNeedsAutoImports even after enabling auto imports",
-                                                    method
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                let resp = result?;
-                                if let Some(err) = ctx.err() {
-                                    return Err(err);
-                                }
-                                s.shared.send_result(req.id.clone(), Box::new(resp))
-                            },
-                        )
-                    }) as Box<dyn FnOnce() -> Result<(), GoError>>))
-                },
-            )
-        }),
-    );
+    let spec = document_spec(move |c, params: &Req| reply(fn_(c.s, c.ctx, c.ls(), params)));
+    handlers.insert(info.method, auto_imports_handler(spec));
+}
+
+fn auto_imports_handler(spec: Box<dyn Spec>) -> Handler {
+    fn needs_auto_imports(reply: &Reply) -> bool {
+        matches!(reply, Err(err) if errors::is(err, &ls::ERR_NEEDS_AUTO_IMPORTS))
+    }
+    Box::new(move |s, ctx, req| {
+        let params = spec.decode(req)?;
+        let uri = params.uri();
+        s.session_ref().with_language_service_and_snapshot(
+            ctx,
+            &uri.clone(),
+            move |mut language_service, snapshot| {
+                let run = move |call: Call| {
+                    let result = params.run(Call {
+                        ls: Some(&language_service),
+                        ..call
+                    });
+                    if !needs_auto_imports(&result) {
+                        return result;
+                    }
+                    language_service = call
+                        .s
+                        .session_ref()
+                        .get_language_service_with_auto_imports(call.ctx, &snapshot, &uri)?;
+                    if let Some(err) = call.ctx.err() {
+                        return Err(err);
+                    }
+                    let result = params.run(Call {
+                        ls: Some(&language_service),
+                        ..call
+                    });
+                    if needs_auto_imports(&result) {
+                        crate::core::go_panic(format!(
+                            "{} returned ErrNeedsAutoImports even after enabling auto imports",
+                            call.req.method
+                        ));
+                    }
+                    result
+                };
+                Ok(async_work(s, ctx, req, Box::new(run)))
+            },
+        )
+    })
 }
 
 // Go: server.go:1440 registerMultiProjectReferenceRequestHandler
@@ -3184,40 +3271,25 @@ pub fn register_multi_project_reference_request_handler<
         Option<&dyn ls::CrossProjectOrchestrator>,
     ) -> Result<Resp, GoError>,
 ) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                // !!! sheetal: multiple projects that contain the file through symlinks
-                let (default_ls, orchestrator) = s
-                    .get_language_service_and_cross_project_orchestrator(
-                        ctx,
-                        &params.text_document_uri(),
-                        req,
-                    )?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let resp = fn_(&default_ls, &ctx, &params, Some(&orchestrator))?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
-                            }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+    let spec = document_spec(move |c, params: &Req| reply(fn_(c.ls(), c.ctx, params, c.projects)));
+    handlers.insert(info.method, multi_project_handler(spec));
+}
+
+fn multi_project_handler(spec: Box<dyn Spec>) -> Handler {
+    Box::new(move |s, ctx, req| {
+        let params = spec.decode(req)?;
+        // !!! sheetal: multiple projects that contain the file through symlinks
+        let (default_ls, orchestrator) =
+            s.get_language_service_and_cross_project_orchestrator(ctx, &params.uri(), req)?;
+        let run = move |call: Call| {
+            params.run(Call {
+                ls: Some(&default_ls),
+                projects: Some(&orchestrator),
+                ..call
+            })
+        };
+        Ok(async_work(s, ctx, req, Box::new(run)))
+    })
 }
 
 // Go: server.go:1468 crossProjectOrchestrator
