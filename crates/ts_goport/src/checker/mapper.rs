@@ -123,6 +123,26 @@ impl MapperId {
         List::from_bits(self.b())
     }
 
+    /// Adds the types that this mapper gives. A mapper that makes its types
+    /// when they are asked for adds none.
+    pub fn append_targets(self, out: &mut Vec<TypeId>) {
+        if self.is_nil() {
+            return;
+        }
+        match self.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => out.push(self.target()),
+            MapperData::Array => out.extend(self.targets()),
+            MapperData::Merged | MapperData::Composite => {
+                self.m1().append_targets(out);
+                self.m2().append_targets(out);
+            }
+            MapperData::Base
+            | MapperData::Deferred
+            | MapperData::Function
+            | MapperData::Inference => {}
+        }
+    }
+
     /// Go `m1` of a `MergedTypeMapper` or a `CompositeTypeMapper`.
     #[inline(always)]
     #[must_use]

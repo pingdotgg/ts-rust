@@ -1,33 +1,71 @@
-//! The rules that a type store for all checkers needs. Not in Go.
+//! The rules that make an answer of a checker independent of time. Not in Go.
 //!
-//! A checker of Go knows only what its own files asked for, in the order of
-//! the files. When a value can be there because another file asked for it,
-//! the checker must give the same answer as without it.
+//! A checker of Go gets its files before the check starts, so it always makes
+//! the same types in the same order. In fast mode the checkers share out the
+//! files while they check (`program/fast_check.rs`), so each run makes other
+//! types first, and other values are there already. Go has answers that
+//! depend on this: which of two types is newer, whether a value is computed
+//! yet, whether a limit is reached. Each rule replaces such an answer with one
+//! that depends only on the types. Where that is not possible, the rule leaves
+//! a sign (`OrderSigns::decided`), and `fast_check` checks the program again
+//! as Go does.
+//!
+//! A type store that checkers share needs the same rules.
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
-/// The rules that are on. Without them the checker does what Go does.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SharedRules {
+macro_rules! rules {
+    ($($(#[$meta:meta])* $name:ident,)*) => {
+        /// The rules that a checker follows. All are on in fast mode. None is
+        /// on without it: then the checker does what Go does, also with ids.
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct SharedRules {
+            $($(#[$meta])* pub $name: bool,)*
+        }
+
+        impl SharedRules {
+            /// The rules in `names`, with commas between them, or `all`.
+            fn named(names: &str) -> SharedRules {
+                let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
+                SharedRules { $($name: on(stringify!($name)),)* }
+            }
+        }
+    };
+}
+
+rules! {
     /// A limit counts what a known value needed, and a result that a limit
-    /// can change is a sign for `fast_check` (`OrderSigns::decided`).
-    pub limits: bool,
+    /// can change is a sign (`Checker::reach_limit`).
+    limits,
     /// An object that is found by its content has no attribute that only its
     /// first creator decides. Where such an attribute changes a result, that
-    /// is a sign too.
-    pub creators: bool,
+    /// is a sign (`Checker::first_decides`).
+    creators,
+    /// `IsEmptyAnonymousObjectType` does not ask if the members are resolved
+    /// (`Checker::has_no_members`).
+    empty,
+    /// `getConstraintOfDistributiveConditionalType` does not ask if the type
+    /// is marked as its own restrictive instantiation
+    /// (`Checker::has_restrictive_parameter`).
+    distributive,
+    /// `checkArrayLiteral` reads the `as` clause of a mapped type, not the
+    /// name type that is made from it when somebody asks.
+    as_clause,
+    /// `getTypeForBindingElementParent` reads the type of a parameter only
+    /// when contextual typing gives it.
+    binding,
 }
 
 impl SharedRules {
-    /// The rules in `GOPORT_SHARED_RULES`: names with commas, or `all`.
-    pub fn from_env() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").unwrap_or_default();
-        let on = |name| names.split(',').any(|n| n == name || n == "all");
-        SharedRules {
-            limits: on("limits"),
-            creators: on("creators"),
-        }
+    /// The rules of a checker that is made now.
+    ///
+    /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`. With an
+    /// empty value no rule is on.
+    pub fn of_mode() -> SharedRules {
+        let names = std::env::var("GOPORT_SHARED_RULES").ok();
+        let mode = if crate::fast_mode::enabled() { "all" } else { "" };
+        SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 }
 

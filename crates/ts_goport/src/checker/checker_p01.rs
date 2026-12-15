@@ -865,6 +865,7 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
     pub order_signs: crate::program::OrderSigns,
+    /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
     /// Fast mode, not in Go: the types whose base constraint depends on a
     /// cut (`OrderSigns::cut_constraint`).
@@ -1361,7 +1362,7 @@ impl Checker {
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
-            shared_rules: SharedRules::from_env(),
+            shared_rules: SharedRules::of_mode(),
             cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
