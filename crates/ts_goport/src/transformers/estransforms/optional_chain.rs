@@ -2,6 +2,7 @@
 
 use super::contract::{TransformOptions, TransformerBox};
 use super::utilities::{TxVisitors, create_not_null_condition, impl_es_transformer};
+use crate::core::go_panic;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::utilities::is_simple_copiable_expression;
@@ -313,12 +314,33 @@ fn is_non_null_chain(node: Node) -> bool {
 fn flatten_chain(mut chain: Node) -> (Node, Vec<Node>) {
     go_assert!(!is_non_null_chain(chain));
     let mut links: Vec<Node> = vec![chain];
-    while !is_tagged_template_expression(chain) && chain.question_dot_token().is_nil() {
+    while !is_tagged_template_expression(chain) && question_dot_token(chain).is_nil() {
         chain = skip_partially_emitted_expressions(chain.expression());
         go_assert!(!is_non_null_chain(chain));
         links.insert(0, chain);
     }
+    if is_tagged_template_expression(chain) {
+        // It has a tag and no expression. Go's accessor stops.
+        go_panic("Unhandled case in Node.Expression: KindTaggedTemplateExpression".to_string());
+    }
     (chain.expression(), links)
+}
+
+/// Go `node.QuestionDotToken()`. It stops at another kind: a chain that lost
+/// its `?.` in a transform before this one has no end.
+fn question_dot_token(chain: Node) -> Node {
+    if !matches!(
+        chain.kind(),
+        SyntaxKind::PropertyAccessExpression
+            | SyntaxKind::ElementAccessExpression
+            | SyntaxKind::CallExpression
+    ) {
+        go_panic(format!(
+            "Unhandled case in Node.QuestionDotToken: {}",
+            crate::gostd::debug::kind_string(chain.kind())
+        ));
+    }
+    chain.question_dot_token()
 }
 
 // Go: transformers/estransforms/optionalchain.go:146 isCallChain
