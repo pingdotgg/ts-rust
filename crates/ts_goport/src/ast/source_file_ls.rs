@@ -24,6 +24,8 @@ pub(super) struct FileCaches {
     nodes: NodeMemory,
     /// Go `data`.
     data: FxHashMap<u64, Arc<dyn Any + Send + Sync>>,
+    /// The value of `content_hash`.
+    content_hash: Option<u128>,
 }
 
 impl SourceFile {
@@ -55,6 +57,11 @@ impl SourceFile {
         }
         let jsdocs = self.caches().js_docs.get(&node).copied();
         jsdocs.unwrap_or(NodeSlice::NIL)
+    }
+
+    /// The hash of the file that the API shows. `find` runs once for a file.
+    pub fn content_hash(&self, find: impl FnOnce() -> u128) -> u128 {
+        *self.caches().content_hash.get_or_insert_with(find)
     }
 }
 

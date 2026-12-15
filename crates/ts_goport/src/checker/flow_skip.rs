@@ -604,6 +604,8 @@ impl Checker {
                     break node.text_name();
                 }
                 SyntaxKind::ThisKeyword => break Name::default(),
+                // Only a part of an optional chain matches through it.
+                SyntaxKind::SatisfiesExpression => {}
                 // No reference matches it.
                 _ => return Some(keys),
             }

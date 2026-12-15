@@ -991,13 +991,13 @@ impl Binder<'_> {
             self.not_const_enum_only_modules.insert(symbol);
         }
         if symbol_flags.intersects(SymbolFlags::VALUE) {
-            set_value_declaration(symbol, node);
+            set_value_declaration(&self.heap, symbol, node);
         }
     }
 }
 
 // Go: binder/binder.go:2560 SetValueDeclaration
-pub fn set_value_declaration(symbol: SymbolId, node: Node) {
+pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_nil()
         || is_assignment_declaration(value_declaration) && !is_assignment_declaration(node)
@@ -1006,7 +1006,7 @@ pub fn set_value_declaration(symbol: SymbolId, node: Node) {
     {
         // Non-assignment declarations take precedence over assignment declarations and
         // non-namespace declarations take precedence over namespace declarations.
-        symbol.set_value_declaration(node);
+        symbol.set_value_declaration(heap, node);
     }
 }
 

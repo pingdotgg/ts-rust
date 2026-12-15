@@ -1,6 +1,9 @@
 //! `NameMap`: a map from names to handles that lives in the object heap.
 //! This is Go `ast.SymbolTable`: a symbol holds the 4-byte handle of its
 //! members, and a lookup of a name in a small table reads one cache line.
+//!
+//! A map that grows leaves its old blocks to the next map that grows
+//! (`Bump::block`): keep the handle of the map, not of its entries.
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
@@ -212,7 +215,8 @@ impl<V: Word> NameMap<V> {
         (Atom::of(raw::load32(entries, i * 8)), V::from_bits(value))
     }
 
-    /// The values in insert order. As for `position`.
+    /// The values in insert order. As for `position`, and only until the next
+    /// `set` of a new name.
     #[inline(always)]
     #[must_use]
     pub fn column(self) -> Column<V> {
@@ -245,7 +249,7 @@ impl<V: Word> NameMap<V> {
     #[must_use]
     pub fn iter(self) -> NameMapIter<V> {
         NameMapIter {
-            entries: raw::load32(self.0, ENTRIES),
+            map: self.0,
             next: 0,
             end: self.slots(),
             value: PhantomData,
@@ -286,7 +290,7 @@ impl<V: Word> NameMap<V> {
 /// The entries of a `NameMap`, in insert order. Entries that are added while
 /// it runs are not seen.
 pub struct NameMapIter<V> {
-    entries: u32,
+    map: u32,
     next: usize,
     end: usize,
     value: PhantomData<fn() -> V>,
@@ -303,11 +307,13 @@ impl<V: Word> Iterator for NameMapIter<V> {
     #[inline]
     fn next(&mut self) -> Option<(Atom, V)> {
         while self.next != self.end {
+            // The map can grow while this runs.
+            let entries = raw::load32(self.map, ENTRIES);
             let at = self.next * 8;
             self.next += 1;
-            let value = raw::load32(self.entries, at + 4);
+            let value = raw::load32(entries, at + VALUE);
             if value != NIL {
-                let name = Atom::of(raw::load32(self.entries, at));
+                let name = Atom::of(raw::load32(entries, at));
                 return Some((name, V::from_bits(value)));
             }
         }
@@ -364,6 +370,12 @@ fn find(map: u32, name: Atom) -> u32 {
 #[inline(always)]
 fn index_mask(cap: u32) -> u32 {
     cap.next_power_of_two() * 2 - 1
+}
+
+/// The size of the index of a map with this room, for `Bump::block`.
+fn index_size(cap: u32) -> u32 {
+    let slot = if cap <= u32::from(u8::MAX) { 1 } else { 4 };
+    ((index_mask(cap) + 1) * slot / 8).trailing_zeros()
 }
 
 /// The number in a slot of the index of a map with this room: a byte when
@@ -455,13 +467,21 @@ fn put(index: u32, cap: u32, name: Atom, i: u32) {
 #[inline(never)]
 fn grow(map: u32, heap: &Bump, room: u32) {
     let cap = room.next_power_of_two();
-    let (len, old) = (raw::load32(map, LEN), raw::load32(map, ENTRIES));
-    let entries = heap.alloc_bytes(cap as usize * 8);
+    let (len, old_cap) = (raw::load32(map, LEN), raw::load32(map, CAP));
+    let (old, old_index) = (raw::load32(map, ENTRIES), raw::load32(map, INDEX));
+    let entries = heap.block(cap.trailing_zeros());
     for i in 0..len as usize {
         raw::store64(entries, i * 8, raw::load64(old, i * 8));
     }
     raw::store32(map, ENTRIES, entries);
     make_index(map, heap, cap);
+    // `fill` makes entries of another size.
+    if old_cap.is_power_of_two() {
+        heap.leave_block(old, old_cap.trailing_zeros());
+    }
+    if old_cap > SCAN {
+        heap.leave_block(old_index, index_size(old_cap));
+    }
 }
 
 /// Sets the room of the map to `cap` and makes its index or its `BITS`.
@@ -471,8 +491,9 @@ fn make_index(map: u32, heap: &Bump, cap: u32) {
     let name = |i| Atom::of(raw::load32(entries, i as usize * 8));
     let names = (0..raw::load32(map, LEN)).map(name);
     let index = if cap > SCAN {
-        let size = if cap <= u32::from(u8::MAX) { 1 } else { 4 };
-        let index = heap.alloc_bytes((index_mask(cap) as usize + 1) * size);
+        let size = index_size(cap);
+        let index = heap.block(size);
+        raw::clear(index, 8 << size);
         for (i, name) in names.enumerate() {
             put(index, cap, name, i as u32 + 1);
         }

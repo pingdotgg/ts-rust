@@ -324,11 +324,15 @@ fn content_hash(source_file: Node) -> u128 {
     let Some(&hash) = file.hash.get() else {
         return 0;
     };
-    let text = file.text();
-    if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
-        return xxh3_128(&go_string_bytes(text));
-    }
-    hash
+    // PERF: the search reads the whole text, and an answer can ask for the
+    // hash of the same file for each of its symbols.
+    file.content_hash(|| {
+        let text = file.text();
+        if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
+            return xxh3_128(&go_string_bytes(text));
+        }
+        hash
+    })
 }
 
 /// Go `%v` of an `ast.Kind` (the generated stringer): "KindX", or "Kind(N)"
