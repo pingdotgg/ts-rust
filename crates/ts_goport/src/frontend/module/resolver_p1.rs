@@ -709,6 +709,8 @@ impl DefaultResolver {
     /// `resolve_module_name` of a parse worker: the answer that all workers
     /// share, with its lookup logs. `None`: the workers share none.
     // PORT: not in Go. A worker's resolver publishes each answer.
+    // PERF: one lookup, or one lookup and one insert. The worker's own cache
+    // stays empty.
     pub(crate) fn resolve_module_name_shared(
         &self,
         module_name: &str,
@@ -718,23 +720,57 @@ impl DefaultResolver {
     ) -> Option<SharedResolution<Arc<ResolvedModule>>> {
         let shared = &self.caches.shared.as_ref()?.cache;
         let directory = get_directory_path(containing_file);
+        let directory = self.key_directory(module_name, &directory);
         let redirect = get_redirect_config_name(redirected_reference);
-        let key = (
-            directory.as_str(),
-            module_name,
-            resolution_mode,
-            redirect.as_str(),
-        );
+        let key = (&*directory, module_name, resolution_mode, redirect.as_str());
         shared.get_module(&key).or_else(|| {
-            self.resolve_module_name_worker(
-                module_name,
-                containing_file,
-                &directory,
-                resolution_mode,
-                redirected_reference,
-            );
-            shared.get_module(&key)
+            let answer =
+                self.resolve_new_module_name(key, containing_file, redirected_reference, &None);
+            answer.1
         })
+    }
+
+    /// The directory of the cache key of `module_name` from
+    /// `containing_directory`: the lookup root for a name that is not
+    /// relative, else the directory itself.
+    fn key_directory<'d>(&self, module_name: &str, containing_directory: &'d str) -> Cow<'d, str> {
+        if self
+            .caches
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.by_root)
+            && !is_external_module_name_relative(module_name)
+        {
+            return Cow::Owned(self.lookup_root(containing_directory).to_string());
+        }
+        Cow::Borrowed(containing_directory)
+    }
+
+    /// The first directory from `directory` up that can change where a name
+    /// that is not relative resolves to: it has a package.json (package
+    /// scope) or a `node_modules`, or it is in a `node_modules`.
+    // PERF: not in Go. Sentry imports 8,000 mapped names 60,000 times, from
+    // 2,500 directories.
+    fn lookup_root(&self, directory: &str) -> Rc<str> {
+        if let Some(root) = self.caches.lookup_roots.borrow().get(directory) {
+            return root.clone();
+        }
+        let parent = get_directory_path(directory);
+        let fs = self.host.fs();
+        let root = if parent == directory
+            || get_base_file_name(&parent) == "node_modules"
+            || fs.directory_exists(&combine_paths(directory, &["node_modules"]))
+            || fs.file_exists(&combine_paths(directory, &["package.json"]))
+        {
+            Rc::from(directory)
+        } else {
+            self.lookup_root(&parent)
+        };
+        self.caches
+            .lookup_roots
+            .borrow_mut()
+            .insert(directory.to_string(), root.clone());
+        root
     }
 
     // Go: module/resolver.go:477 resolveModuleName
@@ -751,6 +787,8 @@ impl DefaultResolver {
         redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
     ) -> (Arc<ResolvedModule>, Vec<DiagAndArgs>) {
         let trace_builder = self.new_trace_builder();
+        let key_directory = self.key_directory(module_name, containing_directory);
+        let containing_directory = &*key_directory;
 
         let redirect_config_name = get_redirect_config_name(redirected_reference);
         // PORT: the cache lookups use the key's parts; the key itself is
@@ -793,12 +831,38 @@ impl DefaultResolver {
                 return (found, Vec::new());
             }
         }
-        let cache_key = ModuleResolutionCacheKey::from_parts(key_parts);
+        let (result, _) = self.resolve_new_module_name(
+            key_parts,
+            containing_file,
+            redirected_reference,
+            &trace_builder,
+        );
+        self.caches.module_resolution_cache.set(
+            ModuleResolutionCacheKey::from_parts(key_parts),
+            result.clone(),
+        );
+        (result, traces_of(&trace_builder))
+    }
 
+    /// The part of Go `resolveModuleName` after the cache lookup. A resolver
+    /// that publishes its answers gives the published one too.
+    #[inline(never)]
+    #[allow(clippy::type_complexity)]
+    fn resolve_new_module_name(
+        &self,
+        key: ModuleKeyParts<'_>,
+        containing_file: &str,
+        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
+        trace_builder: &Option<Rc<RefCell<Tracer>>>,
+    ) -> (
+        Arc<ResolvedModule>,
+        Option<SharedResolution<Arc<ResolvedModule>>>,
+    ) {
+        let (containing_directory, module_name, resolution_mode, _) = key;
         self.caches.start_package_json_log();
         let compiler_options =
             get_compiler_options_with_redirect(&self.compiler_options, redirected_reference);
-        if let Some(trace_builder) = &trace_builder {
+        if let Some(trace_builder) = trace_builder {
             let mut trace_builder = trace_builder.borrow_mut();
             trace_builder.write(
                 diag::Resolving_module_0_from_1,
@@ -809,13 +873,13 @@ impl DefaultResolver {
 
         let module_resolution = compiler_options.get_module_resolution_kind();
         if compiler_options.module_resolution != module_resolution {
-            if let Some(trace_builder) = &trace_builder {
+            if let Some(trace_builder) = trace_builder {
                 trace_builder.borrow_mut().write(
                     diag::Module_resolution_kind_is_not_specified_using_0,
                     args![module_resolution.string()],
                 );
             }
-        } else if let Some(trace_builder) = &trace_builder {
+        } else if let Some(trace_builder) = trace_builder {
             trace_builder.borrow_mut().write(
                 diag::Explicitly_specified_module_resolution_kind_Colon_0,
                 args![module_resolution.string()],
@@ -841,7 +905,7 @@ impl DefaultResolver {
             panic!("Unexpected moduleResolution: {}", module_resolution.0);
         };
 
-        if let Some(trace_builder) = &trace_builder {
+        if let Some(trace_builder) = trace_builder {
             let mut trace_builder = trace_builder.borrow_mut();
             if result.is_resolved() {
                 if !result.package_id.name.is_empty() {
@@ -868,35 +932,28 @@ impl DefaultResolver {
             module_name,
             containing_directory,
             result,
-            &trace_builder,
+            trace_builder,
         ));
-        if let Some(shared) = self.caches.shared.as_ref().filter(|shared| shared.publish) {
-            let package_jsons = self.caches.take_package_json_log();
-            let lookups = self.caches.take_worker_lookup_log();
-            // A resolve-ahead answer that the loader cannot check is not
-            // published (`AheadLogEnd::Unshareable`).
-            let ahead = match self.caches.take_ahead_log() {
-                AheadLogEnd::NotLogged => Some(None),
-                AheadLogEnd::Unshareable => None,
-                AheadLogEnd::Logged(calls) => Some(Some(calls)),
-            };
-            if let Some(ahead) = ahead {
-                shared.cache.set_module(
-                    cache_key.clone(),
-                    SharedResolution {
-                        value: Arc::clone(&final_result),
-                        package_jsons,
-                        lookups,
-                        ahead,
-                    },
-                );
-            }
-        }
-        self.caches
-            .module_resolution_cache
-            .set(cache_key, final_result.clone());
-
-        (final_result, traces_of(&trace_builder))
+        let Some(shared) = self.caches.shared.as_ref().filter(|shared| shared.publish) else {
+            return (final_result, None);
+        };
+        let package_jsons = self.caches.take_package_json_log();
+        let lookups = self.caches.take_worker_lookup_log();
+        // A resolve-ahead answer that the loader cannot check is not
+        // published (`AheadLogEnd::Unshareable`).
+        let ahead = match self.caches.take_ahead_log() {
+            AheadLogEnd::NotLogged => None,
+            AheadLogEnd::Unshareable => return (final_result, None),
+            AheadLogEnd::Logged(calls) => Some(calls),
+        };
+        let answer = SharedResolution {
+            value: Arc::clone(&final_result),
+            package_jsons,
+            lookups,
+            ahead,
+        };
+        let key = ModuleResolutionCacheKey::from_parts(key);
+        (final_result, Some(shared.cache.set_module(key, answer)))
     }
 
     // Go: module/resolver.go:537 ResolvePackageDirectory

@@ -3508,6 +3508,7 @@ impl WorkerResolver {
         resolver.caches.shared = config.shared.clone().map(|cache| SharedResolutionLink {
             cache,
             publish: true,
+            by_root: !log_lookups,
         });
         // The worker keeps what it reads for each package.json entry (`fs`
         // keeps the texts, `WorkerFs::keep_package_jsons`), and the lookups

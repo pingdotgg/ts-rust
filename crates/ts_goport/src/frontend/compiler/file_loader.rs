@@ -366,6 +366,7 @@ pub fn process_all_program_files(
             resolver.caches.shared = Some(SharedResolutionLink {
                 cache: shared.clone(),
                 publish: false,
+                by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
         } else if !single_threaded

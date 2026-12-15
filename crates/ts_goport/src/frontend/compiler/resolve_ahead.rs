@@ -893,6 +893,7 @@ fn run_job(job: &Arc<Job>) {
     resolver.caches.shared = Some(SharedResolutionLink {
         cache: job.answers.clone(),
         publish: true,
+        by_root: false,
     });
     let current = Cell::new(None);
     let _ = crate::core::go_recover(|| {

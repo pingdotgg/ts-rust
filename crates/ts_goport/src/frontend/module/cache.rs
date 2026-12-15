@@ -287,6 +287,8 @@ pub struct Caches {
     /// resolvers of one program load (see `SharedResolutionCache`). `None`
     /// for a resolver that shares nothing.
     pub shared: Option<SharedResolutionLink>,
+    /// The lookup root of each directory (`DefaultResolver::lookup_root`).
+    pub lookup_roots: RefCell<FxHashMap<String, Rc<str>>>,
 
     /// A parse worker's resolver: the package.json lookups of the
     /// resolution that it runs now, published with its answer.
@@ -1266,6 +1268,9 @@ pub struct SharedResolutionLink {
     /// The loader's resolver only reads, so its serial path does no extra
     /// copies.
     pub publish: bool,
+    /// True when the answers of names that are not relative are stored for
+    /// their lookup root (`DefaultResolver::lookup_root`).
+    pub by_root: bool,
 }
 
 fn lock_shared<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1406,11 +1411,12 @@ impl SharedResolutionCache {
         &self,
         key: ModuleResolutionCacheKey,
         value: SharedResolution<Arc<ResolvedModule>>,
-    ) {
+    ) -> SharedResolution<Arc<ResolvedModule>> {
         self.modules
             .shard(key_hash(&key.parts()))
             .entry(key)
-            .or_insert(value);
+            .or_insert(value)
+            .clone()
     }
 
     /// Go `typeRefDirectiveResolutionCache.Get`.
@@ -1926,6 +1932,7 @@ mod tests {
                 let link = SharedResolutionLink {
                     cache: shared.clone(),
                     publish: true,
+                    by_root: false,
                 };
                 let dir = dir.as_str();
                 scope.spawn(move || resolve(&test_resolver(dir, Some(link)), dir, names));
@@ -1936,6 +1943,7 @@ mod tests {
             Some(SharedResolutionLink {
                 cache: shared,
                 publish: false,
+                by_root: false,
             }),
         );
         resolve(&loader, &dir, NAMES);
