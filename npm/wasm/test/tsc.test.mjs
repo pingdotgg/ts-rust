@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadModule, memoryFileSystem, runTscAsync, tsc } from "../node.js";
+import { loadModule, memoryFileSystem, runTsc, runTscAsync, tsc } from "../node.js";
 
 const cli = fileURLToPath(new URL("../bin/tsc-wasm.js", import.meta.url));
 
@@ -330,6 +330,32 @@ test("keeps the BOM of an emitted file in memory (--emitBOM)", async () => {
     assert.equal(result.exitCode, 0);
     assert.equal(result.files.get("/b/out/a.js"), "\uFEFFexport const n = 1;\n");
     assert.equal(result.files.get("/b/out/a.d.ts"), "\uFEFFexport declare const n = 1;\n");
+});
+
+// A program that needs more than 2 GiB failed at its first write: JS sees the
+// address of its text as a negative number.
+test("writes files from addresses above 2 GiB", async () => {
+    const module = await loadModule();
+    const { Instance } = WebAssembly;
+    const run = pages => {
+        const fs = memoryFileSystem({ ...project });
+        WebAssembly.Instance = function(...args) {
+            const instance = new Instance(...args);
+            // The compiler gets its memory after these pages. They cost nothing.
+            instance.exports.memory.grow(pages);
+            return instance;
+        };
+        try {
+            const result = runTsc(module, { args: ["-p", "/p", "--incremental"], fs, diagnosticsJson: true });
+            return { ...result, files: fs.files };
+        } finally {
+            WebAssembly.Instance = Instance;
+        }
+    };
+    const result = run(2 ** 15);
+    assert.deepEqual(result.diagnostics.map(d => d.code), [2322, 2345]);
+    assert.ok(result.files.has("/p/out/a.js"));
+    assert.deepEqual(result, run(0));
 });
 
 test("reports a trap of the module as a panic", async () => {
