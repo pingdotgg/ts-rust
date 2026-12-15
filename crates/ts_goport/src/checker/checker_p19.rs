@@ -72,13 +72,12 @@ impl Checker {
             let name = self.get_property_name_from_binding_element(e);
             let symbol = self.new_symbol(SymbolFlags::PROPERTY | SymbolFlags::OPTIONAL, &name);
             // Go reads the links (and gives the id) before the right side.
-            self.value_symbol_links(symbol);
+            let links = self.value_symbol_links(symbol);
             let resolved_type = self.get_type_from_binding_element(
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
             );
-            self.value_symbol_links(symbol)
-                .set_resolved_type(resolved_type);
+            links.set_resolved_type(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos = self.get_index_infos_of_type(t);
@@ -175,13 +174,12 @@ impl Checker {
 
     // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type().is_nil() {
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            // PORT: Go assigns through the links pointer taken before the
-            // worker call; re-fetch the record here.
-            self.value_symbol_links(symbol).set_resolved_type(t);
+            links.set_resolved_type(t);
         }
-        self.value_symbol_links(symbol).resolved_type()
+        links.resolved_type()
     }
 
     // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
@@ -791,18 +789,15 @@ impl Checker {
 
     // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .find_declared_type_links(symbol)
-            .declared_type()
-            .is_nil()
-        {
+        let links = self.declared_type_links(symbol);
+        if links.declared_type().is_nil() {
             let kind = if symbol.flags().intersects(SymbolFlags::CLASS) {
                 ObjectFlags::CLASS
             } else {
                 ObjectFlags::INTERFACE
             };
             let t = self.new_object_type(kind, symbol);
-            self.declared_type_links(symbol).set_declared_type(t);
+            links.set_declared_type(t);
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -838,7 +833,7 @@ impl Checker {
                 t.set_target(t);
             }
         }
-        self.find_declared_type_links(symbol).declared_type()
+        links.declared_type()
     }
 
     /**

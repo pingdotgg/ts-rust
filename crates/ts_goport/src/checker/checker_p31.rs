@@ -1329,8 +1329,9 @@ impl Checker {
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
-        if !self.find_alias_symbol_links(symbol).referenced() {
-            self.alias_symbol_links(symbol).set_referenced(true);
+        let links = self.alias_symbol_links(symbol);
+        if !links.referenced() {
+            links.set_referenced(true);
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in markAliasSymbolAsReferenced");

@@ -985,20 +985,20 @@ impl Checker {
 
     // Go: checker/checker.go:24401 getDeclaredTypeOfTypeParameter
     pub fn get_declared_type_of_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
-        // One link lookup on the cached hit. The miss returns the type it
-        // just stored, as Go returns links.declaredType.
-        let cached = self.find_declared_type_links(symbol).declared_type();
+        let links = self.declared_type_links(symbol);
+        let cached = links.declared_type();
         if cached.is_some() {
             return cached;
         }
         let t = self.new_type_parameter(symbol);
-        self.declared_type_links(symbol).set_declared_type(t);
+        links.set_declared_type(t);
         t
     }
 
     // Go: checker/checker.go:24409 getDeclaredTypeOfTypeAlias
     pub fn get_declared_type_of_type_alias(&mut self, symbol: SymbolId) -> TypeId {
-        if self.find_type_alias_links(symbol).declared_type().is_nil() {
+        let links = self.type_alias_links(symbol);
+        if links.declared_type().is_nil() {
             // Note that we use the links object as the target here because the symbol object is used as the unique
             // identity for resolution of the 'type' property in SymbolLinks.
             if !self.push_type_resolution(
@@ -1023,9 +1023,7 @@ impl Checker {
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
                     let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
                     self.instantiations.insert(key, t);
-                    let type_parameters = self.list(&type_parameters);
-                    self.type_alias_links(symbol)
-                        .set_type_parameters(type_parameters);
+                    links.set_type_parameters(self.list(&type_parameters));
                 }
                 if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
                     t = self.get_builtin_iterator_return_type();
@@ -1043,21 +1041,17 @@ impl Checker {
                 );
                 t = self.error_type;
             }
-            let links = self.type_alias_links(symbol);
             if links.declared_type().is_nil() {
                 links.set_declared_type(t);
             }
         }
-        self.find_type_alias_links(symbol).declared_type()
+        links.declared_type()
     }
 
     // Go: checker/checker.go:24447 getDeclaredTypeOfEnum
     pub fn get_declared_type_of_enum(&mut self, symbol: SymbolId) -> TypeId {
-        if !(self
-            .find_declared_type_links(symbol)
-            .declared_type()
-            .is_some())
-        {
+        let links = self.declared_type_links(symbol);
+        if links.declared_type().is_nil() {
             let mut member_type_list = Vec::new();
             for declaration in symbol.declarations() {
                 if declaration.kind() == SyntaxKind::EnumDeclaration {
@@ -1092,10 +1086,9 @@ impl Checker {
                 enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
                 enum_type.set_symbol(symbol);
             }
-            self.declared_type_links(symbol)
-                .set_declared_type(enum_type);
+            links.set_declared_type(enum_type);
         }
-        self.find_declared_type_links(symbol).declared_type()
+        links.declared_type()
     }
 
     // Go: checker/checker.go:24484 getEnumMemberValue
@@ -1117,19 +1110,15 @@ impl Checker {
 
     // Go: checker/checker.go:24499 getDeclaredTypeOfEnumMember
     pub fn get_declared_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
-        if !(self
-            .find_declared_type_links(symbol)
-            .declared_type()
-            .is_some())
-        {
+        let links = self.declared_type_links(symbol);
+        if links.declared_type().is_nil() {
             let parent = self.get_parent_of_symbol(symbol);
             let enum_type = self.get_declared_type_of_enum(parent);
-            let links = self.declared_type_links(symbol);
             if links.declared_type().is_nil() {
                 links.set_declared_type(enum_type);
             }
         }
-        self.find_declared_type_links(symbol).declared_type()
+        links.declared_type()
     }
 
     // Go: checker/checker.go:24510 computeEnumMemberValues
@@ -1432,16 +1421,13 @@ impl Checker {
 
     // Go: checker/checker.go:24666 getDeclaredTypeOfAlias
     pub fn get_declared_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .find_declared_type_links(symbol)
-            .declared_type()
-            .is_nil()
-        {
+        let links = self.declared_type_links(symbol);
+        if links.declared_type().is_nil() {
             let resolved = self.resolve_alias(symbol);
             let t = self.get_declared_type_of_symbol(resolved);
-            self.declared_type_links(symbol).set_declared_type(t);
+            links.set_declared_type(t);
         }
-        self.find_declared_type_links(symbol).declared_type()
+        links.declared_type()
     }
 
     // Go: checker/checker.go:24674 getTypeFromTypeQueryNode

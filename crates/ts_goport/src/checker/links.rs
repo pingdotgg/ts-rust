@@ -533,6 +533,12 @@ impl Checker {
         links.set_state(links.state() & !OPTIONAL_PARAMETER | value as u32);
     }
 
+    /// Go `nodeLinks.Get(node).flags |= flags`.
+    pub fn add_node_check_flags(&mut self, node: Node, flags: NodeCheckFlags) {
+        let links = self.node_links(node);
+        links.set_flags(links.flags() | flags);
+    }
+
     // Go: checker/links.go:16 nodeLinkStore
     // PORT: Go gives each node of a read a block node id
     // (`NodeIdGenerator`); no node id reaches output, so the port gives none.

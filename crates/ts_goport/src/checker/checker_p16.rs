@@ -720,7 +720,8 @@ impl Checker {
     /// member named `INTERNAL_SYMBOL_NAME_COMPUTED`.
     #[inline(never)]
     fn get_late_bound_symbol_slow(&mut self, symbol: SymbolId) -> SymbolId {
-        if self.find_late_bound_links(symbol).late_symbol().is_nil() {
+        let links = self.late_bound_links(symbol);
+        if links.late_symbol().is_nil() {
             let declarations = symbol.declarations();
             let mut has_late_bindable = false;
             for &d in &declarations {
@@ -739,7 +740,6 @@ impl Checker {
                 }
             }
         }
-        let links = self.late_bound_links(symbol);
         if links.late_symbol().is_nil() {
             links.set_late_symbol(symbol);
         }
@@ -933,19 +933,19 @@ impl Checker {
         // x to a variable of type AbstractModuleSource.
         if node.phase_modifier() == SyntaxKind::SourceKeyword {
             let alias = self.get_symbol_of_declaration(node);
-            let immediate_target = self.find_alias_symbol_links(alias).immediate_target();
+            let alias_links = self.alias_symbol_links(alias);
+            let immediate_target = alias_links.immediate_target();
             if immediate_target.is_nil() {
                 let symbol =
                     self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
                 symbol.set_declarations(alias.declarations());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links(symbol);
+                let links = self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
-                self.value_symbol_links(symbol)
-                    .set_resolved_type(resolved_type);
-                self.alias_symbol_links(alias).set_immediate_target(symbol);
+                links.set_resolved_type(resolved_type);
+                alias_links.set_immediate_target(symbol);
             }
-            return self.find_alias_symbol_links(alias).immediate_target();
+            return alias_links.immediate_target();
         }
         let module_specifier = get_module_specifier_from_node(node.parent());
         let import_attributes_type =

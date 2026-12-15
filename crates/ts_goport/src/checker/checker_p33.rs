@@ -410,7 +410,8 @@ impl Checker {
 
     // Go: checker/checker.go:30767 getSpreadIndices
     pub fn get_spread_indices(&mut self, node: Node) -> (i32, i32) {
-        if !self.find_array_literal_links(node).indices_computed() {
+        let links = self.array_literal_links(node);
+        if !links.indices_computed() {
             let (mut first, mut last) = (-1i32, -1i32);
             for (i, element) in node.elements().iter().enumerate() {
                 if is_spread_element(element) {
@@ -420,12 +421,10 @@ impl Checker {
                     last = i as i32;
                 }
             }
-            let links = self.array_literal_links(node);
             links.set_first_spread_index(first);
             links.set_last_spread_index(last);
             links.set_indices_computed(true);
         }
-        let links = self.find_array_literal_links(node);
         (links.first_spread_index(), links.last_spread_index())
     }
 
@@ -457,14 +456,10 @@ impl Checker {
     // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
-        if self
-            .find_signature_links(node)
-            .decorator_signature()
-            .is_nil()
-        {
+        let links = self.signature_links(node);
+        if links.decorator_signature().is_nil() {
             let any_signature = self.any_signature;
-            self.signature_links(node)
-                .set_decorator_signature(any_signature);
+            links.set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -476,7 +471,7 @@ impl Checker {
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig =
                         self.new_call_signature(&[], SymbolId::NIL, &[target_param], return_type);
-                    self.signature_links(node).set_decorator_signature(sig);
+                    links.set_decorator_signature(sig);
                 }
                 SyntaxKind::Parameter => 'arm: {
                     if !is_constructor_declaration(node.parent())
@@ -525,7 +520,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    self.signature_links(node).set_decorator_signature(sig);
+                    links.set_decorator_signature(sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -559,7 +554,7 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        self.signature_links(node).set_decorator_signature(sig);
+                        links.set_decorator_signature(sig);
                     } else {
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig = self.new_call_signature(
@@ -568,13 +563,13 @@ impl Checker {
                             &[target_param, key_param],
                             union,
                         );
-                        self.signature_links(node).set_decorator_signature(sig);
+                        links.set_decorator_signature(sig);
                     }
                 }
                 _ => {}
             }
         }
-        let decorator_signature = self.find_signature_links(node).decorator_signature();
+        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -664,14 +659,10 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent();
-        if self
-            .find_signature_links(node)
-            .decorator_signature()
-            .is_nil()
-        {
+        let links = self.signature_links(node);
+        if links.decorator_signature().is_nil() {
             let any_signature = self.any_signature;
-            self.signature_links(node)
-                .set_decorator_signature(any_signature);
+            links.set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -684,7 +675,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    self.signature_links(node).set_decorator_signature(sig);
+                    links.set_decorator_signature(sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -734,7 +725,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    self.signature_links(node).set_decorator_signature(sig);
+                    links.set_decorator_signature(sig);
                 }
                 SyntaxKind::PropertyDeclaration => 'arm: {
                     if !is_class_like(node.parent()) {
@@ -780,12 +771,12 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    self.signature_links(node).set_decorator_signature(sig);
+                    links.set_decorator_signature(sig);
                 }
                 _ => {}
             }
         }
-        let decorator_signature = self.find_signature_links(node).decorator_signature();
+        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }

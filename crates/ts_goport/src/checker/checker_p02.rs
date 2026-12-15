@@ -457,11 +457,10 @@ impl Checker {
         // before it gets `IArguments` (checker.go:1382): Go makes the calls
         // of an assignment in lexical order, so the left side comes first.
         let arguments_symbol = self.arguments_symbol;
-        self.value_symbol_links(arguments_symbol);
+        let arguments_links = self.value_symbol_links(arguments_symbol);
         let iarguments_type =
             self.get_global_type("IArguments", 0 /*arity*/, true /*reportErrors*/);
-        self.value_symbol_links(arguments_symbol)
-            .set_resolved_type(iarguments_type);
+        arguments_links.set_resolved_type(iarguments_type);
         let unknown_symbol = self.unknown_symbol;
         let error_type = self.error_type;
         self.value_symbol_links(unknown_symbol)

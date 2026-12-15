@@ -778,17 +778,11 @@ impl Checker {
                         // property symbol's name type be the union of those enum member types.
                         let existing_prop = members.get(prop_name);
                         if existing_prop.is_some() {
-                            let existing_name_type =
-                                c.value_symbol_links(existing_prop).name_type();
-                            let name_type_union =
-                                c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links(existing_prop)
-                                .set_name_type(&c.heap, name_type_union);
-                            let existing_key_type =
-                                c.find_mapped_symbol_links(existing_prop).key_type();
-                            let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
-                            c.mapped_symbol_links(existing_prop)
-                                .set_key_type(key_type_union);
+                            let links = c.value_symbol_links(existing_prop);
+                            let name_type = c.get_union_type(&[links.name_type(), prop_name_type]);
+                            links.set_name_type(&c.heap, name_type);
+                            let links = c.mapped_symbol_links(existing_prop);
+                            links.set_key_type(c.get_union_type(&[links.key_type(), key_type]));
                         } else {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {
@@ -912,8 +906,9 @@ impl Checker {
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type().is_nil() {
-            let mapped_type = self.value_symbol_links(symbol).containing_type();
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
+            let mapped_type = links.containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -953,13 +948,11 @@ impl Checker {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
-                let links = self.value_symbol_links(symbol);
                 if links.resolved_type().is_nil() {
                     links.set_resolved_type(prop_type);
                 }
             } else {
                 let error_type = self.error_type;
-                let links = self.value_symbol_links(symbol);
                 if links.resolved_type().is_nil() {
                     links.set_resolved_type(error_type);
                 }
@@ -973,7 +966,7 @@ impl Checker {
                 );
             }
         }
-        self.value_symbol_links(symbol).resolved_type()
+        links.resolved_type()
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1426,15 +1419,13 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links(rest_param_symbol);
+            let links = self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            self.value_symbol_links(rest_param_symbol)
-                .set_resolved_type(resolved_type);
+            links.set_resolved_type(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                self.value_symbol_links(rest_param_symbol)
-                    .set_resolved_type(resolved_type);
+                links.set_resolved_type(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }

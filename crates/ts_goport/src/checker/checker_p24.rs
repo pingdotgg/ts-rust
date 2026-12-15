@@ -587,16 +587,14 @@ impl Checker {
         } else {
             self.get_intersection_type(&prop_types)
         };
-        self.value_symbol_links(result)
-            .set_resolved_type(resolved_type);
+        links.set_resolved_type(resolved_type);
         if let Some(write_types) = write_types {
             let write_type = if is_union {
                 self.get_union_type(&write_types)
             } else {
                 self.get_intersection_type(&write_types)
             };
-            self.value_symbol_links(result)
-                .set_write_type(&self.heap, write_type);
+            links.set_write_type(&self.heap, write_type);
         }
         result
     }
@@ -660,8 +658,7 @@ impl Checker {
         links.set_resolved_type(t);
         links.set_target(source);
         let source_name_type = self.value_symbol_links(source).name_type();
-        self.value_symbol_links(symbol)
-            .set_name_type(&self.heap, source_name_type);
+        links.set_name_type(&self.heap, source_name_type);
         symbol
     }
 

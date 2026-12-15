@@ -141,19 +141,16 @@ impl Checker {
             symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
-        if self
-            .find_alias_symbol_links(symbol)
-            .immediate_target()
-            .is_nil()
-        {
+        let links = self.alias_symbol_links(symbol);
+        if links.immediate_target().is_nil() {
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
             let target = self.get_target_of_alias_declaration(node);
-            self.alias_symbol_links(symbol).set_immediate_target(target);
+            links.set_immediate_target(target);
         }
-        self.find_alias_symbol_links(symbol).immediate_target()
+        links.immediate_target()
     }
 
     // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo
@@ -1424,8 +1421,7 @@ impl Checker {
                     .flags()
                     .intersects(NodeCheckFlags::TYPE_CHECKED)
             {
-                self.node_links(getter)
-                    .set_flags(self.node_links(getter).flags() | NodeCheckFlags::TYPE_CHECKED);
+                self.add_node_check_flags(getter, NodeCheckFlags::TYPE_CHECKED);
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)
