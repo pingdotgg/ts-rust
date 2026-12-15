@@ -432,7 +432,8 @@ impl Checker {
             return list;
         }
         let list = self.list_non_nil(&class_type.local_type_parameters());
-        self.tables.class_local_type_parameters
+        self.tables
+            .class_local_type_parameters
             .insert(&self.heap, class_type, list)
     }
 
@@ -511,7 +512,9 @@ impl Checker {
             Some(LiteralValue::String(value)),
             TypeId::NIL,
         );
-        self.tables.string_literal_types.insert(&self.heap, value, t)
+        self.tables
+            .string_literal_types
+            .insert(&self.heap, value, t)
     }
 
     // Go: checker/checker.go:25902 getNumberLiteralType

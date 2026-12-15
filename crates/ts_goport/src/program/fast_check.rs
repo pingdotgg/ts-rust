@@ -321,7 +321,11 @@ impl Pass {
         let mut mine = Vec::new();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             with_checker_at(me, |checker| {
-                let more = if self.workers { crate::fast_mode::store_workers() } else { 1 };
+                let more = if self.workers {
+                    crate::fast_mode::store_workers()
+                } else {
+                    1
+                };
                 let mut more: Vec<_> = (1..more).map(|_| Box::new(checker.worker())).collect();
                 while let Some(i) = self.next(me) {
                     self.check_file(me, checker, i, check);

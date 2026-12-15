@@ -648,8 +648,7 @@ impl Checker {
             let mut relation = self.relation_of(kind).borrow_mut();
             relation.compare_template(source, target);
         }
-        let slot = Related(kind, id);
-        let entry = self.get(slot);
+        let entry = self.related(kind, id);
         if entry != RelationComparisonResult::NONE {
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
@@ -657,7 +656,7 @@ impl Checker {
             {
                 // We are elaborating errors and the cached result is a failure not due to a comparison overflow,
                 // so we will do the comparison again to generate an error message.
-                self.forget_private(slot);
+                self.forget_private(Related(kind, id));
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -828,7 +827,7 @@ impl Checker {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let _ = self.set(
-                slot,
+                Related(kind, id),
                 RelationComparisonResult::FAILED | propagating_variance_flags,
             );
             r.borrow_mut().relation_count -= 1;

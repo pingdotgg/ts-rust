@@ -841,7 +841,9 @@ impl Checker {
             return cached;
         }
         let result = self.new_substitution_type(base_type, constraint);
-        self.tables.substitution_types.insert(&self.heap, key, result)
+        self.tables
+            .substitution_types
+            .insert(&self.heap, key, result)
     }
 
     // Go: checker/checker.go:28033 getBaseConstraintOrType

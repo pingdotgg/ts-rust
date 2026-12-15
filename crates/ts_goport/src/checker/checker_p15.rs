@@ -1698,7 +1698,7 @@ impl Checker {
     // Go: checker/checker.go:14243 addDeferredDiagnostic
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
         // It reports an error in most cases (`Checker::add_error`).
-        self.never_final();
+        self.only_for_job();
         self.job.deferred_diagnostic_callbacks.push(callback);
     }
 

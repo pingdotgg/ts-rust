@@ -931,7 +931,8 @@ impl Checker {
             .tables
             .object_type_without_abstract_construct_signatures
             .insert(&self.heap, t, type_copy);
-        self.tables.object_type_without_abstract_construct_signatures
+        self.tables
+            .object_type_without_abstract_construct_signatures
             .insert(&self.heap, type_copy, type_copy)
     }
 

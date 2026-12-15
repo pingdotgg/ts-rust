@@ -138,6 +138,16 @@ impl Checker {
         self.popped_contextual_info = Default::default();
     }
 
+    /// The running computation needs something that each job must find itself:
+    /// an error, or work for the end of the file.
+    // A checker that is no worker has one job for all its files, and no
+    // `end_file`. There each such value would stay private until the end.
+    pub(crate) fn only_for_job(&self) {
+        if self.foreign_nodes.is_some() {
+            self.never_final();
+        }
+    }
+
     /// True when the job did not run this check of a symbol or node before.
     pub(crate) fn first_check(&mut self, check: Once, object: impl Word) -> bool {
         let job = &mut self.job;
@@ -150,7 +160,7 @@ impl Checker {
                 // An error of the check belongs to each fact that needs the
                 // check (`add_error`).
                 if *entry.get() != job.errors {
-                    self.never_final();
+                    self.only_for_job();
                 }
                 false
             }
@@ -172,7 +182,7 @@ impl Checker {
     // The thread that checks the file of the error must find it. So it must
     // compute the fact itself.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
-        self.never_final();
+        self.only_for_job();
         self.job.errors += 1;
         self.job.diagnostics.add(diagnostic)
     }

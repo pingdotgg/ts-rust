@@ -85,9 +85,9 @@ pub mod tables;
 pub mod type_objects;
 pub mod types;
 pub(crate) mod union_runs;
-pub(crate) mod worker;
 pub mod utilities_p1;
 pub mod utilities_p2;
+pub(crate) mod worker;
 
 pub use checker_p01::*;
 pub use checker_p02::*;

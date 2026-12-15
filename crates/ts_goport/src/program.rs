@@ -2757,7 +2757,11 @@ fn start_checkers(count: usize) -> CheckerPool {
         .map(|index| {
             let (sender, receiver) = crate::gostd::chan::channel::<Job>();
             let seed = WorkerSeed::take();
-            let start = if store && index > 0 { take.next() } else { None };
+            let start = if store && index > 0 {
+                take.next()
+            } else {
+                None
+            };
             let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))

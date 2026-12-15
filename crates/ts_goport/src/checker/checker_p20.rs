@@ -1273,7 +1273,9 @@ impl Checker {
         let undefined_or_missing_type = self.undefined_or_missing_type;
         let result = self.create_symbol_with_type(prop, undefined_or_missing_type);
         result.set_flags(result.flags() | SymbolFlags::OPTIONAL);
-        self.tables.undefined_properties.insert(&self.heap, prop, result)
+        self.tables
+            .undefined_properties
+            .insert(&self.heap, prop, result)
     }
 
     /// Go `c.patternForType[t] = pattern`, for a new type.

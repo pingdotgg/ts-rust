@@ -1494,7 +1494,10 @@ impl Checker {
             result.set_parent(parent_symbol);
             let links = self.type_alias_links(result);
             links.declared_type().init(self.unresolved_type);
-            return self.tables.unresolved_symbols.insert(&self.heap, path, result);
+            return self
+                .tables
+                .unresolved_symbols
+                .insert(&self.heap, path, result);
         }
         self.unknown_symbol
     }

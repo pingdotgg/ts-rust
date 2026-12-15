@@ -1025,6 +1025,18 @@ impl Checker {
         }
     }
 
+    /// Go `relation.get(key)`, as `get(Related(kind, key))`.
+    // PERF: the key has several words, and each function that takes the slot
+    // by value writes it to the stack again. So only a private value has one.
+    #[inline(always)]
+    pub fn related(&self, kind: RelationKind, key: RelationKey) -> RelationComparisonResult {
+        let result = self.relation_of(kind).borrow().get(key);
+        if result == RelationComparisonResult::NONE && self.has_frames() {
+            return self.get_private(Related(kind, key));
+        }
+        result
+    }
+
     /// Go `typeNodeLinks.Get(node).resolvedType`.
     #[inline(always)]
     pub fn linked_type(&self, node: Node) -> TypeId {
