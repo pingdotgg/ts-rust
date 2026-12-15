@@ -1272,6 +1272,17 @@ impl Checker {
                     }
             });
         if !is_same {
+            if same.why.is_empty() && a.is_some() && b.is_some() {
+                let parts = |s: SymbolId| {
+                    let mut text = format!("{:#x} {:#x}", s.flags().0, s.check_flags().0);
+                    for &declaration in &s.declarations()[..] {
+                        text += ", ";
+                        text += &place_of_node(declaration);
+                    }
+                    text
+                };
+                same.why = format!("{} / {}", parts(a), parts(b));
+            }
             // The names of the members on the way to the difference.
             let a = self.text_of(Subject::Symbol(a));
             let b = self.text_of(Subject::Symbol(b));

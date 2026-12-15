@@ -1408,9 +1408,7 @@ impl Checker {
             variance_stack: Vec::new(),
             variance_group: Vec::new(),
             #[cfg(debug_assertions)]
-            recheck: (crate::fast_mode::store())
-                .then(super::recheck::Recheck::new)
-                .flatten(),
+            recheck: None,
             call_resolution_stack: Vec::new(),
             apparent_argument_count: None,
             last_get_combined_node_flags_node: Node::NIL,
@@ -1768,6 +1766,12 @@ impl Checker {
         .collect();
         c.fixed.typeof_type = c.get_union_type(&typeof_types);
         c.initialize_checker(&files);
+        // Not before: an alias that a module augmentation resolves has the
+        // module as it is between two merges.
+        #[cfg(debug_assertions)]
+        if crate::fast_mode::store() {
+            c.recheck = super::recheck::Recheck::new();
+        }
         c
     }
 }
