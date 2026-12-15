@@ -284,13 +284,11 @@ impl Checker {
         diagnostic: Option<&'static Message>,
     ) -> SymbolId {
         // Don't track references for global symbols anyway, so value if `isReference` is arbitrary
-        let resolve_name = self.resolve_name.clone();
-        resolve_name(
-            self,
+        self.resolve_name(
             Node::NIL,
-            name.into(),
+            name,
             meaning,
-            diagnostic.map(NameNotFound::Message),
+            diagnostic,
             false, /*isUse*/
             false, /*excludeGlobals*/
         )
@@ -733,146 +731,6 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1533 createNameResolver
-    // PORT: Go binds checker methods as closures. Here each callback takes the
-    // checker as its first argument (see `nameresolver.rs`). Go
-    // `c.compilerOptions` is `program.Options()`, which is `self.compiler_options`.
-    pub fn create_name_resolver(&self) -> NameResolver {
-        let get_symbol_of_declaration: NameResolverGetSymbolOfDeclarationFn =
-            Rc::new(|c: &mut Checker, node: Node| -> SymbolId {
-                c.get_symbol_of_declaration(node)
-            });
-        let error: NameResolverErrorFn = Rc::new(
-            |c: &mut Checker,
-             location: Node,
-             message: &'static Message,
-             args: Vec<String>|
-             -> Diagnostic { c.error(location, message, args) },
-        );
-        let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
-                c.get_symbol(symbols, name, meaning)
-            },
-        );
-        let symbol_referenced: NameResolverSymbolReferencedFn =
-            Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
-                c.symbol_referenced(symbol, meaning)
-            });
-        let set_requires_scope_change_cache: NameResolverSetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node, value: Tristate| {
-                c.set_requires_scope_change_cache(node, value)
-            });
-        let get_requires_scope_change_cache: NameResolverGetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node| -> Tristate {
-                c.get_requires_scope_change_cache(node)
-            });
-        let on_property_with_invalid_initializer: NameResolverOnPropertyWithInvalidInitializerFn =
-            Rc::new(
-                |c: &mut Checker,
-                 error_location: Node,
-                 name: Name,
-                 property_with_invalid_initializer: Node,
-                 result: SymbolId|
-                 -> bool {
-                    c.check_and_report_error_for_invalid_initializer(
-                        error_location,
-                        name,
-                        property_with_invalid_initializer,
-                        result,
-                    )
-                },
-            );
-        let on_failed_to_resolve_symbol: NameResolverOnFailedToResolveSymbolFn = Rc::new(
-            |c: &mut Checker,
-             error_location: Node,
-             name: Name,
-             meaning: SymbolFlags,
-             name_not_found_message: &'static Message| {
-                c.on_failed_to_resolve_symbol(error_location, name, meaning, name_not_found_message)
-            },
-        );
-        let on_successfully_resolved_symbol: NameResolverOnSuccessfullyResolvedSymbolFn = Rc::new(
-            |c: &mut Checker,
-             error_location: Node,
-             result: SymbolId,
-             meaning: SymbolFlags,
-             last_location: Node,
-             associated_declaration_for_containing_initializer_or_binding_name: Node,
-             within_deferred_context: bool| {
-                c.on_successfully_resolved_symbol(
-                    error_location,
-                    result,
-                    meaning,
-                    last_location,
-                    associated_declaration_for_containing_initializer_or_binding_name,
-                    within_deferred_context,
-                )
-            },
-        );
-        NameResolver {
-            compiler_options: self.compiler_options,
-            get_symbol_of_declaration: Some(get_symbol_of_declaration),
-            error: Some(error),
-            globals: self.globals,
-            arguments_symbol: Cell::new(self.arguments_symbol),
-            require_symbol: self.require_symbol,
-            lookup: Some(lookup),
-            symbol_referenced: Some(symbol_referenced),
-            set_requires_scope_change_cache: Some(set_requires_scope_change_cache),
-            get_requires_scope_change_cache: Some(get_requires_scope_change_cache),
-            on_property_with_invalid_initializer: Some(on_property_with_invalid_initializer),
-            on_failed_to_resolve_symbol: Some(on_failed_to_resolve_symbol),
-            on_successfully_resolved_symbol: Some(on_successfully_resolved_symbol),
-        }
-    }
-
-    // Go: checker/checker.go:1551 createNameResolverForSuggestion
-    pub fn create_name_resolver_for_suggestion(&self) -> NameResolver {
-        let get_symbol_of_declaration: NameResolverGetSymbolOfDeclarationFn =
-            Rc::new(|c: &mut Checker, node: Node| -> SymbolId {
-                c.get_symbol_of_declaration(node)
-            });
-        let error: NameResolverErrorFn = Rc::new(
-            |c: &mut Checker,
-             location: Node,
-             message: &'static Message,
-             args: Vec<String>|
-             -> Diagnostic { c.error(location, message, args) },
-        );
-        let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
-                c.get_suggestion_for_symbol_name_lookup(symbols, name, meaning)
-            },
-        );
-        let symbol_referenced: NameResolverSymbolReferencedFn =
-            Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
-                c.symbol_referenced(symbol, meaning)
-            });
-        let set_requires_scope_change_cache: NameResolverSetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node, value: Tristate| {
-                c.set_requires_scope_change_cache(node, value)
-            });
-        let get_requires_scope_change_cache: NameResolverGetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node| -> Tristate {
-                c.get_requires_scope_change_cache(node)
-            });
-        NameResolver {
-            compiler_options: self.compiler_options,
-            get_symbol_of_declaration: Some(get_symbol_of_declaration),
-            error: Some(error),
-            globals: self.globals,
-            arguments_symbol: Cell::new(self.arguments_symbol),
-            require_symbol: self.require_symbol,
-            lookup: Some(lookup),
-            symbol_referenced: Some(symbol_referenced),
-            set_requires_scope_change_cache: Some(set_requires_scope_change_cache),
-            get_requires_scope_change_cache: Some(get_requires_scope_change_cache),
-            on_property_with_invalid_initializer: None,
-            on_failed_to_resolve_symbol: None,
-            on_successfully_resolved_symbol: None,
-        }
-    }
-
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
         self.add_reference_kinds(symbol, meaning);
@@ -1102,9 +960,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning == SymbolFlags::NAMESPACE {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE),
@@ -1177,9 +1033,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE.without(SymbolFlags::TYPE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::NAMESPACE_MODULE,
@@ -1201,9 +1055,7 @@ impl Checker {
                 return true;
             }
         } else if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::VALUE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::MODULE,
@@ -1274,9 +1126,7 @@ impl Checker {
                 }
                 return true;
             }
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::TYPE.without(SymbolFlags::VALUE),
@@ -1354,9 +1204,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 !SymbolFlags::TYPE & SymbolFlags::VALUE,
@@ -1392,11 +1240,16 @@ impl Checker {
         outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        let resolve_name_for_symbol_suggestion = self.resolve_name_for_symbol_suggestion.clone();
-        resolve_name_for_symbol_suggestion(
-            self, location, outer_name, meaning, None,  /*nameNotFoundMessage*/
+        // Go: `c.resolveNameForSymbolSuggestion` (checker.go:1551 createNameResolverForSuggestion)
+        resolve(
+            self,
+            location,
+            outer_name,
+            meaning,
+            None,  /*nameNotFoundMessage*/
             false, /*isUse*/
             false, /*excludeGlobals*/
+            Lookup::Suggestion,
         )
     }
 

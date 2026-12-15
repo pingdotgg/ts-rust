@@ -111,8 +111,8 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
-        self.parse_identifier_with_diagnostic(Some(diag::Expression_expected), None)
-            .give_new_id()
+        let node = self.parse_identifier_with_diagnostic(Some(diag::Expression_expected), None);
+        self.give_id(node)
     }
 
     // Go: parser/parser.go:5653 parseParenthesizedExpression
@@ -147,7 +147,7 @@ impl<'a> Parser<'a> {
         let node = self
             .factory
             .new_array_literal_expression(elements, multi_line);
-        self.finish_node(node, pos)
+        self.finish_node_with_id(node, pos)
     }
 
     // Go: parser/parser.go:5674 parseObjectLiteralExpression
@@ -431,7 +431,7 @@ impl<'a> Parser<'a> {
         let node = self
             .factory
             .new_new_expression(expression, type_arguments, argument_list);
-        let finished = self.finish_node(node, pos);
+        let finished = self.finish_node_with_id(node, pos);
         let result = self.check_js_syntax(finished);
         self.unparse_expression_with_type_arguments(expression, type_arguments, result);
         result
@@ -463,7 +463,7 @@ impl<'a> Parser<'a> {
             _ => panic!("Unhandled case in parseLiteralExpression"),
         };
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_node_with_id(result, pos)
     }
 
     // Go: parser/parser.go:5862 parseIdentifierNameErrorOnUnicodeEscapeSequence
@@ -635,6 +635,21 @@ impl<'a> Parser<'a> {
     pub fn finish_node(&mut self, node: Node, pos: i32) -> Node {
         let end = self.node_pos();
         self.finish_node_with_end(node, pos, end)
+    }
+
+    /// The checker asks nearly always for the id of a node of this kind (see
+    /// `Node::give_new_id`). It asks for few nodes of a declaration file.
+    pub fn give_id(&self, node: Node) -> Node {
+        if !self.context_flags.intersects(NodeFlags::AMBIENT) {
+            node.give_new_id();
+        }
+        node
+    }
+
+    /// `finish_node` and `give_id`.
+    pub fn finish_node_with_id(&mut self, node: Node, pos: i32) -> Node {
+        self.give_id(node);
+        self.finish_node(node, pos)
     }
 
     // Go: parser/parser.go:5963 finishNodeWithEnd

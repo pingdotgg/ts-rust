@@ -656,10 +656,6 @@ pub type GlobalSymbolFn = Rc<dyn Fn(&mut Checker) -> SymbolId>;
 pub type GlobalTypesFn = Rc<dyn Fn(&mut Checker) -> Vec<TypeId>>;
 /// Go `func(*Type) bool`.
 pub type TypeTestFn = Rc<dyn Fn(&mut Checker, TypeId) -> bool>;
-/// Go `func(location, name, meaning, nameNotFoundMessage, isUse, excludeGlobals) *ast.Symbol`.
-/// A nil Go message is `None` (see `NameNotFound`).
-pub type ResolveNameFn =
-    Rc<dyn Fn(&mut Checker, Node, Name, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
 /// Go `func(*ast.Symbol, *ast.Symbol) int`.
 pub type CompareSymbolsFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolId) -> i32>;
 /// Go `func([]*ast.Symbol, []*ast.Symbol) int`.
@@ -677,19 +673,6 @@ fn nil_global_symbol_fn() -> GlobalSymbolFn {
 
 fn nil_type_test_fn() -> TypeTestFn {
     Rc::new(|_: &mut Checker, _: TypeId| -> bool { panic!("call of nil func") })
-}
-
-fn nil_resolve_name_fn() -> ResolveNameFn {
-    Rc::new(
-        |_: &mut Checker,
-         _: Node,
-         _: Name,
-         _: SymbolFlags,
-         _: Option<NameNotFound>,
-         _: bool,
-         _: bool|
-         -> SymbolId { panic!("call of nil func") },
-    )
 }
 
 fn nil_compare_symbols_fn() -> CompareSymbolsFn {
@@ -974,8 +957,6 @@ pub struct Checker {
     pub global_this_symbol: SymbolId,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
-    pub resolve_name: ResolveNameFn,
-    pub resolve_name_for_symbol_suggestion: ResolveNameFn,
     /// PORT: port-only memo of the spelling suggestion from the globals
     /// table, by name id and meaning (`get_suggestion_for_symbol_name_lookup`),
     /// with the `merge_version` from before its scan. Read and filled only
@@ -1451,8 +1432,6 @@ impl Checker {
             global_this_symbol: SymbolId::NIL,
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
-            resolve_name: nil_resolve_name_fn(),
-            resolve_name_for_symbol_suggestion: nil_resolve_name_fn(),
             global_spelling_suggestions: FxHashMap::default(),
             globals_complete: false,
             tuple_types: CacheKeyMap::default(),
@@ -1737,50 +1716,6 @@ impl Checker {
         global_this_symbol.set_exports(globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
-        // PORT: Go stores the bound method `resolver.Resolve`. The resolver is
-        // moved into the closure, which forwards the checker.
-        let resolver = c.create_name_resolver();
-        c.resolve_name = Rc::new(
-            move |c: &mut Checker,
-                  location: Node,
-                  name: Name,
-                  meaning: SymbolFlags,
-                  name_not_found_message: Option<NameNotFound>,
-                  is_use: bool,
-                  exclude_globals: bool|
-                  -> SymbolId {
-                resolver.resolve(
-                    c,
-                    location,
-                    name,
-                    meaning,
-                    name_not_found_message,
-                    is_use,
-                    exclude_globals,
-                )
-            },
-        );
-        let suggestion_resolver = c.create_name_resolver_for_suggestion();
-        c.resolve_name_for_symbol_suggestion = Rc::new(
-            move |c: &mut Checker,
-                  location: Node,
-                  name: Name,
-                  meaning: SymbolFlags,
-                  name_not_found_message: Option<NameNotFound>,
-                  is_use: bool,
-                  exclude_globals: bool|
-                  -> SymbolId {
-                suggestion_resolver.resolve(
-                    c,
-                    location,
-                    name,
-                    meaning,
-                    name_not_found_message,
-                    is_use,
-                    exclude_globals,
-                )
-            },
-        );
         c.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
         c.auto_type =
             c.new_intrinsic_type_ex(TypeFlags::ANY, "any", ObjectFlags::NON_INFERRABLE_TYPE);

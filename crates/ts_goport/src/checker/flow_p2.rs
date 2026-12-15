@@ -111,7 +111,7 @@ impl Checker {
                 || prop.check_flags().intersects(CheckFlags::PARTIAL)
                 || assume_true;
         }
-        self.get_applicable_index_info_for_name(t, prop_name)
+        self.get_applicable_index_info_for_name(t, prop_name.into())
             .is_some()
             || !assume_true
     }

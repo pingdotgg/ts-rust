@@ -601,7 +601,7 @@ impl Checker {
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && self
                         .find_module_symbol_links(t_symbol)
-                        .type_only_export_star(name.text())
+                        .type_only_export_star(name)
                         .is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
@@ -911,12 +911,11 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
-    pub fn get_applicable_index_info_for_name<'a>(
+    pub fn get_applicable_index_info_for_name(
         &mut self,
         t: TypeId,
-        name: impl Into<TableKey<'a>>,
+        name: TableKey<'_>,
     ) -> IndexInfoId {
-        let name: TableKey<'a> = name.into();
         if is_late_bound_name(name.text()) {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);

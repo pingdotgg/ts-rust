@@ -362,7 +362,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -550,7 +550,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         result
     }
@@ -1903,7 +1903,7 @@ impl<'a> Parser<'a> {
                 );
             }
         }
-        self.finish_node(property_access, pos).give_new_id()
+        self.finish_node_with_id(property_access, pos)
     }
 
     // Go: parser.go:5473 tryReparseOptionalChain
@@ -2012,7 +2012,7 @@ impl<'a> Parser<'a> {
                         NodeFlags::NONE
                     },
                 );
-                let node = self.finish_node(node, pos).give_new_id();
+                let node = self.finish_node_with_id(node, pos);
                 expression = self.check_js_syntax(node);
                 self.unparse_expression_with_type_arguments(inner, type_arguments, expression);
                 continue;

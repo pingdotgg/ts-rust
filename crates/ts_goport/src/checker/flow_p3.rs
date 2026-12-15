@@ -787,7 +787,7 @@ impl Checker {
         if prop_type.is_some() {
             return prop_type;
         }
-        let index_info = self.get_applicable_index_info_for_name(t, &text);
+        let index_info = self.get_applicable_index_info_for_name(t, (&text).into());
         if index_info.is_some() {
             let value_type = index_info.value_type();
             return self.include_undefined_in_index_signature(value_type);

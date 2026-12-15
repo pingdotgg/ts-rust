@@ -104,6 +104,7 @@ heap_struct! {
     // Go: checker/types.go:264 AliasSymbolLinks
     pub struct AliasSymbolLinks: (20) {
         referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
+        search_repeats, set_search_repeats: bool = 6; // PERF (not in Go): see `resolve_alias`
         immediate_target, set_immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target, set_alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
         type_only_declaration, set_type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs

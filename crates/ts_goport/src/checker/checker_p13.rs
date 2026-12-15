@@ -265,8 +265,8 @@ impl Checker {
                     || !self.is_generic_object_type(left_type)
                     || self.is_this_type_parameter(left_type))
             {
-                index_info =
-                    self.get_applicable_index_info_for_name(apparent_type, right.text_name());
+                index_info = self
+                    .get_applicable_index_info_for_name(apparent_type, right.text_name().into());
             }
             if index_info.is_nil() {
                 let left_symbol = left_type.symbol();
@@ -705,7 +705,7 @@ impl Checker {
                     .get_property_of_type(subtype, prop_node.text())
                     .is_nil()
                     && self
-                        .get_applicable_index_info_for_name(subtype, prop_node.text())
+                        .get_applicable_index_info_for_name(subtype, prop_node.text().into())
                         .is_nil()
                 {
                     let prop_name = declaration_name_to_string(prop_node);

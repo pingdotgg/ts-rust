@@ -44,7 +44,7 @@ goport_cell::heap_struct! {
 // PORT: Go `isValueAliasDeclaration` and `aliasMarkingVisitor` are method
 // values cached to avoid closure allocation. Here they are plain calls to
 // `is_value_alias_declaration_worker` and `alias_marking_visitor_worker`.
-// PORT: Go caches referenceResolver binder.ReferenceResolver; part 2 builds one per call in get_reference_resolver (it has no state when all hooks are set).
+// PORT: Go caches a `referenceResolver`. Here the checker is one (`binder::reference_resolver`).
 pub struct EmitResolver {
     /// Index of the owning checker in the program checker pool.
     pub checker_index: usize,
@@ -603,6 +603,27 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     false
 }
 
+/// Adds the export statements of a file or a namespace, and of the namespaces
+/// in it, in the order of the text.
+fn push_export_statements(body: Node, exports: &mut Vec<Node>) {
+    for statement in body.statement_list().nodes() {
+        match statement.kind() {
+            SyntaxKind::ExportDeclaration | SyntaxKind::ExportAssignment => exports.push(statement),
+            SyntaxKind::ModuleDeclaration => {
+                let mut body = statement.body();
+                // `namespace a.b {}`
+                while body.kind() == SyntaxKind::ModuleDeclaration {
+                    body = body.body();
+                }
+                if body.is_some() {
+                    push_export_statements(body, exports);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The node that the alias marking walk passes to `mark_linked_aliases` at
 /// `node` (Go `aliasMarkingVisitorWorker`), if any.
 #[inline]
@@ -757,7 +778,20 @@ impl crate::printer::EmitResolver for EmitResolver {
             // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
             // import a = a.b.c statement to chain into exposing a statement in a sibling scope,
             // it could at least be pushed into scope entry -  then it wouldn't need to be recursive.
-            file.for_each_child(|child| self.alias_marking_visitor_worker(c, child));
+            // PERF: Go walks all nodes of the file. In a TypeScript file only
+            // the export statements have a target.
+            let (is_js, count) =
+                with_source_file_info(file, |info| (info.is_js(), info.export_statements));
+            let mut exports = Vec::with_capacity(count);
+            push_export_statements(file, &mut exports);
+            if is_js || exports.len() != count {
+                // `module.exports = x`, or an export in a function (an error).
+                file.for_each_child(|child| self.alias_marking_visitor_worker(c, child));
+            } else {
+                for statement in exports {
+                    self.alias_marking_visitor_worker(c, statement);
+                }
+            }
         })
     }
 
@@ -838,6 +872,13 @@ impl crate::printer::EmitResolver for EmitResolver {
         let file_symbol = file.symbol();
         if file_symbol.is_nil() {
             // script file
+            return false;
+        }
+        // PERF: Go finds the file of the import first. Few files have an export
+        // that was merged.
+        if get_import_attributes(decl).is_nil()
+            && self.with_checker(|c| c.has_only_unmerged_exports(file_symbol))
+        {
             return false;
         }
         let import_target =
@@ -1012,7 +1053,7 @@ impl crate::printer::EmitResolver for EmitResolver {
 
     // Go: checker/emitresolver.go:590 EmitResolver.GetReferencedValueDeclarationUnsafe
     // PORT: see `requires_adding_implicit_undefined_unsafe`. Callers that
-    // hold the checker use `get_referenced_value_declaration_unsafe_worker`.
+    // hold the checker ask it.
     fn get_referenced_value_declaration_unsafe(&self, node: Node) -> Node {
         EmitResolver::get_referenced_value_declaration_unsafe(self, node)
     }

@@ -615,6 +615,12 @@ impl VersionTables {
         }
     }
 
+    fn go(&self) -> &go_frontend::GoSharedState {
+        self.go
+            .as_ref()
+            .expect("Go frontend data of an alias resolver program")
+    }
+
     /// The length of a table with an entry for each id of a program file.
     fn file_id_limit(&self) -> usize {
         let ids = self.source_files.iter().map(|file| file.file_index());
@@ -906,12 +912,7 @@ fn go_frontend() -> Option<Rc<crate::frontend::compiler::NewProgram>> {
 /// (`VersionTables::go`). Panics for an alias resolver program, which has
 /// none.
 fn with_go<R>(f: impl FnOnce(&go_frontend::GoSharedState) -> R) -> R {
-    with_tables(|tables| {
-        f(tables
-            .go
-            .as_ref()
-            .expect("Go frontend data of an alias resolver program"))
-    })
+    with_tables(|tables| f(tables.go()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2179,11 +2180,8 @@ pub fn get_resolved_module(
         )));
     }
     if let TablesSlot::Leaked(tables) = &state().tables {
-        let go = tables
-            .go
-            .as_ref()
-            .expect("Go frontend data of an alias resolver program");
-        return go
+        return tables
+            .go()
             .get_resolved_module(file, module_reference, mode)
             .map(|module| ResolvedModuleRef::Static(module));
     }

@@ -775,7 +775,7 @@ pub mod raw {
     }
 
     #[inline(always)]
-    pub(crate) fn swap64(h: u32, offset: usize, old: u64, new: u64) -> u64 {
+    pub fn swap64(h: u32, offset: usize, old: u64, new: u64) -> u64 {
         debug_assert!(h > EMPTY, "write to a nil object");
         at64(h, offset)
             .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)

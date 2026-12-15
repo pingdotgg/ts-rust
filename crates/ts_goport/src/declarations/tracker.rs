@@ -6,6 +6,7 @@ use super::diagnostics::{
     GetIsolatedDeclarationError, GetSymbolAccessibilityDiagnostic, create_diagnostic_for_node,
     create_get_isolated_declaration_errors,
 };
+use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::Checker;
 use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::prelude::*;
@@ -73,7 +74,7 @@ impl SymbolTrackerImpl {
         match c {
             Some(c) => {
                 let resolver = c.get_emit_resolver();
-                let r#ref = resolver.get_referenced_value_declaration_unsafe_worker(c, ns);
+                let r#ref = c.get_referenced_value_declaration(ns);
                 if r#ref.is_nil() {
                     return false;
                 }

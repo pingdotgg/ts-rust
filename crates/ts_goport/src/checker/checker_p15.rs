@@ -1550,9 +1550,7 @@ impl Checker {
             // PERF: the resolver builds the Go
             // `getCannotFindNameDiagnosticForName(node)` message only when
             // the name is not found (see `NameNotFound`).
-            let resolve_name = self.resolve_name.clone();
-            symbol = resolve_name(
-                self,
+            symbol = self.resolve_name_or(
                 node,
                 node.text_name(),
                 SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,

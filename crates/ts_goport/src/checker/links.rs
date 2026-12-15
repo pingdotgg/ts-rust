@@ -149,8 +149,13 @@ impl MembersAndExportsLinks {
 impl ModuleSymbolLinks {
     /// Go `links.typeOnlyExportStarMap[name]`.
     #[must_use]
-    pub fn type_only_export_star(self, name: &str) -> Node {
-        self.type_only_export_star_map().get_str(name).declaration()
+    pub fn type_only_export_star(self, name: TableKey<'_>) -> Node {
+        let stars = self.type_only_export_star_map();
+        match name.name() {
+            // Few modules have one.
+            Some(name) if stars.is_some() => stars.get(name.0).declaration(),
+            _ => Node::NIL,
+        }
     }
 }
 
@@ -243,7 +248,8 @@ pub struct Links {
     node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     node_types: IndexTable,
-    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
+    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`. For a literal,
+    /// its type (`Checker::linked_literal_type`).
     node_signatures: IndexTable,
     /// The `LinkChain` of each node.
     node_records: IndexTable,
@@ -372,6 +378,14 @@ impl Links {
     #[cold]
     #[inline(never)]
     fn first_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        if symbol.is_some() && symbol.go_id() == 0 && symbol.links_state() == 0 {
+            let id = self.ids.next_id();
+            if symbol.publish_id_and_links(id, self.state) {
+                return symbol.links();
+            }
+            // Another checker was faster with one of the two.
+            let _ = symbol.publish_go_id(id);
+        }
         let links = self.of(heap, symbol);
         self.ids.get_symbol_id(symbol);
         links.set_state(links.state() | HAS_ID);
@@ -604,6 +618,20 @@ impl Checker {
         self.links
             .node_signatures
             .set(&self.heap, node.id(), signature.bits());
+    }
+
+    /// The type of a string or numeric literal expression, or nil.
+    // PERF: a literal is checked about 4 times, and Go looks up its text each
+    // time. A literal has no signature, so it uses the table of these.
+    #[inline]
+    pub fn linked_literal_type(&self, node: Node) -> TypeId {
+        TypeId::of(self.links.node_signatures.get(node.known_id()))
+    }
+
+    pub fn link_literal_type(&mut self, node: Node, t: TypeId) {
+        self.links
+            .node_signatures
+            .set(&self.heap, node.id(), t.bits());
     }
 
     #[inline]

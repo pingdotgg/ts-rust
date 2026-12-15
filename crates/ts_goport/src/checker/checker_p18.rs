@@ -542,6 +542,18 @@ impl Checker {
         links.resolved_exports()
     }
 
+    /// True when the exports of the module are known, and none was merged into
+    /// another symbol.
+    pub fn has_only_unmerged_exports(&self, module_symbol: SymbolId) -> bool {
+        let exports = self
+            .find_module_symbol_links(module_symbol)
+            .resolved_exports();
+        exports.is_some()
+            && exports
+                .values()
+                .all(|export| self.get_merged_symbol(export) == export)
+    }
+
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
     pub fn get_exports_of_module_worker(
         &mut self,
@@ -778,7 +790,16 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let mut target = self.get_target_of_alias_declaration(node);
+            let effects = self.search_effects();
+            let immediate_target = self.get_target_of_alias_declaration(node);
+            // PERF: Go searches for the target again in getTypeOfAlias and in
+            // getImmediateAliasedSymbol. A search that left nothing behind
+            // gives the same answer again.
+            let repeats = immediate_target.is_some()
+                && effects == self.search_effects()
+                && self.serialization_level == 0
+                && self.globals_complete;
+            let mut target = immediate_target;
             if is_non_local_alias(
                 target,
                 SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -801,9 +822,17 @@ impl Checker {
                 );
                 let unknown_symbol = self.unknown_symbol;
                 links.set_alias_target(unknown_symbol);
+            } else if repeats {
+                links.set_immediate_target(immediate_target);
+                links.set_search_repeats(true);
             }
         }
         links.alias_target()
+    }
+
+    /// The numbers of symbols, types and errors that a search can change.
+    fn search_effects(&self) -> (u32, u32, i32) {
+        (self.symbol_count, self.type_count, self.diagnostics.count)
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias
