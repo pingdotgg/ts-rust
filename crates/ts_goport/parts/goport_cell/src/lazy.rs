@@ -13,6 +13,9 @@
 //!
 //! So code that writes a field does not have to know the memos.
 
+// As in `heap.rs`.
+#![allow(clippy::inline_always)]
+
 use crate::heap::raw;
 use crate::list::Word;
 use hashbrown::hash_map::Entry;
@@ -97,6 +100,7 @@ pub fn overwrites<T: Word>(old: T, new: T) {
 
 /// The read of a lazy field of `heap_struct!`.
 #[inline(always)]
+#[must_use]
 pub fn load<T: Word>(h: u32, offset: usize) -> T {
     seen(T::from_bits(raw::load32(h, offset)))
 }
