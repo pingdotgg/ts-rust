@@ -72,7 +72,7 @@ pub struct FileBindData {
     /// in the order of the first such name in each. Go's binder gives the
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).
-    pub private_name_classes: Vec<Node>,
+    pub private_name_classes: FxIndexSet<Node>,
     /// Rust-only: the nodes that assign to an expression, and the export
     /// specifiers, by position (`Checker::mark_node_assignments`).
     pub assignments: Vec<(i32, Node)>,

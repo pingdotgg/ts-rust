@@ -630,14 +630,10 @@ impl Binder<'_> {
     /// (`program::bind_all`).
     fn get_private_name(&mut self, containing_class: Node, description: &str) -> Name {
         let classes = &mut self.file_bind.private_name_classes;
-        // Most often it is the last one.
-        let index = classes
-            .iter()
-            .rposition(|&class| class == containing_class)
-            .unwrap_or_else(|| {
-                classes.push(containing_class);
-                classes.len() - 1
-            });
+        let index = classes.get_index_of(&containing_class).unwrap_or_else(|| {
+            classes.insert(containing_class);
+            classes.len() - 1
+        });
         Name::from(private_name(
             class_key(self.info.file_name(), index),
             description,
@@ -684,7 +680,7 @@ fn class_key(file_name: &str, index: usize) -> u128 {
 fn key_of_class(class: Node) -> Option<u128> {
     let file = source_file(get_source_file_of_node(class));
     let classes = &file.file_bind.get()?.private_name_classes;
-    let index = classes.iter().position(|&other| other == class)?;
+    let index = classes.get_index_of(&class)?;
     Some(class_key(file.file_name(), index))
 }
 

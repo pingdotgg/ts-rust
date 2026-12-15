@@ -1168,7 +1168,8 @@ fn give_private_name_class_ids(files: &[Node]) {
         for class in file
             .file_bind
             .get()
-            .map_or(&[][..], |bind| &bind.private_name_classes)
+            .into_iter()
+            .flat_map(|bind| &bind.private_name_classes)
         {
             crate::ast::get_symbol_id(class.symbol());
         }
