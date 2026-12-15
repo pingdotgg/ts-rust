@@ -115,6 +115,8 @@ use crate::lsp::lsproto::{ErrorCode, HasTextDocumentPosition, HasTextDocumentURI
 use crate::program::ls_program;
 use crate::project::logging::{self, Logger as _};
 use crate::project::{Snapshot, ata};
+use goport_cell::channel::{Receiver, SyncSender, sync_channel};
+use goport_cell::once::{LazyLock, OnceLock};
 use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -122,8 +124,6 @@ use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
-use goport_cell::channel::{Receiver, SyncSender, sync_channel};
-use goport_cell::once::{LazyLock, OnceLock};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

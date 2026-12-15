@@ -2,8 +2,8 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::cmp::Ordering;
 use goport_cell::once::LazyLock;
+use std::cmp::Ordering;
 
 static EFFECT_LAYER_MODULE_DESCRIPTOR: LazyLock<PackageSourceFileDescriptor> =
     LazyLock::new(|| new_package_source_file_descriptor("effect", Some(is_layer_type_source_file)));

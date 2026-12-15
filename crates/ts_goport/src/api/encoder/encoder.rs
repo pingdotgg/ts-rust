@@ -26,9 +26,9 @@ use crate::ast::store::{FileNodeReader, FileNodes, frozen_store_text_name};
 use crate::astdata::NodeData;
 use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::parser::{ExternalModuleIndicatorOptions, ParsedSourceFile};
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use goport_cell::once::LazyLock;
 
 // Go: api/encoder/encoder.go:16 init
 // PORT: the Go `init()` guard is a compile-time assertion.

@@ -7,8 +7,8 @@ use crate::frontend::json::{
 use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
 };
-use std::borrow::Cow;
 use goport_cell::once::LazyLock;
+use std::borrow::Cow;
 
 // Port of Go `ls/lsutil/userpreferences.go`.
 //

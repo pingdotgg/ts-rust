@@ -25,10 +25,10 @@
 
 use crate::ls::prelude::*;
 
-use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use goport_cell::channel as mpsc;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// A search thread drops its checker after this long with no job.

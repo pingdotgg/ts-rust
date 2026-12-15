@@ -48,9 +48,9 @@
 
 use crate::fswatch::prelude::*;
 
+use goport_cell::once::LazyLock;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use goport_cell::once::LazyLock;
 use std::sync::{Arc, Mutex};
 
 use notify::event::{Flag, ModifyKind};

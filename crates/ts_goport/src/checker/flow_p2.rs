@@ -5,8 +5,8 @@
 //! functions take `f: &mut FlowState`.
 
 use crate::prelude::*;
-use std::borrow::Cow;
 use goport_cell::once::LazyLock;
+use std::borrow::Cow;
 
 impl Checker {
     // Go: checker/flow.go:966 getInstanceType

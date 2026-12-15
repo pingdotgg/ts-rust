@@ -13,9 +13,9 @@ use crate::frontend::prelude::*;
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
+use goport_cell::once::LazyLock;
 use smallvec::SmallVec;
 use std::cell::OnceCell;
-use goport_cell::once::LazyLock;
 
 // Go: parser.go:19 ParsingContext
 /// Go `ParsingContext`. The value is the bit index in `ParsingContexts`.

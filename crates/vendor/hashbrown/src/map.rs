@@ -1250,10 +1250,7 @@ where
             (hash, elem)
         };
         if let Some(elem) = elem {
-            Entry::Occupied(OccupiedEntry {
-                elem,
-                table: self,
-            })
+            Entry::Occupied(OccupiedEntry { elem, table: self })
         } else {
             Entry::Vacant(VacantEntry {
                 hash,
@@ -1287,10 +1284,7 @@ where
     {
         let hash = make_hash::<Q, S>(&self.hash_builder, key);
         if let Some(elem) = self.table.find(hash, equivalent_key(key)) {
-            EntryRef::Occupied(OccupiedEntry {
-                elem,
-                table: self,
-            })
+            EntryRef::Occupied(OccupiedEntry { elem, table: self })
         } else {
             EntryRef::Vacant(VacantEntryRef {
                 hash,
@@ -1322,7 +1316,10 @@ where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key::<Q, S>(k).map(|x| unsafe { &x.as_ref().1 });
+            return self
+                .table
+                .find_key::<Q, S>(k)
+                .map(|x| unsafe { &x.as_ref().1 });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
@@ -4136,7 +4133,10 @@ impl<'a, K, V, S, A: Allocator> VacantEntry<'a, K, V, S, A> {
         // `entry` made the room.
         unsafe {
             let table = &mut self.table.table;
-            &mut table.insert_no_grow(self.hash, (self.key, value)).as_mut().1
+            &mut table
+                .insert_no_grow(self.hash, (self.key, value))
+                .as_mut()
+                .1
         }
     }
 

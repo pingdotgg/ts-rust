@@ -544,9 +544,9 @@ impl<'a> Machine<'a> {
 
 /// Go `regexp/syntax`.
 pub mod syntax {
+    use goport_cell::once::LazyLock;
     use rustc_hash::FxHashMap;
     use std::fmt;
-    use goport_cell::once::LazyLock;
 
     use super::unicode;
     use crate::gostd::unicode_tables::{self, RangeTable, map_get};

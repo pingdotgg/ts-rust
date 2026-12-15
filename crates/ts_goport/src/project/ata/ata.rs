@@ -30,13 +30,13 @@ use crate::frontend::json_ext::{LspAny, unmarshal_struct_fields};
 use crate::frontend::{module, semver, tspath, vfs};
 use crate::gostd::{self, Context, GoError};
 use crate::project::logging::{self, Logger as _};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 use std::task::{Poll, Waker};
 
 // Go: project/ata/ata.go:21 TypingsInfo
@@ -203,7 +203,9 @@ pub fn new_typings_installer(
         missing_typings_set: RefCell::new(FxHashMap::default()),
         types_registry: RefCell::new(FxHashMap::default()),
         install_run_count: Cell::new(0),
-        concurrency_semaphore: goport_cell::channel::sync_channel::<()>(options.throttle_limit as usize),
+        concurrency_semaphore: goport_cell::channel::sync_channel::<()>(
+            options.throttle_limit as usize,
+        ),
         semaphore_waiters: SemaphoreWaiters::default(),
     })
 }

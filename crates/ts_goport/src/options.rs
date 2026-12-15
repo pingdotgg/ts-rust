@@ -288,7 +288,8 @@ pub struct CompilerOptions {
     pub checkers: Option<i64>,
 }
 
-static EMPTY_COMPILER_OPTIONS: goport_cell::once::OnceLock<CompilerOptions> = goport_cell::once::OnceLock::new();
+static EMPTY_COMPILER_OPTIONS: goport_cell::once::OnceLock<CompilerOptions> =
+    goport_cell::once::OnceLock::new();
 
 // Go: core/compileroptions.go:178 EmptyCompilerOptions
 #[must_use]

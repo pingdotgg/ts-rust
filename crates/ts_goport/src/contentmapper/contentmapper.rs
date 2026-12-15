@@ -20,9 +20,9 @@ use crate::frontend::json_ext::{
 use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
 // PORT: the package's `Result` (host.go) comes with the glob import; this
 // file uses only `std::result::Result`, so the explicit import picks it.
+use goport_cell::once::LazyLock;
 use goport_cell::sorted_map::SortedMap;
 use std::result::Result;
-use goport_cell::once::LazyLock;
 
 // Go: contentmapper/contentmapper.go:29 ErrProjectUnavailable
 pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
@@ -423,8 +423,10 @@ mod tests {
             definition: parsed,
             ..Default::default()
         };
-        mapper.manifest.default_output_extensions =
-            Some(SortedMap::from_iter([(".vue".to_string(), ".js".to_string())]));
+        mapper.manifest.default_output_extensions = Some(SortedMap::from_iter([(
+            ".vue".to_string(),
+            ".js".to_string(),
+        )]));
         assert_eq!(
             mapper
                 .definition

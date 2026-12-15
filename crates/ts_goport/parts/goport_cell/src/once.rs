@@ -117,7 +117,11 @@ impl<T> OnceLock<T> {
             // SAFETY: the value is initialized. `old` does not drop it.
             #[allow(unsafe_code)]
             unsafe {
-                std::mem::ManuallyDrop::new(old).value.get().cast::<T>().read()
+                std::mem::ManuallyDrop::new(old)
+                    .value
+                    .get()
+                    .cast::<T>()
+                    .read()
             }
         })
     }
@@ -212,7 +216,10 @@ mod tests {
         for thread in threads {
             assert_eq!(thread.join().unwrap(), TEXT.as_ptr() as usize);
         }
-        assert_eq!((TEXT.as_str(), RUNS.load(Ordering::Relaxed)), ("made once", 1));
+        assert_eq!(
+            (TEXT.as_str(), RUNS.load(Ordering::Relaxed)),
+            ("made once", 1)
+        );
     }
 
     #[test]

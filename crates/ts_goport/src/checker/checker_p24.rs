@@ -4,8 +4,8 @@
 
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
-use smallvec::SmallVec;
 use goport_cell::once::OnceLock;
+use smallvec::SmallVec;
 
 /// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
 /// faster name order of `some_property_reduces_to_never`

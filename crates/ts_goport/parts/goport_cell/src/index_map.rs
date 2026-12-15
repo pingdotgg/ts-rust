@@ -437,13 +437,6 @@ impl<K, V> IndexMap<K, V> {
         }
     }
 
-    /// The hasher is always Fx.
-    #[inline]
-    #[must_use]
-    pub const fn with_hasher(_: FxBuildHasher) -> Self {
-        Self::new()
-    }
-
     #[inline]
     #[must_use]
     pub fn with_capacity(n: usize) -> Self {
@@ -552,11 +545,6 @@ impl<K, V> IndexMap<K, V> {
     }
 
     #[inline]
-    pub fn into_keys(self) -> impl DoubleEndedIterator<Item = K> + ExactSizeIterator {
-        self.into_entries().into_iter().map(|e| e.0)
-    }
-
-    #[inline]
     pub fn into_values(self) -> impl DoubleEndedIterator<Item = V> + ExactSizeIterator {
         self.into_entries().into_iter().map(|e| e.1)
     }
@@ -564,21 +552,6 @@ impl<K, V> IndexMap<K, V> {
     #[inline]
     pub fn get_index(&self, index: usize) -> Option<(&K, &V)> {
         self.as_slice().get(index).map(|e| (&e.0, &e.1))
-    }
-
-    #[inline]
-    pub fn get_index_mut(&mut self, index: usize) -> Option<(&K, &mut V)> {
-        self.entries_mut().get_mut(index).map(|e| (&e.0, &mut e.1))
-    }
-
-    #[inline]
-    pub fn first(&self) -> Option<(&K, &V)> {
-        self.get_index(0)
-    }
-
-    #[inline]
-    pub fn last(&self) -> Option<(&K, &V)> {
-        self.as_slice().last().map(|e| (&e.0, &e.1))
     }
 
     /// Keeps the entries for which `keep` is true.
@@ -656,24 +629,6 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         (!value.is_null()).then(|| unsafe { self.core.index_of(value.cast(), Self::ELEM) })
     }
 
-    pub fn get_key_value<Q>(&self, query: &Q) -> Option<(&K, &V)>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.get_index(self.get_index_of(query)?)
-    }
-
-    pub fn get_full<Q>(&self, query: &Q) -> Option<(usize, &K, &V)>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        let index = self.get_index_of(query)?;
-        let (key, value) = self.get_index(index)?;
-        Some((index, key, value))
-    }
-
     /// Sets the value of a key. A key that is in the map keeps its place.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         let mut key = ManuallyDrop::new(key);
@@ -684,20 +639,6 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
             let (key, place) = (&raw mut *key, value.as_mut_ptr().cast());
             insert(&mut self.core, key, place, size_of::<V>(), Self::ELEM)
                 .then(|| value.assume_init())
-        }
-    }
-
-    /// As `insert`, and gives the index of the entry.
-    pub fn insert_full(&mut self, key: K, value: V) -> (usize, Option<V>) {
-        match self.get_index_of(&key) {
-            Some(index) => {
-                let old = std::mem::replace(&mut self.entries_mut()[index].1, value);
-                (index, Some(old))
-            }
-            None => {
-                self.insert(key, value);
-                (self.len() - 1, None)
-            }
         }
     }
 
@@ -713,31 +654,13 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         }
     }
 
-    /// Removes the last entry.
-    pub fn pop(&mut self) -> Option<(K, V)> {
-        let last = self.len().checked_sub(1)?;
-        Some(self.take_at(last))
-    }
-
-    pub fn shift_remove_index(&mut self, index: usize) -> Option<(K, V)> {
-        (index < self.len()).then(|| self.take_at(index))
-    }
-
-    pub fn shift_remove_entry<Q>(&mut self, query: &Q) -> Option<(K, V)>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        let index = self.get_index_of(query)?;
-        Some(self.take_at(index))
-    }
-
     pub fn shift_remove<Q>(&mut self, query: &Q) -> Option<V>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        self.shift_remove_entry(query).map(|e| e.1)
+        let index = self.get_index_of(query)?;
+        Some(self.take_at(index).1)
     }
 
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
@@ -813,16 +736,14 @@ impl<K: Hash + Eq, V> Extend<(K, V)> for IndexMap<K, V> {
     fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
         let iter = iter.into_iter();
         let more = iter.size_hint().0;
-        self.reserve(if self.is_empty() { more } else { more.div_ceil(2) });
+        self.reserve(if self.is_empty() {
+            more
+        } else {
+            more.div_ceil(2)
+        });
         for (key, value) in iter {
             self.insert(key, value);
         }
-    }
-}
-
-impl<'a, K: Hash + Eq + Copy, V: Copy> Extend<(&'a K, &'a V)> for IndexMap<K, V> {
-    fn extend<I: IntoIterator<Item = (&'a K, &'a V)>>(&mut self, iter: I) {
-        self.extend(iter.into_iter().map(|(&k, &v)| (k, v)));
     }
 }
 
@@ -874,15 +795,6 @@ impl<'a, K, V> IntoIterator for &'a IndexMap<K, V> {
     }
 }
 
-impl<'a, K, V> IntoIterator for &'a mut IndexMap<K, V> {
-    type Item = (&'a K, &'a mut V);
-    type IntoIter = IterMut<'a, K, V>;
-    #[inline]
-    fn into_iter(self) -> IterMut<'a, K, V> {
-        self.iter_mut()
-    }
-}
-
 // ── Entries ───────────────────────────────────────────────────────────
 
 pub enum Entry<'a, K, V> {
@@ -923,27 +835,9 @@ impl<'a, K, V> Entry<'a, K, V> {
     {
         self.or_insert_with(V::default)
     }
-
-    #[inline]
-    #[must_use]
-    pub fn and_modify(mut self, f: impl FnOnce(&mut V)) -> Self {
-        if let Self::Occupied(entry) = &mut self {
-            f(entry.get_mut());
-        }
-        self
-    }
 }
 
 impl<'a, K, V> OccupiedEntry<'a, K, V> {
-    #[inline]
-    pub fn get(&self) -> &V {
-        // SAFETY: a value of the map, which this struct borrows.
-        #[allow(unsafe_code)]
-        unsafe {
-            &*self.value
-        }
-    }
-
     #[inline]
     pub fn get_mut(&mut self) -> &mut V {
         // SAFETY: as in `get`.
@@ -962,11 +856,6 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
         }
     }
 
-    #[inline]
-    pub fn insert(&mut self, value: V) -> V {
-        std::mem::replace(self.get_mut(), value)
-    }
-
     pub fn index(&self) -> usize {
         // SAFETY: as in `get`.
         #[allow(unsafe_code)]
@@ -976,26 +865,9 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
                 .index_of(self.value.cast(), IndexMap::<K, V>::ELEM)
         }
     }
-
-    pub fn key(&self) -> &K {
-        &self.map.as_slice()[self.index()].0
-    }
-
-    pub fn shift_remove(self) -> V
-    where
-        K: Hash + Eq,
-    {
-        let index = self.index();
-        self.map.take_at(index).1
-    }
 }
 
 impl<'a, K, V> VacantEntry<'a, K, V> {
-    #[inline]
-    pub fn key(&self) -> &K {
-        &self.key
-    }
-
     #[inline]
     pub fn insert(self, value: V) -> &'a mut V {
         // SAFETY: the new entry is written at once.
@@ -1048,19 +920,7 @@ iterator!(Keys, Iter, &'a K, e => &e.0);
 iterator!(Values, Iter, &'a V, e => &e.1);
 iterator!(ValuesMut, IterMut, &'a mut V, e => &mut e.1);
 
-impl<K, V> Clone for Iter<'_, K, V> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
 impl<K, V> Clone for Keys<'_, K, V> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-impl<K, V> Clone for Values<'_, K, V> {
     #[inline]
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -1083,12 +943,6 @@ impl<K> IndexSet<K> {
         Self {
             map: IndexMap::new(),
         }
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn with_hasher(_: FxBuildHasher) -> Self {
-        Self::new()
     }
 
     #[inline]
@@ -1121,11 +975,6 @@ impl<K> IndexSet<K> {
     }
 
     #[inline]
-    pub fn reserve(&mut self, additional: usize) {
-        self.map.reserve(additional);
-    }
-
-    #[inline]
     pub fn clear(&mut self) {
         self.map.clear();
     }
@@ -1139,37 +988,13 @@ impl<K> IndexSet<K> {
     pub fn get_index(&self, index: usize) -> Option<&K> {
         self.map.get_index(index).map(|e| e.0)
     }
-
-    #[inline]
-    pub fn first(&self) -> Option<&K> {
-        self.get_index(0)
-    }
-
-    #[inline]
-    pub fn last(&self) -> Option<&K> {
-        self.map.last().map(|e| e.0)
-    }
-
-    pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
-        self.map.retain(|k, ()| keep(k));
-    }
 }
 
 impl<K: Hash + Eq> IndexSet<K> {
-    pub fn pop(&mut self) -> Option<K> {
-        self.map.pop().map(|e| e.0)
-    }
-
     /// Adds a key. False when it is in the set.
     #[inline]
     pub fn insert(&mut self, key: K) -> bool {
         self.map.insert(key, ()).is_none()
-    }
-
-    /// As `insert`, and gives the index of the key.
-    pub fn insert_full(&mut self, key: K) -> (usize, bool) {
-        let (index, old) = self.map.insert_full(key, ());
-        (index, old.is_none())
     }
 
     #[inline]
@@ -1179,14 +1004,6 @@ impl<K: Hash + Eq> IndexSet<K> {
         Q: Hash + Eq + ?Sized,
     {
         self.map.contains_key(query)
-    }
-
-    pub fn get<Q>(&self, query: &Q) -> Option<&K>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.map.get_key_value(query).map(|e| e.0)
     }
 
     #[inline]
@@ -1204,10 +1021,6 @@ impl<K: Hash + Eq> IndexSet<K> {
         Q: Hash + Eq + ?Sized,
     {
         self.map.shift_remove(query).is_some()
-    }
-
-    pub fn is_subset(&self, other: &Self) -> bool {
-        self.len() <= other.len() && self.iter().all(|k| other.contains(k))
     }
 }
 
@@ -1241,28 +1054,11 @@ impl<K: Hash + Eq> Extend<K> for IndexSet<K> {
         self.map.extend(iter.into_iter().map(|k| (k, ())));
     }
 }
-impl<'a, K: Hash + Eq + Copy + 'a> Extend<&'a K> for IndexSet<K> {
-    fn extend<I: IntoIterator<Item = &'a K>>(&mut self, iter: I) {
-        self.extend(iter.into_iter().copied());
-    }
-}
 impl<K: Hash + Eq> FromIterator<K> for IndexSet<K> {
     fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
         let mut set = Self::new();
         set.extend(iter);
         set
-    }
-}
-impl<K: Hash + Eq, const N: usize> From<[K; N]> for IndexSet<K> {
-    fn from(keys: [K; N]) -> Self {
-        Self::from_iter(keys)
-    }
-}
-impl<K> Index<usize> for IndexSet<K> {
-    type Output = K;
-    #[inline]
-    fn index(&self, index: usize) -> &K {
-        &self.map.as_slice()[index].0
     }
 }
 impl<K> IntoIterator for IndexSet<K> {
@@ -1320,7 +1116,7 @@ mod tests {
                     list[at].1 = value(step);
                 }
                 10..14 => assert_eq!(map.shift_remove(&k), at.map(|i| list.remove(i).1)),
-                14 => assert_eq!(map.pop(), list.pop()),
+                14 => assert_eq!(map.get_mut(&k), at.map(|i| &mut list[i].1)),
                 15 => {
                     let keep = random(4);
                     map.retain(|_, v| v.1 % 4 != keep);
@@ -1351,6 +1147,6 @@ mod tests {
     fn entries_without_size() {
         let mut set = IndexSet::new();
         assert!(set.insert(()) && !set.insert(()) && set.contains(&()));
-        assert_eq!((set.len(), set.pop(), set.pop()), (1, Some(()), None));
+        assert_eq!((set.len(), set.shift_remove(&()), set.len()), (1, true, 0));
     }
 }

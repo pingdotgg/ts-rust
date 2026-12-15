@@ -86,11 +86,11 @@
 
 use super::store::VersionStore;
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use goport_cell::once::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// The owner of one freeable file version. It is `Send + Sync`: a program
@@ -807,7 +807,9 @@ fn free_in_background(garbage: Box<dyn Send>) {
         let (send, receive) = goport_cell::channel::channel::<Box<dyn Send>>();
         std::thread::Builder::new()
             .name("goport-free-versions".to_string())
-            .spawn(crate::core::thread_main(move || receive.into_iter().for_each(drop)))
+            .spawn(crate::core::thread_main(move || {
+                receive.into_iter().for_each(drop)
+            }))
             .ok()
             .map(|_| send)
     });

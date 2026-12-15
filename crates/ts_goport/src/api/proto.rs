@@ -36,8 +36,8 @@ use crate::gostd::{GoError, errors, strconv};
 use crate::ls::lsconv;
 use crate::lsp::lsproto;
 use crate::project;
-use std::borrow::Cow;
 use goport_cell::once::LazyLock;
+use std::borrow::Cow;
 
 /// Go JSON v2 default struct arshalers for the tagged proto structs.
 ///

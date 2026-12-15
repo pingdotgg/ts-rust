@@ -19,10 +19,10 @@
 use crate::fswatch::prelude::*;
 pub use crate::fswatch::syscall::*;
 use crate::gostd::errors;
+use goport_cell::once::LazyLock;
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use rustix::fs::OFlags;
 use std::os::fd::{AsFd, AsRawFd};
-use goport_cell::once::LazyLock;
 use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------

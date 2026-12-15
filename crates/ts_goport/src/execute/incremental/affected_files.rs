@@ -38,8 +38,8 @@ use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, emit};
 use crate::frontend::prelude::*;
 use crate::program::source_file_may_be_emitted;
-use std::cell::OnceCell;
 use goport_cell::once::OnceLock;
+use std::cell::OnceCell;
 use std::sync::{Arc, Mutex};
 
 /// PORT: not in Go (t3inc1). The most source files that are not declaration

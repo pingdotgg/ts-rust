@@ -112,7 +112,8 @@ pub struct NameResolver {
 }
 
 /// The names that `NameResolver::resolve_name` compares by id.
-static CONST_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("const"));
+static CONST_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("const"));
 static ARGUMENTS_NAME: goport_cell::once::LazyLock<Name> =
     goport_cell::once::LazyLock::new(|| Name::from("arguments"));
 

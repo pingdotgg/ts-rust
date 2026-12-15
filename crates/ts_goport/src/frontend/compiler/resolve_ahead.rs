@@ -493,7 +493,8 @@ fn worker_count() -> usize {
 
 /// The workers of the process, once a load started them
 /// (`Workers::get`).
-static WORKERS: goport_cell::once::OnceLock<Option<&'static Workers>> = goport_cell::once::OnceLock::new();
+static WORKERS: goport_cell::once::OnceLock<Option<&'static Workers>> =
+    goport_cell::once::OnceLock::new();
 
 /// Drops `value` on a resolve-ahead worker when a load started the workers
 /// (they wait between loads), else here. The language server's loads take

@@ -31,9 +31,9 @@
 
 use crate::fswatch::prelude::*;
 
-use std::path::Path;
 use goport_cell::channel as mpsc;
 use goport_cell::once::LazyLock;
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 use notify::Watcher as _;

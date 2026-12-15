@@ -93,10 +93,10 @@ use crate::astdata::{AstData, BoxedData, NodeData};
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::leak_arena::LeakArena;
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use goport_cell::once::OnceLock;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Slot 0: Go `nil` stored in a astdata field that has no `Option`.

@@ -227,14 +227,9 @@ fn new_file_info(name: &str, mode: FileMode, size: i64) -> FileInfo {
 #[cfg(not(target_family = "wasm"))]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
     static MAP: OnceLock<FxHashMap<&'static str, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        EMBEDDED_CONTENTS
-            .iter()
-            .copied()
-            .collect()
-    })
-    .get(rest)
-    .copied()
+    MAP.get_or_init(|| EMBEDDED_CONTENTS.iter().copied().collect())
+        .get(rest)
+        .copied()
 }
 
 // Go: embed_generated.go:244 embeddedContents
@@ -246,7 +241,8 @@ fn embedded_contents(rest: &str) -> Option<&'static str> {
 #[cfg(target_family = "wasm")]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
     use std::io::Read;
-    static TEXTS: goport_cell::once::OnceLock<Vec<&'static str>> = goport_cell::once::OnceLock::new();
+    static TEXTS: goport_cell::once::OnceLock<Vec<&'static str>> =
+        goport_cell::once::OnceLock::new();
     let index = packed_lib_index(rest)?;
     let texts = TEXTS.get_or_init(|| {
         let packed: &'static [u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libs.lzma"));

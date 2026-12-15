@@ -291,16 +291,6 @@ impl<T> Receiver<T> {
         let end = Instant::now().checked_add(time);
         self.receive(&end.map_or(Wait::Forever, Wait::Until))
     }
-
-    /// The messages until there is no sender.
-    pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
-        std::iter::from_fn(|| self.recv().ok())
-    }
-
-    /// The messages that are here now.
-    pub fn try_iter(&self) -> impl Iterator<Item = T> + '_ {
-        std::iter::from_fn(|| self.try_recv().ok())
-    }
 }
 
 impl<T> Drop for Receiver<T> {
@@ -352,14 +342,13 @@ mod tests {
             .collect();
         drop(send);
         let mut next = [0; 4];
-        for text in receive.iter() {
+        while let Ok(text) = receive.recv() {
             let (t, i) = text.split_once(' ').unwrap();
             let t: usize = t.parse().unwrap();
             assert_eq!(i.parse(), Ok(next[t]));
             next[t] += 1;
         }
         assert_eq!(next, [200; 4]);
-        assert_eq!(receive.recv(), Err(RecvError));
         assert_eq!(receive.try_recv(), Err(TryRecvError::Disconnected));
         threads.into_iter().for_each(|t| t.join().unwrap());
     }
@@ -409,7 +398,7 @@ mod tests {
         late.join().unwrap();
         send.send(value.clone()).unwrap();
         send.send(value.clone()).unwrap();
-        assert_eq!(receive.try_iter().take(1).count(), 1);
+        assert!(receive.try_recv().is_ok());
         assert_eq!(Arc::strong_count(&value), 2);
         drop(receive);
         assert_eq!(Arc::strong_count(&value), 1);

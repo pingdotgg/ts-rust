@@ -749,8 +749,10 @@ pub fn is_void_zero(node: Node) -> bool {
 
 /// `exports` and `module`, interned once for `is_exports_identifier` and
 /// `is_module_identifier`.
-static EXPORTS_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("exports"));
-static MODULE_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("module"));
+static EXPORTS_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("exports"));
+static MODULE_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("module"));
 
 // Go: ast/utilities.go:1408 IsExportsIdentifier
 // PERF: compares name ids (`Node::text_is`), with no text load.
@@ -767,7 +769,8 @@ pub fn is_module_identifier(node: Node) -> bool {
 }
 
 /// `this`, interned once for `is_this_identifier`.
-static THIS_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("this"));
+static THIS_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("this"));
 
 // Go: ast/utilities.go:1416 IsThisIdentifier
 // PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.

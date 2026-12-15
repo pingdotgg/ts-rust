@@ -296,7 +296,9 @@ fn start_watcher(file: std::fs::File, min_free: u64, free: u64, debug: bool) -> 
     let buddyinfo = vec![0; BUDDYINFO_BYTES];
     std::thread::Builder::new()
         .name("thp-guard".into())
-        .spawn(crate::core::thread_main(move || watch(&file, min_free, next_poll(free, min_free), debug, buddyinfo)))
+        .spawn(crate::core::thread_main(move || {
+            watch(&file, min_free, next_poll(free, min_free), debug, buddyinfo)
+        }))
         .is_ok()
 }
 

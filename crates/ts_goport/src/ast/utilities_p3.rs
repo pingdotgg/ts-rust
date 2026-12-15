@@ -1221,7 +1221,8 @@ pub fn is_const_assertion(node: Node) -> bool {
 }
 
 /// `const`, interned once for `is_const_type_reference`.
-static CONST_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("const"));
+static CONST_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("const"));
 
 // Go: ast/utilities.go:2602 IsConstTypeReference
 // PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.

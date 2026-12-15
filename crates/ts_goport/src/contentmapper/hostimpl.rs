@@ -28,12 +28,12 @@ use crate::gostd::slices::sort_func;
 use crate::ipc::{Conn as _, Handler as _, Protocol as _, ReadWriteCloser as _};
 use crate::locale::Locale;
 use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::io::Write;
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use goport_cell::once::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -3039,12 +3039,12 @@ mod tests {
     use super::*;
     use crate::gostd::context::background;
     use crate::ipc::{Protocol as _, ReadWriteCloser as _};
+    use goport_cell::channel as mpsc;
     use std::io::Read;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
-    use std::sync::atomic::AtomicI32;
-    use goport_cell::channel as mpsc;
     use std::sync::Once;
+    use std::sync::atomic::AtomicI32;
 
     /// One end of Go `net.Pipe`.
     struct PipeEnd {

@@ -11,9 +11,9 @@
 
 use crate::prelude::*;
 
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use goport_cell::once::OnceLock;
 use std::time::SystemTime;
 
 use super::compile::{System, Writer, write_str};

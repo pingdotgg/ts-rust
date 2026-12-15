@@ -2,9 +2,9 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::atomic::{AtomicU32, Ordering};
 use goport_cell::once::LazyLock;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Go `func(*TypeParser, *checker.Checker, *ast.SourceFile) bool`. The
 /// checker is `tp.checker`.

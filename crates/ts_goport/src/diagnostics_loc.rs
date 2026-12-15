@@ -16,8 +16,8 @@ use crate::prelude::*;
 use crate::diagnostics::Message;
 use crate::frontend::json::json_unmarshal;
 use crate::locale::{Locale, language};
-use std::io::Read;
 use goport_cell::once::{LazyLock, OnceLock};
+use std::io::Read;
 use std::sync::{Mutex, PoisonError};
 
 // Go: diagnostics/diagnostics.go:44 Key

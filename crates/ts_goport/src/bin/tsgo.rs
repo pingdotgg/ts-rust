@@ -629,7 +629,9 @@ static THROWN_DEFAULT: goport_cell::once::OnceLock<std::sync::Arc<std::sync::ato
 /// Ends the default actions of `restore_default_actions` that `flag` sets,
 /// once the run has set its own handlers for those signals.
 #[cfg(target_os = "linux")]
-fn end_default_actions(flag: &goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+fn end_default_actions(
+    flag: &goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) {
     if let Some(flag) = flag.get() {
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
     }

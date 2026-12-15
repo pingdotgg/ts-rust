@@ -6,9 +6,9 @@
 
 use crate::prelude::*;
 
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use goport_cell::channel::{Receiver, SyncSender, sync_channel};
 use goport_cell::once::OnceLock;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::emitter::{DeclarationPrint, EmitOnly, Emitter, JsPrint, js_emit_needs_checker};

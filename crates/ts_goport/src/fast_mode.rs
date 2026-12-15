@@ -37,8 +37,8 @@
 //! the lane reports, `target/continuation-r97-goport/fastmode1` and
 //! `fastmode2`).
 
-use std::cmp::Reverse;
 use goport_cell::once::OnceLock;
+use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The CLI flag that `take_flag` removes.

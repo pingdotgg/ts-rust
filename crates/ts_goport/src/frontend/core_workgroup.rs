@@ -8,9 +8,9 @@
 
 use crate::frontend::prelude::*;
 use crate::gostd::{Context, GoError};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 
 // Go: core/workgroup.go:11 WorkGroup
 pub trait WorkGroup<'a> {

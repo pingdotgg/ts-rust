@@ -540,7 +540,8 @@ impl Checker {
         // check. This gives us a quicker out in the common case where an object type is not a function.
         // PERF: unionfn1. Looked up by its interned name: no text hash or
         // text compare per call.
-        static BIND: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("bind"));
+        static BIND: goport_cell::once::LazyLock<Name> =
+            goport_cell::once::LazyLock::new(|| Name::from("bind"));
         let resolved = t.as_structured_type();
         !resolved.signatures().is_empty()
             || resolved.members().get(*BIND).is_some()

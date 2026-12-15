@@ -1014,7 +1014,8 @@ impl Binder {
 }
 
 /// `eval` and `arguments`, interned once for `is_eval_or_arguments_identifier`.
-static EVAL_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("eval"));
+static EVAL_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("eval"));
 static ARGUMENTS_NAME: goport_cell::once::LazyLock<Name> =
     goport_cell::once::LazyLock::new(|| Name::from("arguments"));
 
