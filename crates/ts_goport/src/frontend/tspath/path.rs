@@ -32,6 +32,18 @@ impl Path {
         self.as_str().to_string()
     }
 
+    /// The path as the key of a table that nothing iterates.
+    #[must_use]
+    pub fn id(&self) -> PathId {
+        PathId(self.0.bits())
+    }
+
+    /// A hash of the text.
+    #[must_use]
+    pub fn content_hash(&self) -> u32 {
+        self.0.hash()
+    }
+
     /// The path with this text when something made it. A map has no other
     /// path, so a lookup by text does not need to make one.
     #[must_use]
@@ -39,6 +51,11 @@ impl Path {
         Atom::get(text).map(Self)
     }
 }
+
+/// The handle of a `Path`. Its hash reads no text, and another run has other
+/// handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PathId(u32);
 
 impl From<&str> for Path {
     fn from(text: &str) -> Self {

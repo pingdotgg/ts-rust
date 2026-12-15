@@ -339,6 +339,13 @@ pub struct ProjectReferenceFileMapper {
 }
 
 impl ProjectReferenceFileMapper {
+    /// True when no file of the program belongs to a referenced project.
+    // PORT: not in Go.
+    pub fn is_empty(&self) -> bool {
+        self.source_to_project_reference.is_empty()
+            && self.output_dts_to_project_reference.is_empty()
+    }
+
     // PORT: Go `&projectReferenceFileMapperBuilder{projectReferenceFileMapper:
     // &projectReferenceFileMapper{config: p.opts.Config,
     // useSourceOfProjectReference: p.opts.canUseProjectReferenceSource()},

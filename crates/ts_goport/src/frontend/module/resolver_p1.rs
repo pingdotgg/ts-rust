@@ -706,6 +706,37 @@ impl DefaultResolver {
         (result, trace, None)
     }
 
+    /// `resolve_module_name` of a parse worker: the answer that all workers
+    /// share, with its lookup logs. `None`: the workers share none.
+    // PORT: not in Go. A worker's resolver publishes each answer.
+    pub(crate) fn resolve_module_name_shared(
+        &self,
+        module_name: &str,
+        containing_file: &str,
+        resolution_mode: ResolutionMode,
+        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
+    ) -> Option<SharedResolution<Arc<ResolvedModule>>> {
+        let shared = &self.caches.shared.as_ref()?.cache;
+        let directory = get_directory_path(containing_file);
+        let redirect = get_redirect_config_name(redirected_reference);
+        let key = (
+            directory.as_str(),
+            module_name,
+            resolution_mode,
+            redirect.as_str(),
+        );
+        shared.get_module(&key).or_else(|| {
+            self.resolve_module_name_worker(
+                module_name,
+                containing_file,
+                &directory,
+                resolution_mode,
+                redirected_reference,
+            );
+            shared.get_module(&key)
+        })
+    }
+
     // Go: module/resolver.go:477 resolveModuleName
     // PORT: named `resolve_module_name_worker`; the Go names
     // `ResolveModuleName` and `resolveModuleName` share a snake name.

@@ -64,7 +64,7 @@ pub enum FileIncludeData {
     None,
     Index(i32),
     ReferencedFile(ReferencedFileData),
-    AutomaticTypeDirectiveFile(AutomaticTypeDirectiveFileData),
+    AutomaticTypeDirectiveFile(Box<AutomaticTypeDirectiveFileData>),
     Path(Path),
 }
 
@@ -74,7 +74,7 @@ pub enum FileIncludeData {
 // `data any` with the typed fields `index`, `isDefaultLib`, `referencedFile`,
 // `automaticTypeDirective` and `canonicalSourceFile`; the port keeps one
 // typed enum (`FileIncludeData`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FileIncludeReason {
     pub kind: FileIncludeKind,
     pub data: FileIncludeData,
@@ -83,11 +83,8 @@ pub struct FileIncludeReason {
 // PORT: Go builds reasons with `&FileIncludeReason{kind: .., data: ..}`.
 // This is that struct literal; the reason is shared by pointer in Go.
 #[must_use]
-pub fn new_file_include_reason(
-    kind: FileIncludeKind,
-    data: FileIncludeData,
-) -> Rc<FileIncludeReason> {
-    Rc::new(FileIncludeReason { kind, data })
+pub fn new_file_include_reason(kind: FileIncludeKind, data: FileIncludeData) -> FileIncludeReason {
+    FileIncludeReason { kind, data }
 }
 
 // Go: fileInclude.go:38 referencedFileData
