@@ -88,10 +88,12 @@ impl Checker {
 
     /// PERF, not in Go: moves when the checker makes, instantiates or reports
     /// something, starts a flow analysis, or reads a value that can still
-    /// change. A sum: each part only grows. When it is equal before and after
-    /// an evaluation, the next one gives the same answer and has no effect, if
-    /// the contextual types and the inference contexts on the stacks are the
-    /// same. So it does not have to run.
+    /// change. A sum: during an evaluation no part gets smaller (the callbacks
+    /// are emptied only at the end of a file, and `make_lazy_member` takes back
+    /// only what it counted just before). When it is equal before and after an
+    /// evaluation, the next one gives the same answer and has no effect, if the
+    /// contextual types and the inference contexts on the stacks are the same.
+    /// So it does not have to run.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)
@@ -1567,28 +1569,31 @@ mod tests {
     }
 
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
-    /// value: "a" and "b" give their own types, and "c" makes a new type
-    /// once. A long text has one type for its node and for its name.
+    /// value. Here the key is the name (`goport_cell::atom`), and the table
+    /// of the names finds a text by its hash. Two texts with one hash have
+    /// types of their own. A long text has one type for its node and for its
+    /// name.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
-        let long = "x".repeat(2000);
-        let aliases = [r#""a""#, r#""b""#, &format!("{long:?}")];
+        let mut texts = FxHashMap::default();
+        let (a, b) = (0..)
+            .find_map(|i| {
+                let text = format!("text {i}");
+                let hash = goport_cell::atom::hash_text(text.as_bytes());
+                Some((texts.insert(hash, text.clone())?, text))
+            })
+            .expect("two texts with one hash");
+        let texts = [a, b, "x".repeat(2000)];
+        let aliases = texts.each_ref().map(|text| format!("\"{text}\""));
+        let aliases = aliases.each_ref().map(String::as_str);
         let got = with_alias_types("strlit_bucket", &aliases, true, move |checker, types| {
-            let (a, b) = (types[0], types[1]);
-            assert_eq!(checker.get_string_literal_type("a"), a);
-            assert_eq!(checker.get_string_literal_type("b"), b);
-            assert_eq!(checker.get_string_literal_type(long.as_str()), types[2]);
-            assert_eq!(checker.get_string_literal_value(types[2]), long);
-            let c = checker.get_string_literal_type("c");
-            (
-                checker.get_string_literal_type("a") == a,
-                c != b && c != a,
-                checker.get_string_literal_value(c) == "c",
-                checker.get_string_literal_type("c") == c,
-                checker.get_string_literal_type("b") == b,
-            )
+            let values = types
+                .iter()
+                .map(|&t| checker.get_string_literal_value(t).to_string());
+            assert_eq!(values.collect::<Vec<_>>(), texts);
+            texts.map(|text| checker.get_string_literal_type(text.as_str())) == *types
         });
-        assert_eq!(got, (true, true, true, true, true));
+        assert!(got);
     }
 
     /// Go `maybeTypeOfKind` recurses into a union or intersection

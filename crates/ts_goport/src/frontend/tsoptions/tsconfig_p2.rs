@@ -27,20 +27,26 @@ fn convert_compiler_options_from_json_worker(
     json_options: &CompilerOptionsValue,
     base_path: &str,
     config_file_name: &str,
-) -> (CompilerOptions, Vec<Diagnostic>) {
+) -> (
+    CompilerOptions,
+    UnresolvedCompilerOptionPaths,
+    Vec<Diagnostic>,
+) {
     let mut options = get_default_compiler_options(config_file_name);
+    let mut unresolved_paths = UnresolvedCompilerOptionPaths::default();
     let (_, errors) = convert_options_from_json(
         &COMMAND_LINE_COMPILER_OPTIONS_MAP,
         json_options,
         base_path,
         CompilerOptionsParser {
             compiler_options: &mut options,
+            unresolved_paths: Some(&mut unresolved_paths),
         },
     );
     if !config_file_name.is_empty() {
         options.config_file_path = normalize_slashes(config_file_name);
     }
-    (options, errors)
+    (options, unresolved_paths, errors)
 }
 
 // Go: tsoptions/tsconfigparsing.go:852 convertTypeAcquisitionFromJsonWorker
@@ -82,7 +88,7 @@ fn parse_own_config_of_json(
             args![],
         ));
     }
-    let (options, err) = convert_compiler_options_from_json_worker(
+    let (options, unresolved_paths, err) = convert_compiler_options_from_json_worker(
         json.get("compilerOptions").unwrap_or(&nil),
         base_path,
         config_file_name,
@@ -124,6 +130,7 @@ fn parse_own_config_of_json(
     let parsed_config = ParsedTsconfig {
         raw: CompilerOptionsValue::Map(json),
         options: Some(options),
+        unresolved_paths,
         type_acquisition: Some(type_acquisition),
         extended_config_path: Some(extended_config_path),
     };
@@ -398,7 +405,7 @@ pub fn parse_config(
                                 let CompilerOptionsValue::String(path_str) = path else {
                                     return path.clone();
                                 };
-                                if starts_with_config_dir_template(path)
+                                if starts_with_config_dir_template(path_str)
                                     || is_rooted_disk_path(path_str)
                                 {
                                     CompilerOptionsValue::String(path_str.clone())
@@ -454,6 +461,11 @@ pub fn parse_config(
                     raw_as_map(extends_raw),
                     extended_config_path,
                     &base_path,
+                );
+                merge_unresolved_paths(
+                    &mut result.unresolved_paths,
+                    &extended_config.unresolved_paths,
+                    raw_as_map(extends_raw),
                 );
             }
         }
@@ -524,6 +536,12 @@ pub fn parse_config(
             &base_path,
         );
         own_config.options = Some(result.options);
+        merge_unresolved_paths(
+            &mut result.unresolved_paths,
+            &own_config.unresolved_paths,
+            raw_as_map(&own_config.raw),
+        );
+        own_config.unresolved_paths = result.unresolved_paths;
     }
     (own_config, errors)
 }
@@ -725,11 +743,17 @@ pub fn parse_json_config_file_content_worker(
             config_file_name,
             base_path,
         );
+        merge_unresolved_paths(
+            &mut parsed_config.unresolved_paths,
+            &UnresolvedCompilerOptionPaths::default(),
+            existing_options_raw,
+        );
+        handle_option_config_dir_template_substitution(
+            options,
+            std::mem::take(&mut parsed_config.unresolved_paths),
+            &base_path_for_file_names,
+        );
     }
-    handle_option_config_dir_template_substitution(
-        parsed_config.options.as_mut(),
-        &base_path_for_file_names,
-    );
     // PORT: `parse_json_to_string_key` is always `Some`.
     let raw_config = parse_json_to_string_key(&parsed_config.raw).unwrap_or_default();
     if !config_file_name.is_empty()
@@ -923,6 +947,7 @@ pub fn parse_json_config_file_content_worker(
         validated_files_spec_before_substitution,
         validated_include_specs_before_substitution,
         is_default_include_spec,
+        ..Default::default()
     };
 
     if let Some(source_file) = source_file.as_mut() {
@@ -1739,15 +1764,14 @@ pub(crate) fn get_substituted_path_with_config_dir_template(
 }
 
 // Go: tsoptions/tsconfigparsing.go:1774 getSubstitutedStringArrayWithConfigDirTemplate
-// PORT: Go returns a nil slice for "no change"; that is `None`. Go passes
-// the string as `any` to `startsWithConfigDirTemplate`.
+// PORT: Go returns a nil slice for "no change"; that is `None`.
 fn get_substituted_string_array_with_config_dir_template(
     list: &[String],
     base_path: &str,
 ) -> Option<Vec<String>> {
     let mut result: Option<Vec<String>> = None;
     for (i, element) in list.iter().enumerate() {
-        if starts_with_config_dir_template(&CompilerOptionsValue::String(element.clone())) {
+        if starts_with_config_dir_template(element) {
             let result = result.get_or_insert_with(|| list.to_vec());
             result[i] = get_substituted_path_with_config_dir_template(element, base_path);
         }
@@ -1755,20 +1779,33 @@ fn get_substituted_string_array_with_config_dir_template(
     result
 }
 
+/// The part of Go `mergeParsedCompilerOptions` after `mergeCompilerOptions`
+/// (tsoptions/parsinghelpers.go:398): an option that the source config
+/// writes, with any value, replaces the one of the target.
+fn merge_unresolved_paths(
+    target: &mut UnresolvedCompilerOptionPaths,
+    source: &UnresolvedCompilerOptionPaths,
+    raw_source: Option<&IndexMap<String, CompilerOptionsValue>>,
+) {
+    if let Some(CompilerOptionsValue::Map(compiler_options)) =
+        raw_source.and_then(|raw| raw.get("compilerOptions"))
+    {
+        target.retain(|key, _| !compiler_options.contains_key(key));
+    }
+    for (key, value) in source {
+        target.insert(key.clone(), value.clone());
+    }
+}
+
 // Go: tsoptions/options_generated.go:1332 handleOptionConfigDirTemplateSubstitution (ts#64457 generates it)
 // PORT: Go clones the shared `Paths` map before the first change (tsgo#4362)
 // so a cached extended config keeps its value. Each options value here owns
 // its `paths`, so no clone is needed.
 fn handle_option_config_dir_template_substitution(
-    compiler_options: Option<&mut CompilerOptions>,
+    compiler_options: &mut CompilerOptions,
+    unresolved_paths: UnresolvedCompilerOptionPaths,
     base_path: &str,
 ) {
-    let Some(compiler_options) = compiler_options else {
-        return;
-    };
-
-    // !!! don't hardcode this; use options declarations?
-
     if let Some(paths) = compiler_options.paths.as_mut() {
         for v in paths.values_mut() {
             // Go ranges over a nil slice as zero items and returns nil.
@@ -1780,38 +1817,25 @@ fn handle_option_config_dir_template_substitution(
             }
         }
     }
-
-    if let Some(root_dirs) = compiler_options.root_dirs.as_deref()
-        && let Some(root_dirs) =
-            get_substituted_string_array_with_config_dir_template(root_dirs, base_path)
-    {
-        compiler_options.root_dirs = Some(root_dirs);
-    }
-    if let Some(type_roots) = compiler_options.type_roots.as_deref()
-        && let Some(type_roots) =
-            get_substituted_string_array_with_config_dir_template(type_roots, base_path)
-    {
-        compiler_options.type_roots = Some(type_roots);
-    }
-    macro_rules! substitute_string_fields {
-        ($($field:ident),*) => {
-            $(
-                if starts_with_config_dir_template(&CompilerOptionsValue::String(compiler_options.$field.clone())) {
-                    compiler_options.$field = get_substituted_path_with_config_dir_template(&compiler_options.$field, base_path);
-                }
-            )*
+    let substitute = |path: &str| {
+        CompilerOptionsValue::String(get_substituted_path_with_config_dir_template(
+            path, base_path,
+        ))
+    };
+    for (key, value) in unresolved_paths {
+        let value = match &value {
+            CompilerOptionsValue::String(path) => substitute(path),
+            // Each path of the list, also one without the template.
+            list => CompilerOptionsValue::List(
+                parse_string_array(list)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|path| substitute(path))
+                    .collect(),
+            ),
         };
+        parse_compiler_options(&key, value, compiler_options);
     }
-    substitute_string_fields!(
-        generate_cpu_profile,
-        generate_trace,
-        out_file,
-        out_dir,
-        root_dir,
-        ts_build_info_file,
-        base_url,
-        declaration_dir
-    );
 }
 
 /// The extensions of the groups that have the extension of `file` (Go
@@ -2340,6 +2364,39 @@ mod go_lower_tests {
             parsed.unwrap().compiler_options().out_dir,
             format!("{root}/app/${{confİgDir}}/out")
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Go: parsinghelpers.go:398. The config replaces each option that it
+    // writes, also with a wrong value or null. So `rootDir` and `outDir` are
+    // empty here, and `declarationDir` is the one of the base config.
+    #[test]
+    fn a_config_replaces_the_template_paths_of_its_base() {
+        let dir = std::env::temp_dir().join(format!("goport_template_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("base.json"),
+            r#"{ "compilerOptions": { "rootDir": "${configDir}/a", "outDir": "${configDir}/b",
+                "declarationDir": "${configDir}/c" } }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            r#"{ "extends": "./base.json", "files": ["a.ts"],
+                "compilerOptions": { "rootDir": 1, "outDir": null } }"#,
+        )
+        .unwrap();
+        let root = normalize_slashes(dir.to_str().unwrap());
+        let host = Host(root.clone());
+        let (parsed, _) =
+            get_parsed_command_line_of_config_file("tsconfig.json", None, None, &host, None);
+        let parsed = parsed.unwrap();
+        let options = parsed.compiler_options();
+        assert_eq!(
+            [&options.root_dir, &options.out_dir],
+            [&String::new(), &String::new()]
+        );
+        assert_eq!(options.declaration_dir, format!("{root}/c"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

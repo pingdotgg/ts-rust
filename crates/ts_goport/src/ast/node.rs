@@ -107,7 +107,9 @@ impl Node {
     #[inline(always)]
     #[must_use]
     pub fn kind(self) -> SyntaxKind {
-        SyntaxKind::load(self.bits(), 0)
+        let kind = SyntaxKind::load(self.bits(), 0);
+        debug_assert!(kind.0 != heap::FREED as u16, "a read of a freed node");
+        kind
     }
 
     /// `None` for nil.
@@ -125,7 +127,9 @@ impl Node {
 
     #[inline(always)]
     pub(super) fn class_byte(self) -> u8 {
-        raw::load8(self.bits(), CLASS)
+        let class = raw::load8(self.bits(), CLASS);
+        debug_assert!(usize::from(class) < CLASSES, "a read of a freed node");
+        class
     }
 
     /// The class, for the tables.
@@ -1026,7 +1030,8 @@ pub fn is_declaration_node(node: Node) -> bool {
 }
 
 /// Go `node.FunctionLikeData() != nil`.
-pub(super) fn has_function_like_data(node: Node) -> bool {
+#[must_use]
+pub fn has_function_like_data(node: Node) -> bool {
     FULL_SIGNATURE[node.class()] != 0
 }
 

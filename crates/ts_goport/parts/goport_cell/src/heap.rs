@@ -18,7 +18,8 @@
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
 //!   the data of another object. That is a logic error. But a write through
 //!   it can change the text of a `&str`, which is undefined behavior, and the
-//!   compiler does not find it: an owner must live longer than its handles;
+//!   compiler does not find it: an owner must live longer than its handles. A
+//!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
 //! - `Slots::set` and `List::push` check the place that they write. Only
 //!   debug builds check a place that is read;
 //! - each field access is one atomic operation of the field's size, so two
@@ -181,8 +182,7 @@ mod region {
     /// Makes `len` bytes at `at` zeros. Without `keep`, the system gets the
     /// memory.
     pub fn release(at: usize, len: usize, keep: bool) {
-        // On macOS, a new mapping for each chunk costs more than the zeros.
-        let zeros = if keep || cfg!(target_vendor = "apple") {
+        let zeros = if keep {
             at..at
         } else {
             // SAFETY: the range is one chunk inside the region, and the
@@ -536,8 +536,8 @@ fn free_pages(n: u32) -> Option<u32> {
         free[i] = (page + n, pages - n);
     }
     // They can be pages without memory. So `KEPT` can be too small, by as
-    // much as the living owners have. Only this makes it smaller, and only
-    // one thread has the lock.
+    // much as the living owners have. Only the thread that has the lock makes
+    // it smaller.
     let kept = KEPT.load(Ordering::Relaxed);
     KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
     Some(page)
@@ -546,13 +546,26 @@ fn free_pages(n: u32) -> Option<u32> {
 /// The pages of a chunk that nothing uses go to `FREE`, as zeros.
 #[cfg(target_pointer_width = "64")]
 fn free_chunk(page: u32, n: u32) {
-    // Threads that do this at the same time can keep a bit more.
-    let keep = KEPT.load(Ordering::Relaxed) + n <= KEEP;
+    // Threads that do this at the same time can keep a bit more. On macOS, a
+    // new mapping for each chunk costs more than the zeros.
+    let keep = cfg!(target_vendor = "apple") || KEPT.load(Ordering::Relaxed) + n <= KEEP;
     if keep {
         KEPT.fetch_add(n, Ordering::Relaxed);
     }
     region::release(page_address(page), n as usize * PAGE, keep);
     give_pages(page, n);
+}
+
+/// Gives the memory of all pages in `FREE` back to the system
+/// (`alloc::trim`).
+#[cfg(target_pointer_width = "64")]
+pub(crate) fn trim() {
+    if let Ok(free) = FREE.lock() {
+        for &(page, n) in free.iter() {
+            region::release(page_address(page), n as usize * PAGE, false);
+        }
+        KEPT.store(0, Ordering::Relaxed);
+    }
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
@@ -879,11 +892,20 @@ fn chunk_end(chunk: u32) -> u32 {
     chunk + raw::load32(chunk, 4) * PAGE_UNITS
 }
 
-/// Writes zeros to the units from `from` to `to`.
-fn zero(from: u32, to: u32) {
+/// Writes `word` to the units from `from` to `to`.
+fn write_all(from: u32, to: u32, word: u64) {
     for h in (from..to).step_by(units(ALIGN) as usize) {
-        raw::store64(h, 0, 0);
+        raw::store64(h, 0, word);
     }
+}
+
+/// Freed memory has this in a debug build, until `Bump::alloc` gives it out
+/// again as zeros. So a read through a stale handle is found.
+pub const FREED: u64 = u64::from_ne_bytes([0xdd; 8]);
+
+/// Clears the units from `from` to `to`: nothing uses them.
+fn wipe(from: u32, to: u32) {
+    write_all(from, to, if cfg!(debug_assertions) { FREED } else { 0 });
 }
 
 /// The memory of an owner that allocates no more (`Bump::freeze`). Threads
@@ -961,10 +983,15 @@ impl Bump {
     #[inline(always)]
     pub fn alloc(&self, units: u32) -> u32 {
         let h = self.next.get();
-        if units > self.end.get() - h {
-            return self.grow(units);
+        let h = if units > self.end.get() - h {
+            self.grow(units)
+        } else {
+            self.next.set(h + units);
+            h
+        };
+        if cfg!(debug_assertions) {
+            write_all(h, h + units, 0);
         }
-        self.next.set(h + units);
         h
     }
 
@@ -1067,8 +1094,8 @@ impl Bump {
     }
 
     /// Frees the objects made after `mark`. Nothing may use them: their
-    /// memory is zero again, and the next objects take it. The marks after
-    /// `mark` end too.
+    /// memory is zero again (`FREED` in a debug build), and the next objects
+    /// take it. The marks after `mark` end too.
     pub fn rewind(&self, mark: Mark) {
         // The part of a chunk that can have objects. Only the current chunk
         // knows where they end.
@@ -1081,12 +1108,12 @@ impl Bump {
         };
         while self.chunks.get() != mark.chunks {
             let chunk = self.chunks.get();
-            zero(chunk + HEAD, used_end(chunk_end(chunk)));
+            wipe(chunk + HEAD, used_end(chunk_end(chunk)));
             self.chunks.set(raw::load32(chunk, 0));
             raw::store32(chunk, 0, self.spare.get());
             self.spare.set(chunk);
         }
-        zero(mark.next, used_end(mark.end));
+        wipe(mark.next, used_end(mark.end));
         self.next.set(mark.next);
         self.end.set(mark.end);
         // They can be in the freed memory.
@@ -1265,8 +1292,8 @@ impl Drop for Pages {
                 // cleared by hand, and the next step takes it again. With 16
                 // checkers the releases were a third of the CPU time of
                 // TypeORM.
-                if self.owner == 0 && pages <= FILL {
-                    zero(chunk, chunk + pages * PAGE_UNITS);
+                if self.owner == 0 && pages <= FILL || cfg!(debug_assertions) {
+                    wipe(chunk, chunk + pages * PAGE_UNITS);
                     if THREAD_RUN.try_with(|run| run.take_back(page, pages)) != Ok(true) {
                         give_pages(page, pages);
                     }
@@ -1327,8 +1354,9 @@ mod tests {
             assert!(heap.made_after(mark, large));
             assert!(!kept.iter().any(|&h| heap.made_after(mark, h)));
             heap.rewind(mark);
-            assert_eq!(raw::load64(some[0], 0), 0);
-            assert_eq!(raw::load64(large, large_bytes - 8), 0);
+            let freed = if cfg!(debug_assertions) { FREED } else { 0 };
+            assert_eq!(raw::load64(some[0], 0), freed);
+            assert_eq!(raw::load64(large, large_bytes - 8), freed);
         }
         // The second time takes the chunks of the first.
         let bytes = heap.bytes();
