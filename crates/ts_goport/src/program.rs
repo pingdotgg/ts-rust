@@ -4246,144 +4246,32 @@ fn is_comment_or_blank_line(text: &str, mut pos: usize) -> bool {
 }
 
 // Go: compiler/program.go:1688 SortAndDeduplicateDiagnostics
-// PERF (startexit1): Go sorts pointers, and each compare reads the two file
-// names. The port sorts the indexes of the diagnostics with each file name
-// ranked once (`DiagnosticPaths`), so a compare reads no file name and moves
-// no diagnostic, and the merge moves each diagnostic where it cloned each
-// one. The sort makes the same compares and swaps on the indexes as on the
-// diagnostics, so the order is Go's (`gostd::slices`, `by_index`). midway
-// (10,572 diagnostic lines) sorted 7x slower than Go (perfmeas1/phase).
-pub fn sort_and_deduplicate_diagnostics(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let paths = DiagnosticPaths::new(&diagnostics);
-    let len = u32::try_from(diagnostics.len()).expect("under 4G diagnostics");
-    let mut order: Vec<u32> = (0..len).collect();
-    // Go: compiler/program.go:1690 slices.SortFunc(diagnostics, ast.CompareDiagnostics)
-    crate::gostd::slices::sort_func(&mut order, |&a, &b| {
-        let (a, b) = (a as usize, b as usize);
-        if a == b {
-            return 0;
-        }
-        match paths.rank(a).cmp(&paths.rank(b)) {
-            std::cmp::Ordering::Equal => {
-                compare_diagnostics_after_path(&diagnostics[a], &diagnostics[b])
-            }
-            order => order as i32,
-        }
-    });
-    compact_and_merge_related_infos(diagnostics, &order, &paths)
-}
-
-/// The Go path of each diagnostic of a list (`get_diagnostic_path`), read
-/// once per file, as an index into the distinct paths, and the rank of each
-/// distinct path in Go byte order (`compare_go_bytes`; paths with the same
-/// Go bytes have the same rank). For `sort_and_deduplicate_diagnostics`.
-struct DiagnosticPaths {
-    /// Per diagnostic: its path, as an index into `names` and `ranks`.
-    path: Vec<u32>,
-    names: Vec<&'static str>,
-    ranks: Vec<u32>,
-}
-
-impl DiagnosticPaths {
-    fn new(diagnostics: &[Diagnostic]) -> Self {
-        let mut by_file: FxHashMap<Node, u32> = FxHashMap::default();
-        let mut by_name: FxHashMap<&'static str, u32> = FxHashMap::default();
-        let mut names = Vec::new();
-        let mut last: Option<(Node, u32)> = None;
-        let path = diagnostics
-            .iter()
-            .map(|d| {
-                let file = d.file();
-                if let Some((last_file, index)) = last
-                    && last_file == file
-                {
-                    return index;
-                }
-                let index = *by_file.entry(file).or_insert_with(|| {
-                    let name = get_diagnostic_path(d);
-                    *by_name.entry(name).or_insert_with(|| {
-                        names.push(name);
-                        (names.len() - 1) as u32
-                    })
-                });
-                last = Some((file, index));
-                index
-            })
-            .collect();
-        let mut sorted: Vec<u32> = (0..names.len() as u32).collect();
-        crate::gostd::slices::stable_sort_by(&mut sorted, |&a, &b| {
-            compare_go_bytes(names[a as usize], names[b as usize])
-        });
-        let mut ranks = vec![0; names.len()];
-        let mut rank = 0;
-        for (i, &index) in sorted.iter().enumerate() {
-            if i > 0
-                && compare_go_bytes(names[sorted[i - 1] as usize], names[index as usize]).is_ne()
-            {
-                rank += 1;
-            }
-            ranks[index as usize] = rank;
-        }
-        Self { path, names, ranks }
-    }
-
-    /// The rank of the path of diagnostic `i`.
-    fn rank(&self, i: usize) -> u32 {
-        self.ranks[self.path[i] as usize]
-    }
-
-    /// Whether diagnostics `a` and `b` have the same path (Go `==` of the
-    /// paths in `equal_diagnostics_no_related_info`).
-    fn same(&self, a: usize, b: usize) -> bool {
-        self.names[self.path[a] as usize] == self.names[self.path[b] as usize]
-    }
+pub fn sort_and_deduplicate_diagnostics(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    crate::gostd::slices::sort_func(&mut diagnostics, compare_diagnostics);
+    compact_and_merge_related_infos(diagnostics)
 }
 
 // Go: compiler/program.go:1696 compactAndMergeRelatedInfos
 // Remove duplicate diagnostics and, for sequences of diagnostics that differ only by related information,
 // create a single diagnostic with sorted and deduplicated related information.
-// PORT: `order` is the sorted order of `diagnostics` (see
-// `sort_and_deduplicate_diagnostics`). Each kept diagnostic moves to the
-// result; Go keeps the pointer, or a clone with the merged related
-// information.
-fn compact_and_merge_related_infos(
-    diagnostics: Vec<Diagnostic>,
-    order: &[u32],
-    paths: &DiagnosticPaths,
-) -> Vec<Diagnostic> {
-    let mut slots: Vec<Option<Diagnostic>> = diagnostics.into_iter().map(Some).collect();
-    let mut result = Vec::with_capacity(order.len());
-    let mut i = 0;
-    while i < order.len() {
-        let first = order[i] as usize;
+fn compact_and_merge_related_infos(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut result = Vec::with_capacity(diagnostics.len());
+    let mut diagnostics = diagnostics.into_iter().peekable();
+    while let Some(mut d) = diagnostics.next() {
         let mut n = 1;
-        while let Some(&next) = order.get(i + n)
-            && paths.same(first, next as usize)
-            && equal_diagnostics_no_related_info_after_path(
-                slots[first].as_ref().expect("a diagnostic not taken yet"),
-                slots[next as usize].as_ref().expect("a later diagnostic"),
-            )
+        while let Some(other) =
+            diagnostics.next_if(|other| equal_diagnostics_no_related_info(&d, other))
         {
+            d.related_information.extend(other.related_information);
             n += 1;
         }
-        let mut d = slots[first].take().expect("each diagnostic is kept once");
         if n > 1 {
-            let mut related_infos: Vec<Diagnostic> = std::mem::take(&mut d.related_information);
-            for &other in &order[i + 1..i + n] {
-                let other = slots[other as usize].take().expect("a merged diagnostic");
-                related_infos.extend(other.related_information);
-            }
-            // PORT: Go tests `relatedInfos != nil`; appending empty slices
-            // keeps it nil, so an empty list means "leave d alone".
-            if !related_infos.is_empty() {
-                // Go: compiler/program.go:1714 slices.SortFunc(relatedInfos, ast.CompareDiagnostics)
-                crate::gostd::slices::sort_func(&mut related_infos, compare_diagnostics);
-                related_infos.dedup_by(|b, a| equal_diagnostics(a, b));
-            }
-            d.set_related_info(related_infos);
+            // Go: compiler/program.go:1714 slices.SortFunc(relatedInfos, ast.CompareDiagnostics)
+            crate::gostd::slices::sort_func(&mut d.related_information, compare_diagnostics);
+            d.related_information
+                .dedup_by(|b, a| equal_diagnostics(a, b));
         }
         result.push(d);
-        i += n;
     }
     result
 }
@@ -4893,10 +4781,8 @@ impl<R> PendingCheckerJobs<R> {
 mod tests {
     use super::*;
 
-    // startexit1: the index sort with ranked file names gives the order and
-    // the merges of Go's `SortAndDeduplicateDiagnostics` (compiler/program.go:
-    // 1651): a sort of the diagnostics with `ast.CompareDiagnostics` and
-    // `compactAndMergeRelatedInfos`, as the port did before (`reference`).
+    // The merge of equal diagnostics gives the result of Go's loop in
+    // `compactAndMergeRelatedInfos` (compiler/program.go:1696, `reference`).
     // The files include two parses with one name, so diagnostics that compare
     // equal but keep different file nodes show the tie order of the sort.
     #[test]
