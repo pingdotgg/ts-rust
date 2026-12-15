@@ -317,11 +317,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    /// Drops all private values, when no computation runs. The memos must be
-    /// empty.
-    pub fn clear(&mut self) {
+    /// Takes all private values out, when no computation runs. The memos must
+    /// be empty, or the caller knows that the values are final.
+    pub fn take_all(&mut self) -> Option<Group<P>> {
         debug_assert!(self.running.is_empty(), "a computation runs");
-        let _ = self.take(0, 0, FINAL);
+        self.low.set(FINAL);
+        self.take(0, 0, FINAL)
     }
 
     /// The number of private values.

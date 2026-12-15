@@ -9,6 +9,12 @@
 //! we know leaves a sign (`order_can_show`, `Pass::owners_agree`). Then
 //! the pass gives no result, and the caller checks the program again with
 //! Go's split (`PendingCheckerGroup::wait`), so the output is Go's.
+//!
+//! The workers of a store have the same types, so it does not matter who
+//! checks a file. There all files are in one queue, the heavy ones first, and
+//! each file is a job (`checker/file_job.rs`): what a worker says about it
+//! does not depend on other files. But Go's checker can enter a cycle in
+//! another file first, so the signs stay.
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -129,6 +135,28 @@ fn next_random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// The positions of `files` for the workers of a store. The heavy files are
+/// first, so that none of them starts late.
+fn one_queue(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> VecDeque<usize> {
+    queue.sort_by_key(|&i| (Reverse(weights[i]), i));
+    let order = crate::fast_mode::store_order();
+    if order == "rev" {
+        queue.reverse();
+    } else if let Some(list) = order.strip_prefix('@') {
+        let list = std::fs::read_to_string(list).expect("a list of files");
+        let place = |i: usize| {
+            let file = source_file_info(files[i]);
+            list.lines().position(|line| line == file.file_name())
+        };
+        queue.retain(|&i| place(i).is_some());
+        queue.sort_by_cached_key(|&i| place(i));
+    } else if !order.is_empty() {
+        let mut random = order.parse().expect("a seed");
+        queue.sort_by_cached_key(|_| next_random(&mut random));
+    }
+    queue.into()
+}
+
 /// The errors of a cycle or of a limit. A checker reports a cycle where it
 /// enters it, and a limit where it reaches it first.
 const ORDER_CODES: [i32; 21] = [
@@ -167,6 +195,8 @@ pub(super) struct Pass {
     weights: Vec<u64>,
     /// The declaration diagnostics follow (`noEmit` with `declaration`).
     declarations: bool,
+    /// The checkers are workers of one start.
+    workers: bool,
     state: Mutex<State>,
     /// Signals that every file has its result, or `State::stopped`.
     done: Condvar,
@@ -174,7 +204,8 @@ pub(super) struct Pass {
 
 /// Files are positions in `Pass::files`.
 struct State {
-    /// The files that no checker has started, by checker.
+    /// The files that no checker has started, by checker. Workers have one
+    /// queue.
     queues: Vec<VecDeque<usize>>,
     /// `Split::kept`, without the started files.
     kept: Vec<usize>,
@@ -187,7 +218,8 @@ struct State {
     /// The global diagnostics that the checkers found.
     globals: Vec<Diagnostic>,
     /// Each error of `ORDER_CODES` in a file that is checked: the checker
-    /// that met it, the file, the code and the position.
+    /// that met it (for workers the file that was checked), the file, the
+    /// code and the position.
     order_errors: FxHashSet<(usize, Node, i32, i32)>,
     /// The pass ends without a result.
     stopped: bool,
@@ -195,7 +227,7 @@ struct State {
 }
 
 impl Pass {
-    pub(super) fn new(files: Arc<Vec<Node>>, split: &Split) -> Pass {
+    pub(super) fn new(files: Arc<Vec<Node>>, split: &Split, workers: bool) -> Pass {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut position = vec![None; tables.file_id_limit()];
@@ -220,14 +252,26 @@ impl Pass {
                 .filter_map(|&file| position[order[file].file_index()])
                 .collect()
         };
-        let queues: Vec<_> = split.queues.iter().map(|queue| checked(queue)).collect();
-        let kept = split.queues.iter().zip(&split.kept);
+        let mut queues: Vec<_> = split.queues.iter().map(|queue| checked(queue)).collect();
+        let mut kept: Vec<_> = (split.queues.iter().zip(&split.kept))
+            .map(|(queue, &kept)| checked(&queue[..kept]).len())
+            .collect();
+        if workers {
+            let queue = one_queue(queues.into_iter().flatten().collect(), &files, &weights);
+            // A test can leave files out.
+            open = queue.len();
+            results = vec![Some(Vec::new()); files.len()];
+            for &i in &queue {
+                results[i] = None;
+            }
+            queues = vec![queue];
+            kept = vec![0];
+        }
         Pass {
             declarations: options().no_emit.is_true() && options().get_emit_declarations(),
+            workers,
             state: Mutex::new(State {
-                kept: kept
-                    .map(|(queue, &kept)| checked(&queue[..kept]).len())
-                    .collect(),
+                kept,
                 left: queues
                     .iter()
                     .map(|queue| queue.iter().map(|&i| weights[i]).sum())
@@ -254,6 +298,7 @@ impl Pass {
     /// The next file for checker `me`: the first of its own, else the last of
     /// the checker with the most work left.
     fn next(&self, me: usize) -> Option<usize> {
+        let me = if self.workers { 0 } else { me };
         let mut state = self.lock();
         if state.stopped {
             return None;
@@ -276,10 +321,21 @@ impl Pass {
         let mut mine = Vec::new();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             with_checker_at(me, |checker| {
+                let more = if self.workers {
+                    crate::fast_mode::store_workers()
+                } else {
+                    1
+                };
+                let mut more: Vec<_> = (1..more).map(|_| Box::new(checker.worker())).collect();
                 while let Some(i) = self.next(me) {
                     self.check_file(me, checker, i, check);
                     mine.push(self.files[i]);
+                    for other in &mut more {
+                        std::mem::swap(checker, other);
+                    }
                 }
+                // Their heaps hold objects that the others use.
+                std::mem::forget(more);
             });
             // PERF (sched): the declaration diagnostics of this checker's
             // files, while others still check. `get_declaration_diagnostics`
@@ -300,6 +356,9 @@ impl Pass {
 
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
+        if self.workers {
+            checker.begin_file(file);
+        }
         let seen = checker.job.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.order_signs = OrderSigns::default();
@@ -312,10 +371,14 @@ impl Pass {
                     && self.files.contains(&diagnostic.file)
                     && !skip_type_checking(diagnostic.file, false)
             });
+        let by = if self.workers { i } else { me };
         let order_errors: Vec<_> = found
-            .map(|diagnostic| (me, diagnostic.file, diagnostic.code, diagnostic.pos))
+            .map(|diagnostic| (by, diagnostic.file, diagnostic.code, diagnostic.pos))
             .collect();
         let found_globals = checker.get_global_diagnostics();
+        if self.workers {
+            checker.end_file();
+        }
         // The later work of the file is for the checker that has its types.
         with_tables(|tables| {
             let checkers = tables
@@ -348,9 +411,14 @@ impl Pass {
     /// True when the checker of each file met each error of `ORDER_CODES`
     /// that another checker met there. Else the error is in the file only
     /// after some other files.
-    fn owners_agree(state: &State) -> bool {
+    fn owners_agree(&self, state: &State) -> bool {
         state.order_errors.iter().all(|&(_, file, code, pos)| {
-            let owner = checker_index_for_file(file);
+            let owner = if self.workers {
+                let mut files = self.files.iter();
+                files.position(|&other| other == file).unwrap()
+            } else {
+                checker_index_for_file(file)
+            };
             state.order_errors.contains(&(owner, file, code, pos))
         })
     }
@@ -369,7 +437,7 @@ impl Pass {
             drop(state);
             std::panic::resume_unwind(panic);
         }
-        if state.stopped || !Self::owners_agree(&state) {
+        if state.stopped || !self.owners_agree(&state) {
             self.stop(&mut state);
             return None;
         }

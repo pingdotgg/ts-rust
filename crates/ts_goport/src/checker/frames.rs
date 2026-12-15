@@ -205,6 +205,13 @@ macro_rules! fact_maps {
                 maps.flow_loop_types = Table::default();
                 maps
             }
+
+            /// For another checker of the store.
+            fn share(&self) -> Self {
+                Self {
+                    $($map: self.$map.share(),)*
+                }
+            }
         }
 
         $(
@@ -727,6 +734,15 @@ impl Frames {
         }
     }
 
+    /// For another checker of the store: with its values, and with nothing
+    /// that is not final.
+    pub(super) fn share(&self) -> Self {
+        Self {
+            maps: self.maps.share(),
+            ..Self::new(self.values.is_on())
+        }
+    }
+
     /// Frames for a test that does not set `GOPORT_STORE`.
     #[cfg(test)]
     pub(super) fn turn_on(&mut self) {
@@ -735,7 +751,7 @@ impl Frames {
 
     /// The check of a file has ended, and no other computation runs.
     pub(super) fn drop_private_values(&mut self) {
-        self.values.clear();
+        let _ = self.values.take_all();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -822,6 +838,15 @@ impl Checker {
             private.place.complete(self, private.value);
         }
         true
+    }
+
+    /// The start of the first checker is over. Each checker of Go has these
+    /// values then. So all are final, also those with an error.
+    pub(super) fn publish_start(&mut self) {
+        if let Some(group) = self.frames.values.take_all() {
+            let is_first = self.publish(&group.values);
+            debug_assert!(is_first, "no other thread runs");
+        }
     }
 
     #[cold]

@@ -904,6 +904,7 @@ impl Checker {
         }
         // PORT: Go keeps the answer in `StructuredType.extra`.
         if let Some(cached) = self
+            .tables
             .object_type_without_abstract_construct_signatures
             .get(t)
         {
@@ -915,6 +916,7 @@ impl Checker {
             .collect();
         if construct_signatures.len() == all.len() {
             return self
+                .tables
                 .object_type_without_abstract_construct_signatures
                 .insert(&self.heap, t, t);
         }
@@ -927,9 +929,11 @@ impl Checker {
             &resolved.index_infos(),
         );
         let type_copy = self
+            .tables
             .object_type_without_abstract_construct_signatures
             .insert(&self.heap, t, type_copy);
-        self.object_type_without_abstract_construct_signatures
+        self.tables
+            .object_type_without_abstract_construct_signatures
             .insert(&self.heap, type_copy, type_copy)
     }
 
