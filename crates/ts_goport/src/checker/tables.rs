@@ -22,6 +22,7 @@ use goport_cell::shared::{HandleSet, pair};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 // ── Keys ──────────────────────────────────────────────────────────────
 
@@ -315,6 +316,63 @@ impl<M: Map> Table<M> {
     }
 }
 
+// ── Ids ───────────────────────────────────────────────────────────────
+
+/// The ids of the types, or of the signatures. A checker that works alone
+/// numbers them 1, 2, 3 in the order in which it makes them, as in Go. The
+/// checkers of a store take the numbers in blocks, so an id is of one object.
+pub struct ObjectIds {
+    /// The id of an object minus its number in this checker.
+    offset: u32,
+    /// The last number with this `offset`.
+    last: u32,
+    /// The ids that the checkers of a store took.
+    taken: Option<Arc<AtomicU32>>,
+}
+
+/// How many ids a checker of a store takes at a time.
+const ID_BLOCK: u32 = 1024;
+
+impl ObjectIds {
+    #[must_use]
+    pub fn new(shared: bool) -> Self {
+        Self {
+            offset: 0,
+            last: if shared { 0 } else { u32::MAX },
+            taken: shared.then(Arc::default),
+        }
+    }
+
+    /// The ids for another checker of the same store.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            taken: self.taken.clone(),
+            ..Self::new(self.taken.is_some())
+        }
+    }
+
+    /// The id of object `number` of this checker. The first one has number 1.
+    /// The numbers only grow.
+    #[inline]
+    pub fn id(&mut self, number: u32) -> u32 {
+        if number > self.last {
+            self.take_block(number);
+        }
+        number.wrapping_add(self.offset)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_block(&mut self, number: u32) {
+        // The heap is full long before all ids are used.
+        let taken = self.taken.as_ref().expect("the ids of a store");
+        let first = taken.fetch_add(ID_BLOCK, Relaxed) + 1;
+        self.offset = first.wrapping_sub(number);
+        self.last = number + (ID_BLOCK - 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,5 +624,20 @@ mod tests {
         assert_eq!(table.get(t(1)), Some(t(3)));
         assert!(table.fact(&heap, t(1)).is_none());
         assert!(table.share().get(t(1)).is_none());
+    }
+    #[test]
+    fn an_id_is_of_one_object() {
+        let mut alone = ObjectIds::new(false);
+        assert_eq!([1, 2, 3000].map(|number| alone.id(number)), [1, 2, 3000]);
+        let store = ObjectIds::new(true);
+        let ids = threads(|_, _| {
+            let mut ids = store.share();
+            (1..=KEYS).map(|number| ids.id(number)).collect::<Vec<_>>()
+        });
+        let mut all: Vec<u32> = ids.into_iter().flat_map(|(ids, _)| ids).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len() as u32, KEYS * THREADS);
+        assert_eq!(all[0], 1);
     }
 }

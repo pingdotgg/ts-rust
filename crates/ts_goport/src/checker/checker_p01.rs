@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
-use crate::checker::tables::Table;
+use crate::checker::tables::{ObjectIds, Table};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -810,6 +810,8 @@ pub struct Checker {
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
+    pub(super) type_ids: ObjectIds,
+    pub(super) signature_ids: ObjectIds,
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
     pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
@@ -1080,6 +1082,8 @@ impl Checker {
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
+            type_ids: ObjectIds::new(store),
+            signature_ids: ObjectIds::new(store),
             class_local_type_parameters: Table::new(store),
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: Table::new(store),
