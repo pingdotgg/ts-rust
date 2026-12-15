@@ -160,8 +160,8 @@ mod by_index {
 /// The function should return 0 for incomparable items.
 ///
 /// PORT: `sort_func` (`by_index`) is this sort with one copy for all element
-/// types. This one is for hot sites: its copy per element and comparator
-/// type saves the index vector and the `dyn` calls.
+/// types. The tests compare it with this one, which has one copy per element
+/// and comparator type.
 #[cfg(test)]
 pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
@@ -173,8 +173,8 @@ pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
 /// equal elements, using cmp to compare elements in the same way as
 /// [SortFunc].
 ///
-/// PORT: for hot sites, as `sort_func_hot`; `sort_stable_func` is the copy
-/// for all element types.
+/// PORT: one copy per element and comparator type. The tests compare
+/// `sort_stable_func` with it.
 #[cfg(test)]
 pub fn sort_stable_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
