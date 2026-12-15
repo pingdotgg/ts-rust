@@ -204,9 +204,6 @@ pub(crate) struct MemberLayouts {
     answers: Vec<Answers>,
     origins: Vec<u32>,
     places: ClearMap<Name, u32>,
-    /// Not 0 in the start of the checker and in the late binding of a symbol:
-    /// see `merge_can_follow`.
-    pub(super) open: u32,
     /// The members that types made at once, when a merge could follow. Each
     /// one is after its declared member.
     made_at_once: Vec<(SymbolId, SymbolId)>,
@@ -595,7 +592,7 @@ impl Checker {
     ///   come later. Then `symbol` has an entry in `merged_symbols`.
     #[inline]
     fn merge_can_follow(&self, symbol: SymbolId) -> bool {
-        self.member_layouts.open != 0 || self.shares_members(symbol)
+        !self.globals_complete || !self.open_tables.is_empty() || self.shares_members(symbol)
     }
 
     /// Go `instantiateSymbolTable`.
