@@ -161,12 +161,22 @@ impl TypeId {
 impl Checker {
     /// Go `t.members[name]`: the member, or nil.
     // Go: checker/types.go getMember (ts#64915)
-    #[inline]
+    // PERF: always inline, so a type with a table pays only one test.
+    #[inline(always)]
     pub fn get_member<'a>(&mut self, t: TypeId, name: impl Into<TableKey<'a>>) -> SymbolId {
-        let lazy = t.lazy_members();
-        if lazy.is_nil() {
-            return SymbolTable::load(t.bits(), MEMBERS).get(name);
+        if t.has_lazy_members() {
+            match name.into().name() {
+                Some(name) => self.get_lazy_member(t, name),
+                None => SymbolId::NIL,
+            }
+        } else {
+            SymbolTable::load(t.bits(), MEMBERS).get(name)
         }
+    }
+
+    #[inline(never)]
+    fn get_lazy_member(&mut self, t: TypeId, name: Name) -> SymbolId {
+        let lazy = t.lazy_members();
         match lazy.layout().members().position(name) {
             Some(i) => self.lazy_member_at(lazy, i),
             None => SymbolId::NIL,
