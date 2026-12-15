@@ -584,7 +584,7 @@ impl Checker {
         }
         // ts#64566 (Go N' checker.go:7125): run the check once per merged
         // symbol, on whichever declaration is checked first.
-        if symbol.declarations().len() < 2 || !self.merged_exports_checked.insert(symbol) {
+        if symbol.declarations().len() < 2 || !self.first_check(Once::MergedExports, symbol) {
             return;
         }
         let mut exported_declaration_spaces = DeclarationSpaces::NONE;
@@ -1251,7 +1251,7 @@ impl Checker {
 
     // Go: checker/checker.go:7512 checkUnusedRenamedBindingElements
     pub fn check_unused_renamed_binding_elements(&mut self) {
-        let nodes = self.renamed_binding_elements_in_types.clone();
+        let nodes = self.job.renamed_binding_elements_in_types.clone();
         for node in nodes {
             let symbol = self.get_symbol_of_declaration(node);
             if self.reference_kinds(symbol).is_empty() {

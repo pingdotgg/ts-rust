@@ -633,7 +633,7 @@ impl Checker {
                 c.type_count,
                 c.symbol_count,
                 c.signature_count,
-                c.diagnostics.count,
+                c.job.diagnostics.count,
                 c.empty_anonymous_resolves,
             )
         };

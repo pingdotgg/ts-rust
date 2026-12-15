@@ -679,20 +679,9 @@ impl Checker {
         containing_type: TypeId,
         is_unchecked_js: bool,
     ) {
-        let key = NonExistentPropertyKey {
-            prop_node,
-            containing_type,
-            is_unchecked_js,
-        };
-        if self.non_existent_properties.contains(&key) {
-            return;
-        }
-        self.non_existent_properties.insert(key);
-        let links = self.node_links(prop_node);
-        if links.flags().intersects(NodeCheckFlags::TYPE_CHECKED) {
+        if !self.first_check(Once::Node, prop_node) {
             return; // error already made/in progress
         }
-        links.set_flags(links.flags() | NodeCheckFlags::TYPE_CHECKED);
         if is_js_doc_name_reference_context(prop_node) {
             return;
         }

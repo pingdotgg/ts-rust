@@ -219,7 +219,7 @@ impl Checker {
             self.effect_relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
-            self.renamed_binding_elements_in_types = Vec::new();
+            self.job.renamed_binding_elements_in_types = Vec::new();
             self.check_source_elements(source_file.statements());
             self.check_deferred_nodes(source_file);
             if is_external_or_common_js_module(source_file) {
@@ -232,7 +232,7 @@ impl Checker {
                 self.check_unused_renamed_binding_elements();
             }
             self.produce_deferred_diagnostics();
-            self.reported_unreachable_nodes.clear();
+            self.job.reported_unreachable_nodes.clear();
             self.source_file_links(source_file).type_checked = true;
         }
         // Effect-TS/tsgo patch 002 runs the Effect rules inside the block above, before the
@@ -516,7 +516,7 @@ impl Checker {
             return false;
         }
 
-        if self.reported_unreachable_nodes.contains(&node) {
+        if self.job.reported_unreachable_nodes.contains(&node) {
             return true;
         }
 
@@ -524,7 +524,7 @@ impl Checker {
             return false;
         }
 
-        self.reported_unreachable_nodes.insert(node);
+        self.job.reported_unreachable_nodes.insert(node);
 
         let source_file = get_source_file_of_node(node);
 
@@ -549,7 +549,7 @@ impl Checker {
                         break;
                     }
                     last = i;
-                    self.reported_unreachable_nodes.insert(next_node);
+                    self.job.reported_unreachable_nodes.insert(next_node);
                 }
 
                 start_node = statements[offset];
@@ -611,6 +611,9 @@ impl Checker {
     // Delaying the type check of the body ensures foo has been assigned a type.
     pub fn check_node_deferred(&mut self, node: Node) {
         let enclosing_file = get_source_file_of_node(node);
+        if self.leave_to_job(enclosing_file, node) {
+            return;
+        }
         let links = self.source_file_links(enclosing_file);
         if !links.type_checked {
             links.deferred_nodes.insert(node);
@@ -623,8 +626,10 @@ impl Checker {
     pub fn check_deferred_nodes(&mut self, context: Node) {
         let mut i = 0;
         loop {
-            let node = match self.source_file_links(context).deferred_nodes.get_index(i) {
-                Some(&node) => node,
+            let nodes = &self.source_file_links(context).deferred_nodes;
+            let node = match nodes.get_index(i).copied() {
+                Some(node) => node,
+                None if self.take_foreign_nodes(context) => continue,
                 None => break,
             };
             if self.is_canceled() {
@@ -1402,14 +1407,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node);
             let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
             let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
-            if getter.is_some()
-                && setter.is_some()
-                && !self
-                    .find_node_links(getter)
-                    .flags()
-                    .intersects(NodeCheckFlags::TYPE_CHECKED)
-            {
-                self.add_node_check_flags(getter, NodeCheckFlags::TYPE_CHECKED);
+            if getter.is_some() && setter.is_some() && self.first_check(Once::Node, getter) {
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)

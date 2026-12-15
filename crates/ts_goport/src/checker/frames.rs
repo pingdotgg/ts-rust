@@ -699,6 +699,14 @@ impl Frames {
         self.time = 0;
     }
 
+    /// The check of a file has ended, and no other computation runs.
+    pub(super) fn drop_private_values(&mut self) {
+        if !self.privates.is_empty() {
+            self.privates.clear();
+            self.heads.fill(0);
+        }
+    }
+
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
     /// a test whether they grew.
     #[cfg(test)]
