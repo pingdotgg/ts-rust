@@ -951,7 +951,10 @@ impl Checker {
             let _ = self.set_final(slot, variances);
         }
         if self.get(slot).is_nil() {
+            // No `begin_fact`: a circular computation that starts again is no
+            // part of this one. Its value is the first one, and it stays.
             let frame = self.begin();
+            let mut computed = None;
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -980,11 +983,12 @@ impl Checker {
                     }
                 }
                 if min_index > stack_index {
-                    let save_variance_stack = std::mem::take(&mut self.variance_stack);
+                    let entry = self.variance_stack[min_index].clone();
+                    let save_variance_start = self.variance_start;
+                    self.variance_start = self.variance_stack.len();
                     let save_variance_group = std::mem::take(&mut self.variance_group);
-                    let entry = &save_variance_stack[min_index];
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
-                    self.variance_stack = save_variance_stack;
+                    self.variance_start = save_variance_start;
                     self.variance_group = save_variance_group;
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
@@ -994,7 +998,7 @@ impl Checker {
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
-                if self.variance_stack.is_empty() {
+                if self.variance_stack.len() == self.variance_start {
                     self.resolution_start = self.type_resolutions.len() as i32;
                 }
                 self.variance_stack.push(VarianceStackEntry {
@@ -1074,13 +1078,17 @@ impl Checker {
                     // Another checker can have been faster. Its variances fit
                     // to those that this computation took from it.
                     let faster = shared.then(|| self.shared_variances(symbol)).flatten();
-                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
-                    let _ = self.set(slot, variances);
+                    computed = Some(faster.unwrap_or_else(|| self.list_non_nil(&variances)));
                 }
                 self.variance_stack.pop();
-                if self.variance_stack.is_empty() {
+                if self.variance_stack.len() == self.variance_start {
                     self.resolution_start = save_resolution_start;
                 }
+            }
+            if let Some(variances) = computed {
+                let _ = self.finish(frame, slot, variances);
+            } else {
+                self.end(frame);
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
                 let variances = self.get(slot);
@@ -1088,10 +1096,9 @@ impl Checker {
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
-            self.end(frame);
             if shared {
                 self.variance_group.push(symbol);
-                if self.variance_stack.is_empty() {
+                if self.variance_stack.len() == self.variance_start {
                     self.share_variances();
                 }
             }
@@ -1100,8 +1107,29 @@ impl Checker {
         if variances.is_empty() {
             // The marker of an open computation.
             lazy::touch();
+            if self.has_frames() {
+                self.sees_open_variances(symbol);
+            }
         }
         variances
+    }
+
+    /// A computation reads the variances of `symbol` while they are open.
+    ///
+    /// Most facts that do so have the same value for each asker, so they go out
+    /// with the variances. But with a type resolution between the two, the
+    /// asker decides: when the variances are first, they have no value here.
+    /// When the resolution is first, it meets itself in the variances, and
+    /// that is an error (`classVarianceResolveCircularity2.ts`). So each file
+    /// has to find out itself.
+    fn sees_open_variances(&self, symbol: SymbolId) {
+        let mut entries = self.variance_stack.iter().rev();
+        if let Some(open) = entries.find(|entry| entry.symbol == symbol)
+            && let Some(resolution) = self.type_resolutions.last()
+            && resolution.time > open.time
+        {
+            self.never_final();
+        }
     }
 
     /// Fast mode: the variances of `symbol` that a checker has shared.
@@ -1136,9 +1164,10 @@ impl Checker {
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
     // Go: checker/relater.go:1437 getVarianceStackIndex
     pub fn get_variance_stack_index(&self, symbol: SymbolId) -> Option<usize> {
-        self.variance_stack
-            .iter()
-            .position(|entry| entry.symbol == symbol)
+        let start = self.variance_start;
+        let mut entries = self.variance_stack[start..].iter();
+        let index = entries.position(|entry| entry.symbol == symbol)?;
+        Some(start + index)
     }
 
     // Go: checker/relater.go:1446 createMarkerType

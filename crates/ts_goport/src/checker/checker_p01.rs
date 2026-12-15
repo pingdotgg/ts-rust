@@ -892,6 +892,9 @@ pub struct Checker {
     pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Where the stack of Go starts: Go takes an empty one when it starts a
+    /// circular computation again.
+    pub variance_start: usize,
     /// Fast mode: the types whose variances the outermost computation of the
     /// stack has found so far (`share_variances`).
     pub variance_group: Vec<SymbolId>,
@@ -1125,6 +1128,7 @@ impl Checker {
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_start: 0,
             variance_group: Vec::new(),
             #[cfg(debug_assertions)]
             recheck: None,
