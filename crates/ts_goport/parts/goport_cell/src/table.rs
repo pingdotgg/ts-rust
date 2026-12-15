@@ -132,20 +132,33 @@ impl<V: Word> NameMap<V> {
 
     /// `get(name)` for a caller that looks up the names of one map in another
     /// map, one after the other. `next` starts at 0: the place after the last
-    /// hit. Two maps of one shape have each next name there.
-    #[inline(always)]
+    /// hit. Two maps of one shape have each next name there (`get_at`).
+    #[inline]
     #[must_use]
     pub fn get_in_order(self, name: Atom, next: &mut u32) -> V {
-        let entries = raw::load32(self.0, ENTRIES);
-        let mut entry = entries + *next;
-        if *next >= raw::load32(self.0, LEN) || raw::load32(entry, 0) != name.bits() {
-            entry = find(self.0, name);
-            if entry == NIL {
-                return V::from_bits(NIL);
-            }
+        let entry = find(self.0, name);
+        if entry != NIL {
+            *next = entry - raw::load32(self.0, ENTRIES) + 1;
         }
-        *next = entry - entries + 1;
         V::from_bits(raw::load32(entry, VALUE))
+    }
+
+    /// The value of entry `i` when it has this name, else nil.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_at(self, i: u32, name: Atom) -> V {
+        let entry = raw::load32(self.0, ENTRIES) + i;
+        if i >= raw::load32(self.0, LEN) || raw::load32(entry, 0) != name.bits() {
+            return V::from_bits(NIL);
+        }
+        V::from_bits(raw::load32(entry, VALUE))
+    }
+
+    /// True when the map has few entries and none can have this name.
+    #[inline(always)]
+    #[must_use]
+    pub fn lacks(self, name: Atom) -> bool {
+        lacks(self.0, name)
     }
 
     #[inline]
@@ -281,12 +294,17 @@ fn bit(name: Atom) -> u32 {
     1 << (hash(name) >> 27)
 }
 
+#[inline(always)]
+fn lacks(map: u32, name: Atom) -> bool {
+    raw::load32(map, CAP) <= SCAN && raw::load32(map, BITS) & bit(name) == 0
+}
+
 /// The entry with this name, or nil.
 // PERF: most lookups are for a name that the map does not have, and most maps
 // are small. The bits of the names answer those without a call.
 #[inline(always)]
 fn find(map: u32, name: Atom) -> u32 {
-    if raw::load32(map, CAP) <= SCAN && raw::load32(map, BITS) & bit(name) == 0 {
+    if lacks(map, name) {
         return NIL;
     }
     find_entry(map, name)

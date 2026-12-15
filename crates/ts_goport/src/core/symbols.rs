@@ -349,10 +349,24 @@ impl SymbolTable {
     }
 
     /// `get(name)` in a loop over the names of another table (`NameMap`).
-    #[inline(always)]
+    #[inline]
     #[must_use]
     pub fn get_in_order(self, name: Name, next: &mut u32) -> SymbolId {
         self.0.get_in_order(name.0, next)
+    }
+
+    /// The symbol at place `i` when its name is `name`, else nil.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_at(self, i: u32, name: Name) -> SymbolId {
+        self.0.get_at(i, name.0)
+    }
+
+    /// True when the table is small and cannot have `name`.
+    #[inline(always)]
+    #[must_use]
+    pub fn lacks(self, name: Name) -> bool {
+        self.0.lacks(name.0)
     }
 
     /// Go `_, ok := table[name]`.

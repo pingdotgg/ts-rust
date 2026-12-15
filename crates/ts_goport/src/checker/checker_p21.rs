@@ -439,27 +439,41 @@ impl Checker {
     /// `get_property_of_type(t, name)` in a loop over the properties of
     /// another type. `next` starts at 0 (`SymbolTable::get_in_order`).
     // PERF: these loops make most property lookups. The two types mostly
-    // have the same names in the same order, or `t` lacks the name: then
-    // this answers without a call.
-    #[inline]
+    // have the same names in the same order, or `t` lacks the name: the part
+    // in the loop answers these.
+    #[inline(always)]
     pub fn get_property_of_type_in_order(
         &mut self,
         t: TypeId,
         name: Name,
         next: &mut u32,
     ) -> SymbolId {
-        if t.flags().intersects(TypeFlags::OBJECT)
-            && t.object_flags() & (ObjectFlags::MAPPED | ObjectFlags::MEMBERS_RESOLVED)
-                == ObjectFlags::MEMBERS_RESOLVED
-        {
-            let prop = t.members().get_in_order(name, next);
-            if prop.is_nil() {
-                if self.augment_lookups_miss(t, &name) {
-                    return SymbolId::NIL;
-                }
-            } else if prop.flags().intersects(SymbolFlags::VALUE)
-                && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+        if is_resolved_plain_object(t) {
+            let prop = t.members().get_at(*next, name);
+            if is_value_member(t, prop) {
+                *next += 1;
+                return prop;
+            }
+            if t.members().lacks(name)
+                && let Some(all) = &self.augment_filters.all
+                && !augment_filter_has(all, augment_filter_bits(&name))
             {
+                return SymbolId::NIL;
+            }
+        }
+        self.get_property_of_type_out_of_order(t, name, next)
+    }
+
+    #[inline(never)]
+    fn get_property_of_type_out_of_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+    ) -> SymbolId {
+        if is_resolved_plain_object(t) {
+            let prop = t.members().get_in_order(name, next);
+            if is_value_member(t, prop) || prop.is_nil() && self.augment_lookups_miss(t, &name) {
                 return prop;
             }
         }
@@ -1936,6 +1950,23 @@ pub const AUGMENT_FUNCTION: usize = 0;
 pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
+
+/// An object type with a complete member table. For it, a lookup in that
+/// table is all that `get_property_of_type` does before the augment lookups.
+#[inline(always)]
+fn is_resolved_plain_object(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::OBJECT)
+        && t.object_flags() & (ObjectFlags::MAPPED | ObjectFlags::MEMBERS_RESOLVED)
+            == ObjectFlags::MEMBERS_RESOLVED
+}
+
+/// True when `prop`, found in the member table of `t`, is the property (see
+/// `symbol_is_value`). A module needs the full lookup. False for nil.
+#[inline(always)]
+fn is_value_member(t: TypeId, prop: SymbolId) -> bool {
+    prop.flags().intersects(SymbolFlags::VALUE)
+        && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+}
 
 /// The two bits of `name` in an `AugmentFilters` filter, from its id.
 /// Equal texts have one id.
