@@ -97,9 +97,10 @@ mod os {
     pub unsafe fn purge(at: usize, len: usize) -> Range<usize> {
         // SAFETY: a plain call.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        // Linux on arm64 also has pages of 16 and 64 KiB.
-        let page = usize::try_from(page).unwrap_or(64 << 10);
-        let (first, end) = (at.next_multiple_of(page), (at + len) / page * page);
+        // Linux on arm64 also has pages of 16 and 64 KiB. (No division: it
+        // can panic, and `free` must not.)
+        let mask = usize::try_from(page).unwrap_or(64 << 10) - 1;
+        let (first, end) = ((at + mask) & !mask, (at + len) & !mask);
         // SAFETY: whole pages of the range.
         if first < end && unsafe { give_back(first, end - first) } {
             first..end
