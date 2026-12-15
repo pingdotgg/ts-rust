@@ -209,7 +209,23 @@ fn no_field(node: Node) -> ! {
 static NODE_IDS: Ids = Ids::new();
 
 thread_local! {
-    static ID_BLOCK: IdBlock = const { IdBlock::new((0, 0)) };
+    /// The ids for nodes that mostly link to a symbol, to a signature, and to
+    /// a type.
+    // PERF: the links of a checker are in one table for each of the three
+    // (`checker/links.rs`). With one block for all nodes, each table would
+    // have memory for each id.
+    static ID_BLOCKS: [IdBlock; 3] = const { [const { IdBlock::new((0, 0)) }; 3] };
+}
+
+/// The number of the block for a node of this kind.
+#[inline]
+fn id_block(kind: SyntaxKind) -> usize {
+    match kind {
+        SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => 0,
+        SyntaxKind::CallExpression | SyntaxKind::NewExpression | SyntaxKind::Decorator => 1,
+        _ if is_function_like_kind(kind) => 1,
+        _ => 2,
+    }
 }
 
 impl Node {
@@ -221,9 +237,26 @@ impl Node {
     pub fn id(self) -> u32 {
         let id = self.known_id();
         if id == 0 && self.is_some() {
-            return ID_BLOCK.with(|block| NODE_IDS.give(block, self.bits(), ID));
+            return self.give_id();
         }
         id
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn give_id(self) -> u32 {
+        ID_BLOCKS.with(|blocks| NODE_IDS.give(&blocks[id_block(self.kind())], self.bits(), ID))
+    }
+
+    /// Gives this new node its id, because nearly all nodes at this place of
+    /// the program get links. No other thread can see the node yet.
+    // PERF: see `Ids::give_new`.
+    #[inline]
+    pub(crate) fn give_new_id(self) -> Node {
+        ID_BLOCKS.with(|blocks| {
+            NODE_IDS.give_new(&blocks[id_block(self.kind())], self.bits(), ID);
+        });
+        self
     }
 
     /// `id`, or 0 when nothing asked for it: then no side table has an entry

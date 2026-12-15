@@ -10,7 +10,7 @@
 //!   has its number). Another checker keeps a record of its own, as a Go
 //!   checker has no links for a symbol of another checker;
 //! - the symbol, type and signature of a node are entries of three tables,
-//!   by the id of the node (`Node::id`). Only a node with links has an id;
+//!   by the id of the node (`Node::id`);
 //! - each other struct is a `LinkRecord` in the chain of its symbol
 //!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
 //!   has one or two records.
@@ -539,8 +539,7 @@ impl Checker {
 
     // Go: checker/links.go:16 nodeLinkStore
     // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
-    // a node that gets links has one: no node id reaches output. Nil has no
-    // links.
+    // a write does: no node id reaches output. Nil has no links.
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
     #[inline]

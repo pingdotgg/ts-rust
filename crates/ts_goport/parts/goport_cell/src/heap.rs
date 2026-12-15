@@ -408,7 +408,7 @@ mod sys {
 
 #[cold]
 #[inline(never)]
-fn fail(message: &str) -> ! {
+pub(crate) fn fail(message: &str) -> ! {
     eprintln!("error: {message}");
     std::process::abort()
 }
