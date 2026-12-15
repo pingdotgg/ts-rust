@@ -252,13 +252,13 @@ pub struct Links {
     containers: Vec<ContainingSymbolLinks>,
 }
 
-/// The index of `symbol` in `Links::others`.
+/// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
 // PERF: from the handle, so it needs no field and no hash. A symbol takes 64
 // bytes (8 units), so two symbols never start in the same 8 units.
 #[inline(always)]
 fn other_index(symbol: SymbolId) -> u32 {
     const { assert!(SymbolId::BYTES.next_multiple_of(8) >= 64) };
-    symbol.bits() / 8
+    symbol.bits() / 8 + 1
 }
 
 impl Default for Links {
