@@ -530,9 +530,10 @@ fn visit_each_child(node: Node, v: &mut dyn ChildVisitor) -> Node {
     }
     let mut slots = NodeSlots::of(node);
     let mut changed = false;
-    for (slot, (hook, word)) in slots.words().iter_mut().zip(node.child_slots()) {
-        *slot = v.visit_child(hook, word);
-        changed |= *slot != word;
+    for (i, (hook, word)) in node.visit_slots() {
+        let visited = v.visit_child(hook, word);
+        slots.words()[i] = visited;
+        changed |= visited != word;
     }
     if !changed {
         return node;

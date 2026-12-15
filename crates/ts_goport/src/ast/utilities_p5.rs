@@ -220,8 +220,7 @@ pub fn is_initialized_property(member: Node) -> bool {
 
 // Go: ast/utilities.go:3886 IsTrivia
 pub fn is_trivia(token: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_TRIVIA_TOKEN <= token
-        && token <= SyntaxKind::LAST_TRIVIA_TOKEN
+    SyntaxKind::FIRST_TRIVIA_TOKEN <= token && token <= SyntaxKind::LAST_TRIVIA_TOKEN
 }
 
 // Go: ast/utilities.go:3890 HasDecorators
@@ -628,8 +627,7 @@ pub fn has_inferred_type(node: Node) -> bool {
 
 // Go: ast/utilities.go:4246 IsKeyword
 pub fn is_keyword(token: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_KEYWORD <= token
-        && token <= SyntaxKind::LAST_KEYWORD
+    SyntaxKind::FIRST_KEYWORD <= token && token <= SyntaxKind::LAST_KEYWORD
 }
 
 // Go: ast/utilities.go:4250 IsNonContextualKeyword
@@ -764,9 +762,7 @@ pub fn get_first_constructor_with_body(node: Node) -> Node {
 // Returns true for nodes that are considered executable for the purposes of unreachable code detection.
 // Go: ast/utilities.go:4351 IsPotentiallyExecutableNode
 pub fn is_potentially_executable_node(node: Node) -> bool {
-    if SyntaxKind::FIRST_STATEMENT <= node.kind()
-        && node.kind() <= SyntaxKind::LAST_STATEMENT
-    {
+    if SyntaxKind::FIRST_STATEMENT <= node.kind() && node.kind() <= SyntaxKind::LAST_STATEMENT {
         if is_variable_statement(node) {
             let declaration_list = node.declaration_list();
             if get_combined_node_flags(declaration_list).intersects(NodeFlags::BLOCK_SCOPED) {

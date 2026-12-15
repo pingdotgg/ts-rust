@@ -25,7 +25,10 @@
 //!
 //! A read of nil, or of a field that the kind does not have, gives zero.
 
-use super::ast_generated::{CLASSES, NAME_FIRST, WALK};
+use super::ast_generated::{
+    CLASSES, END_FLOW_NODE, FLOW_NODE, FULL_SIGNATURE, LOCAL_SYMBOL, LOCALS, NAME_FIRST,
+    NEXT_CONTAINER, RETURN_FLOW_NODE, SYMBOL, TYPE_FIRST, WALK,
+};
 use crate::prelude::*;
 use goport_cell::heap::{self, raw};
 use goport_cell::heap_struct;
@@ -306,6 +309,56 @@ pub fn set_node_kind(node: Node, kind: SyntaxKind) {
     SyntaxKind::store(node.bits(), 0, kind);
 }
 
+// ── Binder fields ─────────────────────────────────────────────────────
+
+impl Node {
+    // Go: binder/binder.go:2511 setFlowNode
+    /// `set_flow_node`, but nothing for a kind without a flow node.
+    pub(crate) fn try_set_flow_node(self, flow: FlowNodeId) {
+        let offset = FLOW_NODE[self.class()];
+        if offset != 0 {
+            FlowNodeId::store(self.bits(), usize::from(offset), flow);
+        }
+    }
+}
+
+/// Sets the nodes of a file back as the parser left them: no symbols, tables
+/// and flow nodes, and none of the flags of the binder. For a bind that is not
+/// installed.
+#[cold]
+pub(crate) fn reset_binder_data(file: Node) {
+    let mut nodes = vec![file];
+    while let Some(node) = nodes.pop() {
+        for row in [
+            &SYMBOL,
+            &LOCAL_SYMBOL,
+            &LOCALS,
+            &NEXT_CONTAINER,
+            &FLOW_NODE,
+            &END_FLOW_NODE,
+            &RETURN_FLOW_NODE,
+        ] {
+            let offset = row[node.class()];
+            if offset != 0 {
+                raw::store32(node.bits(), usize::from(offset), 0);
+            }
+        }
+        let mut flags = BINDER_ADDED_FLAGS;
+        match node.kind() {
+            SyntaxKind::CaseClause | SyntaxKind::DefaultClause => {
+                node.set_fallthrough_flow_node(FlowNodeId::NIL);
+            }
+            // The parser has its own use for the other bits.
+            SyntaxKind::Identifier => {
+                flags = NodeFlags::UNREACHABLE | NodeFlags::THIS_NODE_OR_ANY_SUB_NODES_HAS_ERROR;
+            }
+            _ => {}
+        }
+        node.set_flags(node.flags().without(flags));
+        node.each_child(|child| nodes.push(child));
+    }
+}
+
 // ── Lists ─────────────────────────────────────────────────────────────
 
 /// Go `[]*ast.Node`. It gives its nodes by value. A copy shares the nodes.
@@ -456,6 +509,18 @@ impl ModifierList {
 
 // ── Children ──────────────────────────────────────────────────────────
 
+/// A child field of a node (`Node::child_fields`).
+#[derive(Clone, Copy, Debug)]
+pub enum ChildField {
+    Node(Node),
+    /// Go `FullSignature`, which is no property of a node in the API.
+    FullSignature(Node),
+    List(NodeList),
+    Modifiers(ModifierList),
+    /// Go `[]*Node`.
+    Slice(NodeSlice),
+}
+
 /// The children fields of a node in Go's order: the code of each field
 /// (`hook`) and its word. A nil field is in it too.
 #[derive(Clone)]
@@ -505,6 +570,33 @@ impl Node {
         }
     }
 
+    /// `child_slots` in the order of Go `VisitEachChild`, each with the index
+    /// of its slot. Go visits the name of a JSDoc parameter tag before the
+    /// type, also when the type is first in the text.
+    pub(super) fn visit_slots(self) -> impl Iterator<Item = (usize, (u32, u32))> {
+        let type_first = self.class_byte() == TYPE_FIRST;
+        self.child_slots().enumerate().map(move |(i, slot)| {
+            if type_first && (i == 1 || i == 2) {
+                (3 - i, (slot.0, self.slot(3 - i)))
+            } else {
+                (i, slot)
+            }
+        })
+    }
+
+    /// The child fields in the order of Go `VisitEachChild`, nil fields too.
+    /// For the API encoder.
+    pub fn child_fields(self) -> impl Iterator<Item = ChildField> {
+        let full_signature = usize::from(FULL_SIGNATURE[self.class()]);
+        self.visit_slots().map(move |(i, (hook, word))| match hook {
+            hook::MODIFIERS => ChildField::Modifiers(ModifierList::of(word)),
+            hook::SLICE => ChildField::Slice(NodeList::of(word).nodes()),
+            hook::LIST.. => ChildField::List(NodeList::of(word)),
+            _ if HEADER + 4 * i == full_signature => ChildField::FullSignature(Node::of(word)),
+            _ => ChildField::Node(Node::of(word)),
+        })
+    }
+
     // Go: ast_generated.go:8769 ForEachChild
     /// Calls `v` on each child in Go's order. Stops and returns true when `v`
     /// returns true.
@@ -543,20 +635,27 @@ impl Node {
         })
     }
 
+    /// `for_each_child` for the loops that run on all nodes: it compiles into
+    /// the caller. `v` can not stop it.
+    #[inline(always)]
+    pub(crate) fn each_child(self, mut v: impl FnMut(Node)) {
+        for (hook, word) in self.child_slots() {
+            if word == 0 {
+            } else if hook < hook::LIST {
+                v(Node::of(word));
+            } else {
+                for child in NodeList::of(word).nodes() {
+                    v(child);
+                }
+            }
+        }
+    }
+
     // Go: parser.go overrideParentInImmediateChildren
     /// Sets the parent of the children. The parser calls it for each node
     /// that it finishes.
     pub fn set_parent_of_children(self) {
-        for (hook, word) in self.child_slots() {
-            if word == 0 {
-            } else if hook < hook::LIST {
-                Node::of(word).set_parent(self);
-            } else {
-                for child in NodeList::of(word).nodes() {
-                    child.set_parent(self);
-                }
-            }
-        }
+        self.each_child(|child| child.set_parent(self));
     }
 }
 

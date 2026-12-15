@@ -107,6 +107,9 @@ pub struct SourceFileInfo {
     /// `getAdditionalJSSyntacticDiagnostics` finds nothing in the file
     /// (`program::has_syntactic_diagnostics`). Not in Go.
     pub has_decorated_parameter: bool,
+    /// True when the parse made an enum declaration
+    /// (`emitter::js_emit_needs_checker`). Not in Go.
+    pub has_enum_declaration: bool,
 }
 
 impl SourceFileInfo {
@@ -163,6 +166,9 @@ pub struct SourceFile {
     pub file_bind: OnceLock<FileBindData>,
     /// Go `SourceFile.Hash`, for the parse caches of the language server.
     pub hash: OnceLock<u128>,
+    /// Go `CommonJSModuleIndicator` of the SourceFile that this factory
+    /// SourceFile is a copy of.
+    copied_common_js_module_indicator: Node,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
     content_mapper_links: OnceLock<ContentMapperLinks>,
     line_map: OnceLock<Vec<i32>>,
@@ -183,6 +189,7 @@ impl SourceFile {
             info,
             file_bind: OnceLock::new(),
             hash: OnceLock::new(),
+            copied_common_js_module_indicator: Node::NIL,
             content_mapper: OnceLock::new(),
             content_mapper_links: OnceLock::new(),
             line_map: OnceLock::new(),
@@ -200,6 +207,12 @@ impl SourceFile {
     #[must_use]
     pub fn id(&self) -> usize {
         self.root.file_index()
+    }
+
+    /// True when the last holder frees the file (`file_version.rs`).
+    #[must_use]
+    pub fn is_freeable(&self) -> bool {
+        self.freeable
     }
 
     /// Go `file.Statements`.
@@ -230,7 +243,9 @@ impl SourceFile {
     pub fn common_js_module_indicator(&self) -> Node {
         self.file_bind
             .get()
-            .map_or(Node::NIL, |bind| bind.common_js_module_indicator)
+            .map_or(self.copied_common_js_module_indicator, |bind| {
+                bind.common_js_module_indicator
+            })
     }
 }
 
@@ -261,7 +276,11 @@ static FACTORY_FILES: RwLock<FxHashMap<Node, Arc<SourceFile>>> =
 /// Gives the factory SourceFile `root` its data. `original` is the
 /// SourceFile that it comes from, or nil.
 pub(super) fn set_factory_file(root: Node, info: Arc<SourceFileInfo>, original: Node) {
-    let file = SourceFile::new(root, info, Pages::default(), false);
+    let mut file = SourceFile::new(root, info, Pages::default(), false);
+    if original.is_some() {
+        file.copied_common_js_module_indicator =
+            with_source_file(original, SourceFile::common_js_module_indicator);
+    }
     if let Some(mapper) = source_file_content_mapper_info(original) {
         file.content_mapper.get_or_init(|| mapper);
     }

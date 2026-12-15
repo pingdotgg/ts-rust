@@ -351,8 +351,7 @@ pub fn release_file_version_pins() {
 
 /// `release_file_version_pins` after the answer to the client
 /// (`gostd::local::drop_later`). The release of a source file lease calls it
-/// when the parse has no other holder (`project::drop_released_lease`). One
-/// release waits at a time.
+/// (`project::SourceFileLease::release`). One release waits at a time.
 pub fn release_file_version_pins_later() {
     struct Release;
     thread_local! {

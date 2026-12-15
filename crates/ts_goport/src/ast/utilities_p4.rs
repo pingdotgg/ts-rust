@@ -319,8 +319,7 @@ pub fn node_has_kind(node: Node, kind: SyntaxKind) -> bool {
 
 // Go: ast/utilities.go:3108 IsContextualKeyword
 pub fn is_contextual_keyword(token: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD <= token
-        && token <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD
+    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD <= token && token <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD
 }
 
 // Go: ast/utilities.go:3112 IsThisInTypeQuery
@@ -731,8 +730,7 @@ pub fn is_string_text_containing_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:3358 IsTemplateLiteralKind
 pub fn is_template_literal_kind(kind: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_TEMPLATE_TOKEN <= kind
-        && kind <= SyntaxKind::LAST_TEMPLATE_TOKEN
+    SyntaxKind::FIRST_TEMPLATE_TOKEN <= kind && kind <= SyntaxKind::LAST_TEMPLATE_TOKEN
 }
 
 // Go: ast/utilities.go:3362 IsTemplateLiteralToken

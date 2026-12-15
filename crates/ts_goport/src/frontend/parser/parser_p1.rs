@@ -185,6 +185,8 @@ pub struct Parser<'a> {
     /// `SourceFileInfo::has_decorated_parameter`: set when this parse
     /// made a parameter with a decorator (`parse_parameter_ex`).
     pub has_decorated_parameter: bool,
+    /// `SourceFileInfo::has_enum_declaration`
+    pub has_enum_declaration: bool,
 
     /// The owner of a JSDoc text whose cut splits a char, given by the
     /// caller of the parse (see `parse_js_doc_comment`).
@@ -233,6 +235,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
+        has_enum_declaration: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
         jsdoc_discards: FxHashMap::default(),
@@ -747,6 +750,7 @@ impl<'a> Parser<'a> {
             language_variant: self.language_variant,
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
+            has_enum_declaration: self.has_enum_declaration,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
             identifier_count: self.identifier_count,

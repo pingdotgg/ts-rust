@@ -22,4 +22,8 @@
     "length",
     "const",
     "arguments",
+    "exports",
+    "module",
+    "prototype",
+    "eval",
 ]

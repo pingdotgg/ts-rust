@@ -4,14 +4,16 @@
 //! freed with the memory that was current on its thread when a factory made
 //! it. That is the first of these that exists:
 //!
-//! 1. the print memory, for the factory of a to-string call of the checker
+//! 1. the memory of the factory (`NodeFactory::with_memory`): the emit of a
+//!    file;
+//! 2. the print memory, for the factory of a to-string call of the checker
 //!    (`enter_print_scope`). The end of the call frees it;
-//! 2. the memory of the innermost open `NodeHeap::enter`: the synthetic
+//! 3. the memory of the innermost open `NodeHeap::enter`: the synthetic
 //!    imports of a program load, or the lazy JSDoc of a file version
 //!    (`enter_file_synthetic_owner`);
-//! 3. the memory of the current language server program version
+//! 4. the memory of the current language server program version
 //!    (`open_synthetic_owner`);
-//! 4. the memory of the thread (`free_synthetic_nodes`).
+//! 5. the memory of the thread (`free_synthetic_nodes`).
 //!
 //! All threads can read all nodes. After the memory is freed a new node can
 //! get the handle of an old one, so a map that lives longer than its nodes
@@ -27,11 +29,12 @@ use std::marker::PhantomData;
 /// Memory for synthetic nodes. A clone is the same memory. The last drop
 /// frees the nodes.
 #[derive(Clone, Default)]
-pub struct NodeHeap(Rc<Memory>);
+pub struct NodeHeap(Rc<NodeMemory>);
 
+/// The memory of one factory or of a `NodeHeap`. The drop frees the nodes.
 #[derive(Default)]
-struct Memory {
-    nodes: Bump,
+pub struct NodeMemory {
+    pub(super) nodes: Bump,
     /// The nodes of the to-string calls that ran while this memory was the
     /// current one. A call frees its nodes at its end, unless it is pinned.
     print: Bump,
@@ -39,7 +42,34 @@ struct Memory {
     files: RefCell<Vec<Node>>,
 }
 
-impl Drop for Memory {
+impl NodeMemory {
+    /// The memory of a parsed file (`goport_cell::heap::owner`).
+    pub(super) fn with_owner(owner: u32) -> Self {
+        Self {
+            nodes: Bump::with_owner(owner),
+            print: Bump::new(),
+            files: RefCell::default(),
+        }
+    }
+
+    /// Moves the nodes to a new `NodeMemory`, for example to give them to
+    /// another thread. This one is empty then.
+    #[must_use]
+    pub fn take(&self) -> Self {
+        Self {
+            nodes: self.nodes.take(),
+            print: self.print.take(),
+            files: RefCell::new(self.files.take()),
+        }
+    }
+
+    /// Notes a new factory SourceFile of this memory.
+    pub(super) fn note_factory_file(&self, file: Node) {
+        self.files.borrow_mut().push(file);
+    }
+}
+
+impl Drop for NodeMemory {
     fn drop(&mut self) {
         forget_factory_files(self.files.get_mut());
     }
@@ -101,9 +131,9 @@ pub(super) fn with_synthetic_heap<R>(print: bool, f: impl FnOnce(&Bump) -> R) ->
     })
 }
 
-/// Notes a new factory SourceFile.
+/// Notes a new factory SourceFile of the current memory of the thread.
 pub(super) fn note_factory_file(file: Node) {
-    HEAPS.with(|heaps| heaps.borrow().current().0.files.borrow_mut().push(file));
+    HEAPS.with(|heaps| heaps.borrow().current().0.note_factory_file(file));
 }
 
 // ── Scopes ────────────────────────────────────────────────────────────
@@ -386,15 +416,19 @@ mod tests {
         assert_eq!(made.text(), "made");
     }
 
+    fn new_program() -> &'static GoProgram {
+        Box::leak(Box::new(GoProgram {
+            id: next_program_id(),
+            options: Box::leak(Box::default()),
+            state: std::sync::OnceLock::new(),
+        }))
+    }
+
     // The nodes that a thread makes while a program version is current go
     // with it. The nodes from before stay.
     #[test]
     fn program_owner_frees_its_entries() {
-        let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
-            id: next_program_id(),
-            options: Box::leak(Box::default()),
-            state: std::sync::OnceLock::new(),
-        }));
+        let program = new_program();
         let f = NodeFactory::new();
         let base = f.new_identifier("base");
         let before = synthetic_live_bytes();
@@ -408,6 +442,26 @@ mod tests {
         free_synthetic_owner(program.id);
         assert_eq!(synthetic_live_bytes(), before);
         assert_eq!(base.text(), "base");
+    }
+
+    // After a client pause the memory of a program version goes with the
+    // next `drop_garbage`, after the answer to the client.
+    #[test]
+    fn owner_chunks_wait_for_drop_garbage_after_a_client_pause() {
+        use crate::gostd::local;
+        let program = new_program();
+        local::keep_garbage();
+        local::note_message_gap(std::time::Duration::from_millis(20));
+        open_synthetic_owner(program.id);
+        let owned = {
+            let _program = enter_program(Some(program));
+            NodeFactory::new().new_identifier("owned")
+        };
+        free_synthetic_owner(program.id);
+        assert_eq!(synthetic_live_bytes(), 0);
+        assert_eq!((local::garbage_len(), owned.text()), (1, "owned"));
+        local::drop_garbage(|| false);
+        assert_eq!(local::garbage_len(), 0);
     }
 
     // The synthetic imports of a load live as long as a holder of their

@@ -172,48 +172,7 @@ pub fn is_modifier_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:161 IsCompoundAssignment
 pub fn is_compound_assignment(token: SyntaxKind) -> bool {
-    token >= SyntaxKind::FIRST_COMPOUND_ASSIGNMENT
-        && token <= SyntaxKind::LAST_COMPOUND_ASSIGNMENT
-}
-
-/// The fields of a BinaryExpression, read once: Go `node.AsBinaryExpression()`
-/// and its fields, plus `OperatorToken.Kind`. The binder reads them through
-/// this view (`Binder::binary_view`) in `bind` and passes it on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BinaryView {
-    pub left: Node,
-    pub operator_token: Node,
-    /// Go `OperatorToken.Kind`.
-    pub operator: SyntaxKind,
-    pub right: Node,
-    pub type_: Node,
-}
-
-impl BinaryView {
-    #[inline]
-    #[must_use]
-    pub fn new(node: Node) -> Self {
-        let operator_token = node.operator_token();
-        BinaryView {
-            left: node.left(),
-            operator_token,
-            operator: operator_token.kind(),
-            right: node.right(),
-            type_: node.type_(),
-        }
-    }
-
-    /// `is_destructuring_assignment` of the node of this view. An object or
-    /// array literal is a left-hand side expression kind, so the kind test
-    /// of `left` also gives Go `IsLeftHandSideExpression(Left)`.
-    #[must_use]
-    pub fn is_destructuring_assignment(&self) -> bool {
-        self.operator == SyntaxKind::EqualsToken
-            && matches!(
-                self.left.kind(),
-                SyntaxKind::ObjectLiteralExpression | SyntaxKind::ArrayLiteralExpression
-            )
-    }
+    token >= SyntaxKind::FIRST_COMPOUND_ASSIGNMENT && token <= SyntaxKind::LAST_COMPOUND_ASSIGNMENT
 }
 
 // Go: ast/utilities.go:165 IsAssignmentExpression
@@ -1103,8 +1062,7 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::JsDocVariadicType => return true,
         _ => {}
     }
-    kind >= SyntaxKind::FIRST_TYPE_NODE
-        && kind <= SyntaxKind::LAST_TYPE_NODE
+    kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE
 }
 
 // Go: ast/utilities.go:800 IsTypeNode
@@ -1114,8 +1072,7 @@ pub fn is_type_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:804 IsJSDocKind
 pub fn is_js_doc_kind(kind: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_JS_DOC_NODE <= kind
-        && kind <= SyntaxKind::LAST_JS_DOC_NODE
+    SyntaxKind::FIRST_JS_DOC_NODE <= kind && kind <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:808 IsJSDocTypeAssertion
@@ -1326,5 +1283,88 @@ mod symbol_id_tests {
         assert!(id < u64::from(BLOCK_ID));
         assert_eq!(ids.get_symbol_id(named), id);
         assert_eq!(ids.get_symbol_id(symbol()), block + 1);
+    }
+
+    /// The symbols that checkers make have ids of their own. A binder symbol
+    /// has one id in all checkers.
+    #[test]
+    fn checker_symbols_have_ids_of_their_own() {
+        let binder = Bump::new();
+        let shared = SymbolId::new(&binder, SymbolFlags::NONE, "shared");
+        let checker = || {
+            let heap = Bump::new();
+            let own = SymbolId::new(&heap, SymbolFlags::NONE, "own");
+            (get_symbol_id(own), get_symbol_id(shared))
+        };
+        let [(first, id), (second, same_id)] = std::thread::scope(|s| {
+            [s.spawn(checker), s.spawn(checker)].map(|t| t.join().expect("a checker"))
+        });
+        assert!(first != second && first != id && second != id && id == same_id);
+    }
+
+    /// Each generator starts a block of its own, also on another thread, and
+    /// a thread reads the ids that another one gave.
+    #[test]
+    fn block_ids_come_with_the_block_counter() {
+        let heap = Bump::new();
+        let [a, b] = ["a", "b"].map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
+        let id = SymbolIdGenerator::default().get_symbol_id(a);
+        let worker = || {
+            assert_eq!(get_symbol_id(a), id);
+            SymbolIdGenerator::default().get_symbol_id(b)
+        };
+        let other = std::thread::scope(|s| s.spawn(worker).join().expect("a worker"));
+        assert_eq!(get_symbol_id(b), other);
+        assert_ne!(id, other);
+        for id in [id, other] {
+            assert_eq!((id - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
+        }
+    }
+
+    /// Threads that give the same symbols an id at the same time read the
+    /// same ids, and each id has one symbol.
+    #[test]
+    fn carried_ids_take_the_first_id_and_stay_unique() {
+        let heap = Bump::new();
+        let symbols: Vec<_> = (0..2000)
+            .map(|_| SymbolId::new(&heap, SymbolFlags::NONE, "x"))
+            .collect();
+        let global = || symbols.iter().map(|&s| get_symbol_id(s)).collect();
+        let block = || {
+            let ids = SymbolIdGenerator::default();
+            symbols.iter().map(|&s| ids.get_symbol_id(s)).collect()
+        };
+        let threads: [Vec<u64>; 4] = std::thread::scope(|s| {
+            [
+                s.spawn(global),
+                s.spawn(block),
+                s.spawn(global),
+                s.spawn(block),
+            ]
+            .map(|t| t.join().expect("a worker"))
+        });
+        assert!(threads.iter().all(|ids| *ids == threads[0]));
+        let unique: FxHashSet<u64> = threads[0].iter().copied().collect();
+        assert_eq!(unique.len(), symbols.len());
+    }
+
+    /// A generator gives the ids of its block in order, then those of a new
+    /// block. A symbol that has an id takes none.
+    #[test]
+    fn counted_block_ids_are_the_same_ids() {
+        let heap = Bump::new();
+        let symbol = || SymbolId::new(&heap, SymbolFlags::NONE, "x");
+        let ids = SymbolIdGenerator::default();
+        let given: Vec<u64> = (0..300)
+            .map(|_| {
+                let global = symbol();
+                assert_eq!(get_symbol_id(global), ids.get_symbol_id(global));
+                ids.get_symbol_id(symbol())
+            })
+            .collect();
+        for block in given.chunks(BLOCK_ID_SIZE as usize) {
+            assert_eq!((block[0] - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
+            assert!(block.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        }
     }
 }

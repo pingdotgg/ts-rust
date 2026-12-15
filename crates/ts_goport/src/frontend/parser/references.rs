@@ -180,7 +180,9 @@ fn collect_module_references(
             let body = node.body();
             if body.is_some() {
                 for statement in body.statements() {
-                    collect_module_references(file, found, statement, true /*inAmbientModule*/);
+                    collect_module_references(
+                        file, found, statement, true, /*inAmbientModule*/
+                    );
                 }
             }
         }

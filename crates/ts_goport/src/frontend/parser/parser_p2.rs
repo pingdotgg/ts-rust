@@ -1266,6 +1266,7 @@ impl<'a> Parser<'a> {
             members = self.create_missing_list();
         }
         let node = self.factory.new_enum_declaration(modifiers, name, members);
+        self.has_enum_declaration = true;
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         self.check_js_syntax(result);

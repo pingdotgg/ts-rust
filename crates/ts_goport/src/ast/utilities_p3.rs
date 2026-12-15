@@ -2,6 +2,7 @@
 
 use crate::gostd::slices::go_ptr_slice_grow;
 use crate::prelude::*;
+use goport_cell::known;
 
 // Go: ast/utilities.go:1913 GetSuperContainer
 pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {
@@ -249,7 +250,7 @@ pub fn is_expression_node(node: Node) -> bool {
             node.parent().kind() != SyntaxKind::HeritageClause
         }
         SyntaxKind::QualifiedName => {
-    let mut node = node;
+            let mut node = node;
             let mut parent = node.parent();
             while parent.kind() == SyntaxKind::QualifiedName {
                 node = parent;
@@ -333,9 +334,7 @@ pub fn is_in_expression_context(node: Node) -> bool {
         SyntaxKind::ExpressionWithTypeArguments => {
             parent.expression() == node && !is_part_of_type_node(parent)
         }
-        SyntaxKind::ShorthandPropertyAssignment => {
-            parent.object_assignment_initializer() == node
-        }
+        SyntaxKind::ShorthandPropertyAssignment => parent.object_assignment_initializer() == node,
         SyntaxKind::FunctionExpression | SyntaxKind::ClassExpression => {
             // The name of a function or class expression is a declaration name, not an expression.
             parent.name() != node
@@ -347,9 +346,7 @@ pub fn is_in_expression_context(node: Node) -> bool {
 // Go: ast/utilities.go:2110 IsPartOfTypeNode
 pub fn is_part_of_type_node(node: Node) -> bool {
     let kind = node.kind();
-    if kind >= SyntaxKind::FIRST_TYPE_NODE
-        && kind <= SyntaxKind::LAST_TYPE_NODE
-    {
+    if kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE {
         return true;
     }
     match kind {
@@ -418,9 +415,7 @@ pub fn is_part_of_type_node_in_parent(node: Node) -> bool {
     //
     // Calling isPartOfTypeNode would consider the qualified name A.B a type node.
     // Only C and A.B.C are type nodes.
-    if parent_kind >= SyntaxKind::FIRST_TYPE_NODE
-        && parent_kind <= SyntaxKind::LAST_TYPE_NODE
-    {
+    if parent_kind >= SyntaxKind::FIRST_TYPE_NODE && parent_kind <= SyntaxKind::LAST_TYPE_NODE {
         return true;
     }
     match parent_kind {
@@ -625,8 +620,7 @@ pub fn try_get_property_name_text(name: Node) -> Option<std::borrow::Cow<'static
 
 // Go: ast/utilities.go:2277 IsJSDocNode
 pub fn is_js_doc_node(node: Node) -> bool {
-    node.kind() >= SyntaxKind::FIRST_JS_DOC_NODE
-        && node.kind() <= SyntaxKind::LAST_JS_DOC_NODE
+    node.kind() >= SyntaxKind::FIRST_JS_DOC_NODE && node.kind() <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:2281 IsNonWhitespaceToken
@@ -1179,15 +1173,12 @@ pub fn is_const_assertion(node: Node) -> bool {
     false
 }
 
-/// `const`, interned once for `is_const_type_reference`.
-static CONST_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("const"));
-
 // Go: ast/utilities.go:2602 IsConstTypeReference
 pub fn is_const_type_reference(node: Node) -> bool {
     is_type_reference_node(node)
         && node.type_arguments().len() == 0
         && is_identifier(node.type_name())
-        && node.type_name().text_is(&CONST_NAME)
+        && node.type_name().name_text().0 == known!("const")
 }
 
 // Go: ast/utilities.go:2606 IsGlobalSourceFile

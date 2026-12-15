@@ -1,6 +1,7 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 906-1805.
 
 use crate::prelude::*;
+use goport_cell::known;
 
 // Go: ast/utilities.go:960 FindAncestor
 /// Walks up the parents of a node to find the ancestor that matches the callback.
@@ -619,31 +620,19 @@ pub fn is_void_zero(node: Node) -> bool {
         && node.expression().text() == "0"
 }
 
-/// `exports` and `module`, interned once for `is_exports_identifier` and
-/// `is_module_identifier`.
-static EXPORTS_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("exports"));
-static MODULE_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("module"));
-
 // Go: ast/utilities.go:1408 IsExportsIdentifier
-// PERF: compares name ids (`Node::text_is`), with no text load.
 pub fn is_exports_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&EXPORTS_NAME)
+    is_identifier(node) && node.name_text().0 == known!("exports")
 }
 
 // Go: ast/utilities.go:1412 IsModuleIdentifier
-// PERF: compares name ids (`Node::text_is`), with no text load.
-// `is_module_exports_access_expression` calls this first, also for TS
-// files (`check_testing_known_truthy_types`).
 pub fn is_module_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&MODULE_NAME)
+    is_identifier(node) && node.name_text().0 == known!("module")
 }
-
-/// `this`, interned once for `is_this_identifier`.
-static THIS_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("this"));
 
 // Go: ast/utilities.go:1416 IsThisIdentifier
 pub fn is_this_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&THIS_NAME)
+    is_identifier(node) && node.name_text().0 == known!("this")
 }
 
 // Go: ast/utilities.go:1420 IsThisParameter
@@ -865,7 +854,33 @@ pub fn get_assigned_name(node: Node) -> Node {
 pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
     match node.kind() {
         SyntaxKind::BinaryExpression => {
-            return get_binary_assignment_declaration_kind(&BinaryView::new(node));
+            let left = node.left();
+            if node.operator_token().kind() == SyntaxKind::EqualsToken && is_access_expression(left)
+            {
+                let expression = left.expression();
+                if is_in_js_file(left) {
+                    if is_module_exports_access_expression(left)
+                        && !is_exports_identifier(node.right())
+                    {
+                        return JSDeclarationKind::MODULE_EXPORTS;
+                    }
+                    if (is_module_exports_access_expression(expression)
+                        || is_exports_identifier(expression))
+                        && get_element_or_property_access_name(left).is_some()
+                    {
+                        return JSDeclarationKind::EXPORTS_PROPERTY;
+                    }
+                    if expression.kind() == SyntaxKind::ThisKeyword {
+                        return JSDeclarationKind::THIS_PROPERTY;
+                    }
+                }
+                if (left.kind() == SyntaxKind::ElementAccessExpression
+                    || is_identifier(left.name()))
+                    && is_entity_name_expression_ex(expression, is_in_js_file(left))
+                {
+                    return JSDeclarationKind::PROPERTY;
+                }
+            }
         }
         SyntaxKind::CallExpression => {
             if is_in_js_file(node) && is_bindable_object_define_property_call(node) {
@@ -881,74 +896,6 @@ pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
         _ => {}
     }
     JSDeclarationKind::NONE
-}
-
-/// `get_assignment_declaration_kind` of a BinaryExpression, on its fields
-/// that the caller already read (`BinaryView`): Go's `KindBinaryExpression`
-/// case.
-pub fn get_binary_assignment_declaration_kind(bin: &BinaryView) -> JSDeclarationKind {
-    if bin.operator != SyntaxKind::EqualsToken {
-        return JSDeclarationKind::NONE;
-    }
-    let left = bin.left;
-    let left_kind = left.kind();
-    // Go `IsAccessExpression(bin.Left)`.
-    if !matches!(
-        left_kind,
-        SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-    ) {
-        return JSDeclarationKind::NONE;
-    }
-    let in_js = is_in_js_file(left);
-    let expression = left.expression();
-    let expression_kind = expression.kind();
-    let expression_is_identifier = expression_kind == SyntaxKind::Identifier;
-    if in_js {
-        // Go `IsModuleExportsAccessExpression(bin.Left)` on an access
-        // expression: its expression is the `module` identifier and its
-        // name is `exports`.
-        if expression_is_identifier
-            && expression.text_is(&MODULE_NAME)
-            && is_exports_access_name(left)
-            && !is_exports_identifier(bin.right)
-        {
-            return JSDeclarationKind::MODULE_EXPORTS;
-        }
-        // Go `IsModuleExportsAccessExpression(e) || IsExportsIdentifier(e)`
-        // of `e = bin.Left.Expression()`.
-        let module_exports_or_exports = if expression_is_identifier {
-            expression.text_is(&EXPORTS_NAME)
-        } else {
-            matches!(
-                expression_kind,
-                SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-            ) && is_module_exports_access_expression(expression)
-        };
-        if module_exports_or_exports && get_element_or_property_access_name(left).is_some() {
-            return JSDeclarationKind::EXPORTS_PROPERTY;
-        }
-        if expression_kind == SyntaxKind::ThisKeyword {
-            return JSDeclarationKind::THIS_PROPERTY;
-        }
-    }
-    // Go `IsEntityNameExpressionEx(bin.Left.Expression(), IsInJSFile(bin.Left))`,
-    // whose first test is `IsIdentifier`.
-    let entity_name = expression_is_identifier || is_entity_name_expression_ex(expression, in_js);
-    if left_kind == SyntaxKind::PropertyAccessExpression
-        && entity_name
-        && is_identifier(left.name())
-        || left_kind == SyntaxKind::ElementAccessExpression && entity_name
-    {
-        return JSDeclarationKind::PROPERTY;
-    }
-    JSDeclarationKind::NONE
-}
-
-/// The tail of Go `IsModuleExportsAccessExpression(node)` for an access
-/// expression `node`: its access name is `exports`.
-fn is_exports_access_name(node: Node) -> bool {
-    let name = get_element_or_property_access_name(node);
-    name.is_some() && name.text() == "exports"
 }
 
 // Go: ast/utilities.go:1630 IsBindableObjectDefinePropertyCall

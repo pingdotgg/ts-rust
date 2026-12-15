@@ -463,6 +463,15 @@ mod tests {
         }
     }
 
+    /// Each known name is in the table at its own place, once.
+    #[test]
+    fn known_names_find_themselves() {
+        for (index, text) in KNOWN.iter().enumerate() {
+            let atom = known_atom(index);
+            assert_eq!((atom.as_str(), Atom::get(text)), (*text, Some(atom)));
+        }
+    }
+
     /// Texts of each length class that differ in one byte have other hashes.
     #[test]
     fn hash_reads_every_byte() {

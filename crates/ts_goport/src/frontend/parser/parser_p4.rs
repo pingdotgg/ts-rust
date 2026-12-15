@@ -1967,8 +1967,8 @@ impl<'a> Parser<'a> {
                 }
                 let inner = expression;
                 let argument_list = self.parse_argument_list();
-                let is_optional_chain = question_dot_token.is_some()
-                    || self.try_reparse_optional_chain(expression);
+                let is_optional_chain =
+                    question_dot_token.is_some() || self.try_reparse_optional_chain(expression);
                 let node = self.factory.new_call_expression(
                     expression,
                     question_dot_token,

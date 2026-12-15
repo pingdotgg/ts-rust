@@ -996,6 +996,19 @@ impl Bump {
         self.pages.get() as usize * PAGE
     }
 
+    /// Moves the objects to a new `Bump`. This one is empty then.
+    #[must_use]
+    pub fn take(&self) -> Self {
+        Self {
+            next: Cell::new(self.next.take()),
+            end: Cell::new(self.end.take()),
+            chunks: Cell::new(self.chunks.replace(NIL)),
+            spare: Cell::new(self.spare.replace(NIL)),
+            pages: Cell::new(self.pages.take()),
+            owner: self.owner,
+        }
+    }
+
     /// Keeps the objects until the process ends.
     pub fn leak(self) {
         std::mem::forget(self);
