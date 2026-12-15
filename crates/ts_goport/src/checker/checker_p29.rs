@@ -1233,7 +1233,7 @@ impl Checker {
     ) -> TypeId {
         if include_non_public
             || !self
-                .get_declaration_modifier_flags_from_symbol(prop)
+                .get_accessibility_from_symbol(prop)
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);

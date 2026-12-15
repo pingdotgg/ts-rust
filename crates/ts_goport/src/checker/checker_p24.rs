@@ -282,12 +282,23 @@ impl Checker {
                     skip_object_function_property_augment,
                     false,
                 );
-                let modifiers;
                 if prop.is_some() {
-                    modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
-                    let write_modifiers = self
-                        .get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
+                    // PERF: the symbol of a constituent before adds nothing.
+                    if prop == single_prop {
+                        continue;
+                    }
+                    let modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
                     let prop_symbol_flags = prop.flags();
+                    // Only these symbols can have another accessibility for a write.
+                    let write_modifiers = if prop_symbol_flags.intersects(SymbolFlags::SET_ACCESSOR)
+                        || prop.check_flags().intersects(CheckFlags::SYNTHETIC)
+                    {
+                        self.get_declaration_modifier_flags_from_symbol_ex(
+                            prop, true, /*isWrite*/
+                        )
+                    } else {
+                        modifiers
+                    };
                     if prop_symbol_flags.intersects(SymbolFlags::CLASS_MEMBER) {
                         if is_union {
                             optional_flag |= prop_symbol_flags & SymbolFlags::OPTIONAL;
@@ -303,7 +314,7 @@ impl Checker {
                         } else {
                             SymbolFlags::PROPERTY
                         };
-                    } else if prop != single_prop {
+                    } else {
                         let is_instantiation =
                             self.get_target_symbol(prop) == self.get_target_symbol(single_prop);
                         // If the symbols are instances of one another with identical types - consider the symbols
@@ -1076,11 +1087,9 @@ impl Checker {
     // property's type, so it does not count as a method.
     fn is_public_method(&self, prop: SymbolId) -> bool {
         prop.flags() & (SymbolFlags::METHOD | SymbolFlags::PROPERTY) == SymbolFlags::METHOD
-            && !(prop.parent().is_some()
-                && prop.parent().flags().intersects(SymbolFlags::CLASS)
-                && self
-                    .get_declaration_modifier_flags_from_symbol(prop)
-                    .intersects(ModifierFlags::PRIVATE))
+            && !self
+                .get_accessibility_from_symbol(prop)
+                .intersects(ModifierFlags::PRIVATE)
     }
 
     // Go: checker/checker.go:22341 getReducedUnionType

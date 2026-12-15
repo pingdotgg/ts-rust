@@ -592,8 +592,20 @@ impl Checker {
     }
 
     // PORT: perf. Go isSimpleTypeRelatedTo with the relation as a
-    // `RelationKind`.
+    // `RelationKind`. No rule is for two object types, so they need no call.
+    #[inline]
     pub fn is_simple_type_related_to_kind(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+        error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
+    ) -> bool {
+        !(source.flags() & target.flags()).intersects(TypeFlags::OBJECT)
+            && self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
+    }
+
+    fn is_simple_type_related_to_worker(
         &mut self,
         source: TypeId,
         target: TypeId,
