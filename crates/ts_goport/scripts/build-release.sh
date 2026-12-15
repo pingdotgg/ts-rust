@@ -41,7 +41,7 @@ path() { if [[ $os == Windows ]]; then cygpath -m "$(cd -- "$1" && pwd)"; else (
 
 host=$(rustc -vV | sed -n 's/^host: //p')
 target=${2:-${host/%-linux-gnu/-linux-musl}}
-rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools,rust-src --target "$target" > /dev/null 2>&1
+rustup -q toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools,rust-src --target "$target" > /dev/null
 sysroot=$(path "$(rustc --print sysroot)")
 llvm=$sysroot/lib/rustlib/$host/bin
 std=$sysroot/lib/rustlib/$target/lib
@@ -58,8 +58,9 @@ link() { printf ' -Clink-arg=%s' "$@"; }
 # The prebuilt compiler_builtins has C parts that a std from source lacks.
 flags="$(llvm disable-preinline)$(link "$(echo "$std"/libcompiler_builtins-*.rlib)")"
 flags+=" --remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rust --remap-path-prefix=$(path "${CARGO_HOME:-$HOME/.cargo}")=/cargo"
-# The instrumented build. The counters are atomic where the training runs on more than one CPU.
-gen="-Cprofile-generate=$work/unused -Zno-profiler-runtime$(link "$(echo "$std"/libprofiler_builtins-*.rlib)")$(llvm vp-counters-per-site=8)"
+# The instrumented build. The counters are atomic where the training runs on more than one CPU. The path is in the tsc, so it
+# must not change (the training names the file of each run).
+gen="-Cprofile-generate=unused -Zno-profiler-runtime$(link "$(echo "$std"/libprofiler_builtins-*.rlib)")$(llvm vp-counters-per-site=8)"
 # The optimized build: what is cold (never in 99.9% of the counts), and how much the LTO inliner may grow a hot function.
 opt=(profile-summary-cutoff-cold=999000 inline-savings-multiplier=4 inline-savings-profitable-multiplier=2 inline-size-allowance=50
   enable-ext-tsp-block-placement tail-dup-placement-threshold=4 tail-dup-placement-aggressive-threshold=8 disable-select-optimize=false)
@@ -71,7 +72,7 @@ case $target in
     flags+=" -Ctarget-feature=+crt-static -Crelocation-model=static"
     flags+="$(link -fuse-ld=lld "-B$llvm/gcc-ld" -Wl,--icf=all -Wl,-z,keep-text-section-prefix)"
     [[ $target != x86_64-* ]] || flags+=" $("$here/memfast.sh" "$work/memfast.o")"
-    wrap=-Wl,--wrap=syscall,--wrap=clock_gettime,--wrap=clock_nanosleep
+    wrap=-Wl,--wrap=syscall,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep
     "$CC" -O1 -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
     "$CC" -O1 -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
     gen+=" -Clinker=$CC$(link "$work/pgo-train-rt.o" $wrap)"

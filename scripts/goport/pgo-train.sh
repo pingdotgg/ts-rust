@@ -22,7 +22,7 @@
 # The effect config lists the @effect/language-service plugin (its tsconfig.base.json), so the tsc
 # runs the Effect rules there. effect-noplugin is the same checkout without that entry (no_plugin,
 # for a name that ends in -noplugin), as most projects are: the set trains effect with and without
-# the Effect rules.
+# the Effect rules. Its emit is the one with source maps.
 # No project of the speed comparison (scripts/bench-apps) is in the set.
 #
 # The runs are what users run. Each project: a check with the default threads, with
@@ -83,7 +83,7 @@ projects() {
     packages/effect packages/effect/tsconfig.json check \
     @types/node@26.2.0
   project effect-noplugin https://github.com/Effect-TS/effect.git 0d083ba26b2e1afec8d3e8d83db0d05683b6602b \
-    packages/effect packages/effect/tsconfig.json check \
+    packages/effect packages/effect/tsconfig.json emit \
     @types/node@26.2.0
   project playcanvas https://github.com/playcanvas/engine.git 6767f256721572a34f37daba419c18da8566f5ab \
     src tsconfig.build.json emit \
@@ -226,30 +226,35 @@ one() {
 # On Linux two trainings of one tsc give the same profile, on any machine. The set runs from a copy in memory (/dev/shm), so
 # no thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU and
 # the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
-# GOMAXPROCS keeps the 16 threads of a usual machine. Addresses and environment are fixed, and pgo-train-rt.c fixes the clock.
+# GOMAXPROCS keeps the 16 threads of a usual machine. Addresses, environment and working directory are fixed (the shell gives the
+# last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c fixes the clock.
 # What is left: in 1 of 40 runs, another process (one that reads /proc) holds a lock of the kernel, and the threads take
 # another order. So the set runs until pgo-merge.py has two equal profiles of each run.
 # chrt needs root, so this needs sudo with no password.
 profile() {
-  local tsc=$1 set shm=/dev/shm/tsc-train
+  local tsc=$1 set shm=/dev/shm/tsc-train fifo=(prlimit --rtprio=50 chrt -f 50)
   shift
   rm -rf "$1" "$dir/profiles"
   mkdir -p "$dir/profiles"
   merge() { python "$repo/crates/ts_goport/scripts/pgo-merge.py" "$LLVM_PROFDATA" "$dir/profiles" "$@"; }
   if [[ $(uname -s) == Linux ]]; then
     sudo -n true || { echo "error: the training needs sudo with no password on Linux" >&2; exit 1; }
+    if ! sudo -n "${fifo[@]}" true; then
+      echo "warning: no FIFO scheduler here, so the set runs one time. The next build of this source gives other bytes." >&2
+      fifo=()
+    fi
     rm -rf "$shm"
     mkdir "$shm"
     tar -C "$dir" --sort=name --mtime=2026-01-01 -cf - projects deps | tar -C "$shm" -xf -
     for set in 1 2 3 4 5 6 7 8; do
       mkdir "$shm/profiles"
       # shellcheck disable=SC2024 # the log is not root's
-      sudo -n prlimit --rtprio=50 chrt -f 50 taskset -c 1 setarch -R sudo -n -u "$(id -un)" env -i HOME="$shm/home" \
+      sudo -n ${fifo[@]+"${fifo[@]}"} taskset -c 1 setarch -R sudo -n -u "$(id -un)" env -i -C "$shm" HOME="$shm/home" \
         PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 GOMAXPROCS=16 GOPORT_THP_GUARD=force GOPORT_LAUNCH=0 \
-        PGO_PROFILE_DIR="$shm/profiles" "$repo/scripts/goport/pgo-train.sh" run "$shm" "$tsc" > "$shm/log" || { cat "$shm/log"; exit 1; }
+        PGO_PROFILE_DIR="$shm/profiles" "$repo/scripts/goport/pgo-train.sh" run "$shm" "$(realpath "$tsc")" > "$shm/log" || { cat "$shm/log"; exit 1; }
       mv "$shm/profiles" "$dir/profiles/$set"
-      ((set > 1)) || { cat "$shm/log"; continue; }
-      ! merge "$@" || break
+      ((set > 1)) || cat "$shm/log"
+      ((set == 1 && ${#fifo[@]})) || ! merge "$@" || break
     done
     rm -rf "$shm"
   else

@@ -7,10 +7,12 @@
 #include <sched.h>
 #include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SECOND 1000000000LL
 
 long __real_syscall(long n, ...);
+ssize_t __real_read(int fd, void *buf, size_t len);
 int __real_clock_gettime(clockid_t id, struct timespec *t);
 
 // std seeds its hash maps from getrandom. The same bytes each time give the same map order.
@@ -30,18 +32,30 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *t) {
   return 0;
 }
 
-// std's futex calls. A wait with an end takes as long as it asks for. But pgo-train.sh gives all threads one CPU and the FIFO
-// scheduler, and here the thread gets the lowest priority, so it goes on when no other thread can run, and never in the
-// middle of their work.
+// pgo-train.sh gives all threads one CPU and the FIFO scheduler, so a thread runs until it waits. Then the main thread would
+// parse all files before a parse worker starts, and the code of the workers would look cold. So a thread that wakes another
+// one, or reads a file, lets the others go first.
+ssize_t __wrap_read(int fd, void *buf, size_t len) {
+  ssize_t r = __real_read(fd, buf, len);
+  sched_yield();
+  return r;
+}
+
+// std's futex calls. A wait with an end takes as long as it asks for. But the thread gets the lowest priority for it, so it goes
+// on when no other thread can run, and never in the middle of their work.
 long __wrap_syscall(long n, ...) {
   long a[6];
   va_list args;
   va_start(args, n);
   for (int i = 0; i < 6; i++) a[i] = va_arg(args, long);
   va_end(args);
+  int op = n == SYS_futex ? a[1] & FUTEX_CMD_MASK : -1;
   const struct timespec *until = (void *)a[3];
-  if (n != SYS_futex || (a[1] & FUTEX_CMD_MASK) != FUTEX_WAIT_BITSET || !until)
-    return __real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+  if (op != FUTEX_WAIT_BITSET || !until) {
+    long r = __real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (op == FUTEX_WAKE) sched_yield();
+    return r;
+  }
   long long end = until->tv_sec * SECOND + until->tv_nsec, left = end > now ? end - now : 0;
   struct timespec real;
   __real_clock_gettime(CLOCK_MONOTONIC, &real);
