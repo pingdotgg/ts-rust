@@ -613,6 +613,17 @@ impl BuildHost {
         }
     }
 
+    /// PORT: not in Go. True when this host keeps a parse: of `source_files`,
+    /// or of `watch_sources`.
+    pub fn has_parses(&self) -> bool {
+        self.source_files.has_stored()
+            || self
+                .watch_sources
+                .borrow()
+                .as_ref()
+                .is_some_and(|sources| !sources.is_empty())
+    }
+
     // Go: build/host.go:72, the raw command line options of
     // `GetResolvedProjectReference`: wrapped in a "compilerOptions" key to
     // match the tsconfig.json structure.

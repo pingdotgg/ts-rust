@@ -364,6 +364,23 @@ pub fn new_build_info_file_info(file_info: &FileInfo) -> BuildInfoFileInfo {
 }
 
 impl BuildInfoFileInfo {
+    /// Go `GetFileInfo().Version()`, without a copy.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        if !self.signature.is_empty() {
+            return &self.signature;
+        }
+        match (&self.no_signature, &self.file_info) {
+            (Some(file_info), _) => &file_info.version,
+            (None, file_info) => {
+                &file_info
+                    .as_ref()
+                    .expect("BuildInfoFileInfo has a fileInfo")
+                    .version
+            }
+        }
+    }
+
     // Go: incremental/buildInfo.go:125 GetFileInfo
     // PORT: the Go nil receiver check is the caller's `Option`.
     #[must_use]
