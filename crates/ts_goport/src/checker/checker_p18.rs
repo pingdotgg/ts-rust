@@ -796,6 +796,7 @@ impl Checker {
             // getImmediateAliasedSymbol. A search that left nothing behind
             // gives the same answer again.
             let repeats = immediate_target.is_some()
+                && self.infer_memo.partial == 0
                 && effects == self.search_effects()
                 && self.serialization_level == 0
                 && self.globals_complete;
