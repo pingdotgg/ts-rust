@@ -266,7 +266,7 @@ fn check_on_this_thread(lives: &[Live]) -> Vec<[Box<Checker>; 2]> {
 /// Step 3 of `live` for one checker and one file of the current program.
 fn check_file(checker: &mut Checker, file: Node, text: &mut String) {
     let info = source_file_info(file);
-    let _ = writeln!(text, "== {}", info.file_name);
+    let _ = writeln!(text, "== {}", info.file_name());
     for diagnostic in get_semantic_diagnostics_with_checker(
         &ts_goport::gostd::context::background(),
         checker,

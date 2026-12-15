@@ -8,17 +8,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ts_goport::api::{
     self, CreateSnapshotParams, GetDefaultProjectForFileParams, SnapshotData, SnapshotID,
     SnapshotRequestChangesParams, SymbolOwnerKind,
 };
-use ts_goport::ast::ContentMapperSourceFileInfo;
+use ts_goport::ast::{ContentMapperSourceFileInfo, SourceFile};
 use ts_goport::checker::Checker;
 use ts_goport::core::Node;
 use ts_goport::flags::{ScriptKind, SymbolFlags};
 use ts_goport::frontend::json::json_marshal;
-use ts_goport::frontend::parser::{self, SourceFile, SourceFileParseOptions};
+use ts_goport::frontend::parser::{self, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::{program, project};
 
@@ -36,10 +37,8 @@ fn parse_and_bind(file_name: &str, text: &'static str) -> Arc<SourceFile> {
 }
 
 /// Go `parser.ParseSourceFile` of the TS text `text` named `file_name`.
-/// PORT: the parse is recorded (`program::note_parsed_source_file`), so
-/// the file keeps its parse record when it is published.
 fn parse(file_name: &str, text: &'static str) -> Arc<SourceFile> {
-    let file = Rc::new(parser::parse_source_file(
+    parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: Path(file_name.to_string()),
@@ -47,15 +46,11 @@ fn parse(file_name: &str, text: &'static str) -> Arc<SourceFile> {
         },
         text,
         ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
-    file
+    )
 }
 
 /// Go `binder.BindSourceFile(file)`.
-/// PORT: the file is published with no program, then bound.
 fn bind(file: &SourceFile) {
-    program::publish_parsed_files("/");
     program::bind_file_outside_program(file.root);
 }
 

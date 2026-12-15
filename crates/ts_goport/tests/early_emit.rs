@@ -32,7 +32,7 @@
 //! does the statistics test: the `--extendedDiagnostics` times of a task
 //! whose check and emit started early. The
 //! barrier test loads the fixture and checks that `send_checker_barrier`
-//! waits for the emit pool and the d.ts twins. The emitretry1 tests (Unix)
+//! waits for the jobs of the checkers and of the emit pool. The emitretry1 tests (Unix)
 //! make their own project there too: a read-only output, or a `writeFile`
 //! callback that gives an error, makes a write fail in `tsc -b`, `tsc -p`
 //! or the API build, and the output must be Go N''s. So do the noeediag1
@@ -421,22 +421,23 @@ fn tsc_p_list_files_only_writes_no_output() {
 }
 
 /// k2gaps1 (C1): `program::send_checker_barrier` makes one value per
-/// checker thread and one for the emit pool, and each drops only when the
-/// jobs sent before have ended: the checker thread's own jobs, the jobs of
-/// its d.ts twin (the d.ts prints, which wait for their JS parts on the
-/// pool) and the emit pool jobs. `tsc -b` finishes a task when all its
-/// values have dropped (`BuildTask::notify_when_compiled`), so a task with
-/// a long emit on the pool or a twin finishes when that emit ends, as its
-/// Go builder does. Here one twin job and one pool job wait on a gate, so
-/// two values must stay until their gates open. `send_emit_pool_jobs` and
-/// `send_dts_twin_job` make the pool and the twin at any core count.
+/// checker thread and one for the emit pool. Each value of a checker drops
+/// only when the jobs sent to that thread before have ended. The value of
+/// the pool drops only when the pool jobs sent before have ended, also those
+/// that a checker thread sent, or can still send, with a sender of the same
+/// time (the prints of the emit). `tsc -b` finishes a task when all its
+/// values have dropped (`BuildTask::notify_when_compiled`), so a task with a
+/// long emit finishes when that emit ends, as its Go builder does. Here one
+/// checker job, the pool job that it sends and one more pool job each wait on
+/// a gate. `emit_pool_sender` makes the pool at any core count. The name of
+/// the test says "twins": before the pool printed for the checker threads,
+/// each checker had a second thread for its prints.
 #[test]
 fn checker_barrier_waits_for_the_emit_pool_and_the_twins() {
     use std::sync::mpsc::{Sender, channel};
     use std::sync::{Arc, Condvar, Mutex};
     use ts_goport::program::{
-        run_on_checker_threads_for_files, send_checker_barrier, send_dts_twin_job,
-        send_emit_pool_jobs, source_files,
+        emit_pool_sender, send_checker_barrier, send_on_checker_threads_for_files, source_files,
     };
 
     /// A job waits in `pass` until `open` runs.
@@ -470,16 +471,17 @@ fn checker_barrier_waits_for_the_emit_pool_and_the_twins() {
         .unwrap_or_else(|error| panic!("cannot load {config}: {error}"));
     {
         let _scope = enter_program(Some(program));
-        let twin_gate = Gate::default();
-        let pool_gate = Gate::default();
+        let [checker_gate, print_gate, pool_gate] = [(); 3].map(|()| Gate::default());
         let file = *source_files().last().expect("a program file");
-        let gate = twin_gate.clone();
-        let twin_jobs = run_on_checker_threads_for_files(&[file], move |_| {
-            let gate = gate.clone();
-            send_dts_twin_job(move || gate.pass())
-        });
+        let pool = emit_pool_sender(2);
         let gate = pool_gate.clone();
-        let pool_jobs = send_emit_pool_jobs(vec![move || gate.pass()]);
+        let pool_job = pool.send(move || gate.pass());
+        let gates = (checker_gate.clone(), print_gate.clone());
+        let checker_jobs = send_on_checker_threads_for_files(&[file], move |_| {
+            gates.0.pass();
+            let gate = gates.1.clone();
+            pool.send_first(move || gate.pass())
+        });
         let (sender, receiver) = channel();
         let values = send_checker_barrier(|| Dropped(sender.clone()));
         drop(sender);
@@ -497,21 +499,22 @@ fn checker_barrier_waits_for_the_emit_pool_and_the_twins() {
         let short = Duration::from_millis(300);
         assert!(
             receiver.recv_timeout(short).is_err(),
-            "the values of the waiting twin and the waiting pool job stay"
+            "the values of the waiting checker job and of the pool stay"
         );
-        twin_gate.open();
+        checker_gate.open();
         receiver
             .recv_timeout(long)
-            .expect("the twin's value drops when its job ends");
+            .expect("the checker's value drops when its job ends");
+        pool_gate.open();
         assert!(
             receiver.recv_timeout(short).is_err(),
-            "the pool's value stays while its job waits"
+            "the pool's value stays while the job of the checker thread waits"
         );
-        pool_gate.open();
+        print_gate.open();
         receiver
             .recv_timeout(long)
-            .expect("the pool's value drops when its job ends");
-        drop((twin_jobs, pool_jobs));
+            .expect("the pool's value drops when its jobs end");
+        drop((checker_jobs, pool_job));
     }
     release_program(program);
 }

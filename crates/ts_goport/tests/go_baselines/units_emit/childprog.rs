@@ -12,7 +12,6 @@ use crate::support::vfstest::MapFs;
 use std::sync::Arc;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::compiler::{NewProgram, ProgramOptions, new_compiler_host};
-use ts_goport::ast::SourceFile;
 use ts_goport::frontend::tsoptions::{ParsedCommandLine, ParsedOptions};
 use ts_goport::frontend::vfs::{Fs, OsOverride, install_os_override};
 use ts_goport::prelude::*;

@@ -31,8 +31,8 @@ use ts_goport::gostd::context::Context;
 use ts_goport::ls::lsutil;
 use ts_goport::lsp::lsproto;
 use ts_goport::options::Tristate;
+use ts_goport::project;
 use ts_goport::scanner_util::go_string_from_bytes;
-use ts_goport::{program, project};
 
 use super::api_util::{doc, nil_error};
 use super::projecttestutil::{self, files};
@@ -220,8 +220,7 @@ child_test! {
 child_test! {
     // optapifuzz1 E2 (d026): from the SourceFile, Go's walk in
     // getConditionalFlowTypeOfType reads the nil parent of the SourceFile
-    // (checker.go:25493). The port's shortcut for a store with no
-    // conditional or mapped type skipped the walk and answered a type.
+    // (checker.go:25493).
     fn get_type_from_type_node_of_the_source_file() {
         let api = api_a();
         let text = go_panic_text(|| {
@@ -299,7 +298,7 @@ child_test! {
 /// The handle of the first node of `kind` in `A_TEXT`: its index in the
 /// node index table, which depends only on the tree.
 fn a_handle_of(kind: SyntaxKind) -> NodeHandle {
-    let file = Rc::new(parser::parse_source_file(
+    let file = parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/index-table/a.ts".to_string(),
             path: Path("/index-table/a.ts".to_string()),
@@ -307,8 +306,7 @@ fn a_handle_of(kind: SyntaxKind) -> NodeHandle {
         },
         A_TEXT,
         ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
+    );
     let table = api::encoder::build_node_index_table(file.root);
     let index = table
         .nodes

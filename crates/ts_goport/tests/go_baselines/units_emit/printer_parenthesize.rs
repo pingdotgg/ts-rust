@@ -1,21 +1,12 @@
 //! Port of the TestParenthesize* tests of internal/printer/printer_test.go:
 //! factory trees that the printer must parenthesize.
 //!
-//! PORT: Go `var factory ast.NodeFactory` is `NodeFactory::new()` (the
-//! synthetic arena). Go `factory.NewSourceFile(ast.SourceFileParseOptions{
-//! FileName: "/file.ts", Path: "/file.ts"}, "", statements, eof)` is
-//! `new_source_file(&f, statements, eof)`.
+//! PORT: Go `var factory ast.NodeFactory` is `NodeFactory::new()`.
 
-use super::emittestutil::check_emit;
+use super::emittestutil::{check_emit, new_source_file};
 use super::parsetestutil::mark_synthetic_recursive;
 use super::{Subtests, must, nil};
 use ts_goport::prelude::*;
-
-/// Go `factory.NewSourceFile(ast.SourceFileParseOptions{FileName: "/file.ts",
-/// Path: "/file.ts"}, "", statements, endOfFileToken)`.
-fn new_source_file(f: &NodeFactory, statements: NodeList, end_of_file_token: Node) -> Node {
-    f.new_source_file("/file.ts", "/file.ts", "", statements, end_of_file_token)
-}
 
 // Go: printer/printer_test.go:592 TestParenthesizeDecorator
 #[test]

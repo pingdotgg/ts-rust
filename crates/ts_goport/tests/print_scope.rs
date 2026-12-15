@@ -1,8 +1,8 @@
 //! Print scopes (n1free): the checker frees the nodes of each to-string call
-//! when the call ends (`ast::synthetic::enter_print_scope`, `PrintScope` in
+//! when the call ends (`ast::enter_print_scope`, `PrintScope` in
 //! `checker/printer_impl.rs`), as Go `getNodeBuilder`'s `release` lets the GC
-//! take them. A read of a freed node panics, so a run that ends with exit
-//! code 2 and Go's text read none.
+//! take them. The next call uses the same memory, so a read of a freed node
+//! gives a wrong text.
 //!
 //! The fixture `fixtures/print_scope` (the n1note scratch project) has 27
 //! errors that print object, mapped, conditional, tuple, generic signature,
@@ -13,9 +13,10 @@
 //! d.ts files are the output of `tsgo-oracle-fed0bf24149f` (Go N') on the
 //! same files: `-p tsconfig.json --pretty false`, and
 //! `-p tsconfig.decl.json --pretty false --outDir <dir>`, run in the
-//! fixture dir. `GOPORT_N1=0` turns print scopes off; that run and a
-//! `--generateTrace` types dump (`types_0.json`) must be the same with them
-//! on.
+//! fixture dir. `types.txt` has the `display` text of each type of the
+//! `types_0.json` that Go at pin 3e9236361fa9 writes with `-p tsconfig.json
+//! --singleThreaded --generateTrace <dir>`: one line per type, empty for a
+//! type with no such text.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,29 +24,6 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/print_scope");
-
-/// What one `tsgo` run printed.
-#[derive(Debug, PartialEq)]
-struct Run {
-    stdout: String,
-    stderr: String,
-    status: Option<i32>,
-}
-
-/// Runs `tsgo` in the fixture dir with `args`; `n1` false sets `GOPORT_N1=0`.
-fn tsgo(args: &[&str], n1: bool) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tsgo"));
-    command.current_dir(FIXTURE).args(args);
-    if !n1 {
-        command.env("GOPORT_N1", "0");
-    }
-    let output = command.output().expect("run tsgo");
-    Run {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        status: output.status.code(),
-    }
-}
 
 /// A new directory under the system temp dir.
 fn scratch_dir() -> PathBuf {
@@ -59,22 +37,28 @@ fn scratch_dir() -> PathBuf {
     dir
 }
 
-fn expected(name: &str) -> String {
-    let path = Path::new(FIXTURE).join("expected").join(name);
-    fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
-/// The run must print Go's diagnostics, exit with 2 and not panic.
-fn assert_go_diagnostics(run: &Run, case: &str) {
+fn expected(name: &str) -> String {
+    read(&Path::new(FIXTURE).join("expected").join(name))
+}
+
+/// Runs `tsgo` in the fixture dir with `args`. It must print Go's
+/// diagnostics, exit with 2 and not panic.
+fn assert_go_diagnostics(args: &[&str]) {
+    let run = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+        .current_dir(FIXTURE)
+        .args(args)
+        .output()
+        .expect("run tsgo");
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "", "{args:?}: stderr");
+    assert_eq!(run.status.code(), Some(2), "{args:?}: exit code");
     assert_eq!(
-        run.stderr, "",
-        "{case}: stderr (a read of a freed node panics)"
-    );
-    assert_eq!(run.status, Some(2), "{case}: exit code");
-    assert_eq!(
-        run.stdout,
+        String::from_utf8_lossy(&run.stdout),
         expected("diagnostics.txt"),
-        "{case}: diagnostics"
+        "{args:?}: diagnostics"
     );
 }
 
@@ -83,15 +67,10 @@ fn print_scope_diagnostics_are_go_text() {
     for checkers in [&["--singleThreaded"][..], &["--checkers", "4"]] {
         let mut args = vec!["-p", "tsconfig.json", "--pretty", "false"];
         args.extend_from_slice(checkers);
-        let on = tsgo(&args, true);
-        assert_go_diagnostics(&on, &format!("{checkers:?}"));
-        assert_eq!(tsgo(&args, false), on, "{checkers:?}: GOPORT_N1=0");
+        assert_go_diagnostics(&args);
         // The same text without truncation (the long union fits).
         args.push("--noErrorTruncation");
-        assert_go_diagnostics(
-            &tsgo(&args, true),
-            &format!("{checkers:?} noErrorTruncation"),
-        );
+        assert_go_diagnostics(&args);
     }
 }
 
@@ -109,12 +88,13 @@ fn print_scope_declaration_emit_is_go_text() {
             out_dir,
         ];
         args.extend_from_slice(checkers);
-        assert_go_diagnostics(&tsgo(&args, true), &format!("d.ts {checkers:?}"));
+        assert_go_diagnostics(&args);
         for name in ["a.d.ts", "b.d.ts"] {
-            let path = out.join(name);
-            let text = fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            assert_eq!(text, expected(name), "{checkers:?}: {name}");
+            assert_eq!(
+                read(&out.join(name)),
+                expected(name),
+                "{checkers:?}: {name}"
+            );
         }
         fs::remove_dir_all(&out)
             .unwrap_or_else(|error| panic!("remove {}: {error}", out.display()));
@@ -123,27 +103,27 @@ fn print_scope_declaration_emit_is_go_text() {
 
 #[test]
 fn print_scope_trace_types_do_not_change() {
-    let types = |n1: bool| {
-        let out = scratch_dir();
-        let out_dir = out.to_str().expect("utf-8 temp dir");
-        let args = [
-            "-p",
-            "tsconfig.json",
-            "--pretty",
-            "false",
-            "--singleThreaded",
-            "--generateTrace",
-            out_dir,
-        ];
-        assert_go_diagnostics(&tsgo(&args, n1), &format!("trace, n1 {n1}"));
-        let path = out.join("types_0.json");
-        let text = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-        fs::remove_dir_all(&out)
-            .unwrap_or_else(|error| panic!("remove {}: {error}", out.display()));
-        text
-    };
-    let on = types(true);
-    assert!(on.len() > 1000, "types_0.json is short: {on}");
-    assert_eq!(on, types(false), "types_0.json with GOPORT_N1=0");
+    let out = scratch_dir();
+    let out_dir = out.to_str().expect("utf-8 temp dir");
+    assert_go_diagnostics(&[
+        "-p",
+        "tsconfig.json",
+        "--pretty",
+        "false",
+        "--singleThreaded",
+        "--generateTrace",
+        out_dir,
+    ]);
+    // One type per line, with `display` as the last field.
+    let types: Vec<String> = read(&out.join("types_0.json"))
+        .lines()
+        .map(|line| {
+            let display = line
+                .split_once(r#""display":"#)
+                .map_or("", |(_, text)| text);
+            display.trim_end_matches(['}', ',', ']']).to_string()
+        })
+        .collect();
+    assert_eq!(types, expected("types.txt").lines().collect::<Vec<_>>());
+    fs::remove_dir_all(&out).unwrap_or_else(|error| panic!("remove {}: {error}", out.display()));
 }

@@ -21,6 +21,7 @@
 //! their own (`support::child::run_test_in_child`): a program and the OS
 //! override are process-wide in the port.
 
+mod ast_storage;
 mod ast_tests;
 mod buildinfo_contentmapper_tests;
 mod checker_tests;

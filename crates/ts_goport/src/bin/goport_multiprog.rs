@@ -20,16 +20,15 @@
 //! version alternates, so each report must equal the report of the last
 //! version with the same text; a difference fails the run. After the last
 //! release it prints `file_versions made=<n> dead=<m>`: the freeable file
-//! versions (lsshells M3b) that the process made and freed. They are 0
-//! unless `GOPORT_FREE_FILE_VERSIONS=1`, which gives each new parse of the
-//! changed file a freeable version, as the language server does.
+//! versions that the process made and freed. They are 0 unless
+//! `GOPORT_FREE_FILE_VERSIONS=1`, which gives each new parse of the changed
+//! file a freeable version, as the language server does.
 //!
 //! Both modes put the original text back into the changed file at the end,
 //! also after a failed check. A failed check or an unported hit panics.
 //! Exit codes: 0 when every check passes, 1 when one fails, 2 for a usage
 //! error.
 
-use std::panic::catch_unwind;
 use std::path::Path;
 
 use ts_goport::execute::tsc::{
@@ -98,7 +97,7 @@ fn pair(config: &str, changed: &str, new_text_file: &str, out: &Path, first: Opt
     let new_text = read(new_text_file);
     let changed_name = go_file_name(changed);
 
-    // 1. An unrelated version first, so A and B are not in the first publish.
+    // 1. An unrelated version first, so A and B get later file ids.
     if let Some(first) = first {
         let x = load(first);
         write(&out.join("first.txt"), &report(x).0);
@@ -140,10 +139,10 @@ fn pair(config: &str, changed: &str, new_text_file: &str, out: &Path, first: Opt
     println!("pair: pass reused={reused}");
 }
 
-/// Step 5 of `pair`: the changed file has a new version in B, both versions
-/// are published and keep their text, published nodes are read-only, a
-/// reused B shares every other file version of A in the same order, and the
-/// new version is freeable only when the flag turns freeing on.
+/// Step 5 of `pair`: the changed file has a new version in B, every version
+/// is in the registry and both keep their text, a reused B shares every other
+/// file version of A in the same order, and the new version is freeable only
+/// when the flag turns freeing on.
 fn check_versions(
     a: &'static GoProgram,
     b: &'static GoProgram,
@@ -160,14 +159,14 @@ fn check_versions(
         "the changed file has id {b_changed} in B, not above every A id (max {a_max})"
     );
     for &id in a.source_file_order().iter().chain(&*b.source_file_order()) {
-        assert!(is_published(id), "file {id} is not published");
+        assert!(is_published(id), "file {id} is not in the registry");
     }
     assert!(
-        file_store_text(a_changed) == old_text,
+        go_file(a_changed).text() == old_text,
         "file {a_changed} (A) does not have the old text"
     );
     assert!(
-        file_store_text(b_changed) == new_text,
+        go_file(b_changed).text() == new_text,
         "file {b_changed} (B) does not have the new text"
     );
     if reused {
@@ -185,20 +184,13 @@ fn check_versions(
         for ((a_file, b_file), &id) in pairs.zip(b.source_file_order().iter()) {
             assert!(
                 id == b_changed || std::ptr::eq(&raw const *a_file, &raw const *b_file),
-                "B does not share the GoFile of {}",
-                a_file.info.file_name
+                "B does not share the file {}",
+                a_file.file_name()
             );
         }
     }
-    for id in [a_changed, b_changed] {
-        assert!(
-            published_write_panics(go_file(id).root),
-            "set_store_node_parent on a node of published file {id} did not panic"
-        );
-    }
-    // lsshells M3b: the first version of the changed file is static. Its
-    // version in B is a freeable file version exactly when
-    // `GOPORT_FREE_FILE_VERSIONS=1` (see `cycles`).
+    // The first version of the changed file is static. Its version in B is
+    // freeable exactly when `GOPORT_FREE_FILE_VERSIONS=1` (see `cycles`).
     assert!(
         file_version_probe(go_file(a_changed).root).is_none(),
         "file {a_changed} (A) is not static"
@@ -301,7 +293,7 @@ fn file_id(p: &'static GoProgram, file_name: &str) -> usize {
     p.source_file_order()
         .iter()
         .copied()
-        .find(|&id| go_file(id).info.file_name == file_name)
+        .find(|&id| go_file(id).file_name() == file_name)
         .unwrap_or_else(|| panic!("program {} has no file {file_name}", p.id))
 }
 
@@ -309,21 +301,6 @@ fn file_id(p: &'static GoProgram, file_name: &str) -> usize {
 fn go_file_name(path: &str) -> String {
     let cwd = std::env::current_dir().expect("no current directory");
     resolve_path(&normalize_path(&cwd.to_string_lossy()), &[path])
-}
-
-/// True when `set_store_node_parent` on `node` panics because its file is
-/// published. The expected panic is not printed.
-fn published_write_panics(node: Node) -> bool {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let result = catch_unwind(move || set_store_node_parent(node, Node::NIL));
-    std::panic::set_hook(hook);
-    let Err(payload) = result else {
-        return false;
-    };
-    payload
-        .downcast_ref::<String>()
-        .is_some_and(|message| message.contains("published"))
 }
 
 /// Panics when a later report of a program differs from its first one. The

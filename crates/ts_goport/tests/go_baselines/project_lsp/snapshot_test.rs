@@ -635,8 +635,7 @@ child_test! {
     // program load of a project lets parse workers parse ahead
     // (`compiler::CompilerHost::prefetch_parses`). A later load gets its
     // files from the parse cache, which uses a worker parse only on a miss,
-    // so the workers parsed the whole program again for nothing, and those
-    // parses stayed in the workers' AST arenas.
+    // so the workers would parse the whole program again for nothing.
     fn only_first_program_load_of_project_prefetches_parses() {
         let session = setup(p1_files());
         open(&session, P1_INDEX_URI, P1_INDEX_TEXT);
@@ -726,7 +725,7 @@ child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). A released program
     // version frees the synthetic nodes that the dispatch thread made for
     // it. Declaration diagnostics make node builder nodes for each version,
-    // and the live synthetic slots stay flat across edits.
+    // and the memory of the live synthetic nodes stays flat across edits.
     fn released_program_frees_its_synthetic_nodes() {
         let file = "/home/projects/TS/p1/index.ts";
         let file_uri = "file:///home/projects/TS/p1/index.ts";
@@ -749,7 +748,7 @@ child_test! {
                 .map(|d| (d.code, d.pos, d.end))
                 .collect()
         };
-        let live = ts_goport::ast::synthetic_live_slot_count;
+        let live = ts_goport::ast::synthetic_live_bytes;
 
         let p1 = program(&session, file_uri);
         let before = live();
@@ -772,16 +771,16 @@ child_test! {
         let growth = live_after_release[3].saturating_sub(live_after_release[0]);
         assert!(
             growth < made / 2,
-            "live synthetic slots grew by {growth} over 3 released versions, one version made {made}: {live_after_release:?}"
+            "the live synthetic nodes grew by {growth} bytes over 3 released versions, one version made {made}: {live_after_release:?}"
         );
     }
 }
 
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). The declaration
-    // transform gives the parsed nodes that it keeps alias slots, and those
-    // go with their file version. So over many edits of one file the live
-    // synthetic slots stop growing once the first versions die.
+    // transform makes new nodes around the parsed nodes that it keeps, and
+    // those go with their program version. So over many edits of one file the
+    // memory of the live synthetic nodes stops growing.
     fn dead_file_versions_free_their_alias_slots() {
         let file = "/home/projects/TS/p1/index.ts";
         let file_uri = "file:///home/projects/TS/p1/index.ts";
@@ -796,7 +795,7 @@ child_test! {
             let root = p.get_source_file(file).expect("index.ts is in the program").root;
             ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), root)
         };
-        let live = ts_goport::ast::synthetic_live_slot_count;
+        let live = ts_goport::ast::synthetic_live_bytes;
 
         let end_line = text.lines().count() as u32;
         let mut live_after = Vec::new();
@@ -807,10 +806,9 @@ child_test! {
             assert!(declaration_diagnostics(&p).is_empty());
             live_after.push(live());
         }
-        // Each version makes about 320 alias slots, and they go when it dies.
         assert!(
             live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
+            "the live synthetic nodes grew after the first versions died: {live_after:?}"
         );
     }
 }
@@ -818,8 +816,8 @@ child_test! {
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). A lazy JSDoc parse
     // gives its nodes to the file version of the node it parses for, so
-    // over many edits of one file the live synthetic slots stop growing
-    // once the first versions die.
+    // over many edits of one file the memory of the live synthetic nodes
+    // stops growing once the first versions die.
     fn dead_file_versions_free_their_lazy_jsdoc() {
         let file = "/home/projects/TS/p1/index.ts";
         let file_uri = "file:///home/projects/TS/p1/index.ts";
@@ -828,7 +826,7 @@ child_test! {
             .collect();
         let session = setup(files(&[("/home/projects/TS/p1/tsconfig.json", "{}"), (file, text.as_str())]));
         open(&session, file_uri, &text);
-        let live = ts_goport::ast::synthetic_live_slot_count;
+        let live = ts_goport::ast::synthetic_live_bytes;
 
         let end_line = text.lines().count() as u32;
         let mut live_after = Vec::new();
@@ -844,7 +842,7 @@ child_test! {
         }
         assert!(
             live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
+            "the live synthetic nodes grew after the first versions died: {live_after:?}"
         );
     }
 }
