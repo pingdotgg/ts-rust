@@ -1495,14 +1495,13 @@ impl Checker {
                     .unwrap_or(TypeId::NIL);
             }
         }
-        if let alias = t.alias() {
-            if is_known_generic_type_name(alias.symbol().name().as_str()) {
-                let name = alias.symbol().name().as_str();
-                let global_symbol = self.get_global_symbol(name, SymbolFlags::TYPE, None);
-                if global_symbol.is_some() && global_symbol == alias.symbol() {
-                    // core.FirstOrNil
-                    return alias.type_arguments().first().copied().unwrap_or(TypeId::NIL);
-                }
+        let alias = t.alias();
+        if alias.is_some() && is_known_generic_type_name(alias.symbol().name().as_str()) {
+            let name = alias.symbol().name().as_str();
+            let global_symbol = self.get_global_symbol(name, SymbolFlags::TYPE, None);
+            if global_symbol.is_some() && global_symbol == alias.symbol() {
+                // core.FirstOrNil
+                return alias.type_arguments().first().copied().unwrap_or(TypeId::NIL);
             }
         }
         TypeId::NIL
