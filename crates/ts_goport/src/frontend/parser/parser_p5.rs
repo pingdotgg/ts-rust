@@ -716,6 +716,47 @@ impl<'a> Parser<'a> {
         false
     }
 
+    /// True for most type members, `false` when only `scan_type_member_start`
+    /// can tell it.
+    // PERF: the text after the name tells it.
+    pub(super) fn is_plain_type_member(&self) -> bool {
+        let next = match self.token {
+            SyntaxKind::OpenBracketToken
+            | SyntaxKind::OpenParenToken
+            | SyntaxKind::LessThanToken
+            | SyntaxKind::GetKeyword
+            | SyntaxKind::SetKeyword => return true,
+            SyntaxKind::ReadonlyKeyword => self.scanner.peek_after_name(),
+            _ if self.is_literal_property_name() => self.scanner.peek(),
+            _ => return false,
+        };
+        match next {
+            [b':' | b'(' | b',' | b';' | b'}', _] => true,
+            // Not `?.` and not `??`.
+            [b'?', second] => second != b'.' && second != b'?',
+            _ => false,
+        }
+    }
+
+    /// True for most class members, `false` when only
+    /// `scan_class_member_start` can tell it.
+    // PERF: the first token tells it, or the text after a keyword.
+    pub(super) fn is_plain_class_member(&self) -> bool {
+        matches!(
+            self.token,
+            SyntaxKind::Identifier
+                | SyntaxKind::StringLiteral
+                | SyntaxKind::NumericLiteral
+                | SyntaxKind::OpenBracketToken
+                | SyntaxKind::AsteriskToken
+                | SyntaxKind::AtToken
+                | SyntaxKind::GetKeyword
+                | SyntaxKind::SetKeyword
+        ) || is_class_member_modifier(self.token)
+            || token_is_identifier_or_keyword(self.token)
+                && matches!(self.scanner.peek()[0], b'(' | b':' | b';' | b'}')
+    }
+
     // Go: parser/parser.go:6012 scanClassMemberStart
     pub fn scan_class_member_start(&mut self) -> bool {
         let mut id_token = SyntaxKind::Unknown;
@@ -879,16 +920,35 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6125 isStartOfDeclaration
     pub fn is_start_of_declaration(&mut self) -> bool {
-        // PERF: the first token is enough for these, so no state is saved.
-        matches!(
-            self.token,
+        match self.token {
+            // PERF: the first token is enough for these, so no state is saved.
             SyntaxKind::VarKeyword
-                | SyntaxKind::LetKeyword
-                | SyntaxKind::ConstKeyword
-                | SyntaxKind::FunctionKeyword
-                | SyntaxKind::ClassKeyword
-                | SyntaxKind::EnumKeyword
-        ) || self.look_ahead(Parser::scan_start_of_declaration)
+            | SyntaxKind::LetKeyword
+            | SyntaxKind::ConstKeyword
+            | SyntaxKind::FunctionKeyword
+            | SyntaxKind::ClassKeyword
+            | SyntaxKind::EnumKeyword => return true,
+            // PERF: most imports: a name, a string, `{` or `* as`.
+            SyntaxKind::ImportKeyword => match self.scanner.peek() {
+                [
+                    b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'"' | b'\'' | b'{',
+                    _,
+                ]
+                | [b'*', b' '] => return true,
+                _ => {}
+            },
+            _ => {}
+        }
+        // PERF: the parse of a statement asks two times.
+        let key = (self.scanner.token_start(), self.context_flags);
+        if self.declaration_start == key {
+            return true;
+        }
+        let result = self.look_ahead(Parser::scan_start_of_declaration);
+        if result {
+            self.declaration_start = key;
+        }
+        result
     }
 
     // Go: parser/parser.go:6160 scanStartOfDeclaration
@@ -1300,7 +1360,9 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6395 isAwaitUsingDeclaration
     pub fn is_await_using_declaration(&mut self) -> bool {
-        self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
+        // PERF: most tokens after `await` do not start with the `u` of `using`.
+        matches!(self.scanner.peek()[0], 0 | b'u')
+            && self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
     }
 
     // Go: parser/parser.go:6399 nextIsUsingKeywordThenBindingIdentifierOrStartOfObjectDestructuringOnSameLine

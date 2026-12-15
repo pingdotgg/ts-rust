@@ -836,6 +836,16 @@ impl ParsedCommandLine {
         &[]
     }
 
+    /// The file names that the globs of `include` found. They come after
+    /// `literal_file_names`.
+    // PORT: not in Go.
+    pub fn globbed_file_names(&self) -> &[String] {
+        if self.config_file.is_some() {
+            return &self.file_names()[self.literal_file_names_len as usize..];
+        }
+        &[]
+    }
+
     // Go: tsoptions/parsedcommandline.go:337 (*ParsedCommandLine).SetParsedOptions
     pub fn set_parsed_options(&mut self, o: ParsedOptions) {
         self.parsed_config = o;

@@ -160,6 +160,43 @@ fn add(count: &Cell<usize>, n: usize) {
     count.set(count.get().wrapping_add(n));
 }
 
+/// The kinds that a parse makes most. With the tokens they are 90% of the
+/// nodes.
+const fn is_frequent(kind: SyntaxKind) -> bool {
+    use SyntaxKind as K;
+    matches!(
+        kind,
+        K::Identifier
+            | K::PropertyAccessExpression
+            | K::StringLiteral
+            | K::CallExpression
+            | K::TypeReference
+            | K::PropertyAssignment
+            | K::ExpressionStatement
+            | K::BinaryExpression
+            | K::Parameter
+            | K::VariableDeclaration
+            | K::NumericLiteral
+            | K::VariableDeclarationList
+            | K::VariableStatement
+            | K::Block
+            | K::PropertySignature
+            | K::ObjectLiteralExpression
+            | K::LiteralType
+            | K::ImportSpecifier
+            | K::ArrayLiteralExpression
+            | K::UnionType
+            | K::ReturnStatement
+            | K::ImportDeclaration
+            | K::ImportClause
+            | K::NamedImports
+            | K::JsxAttribute
+            | K::JsxExpression
+            | K::QualifiedName
+            | K::IfStatement
+    )
+}
+
 /// A node with a header and empty slots.
 #[inline(always)]
 fn new_node(heap: &Bump, kind: SyntaxKind, class: u8, bits: NodeBits, flags: NodeFlags) -> Node {
@@ -251,8 +288,9 @@ impl NodeFactory {
 
     /// A new node. A node of the parser gets its parent links here, in one
     /// step with its fields: Go's `finishNode` sets them just after this.
-    // PERF: `kind` is a constant in most constructors, so the size, the walk
-    // and the loop are constants too: a node is a few stores in a row.
+    // PERF: for the most frequent kinds the size, the walk and the loop are
+    // constants: a node is a few stores in a row. With that for all kinds
+    // the constructors were 70 KB of code.
     #[inline(always)]
     fn make_as<const N: usize>(
         &self,
@@ -262,9 +300,26 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32; N],
     ) -> Node {
-        let Some(heap) = self.parse_heap() else {
+        if N != 0 && !is_frequent(kind) {
             return self.make_class(kind, class, bits, flags, slots);
-        };
+        }
+        match self.parse_heap() {
+            Some(heap) => self.make_linked(heap, kind, class, bits, flags, slots),
+            None => self.make_class(kind, class, bits, flags, slots),
+        }
+    }
+
+    /// A node of a parsed file, with the parent links of its children.
+    #[inline(always)]
+    fn make_linked(
+        &self,
+        heap: &Bump,
+        kind: SyntaxKind,
+        class: u8,
+        bits: NodeBits,
+        flags: NodeFlags,
+        slots: &[u32],
+    ) -> Node {
         let node = new_node(heap, kind, class, bits, flags);
         let mut walk = WALK[usize::from(class) % WALK.len()];
         for (i, &word) in slots.iter().enumerate() {
@@ -299,6 +354,9 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
+        if let Some(heap) = self.parse_heap() {
+            return self.make_linked(heap, kind, class, bits, flags, slots);
+        }
         let node = self.with_heap(|heap| new_node(heap, kind, class, bits, flags));
         for (i, &word) in slots.iter().enumerate() {
             raw::store32(node.bits(), HEADER + 4 * i, word);

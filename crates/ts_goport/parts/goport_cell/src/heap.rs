@@ -104,17 +104,28 @@ mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it.
-    const GUARD: usize = 16 << 30;
+    /// starts at the last handle ends in it. macOS on arm64 keeps the last
+    /// GiB before 64 GiB for its commpage, which nothing can write.
+    const GUARD: usize = if cfg!(target_vendor = "apple") {
+        15 << 30
+    } else {
+        16 << 30
+    };
 
     /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
     /// 32-bit displacement holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 7 << 28;
-    /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
-    /// from 6 GiB on; Windows has its shared user data below 2 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
+    /// mapped files at a random place in the first TiB, and images near 128
+    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// instructions for a field on arm64.
+    #[cfg(windows)]
+    pub const BASE: usize = (16 << 40) + (16 << 30);
+    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
+    /// shared cache has 6 to 12 GiB.
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     pub const BASE: usize = 16 << 30;
 
     #[inline(always)]
@@ -425,6 +436,7 @@ impl Run {
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
             if let Some(page) = free_pages(n) {
+                region::fill(page_address(page), n as usize * PAGE);
                 return page;
             }
             self.give_back();
@@ -507,17 +519,20 @@ const STEP: u32 = if cfg!(windows) { RUN } else { 16 * RUN };
 #[cfg(target_pointer_width = "64")]
 const TAIL: u32 = 16;
 
-/// `n` new pages of the region. The first one is at a multiple of `RUN`.
+/// `n` new pages of the region. The first one is at a multiple of `RUN`, and
+/// the rest of the last run goes to `FREE`: with huge pages it has memory.
 #[cfg(target_pointer_width = "64")]
 fn region_pages(n: u32) -> u32 {
-    let n = n.next_multiple_of(RUN);
-    REGION.with(|region| {
-        if region.mapped - region.next < n + TAIL {
-            region.grow(n + TAIL);
+    let all = n.next_multiple_of(RUN);
+    let page = REGION.with(|region| {
+        if region.mapped - region.next < all + TAIL {
+            region.grow(all + TAIL);
         }
-        region.next += n;
-        region.next - n
-    })
+        region.next += all;
+        region.next - all
+    });
+    give_pages(page + n, all - n);
+    page
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -595,6 +610,36 @@ fn take_pages(n: u32) -> u32 {
     }
 }
 
+/// The first use of these bytes comes soon. Only for objects of many pages:
+/// the pages of small ones are ready (`FILL`).
+#[cfg_attr(not(target_pointer_width = "64"), allow(unused_variables))]
+pub(crate) fn fill(h: u32, bytes: usize) {
+    #[cfg(target_pointer_width = "64")]
+    {
+        let at = address(h) & !(PAGE - 1);
+        let end = (address(h) + bytes).next_multiple_of(PAGE);
+        region::fill(at, end - at);
+    }
+}
+
+/// No more use of these bytes comes, but their `Bump` lives on. Linux takes
+/// the memory back, and they then read as zeros. The address range is still
+/// theirs, so a late write harms no other object.
+#[cfg_attr(
+    any(miri, not(any(target_os = "linux", target_os = "android"))),
+    allow(unused_variables)
+)]
+pub(crate) fn discard(h: u32, bytes: usize) {
+    #[cfg(all(any(target_os = "linux", target_os = "android"), not(miri)))]
+    {
+        let at = address(h).next_multiple_of(PAGE);
+        let end = (address(h) + bytes) & !(PAGE - 1);
+        if at < end {
+            region::release(at, end - at);
+        }
+    }
+}
+
 // ── Field access ──────────────────────────────────────────────────────
 
 /// Field access by handle and byte offset. Use it only through the types
@@ -642,6 +687,12 @@ pub mod raw {
     }
 
     #[inline(always)]
+    pub(crate) fn store32_release(h: u32, offset: usize, value: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).store(value, Ordering::Release);
+    }
+
+    #[inline(always)]
     pub(crate) fn load64_acquire(h: u32, offset: usize) -> u64 {
         at64(h, offset).load(Ordering::Acquire)
     }
@@ -664,22 +715,32 @@ pub mod raw {
         }
     }
 
-    /// `publish32` for two fields that are neighbors, the first in the low
-    /// half of `value`. False when one of them is not 0: then nothing changes.
-    #[inline]
-    #[must_use]
-    pub fn publish64(h: u32, offset: usize, value: u64) -> bool {
+    /// Changes a field from `old` to `new`. Returns the value before: `old`,
+    /// or the value of another thread, and then the field keeps that. It
+    /// publishes and sees objects as `publish32`.
+    #[inline(always)]
+    pub(crate) fn swap32(h: u32, offset: usize, old: u32, new: u32) -> u32 {
         debug_assert!(h > EMPTY, "write to a nil object");
-        at64(h, offset)
-            .compare_exchange(0, value, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
+        at32(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
     }
 
-    /// Sets `bits` in a word that other threads can change too.
+    #[inline(always)]
+    pub fn swap64(h: u32, offset: usize, old: u64, new: u64) -> u64 {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at64(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
+    }
+
+    /// Sets `bits` in a word that other threads can change too. A thread that
+    /// sees them with `load32_acquire` sees all that was written before. No
+    /// `store32` may write the word: it could drop bits of another thread.
     #[inline(always)]
     pub fn or32(h: u32, offset: usize, bits: u32) {
         debug_assert!(h > EMPTY, "write to a nil object");
-        at32(h, offset).fetch_or(bits, Ordering::Relaxed);
+        at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
@@ -1214,13 +1275,14 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_pointer_width = "64", not(miri)))]
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64", not(miri)))]
 mod region_tests {
     use super::*;
     use crate::list::List;
 
     /// Something else is where the region grows to. The region uses the
-    /// space before it, goes on after it, and does not change it.
+    /// space before it, goes on after it, and does not change it. (macOS and
+    /// Windows reserve the region, so nothing else can be in it.)
     #[test]
     fn the_region_goes_on_after_other_memory() {
         let _one = ONE_TEST.lock();

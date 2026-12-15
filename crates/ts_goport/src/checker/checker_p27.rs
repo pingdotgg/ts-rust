@@ -1233,6 +1233,9 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
+        if t.known_not_generic() {
+            return false;
+        }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         if self.is_generic_index_type(constraint) {
             return true;
@@ -1248,6 +1251,13 @@ impl Checker {
             if self.is_generic_index_type(instantiated) {
                 return true;
             }
+            // PERF: each indexed access asks this again for its object type
+            // (Sentry: 0.6 M times for 40,000 types). Go repeats the
+            // instantiation, which counts. Fast mode does not keep the count.
+            // `any` can come from the instantiation limits, so it is not final.
+            t.set_known_not_generic(
+                crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY),
+            );
         }
         false
     }
@@ -1294,6 +1304,10 @@ impl Checker {
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
+        // PERF: the loop finds something only in these two places.
+        if !may_be_in(node, NodeFlags::IN_TRUE_OR_MAPPED_TYPE) {
+            return t;
+        }
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut covariant = true;
         while node.is_some() && !is_statement(node) && !is_js_doc(node) {

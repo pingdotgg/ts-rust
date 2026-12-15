@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Column, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -378,6 +378,27 @@ impl SymbolTable {
         }
     }
 
+    /// `get(name)` in a loop over the names of another table (`NameMap`).
+    #[inline]
+    #[must_use]
+    pub fn get_in_order(self, name: Name, next: &mut u32) -> SymbolId {
+        self.0.get_in_order(name.0, next)
+    }
+
+    /// The symbol at place `i` when its name is `name`, else nil.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_at(self, i: u32, name: Name) -> SymbolId {
+        self.0.get_at(i, name.0)
+    }
+
+    /// True when the table is small and cannot have `name`.
+    #[inline(always)]
+    #[must_use]
+    pub fn lacks(self, name: Name) -> bool {
+        self.0.lacks(name.0)
+    }
+
     /// The place of the name in insert order, for `symbol_at`. Only for a
     /// table from which nothing is deleted.
     #[inline]
@@ -391,6 +412,20 @@ impl SymbolTable {
     #[must_use]
     pub fn symbol_at(self, i: usize) -> SymbolId {
         self.0.entry_at(i).1
+    }
+
+    /// The name of that symbol.
+    #[inline]
+    #[must_use]
+    pub fn name_at(self, i: usize) -> Name {
+        Name(self.0.entry_at(i).0)
+    }
+
+    /// The symbols in insert order. As for `position`.
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<SymbolId> {
+        self.0.column()
     }
 
     /// The number of entries, with deleted ones. PERF: `len` counts them.
@@ -480,8 +515,8 @@ impl IntoIterator for SymbolTable {
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
-    /// made, but for `merged_away`: other checkers read it.
-    pub struct SymbolId: (64) [
+    /// made: other checkers read it.
+    pub struct SymbolId: (60) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = 32;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
@@ -498,8 +533,6 @@ heap_struct! {
         export_symbol, set_export_symbol: SymbolId = 28;
         // 32 to 56: `links`.
         value_declaration, set_value_declaration: Node = 56;
-        /// Some checker has this symbol in its `merged_symbols`.
-        merged_away, set_merged_away: bool = 60;
     }
 }
 
@@ -528,7 +561,7 @@ impl SymbolId {
     #[must_use]
     pub fn publish_id_and_links(self, id: u32, state: u32) -> bool {
         let both = u64::from(id) | u64::from(state) << 32;
-        goport_cell::heap::raw::publish64(self.bits(), 32, both)
+        goport_cell::heap::raw::swap64(self.bits(), 32, 0, both) == 0
     }
 
     /// Go `symbol != nil`, as an `Option`.
@@ -541,5 +574,13 @@ impl SymbolId {
     #[inline]
     pub fn add_flags(self, flags: SymbolFlags) {
         self.set_flags(self.flags() | flags);
+    }
+
+    /// A checker merged this symbol into another one. Other checkers can read
+    /// and mark the symbol at the same time. The mark never goes away.
+    pub fn mark_merged(self) {
+        if !self.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            goport_cell::heap::raw::or32(self.bits(), 4, CheckFlags::MAYBE_MERGED.0);
+        }
     }
 }

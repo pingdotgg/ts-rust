@@ -1,5 +1,6 @@
 use crate::prelude::*;
 
+use super::member_layout::Properties;
 use crate::diagnostics::Message;
 
 // PORT: Go methods on `*Relater` are `impl Checker` methods with the Go snake
@@ -619,7 +620,8 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let pairs = match self.pair_properties(source, target, require_optional_properties) {
+        let target_props = self.lazy_properties_of_type(target);
+        let pairs = match self.pair_properties(source, target_props, require_optional_properties) {
             Ok(pairs) => pairs,
             Err(unmatched_property) => {
                 if report_errors && self.should_report_unmatched_property_error(source, target) {
@@ -657,18 +659,23 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        for (target_prop, mut source_prop) in pairs {
-            let name = target_prop.name();
-            let target_prop_flags = target_prop.flags();
+        let mut next = 0;
+        for (i, declared, mut source_prop) in pairs {
+            let name = declared.name();
+            let target_prop_flags = declared.flags();
             if !excluded_properties.contains(&name)
                 && !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
                 if source_prop.is_nil() {
-                    source_prop = self.get_property_of_type(source, name);
+                    source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 }
-                if source_prop.is_some() && source_prop != target_prop {
+                if source_prop.is_nil() {
+                    continue;
+                }
+                let target_prop = self.property_at(target_props, i as usize, declared);
+                if source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(
                         r,
@@ -705,8 +712,8 @@ impl Checker {
         skip_optional: bool,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let source_prop_flags = self.get_declaration_modifier_flags_from_symbol(source_prop);
-        let target_prop_flags = self.get_declaration_modifier_flags_from_symbol(target_prop);
+        let source_prop_flags = self.get_accessibility_from_symbol(source_prop);
+        let target_prop_flags = self.get_accessibility_from_symbol(target_prop);
         if source_prop_flags.intersects(ModifierFlags::PRIVATE)
             || target_prop_flags.intersects(ModifierFlags::PRIVATE)
         {
@@ -1053,19 +1060,31 @@ impl Checker {
         {
             return Ternary::FALSE;
         }
-        let source_props = self.get_properties_of_object_type(source);
-        let source_properties = self.exclude_properties(source_props, excluded_properties);
-        let target_props = self.get_properties_of_object_type(target);
-        let target_properties = self.exclude_properties(target_props, excluded_properties);
-        if source_properties.len() != target_properties.len() {
+        let source_props = self.lazy_properties_of_object_type(source);
+        let target_props = self.lazy_properties_of_object_type(target);
+        // Go `excludeProperties`.
+        let is_excluded =
+            |name: Name| !excluded_properties.is_empty() && excluded_properties.contains(&name);
+        let count = |props: Properties| {
+            if excluded_properties.is_empty() {
+                return props.len();
+            }
+            props.names().filter(|&name| !is_excluded(name)).count()
+        };
+        if count(source_props) != count(target_props) {
             return Ternary::FALSE;
         }
         let mut result = Ternary::TRUE;
-        for source_prop in source_properties {
-            let target_prop = self.get_property_of_object_type(target, source_prop.name());
+        for (i, declared) in source_props.declared().enumerate() {
+            let name = declared.name();
+            if is_excluded(name) {
+                continue;
+            }
+            let target_prop = self.get_property_of_object_type(target, name);
             if target_prop.is_nil() {
                 return Ternary::FALSE;
             }
+            let source_prop = self.property_at(source_props, i, declared);
             let related = self.compare_properties(
                 source_prop,
                 target_prop,

@@ -593,15 +593,59 @@ impl Checker {
 
     // PORT: perf. Go isSimpleTypeRelatedTo with the relation as a
     // `RelationKind`.
+    // PERF (ts#65038): two tests answer half of the calls without a call. No
+    // rule relates two structured or instantiable types, unless the target
+    // is a union (the last rule). No rule relates two plain literal types of
+    // one kind.
+    #[inline(always)]
     pub fn is_simple_type_related_to_kind(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+        error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
+    ) -> bool {
+        const PLAIN_LITERAL: TypeFlags = TypeFlags(
+            TypeFlags::STRING_LITERAL.bits()
+                | TypeFlags::NUMBER_LITERAL.bits()
+                | TypeFlags::BIG_INT_LITERAL.bits()
+                | TypeFlags::BOOLEAN_LITERAL.bits(),
+        );
+        let s = source.flags();
+        let t = target.flags();
+        if s.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE
+            && t.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) | (t & TypeFlags::UNION)
+                == TypeFlags::NONE
+            || s == t && s.without(PLAIN_LITERAL) == TypeFlags::NONE
+        {
+            return false;
+        }
+        self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
+    }
+
+    fn is_simple_type_related_to_worker(
         &mut self,
         source: TypeId,
         target: TypeId,
         kind: RelationKind,
         mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
+        const NUMBER_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::NUMBER_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
+        const STRING_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::STRING_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
         let s = source.flags();
         let t = target.flags();
+        // Two enum members of one kind: only the enum literal rule can hold.
+        if s == t && (s == NUMBER_ENUM || s == STRING_ENUM) {
+            return source.literal_value() == target.literal_value()
+                && self.is_enum_type_related_to(source.symbol(), target.symbol(), error_reporter);
+        }
+        // A target union: only the last rule can hold.
+        if (s | t).without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE {
+            return matches!(kind, RelationKind::Assignable | RelationKind::Comparable)
+                && self.is_unknown_like_union_type(target);
+        }
         if t.intersects(TypeFlags::ANY)
             || s.intersects(TypeFlags::NEVER)
             || source == self.wildcard_type
@@ -1839,10 +1883,9 @@ impl Checker {
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
         t.signatures().is_empty()
             && t.index_infos().is_empty()
-            && t.has_properties()
-            && self
-                .layout_properties(t)
-                .into_iter()
+            && !t.properties().is_empty()
+            && t.properties()
+                .declared()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
@@ -1853,8 +1896,8 @@ impl Checker {
         target: TypeId,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        for prop in self.get_properties_of_type(source) {
-            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
+        for name in self.lazy_properties_of_type(source).names() {
+            if self.is_known_property(target, name, is_comparing_jsx_attributes) {
                 return true;
             }
         }

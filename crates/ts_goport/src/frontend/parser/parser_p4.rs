@@ -1839,8 +1839,14 @@ impl<'a> Parser<'a> {
     // Go: parser.go:5447 isStartOfOptionalPropertyOrElementAccessChain
     pub fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == SyntaxKind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            // PERF: the next byte tells it for a name, `[` and `(`.
+            && match self.scanner.peek()[0] {
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'[' => true,
+                b'(' => false,
+                _ => self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ),
+            }
     }
 
     // Go: parser.go:5451 nextTokenIsIdentifierOrKeywordOrOpenBracketOrTemplate

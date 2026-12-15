@@ -1118,7 +1118,7 @@ impl Checker {
             return self.grammar_error_on_node(exclamation_token, message, args![]);
         }
 
-        // PERF: Go asks for the format first. It is a lookup in the program, and few variables pass the tests of the statement.
+        // PERF: Go reads the module format first. It is a lookup in the program.
         let statement = node.parent().parent();
         if !statement.flags().intersects(NodeFlags::AMBIENT)
             && has_syntactic_modifier(statement, ModifierFlags::EXPORT)

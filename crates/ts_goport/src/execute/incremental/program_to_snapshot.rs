@@ -168,7 +168,7 @@ impl ToProgramSnapshot<'_> {
             .map(|&file| {
                 let old = old_snapshot.and_then(|old| {
                     old.referenced_map
-                        .get_references_arc(source_file_info(file).path().as_str())
+                        .get_references_arc(source_file_info(file).path())
                 });
                 start_referenced_files_job(file, old)
             })
@@ -658,10 +658,8 @@ impl ReferencedFileSet {
         let mut count = 0;
         for candidate in &self.candidates {
             let index = match candidate {
-                ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path().as_str())
-                }
-                ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
+                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
+                ReferencedCandidate::Path(path) => old.get_index_of(path),
             };
             let Some(index) = index else {
                 return false;
@@ -680,10 +678,8 @@ impl ReferencedFileSet {
         let mut next = 0;
         for candidate in &self.candidates {
             let index = match candidate {
-                ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path().as_str())
-                }
-                ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
+                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
+                ReferencedCandidate::Path(path) => old.get_index_of(path),
             };
             match index {
                 Some(index) if index == next => next += 1,
@@ -889,8 +885,7 @@ fn referenced_file_name_paths(file: Node) -> Vec<Path> {
 
     // Handle type reference directives
     let info = source_file_info(file);
-    let path = info.path().as_str();
-    for type_ref in get_resolved_type_reference_directives_in_file(path) {
+    for type_ref in get_resolved_type_reference_directives_in_file(info.path()) {
         if !type_ref.resolved_file_name.is_empty() {
             add_referenced_file_from_file_name(&type_ref.resolved_file_name, &mut referenced_files);
         }
@@ -1039,7 +1034,7 @@ mod tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/app.vue".to_string(),
-                path: Path("/app.vue".to_string()),
+                path: Path::from("/app.vue"),
                 ..Default::default()
             },
             "",

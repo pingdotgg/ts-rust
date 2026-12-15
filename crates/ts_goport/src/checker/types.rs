@@ -332,7 +332,7 @@ pub struct SourceFileLinks {
     pub aliases_marked: bool, // if file has had alias visibility marked
     pub external_helpers_module: SymbolId,
     pub requested_external_emit_helpers: ExternalEmitHelpers,
-    pub deferred_nodes: IndexSet<Node>,
+    pub deferred_nodes: crate::core::FxIndexSet<Node>,
     pub identifier_check_nodes: Vec<Node>,
     pub local_jsx_namespace: Name,
     pub local_jsx_fragment_namespace: Name,

@@ -1278,10 +1278,6 @@ impl Discriminator for ObjectLiteralDiscriminator {
         self.members[index - self.props.len()].name()
     }
 
-    fn is_undefined(&self, index: i32) -> bool {
-        index as usize >= self.props.len()
-    }
-
     // Go: checker/checker.go:31374 ObjectLiteralDiscriminator.matches
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool {
         let index = index as usize;
@@ -1305,6 +1301,19 @@ impl Discriminator for ObjectLiteralDiscriminator {
             .distributed()
             .into_iter()
             .any(|s| c.is_type_assignable_to(s, t))
+    }
+
+    fn set_matches_all(&mut self, index: i32) {
+        if index as usize >= self.props.len() {
+            let member = self.members[index as usize - self.props.len()];
+            // Checkers share the symbols that are no property of a union.
+            if member
+                .check_flags()
+                .intersects(CheckFlags::SYNTHETIC_PROPERTY)
+            {
+                member.set_check_flags(member.check_flags() | CheckFlags::ACCEPTS_UNDEFINED);
+            }
+        }
     }
 }
 
@@ -1350,18 +1359,10 @@ impl Checker {
                     discriminant_properties.push(p);
                 }
             }
-            let mut discriminant_members: Vec<SymbolId> = Vec::new();
             let node_members = node.symbol().members();
-            let own_properties = self.get_reduced_apparent_type(contextual_type) == contextual_type;
-            for s in self.get_properties_of_type(contextual_type) {
-                if s.flags().intersects(SymbolFlags::OPTIONAL)
-                    && !(own_properties && is_known_non_discriminant(s))
-                    && node_members.get(s.name()).is_nil()
-                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(s.name()))
-                {
-                    discriminant_members.push(s);
-                }
-            }
+            let discriminant_members = self.get_optional_discriminants(contextual_type, |name| {
+                node_members.get(name).is_some()
+            });
             let mut discriminator = ObjectLiteralDiscriminator {
                 props: discriminant_properties,
                 members: discriminant_members,

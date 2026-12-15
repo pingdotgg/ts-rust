@@ -580,7 +580,7 @@ pub fn resolve_symbol_reference_for_checker(
         else {
             return client_error("invalid file symbol reference".to_string());
         };
-        let source_file = program.get_source_file_by_path(&tspath::Path(file.path.clone()));
+        let source_file = program.get_source_file_by_path(&tspath::Path::from(file.path.as_str()));
         let Some(source_file) =
             source_file.filter(|parsed| new_source_file_descriptor(parsed.root) == *file)
         else {
@@ -666,7 +666,7 @@ pub fn build_symbol_response(
         // first gets the Go class id (`go_symbol_name`).
         name: escape_symbol_name(&go_symbol_name(symbol)),
         flags: symbol.flags().0,
-        check_flags: symbol.check_flags().0,
+        check_flags: symbol.check_flags().without(CheckFlags::NOT_IN_GO).0,
         parent: new_symbol_reference(parent),
         export_symbol: new_symbol_reference(export_symbol),
         ..Default::default()
@@ -727,7 +727,7 @@ pub fn node_handle_from(node: Node) -> NodeHandle {
     let table = encoder::get_node_index_table(source_file);
     let idx = table.get_index(node);
     let info = source_file_info(source_file);
-    NodeHandle(format!("{idx}.{}.{}", node.kind().0, info.path().0))
+    NodeHandle(format!("{idx}.{}.{}", node.kind().0, info.path()))
 }
 
 // Go: api/session.go:2180 newSourceFileDescriptor (ts#64518)
@@ -739,7 +739,7 @@ pub fn new_source_file_descriptor(source_file: Node) -> SourceFileDescriptor {
         u32::from(indicator_options.jsx) | u32::from(indicator_options.force) << 1;
     SourceFileDescriptor {
         file_name: parse_options.file_name.clone(),
-        path: parse_options.path.0.clone(),
+        path: parse_options.path.to_string(),
         content_hash: encoder::source_file_hash(source_file),
         parse_options_key: parse_options_key.to_string(),
         script_kind: file.script_kind,
@@ -805,7 +805,7 @@ impl SourceFileDescriptor {
         }
         let options = crate::frontend::parser::SourceFileParseOptions {
             file_name: self.file_name.clone(),
-            path: tspath::Path(self.path.clone()),
+            path: tspath::Path::from(self.path.as_str()),
             external_module_indicator_options:
                 crate::frontend::parser::ExternalModuleIndicatorOptions {
                     jsx: parse_options_key & 1 != 0,
@@ -5121,7 +5121,7 @@ mod textedit_tests {
         let source_file = parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/app.vue".to_string(),
-                path: tspath::Path("/app.vue".to_string()),
+                path: tspath::Path::from("/app.vue"),
                 ..Default::default()
             },
             "const transformed = true;",
@@ -5197,7 +5197,7 @@ mod textedit_tests {
             let source_file = parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/app.vue".to_string(),
-                    path: tspath::Path("/app.vue".to_string()),
+                    path: tspath::Path::from("/app.vue"),
                     ..Default::default()
                 },
                 "const transformed = true;",

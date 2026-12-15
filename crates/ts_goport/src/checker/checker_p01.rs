@@ -925,10 +925,12 @@ pub struct Checker {
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// Not in Go: for a union type and a property name, whether `undefined`
-    /// matches that property in each of the first 32 constituents, 2 bits
-    /// each (`discriminate_type_by_discriminable_items`).
-    pub undefined_answers: FxHashMap<(TypeId, Name), u64>,
+    /// By the specifier node: the last `location` and its module symbol
+    /// (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// Only in fast mode: the signature of the intrinsic JSX elements with
+    /// this JSX namespace and attributes type.
+    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
@@ -973,9 +975,6 @@ pub struct Checker {
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
-    /// PERF (not in Go): the symbol of the file, before merges, that a location and its module
-    /// specifier name. `resolve_external_module` adds only files that report nothing.
-    pub(crate) file_modules: FxHashMap<(Node, Node), SymbolId>,
     /// The last question of `is_json_module` and its answer.
     pub last_json_test: (SymbolId, bool),
     // Go N' checker.go:673 mergedExportsChecked (ts#64566)
@@ -1389,7 +1388,8 @@ impl Checker {
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
-            undefined_answers: FxHashMap::default(),
+            resolved_specifiers: FxHashMap::default(),
+            jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
@@ -1421,7 +1421,6 @@ impl Checker {
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
-            file_modules: FxHashMap::default(),
             last_json_test: (SymbolId::NIL, false),
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
