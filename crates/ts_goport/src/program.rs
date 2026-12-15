@@ -21,6 +21,7 @@ use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
+use crate::modulespecifiers::host::{Lookups, use_lookups, with_lookups};
 use crate::switch::{OfThreads, Threads};
 use goport_cell::once::OnceLock;
 use std::borrow::Cow;
@@ -38,7 +39,7 @@ mod file_jobs;
 mod file_queue;
 mod go_frontend;
 pub(crate) use file_jobs::{
-    plan_emit, print_files, run_on_workers, start_planned_emit, with_worker_checker,
+    plan_emit, print_files, run_as_statement, run_on_workers, start_planned_emit,
 };
 use file_jobs::run_file_jobs;
 pub mod ls_program;
@@ -609,7 +610,7 @@ pub(crate) struct VersionTables {
     /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
     /// Go `Program.declarationDiagnosticCache`.
-    declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
+    declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// Fast mode: see `with_shared_variances`. Not in Go.
     shared_variances: Mutex<FxHashMap<Node, Vec<crate::flags::VarianceFlags>>>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -642,6 +643,10 @@ pub(crate) struct VersionTables {
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
 }
+
+/// The declaration diagnostics of files, and what the work for them has looked
+/// up.
+type DeclarationDiagnostics = FxHashMap<Node, (Vec<Diagnostic>, Lookups)>;
 
 impl VersionTables {
     /// Tables with only the program files set.
@@ -3786,17 +3791,22 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
         return Vec::new();
     }
 
-    if let Some(cached) =
+    if let Some((cached, lookups)) =
         with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())
     {
+        use_lookups(&lookups);
         return cached;
     }
 
     let host = new_emit_host(source_file);
-    let diagnostics = get_declaration_diagnostics_worker(host, source_file);
+    let (diagnostics, lookups) = with_lookups(|| {
+        run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file))
+    });
+    use_lookups(&lookups);
     // Go `LoadOrStore`: keep the first stored value.
     with_declaration_diagnostic_cache(|cache| {
-        cache.entry(source_file).or_insert(diagnostics).clone()
+        let entry = cache.entry(source_file).or_insert((diagnostics, lookups));
+        entry.0.clone()
     })
 }
 
@@ -3816,7 +3826,7 @@ pub(crate) fn with_shared_variances<R>(
 
 /// Runs `f` with Go `Program.declarationDiagnosticCache`, locked.
 fn with_declaration_diagnostic_cache<R>(
-    f: impl FnOnce(&mut FxHashMap<Node, Vec<Diagnostic>>) -> R,
+    f: impl FnOnce(&mut DeclarationDiagnostics) -> R,
 ) -> R {
     with_tables(|tables| {
         f(&mut tables

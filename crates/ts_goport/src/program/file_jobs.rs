@@ -33,7 +33,8 @@ pub(super) struct FileJobs<R> {
 }
 
 struct State<R> {
-    results: Vec<Option<R>>,
+    /// With what the work has looked up.
+    results: Vec<Option<(R, Lookups)>>,
     /// The next file for `run_rest`.
     next: usize,
     /// How many files have not had their job.
@@ -72,7 +73,7 @@ impl<R> FileJobs<R> {
         let Some(&at) = self.places.get(&file) else {
             return true;
         };
-        let result = (!skip).then(|| (self.work)(file));
+        let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
             let failed = checker.limit_decides || checker.first_file_decides;
             (failed && !skip, checker.get_global_diagnostics())
@@ -126,8 +127,11 @@ impl<R> FileJobs<R> {
         with_pool(|pool| pool.late_globals.extend(globals));
     }
 
+    /// The result for `file`, which the caller uses.
     fn take(&self, file: Node) -> Option<R> {
-        self.lock().results[*self.places.get(&file)?].take()
+        let (result, lookups) = self.lock().results[*self.places.get(&file)?].take()?;
+        use_lookups(&lookups);
+        Some(result)
     }
 }
 
@@ -166,7 +170,7 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
 }
 
 /// `f` with the checker of this worker thread.
-pub(crate) fn with_worker_checker<R>(f: impl FnOnce(&mut Checker) -> R) -> R {
+fn with_worker_checker<R>(f: impl FnOnce(&mut Checker) -> R) -> R {
     with_checker_at(worker_index().expect("a thread of a checker"), f)
 }
 
@@ -187,8 +191,28 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
         return None;
     }
     jobs.give_globals();
-    let results = std::mem::take(&mut jobs.lock().results);
-    results.into_iter().collect()
+    files.iter().map(|&file| jobs.take(file)).collect()
+}
+
+/// Runs `work`, which asks the checker of a worker of a store about the file
+/// that it has checked, as one statement (`Checker::begin_emit`). When it is
+/// lost, some answers can be wrong. Then it runs again, and gets back what it
+/// has made.
+pub(crate) fn run_as_statement<R>(mut work: impl FnMut(Option<R>) -> R) -> R {
+    if worker_index().is_none() || !uses_store() {
+        return work(None);
+    }
+    let mut lost = None;
+    for round in 0.. {
+        let statement = with_worker_checker(|checker| checker.begin_emit(round));
+        let (result, lookups) = with_lookups(|| work(lost));
+        if with_worker_checker(|checker| checker.end_emit(statement)) {
+            use_lookups(&lookups);
+            return result;
+        }
+        lost = Some(result);
+    }
+    unreachable!()
 }
 
 /// Runs `work` for each number below `count` on the threads of the checkers,

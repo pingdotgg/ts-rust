@@ -46,6 +46,43 @@ pub(crate) struct HostFsCache {
     /// versions that share this cache share that resolver
     /// (`VersionTables::package_json_cache`), so a copy stays valid.
     frontend_package_jsons: RwLock<FxHashMap<tspath::Path, Arc<PackageJson>>>,
+    /// The keys of `package_json_info` that only work whose result nobody has
+    /// used has asked for (`with_lookups`).
+    unused_package_jsons: RwLock<Lookups>,
+}
+
+/// PORT: not in Go. The package.json files that some work has looked up, by
+/// their keys.
+// The build info has a list of all lookups. A program with a store does some
+// work before it is known if Go does it, and other work twice.
+pub(crate) type Lookups = FxHashSet<tspath::Path>;
+
+thread_local! {
+    /// The lookups of the running `with_lookups` of this thread.
+    static LOOKUPS: RefCell<Option<Lookups>> = const { RefCell::new(None) };
+}
+
+/// Runs `work`. Its lookups count only after `use_lookups`.
+pub(crate) fn with_lookups<R>(work: impl FnOnce() -> R) -> (R, Lookups) {
+    let outer = LOOKUPS.replace(Some(Lookups::default()));
+    let result = work();
+    (result, LOOKUPS.replace(outer).unwrap_or_default())
+}
+
+/// This thread uses the result of the work that made `lookups`.
+pub(crate) fn use_lookups(lookups: &Lookups) {
+    if lookups.is_empty() {
+        return;
+    }
+    let is_in_work = LOOKUPS.with_borrow_mut(|outer| {
+        let outer = outer.as_mut();
+        outer.map(|outer| outer.extend(lookups.iter().cloned())).is_some()
+    });
+    if !is_in_work {
+        crate::program::with_host_fs_cache(|cache| {
+            write(&cache.unused_package_jsons).retain(|key| !lookups.contains(key));
+        });
+    }
 }
 
 impl HostFsCache {
@@ -63,7 +100,29 @@ impl HostFsCache {
 
     // Go: packagejson/cache.go:247 Get
     fn get_package_json_info(&self, key: &tspath::Path) -> Option<Arc<InfoCacheEntry>> {
-        read(&self.package_json_info).get(key).cloned()
+        let entry = read(&self.package_json_info).get(key).cloned();
+        if entry.is_some() {
+            self.note_lookup(key, false);
+        }
+        entry
+    }
+
+    /// This thread asks for `key`. `is_new`: it has no entry yet.
+    fn note_lookup(&self, key: &tspath::Path, is_new: bool) {
+        if cfg!(target_family = "wasm") {
+            return;
+        }
+        let is_in_work = LOOKUPS.with_borrow_mut(|lookups| {
+            let lookups = lookups.as_mut();
+            lookups.map(|lookups| lookups.insert(key.clone())).is_some()
+        });
+        if is_in_work {
+            if is_new {
+                write(&self.unused_package_jsons).insert(key.clone());
+            }
+        } else if !is_new && !read(&self.unused_package_jsons).is_empty() {
+            write(&self.unused_package_jsons).remove(key);
+        }
     }
 
     /// The copy of `package_json` for `key` (`frontend_package_jsons`):
@@ -89,10 +148,9 @@ impl HostFsCache {
         key: tspath::Path,
         entry: InfoCacheEntry,
     ) -> Arc<InfoCacheEntry> {
-        write(&self.package_json_info)
-            .entry(key)
-            .or_insert_with(|| Arc::new(entry))
-            .clone()
+        let mut entries = write(&self.package_json_info);
+        self.note_lookup(&key, !entries.contains_key(&key));
+        entries.entry(key).or_insert_with(|| Arc::new(entry)).clone()
     }
 
     /// Calls `f` with the key, package directory, `DirectoryExists` and
@@ -103,7 +161,9 @@ impl HostFsCache {
         &self,
         mut f: impl FnMut(&tspath::Path, &str, bool, bool) -> bool,
     ) {
-        for (key, entry) in read(&self.package_json_info).iter() {
+        let entries = read(&self.package_json_info);
+        let unused = read(&self.unused_package_jsons);
+        for (key, entry) in entries.iter().filter(|(key, _)| !unused.contains(*key)) {
             if !f(
                 key,
                 &entry.package_directory,

@@ -233,6 +233,8 @@ struct State {
     errors: FxHashSet<(usize, usize, i32, i32)>,
     /// In a store, what the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
+    /// What the checks have looked up.
+    lookups: Lookups,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -320,6 +322,7 @@ impl Pass {
                 asked: vec![FxHashSet::default(); split.queues.len()],
                 errors: FxHashSet::default(),
                 foreign: None,
+                lookups: Lookups::default(),
                 panic: None,
             }),
             done: Condvar::new(),
@@ -471,7 +474,7 @@ impl Pass {
     // finds them in the cache.
     fn check_declarations(&self, file: Node) {
         if self.declarations && !self.lock().has_errors {
-            get_declaration_diagnostics_for_file(file);
+            with_lookups(|| get_declaration_diagnostics_for_file(file));
         }
     }
 
@@ -506,7 +509,7 @@ impl Pass {
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
         checker.first_file_decides = false;
-        let diagnostics = check(checker, file);
+        let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         if checker.first_file_decides && !is_new {
             return false;
         }
@@ -557,6 +560,7 @@ impl Pass {
             }
         }
         state.errors.extend(errors);
+        state.lookups.extend(lookups);
         if found_globals.len() > globals {
             state.globals.extend(found_globals);
         }
@@ -584,7 +588,7 @@ impl Pass {
         other.is_stopped.clone_from(&checker.is_stopped);
         other.begin_file(file);
         other.job.backwards = true;
-        let found = check(&mut other, file);
+        let (found, _) = with_lookups(|| check(&mut other, file));
         // Its heap holds objects that the others use.
         keep_heap(other);
         found.len() == diagnostics.len()
@@ -705,6 +709,7 @@ impl Pass {
             return None;
         }
         let mut state = self.lock();
+        use_lookups(&std::mem::take(&mut state.lookups));
         let results = state.results.iter_mut();
         Some(
             results

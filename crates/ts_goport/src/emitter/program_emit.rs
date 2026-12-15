@@ -830,11 +830,6 @@ fn transform_file(
 }
 
 impl FilePrint {
-    /// The context of the transforms, when nothing prints them.
-    fn into_context(self) -> Rc<EmitContext> {
-        EmitContext::from_print_tables(self.tables)
-    }
-
     /// Prints and writes the outputs, and frees the nodes of the transforms.
     fn run(self) -> EmitResult {
         self.print().finish()
@@ -876,24 +871,21 @@ pub struct PrintedFile(Emitter);
 impl PrintedFile {
     /// The transforms and the prints of `source_file`, in the job of the file
     /// on a worker of the store.
-    // The transforms are a statement of the checker (`Checker::begin_emit`).
-    // When it is lost, the answers that they got can be wrong, so they run
-    // again.
     pub(crate) fn new(source_file: Node, target: &EmitterOptions) -> Self {
-        let mut round = 0;
-        loop {
-            let emit = crate::program::with_worker_checker(|checker| checker.begin_emit(round));
-            let mut print = transform_file(source_file, target, None);
-            // A panic has left the statement open. It goes on in `print`.
-            if matches!(print.outputs.last(), Some(Transformed::Panicked(_)))
-                || crate::program::with_worker_checker(|checker| checker.end_emit(emit))
-            {
-                print.emitter.keep_outputs();
-                return Self(print.print());
+        let mut print = crate::program::run_as_statement(|lost: Option<FilePrint>| {
+            if let Some(lost) = lost {
+                let memory = &target.spare_memory;
+                memory.end_emit_context(&EmitContext::from_print_tables(lost.tables));
             }
-            target.spare_memory.end_emit_context(&print.into_context());
-            round += 1;
-        }
+            let mut print = transform_file(source_file, target, None);
+            let panic = |output: &mut Transformed| matches!(output, Transformed::Panicked(_));
+            if let Some(Transformed::Panicked(payload)) = print.outputs.pop_if(panic) {
+                resume_unwind(payload);
+            }
+            print
+        });
+        print.emitter.keep_outputs();
+        Self(print.print())
     }
 
     /// True when these are the outputs that an emit of the file with `target`
