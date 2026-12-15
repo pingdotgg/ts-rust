@@ -1153,7 +1153,7 @@ impl Checker {
             };
         }
         let first = out.len();
-        if !self.push_recursion_identities(t, out) {
+        if !self.push_recursion_identities(t, out, &mut 0) {
             return StackIds::Unknown;
         }
         if out.len() == first + 1 {
@@ -1165,11 +1165,23 @@ impl Checker {
     // PORT: perf. Not in Go. `inference_stack_ids` for any type: pushes the
     // ids that Go `hasMatchingRecursionIdentity(t, identity)` compares
     // `identity` with, in Go order. False when they are unknown.
+    // A mapped type can be its own modifiers type (`type T<A> = { [K in keyof
+    // (A extends string ? A : T<A>)]: 1 }`). Go walks this ring only when its
+    // stack has 2 entries, so the walk ends here after some steps.
     // Go: checker/relater.go:797 hasMatchingRecursionIdentity
     // Go: checker/relater.go:820 getRecursionIdentityTarget
-    fn push_recursion_identities(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> bool {
+    fn push_recursion_identities(
+        &self,
+        t: TypeId,
+        out: &mut Vec<RecursionKey>,
+        steps: &mut u32,
+    ) -> bool {
         let mut target = t;
         loop {
+            *steps += 1;
+            if *steps > 100 {
+                return false;
+            }
             if target.flags().intersects(TypeFlags::INDEXED_ACCESS) {
                 target = target.object_type();
                 continue;
@@ -1193,7 +1205,7 @@ impl Checker {
                 return target
                     .types()
                     .iter()
-                    .all(|&t| self.push_recursion_identities(t, out));
+                    .all(|&t| self.push_recursion_identities(t, out, steps));
             }
             break;
         }
