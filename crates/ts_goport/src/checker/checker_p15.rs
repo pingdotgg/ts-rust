@@ -1737,6 +1737,15 @@ impl Checker {
         self.deferred_diagnostic_callbacks = Vec::new();
     }
 
+    /// Whether the error that the caller reports is stored: not while a type
+    /// is printed in the print of another type. No memo keeps a check that
+    /// reports: a later check can store the error that is lost now, and it
+    /// adds the related information again.
+    pub(crate) fn keeps_errors(&self) -> bool {
+        lazy::touch();
+        self.serialization_level < MAX_SERIALIZATION_LEVEL
+    }
+
     // Go: checker/checker.go:14254 addDiagnostic
     // PORT: Go (#4825) returns the stored `*ast.Diagnostic`: an equal one that is
     // already in the collection, or this one. A caller that changes the result
@@ -1745,7 +1754,7 @@ impl Checker {
     // not seen.
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             return Some(self.diagnostics.add(diagnostic));
         }
         None
@@ -1765,7 +1774,7 @@ impl Checker {
     // PORT: the stored diagnostic, or `None` when discarded (see `add_diagnostic`).
     pub fn add_suggestion_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             return Some(self.suggestion_diagnostics.add(diagnostic));
         }
         None
@@ -1783,7 +1792,7 @@ impl Checker {
     ) -> Diagnostic {
         let diagnostic = new_diagnostic_for_node(location, message, args);
         // Inlined `c.addDiagnostic`, so the discarded diagnostic can be returned.
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             return self.diagnostics.add(diagnostic).clone();
         }
         diagnostic

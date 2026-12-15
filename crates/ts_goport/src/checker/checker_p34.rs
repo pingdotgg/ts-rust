@@ -98,8 +98,6 @@ impl Checker {
             + u64::from(self.symbol_count)
             + u64::from(self.signature_count)
             + u64::from(self.total_instantiation_count)
-            + self.diagnostics.count as u64
-            + self.suggestion_diagnostics.count as u64
             + self.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
             + self.touches()
