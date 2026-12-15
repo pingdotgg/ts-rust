@@ -18,6 +18,9 @@ use crate::contentmapper::{
 };
 use crate::emitter::program_emit::EmitResult;
 use crate::execute::tsc::stdio;
+use crate::frontend::json::JsonError;
+use crate::frontend::json_ext::append_int;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::tsoptions::ParseConfigHost;
 use crate::frontend::vfs::Fs;
 use crate::fswatch::syscall::io_error_text;
@@ -222,6 +225,16 @@ pub enum ExitStatus {
     ProjectReferenceCycleOutputsSkipped = 4,
     NotImplemented = 5,
 }
+
+// A Go int type.
+impl Custom<Json> for ExitStatus {
+    const NAME: &'static str = "tsc.ExitStatus";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_int(enc, i64::from(self.code()));
+        Ok(())
+    }
+}
+goport_cell::shape_custom!(Json, ExitStatus);
 
 impl ExitStatus {
     /// The process exit code (Go `os.Exit(int(status))`).
@@ -554,7 +567,7 @@ pub fn spawn_process(
     })?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr = stderr_copy.map(|(stream, reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = crate::gostd::chan::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut &reader, &mut writer);
             let _ = done_tx.send(());
@@ -588,7 +601,7 @@ struct ChildProcess {
 #[cfg(unix)]
 struct ChildStderr {
     stream: std::os::unix::net::UnixStream,
-    done: std::sync::mpsc::Receiver<()>,
+    done: crate::gostd::chan::Receiver<()>,
 }
 
 #[cfg(unix)]
@@ -889,7 +902,7 @@ pub fn spawn_process(
     let child = spawned.map_err(|err| fork_exec_error(io_error_text(&err)))?;
     // Go copies a non-file `cmd.Stderr` on a goroutine.
     let stderr_done = stderr_copy.map(|(mut reader, mut writer)| {
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (done_tx, done) = crate::gostd::chan::channel();
         crate::core::GoThread::new().spawn(move || {
             let _ = std::io::copy(&mut reader, &mut writer);
             let _ = done_tx.send(());
@@ -914,7 +927,7 @@ struct ChildProcess {
     child: Mutex<Option<std::process::Child>>,
     stdin: Mutex<Option<Arc<std::io::PipeWriter>>>,
     stdout: std::io::PipeReader,
-    stderr_done: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    stderr_done: Mutex<Option<crate::gostd::chan::Receiver<()>>>,
     exit_code: Mutex<Option<i32>>,
 }
 

@@ -6,10 +6,10 @@
 
 use crate::prelude::*;
 
+use crate::gostd::chan::{Receiver, sync_channel};
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};

@@ -21,6 +21,7 @@ pub mod ids;
 pub mod index;
 pub mod list;
 pub mod map;
+pub mod shape;
 pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;

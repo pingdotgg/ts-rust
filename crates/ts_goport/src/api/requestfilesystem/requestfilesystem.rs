@@ -19,12 +19,12 @@ use super::pathtree::{
     RequestPathNodeRef, RequestSymlinkEntry, compose_request_paths, contains_file_ancestor, ensure,
     first_symlink, lookup, request_path_contains, walk_symlinks,
 };
-use crate::frontend::json::{JsonDecoder, JsonError, UnmarshalerFrom, json_unmarshal_decode};
-use crate::frontend::json_ext::{self, go_type_name, unmarshal_struct_fields};
+use crate::frontend::json_shape::Json;
 use crate::frontend::tspath;
 use crate::frontend::vfs::{self, Fs as _};
 use crate::gostd::{GoError, errors, strconv};
 use crate::project::{self, FileHandle as _};
+use goport_util::json_struct;
 use std::borrow::Cow;
 use std::time::SystemTime;
 
@@ -46,14 +46,7 @@ impl std::fmt::Display for Kind {
     }
 }
 
-impl UnmarshalerFrom for Kind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut s = String::new();
-        json_ext::unmarshal_string_as(dec, &mut s, &go_type_name::<Self>())?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, Kind, "requestfilesystem.Kind");
 
 // Go: api/requestfilesystem/requestfilesystem.go RequestDirectoryEntries
 // RequestDirectoryEntries is a cached directory listing. Entry names are
@@ -96,67 +89,23 @@ pub struct RequestFileSystem {
     pub removed_paths: Vec<String>,
 }
 
-// PORT: Go v2 default struct unmarshal of the tagged request structs. The api
-// only decodes them, so no marshalers are written.
-impl UnmarshalerFrom for RequestDirectoryEntries {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            "requestfilesystem.RequestDirectoryEntries",
-            |name, dec| {
-                match name {
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = RequestDirectoryEntries::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestDirectoryEntries {
+    files: "files" plain,
+    directories: "directories" plain,
+});
 
-impl UnmarshalerFrom for RequestSymlink {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestSymlink", |name, dec| {
-                match name {
-                    "target" => json_unmarshal_decode(dec, &mut self.target)?,
-                    "host" => json_unmarshal_decode(dec, &mut self.host)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestSymlink::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestSymlink {
+    target: "target" plain,
+    host: "host" omitempty,
+});
 
-impl UnmarshalerFrom for RequestFileSystem {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestFileSystem", |name, dec| {
-                match name {
-                    "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    "symlinks" => json_unmarshal_decode(dec, &mut self.symlinks)?,
-                    "removedPaths" => json_unmarshal_decode(dec, &mut self.removed_paths)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestFileSystem::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestFileSystem {
+    kind: "kind" plain,
+    files: "files" plain,
+    directories: "directories" omitempty,
+    symlinks: "symlinks" omitempty,
+    removed_paths: "removedPaths" omitempty,
+});
 
 /// Go map keys in sorted order (see `RequestFileSystem`).
 fn sorted_keys<V>(map: &FxHashMap<String, V>) -> Vec<&String> {

@@ -4,10 +4,12 @@
 
 use crate::prelude::*;
 
+use crate::frontend::packagejson as frontend_packagejson;
 use crate::frontend::vfs::osvfs_fs;
+use crate::scanner_util::go_string_bytes;
 
 use super::deps::OutputPathsHost;
-use super::packagejson::{self, InfoCacheEntry, PackageJson};
+use super::packagejson::{InfoCacheEntry, PackageJson};
 use super::symlinks::KnownSymlinks;
 use super::tspath;
 use super::types::ModuleSpecifierGenerationHost;
@@ -69,7 +71,7 @@ impl HostFsCache {
     fn frontend_package_json(
         &self,
         key: tspath::Path,
-        package_json: &crate::frontend::packagejson::PackageJson,
+        package_json: &frontend_packagejson::PackageJson,
     ) -> Arc<PackageJson> {
         if let Some(copy) = read(&self.frontend_package_jsons).get(&key) {
             return copy.clone();
@@ -158,15 +160,17 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
     if directory_exists && fs.file_exists(&package_json_path) {
         // Ignore error
         let (contents, _) = fs.read_file(&package_json_path);
-        let parsed = packagejson::parse(&crate::scanner_util::go_string_bytes(&contents));
+        let parsed = frontend_packagejson::parse(&go_string_bytes(&contents));
         let parseable = parsed.is_ok();
+        let contents = frontend_packagejson::PackageJson {
+            fields: parsed.unwrap_or_default(),
+            parseable,
+            ..Default::default()
+        };
         let result = InfoCacheEntry {
             package_directory: package_directory.to_string(),
             directory_exists: true,
-            contents: Some(Arc::new(PackageJson::new(
-                parsed.unwrap_or_default(),
-                parseable,
-            ))),
+            contents: Some(Arc::new(PackageJson::of_frontend(&contents))),
         };
         let result =
             crate::program::with_host_fs_cache(|cache| cache.set_package_json_info(key, result));

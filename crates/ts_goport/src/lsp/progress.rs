@@ -7,9 +7,9 @@
 
 use crate::lsp::prelude::*;
 
+use crate::gostd::chan::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use crate::gostd::context::Done;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 // Go: lsp/progress.go:13 progressEvent

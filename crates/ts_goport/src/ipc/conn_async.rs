@@ -466,7 +466,7 @@ impl AsyncConn {
             let write_err = self
                 .protocol
                 .borrow_mut()
-                .write_response(msg.id.as_ref(), Some(Box::new(snapshot)));
+                .write_response(msg.id.as_ref(), Some(AnyValue::new(snapshot)));
             if let Err(write_err) = write_err {
                 return Err(errors::errorf(
                     format!(
@@ -582,7 +582,7 @@ impl AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         // Create unique request ID
         self.seq.set(self.seq.get() + 1);
@@ -787,7 +787,7 @@ impl AsyncConn {
         ctx: &Context,
         id: &jsonrpc::ID,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
         reader: &RunReader,
         terminal: GoError,
     ) -> Result<JsonValue, GoError> {
@@ -837,7 +837,7 @@ impl AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let _ = ctx;
         let reader = self.reader.borrow().clone();
@@ -1225,17 +1225,12 @@ impl Conn for AsyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         AsyncConn::call(self, ctx, method, params)
     }
 
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError> {
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
         AsyncConn::notify(self, ctx, method, params)
     }
 }
@@ -1270,7 +1265,7 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             Ok(None)
         }
 
@@ -1340,7 +1335,7 @@ pub(crate) mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1348,7 +1343,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1356,7 +1351,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.response_err.clone().map_or(Ok(()), Err)
         }
@@ -1385,7 +1380,7 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             self.started.send(()).expect("started");
             let _ = self.release.recv();
             Ok(None)
@@ -1418,7 +1413,7 @@ pub(crate) mod tests {
             ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             self.contexts.send(ctx.clone()).expect("contexts");
             ctx.err().map_or(Ok(None), Err)
         }
@@ -1533,7 +1528,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_request(id, method, params)
         }
@@ -1541,7 +1536,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_notification(method, params)
         }
@@ -1549,7 +1544,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.0.write_response(id, result)
         }
@@ -1674,7 +1669,7 @@ pub(crate) mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1682,7 +1677,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -1690,7 +1685,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Err(self.response_err.clone())
         }
@@ -1787,8 +1782,8 @@ pub(crate) mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-            Ok(Some(Box::new(true)))
+        ) -> Result<Option<AnyValue>, GoError> {
+            Ok(Some(AnyValue::new(true)))
         }
 
         fn handle_notification(
@@ -2006,7 +2001,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             if self.write_request_panics {
                 panic!("write request panicked");
@@ -2017,7 +2012,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.queued.write_notification(method, params)
         }
@@ -2025,7 +2020,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.queued.write_response(id, result)
         }
@@ -2089,7 +2084,7 @@ pub(crate) mod tests {
             ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             let conn = self.conn.get().and_then(std::rc::Weak::upgrade);
             let conn = conn.expect("the connection is set");
             let err = conn
@@ -2198,7 +2193,7 @@ pub(crate) mod tests {
             ctx: &Context,
             method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             let done = |ctx: &Context| {
                 ctx.done()
                     .is_some_and(|done| done.wait_timeout(Duration::from_secs(1)))
@@ -2319,7 +2314,7 @@ pub(crate) mod tests {
                     self.notes.send(note).expect("notes");
                     return Ok(None);
                 }
-                _ => return Ok(Some(Box::new(true))),
+                _ => return Ok(Some(AnyValue::new(true))),
             }
             let conn = conn();
             if method == "late" {
@@ -2368,7 +2363,7 @@ pub(crate) mod tests {
             &mut self,
             id: Option<&jsonrpc::ID>,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_request(id, method, params)
         }
@@ -2376,7 +2371,7 @@ pub(crate) mod tests {
         fn write_notification(
             &mut self,
             method: &str,
-            params: Option<Box<dyn AnyValue>>,
+            params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_notification(method, params)
         }
@@ -2384,7 +2379,7 @@ pub(crate) mod tests {
         fn write_response(
             &mut self,
             id: Option<&jsonrpc::ID>,
-            result: Option<Box<dyn AnyValue>>,
+            result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             self.inner.write_response(id, result)
         }

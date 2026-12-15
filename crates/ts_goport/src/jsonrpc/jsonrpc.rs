@@ -4,21 +4,13 @@
 //! that can be shared between LSP and other JSON-RPC based protocols.
 //!
 //! PORT: Go marshals the tagged structs by reflection (JSON v2 default
-//! rules); each one has a hand-written `MarshalerTo` / `UnmarshalerFrom`
-//! here. Go `MarshalJSON` / `UnmarshalJSON` methods are kept as
-//! `marshal_json` / `unmarshal_json` and the trait impls call them.
+//! rules); here `json_struct!` gives their fields. Go `MarshalJSON` /
+//! `UnmarshalJSON` methods are kept as `marshal_json` / `unmarshal_json` and
+//! the `Custom` impls call them.
 
-use crate::jsonrpc::prelude::*;
-
-use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_marshal, json_unmarshal,
-    json_unmarshal_decode,
-};
-use crate::frontend::json_ext::{
-    AnyValue, JsonValue, LspAny, marshal_field, marshal_field_omitzero, marshal_opt_field,
-    unmarshal_any_interface, unmarshal_struct_fields, write_object_end, write_object_start,
-    write_value,
-};
+use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_marshal, json_unmarshal};
+use crate::frontend::json_ext::{AnyValue, JsonValue, LspAny, write_value};
+use crate::frontend::json_shape::{Custom, Json};
 use crate::gostd::{GoError, errors};
 use std::sync::LazyLock;
 
@@ -50,19 +42,19 @@ pub static ERR_INVALID_JSONRPC_VERSION: LazyLock<GoError> =
     LazyLock::new(|| errors::new("invalid JSON-RPC version"));
 
 // Go v2 calls MarshalJSON and writes its output with WriteValue.
-impl MarshalerTo for JSONRPCVersion {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for JSONRPCVersion {
+    const NAME: &'static str = "jsonrpc.JSONRPCVersion";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let data = self
             .marshal_json()
             .map_err(|e| JsonError { message: e.error() })?;
         write_value(enc, &data)
     }
-}
 
-// Go v2 calls UnmarshalJSON with the raw value (`null` included).
-// A method error gets the v2 wrapping (`unmarshal_json_method_error`).
-impl UnmarshalerFrom for JSONRPCVersion {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    // Go v2 calls UnmarshalJSON with the raw value (`null` included).
+    // A method error gets the v2 wrapping (`unmarshal_json_method_error`).
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data).map_err(|e| {
             crate::frontend::json_ext::unmarshal_json_method_error(
@@ -73,6 +65,7 @@ impl UnmarshalerFrom for JSONRPCVersion {
         })
     }
 }
+goport_cell::shape_custom!(Json, JSONRPCVersion);
 
 // Go: jsonrpc.go:32 ID
 /// ID represents a JSON-RPC message ID, which can be either a string or integer.
@@ -176,26 +169,27 @@ impl std::fmt::Display for ID {
 }
 
 // Go v2 calls MarshalJSON and writes its output with WriteValue.
-impl MarshalerTo for ID {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ID {
+    const NAME: &'static str = "jsonrpc.ID";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let data = self
             .marshal_json()
             .map_err(|e| JsonError { message: e.error() })?;
         write_value(enc, &data)
     }
-}
 
-// Go v2 calls UnmarshalJSON with the raw value. A `*ID` field handles
-// `null` in the pointer arshaler (`Option<ID>`).
-// A method error gets the v2 wrapping (`unmarshal_json_method_error`).
-impl UnmarshalerFrom for ID {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    // Go v2 calls UnmarshalJSON with the raw value. A `*ID` field handles
+    // `null` in the pointer arshaler (`Option<ID>`).
+    // A method error gets the v2 wrapping (`unmarshal_json_method_error`).
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data).map_err(|e| {
             crate::frontend::json_ext::unmarshal_json_method_error(data, "jsonrpc.ID", e.error())
         })
     }
 }
+goport_cell::shape_custom!(Json, ID);
 
 // Go: jsonrpc.go:92 IntegerOrString
 /// IntegerOrString is a helper type for creating IDs.
@@ -246,35 +240,11 @@ impl std::fmt::Display for ResponseError {
     }
 }
 
-impl MarshalerTo for ResponseError {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "code", &self.code)?;
-        marshal_field(enc, &mut first, "message", &self.message)?;
-        marshal_opt_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for ResponseError {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "jsonrpc.ResponseError", |name, dec| {
-            match name {
-                "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                "message" => json_unmarshal_decode(dec, &mut self.message)?,
-                "data" => json_unmarshal_decode(dec, &mut self.data)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ResponseError::default();
-        }
-        Ok(())
-    }
-}
+crate::json_struct!("jsonrpc" ResponseError {
+    code: "code" plain,
+    message: "message" plain,
+    data: "data" omitzero,
+});
 
 // Go: jsonrpc.go:120
 // Standard JSON-RPC error codes.
@@ -341,124 +311,47 @@ impl Message {
     }
 }
 
-impl MarshalerTo for Message {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "jsonrpc", &self.jsonrpc)?;
-        marshal_opt_field(enc, &mut first, "id", &self.id)?;
-        marshal_field_omitzero(enc, &mut first, "method", &self.method)?;
-        marshal_field_omitzero(enc, &mut first, "params", &self.params)?;
-        marshal_field_omitzero(enc, &mut first, "result", &self.result)?;
-        marshal_opt_field(enc, &mut first, "error", &self.error)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for Message {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "jsonrpc.Message", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "method" => json_unmarshal_decode(dec, &mut self.method)?,
-                "params" => json_unmarshal_decode(dec, &mut self.params)?,
-                "result" => json_unmarshal_decode(dec, &mut self.result)?,
-                "error" => json_unmarshal_decode(dec, &mut self.error)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = Message::default();
-        }
-        Ok(())
-    }
-}
+crate::json_struct!("jsonrpc" Message {
+    jsonrpc: "jsonrpc" plain,
+    id: "id" omitzero,
+    method: "method" omitzero,
+    params: "params" omitzero,
+    result: "result" omitzero,
+    error: "error" omitzero,
+});
 
 // Go: jsonrpc.go:175 RequestMessage
 /// RequestMessage is a convenience type for creating request/notification messages.
-/// PORT: Go `Params any` is `Option<Box<dyn AnyValue>>` (`None` is nil).
+/// PORT: Go `Params any` is `Option<AnyValue>` (`None` is nil).
 #[derive(Debug, Default)]
 pub struct RequestMessage {
     pub jsonrpc: JSONRPCVersion,
     pub id: Option<ID>,
     pub method: String,
-    pub params: Option<Box<dyn AnyValue>>,
+    pub params: Option<AnyValue>,
 }
 
-impl MarshalerTo for RequestMessage {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "jsonrpc", &self.jsonrpc)?;
-        marshal_opt_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "method", &self.method)?;
-        marshal_opt_field(enc, &mut first, "params", &self.params)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for RequestMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "jsonrpc.RequestMessage", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "method" => json_unmarshal_decode(dec, &mut self.method)?,
-                "params" => unmarshal_any_interface(dec, &mut self.params)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = RequestMessage::default();
-        }
-        Ok(())
-    }
-}
+crate::json_struct!("jsonrpc" RequestMessage {
+    jsonrpc: "jsonrpc" plain,
+    id: "id" omitzero,
+    method: "method" plain,
+    params: "params" omitzero,
+});
 
 // Go: jsonrpc.go:183 ResponseMessage
 /// ResponseMessage is a convenience type for creating response messages.
-/// PORT: Go `Result any` is `Option<Box<dyn AnyValue>>` (`None` is nil).
+/// PORT: Go `Result any` is `Option<AnyValue>` (`None` is nil).
 #[derive(Debug, Default)]
 pub struct ResponseMessage {
     pub jsonrpc: JSONRPCVersion,
     pub id: Option<ID>,
-    pub result: Option<Box<dyn AnyValue>>,
+    pub result: Option<AnyValue>,
     pub error: Option<ResponseError>,
 }
 
-impl MarshalerTo for ResponseMessage {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "jsonrpc", &self.jsonrpc)?;
-        marshal_opt_field(enc, &mut first, "id", &self.id)?;
-        marshal_opt_field(enc, &mut first, "result", &self.result)?;
-        marshal_opt_field(enc, &mut first, "error", &self.error)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for ResponseMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "jsonrpc.ResponseMessage", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "result" => unmarshal_any_interface(dec, &mut self.result)?,
-                "error" => json_unmarshal_decode(dec, &mut self.error)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ResponseMessage::default();
-        }
-        Ok(())
-    }
-}
+crate::json_struct!("jsonrpc" ResponseMessage {
+    jsonrpc: "jsonrpc" plain,
+    id: "id" omitzero,
+    result: "result" omitzero,
+    error: "error" omitzero,
+});

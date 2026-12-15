@@ -7,10 +7,10 @@
 //! can borrow the caller's locals, as Go closures do.
 
 use crate::frontend::prelude::*;
+use crate::gostd::chan::{Receiver, SyncSender, TrySendError};
 use crate::gostd::{Context, GoError};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 
 // Go: core/workgroup.go:11 WorkGroup
 pub trait WorkGroup<'a> {

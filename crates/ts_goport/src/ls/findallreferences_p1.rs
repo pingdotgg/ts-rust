@@ -1199,7 +1199,7 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_references,
-            Some(start_search::<ReferencesSearch>),
+            Some(on_search_thread::<ReferencesSearch>),
             combine_references,
             false, /*isRename*/
             false, /*implementations*/
@@ -1222,7 +1222,7 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_references,
-            Some(start_search::<ReferencesSearch>),
+            Some(on_search_thread::<ReferencesSearch>),
             combine_references,
             false, /*isRename*/
             false, /*implementations*/
@@ -1693,7 +1693,7 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_implementations,
-            Some(start_search::<ImplementationsSearch>),
+            Some(on_search_thread::<ImplementationsSearch>),
             combine_implementations,
             false, /*isRename*/
             true,  /*implementations*/
@@ -1717,7 +1717,7 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_implementations,
-            Some(start_search::<ImplementationsSearch>),
+            Some(on_search_thread::<ImplementationsSearch>),
             combine_implementations,
             false, /*isRename*/
             true,  /*implementations*/

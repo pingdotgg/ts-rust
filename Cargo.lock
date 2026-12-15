@@ -145,6 +145,7 @@ dependencies = [
 name = "goport_lsproto"
 version = "7.0.0-dev"
 dependencies = [
+ "goport_cell",
  "goport_util",
  "indexmap",
  "rustc-hash",
@@ -633,6 +634,7 @@ name = "ts_goport"
 version = "7.0.0-dev"
 dependencies = [
  "flate2",
+ "goport_cell",
  "goport_core",
  "goport_lsproto",
  "goport_util",

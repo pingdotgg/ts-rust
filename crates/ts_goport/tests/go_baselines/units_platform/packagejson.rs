@@ -1,41 +1,14 @@
 //! Go: `internal/packagejson/{expected,exportsorimports,jsonvalue,packagejson}_test.go`.
 //!
 //! PORT: Go unmarshals into local structs by reflection. Here each local
-//! struct implements `UnmarshalerFrom` with `decode_struct`, the JSON v2
-//! struct rules the tests need (names match exactly, unknown members are
-//! skipped). Go `OrderedMap.GetOrZero` is `get(..).cloned().unwrap_or_default()`.
+//! struct has a `json_struct!` table (names match exactly, unknown members
+//! are skipped). Go `OrderedMap.GetOrZero` is `get(..).cloned().unwrap_or_default()`.
 
 use rustc_hash::FxHashMap;
-use ts_goport::frontend::json::{
-    JsonDecoder, JsonError, JsonToken, UnmarshalerFrom, json_unmarshal, json_unmarshal_decode,
-};
+use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::packagejson::{
     self, ContentMapperFields, Expected, ExportsOrImports, JSONValue, JSONValueType, JsonAny,
 };
-
-/// Decodes one JSON object; `field` decodes the member `name` and returns
-/// `None` for a member the struct does not have.
-fn decode_struct(
-    dec: &mut JsonDecoder<'_>,
-    mut field: impl FnMut(&str, &mut JsonDecoder<'_>) -> Option<Result<(), JsonError>>,
-) -> Result<(), JsonError> {
-    match dec.read_token()? {
-        JsonToken::BeginObject => {}
-        JsonToken::Null => return Ok(()),
-        other => panic!("expected an object, got {other:?}"),
-    }
-    while dec.peek_kind() != b'}' {
-        let JsonToken::String(name) = dec.read_token()? else {
-            unreachable!("object member names are strings")
-        };
-        match field(&name, dec) {
-            Some(result) => result?,
-            None => dec.skip_value()?,
-        }
-    }
-    dec.read_token()?;
-    Ok(())
-}
 
 // Go: expected_test.go:14 packageJson
 // PORT: Go `Expected[any]` for "exports" is `Expected<String>`: the Rust
@@ -49,17 +22,9 @@ struct ExpectedPackageJson {
     main: Expected<String>,
 }
 
-impl UnmarshalerFrom for ExpectedPackageJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "name" => Some(json_unmarshal_decode(dec, &mut self.name)),
-            "version" => Some(json_unmarshal_decode(dec, &mut self.version)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            "main" => Some(json_unmarshal_decode(dec, &mut self.main)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct ExpectedPackageJson {
+    name: "name" plain, version: "version" plain, exports: "exports" plain, main: "main" plain,
+});
 
 // Go: expected_test.go:11 TestExpected
 #[test]
@@ -93,15 +58,9 @@ struct Exports {
     exports: ExportsOrImports,
 }
 
-impl UnmarshalerFrom for Exports {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "imports" => Some(json_unmarshal_decode(dec, &mut self.imports)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct Exports {
+    imports: "imports" plain, exports: "exports" plain,
+});
 
 fn get_or_zero<V: Clone + Default>(map: &indexmap::IndexMap<String, V>, key: &str) -> V {
     map.get(key).cloned().unwrap_or_default()
@@ -169,20 +128,10 @@ struct JsonValuePackageJson {
     not_present: JSONValue,
 }
 
-impl UnmarshalerFrom for JsonValuePackageJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        decode_struct(dec, |name, dec| match name {
-            "private" => Some(json_unmarshal_decode(dec, &mut self.private)),
-            "false" => Some(json_unmarshal_decode(dec, &mut self.false_)),
-            "name" => Some(json_unmarshal_decode(dec, &mut self.name)),
-            "version" => Some(json_unmarshal_decode(dec, &mut self.version)),
-            "exports" => Some(json_unmarshal_decode(dec, &mut self.exports)),
-            "imports" => Some(json_unmarshal_decode(dec, &mut self.imports)),
-            "notPresent" => Some(json_unmarshal_decode(dec, &mut self.not_present)),
-            _ => None,
-        })
-    }
-}
+goport_util::json_struct!(struct JsonValuePackageJson {
+    private: "private" plain, false_: "false" plain, name: "name" plain, version: "version" plain,
+    exports: "exports" plain, imports: "imports" plain, not_present: "notPresent" plain,
+});
 
 fn value_str(v: &JSONValue) -> Option<&str> {
     match &v.value {

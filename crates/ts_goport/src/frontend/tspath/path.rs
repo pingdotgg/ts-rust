@@ -15,6 +15,8 @@ use std::borrow::Cow;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Path(pub String);
 
+goport_cell::shape_newtype!(crate::frontend::json_shape::Json, Path, "tspath.Path");
+
 impl Path {
     pub fn as_str(&self) -> &str {
         &self.0

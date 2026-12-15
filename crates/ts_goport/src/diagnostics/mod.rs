@@ -17,8 +17,14 @@ pub use effect_catalog::EFFECT_CATALOG;
 /// is printed ("Unhandled diagnostic category").
 // PORT: a newtype with associated consts, so `Category::Error` reads as the
 // Go `diagnostics.CategoryError`.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Category(pub i32);
+
+goport_cell::shape_newtype!(
+    crate::frontend::json_shape::Json,
+    Category,
+    "diagnostics.Category"
+);
 
 #[allow(non_upper_case_globals)]
 impl Category {

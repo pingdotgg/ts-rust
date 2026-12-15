@@ -158,7 +158,7 @@ pub fn wait_for_background_releases() {
 /// program version (`POOLS`).
 struct CheckerPool {
     #[cfg(not(target_family = "wasm"))]
-    workers: Vec<std::sync::mpsc::Sender<Job>>,
+    workers: Vec<crate::gostd::chan::Sender<Job>>,
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
     /// wasm has one thread: the checkers stay on the loading thread, and
@@ -272,7 +272,7 @@ struct EmitPool {
 pub struct EmitPoolSender {
     jobs: Arc<Mutex<VecDeque<Job>>>,
     /// One message for each job in `jobs`.
-    ready: std::sync::mpsc::Sender<()>,
+    ready: crate::gostd::chan::Sender<()>,
     /// Each sender and each job holds the token. `send_checker_barrier` puts
     /// a value in it and gives the pool a new one, so the value drops when
     /// the emits that started before have ended.
@@ -308,7 +308,7 @@ impl EmitPoolSender {
         f: impl FnOnce() -> R + Send + 'static,
         push: fn(&mut VecDeque<Job>, Job),
     ) -> EmitPoolJob<R> {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = crate::gostd::chan::channel();
         let token = Arc::clone(&self.token);
         let job: Job = Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -388,7 +388,7 @@ pub fn set_emit_threads(count: Option<usize>) {
 #[cfg(not(target_family = "wasm"))]
 fn create_emit_pool(count: usize) -> EmitPool {
     let jobs: Arc<Mutex<VecDeque<Job>>> = Arc::default();
-    let (ready, receiver) = std::sync::mpsc::channel();
+    let (ready, receiver) = crate::gostd::chan::channel();
     let receiver = Arc::new(Mutex::new(receiver));
     let threads = (0..count)
         .map(|index| {
@@ -445,7 +445,7 @@ pub fn emit_pool_enabled() -> bool {
 /// Where the result of a job on the emit pool arrives (`EmitPoolSender`).
 pub struct EmitPoolJob<R>(JobReceiver<R>);
 
-impl<R> EmitPoolJob<R> {
+impl<R: 'static> EmitPoolJob<R> {
     /// Waits for the job. `Err` holds the payload of its panic.
     pub fn join(self) -> std::thread::Result<R> {
         #[cfg(not(target_family = "wasm"))]
@@ -499,7 +499,7 @@ type JobResult<R> = std::thread::Result<R>;
 
 /// Where the result of a job arrives (`send_thread_job`, `job_result`).
 #[cfg(not(target_family = "wasm"))]
-type JobReceiver<R> = std::sync::mpsc::Receiver<JobResult<R>>;
+type JobReceiver<R> = crate::gostd::chan::Receiver<JobResult<R>>;
 
 /// wasm: the result of a job, which ran when it was sent
 /// (`send_thread_job`). With no channel, the module has no channel code
@@ -508,7 +508,7 @@ type JobReceiver<R> = std::sync::mpsc::Receiver<JobResult<R>>;
 pub struct JobReceiver<R>(R);
 
 /// Waits for the result of a job (native), or takes it (wasm).
-fn job_result<R>(receiver: JobReceiver<R>) -> JobResult<R> {
+fn job_result<R: 'static>(receiver: JobReceiver<R>) -> JobResult<R> {
     #[cfg(not(target_family = "wasm"))]
     return receiver.recv().expect("checker thread stopped");
     #[cfg(target_family = "wasm")]
@@ -2616,7 +2616,7 @@ fn fast_cost_split(np: &crate::frontend::compiler::NewProgram, count: usize) -> 
 fn start_checkers(count: usize) -> CheckerPool {
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
-            let (sender, receiver) = std::sync::mpsc::channel::<Job>();
+            let (sender, receiver) = crate::gostd::chan::channel::<Job>();
             let seed = WorkerSeed::take();
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
@@ -2788,7 +2788,7 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = crate::gostd::chan::channel();
     with_pool(|pool| {
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
@@ -2835,7 +2835,7 @@ fn send_thread_job<R: Send + 'static>(
 }
 
 /// Waits for a job result. A panic in the job continues on this thread.
-fn wait_job<R>(receiver: JobReceiver<R>) -> R {
+fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
     match job_result(receiver) {
         Ok(value) => value,
         Err(payload) => std::panic::resume_unwind(payload),
@@ -2844,7 +2844,7 @@ fn wait_job<R>(receiver: JobReceiver<R>) -> R {
 
 /// Waits for every job, then returns the results in order. The first
 /// panic, in job order, continues on this thread after all jobs end.
-fn wait_jobs<R>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
+fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
@@ -2910,7 +2910,7 @@ pub enum CheckerJob<R> {
     Inline(R),
 }
 
-impl<R> CheckerJob<R> {
+impl<R: 'static> CheckerJob<R> {
     /// Waits for the result. A panic in the job continues on this thread.
     pub fn wait(self) -> R {
         match self {
@@ -4657,7 +4657,7 @@ pub fn send_on_checker_threads_for_files<R: Send + 'static>(
 /// The jobs of `send_on_checker_threads_for_files`, one per file.
 pub struct PendingCheckerJobs<R>(Vec<CheckerJob<R>>);
 
-impl<R> PendingCheckerJobs<R> {
+impl<R: 'static> PendingCheckerJobs<R> {
     /// Waits for every job, then returns the results in file order. The
     /// first panic, in file order, continues on this thread after all jobs
     /// end (as `wait_jobs`).

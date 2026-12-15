@@ -111,7 +111,7 @@ impl Handler for FreeAfterMessage {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let _message = self.enter();
         self.inner.handle_request(ctx, method, params)
     }
@@ -306,7 +306,7 @@ mod server_tests {
                 _ctx: &Context,
                 _method: &str,
                 _params: JsonValue,
-            ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+            ) -> Result<Option<AnyValue>, GoError> {
                 Ok(None)
             }
             fn handle_notification(

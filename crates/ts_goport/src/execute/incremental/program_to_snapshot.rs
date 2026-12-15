@@ -452,7 +452,7 @@ fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
     single_threaded: bool,
-) -> std::sync::mpsc::Receiver<String> {
+) -> crate::gostd::chan::Receiver<String> {
     let texts: Vec<FileText> = files
         .iter()
         .map(|&file| {
@@ -471,7 +471,7 @@ fn start_text_hashes(
             }
         })
         .collect();
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = crate::gostd::chan::channel();
     let hash_texts = move || {
         for text in texts {
             // A send fails only when the loop stopped (it panicked).
