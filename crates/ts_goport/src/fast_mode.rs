@@ -20,15 +20,14 @@
 //!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
-//! counts included, stays Go's. Fast mode changes the counts. What a checker
-//! of Go says about a file can depend on the files that it checked before, and
-//! here these change from run to run. So the checkers follow rules that make
-//! an answer independent of them (`checker/shared_rules.rs`), and a file for
-//! which no rule can do that is checked again by a new checker
-//! (`program/fast_check.rs`). The diagnostics are the same on every run. They
-//! can differ from the default mode only in a program where Go gives another
-//! answer with another `--checkers` value or another order of the files or
-//! statements.
+//! counts included, stays Go's. Fast mode changes the counts, and they change
+//! from run to run. What a checker of Go says about a file can depend on the
+//! files that it checked before, and here these change too. So a checker sees
+//! where they decide a result (`checker/shared_rules.rs`), and a new checker
+//! checks that file again (`program/fast_check.rs`). The diagnostics are the
+//! same on every run. They can differ from the default mode only in a program
+//! where Go gives another answer with another `--checkers` value or another
+//! order of the files.
 //!
 //! `GOPORT_FAST_SPLIT=random:<seed>` gives the files to the checkers in a
 //! random order (`random_split`). Tests use it.

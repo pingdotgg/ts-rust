@@ -149,10 +149,11 @@ Three switches make some projects faster. They are off by default.
   process can use (CPU affinity and cgroup limits). The checkers share out the files while they
   check, so no checker waits while there is work. The output is the same on every run and on every
   machine, and it is the output without `--fast`. It can differ only in a program where Go itself
-  gives another answer with another `--checkers` value or another order of the files or statements
-  (zod, below). A file whose answer can depend on the files before it is checked again by a new
-  checker. When a small program has such a file, or a large program has many, the whole program is
-  checked again as in the default mode, and the run takes longer than one without `--fast`.
+  gives another answer with another `--checkers` value or another order of the files (zod, below).
+  The counts of `--extendedDiagnostics` change from run to run. A file whose answer can depend on
+  the files before it is checked again by a new checker. When a limit of Go (such as TS2589) decides
+  in a small program, or in many files of a large one, the whole program is checked again as in the
+  default mode, and the run takes longer than one without `--fast`.
   `--fast` is an option of the compiler command line only (as in Go, `-b` must come
   first). `GOPORT_FAST=1` also turns on fast mode in the language server (`--lsp`) and the API
   server (`--api`). There and with `-b`, each checker keeps the files of Go's split, so the
