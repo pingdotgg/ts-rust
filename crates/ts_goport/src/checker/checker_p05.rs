@@ -1171,6 +1171,7 @@ impl Checker {
                 result.set_members(self.get_members(t));
                 result.set_properties(self.get_properties(t));
                 result.set_has_given_members(true);
+                self.keep_sources(result, t, TypeId::NIL, 0);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {

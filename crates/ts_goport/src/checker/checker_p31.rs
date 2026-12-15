@@ -335,6 +335,7 @@ impl Checker {
             &resolved.construct_signatures(),
             &resolved.index_infos(),
         );
+        self.keep_sources(regular, t, TypeId::NIL, 0);
         regular.set_flags(resolved.flags());
         regular.set_object_flags(
             regular.object_flags() | resolved.object_flags().without(ObjectFlags::FRESH_LITERAL),

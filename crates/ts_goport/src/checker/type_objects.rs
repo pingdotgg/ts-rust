@@ -45,6 +45,20 @@ heap_struct! {
     }
 }
 
+heap_struct! {
+    /// PORT: no Go type. From what the checker made an object type.
+    pub struct MadeFrom: (12) {
+        /// The left type of a spread, or the type before it was widened,
+        /// made regular or lost some members.
+        left, set_left: TypeId = 0;
+        /// The right type of a spread, or nil.
+        right, set_right: TypeId = 4;
+        /// The number of the type among those that one call of
+        /// `getSpreadType` or `getRestType` made from unions, or 0.
+        place, set_place: u32 = 8;
+    }
+}
+
 /// Fields that only some kinds have. They are separate from `heap_struct!`
 /// above because the size of the object depends on the kind.
 macro_rules! kind_fields {
@@ -121,6 +135,10 @@ kind_fields! {
     /// (`get_object_type_instantiation`). KINDS: Object,
     /// InstantiationExpression, Mapped, ReverseMapped.
     instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36;
+
+    /// PORT: no Go field. From what the checker made this type and its
+    /// members (`compare_made_types`), or nil. KINDS: Object.
+    made_from, set_made_from: MadeFrom = 60;
 
     // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
     /// Type parameters (outer + local + thisType).

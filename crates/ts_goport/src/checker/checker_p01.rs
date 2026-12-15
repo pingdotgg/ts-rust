@@ -1238,6 +1238,10 @@ pub struct Checker {
     pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
     /// The number of types that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
+    /// The number of types that this call of `get_spread_type` or
+    /// `get_rest_type` has made (`MadeFrom::place`).
+    pub(crate) made_types: u32,
+    pub(crate) order_log: Option<Box<crate::checker::order_log::OrderLog>>,
     /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
@@ -1635,6 +1639,8 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             shared_rules: crate::checker::shared_rules::SharedRules::from_env(),
             start_type_count: 0,
+            made_types: 0,
+            order_log: crate::checker::order_log::from_env(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             instantiations: CacheKeyMap::default(),

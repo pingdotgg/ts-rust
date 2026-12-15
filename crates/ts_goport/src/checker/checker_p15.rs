@@ -566,6 +566,22 @@ impl Checker {
     // Go: checker/checker.go:13638 getSpreadType
     pub fn get_spread_type(
         &mut self,
+        left: TypeId,
+        right: TypeId,
+        symbol: SymbolId,
+        object_flags: ObjectFlags,
+        readonly: bool,
+    ) -> TypeId {
+        let outer = std::mem::take(&mut self.made_types);
+        let result = self.get_spread_type_worker(left, right, symbol, object_flags, readonly);
+        self.made_types = outer;
+        result
+    }
+
+    /// `get_spread_type` for one member of a union: the types that it makes
+    /// count on (`MadeFrom::place`).
+    fn get_spread_type_worker(
+        &mut self,
         mut left: TypeId,
         mut right: TypeId,
         symbol: SymbolId,
@@ -590,7 +606,7 @@ impl Checker {
         if left.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(left, &mut |c: &mut Checker, t: TypeId| {
-                    c.get_spread_type(t, right, symbol, object_flags, readonly)
+                    c.get_spread_type_worker(t, right, symbol, object_flags, readonly)
                 });
             }
             return self.error_type;
@@ -599,7 +615,7 @@ impl Checker {
         if right.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(right, &mut |c: &mut Checker, t: TypeId| {
-                    c.get_spread_type(left, t, symbol, object_flags, readonly)
+                    c.get_spread_type_worker(left, t, symbol, object_flags, readonly)
                 });
             }
             return self.error_type;
@@ -631,7 +647,7 @@ impl Checker {
                     let mut new_types = types.to_vec();
                     let last = new_types.len() - 1;
                     new_types[last] =
-                        self.get_spread_type(last_left, right, symbol, object_flags, readonly);
+                        self.get_spread_type_worker(last_left, right, symbol, object_flags, readonly);
                     return self.get_intersection_type(&new_types);
                 }
             }
@@ -713,6 +729,8 @@ impl Checker {
             spread_index_infos.push(info);
         }
         let spread = self.new_anonymous_type(symbol, members, &[], &[], &spread_index_infos);
+        let place = self.next_made_place();
+        self.keep_sources(spread, left, right, place);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL
@@ -897,6 +915,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(first_type);
         let spread = self.new_anonymous_type(first_type.symbol(), members, &[], &[], &index_infos);
+        self.keep_sources(spread, first_type, TypeId::NIL, 0);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL

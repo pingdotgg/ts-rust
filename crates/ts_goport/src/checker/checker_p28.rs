@@ -69,6 +69,25 @@ impl Checker {
         t
     }
 
+    /// Keeps from what the checker made `t` (`compare_made_types`,
+    /// `highest_part`).
+    pub fn keep_sources(&self, t: TypeId, left: TypeId, right: TypeId, place: u32) {
+        if self.shared_rules.type_order || self.shared_rules.heights {
+            let made_from = MadeFrom::alloc(&self.heap);
+            made_from.set_left(left);
+            made_from.set_right(right);
+            made_from.set_place(place);
+            t.set_made_from(made_from);
+        }
+    }
+
+    /// The number of the next type of a spread or rest
+    /// (`MadeFrom::place`).
+    pub fn next_made_place(&mut self) -> u32 {
+        self.made_types += 1;
+        self.made_types
+    }
+
     // Go: checker/checker.go:25676 tryCreateTypeReference
     pub fn try_create_type_reference(
         &mut self,
@@ -1073,6 +1092,7 @@ impl Checker {
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
         let (mut type_set, includes, ordered) = self.add_types_to_union(types);
+        self.log_union(&type_set);
         // PERF: the set before the reductions, for `types_not_in_named_unions`.
         let mut full_set = TypeSet::new();
         if ordered && origin.is_nil() && includes.intersects(TypeFlags::UNION) {

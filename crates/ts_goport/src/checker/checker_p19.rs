@@ -82,6 +82,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(t);
         let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &index_infos);
+        self.keep_sources(result, t, TypeId::NIL, 0);
         result.set_object_flags(t.object_flags());
         result
     }

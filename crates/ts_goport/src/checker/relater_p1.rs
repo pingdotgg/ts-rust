@@ -2041,6 +2041,20 @@ impl Checker {
             {
                 of(t.target()).max(self.mapper_height(t.mapper().m1()))
             }
+            // An object literal is made after the types of its properties.
+            TypeKind::Object if t.has_given_members() => {
+                let properties = self.layout_properties(t).into_iter();
+                let values = properties.map(|p| self.given_type_of_property(p));
+                let infos = t.index_infos().into_iter().map(|info| info.value_type());
+                let from = t.made_from();
+                let sources = if from.is_nil() {
+                    [TypeId::NIL; 2]
+                } else {
+                    [from.left(), from.right()]
+                };
+                let parts = values.chain(infos).chain(sources);
+                parts.map(of).max().unwrap_or(0)
+            }
             TypeKind::Object | TypeKind::InstantiationExpression | TypeKind::Mapped => {
                 of(t.target()).max(self.mapper_height(t.mapper()))
             }
@@ -2125,6 +2139,7 @@ impl Checker {
     ) -> bool {
         debug_assert_eq!(stack.len(), ids.len());
         debug_assert!(probe_key == RecursionKey::NONE || probe_key == self.stack_recursion_key(t));
+        self.log_deep_scan(t, stack, max_depth, "relation");
         if stack.len() as i32 >= max_depth {
             let (identity, key) = if probe_key != RecursionKey::NONE {
                 let identity: Option<RecursionId> = probe_key.into();

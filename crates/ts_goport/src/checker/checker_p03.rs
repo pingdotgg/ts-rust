@@ -231,6 +231,7 @@ impl Checker {
             self.produce_deferred_diagnostics();
             self.reported_unreachable_nodes.clear();
             self.source_file_links(source_file).type_checked = true;
+            self.flush_order_log(source_file_file_name(source_file));
         }
         // Effect-TS/tsgo patch 002 runs the Effect rules inside the block above, before the
         // unused check. Their type queries can mark a symbol referenced (for example the
