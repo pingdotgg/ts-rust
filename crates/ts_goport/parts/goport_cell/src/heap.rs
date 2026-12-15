@@ -1136,7 +1136,18 @@ impl Drop for Pages {
             }
             #[cfg(target_pointer_width = "64")]
             {
-                region::release(at, pages as usize * PAGE);
+                // PERF: a release interrupts all threads of the process, and
+                // the next use of the pages costs faults. The small memory of
+                // one step (the nodes that the emit of a file makes) comes
+                // back soon, so it is cleared by hand. With 16 checkers the
+                // releases were a third of the CPU time of TypeORM.
+                if self.owner == 0 && pages <= FILL {
+                    for offset in (0..pages as usize * PAGE).step_by(8) {
+                        raw::store64(chunk, offset, 0);
+                    }
+                } else {
+                    region::release(at, pages as usize * PAGE);
+                }
                 give_pages(chunk / PAGE_UNITS, pages);
             }
             chunk = before;
