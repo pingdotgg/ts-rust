@@ -13,6 +13,9 @@ struct ObjectLiteralBuildState {
     in_destructuring_pattern: bool,
     properties_table: SymbolTable,
     properties_array: Vec<SymbolId>,
+    /// A name in `properties_table` is reserved: the name of a member is
+    /// missing, or an accessor has a computed one.
+    has_reserved_name: bool,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -199,6 +202,7 @@ impl Checker {
             in_destructuring_pattern,
             properties_table,
             properties_array: Vec::new(),
+            has_reserved_name: false,
             object_flags: ObjectFlags::FRESH_LITERAL,
             pattern_with_computed_properties: false,
             has_computed_string_property: false,
@@ -401,7 +405,10 @@ impl Checker {
                     }
                 }
             } else {
-                st.properties_table.set(&self.heap, member.name(), member);
+                let name = member.name();
+                st.has_reserved_name |=
+                    name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED;
+                st.properties_table.set(&self.heap, name, member);
             }
             st.properties_array.push(member);
         }
@@ -473,8 +480,9 @@ impl Checker {
         }
         // Each member has its own entry, in the order of the literal. In a JS
         // file a member can have another declaration.
-        let in_order =
-            st.properties_table.slots() == st.properties_array.len() && !is_in_js_file(node);
+        let in_order = st.properties_table.slots() == st.properties_array.len()
+            && !st.has_reserved_name
+            && !is_in_js_file(node);
         let result = self.new_anonymous_type_ex(
             node.symbol(),
             st.properties_table,
