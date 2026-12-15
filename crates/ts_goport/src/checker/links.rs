@@ -578,12 +578,15 @@ impl Checker {
     // a write does: no node id reaches output. Nil has no links.
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
+    // Who finds no symbol gets it and links it, or reports an error. So a
+    // missing symbol is no `lazy::touch`. Each check of a name links one.
     #[inline]
     pub fn linked_symbol(&self, node: Node) -> SymbolId {
         SymbolId::of(self.links.node_symbols.get(node.known_id()))
     }
 
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
+        lazy::overwrites(self.linked_symbol(node), symbol);
         self.links
             .node_symbols
             .set(&self.heap, node.id(), symbol.bits());
@@ -592,20 +595,30 @@ impl Checker {
     /// Go `typeNodeLinks.Get(node).resolvedType`.
     #[inline]
     pub fn linked_type(&self, node: Node) -> TypeId {
-        TypeId::of(self.links.node_types.get(node.known_id()))
+        lazy::seen(TypeId::of(self.links.node_types.get(node.known_id())))
     }
 
     pub fn link_type(&mut self, node: Node, t: TypeId) {
+        lazy::replaces(self.linked_type(node), t);
         self.links.node_types.set(&self.heap, node.id(), t.bits());
     }
 
     /// Go `signatureLinks.Get(node).resolvedSignature`.
     #[inline]
     pub fn linked_signature(&self, node: Node) -> SignatureId {
-        SignatureId::of(self.links.node_signatures.get(node.known_id()))
+        let signature = SignatureId::of(self.links.node_signatures.get(node.known_id()));
+        // The marker of a resolution that runs now is no value.
+        if signature.is_nil() || signature == self.resolving_signature {
+            lazy::touch();
+        }
+        signature
     }
 
     pub fn link_signature(&mut self, node: Node, signature: SignatureId) {
+        let old = self.linked_signature(node);
+        if old != self.resolving_signature {
+            lazy::replaces(old, signature);
+        }
         self.links
             .node_signatures
             .set(&self.heap, node.id(), signature.bits());

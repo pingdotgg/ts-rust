@@ -12,6 +12,7 @@ use crate::contentmapper::{
 use crate::frontend::prelude::*;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
+use crate::switch::OfThreads;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
@@ -69,6 +70,8 @@ pub struct FileLoader {
     pub root_tasks: Vec<SubTask>,
     /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
     pub root_diagnostics: Vec<Rc<ProcessingDiagnostic>>,
+    /// The root files from this index on got no stat (`missing_listed_root`).
+    first_listed_root: usize,
 
     pub total_file_count: Cell<i32>,
     pub lib_file_count: Cell<i32>,
@@ -84,7 +87,7 @@ pub struct FileLoader {
 
     /// The resolution cache that `resolver` shares with the parse workers
     /// (`SharedResolutionCache`), when the program shares one.
-    pub shared_resolution: Option<Arc<SharedResolutionCache>>,
+    pub shared_resolution: Option<OfThreads<SharedResolutionCache>>,
     /// The lookup logs of the worker answers that the load took
     /// (`FileLoad`), by the address of each log: each is noted once
     /// (`note_worker_logs`). The shared cache holds every such log during the
@@ -280,6 +283,7 @@ pub fn process_all_program_files(
             root_files.len() + compiler_options.lib.as_ref().map_or(0, Vec::len),
         ),
         root_diagnostics: Vec::new(),
+        first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
         content_mapper_extensions: opts.config.content_mapper_extensions(),
@@ -355,7 +359,13 @@ pub fn process_all_program_files(
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
             let early = super::files_parser::early_shared_resolution(&loader);
-            roots_are_listed = early.is_some();
+            // A redirect of a project reference comes after Go's stat.
+            roots_are_listed = early.is_some()
+                && loader
+                    .opts
+                    .config
+                    .resolved_project_reference_paths()
+                    .is_empty();
             let shared = early.unwrap_or_default();
             resolver
                 .package_json_info_cache
@@ -366,7 +376,8 @@ pub fn process_all_program_files(
                 by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
-        } else if !single_threaded
+        } else if !cfg!(target_family = "wasm")
+            && !single_threaded
             && super::resolve_ahead::mode() != super::resolve_ahead::Mode::Off
             && workers_resolve_imports(&compiler_options)
             && !loader.opts.skip_module_resolution
@@ -397,13 +408,12 @@ pub fn process_all_program_files(
         )
     });
     // PERF: an early pool starts right after the config parse. So the glob
-    // listed its files just now, and Go's stat of each says that it exists.
-    // VS Code has 7,000: 10 ms.
-    let first_listed = if roots_are_listed {
-        root_files.len() - config.globbed_file_names().len()
-    } else {
-        root_files.len()
-    };
+    // listed its files just now, and a file that can be read needs no stat.
+    // The others get it later (`missing_listed_root`). VS Code has 7,000
+    // files: 10 ms.
+    if roots_are_listed {
+        loader.first_listed_root -= config.globbed_file_names().len();
+    }
     for (index, root_file) in root_files.iter().enumerate() {
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
@@ -411,7 +421,7 @@ pub fn process_all_program_files(
         loader.add_root_file_task(
             root_file,
             reference_text,
-            index >= first_listed,
+            index >= loader.first_listed_root,
             None,
             new_file_include_reason(
                 FileIncludeKind::ROOT_FILE,
@@ -942,6 +952,37 @@ impl FileLoader {
         self.root_tasks.push(root_task);
     }
 
+    /// The diagnostic of `task`, which has no file, when it is a root file
+    /// that got no stat (`first_listed_root`): the stat of
+    /// `add_root_file_task` comes now. A listed file is not always there: its
+    /// name can have a backslash or bytes that are not UTF-8, or its
+    /// directory allows no access.
+    // PORT: not in Go.
+    pub fn missing_listed_root(&self, task: &ParseTask) -> Option<Rc<ProcessingDiagnostic>> {
+        let reason = task.include_reason.as_ref()?;
+        let FileIncludeData::Index(index) = reason.data else {
+            return None;
+        };
+        let index = index as usize;
+        // A `FailedLookup` has its diagnostic already.
+        if task.kind != TaskKind::File
+            || reason.kind != FileIncludeKind::ROOT_FILE
+            || index < self.first_listed_root
+        {
+            return None;
+        }
+        let reference_text = self.opts.config.root_file_name_for_diagnostic(index);
+        let (_, diagnostic) =
+            self.get_source_file_from_reference(&task.normalized_file_path, reference_text, false);
+        diagnostic.map(|diagnostic| {
+            new_explaining_processing_diagnostic(
+                task.include_reason.clone(),
+                diagnostic.message,
+                diagnostic.args,
+            )
+        })
+    }
+
     // Go: fileloader.go:278 (*fileLoader).addAutomaticTypeDirectiveTasks
     pub fn add_automatic_type_directive_tasks(&mut self) {
         let containing_directory;
@@ -1321,7 +1362,7 @@ impl FileLoader {
         let key = Rc::as_ptr(mapper);
         if self.concurrent_transforms.borrow().contains_key(&key)
             || !self.host.prefetch_content_mapped()
-            || std::env::var_os("GOPORT_MAPPED_PREFETCH").is_some_and(|value| value == "0")
+            || crate::switch::var("GOPORT_MAPPED_PREFETCH").is_some_and(|value| value == "0")
         {
             return;
         }
@@ -3692,7 +3733,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         ));
         let a = format!("{}/src/a.ts", dir.to_string_lossy().replace('\\', "/"));
         *PANIC_IN_JOB.lock().unwrap() = Some(a.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
             let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "types": [],
@@ -3739,7 +3780,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             dir.to_string_lossy().replace('\\', "/")
         );
         *PANIC_IN_JOB.lock().unwrap() = Some(output.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
             let (processed, dir, _) =

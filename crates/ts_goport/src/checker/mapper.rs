@@ -434,7 +434,7 @@ impl Checker {
             if t == inference.type_parameter {
                 let fix = fixing && !inference.is_fixed;
                 // The inferred type can change until the inference is fixed.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 if fix {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.

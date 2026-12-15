@@ -2,8 +2,9 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 /// Go `func(*TypeParser, *checker.Checker, *ast.SourceFile) bool`. The
 /// checker is `tp.checker`.
@@ -120,7 +121,7 @@ impl TypeParser<'_> {
         }
 
         // Go `Cached(&tp.links.ReferenceSymbol, node, ..)`.
-        if let Some(&cached) = self.links().reference_symbol.try_get(node) {
+        if let Some(cached) = self.links().reference_symbol.try_get(node) {
             return cached;
         }
         let mut sym = self.get_symbol_at_location(node);
@@ -134,7 +135,7 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             sym = self.resolve_constant_alias_symbol(sym);
         }
-        *self.links().reference_symbol.get(node) = sym;
+        self.links().reference_symbol.set(node, sym);
         sym
     }
 

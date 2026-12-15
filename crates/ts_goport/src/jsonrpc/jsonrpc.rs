@@ -12,7 +12,7 @@ use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_marshal, j
 use crate::frontend::json_ext::{AnyValue, JsonValue, LspAny, write_value};
 use crate::frontend::json_shape::{Custom, Json};
 use crate::gostd::{GoError, errors};
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: jsonrpc.go:14 JSONRPCVersion
 /// JSONRPCVersion represents the JSON-RPC version field, always "2.0".

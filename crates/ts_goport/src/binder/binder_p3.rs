@@ -952,11 +952,13 @@ impl Binder<'_> {
         if !declarations.contains(&node) {
             // PERF: the checker asks for the modifiers and the deprecation of each property that is
             // used. These bits answer it without a read of the declarations.
-            let mut plain = if declarations.is_empty() {
-                CheckFlags::PLAIN_DECLARATIONS | CheckFlags::NO_DYNAMIC_MEMBERS
-            } else {
-                symbol.check_flags()
-            };
+            // The `prototype` of a class has no declaration, so another one cannot speak for it.
+            let mut plain =
+                if declarations.is_empty() && !symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
+                    CheckFlags::PLAIN_DECLARATIONS
+                } else {
+                    symbol.check_flags()
+                };
             // Only a variable has combined flags of other nodes.
             let (modifiers, flags) = if matches!(
                 node.kind(),

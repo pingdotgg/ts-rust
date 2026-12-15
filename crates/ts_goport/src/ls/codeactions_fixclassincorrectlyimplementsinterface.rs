@@ -12,7 +12,7 @@ use crate::ls::prelude::*;
 //   `Option<Box<dyn autoimport::ImportAdder>>` (w3 shape); helpers borrow it
 //   as `Option<&mut dyn autoimport::ImportAdder>`.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/codeactions_fixclassincorrectlyimplementsinterface.go:19 fixClassIncorrectlyImplementsInterfaceFixID
 const FIX_CLASS_INCORRECTLY_IMPLEMENTS_INTERFACE_FIX_ID: &str =

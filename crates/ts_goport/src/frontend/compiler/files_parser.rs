@@ -5,13 +5,15 @@ use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
+use crate::switch::OfThreads;
+use goport_cell::once::OnceLock;
 use rustc_hash::FxBuildHasher;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
 
@@ -466,7 +468,7 @@ pub struct FilesParser {
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
     /// The parse workers whose loads this parser waits for.
-    workers: Option<Arc<PrefetchShared>>,
+    workers: Option<OfThreads<PrefetchShared>>,
     /// The hashes of the loaded paths in lower case.
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
@@ -606,7 +608,7 @@ impl FilesParser {
             CACHED_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
             workers = 0;
         }
-        if workers == 0 {
+        if workers == 0 || cfg!(target_family = "wasm") {
             if let Some(early) = early {
                 early.discard();
             }
@@ -682,7 +684,7 @@ impl FilesParser {
         let prefetch = PrefetchGuard::install(pool.shared.clone());
         // The OS can refuse every worker.
         if pool.workers > 0 {
-            self.workers = Some(Arc::clone(&pool.shared));
+            self.workers = Some(pool.shared.clone());
             // Only when the workers make whole loads. A content mapper sees
             // the order of the loads.
             self.in_order =
@@ -701,13 +703,13 @@ impl FilesParser {
         self.workers = None;
         // Closes the queue, then waits for the workers.
         drop(prefetch);
-        let shared = Arc::clone(&pool.shared);
+        let shared = pool.shared.clone();
         drop(pool);
         // The program keeps the lookups of the plain OS host's load for the
         // thread that finishes its symlink cache (`HostStatCache`). A `tsc
         // -b` host keeps its own (`CompilerHost::stat_cache`).
         if loader.host.is_plain_os_fs() && shared.stats.host.get().is_none() {
-            self.load_stats = Some(HostStatCache::Load(Arc::clone(&shared.stats)));
+            self.load_stats = Some(HostStatCache::Load(shared.stats.clone()));
         }
         // PERF: the state of the workers is freed beside the rest of the
         // load, as Go's GC frees it; this thread has the last reference now.
@@ -1292,11 +1294,11 @@ impl FilesParser {
                     if let Some(tasks_seen) = &mut self.tasks_seen_by_name_ignore_case {
                         let path_lower_case = self.parser.tasks[id].path.case_insensitive_key();
                         match tasks_seen.entry(path_lower_case) {
-                            std::collections::hash_map::Entry::Occupied(entry) => {
+                            hashbrown::hash_map::Entry::Occupied(entry) => {
                                 let seen = *entry.get();
                                 self.add_casing_diagnostic(seen, id, sub_task);
                             }
-                            std::collections::hash_map::Entry::Vacant(entry) => {
+                            hashbrown::hash_map::Entry::Vacant(entry) => {
                                 entry.insert(id);
                             }
                         }
@@ -1395,6 +1397,9 @@ impl FilesParser {
 
                     let Some(file) = file else {
                         // !!! sheetal file preprocessing diagnostic explaining getSourceFileFromReferenceWorker
+                        self.include_processor
+                            .processing_diagnostics
+                            .extend(loader.missing_listed_root(task));
                         self.missing_files
                             .push(task.normalized_file_path.as_str().to_string());
                         continue;
@@ -1641,7 +1646,7 @@ impl FileMaps {
             walk(&mut sink);
             return sink.maps;
         }
-        let (send, receive) = crate::gostd::chan::channel::<Vec<FileMapEntry>>();
+        let (send, receive) = goport_cell::channel::channel::<Vec<FileMapEntry>>();
         std::thread::scope(|scope| {
             let Some(maps) = crate::program::helper_thread(scope, "goport-collect", move || {
                 let mut maps = FileMaps::default();
@@ -1671,7 +1676,7 @@ impl FileMaps {
 struct FileMapSink {
     maps: FileMaps,
     batch: Vec<FileMapEntry>,
-    send: Option<crate::gostd::chan::Sender<Vec<FileMapEntry>>>,
+    send: Option<goport_cell::channel::Sender<Vec<FileMapEntry>>>,
 }
 
 impl FileMapSink {
@@ -1810,6 +1815,9 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 /// loading thread mostly waits for them. With one core it makes the loads
 /// itself. `GOPORT_PARSE_THREADS` sets it (0 turns prefetch off).
 pub(crate) fn prefetch_worker_count() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 0;
+    }
     if let Some(count) = parse_threads_from_env() {
         return count;
     }
@@ -1823,8 +1831,7 @@ pub(crate) fn prefetch_worker_count() -> usize {
 /// as many as the other parse workers. `GOPORT_MAPPED_THREADS` sets it.
 // PORT: not in Go (see `PrefetchJob::mapped`).
 fn mapped_worker_count() -> usize {
-    std::env::var("GOPORT_MAPPED_THREADS")
-        .ok()
+    crate::switch::var("GOPORT_MAPPED_THREADS")
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(prefetch_worker_count)
 }
@@ -1842,9 +1849,7 @@ fn extra_worker_count(large: bool) -> usize {
 
 /// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.
 fn parse_threads_from_env() -> Option<usize> {
-    std::env::var("GOPORT_PARSE_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    crate::switch::var("GOPORT_PARSE_THREADS").and_then(|value| value.parse().ok())
 }
 
 /// True when a program load on this thread starts parse workers
@@ -2126,7 +2131,7 @@ thread_local! {
 fn load_prep_enabled() -> bool {
     LOAD_PREP
         .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
+        .unwrap_or_else(|| crate::switch::var("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
 }
 
 #[cfg(test)]
@@ -2403,9 +2408,9 @@ struct WorkerResolveConfig {
     extra_extensions: Vec<String>,
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
-    shared: Option<Arc<SharedResolutionCache>>,
+    shared: Option<OfThreads<SharedResolutionCache>>,
     /// The package.json entries of `shared`. With `None`, those of the workers.
-    package_jsons: Arc<SharedInfoCache>,
+    package_jsons: OfThreads<SharedInfoCache>,
     /// The project references of the files in `redirects`: config name
     /// and options.
     references: Vec<(String, CompilerOptions)>,
@@ -2435,7 +2440,7 @@ impl WorkerResolveConfig {
     /// before the loader keeps it (`early_shared_resolution`).
     fn of_loader_with(
         loader: &FileLoader,
-        shared: Option<Arc<SharedResolutionCache>>,
+        shared: Option<OfThreads<SharedResolutionCache>>,
     ) -> Option<Self> {
         let options = loader.opts.config.compiler_options();
         // PORT: see `skip_module_resolution` and `create_module_resolver` in
@@ -2479,7 +2484,7 @@ impl WorkerResolveConfig {
             prep: shared.is_some() && load_prep_enabled(),
             package_jsons: shared
                 .as_ref()
-                .map_or_else(Arc::default, |shared| shared.package_jsons.clone()),
+                .map_or_else(OfThreads::default, |shared| shared.package_jsons.clone()),
             shared,
             references,
             redirects,
@@ -2499,7 +2504,7 @@ impl WorkerResolveConfig {
         {
             return None;
         }
-        let shared: Arc<SharedResolutionCache> = Arc::default();
+        let shared: OfThreads<SharedResolutionCache> = OfThreads::default();
         Some(WorkerResolveConfig {
             options: (**options).clone(),
             typings_location: String::new(),
@@ -2517,7 +2522,7 @@ impl WorkerResolveConfig {
     /// fields and the same shared resolution cache.
     fn same(&self, other: &Self) -> bool {
         let shared = match (&self.shared, &other.shared) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => OfThreads::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         shared
@@ -2550,7 +2555,7 @@ struct PrefetchShared {
     closed: AtomicBool,
     config: PrefetchConfig,
     /// The stat cache of the workers' file systems (`WorkerFs`).
-    stats: Arc<SharedStatCache>,
+    stats: OfThreads<SharedStatCache>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
     /// before the loader exists by an early pool with root jobs
     /// (`start_default_lib_prefetch`), which the loader takes only with an
@@ -2698,7 +2703,7 @@ pub fn prefetch_counts() -> PrefetchCounts {
 
 thread_local! {
     /// Set on the loading thread while parse workers run.
-    static PREFETCH: RefCell<Option<Arc<PrefetchShared>>> = const { RefCell::new(None) };
+    static PREFETCH: RefCell<Option<OfThreads<PrefetchShared>>> = const { RefCell::new(None) };
 
     /// Parse workers that `start_default_lib_prefetch` started before the
     /// loader exists. The next `FilesParser::parse` on this thread takes
@@ -2726,9 +2731,9 @@ impl PrefetchShared {
             exited: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
-            stats: Arc::new(SharedStatCache::default()),
+            stats: OfThreads::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
-            counts: std::env::var_os("GOPORT_PREFETCH_STATS").map(|_| {
+            counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
                 Mutex::new(PrefetchStats {
                     started: Some(std::time::Instant::now()),
                     ..PrefetchStats::default()
@@ -3062,7 +3067,7 @@ impl PrefetchShared {
 /// The parse workers of one program load and their jobs. Dropping it
 /// closes the queue and waits for the workers.
 struct PrefetchPool {
-    shared: Arc<PrefetchShared>,
+    shared: OfThreads<PrefetchShared>,
     /// The number of workers that started.
     workers: usize,
     /// True once the workers of content-mapped jobs started
@@ -3081,7 +3086,7 @@ struct PrefetchPool {
 impl PrefetchPool {
     fn start(config: PrefetchConfig, workers: usize) -> Self {
         let mut pool = Self {
-            shared: Arc::new(PrefetchShared::new(config)),
+            shared: OfThreads::new(PrefetchShared::new(config)),
             workers: 0,
             mapped_workers: false,
             handed: false,
@@ -3107,18 +3112,15 @@ impl PrefetchPool {
     }
 
     fn spawn_workers(&mut self, workers: usize, mapped_only: bool) {
-        // wasm32-wasip1 has no threads, so no worker can start. Saying so
-        // leaves the worker thread out of the wasm module.
-        if cfg!(target_family = "wasm") {
-            return;
-        }
         for _ in 0..workers {
             let shared = self.shared.clone();
             *lock(&self.shared.running) += 1;
             let spawned = std::thread::Builder::new()
                 .name("goport-parse".to_string())
                 .stack_size(crate::gostd::stack::max_stack_size())
-                .spawn(move || run_prefetch_worker(&shared, mapped_only));
+                .spawn(crate::core::thread_main(move || {
+                    run_prefetch_worker(&shared, mapped_only)
+                }));
             if spawned.is_err() {
                 // The parse is only less parallel.
                 *lock(&self.shared.running) -= 1;
@@ -3275,8 +3277,10 @@ pub fn start_default_lib_prefetch(
 /// False when `GOPORT_EARLY_ROOTS=0`: an early pool parses no root files
 /// (`start_default_lib_prefetch`). An A/B switch.
 fn early_roots_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0")
+    )
 }
 
 /// The shared resolution cache of the early pool of this thread, for the
@@ -3288,7 +3292,9 @@ fn early_roots_enabled() -> bool {
 /// loader makes a new cache. When `parse` stops a pool that gave its cache
 /// here, it waits for the workers (`PrefetchPool::discard`).
 // PORT: not in Go (see `start_default_lib_prefetch`).
-pub(crate) fn early_shared_resolution(loader: &FileLoader) -> Option<Arc<SharedResolutionCache>> {
+pub(crate) fn early_shared_resolution(
+    loader: &FileLoader,
+) -> Option<OfThreads<SharedResolutionCache>> {
     EARLY_POOL.with(|early| {
         let mut early = early.borrow_mut();
         let pool = early.as_ref()?;
@@ -3360,10 +3366,10 @@ fn bundled_lib_references(text: &'static str) -> Vec<&'static str> {
 
 /// Installs `PREFETCH` for the loading thread. Dropping it closes the
 /// queue, so the workers stop (also when the loader panics).
-struct PrefetchGuard(Arc<PrefetchShared>);
+struct PrefetchGuard(OfThreads<PrefetchShared>);
 
 impl PrefetchGuard {
-    fn install(shared: Arc<PrefetchShared>) -> Self {
+    fn install(shared: OfThreads<PrefetchShared>) -> Self {
         PREFETCH.with(|p| *p.borrow_mut() = Some(shared.clone()));
         Self(shared)
     }
@@ -4369,7 +4375,7 @@ impl SharedStatCache {
 /// shared stat cache.
 struct WorkerFs {
     fs: Rc<dyn Fs>,
-    stats: Arc<SharedStatCache>,
+    stats: OfThreads<SharedStatCache>,
 }
 
 impl Fs for WorkerFs {
@@ -4525,7 +4531,7 @@ impl LoaderStatFs {
 /// host does not read the pool of a host that never loaded. A flow that
 /// makes no host after it starts a pool leaves the pool to the next host
 /// on the thread, until a load takes the pool or a new pool replaces it.
-fn worker_stats(host: u64) -> Option<Arc<SharedStatCache>> {
+fn worker_stats(host: u64) -> Option<OfThreads<SharedStatCache>> {
     let shared = PREFETCH.with(|p| p.borrow().clone()).or_else(|| {
         EARLY_POOL.with(|early| {
             early
@@ -4610,7 +4616,7 @@ pub(crate) enum HostStatCache {
     /// They answer for the host: every answer is the OS answer, and the
     /// load writes no file. Empty for a load that made none that another
     /// thread can read (`empty`).
-    Load(Arc<SharedStatCache>),
+    Load(OfThreads<SharedStatCache>),
     /// The cache of the `tsc -b` host (`CompilerHost::stat_cache`).
     Build(Arc<BuildStatCache>),
 }
@@ -4621,7 +4627,7 @@ impl HostStatCache {
     /// `CachedFs`, which only the loading thread reads. A `HostStatFs` on
     /// it makes each lookup that it needs, once.
     pub(crate) fn empty() -> Self {
-        HostStatCache::Load(Arc::default())
+        HostStatCache::Load(OfThreads::default())
     }
 
     /// Lets go of these lookups. A load's lookups go to the free thread
@@ -4763,7 +4769,7 @@ mod host_stat_fs_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.to_string_lossy().replace('\\', "/");
         let gone = format!("{dir}/node_modules/gone");
-        let stats = Arc::new(SharedStatCache::default());
+        let stats = OfThreads::new(SharedStatCache::default());
         // The load found `gone`, which does not exist now: an answer from
         // the cache shows that no call was made.
         stats.nodes.insert_if_absent(&gone, Some((true, 0)));
@@ -4771,7 +4777,7 @@ mod host_stat_fs_tests {
             .own
             .realpath
             .insert_if_absent(&gone, format!("{dir}/real/gone"));
-        let fs = HostStatFs::new(HostStatCache::Load(Arc::clone(&stats)));
+        let fs = HostStatFs::new(HostStatCache::Load(stats.clone()));
         assert!(fs.directory_exists(&gone));
         assert!(!fs.file_exists(&gone));
         assert_eq!(fs.realpath(&gone), format!("{dir}/real/gone"));
@@ -5117,7 +5123,7 @@ mod stat_cache_tests {
     /// value of the path stays the loader's.
     #[test]
     fn stat_map_waiter_loads_itself() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         std::thread::scope(|scope| {
             let (started, on_start) = mpsc::channel();
@@ -5158,7 +5164,7 @@ mod stat_cache_tests {
         assert_eq!(map.get("p"), None);
         // On another thread, so that a lookup that waits for the slot
         // fails the test and does not stop it.
-        let (looked, on_look) = std::sync::mpsc::channel();
+        let (looked, on_look) = goport_cell::channel::channel();
         std::thread::spawn({
             let map = map.clone();
             move || looked.send((map.get_or_load("p", || 1), map.get_or_load("p", || 2)))
@@ -5174,7 +5180,7 @@ mod stat_cache_tests {
     /// stored, as Go's `Store` after `ClearCache`.
     #[test]
     fn stat_map_insert_after_clear() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         assert_eq!(map.get_or_load("p", || 1), 1);
         map.clear();
@@ -5220,7 +5226,7 @@ mod stat_cache_tests {
         }
         let first = new_host();
         let later = new_host();
-        let reads = |host| worker_stats(host).is_some_and(|got| Arc::ptr_eq(&got, &stats));
+        let reads = |host| worker_stats(host).is_some_and(|got| OfThreads::ptr_eq(&got, &stats));
         let read = [reads(before), reads(first), reads(later)];
         if let Some(pool) = EARLY_POOL.with(|early| early.borrow_mut().take()) {
             pool.discard();

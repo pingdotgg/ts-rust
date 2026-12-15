@@ -1,5 +1,5 @@
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Since ts#64457 Go generates the option maps into
 // tsoptions/declarations_generated.go (from tools/scripts/tsc/options.ts);
