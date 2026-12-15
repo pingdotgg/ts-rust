@@ -282,8 +282,16 @@ impl Checker {
     }
 
     // Go: checker/checker.go:2299 checkSourceElements
-    pub fn check_source_elements(&mut self, nodes: impl IntoIterator<Item = Node>) {
-        for node in nodes {
+    pub fn check_source_elements(
+        &mut self,
+        nodes: impl IntoIterator<Item = Node, IntoIter: DoubleEndedIterator>,
+    ) {
+        let mut nodes = nodes.into_iter();
+        while let Some(node) = if self.job.backwards {
+            nodes.next_back()
+        } else {
+            nodes.next()
+        } {
             if self.is_canceled() {
                 break;
             }
