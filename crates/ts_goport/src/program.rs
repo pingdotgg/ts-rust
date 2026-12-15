@@ -396,9 +396,10 @@ const MAX_EMIT_THREADS: usize = 32;
 /// checkers: +1.6% wall, +30 MiB). When the process may run on
 /// `WIDE_CORES` CPUs or more and they hold SMT siblings (fewer physical
 /// cores than CPUs), the pool gets the physical cores that the checkers do
-/// not use. `GOPORT_EMIT_THREADS` sets the count at any core count (same
-/// maximum); 0 turns the pool off, so every emit runs on the checker
-/// threads. `set_emit_threads` goes before it.
+/// not use. The programs that `tsc -b` compiles at the same time share these
+/// threads (`share_emit_threads`). `GOPORT_EMIT_THREADS` sets the count at any
+/// core count (same maximum); 0 turns the pool off, so every emit runs on the
+/// checker threads. `set_emit_threads` goes before it.
 // PERF (perf11 effecttail E9, dbook, effect emit, perf10 release tsgo, 30
 // paired rounds): at 32 threads (16 cores) a pool of 12 took 0.95% and
 // 1.25% less wall time than 32 (-7 to -9 ms, peak RSS -29 MiB); the 32
@@ -410,7 +411,7 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
+    let set = match SET_EMIT_THREADS.load(Ordering::Relaxed) {
         usize::MAX => crate::read_once!(Option<usize>, {
             crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
@@ -422,24 +423,36 @@ fn emit_thread_count() -> usize {
         if cores <= checkers {
             return 0;
         }
+        let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
         if cores >= WIDE_CORES
             && let Some(physical) = physical_core_count()
             && physical < cores
         {
-            return physical.saturating_sub(checkers);
+            return physical.saturating_sub(checkers).div_ceil(programs);
         }
-        cores
+        cores.div_ceil(programs)
     })
     .min(MAX_EMIT_THREADS)
 }
 
 /// What `set_emit_threads` set. `usize::MAX`: nothing.
-static TEST_EMIT_THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SET_EMIT_THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-/// For tests: sets the thread count of the emit pools that this process
-/// makes from now on, as `GOPORT_EMIT_THREADS` does. `None`: the default.
+/// Sets the thread count of the emit pools that this process makes from now
+/// on, as `GOPORT_EMIT_THREADS` does. `None`: the default. tsgo sets 0 under
+/// a memory limit, and tests set it.
 pub fn set_emit_threads(count: Option<usize>) {
-    TEST_EMIT_THREADS.store(count.unwrap_or(usize::MAX), Ordering::Relaxed);
+    SET_EMIT_THREADS.store(count.unwrap_or(usize::MAX), Ordering::Relaxed);
+}
+
+/// The programs that share the threads of `emit_thread_count`.
+static EMIT_PROGRAMS: AtomicUsize = AtomicUsize::new(1);
+
+/// The emit pools that this process makes from now on share the default
+/// thread count with the pools of `programs` programs in total. So `tsc -b`
+/// needs about as many threads as `tsc -p`, also under a process limit.
+pub fn share_emit_threads(programs: usize) {
+    EMIT_PROGRAMS.store(programs.max(1), Ordering::Relaxed);
 }
 
 /// Makes the emit pool of the current program with `count` threads.
