@@ -126,7 +126,7 @@ impl Emitter {
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
         let _trace = trace("emit", "path", true, || {
-            source_file_info(self.source_file).path().0.clone()
+            source_file_info(self.source_file).path().to_string()
         });
         // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
         // for both outputs, so the d.ts part sees what the JS transforms
@@ -196,7 +196,7 @@ impl Emitter {
     /// Go `tr.Push(tracing.PhaseEmit, "transformNodes", ..)`.
     fn trace_transform(&self) -> Option<crate::tracing::Pop> {
         trace("transformNodes", "path", false, || {
-            source_file_info(self.source_file).path().0.clone()
+            source_file_info(self.source_file).path().to_string()
         })
     }
 
@@ -912,7 +912,7 @@ pub fn get_script_transformers(
 // original. The program functions read parsed files only.
 pub fn parsed_source_file(file: Node) -> Node {
     if is_synthetic_node(file) {
-        return get_source_file_by_path(source_file_info(file).path().as_str());
+        return get_source_file_by_path(source_file_info(file).path());
     }
     file
 }

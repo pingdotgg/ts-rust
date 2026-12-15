@@ -68,7 +68,7 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
     let root = parse_source_file(
         &SourceFileParseOptions {
             file_name: FILE_NAME.to_string(),
-            path: Path(FILE_NAME.to_string()),
+            path: Path::from(FILE_NAME.to_string()),
             ..Default::default()
         },
         text,
@@ -89,7 +89,7 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
         FxHashMap::default(),
         host,
         Rc::new(resolver),
-        Rc::new(|f: &str| Path(f.to_string())),
+        Rc::new(|f: &str| Path::from(f.to_string())),
         Rc::new(|_: &dyn HasFileName, _: &str| {}),
     );
     (r, root)

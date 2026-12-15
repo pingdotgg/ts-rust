@@ -86,7 +86,7 @@ struct ToBuildInfo<'a> {
     build_info: BuildInfo,
     build_info_directory: String,
     compare_paths_options: ComparePathsOptions,
-    file_name_to_file_id: FxHashMap<String, BuildInfoFileId>,
+    file_name_to_file_id: FxHashMap<Path, BuildInfoFileId>,
     // PORT: Go keys this map by the ids joined with ","; the sorted id list
     // is the same key without the text.
     file_names_to_file_id_list_id: FxHashMap<Vec<BuildInfoFileId>, BuildInfoFileIdListId>,
@@ -107,7 +107,7 @@ impl ToBuildInfo<'_> {
     fn to_file_id(&mut self, path: &Path) -> BuildInfoFileId {
         let mut file_id = self
             .file_name_to_file_id
-            .get(path.as_str())
+            .get(path)
             .copied()
             .unwrap_or_default();
         if file_id.0 == 0 {
@@ -118,7 +118,7 @@ impl ToBuildInfo<'_> {
             let file_names = self.build_info.file_names.get_or_insert_with(Vec::new);
             file_names.push(name);
             file_id = BuildInfoFileId(file_names.len() as i32);
-            self.file_name_to_file_id.insert(path.0.clone(), file_id);
+            self.file_name_to_file_id.insert(path.clone(), file_id);
         }
         file_id
     }
@@ -325,7 +325,7 @@ impl ToBuildInfo<'_> {
             // made before is checked (none today: program paths are unique
             // and this is the first `to_file_id` caller). effect: about 650
             // files.
-            let made_before = self.file_name_to_file_id.contains_key(file_path.as_str());
+            let made_before = self.file_name_to_file_id.contains_key(&file_path);
             let file_id = self.to_file_id(&file_path);
             //  tryAddRoot(key, fileId);
             if made_before {

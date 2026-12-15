@@ -467,7 +467,7 @@ impl Checker {
             resolution_mode = get_default_resolution_mode_for_file(enclosing_file);
         }
         let cache_key = (
-            source_file_info(enclosing_file).path().0.clone(),
+            source_file_info(enclosing_file).path().clone(),
             resolution_mode,
         );
         let cached = {

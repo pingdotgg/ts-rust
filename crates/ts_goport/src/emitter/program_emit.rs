@@ -480,7 +480,7 @@ pub fn check_cannot_see_outputs() -> bool {
     // F3
     if output_dirs
         .iter()
-        .any(|dir| dir.0.split('/').any(|part| part == "node_modules"))
+        .any(|dir| dir.split('/').any(|part| part == "node_modules"))
     {
         return false;
     }

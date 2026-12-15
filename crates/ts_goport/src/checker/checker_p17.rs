@@ -349,9 +349,12 @@ impl Checker {
         // PERF: each name of `import { a, b } from "m"` asks for the module
         // of `"m"`. After a call that found it and reported its errors, a
         // second call would find the same module, and its errors are not
-        // kept (`DiagnosticsCollection::add`).
+        // kept (`DiagnosticsCollection::add`). Only from the same place: the
+        // resolution mode comes from `location` (`resolve_external_module`).
         if import_attributes_type.is_nil()
-            && let Some(&module) = self.resolved_specifiers.get(&module_reference_expression)
+            && let Some(&(from, module)) =
+                self.resolved_specifiers.get(&module_reference_expression)
+            && from == location
         {
             return self.get_merged_symbol(module);
         }
@@ -375,7 +378,7 @@ impl Checker {
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
         {
             self.resolved_specifiers
-                .insert(module_reference_expression, module);
+                .insert(module_reference_expression, (location, module));
         }
         module
     }
@@ -926,7 +929,7 @@ impl Checker {
             if is_resolved_p17(resolved_module) {
                 let rm = resolved_module.unwrap();
                 // ts#64159 (checker.go:15713): Go reads `ResolvedModule.ResolvedPath`.
-                let redirect = get_project_reference_from_source(rm.resolved_path.as_str());
+                let redirect = get_project_reference_from_source(&rm.resolved_path);
                 if let Some(redirect) = redirect.filter(|r| !r.output_dts.is_empty()) {
                     self.error(
                         error_node,

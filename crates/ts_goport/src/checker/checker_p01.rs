@@ -956,8 +956,9 @@ pub struct Checker {
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// The module symbol by the specifier node (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, SymbolId>,
+    /// By the specifier node: the last `location` and its module symbol
+    /// (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
     /// this JSX namespace and attributes type.
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
