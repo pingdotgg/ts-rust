@@ -17,7 +17,9 @@
 //!
 //! A `find_` method gives a nil handle when the struct does not exist, and
 //! a nil handle reads as zeros. The other methods make the struct, as Go
-//! `Get` does. All access is through the methods of `Checker` here.
+//! `Get` does. All access is through the methods of `Checker` here. Only
+//! the state of one checker, which checkers never share, goes out as a
+//! reference (`source_file_links`, `symbol_container_links`).
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
@@ -248,7 +250,7 @@ pub struct Links {
     /// Links with data that Rust owns. A record of the symbol or node has
     /// their place (`place_in`).
     source_files: Vec<SourceFileLinks>,
-    enum_members: Vec<EnumMemberLinks>,
+    enum_members: Vec<EvaluatorResult>,
     containers: Vec<ContainingSymbolLinks>,
 }
 
@@ -615,12 +617,21 @@ impl Checker {
             .get((place as usize).checked_sub(1)?)
     }
 
-    /// Go `enumMemberLinks.Get(member)`.
-    pub fn enum_member_links(&mut self, member: Node) -> &mut EnumMemberLinks {
+    /// Go `enumMemberLinks.Get(member).value`.
+    #[must_use]
+    pub fn enum_member_value(&self, member: Node) -> EvaluatorResult {
+        let place = find::<EnumMemberPlace>(self.node_chain(member)).place();
+        match place {
+            0 => EvaluatorResult::default(),
+            _ => self.links.enum_members[place as usize - 1].clone(),
+        }
+    }
+
+    pub fn set_enum_member_value(&mut self, member: Node, value: EvaluatorResult) {
         let place: EnumMemberPlace = self.node_record(member);
-        place_in(&mut self.links.enum_members, place.place(), |new| {
+        *place_in(&mut self.links.enum_members, place.place(), |new| {
             place.set_place(new);
-        })
+        }) = value;
     }
 
     /// Go `symbolContainerLinks.Get(symbol)`.
