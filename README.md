@@ -144,28 +144,24 @@ goes away when the port moves to a newer pin. tsc-rs 0.4.0 to 0.8.0 used the 202
 Four switches make some projects faster or use less memory. They are off by default.
 
 - **`--fast`** (or `GOPORT_FAST=1`) turns on the last two switches and more checkers. It runs one
-  checker per core, up to 16 and at most one per 32 source files, but never fewer than Go's 4
+  checker per core, up to 16 and fewer for a small program, but never fewer than Go's 4
   (`--checkers N` still sets the count, and `tsc -b` keeps 4). The cores are the ones that the
-  process can use (CPU affinity and cgroup limits), so N can be different on another machine.
-  Each file goes to the checker that Go's split gives it, so the output of `--fast` is the same on
-  every run and equals `tsgo --checkers N` for the chosen N, except where lazy members or the never
-  order change the work (see their bullets below). Where Go's output depends on N (zod, below),
-  the output of `--fast` can be different on another machine. `--fast` is an option of the
-  compiler command line only (as in Go, `-b` must come first). `GOPORT_FAST=1` also turns on fast
-  mode in the language server (`--lsp`) and the API server (`--api`). On 16 vCPU Blacksmith
+  process can use (CPU affinity and cgroup limits). The checkers share out the files while they
+  check, so no checker waits while there is work. What a checker reports about a file can depend
+  on the files that it checked before, also in Go (zod, below). When `--fast` sees a sign of that,
+  it checks the program again as the default mode does. So its output is the same on every run and
+  on every machine, and equal to the output without `--fast`, except where lazy members or the
+  never order change the work (see their bullets below). A run that checks again takes longer than
+  one without `--fast`. `--fast` is an option of the compiler command line only (as in Go, `-b`
+  must come first). `GOPORT_FAST=1` also turns on fast mode in the language server (`--lsp`) and
+  the API server (`--api`). There and with `-b`, each checker keeps the files of Go's split, so the
+  output equals `tsgo --checkers N` for the chosen N. On 16 vCPU Blacksmith
   runners (tsc-rs 0.6.0, the benchmark below), VS Code checks in 2.64 s instead of 4.81 s,
   Sentry in 2.97 s instead of 5.30 s and T3 Code `apps/server` in 2.78 s instead of 3.60 s.
   Across the six apps below, `--fast` is 2.90x the speed of `tsc` 7 against 2.10x for the
   default mode (geometric mean). The gain is small or zero on small projects. CPU time went up
   as much as 2.2x and peak memory as much as 1.9x in our 16-CPU measurements. On all 16
-  benchmark cases below, the diagnostics were the same as without `--fast`. On zod, TS2344 and
-  TS5115 errors in a type cycle can appear or go away, as in Go with more checkers.
-
-  `GOPORT_FAST_STEAL=1` (with `--fast`) also turns on work stealing: a checker that has checked
-  its own files takes unchecked files from the checker with the most work left. It can cut wall
-  time further on large projects and can cost time on small ones. A file can then go to a
-  different checker in each run. So where Go's output depends on which files share a checker,
-  the output can change from run to run (on zod it does).
+  benchmark cases below, the diagnostics were the same as without `--fast`.
 - **`--checkers 8`** (Go's option; the default is 4) runs 8 checkers. On an 8-core host, VS Code
   checks in 30% less time and mui in 23% less, but T3 Code server gains nothing. CPU time goes
   up 13% to 51% and peak memory 7% to 34%. The output is the same as Go's with `--checkers 8`.

@@ -114,10 +114,10 @@ fn project_201() -> Vec<(String, String)> {
 /// The default path: Go's 4 checkers on 201 source files, and the same
 /// `Symbols` count as with the fast parts set off. `--fast` and
 /// `GOPORT_FAST=1` start one checker per core, up to 16 and at most one per
-/// 32 source files (7), but never fewer than 4. At 4 checkers, `--fast`
-/// makes fewer symbols (lazy members). Each checker makes its own symbols,
-/// so only runs with the same count compare `Symbols`. The files of a checker
-/// change from run to run in fast mode, so two such runs do not compare it.
+/// 32 source files (7), but never fewer than 4. With one checker, `--fast`
+/// makes fewer symbols (lazy members). Each checker makes its own symbols, and
+/// in fast mode the files of a checker change from run to run, so only runs
+/// with one checker compare `Symbols` with those of `--fast`.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
@@ -136,8 +136,10 @@ fn fast_mode_is_off_by_default() {
     let fast = cores.clamp(4, 7);
     assert_eq!(run("flag", &["--fast"], &[]).0, fast);
     assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]).0, fast);
-    let (checkers, lazy_symbols) = run("flag-4", &["--fast", "--checkers", "4"], &[]);
-    assert_eq!(checkers, 4);
+    assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]).0, 4);
+    let (_, symbols) = run("default-1", &["--checkers", "1"], &[]);
+    let (checkers, lazy_symbols) = run("flag-1", &["--fast", "--checkers", "1"], &[]);
+    assert_eq!(checkers, 1);
     assert!(lazy_symbols < symbols, "{lazy_symbols} < {symbols}");
     fs::remove_dir_all(&dir).unwrap();
 }
