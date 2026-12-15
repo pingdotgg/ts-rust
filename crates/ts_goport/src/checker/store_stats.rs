@@ -21,6 +21,11 @@ pub(crate) struct Stats {
     /// The largest number of times. More than 3 is a fault: the values of the
     /// other threads must fit together.
     most_rounds: AtomicU64,
+    /// The lost computations that had changed older state. Then the statement
+    /// is lost, too (`Checker::changes_older`).
+    pub older_changes: AtomicU64,
+    /// The comparisons that found another answer (`Checker::lose`).
+    pub other_answers: AtomicU64,
     /// Errors that were taken back.
     pub undone_errors: AtomicU64,
     /// Values that were private at the end of the check of a file.
@@ -114,6 +119,11 @@ impl Stats {
             n(&STATS.statements),
             n(&STATS.rounds),
             n(&STATS.most_rounds),
+        );
+        eprintln!(
+            "store: lost after a change of older state: {}, with another answer: {}",
+            n(&STATS.older_changes),
+            n(&STATS.other_answers),
         );
         eprintln!("store: errors taken back: {}", n(&STATS.undone_errors));
         eprintln!("store: private at the end of a file: {}", n(&STATS.left));

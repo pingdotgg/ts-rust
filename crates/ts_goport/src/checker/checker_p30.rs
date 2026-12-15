@@ -109,7 +109,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        let _ = self.link_symbol(access_node, prop);
+                        self.link_property(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;
@@ -1504,8 +1504,7 @@ impl Checker {
             return self.set_final(slot, flags);
         }
         let frame = self.begin();
-        self.set_unfinished_cycle(slot, flags);
-        self.open_part();
+        self.show_cycle(slot, flags);
         if types
             .into_iter()
             .any(|t| self.is_empty_anonymous_object_type(t))
@@ -1690,8 +1689,7 @@ impl Checker {
             };
         }
         let frame = self.begin();
-        self.set_unfinished_cycle(slot, t);
-        self.open_part();
+        self.show_cycle(slot, t);
         let mut result = self.get_simplified_indexed_access_type_worker(t, writing);
         if result != t {
             // If the simplification is a union type that includes t, remove t from the type.

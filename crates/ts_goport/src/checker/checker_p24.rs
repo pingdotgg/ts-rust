@@ -1583,7 +1583,7 @@ impl Checker {
                 if let Some(default_declaration) = default_declaration {
                     default_type = self.get_type_from_type_node(default_declaration);
                 }
-                if self.has_mark(slot, self.resolving_default_type) {
+                if self.get_result(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
                     return self.settle(frame, slot, default_type);
                 }

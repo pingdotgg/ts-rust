@@ -1391,7 +1391,7 @@ impl Checker {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
             let frame = self.begin_fact(NodeType(node));
-            self.show_part(NodeType(node), self.circular_constraint_type);
+            self.show_cycle(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 return self.settle_part(frame, NodeType(node), self.error_type);
             }
@@ -1417,6 +1417,8 @@ impl Checker {
                 );
             }
             resolved_type = self.settle(frame, NodeType(node), resolved_type);
+        } else if resolved_type == self.circular_constraint_type {
+            self.cycle_decides();
         }
         resolved_type
     }
