@@ -1063,17 +1063,14 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:2895 DeclarationTransformer.getExpandoHostId
     // PORT: Go returns `ast.GetNodeId(mostOriginal)`. The Rust maps are keyed
-    // by `Node`, so this returns the node. `get_node_id` still runs for its
-    // id assignment side effect.
+    // by `Node`, so this returns the node.
     pub(crate) fn get_expando_host_id(&mut self, declaration: Node) -> Node {
         let root = if is_variable_declaration(declaration) {
             declaration.parent().parent()
         } else {
             declaration
         };
-        let original = self.emit_context.most_original(root);
-        let _ = get_node_id(original);
-        original
+        self.emit_context.most_original(root)
     }
 
     // Go: transformers/declarations/transform.go:2901 DeclarationTransformer.transformExpandoHost

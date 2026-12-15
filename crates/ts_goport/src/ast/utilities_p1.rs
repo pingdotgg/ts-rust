@@ -1,23 +1,17 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 1-905.
 
 use crate::prelude::*;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 // Atomic ids
 
-// PORT: Go's `nextNodeBlockId` has no port: node link stores give no node
-// ids (their ids reach no output).
-static NEXT_NODE_ID: AtomicU64 = AtomicU64::new(0);
+// PORT: `nextNodeId` and `nextNodeBlockId` have no port (`get_node_id`).
+/// The last id of `next_pattern_id`.
+static LAST_PATTERN_ID: AtomicU32 = AtomicU32::new(0);
 static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(0);
 /// Go `nextSymbolBlockId`: the start of the next block of symbol ids that a
 /// link store takes (`SymbolIdGenerator`).
 static NEXT_SYMBOL_BLOCK_ID: AtomicU32 = AtomicU32::new(0);
-
-/// The ids that `get_node_id` gave, by the low bits of the node. Go keeps
-/// the id in the node.
-static NODE_IDS: [Mutex<FxHashMap<Node, u64>>; 64] =
-    [const { Mutex::new(FxHashMap::with_hasher(rustc_hash::FxBuildHasher)) }; 64];
 
 // Go: ast/utilities.go:49 BlockIdOffset
 /// The first block id. A block id is always 15 digits long, and the text
@@ -31,13 +25,21 @@ const BLOCK_ID_SIZE: u32 = 256;
 const BLOCK_ID: u32 = 1 << 31;
 
 // Go: ast/utilities.go:24 GetNodeId
-// PORT: Go `ast.NodeId` is a `uint64`; returned here as `u64`.
+// PORT: Go gives a node its id, from a process counter, at the first call.
+// The handle of a node is already unique in the process (the id of a file
+// version is never used again), so it is the id here. All callers use the
+// id as a key; no id is printed. The one Go id that is in a symbol name is
+// `next_pattern_id`.
+#[inline]
 pub fn get_node_id(node: Node) -> u64 {
-    let mut ids = NODE_IDS[node.node_id().index() % NODE_IDS.len()]
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    *ids.entry(node)
-        .or_insert_with(|| NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed) + 1)
+    node.0
+}
+
+/// The id in the name of the symbol of an ambient module with a pattern and
+/// import attributes (binder.go:314), where Go writes `GetNodeId` of the
+/// attributes. This counts from 1 in bind order, as Go's node ids do there.
+pub fn next_pattern_id() -> u32 {
+    LAST_PATTERN_ID.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 // Go: ast/utilities.go:36 GetSymbolId

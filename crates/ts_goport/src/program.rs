@@ -1997,12 +1997,23 @@ impl BindThreads {
         // while they bind. A later seed (the checker pool) finds it built.
         // Go builds it on first use (program.go:2330).
         go_frontend::build_lazy_shared_state();
-        let mut bound = self.queue.run();
-        for thread in self.threads.drain(..) {
-            match thread.join() {
+        let own = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.queue.run()));
+        let mut bound = Vec::new();
+        let mut panic = None;
+        // Every thread ends before a panic goes on, so a later bind of these
+        // files does not run beside an old one.
+        let others = self.threads.drain(..).map(std::thread::JoinHandle::join);
+        for files in std::iter::once(own).chain(others) {
+            match files {
                 Ok(files) => bound.extend(files),
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => {
+                    panic.get_or_insert(payload);
+                }
             }
+        }
+        if let Some(payload) = panic {
+            drop(bound);
+            std::panic::resume_unwind(payload);
         }
         for file in bound {
             file.install();
@@ -5922,7 +5933,9 @@ mod tests {
                     .iter()
                     .map(|class| {
                         let id = crate::ast::get_symbol_id(class.symbol());
-                        (class.name().text().to_string(), id)
+                        let name = class.name();
+                        let name = if name.is_nil() { "" } else { name.text() };
+                        (name.to_string(), id)
                     })
                     .collect()
             })

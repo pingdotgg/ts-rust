@@ -1930,6 +1930,10 @@ impl Session {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
+        if !t.kind().is_reference() {
+            // Go's cast (`AsTypeReference`) is nil.
+            crate::core::go_nil_dereference();
+        }
 
         let type_args = setup.checker.borrow_mut().get_type_arguments_exported(t);
         if type_args.is_empty() {

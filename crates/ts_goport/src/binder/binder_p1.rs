@@ -919,7 +919,7 @@ impl Binder {
                     if attributes.is_some() {
                         return Name::from(format!(
                             "{INTERNAL_SYMBOL_NAME_PREFIX}\"{module_name}\"pattern@{}",
-                            get_node_id(attributes)
+                            next_pattern_id()
                         ));
                     }
                 }

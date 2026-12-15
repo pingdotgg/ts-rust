@@ -1351,7 +1351,9 @@ impl SymbolTableID {
     // Go: checker/symbolaccessibility.go:479 symbolTableIDFromLocals
     #[must_use]
     pub fn from_locals(node: Node) -> Self {
-        Self(Self::KIND_LOCALS.0 | get_node_id(node))
+        // The file id of a synthetic node (a fake scope) has its high bits
+        // set. Without the kind bits it is still no id of a file.
+        Self(Self::KIND_LOCALS.0 | get_node_id(node) & !Self::KIND_MASK.0)
     }
 
     // Go: checker/symbolaccessibility.go:483 symbolTableIDFromExports

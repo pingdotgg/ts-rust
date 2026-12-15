@@ -1506,23 +1506,6 @@ mod tests {
         .expect("the test thread ends");
     }
 
-    // A node of a dead version whose id the map forgot gets no new id: the
-    // id read panics (skeptic tripwire 1).
-    #[test]
-    #[should_panic(expected = "file version 4194301 is released")]
-    fn node_id_of_a_dead_file_version_panics() {
-        const DYING: usize = (1 << 22) - 3;
-        const OTHER: usize = DYING - 1;
-        let version = FileVersion::new(DYING);
-        let id = crate::ast::get_node_id(node(DYING));
-        drop(version);
-        // Before the next write the map still has the id.
-        assert_eq!(crate::ast::get_node_id(node(DYING)), id);
-        // This write forgets the ids of the dead version.
-        crate::ast::get_node_id(node(OTHER));
-        crate::ast::get_node_id(node(DYING));
-    }
-
     // A reader that finds a registry entry that does not upgrade (the
     // strong count is 0, but `Drop` has not put the id in `DEAD_FILES`
     // yet) panics, and does not read the id as no version (skeptic
