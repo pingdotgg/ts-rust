@@ -1,8 +1,9 @@
 //! Packs data that most runs do not read. `src/packed.rs` unpacks each pack
 //! in `OUT_DIR` on its first use:
-//! - `diagnostic_texts.bin` and `effect_texts.bin`: the texts of
+//! - `TYPESCRIPT_TEXTS_<n>.bin` and `EFFECT_TEXTS_<n>.bin`: the texts of
 //!   `src/diagnostics/catalog.rs` and `effect_catalog.rs`, in catalog order,
-//!   each ended by NUL.
+//!   each ended by NUL. `diagnostic_texts.rs` has the arrays of the packs, for
+//!   `src/diagnostics/mod.rs`.
 //! - `unicode.bin`: the categories, the scripts and the folding tables of
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
@@ -54,8 +55,7 @@ use unicode_tables::RangeTable;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    pack_diagnostic_texts("catalog.rs", "diagnostic_texts.bin");
-    pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
+    pack_diagnostic_texts();
     pack_unicode_tables();
     pack_scanner_tables();
     pack_property_names();
@@ -101,11 +101,37 @@ fn pack_libs() {
     write_out("libs.rs", index.as_bytes());
 }
 
-/// Packs the message texts of the generated `catalog` (`catalog_texts`).
-fn pack_diagnostic_texts(catalog: &str, out: &str) {
-    let source = read_source(&format!("diagnostics/{catalog}"));
-    let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
-    write_out(out, &pack(catalog_texts::catalog_texts(&source).as_bytes()));
+/// Packs the message texts of the generated catalogs (`catalog_texts`), at most
+/// 256 in each pack: a run that prints one message, such as `--version`, then
+/// unpacks 17 KB and not 154 KB (0.5 ms). The parts add 7 KB to the packs. LZMA
+/// loses more, and a wasm build is about size, so it has one pack.
+fn pack_diagnostic_texts() {
+    let mut arrays = String::new();
+    for (name, catalog) in [
+        ("TYPESCRIPT_TEXTS", "catalog.rs"),
+        ("EFFECT_TEXTS", "effect_catalog.rs"),
+    ] {
+        let source = read_source(&format!("diagnostics/{catalog}"));
+        let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
+        let texts = catalog_texts::catalog_texts(&source);
+        let texts: Vec<&str> = texts.split_inclusive('\0').collect();
+        let packs = if is_wasm() {
+            1
+        } else {
+            texts.len().div_ceil(256)
+        };
+        // `Catalog::text` divides the texts in the same way.
+        let packs = texts.chunks(texts.len().div_ceil(packs));
+        arrays += &format!("static {name}: [TextPack; {}] = [\n", packs.len());
+        for (i, texts) in packs.enumerate() {
+            write_out(&format!("{name}_{i}.bin"), &pack(texts.concat().as_bytes()));
+            arrays += &format!(
+                "    TextPack::new(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}_{i}.bin\"))),\n"
+            );
+        }
+        arrays += "];\n";
+    }
+    write_out("diagnostic_texts.rs", arrays.as_bytes());
 }
 
 fn pack_unicode_tables() {

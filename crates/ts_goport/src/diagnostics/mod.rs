@@ -205,8 +205,8 @@ impl Message {
             .map_or("", |index| catalog.key(index))
     }
 
-    /// The English text. The first read of an entry's text unpacks the texts
-    /// of its catalog.
+    /// The English text. The first read of an entry's text unpacks the pack
+    /// that has it.
     #[must_use]
     pub fn text(self) -> &'static str {
         if let Some(text) = self.own(|own| own.text) {
@@ -360,35 +360,51 @@ impl fmt::Display for FormatError {
 
 impl Error for FormatError {}
 
-/// A generated catalog and its packed texts.
+/// A generated catalog and its texts.
 struct Catalog {
     /// Sorted by code.
     messages: &'static [Message],
-    /// The texts in the order of `messages`, each ended by NUL, as
-    /// `parts/goport_util/build.rs` packed them.
-    packed_texts: &'static [u8],
-    texts: OnceLock<Vec<&'static str>>,
+    /// The texts in the order of `messages`: each pack has the same number of
+    /// texts, but the last one can have less.
+    packs: &'static [TextPack],
     /// The keys, each made on its first read.
     keys: OnceLock<Vec<OnceLock<String>>>,
 }
 
-static TYPESCRIPT: Catalog = Catalog::new(
-    &CATALOG,
-    include_bytes!(concat!(env!("OUT_DIR"), "/diagnostic_texts.bin")),
-);
-/// The Effect messages have their own texts, so a run without the Effect
-/// plugin does not unpack them.
-static EFFECT: Catalog = Catalog::new(
-    &EFFECT_CATALOG,
-    include_bytes!(concat!(env!("OUT_DIR"), "/effect_texts.bin")),
-);
+/// The texts of some messages, each ended by NUL, as
+/// `parts/goport_util/build.rs` packed them.
+struct TextPack {
+    packed: &'static [u8],
+    texts: OnceLock<Vec<&'static str>>,
+}
+
+// `TYPESCRIPT_TEXTS` and `EFFECT_TEXTS`, the packs of the two catalogs.
+include!(concat!(env!("OUT_DIR"), "/diagnostic_texts.rs"));
+
+static TYPESCRIPT: Catalog = Catalog::new(&CATALOG, &TYPESCRIPT_TEXTS);
+static EFFECT: Catalog = Catalog::new(&EFFECT_CATALOG, &EFFECT_TEXTS);
+
+impl TextPack {
+    const fn new(packed: &'static [u8]) -> Self {
+        Self {
+            packed,
+            texts: OnceLock::new(),
+        }
+    }
+
+    fn text(&self, index: usize) -> &'static str {
+        self.texts.get_or_init(|| {
+            let texts: &'static str = unpack(self.packed).leak();
+            texts.split_terminator('\0').collect()
+        })[index]
+    }
+}
 
 impl Catalog {
-    const fn new(messages: &'static [Message], packed_texts: &'static [u8]) -> Self {
+    const fn new(messages: &'static [Message], packs: &'static [TextPack]) -> Self {
         Self {
             messages,
-            packed_texts,
-            texts: OnceLock::new(),
+            packs,
             keys: OnceLock::new(),
         }
     }
@@ -409,12 +425,8 @@ impl Catalog {
     }
 
     fn text(&self, index: usize) -> &'static str {
-        self.texts.get_or_init(|| {
-            let texts: &'static str = unpack(self.packed_texts).leak();
-            let texts: Vec<&'static str> = texts.split_terminator('\0').collect();
-            assert_eq!(texts.len(), self.messages.len(), "a text for each message");
-            texts
-        })[index]
+        let texts_per_pack = self.messages.len().div_ceil(self.packs.len());
+        self.packs[index / texts_per_pack].text(index % texts_per_pack)
     }
 
     fn key(&'static self, index: usize) -> &'static str {
