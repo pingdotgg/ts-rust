@@ -34,15 +34,6 @@ impl<K: std::hash::Hash + Eq, V: Clone> MultiMap<K, V> {
         self.m.get(key).cloned().unwrap_or_default()
     }
 
-    /// Go `MultiMap.Has`.
-    pub(crate) fn has<Q>(&self, key: &Q) -> bool
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: std::hash::Hash + Eq + ?Sized,
-    {
-        self.m.contains_key(key)
-    }
-
     /// Go `MultiMap.Len`.
     pub(crate) fn len(&self) -> usize {
         self.m.len()
@@ -71,8 +62,6 @@ pub(crate) struct ExternalModuleInfo {
 // Go: transformers/moduletransforms/externalmoduleinfo.go:25 externalModuleInfoCollector
 struct ExternalModuleInfoCollector<'a> {
     source_file: Node,
-    #[allow(dead_code)]
-    compiler_options: &'a CompilerOptions,
     emit_context: &'a EmitContext,
     resolver: &'a dyn TransformReferenceResolver,
     unique_exports: FxHashSet<String>,
@@ -83,13 +72,11 @@ struct ExternalModuleInfoCollector<'a> {
 // Go: transformers/moduletransforms/externalmoduleinfo.go:35 collectExternalModuleInfo
 pub(crate) fn collect_external_module_info(
     source_file: Node,
-    compiler_options: &CompilerOptions,
     emit_context: &EmitContext,
     resolver: &dyn TransformReferenceResolver,
 ) -> ExternalModuleInfo {
     let c = ExternalModuleInfoCollector {
         source_file,
-        compiler_options,
         emit_context,
         resolver,
         unique_exports: FxHashSet::default(),

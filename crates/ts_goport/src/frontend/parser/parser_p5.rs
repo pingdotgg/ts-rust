@@ -602,8 +602,8 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:5947 newNodeList
-    // PORT: Go sets `list.Loc` after `NewNodeList`. Rust lists are immutable
-    // once created, so the factory takes the range at creation.
+    // PORT: Go sets `list.Loc` after `NewNodeList`. Here the factory takes
+    // the range.
     pub fn new_node_list(&mut self, loc: TextRange, nodes: &[Node]) -> NodeList {
         let loc = self.jsdoc_tail_range(loc);
         self.factory.new_node_list_with_loc(nodes, loc)
@@ -1358,11 +1358,18 @@ pub fn is_reserved_word(token: SyntaxKind) -> bool {
 // Go: parser/parser.go:6451 attachFileToDiagnostics
 // PORT: Go sets the file on shared diagnostic pointers and returns the same
 // slice. Rust diagnostics are owned, so the vector is taken and returned.
-pub fn attach_file_to_diagnostics(mut diagnostics: Vec<Diagnostic>, file: Node) -> Vec<Diagnostic> {
-    for d in &mut diagnostics {
-        d.set_file(file);
-        for r in &mut d.related_information {
-            r.set_file(file);
+pub fn attach_file_to_diagnostics(
+    mut diagnostics: Vec<Diagnostic>,
+    file: Node,
+    file_name: &str,
+) -> Vec<Diagnostic> {
+    if !diagnostics.is_empty() {
+        let name = Name::from(file_name).as_str();
+        for d in &mut diagnostics {
+            d.set_file(file, name);
+            for r in &mut d.related_information {
+                r.set_file(file, name);
+            }
         }
     }
     diagnostics
@@ -1791,30 +1798,20 @@ impl<'a> Parser<'a> {
     // PORT: Go `fallthrough` from the Parameter, PropertyDeclaration and
     // MethodDeclaration case (first switch) and from the class and function
     // case (second switch) is written as a shared follow-up block.
-    // PERF: parsefast2. A node flag read is a store access here. A node
-    // gets JAVA_SCRIPT_FILE only from the context flags, which have it for
-    // the whole parse of a JS file (`initialize_state`) and never in another
-    // parse, so a non-JS parse returns with no read. That test is inline;
-    // the rest of the check is out of line.
     #[inline]
     pub fn check_js_syntax(&mut self, node: Node) -> Node {
-        if !self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE) {
-            debug_assert!(!node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE));
-            return node;
-        }
-        self.check_js_syntax_in_js_file(node)
-    }
-
-    /// `check_js_syntax` in the parse of a JS file.
-    #[inline(never)]
-    fn check_js_syntax_in_js_file(&mut self, node: Node) -> Node {
-        if !node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
-            || node
+        if node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
+            && !node
                 .flags()
                 .intersects(NodeFlags::JS_DOC | NodeFlags::REPARSED)
         {
-            return node;
+            self.check_js_node_syntax(node);
         }
+        node
+    }
+
+    /// `check_js_syntax` of a node that was written in a JS file.
+    fn check_js_node_syntax(&mut self, node: Node) {
         let kind = node.kind();
         let mut check_signature_or_type = false;
         match kind {
@@ -2051,7 +2048,6 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        node
     }
 }
 

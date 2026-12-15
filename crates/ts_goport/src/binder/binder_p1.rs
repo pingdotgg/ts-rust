@@ -1385,7 +1385,7 @@ impl Binder<'_> {
                 self.error_on_first_token(
                     node,
                     diag::X_export_modifier_cannot_be_applied_to_ambient_modules_and_module_augmentations_since_they_are_always_visible,
-                    vec![],
+                    args![],
                 );
             }
             if is_module_augmentation_external(node) {
@@ -1468,25 +1468,25 @@ impl Binder<'_> {
     // Go: binder/binder.go:828 bindNamespaceExportDeclaration
     pub(super) fn bind_namespace_export_declaration(&mut self, node: Node) {
         if !node.modifiers().is_nil() {
-            self.error_on_node(node, diag::Modifiers_cannot_appear_here, vec![]);
+            self.error_on_node(node, diag::Modifiers_cannot_appear_here, args![]);
         }
         if !is_source_file(node.parent()) {
             self.error_on_node(
                 node,
                 diag::Global_module_exports_may_only_appear_at_top_level,
-                vec![],
+                args![],
             );
         } else if self.info.external_module_indicator.is_nil() {
             self.error_on_node(
                 node,
                 diag::Global_module_exports_may_only_appear_in_module_files,
-                vec![],
+                args![],
             );
         } else if !self.info.is_declaration_file {
             self.error_on_node(
                 node,
                 diag::Global_module_exports_may_only_appear_in_declaration_files,
-                vec![],
+                args![],
             );
         } else {
             let global_exports = get_symbol_table(&self.heap, &mut self.file_bind.global_exports);

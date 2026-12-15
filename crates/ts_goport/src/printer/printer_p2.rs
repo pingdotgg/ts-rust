@@ -11,9 +11,8 @@
 //! Go `PrintHandlers` is embedded in `Printer`; here it is the field
 //! `print_handlers`.
 
-use crate::gostd::debug::kind_string;
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
-use crate::printer::*;
 
 //
 // Signature elements
@@ -65,7 +64,7 @@ impl Printer {
                 Decorators,
             }
 
-            let nodes = modifiers.nodes().to_vec();
+            let nodes = modifiers.nodes();
             let mut last_mode = Mode::None;
             let mut mode = Mode::None;
             let mut start = 0usize;
@@ -211,7 +210,7 @@ impl Printer {
         } else if is_modifier(node) {
             self.emit_keyword_node(node);
         } else {
-            panic!("unhandled ModifierLike: {}", kind_string(node.kind()));
+            unexpected_kind("unhandled ModifierLike", node.kind());
         }
     }
 
@@ -611,7 +610,7 @@ impl Printer {
             SyntaxKind::SemicolonClassElement => self.emit_semicolon_class_element(node),
             SyntaxKind::NotEmittedStatement => self.emit_not_emitted_statement(node),
             SyntaxKind::JsTypeAliasDeclaration => self.emit_type_alias_declaration(node),
-            _ => panic!("unexpected ClassElement: {}", kind_string(node.kind())),
+            _ => unexpected_kind("unexpected ClassElement", node.kind()),
         }
     }
 
@@ -626,7 +625,7 @@ impl Printer {
             SyntaxKind::SetAccessor => self.emit_set_accessor_declaration(node),
             SyntaxKind::IndexSignature => self.emit_index_signature(node),
             SyntaxKind::NotEmittedTypeElement => self.emit_not_emitted_type_element(node),
-            _ => panic!("unexpected TypeElement: {}", kind_string(node.kind())),
+            _ => unexpected_kind("unexpected TypeElement", node.kind()),
         }
     }
 
@@ -641,10 +640,7 @@ impl Printer {
             SyntaxKind::MethodDeclaration => self.emit_method_declaration(node),
             SyntaxKind::GetAccessor => self.emit_get_accessor_declaration(node),
             SyntaxKind::SetAccessor => self.emit_set_accessor_declaration(node),
-            _ => panic!(
-                "unhandled ObjectLiteralElement: {}",
-                kind_string(node.kind())
-            ),
+            _ => unexpected_kind("unhandled ObjectLiteralElement", node.kind()),
         }
     }
 
@@ -662,10 +658,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_reference(node),
             SyntaxKind::ThisType => self.emit_this_type(node),
-            _ => panic!(
-                "unexpected TypePredicateParameterName: {}",
-                kind_string(node.kind())
-            ),
+            _ => unexpected_kind("unexpected TypePredicateParameterName", node.kind()),
         }
     }
 
@@ -1207,16 +1200,13 @@ impl Printer {
         }
 
         let saved_in_extends = self.in_extends;
-        // PERF: printfast1. One kind read for the precedence and the switch
-        // (Go reads the `Kind` field twice).
-        let kind = node.kind();
-        let parens = type_node_precedence_of_kind(node, kind) < precedence;
+        let parens = get_type_node_precedence(node) < precedence;
         if parens {
             self.in_extends = false;
             self.write_punctuation("(");
         }
 
-        match kind {
+        match node.kind() {
             // Keyword Types
             SyntaxKind::AnyKeyword
             | SyntaxKind::UnknownKeyword
@@ -1272,7 +1262,7 @@ impl Printer {
             SyntaxKind::JsDocOptionalType => self.emit_js_doc_optional_type(node),
             SyntaxKind::JsDocVariadicType => self.emit_js_doc_variadic_type(node),
 
-            _ => panic!("unhandled TypeNode: {}", kind_string(kind)),
+            kind => unexpected_kind("unhandled TypeNode", kind),
         }
 
         if parens {

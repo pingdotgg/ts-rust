@@ -3,6 +3,9 @@
 //! identifier reporting, quick expression types and non-null checks.
 
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const DONE: Known = Known::new("done");
 
 impl Checker {
     // Gets the *yield* and *return* types of an `IteratorResult`-like type.
@@ -105,7 +108,7 @@ impl Checker {
         // > [done] is the result status of an iterator `next` method call. If the end of the iterator was reached `done` is `true`.
         // > If the end was not reached `done` is `false` and a value is available.
         // > If a `done` property (either own or inherited) does not exist, it is consider to have the value `false`.
-        let done = self.get_type_of_property_of_type(t, "done");
+        let done = self.get_type_of_property_of_type(t, DONE);
         let done_type = if done.is_some() {
             done
         } else {

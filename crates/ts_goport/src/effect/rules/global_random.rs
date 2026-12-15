@@ -75,7 +75,7 @@ fn run_global_random(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Ve
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, message, check_in_effect, n);
     }

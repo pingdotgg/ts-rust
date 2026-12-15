@@ -44,7 +44,7 @@ pub struct EffectDoNotationMatch {
 pub fn analyze_effect_do_notation(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectDoNotationMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4). A match is not walked into.
+    // order. A match is not walked into.
     tp.node_order(sf).walk_preorder(|n| {
         if tp.is_node_reference_to_effect_module_api(n, member!("Do")) {
             matches.push(EffectDoNotationMatch {

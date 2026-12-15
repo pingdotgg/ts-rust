@@ -53,7 +53,7 @@ pub fn analyze_unnecessary_arrow_block(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         if n.kind() == SyntaxKind::ArrowFunction
             && let Some(m) = analyze_unnecessary_arrow_block_node(sf, n)

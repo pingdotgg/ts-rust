@@ -76,7 +76,6 @@ fn new_pseudo_type(kind: PseudoTypeKind, data: PseudoTypeData) -> Rc<PseudoType>
 thread_local! {
     static PSEUDO_TYPE_UNDEFINED: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::UNDEFINED, PseudoTypeData::Base);
     static PSEUDO_TYPE_NULL: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::NULL, PseudoTypeData::Base);
-    static PSEUDO_TYPE_ANY: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::ANY, PseudoTypeData::Base);
     static PSEUDO_TYPE_STRING: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::STRING, PseudoTypeData::Base);
     static PSEUDO_TYPE_NUMBER: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::NUMBER, PseudoTypeData::Base);
     static PSEUDO_TYPE_BIG_INT: Rc<PseudoType> = new_pseudo_type(PseudoTypeKind::BIG_INT, PseudoTypeData::Base);

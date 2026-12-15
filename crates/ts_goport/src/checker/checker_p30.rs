@@ -535,9 +535,9 @@ impl Checker {
             .into_iter()
             .filter(|t| t.flags().intersects(TypeFlags::STRING_LITERAL));
         get_spelling_suggestion_with_max_candidate_count(
-            self.get_string_literal_value_ref(source),
+            self.get_string_literal_value(source),
             candidates,
-            |&t: &TypeId| self.get_string_literal_value_ref(t),
+            |&t: &TypeId| self.get_string_literal_value(t),
             |&a: &TypeId, &b: &TypeId| self.compare_types(a, b),
             1000,
         )
@@ -714,7 +714,7 @@ impl Checker {
             return self.get_property_name_from_type(index_type);
         }
         if access_node.is_some() && is_property_name(access_node) {
-            return get_property_name_for_property_name_node(access_node);
+            return get_property_name_for_property_name_node(access_node).to_string();
         }
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
@@ -741,11 +741,7 @@ impl Checker {
         // With the switch on, the Go body of #64475 (lazy_members.rs) for
         // every object type: Go drops the apparent type here.
         if self.lazy_members && flags.intersects(TypeFlags::OBJECT) {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_string_index_signature_only_object_type_lazy
-                    as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
+            return self.is_string_index_signature_only_object_type_lazy(t);
         }
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)

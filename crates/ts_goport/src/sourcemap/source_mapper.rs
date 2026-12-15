@@ -64,7 +64,6 @@ pub struct DocumentPositionMapper {
     generated_absolute_file_path: String,
 
     generated_mappings: Vec<MappedPosition>,
-    source_mappings: FxHashMap<SourceIndex, Vec<SourceMappedPosition>>,
 }
 
 // Go: sourcemap/source_mapper.go:56 createDocumentPositionMapper
@@ -248,7 +247,6 @@ fn create_document_position_mapper(
         source_mappings_by_path,
         generated_absolute_file_path,
         generated_mappings,
-        source_mappings,
     }))
 }
 
@@ -260,38 +258,9 @@ fn try_resolve_source_map_path(path: &str, directory: &str) -> Option<String> {
         return None;
     }
     if tspath::path_is_absolute(path) {
-        return try_rooted_path_from_absolute(path);
+        return tspath::try_rooted_path_from_absolute(path);
     }
-    try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
-}
-
-// Go: tspath/rooted_path.go:58 TryRootedPathFromAbsolute (ts#64159)
-// PORT: Go TryRootedFilePathFromAbsolute (:134) only gives the result file
-// intent, so it is this function. The tspath owner can move it to tspath.
-fn try_rooted_path_from_absolute(path: &str) -> Option<String> {
-    if has_rooted_url_suffix(path) || !tspath::path_is_absolute(path) {
-        return None;
-    }
-    // Go: tspath/rooted_path.go:65 ensureRootedPathRootSeparator
-    let mut normalized = tspath::get_normalized_absolute_path(path, "");
-    if tspath::get_root_length(&normalized) == normalized.len()
-        && !tspath::has_trailing_directory_separator(&normalized)
-    {
-        normalized.push('/');
-    }
-    Some(normalized)
-}
-
-// Go: tspath/rooted_path.go:106 hasRootedURLSuffix (ts#64159)
-// A URL root with a query or a fragment after its scheme.
-fn has_rooted_url_suffix(path: &str) -> bool {
-    // Go: tspath/rooted_path.go:114 hasURLRoot
-    let has_url_root = tspath::get_encoded_root_length(path) < 0 && path.contains("://");
-    if !has_url_root {
-        return false;
-    }
-    let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
-    after_scheme.contains(['?', '#'])
+    tspath::try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
 }
 
 // Go: tspath/pathkey.go:43 CaseSensitivity.PathKey (ts#64159)

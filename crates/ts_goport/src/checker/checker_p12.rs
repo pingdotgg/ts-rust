@@ -3,6 +3,7 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 // PORT: Go `getInstantiationExpressionType` keeps its state in closure
 // variables shared by nested recursive closures. This struct holds that
@@ -12,6 +13,47 @@ struct InstantiationExpressionTypeState {
     type_arguments: NodeSlice,
     has_some_applicable_signature: bool,
     non_applicable_type: TypeId,
+}
+
+const REQUIRE: Known = Known::new("require");
+const EXPORTS: Known = Known::new("exports");
+const OBJECT: Known = Known::new("Object");
+const PROMISE: Known = Known::new("Promise");
+const WEAK_MAP: Known = Known::new("WeakMap");
+const WEAK_SET: Known = Known::new("WeakSet");
+const REFLECT: Known = Known::new("Reflect");
+
+// Go: checker/checker.go:10727 needCollisionCheckForIdentifier
+fn need_collision_check_for_identifier(node: Node, identifier: Node, name: Known) -> bool {
+    if identifier.is_some() && !identifier.text_is(&name.into()) {
+        return false;
+    }
+    if matches!(
+        node.kind(),
+        SyntaxKind::PropertyDeclaration
+            | SyntaxKind::PropertySignature
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::MethodSignature
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::PropertyAssignment
+    ) {
+        // it is ok to have member named '_super', '_this', `Promise`, etc. - member access is always qualified
+        return false;
+    }
+    if node.flags().intersects(NodeFlags::AMBIENT) {
+        // ambient context - no codegen impact
+        return false;
+    }
+    if (is_import_clause(node) || is_import_equals_declaration(node) || is_import_specifier(node))
+        && is_type_only_import_or_export_declaration(node)
+    {
+        // type-only imports do not require collision checks against runtime values.
+        return false;
+    }
+    let root = get_root_declaration(node);
+    // The test is true for an overload: it has no codegen impact.
+    !(is_parameter_declaration(root) && node_is_missing(root.parent().body()))
 }
 
 impl Checker {
@@ -264,14 +306,15 @@ impl Checker {
         node: Node,
         name: Node,
     ) {
-        // No need to check for require or exports for ES6 modules and later
-        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
+        if name.is_nil()
+            || !need_collision_check_for_identifier(node, name, REQUIRE)
+                && !need_collision_check_for_identifier(node, name, EXPORTS)
+        {
             return;
         }
-        if name.is_nil()
-            || !self.need_collision_check_for_identifier(node, name, "require")
-                && !self.need_collision_check_for_identifier(node, name, "exports")
-        {
+        // No need to check for require or exports for ES6 modules and later
+        // PERF: Go tests this first. It is a lookup in the program, and most names do not pass the test above.
+        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
             return;
         }
         // Uninstantiated modules shouldnt do this check
@@ -296,7 +339,7 @@ impl Checker {
     pub fn check_collision_with_global_object_in_generated_code(&mut self, node: Node, name: Node) {
         if name.is_nil()
             || is_class_like(node)
-            || !self.need_collision_check_for_identifier(node, name, "Object")
+            || !need_collision_check_for_identifier(node, name, OBJECT)
         {
             return;
         }
@@ -319,48 +362,6 @@ impl Checker {
                 args![declaration_name_to_string(name), declaration_name_to_string(name)],
             );
         }
-    }
-
-    // Go: checker/checker.go:10727 needCollisionCheckForIdentifier
-    pub fn need_collision_check_for_identifier(
-        &mut self,
-        node: Node,
-        identifier: Node,
-        name: &str,
-    ) -> bool {
-        if identifier.is_some() && identifier.text() != name {
-            return false;
-        }
-        match node.kind() {
-            SyntaxKind::PropertyDeclaration
-            | SyntaxKind::PropertySignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::PropertyAssignment => {
-                // it is ok to have member named '_super', '_this', `Promise`, etc. - member access is always qualified
-                return false;
-            }
-            _ => {}
-        }
-        if node.flags().intersects(NodeFlags::AMBIENT) {
-            // ambient context - no codegen impact
-            return false;
-        }
-        if is_import_clause(node) || is_import_equals_declaration(node) || is_import_specifier(node)
-        {
-            // type-only imports do not require collision checks against runtime values.
-            if is_type_only_import_or_export_declaration(node) {
-                return false;
-            }
-        }
-        let root = get_root_declaration(node);
-        if is_parameter_declaration(root) && node_is_missing(root.parent().body()) {
-            // just an overload - no codegen impact
-            return false;
-        }
-        true
     }
 
     // Go: checker/checker.go:10755 setNodeLinksForPrivateIdentifierScope
@@ -392,8 +393,8 @@ impl Checker {
         name: Node,
     ) {
         if self.language_version <= ScriptTarget::ES2021
-            && (self.need_collision_check_for_identifier(node, name, "WeakMap")
-                || self.need_collision_check_for_identifier(node, name, "WeakSet"))
+            && (need_collision_check_for_identifier(node, name, WEAK_MAP)
+                || need_collision_check_for_identifier(node, name, WEAK_SET))
         {
             self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
                 c.check_weak_map_set_collision(node);
@@ -428,7 +429,7 @@ impl Checker {
     ) {
         if name.is_nil()
             || self.language_version >= ScriptTarget::ES2017
-            || !self.need_collision_check_for_identifier(node, name, "Promise")
+            || !need_collision_check_for_identifier(node, name, PROMISE)
         {
             return;
         }
@@ -461,7 +462,7 @@ impl Checker {
     ) {
         if name.is_some()
             && self.language_version <= ScriptTarget::ES2021
-            && self.need_collision_check_for_identifier(node, name, "Reflect")
+            && need_collision_check_for_identifier(node, name, REFLECT)
         {
             self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
                 c.check_reflect_collision(node);

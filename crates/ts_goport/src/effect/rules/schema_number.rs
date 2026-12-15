@@ -48,7 +48,7 @@ pub fn analyze_schema_number(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SchemaNum
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     tp.node_order(sf).walk_preorder(|node| {
         match node.kind() {
             SyntaxKind::ImportDeclaration | SyntaxKind::ImportEqualsDeclaration => {

@@ -358,7 +358,7 @@ pub fn known_atom(index: usize) -> Atom {
     #[cfg(target_pointer_width = "64")]
     let first = heap::KNOWN_AT;
     #[cfg(not(target_pointer_width = "64"))]
-    let first = KNOWN_DATA.as_ptr().expose_provenance() as u32;
+    let first = heap::handle(KNOWN_DATA.as_ptr());
     Atom(heap::after(first, KNOWN_OFFSETS[index] as usize))
 }
 
@@ -437,11 +437,11 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_names_are_constants() {
+        const LENGTH: Known = Known::new("length");
         assert_eq!(Atom::new(""), Atom::EMPTY);
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
         assert_eq!(Atom::get("default"), Some(known!("default")));
-        const LENGTH: Known = Known::new("length");
         assert_eq!((LENGTH.atom(), &*LENGTH), (Atom::new("length"), "length"));
         let default = known!("default");
         assert_eq!(Atom::new("default"), default);

@@ -1,6 +1,5 @@
-//! lazymem1: lazy member tables, a port of microsoft/TypeScript#64475
-//! (open, head 2aefafb51b54, not in the pin; the Go model is in
-//! `target/continuation-r97-goport/lazymem1/go-model.md`).
+//! Lazy member tables, a port of microsoft/TypeScript#64475
+//! (open, head 2aefafb51b54, not in the pin).
 //!
 //! An instantiated reference to a class or interface gets a lazy member
 //! table in place of resolved members. The table has the signatures, the
@@ -14,16 +13,10 @@
 //! nothing here runs and the checker does what it did before. With it on,
 //! the output must equal Go at the pin with #64475 applied.
 //!
-//! PERF (lazymem1 round 2): the hooks in the checker test
-//! `MEMBERS_RESOLVED` once, read a resolved type in place and take an
-//! unresolved type out of line, where they test the switch; only
-//! `is_string_index_signature_only_type_worker` tests the switch for every
-//! object type. They call this module through `opaque`, so it is not in the
-//! call graph cycle of the checker. This module calls no checker function that
-//! LLVM inlines at all its call sites: it has copies of those (see
-//! `resolve_declared_members_lazy`). Round 1 called those functions and this
-//! module directly, and the PGO + BOLT release build then inlined
-//! differently on the member resolution and property access paths.
+//! PERF: the hooks in the checker test `MEMBERS_RESOLVED` once, read a
+//! resolved type in place and take an unresolved type out of line, where they
+//! test the switch; only `is_string_index_signature_only_type_worker` tests
+//! the switch for every object type.
 //!
 //! PORT: Go keeps `*lazyMemberTable` in a map and a caller keeps its
 //! pointer after a nested `resolveLazyMembers` deletes the entry. Here the
@@ -154,48 +147,6 @@ fn is_reserved_member_key(name: TableKey<'_>) -> bool {
     }
 }
 
-/// `f`, through a value that LLVM cannot see through (`black_box`). The
-/// hooks in the checker call this module with it.
-/// PERF (lazymem1 round 2): this module calls back into the checker, so a
-/// direct call from a hook put its functions in the call graph cycle of the
-/// checker, and LLVM then inlined differently along that cycle in the PGO +
-/// BOLT release build. An indirect call adds no call edge. With the switch
-/// off it never runs, so PGO does not promote it to a direct call.
-#[inline(always)]
-pub(crate) fn opaque<F>(f: F) -> F {
-    std::hint::black_box(f)
-}
-
-/// Copy of `is_thisless_variable_like_declaration` (checker_p23.rs; see
-/// the PERF note at `resolve_declared_members_lazy`).
-fn is_thisless_variable_like_declaration_lazy(node: Node) -> bool {
-    let type_node = node.type_();
-    if type_node.is_some() {
-        return is_thisless_type(type_node);
-    }
-    node.initializer().is_nil()
-}
-
-/// Copy of `is_thisless_function_like_declaration` (checker_p23.rs).
-fn is_thisless_function_like_declaration_lazy(node: Node) -> bool {
-    let return_type = node.type_();
-    (is_constructor_declaration(node) || return_type.is_some() && is_thisless_type(return_type))
-        && node
-            .parameters()
-            .iter()
-            .all(is_thisless_variable_like_declaration_lazy)
-        && node
-            .type_parameters()
-            .iter()
-            .all(is_thisless_type_parameter_lazy)
-}
-
-/// Copy of `is_thisless_type_parameter` (checker_p23.rs).
-fn is_thisless_type_parameter_lazy(node: Node) -> bool {
-    let constraint = node.constraint();
-    constraint.is_nil() || is_thisless_type(constraint)
-}
-
 // Go: mayHaveLazyMembers (#64475)
 #[inline]
 fn may_have_lazy_members(t: TypeId) -> bool {
@@ -285,7 +236,7 @@ impl Checker {
     /// Mirrors `resolve_object_type_members` without making member symbols.
     fn prepare_lazy_members(&mut self, t: TypeId, lm: &LazyMemberTable, type_arguments: &[TypeId]) {
         let source = t.target();
-        let resolved = self.resolve_declared_members_lazy(source);
+        let resolved = self.resolve_declared_members(source);
         // Whether instantiate_symbol returns a member itself depends on what
         // is resolved now.
         // PORT: Go loops over a map (random order); this is table order.
@@ -297,17 +248,17 @@ impl Checker {
             }
         }
         let mapper = lm.mapper;
-        let mut call_signatures = self.instantiate_shared_list_lazy(
+        let mut call_signatures = self.instantiate_shared_list(
             resolved.declared_call_signatures(),
             mapper,
             Checker::instantiate_signature,
         );
-        let mut construct_signatures = self.instantiate_shared_list_lazy(
+        let mut construct_signatures = self.instantiate_shared_list(
             resolved.declared_construct_signatures(),
             mapper,
             Checker::instantiate_signature,
         );
-        let mut index_infos = self.instantiate_shared_list_lazy(
+        let mut index_infos = self.instantiate_shared_list(
             resolved.declared_index_infos(),
             mapper,
             Checker::instantiate_index_info,
@@ -359,9 +310,7 @@ impl Checker {
     /// the table.
     pub(crate) fn resolve_lazy_members(&mut self, t: TypeId, lm: &LazyMemberTable) {
         let source = t.target();
-        let declared_members = self
-            .resolve_declared_members_lazy(source)
-            .declared_members();
+        let declared_members = self.resolve_declared_members(source).declared_members();
         let mut members = SymbolTable::NIL;
         if !declared_members.is_empty() {
             members = SymbolTable::with_capacity(&self.heap, declared_members.len());
@@ -377,7 +326,7 @@ impl Checker {
         let ready = lm.ready();
         for base_type in ready.base_types {
             let base_properties = self.get_properties_of_type(base_type);
-            members = self.add_inherited_members_lazy(members, &base_properties);
+            members = self.add_inherited_members(members, &base_properties);
         }
         // PORT: with no base types the table holds the named members of the
         // declared table in its order, as `instantiate_symbol_table` makes
@@ -465,7 +414,7 @@ impl Checker {
         // addInheritedMembers).
         let mut result = SymbolId::NIL;
         let source = t.target();
-        let resolved = self.resolve_declared_members_lazy(source);
+        let resolved = self.resolve_declared_members(source);
         let decl = resolved.declared_members().get(name);
         if decl.is_some() {
             // The table holds the name, so the text is interned and `from`
@@ -484,7 +433,7 @@ impl Checker {
             }
             // PERF: by the key's own type, so `create_union_or_intersection_property`
             // stays the one caller of the `TableKey` copy (LLVM then inlines
-            // it there, as before this lane).
+            // it there).
             let prop = match name {
                 TableKey::Name(name) => self.get_property_of_type_ex(
                     base_type, name, true,  /*skipObjectFunctionPropertyAugment*/
@@ -495,7 +444,7 @@ impl Checker {
                     false, /*includeTypeOnlyMembers*/
                 ),
             };
-            if prop.is_some() && !self.is_static_private_identifier_property_lazy(prop) {
+            if prop.is_some() && !self.is_static_private_identifier_property(prop) {
                 result = prop;
             }
         }
@@ -539,7 +488,7 @@ impl Checker {
         if skip_object_function_property_augment {
             return SymbolId::NIL;
         }
-        // PERF (propfilt1): see `get_property_of_type_ex`.
+        // PERF: see `get_property_of_type_ex`.
         if let TableKey::Name(key) = name {
             if self.augment_lookups_miss_lazy(t, &key) {
                 return SymbolId::NIL;
@@ -637,7 +586,7 @@ impl Checker {
         f: fn(SymbolId) -> bool,
     ) -> bool {
         let source = t.target();
-        let resolved = self.resolve_declared_members_lazy(source);
+        let resolved = self.resolve_declared_members(source);
         // PORT: Go loops over a map (random order); this is table order. The
         // answer is the same: `f` reads only flags.
         for (id, symbol) in resolved.declared_members() {
@@ -654,7 +603,7 @@ impl Checker {
                 continue;
             }
             for prop in self.get_properties_of_type(base_type) {
-                if !self.is_static_private_identifier_property_lazy(prop)
+                if !self.is_static_private_identifier_property(prop)
                     && seen.insert(prop.name())
                     && !f(prop)
                 {
@@ -678,7 +627,7 @@ impl Checker {
     ) -> bool {
         // The links read gives the symbol its id first, as Go's `Get`.
         let links = self.value_symbol_links(symbol);
-        if m.is_some() && m.maps_this_only() && self.is_thisless_lazy(symbol) {
+        if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
             return true;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
@@ -732,10 +681,9 @@ impl Checker {
         base_type: TypeId,
     ) -> (List<SignatureId>, List<SignatureId>, List<IndexInfoId>) {
         let inherited_calls = self.get_signatures_of_type(base_type, SignatureKind::CALL);
-        let call_signatures = self.append_to_list_lazy(call_signatures, &inherited_calls);
+        let call_signatures = self.append_to_list(call_signatures, &inherited_calls);
         let inherited_constructs = self.get_signatures_of_type(base_type, SignatureKind::CONSTRUCT);
-        let construct_signatures =
-            self.append_to_list_lazy(construct_signatures, &inherited_constructs);
+        let construct_signatures = self.append_to_list(construct_signatures, &inherited_constructs);
         let inherited_index_infos = if base_type != self.any_type {
             self.get_index_infos_of_type(base_type)
         } else {
@@ -745,116 +693,8 @@ impl Checker {
             .into_iter()
             .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
             .collect();
-        let index_infos = self.append_to_list_lazy(index_infos, &new_index_infos);
+        let index_infos = self.append_to_list(index_infos, &new_index_infos);
         (call_signatures, construct_signatures, index_infos)
-    }
-
-    // PERF (lazymem1 round 2): copies of checker functions that LLVM inlines
-    // at every call site (their only callers are on the member resolution
-    // path). A call from here kept a separate copy, and in the PGO + BOLT
-    // release build LLVM then did not inline `add_inherited_members` and
-    // `is_thisless` in `resolve_structured_type_members_slow`, and changed
-    // the inlining around them. Keep each copy in step with its original.
-
-    /// Copy of `append_to_list` (checker_p21.rs).
-    fn append_to_list_lazy<T: Scalar>(&self, list: List<T>, items: &[T]) -> List<T> {
-        if items.is_empty() {
-            return list;
-        }
-        let n = list.len();
-        List::build(&self.heap, n + items.len(), |i| {
-            if i < n { list[i] } else { items[i - n] }
-        })
-    }
-
-    /// Copy of `resolve_declared_members` (checker_p22.rs).
-    fn resolve_declared_members_lazy(&mut self, t: TypeId) -> TypeId {
-        let d = t.as_interface_type();
-        if !d.declared_members_resolved() {
-            let symbol = t.symbol();
-            let members = self.get_members_of_symbol(symbol);
-            d.set_declared_members_resolved(true);
-            d.set_declared_members(members);
-            let call_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
-            d.set_declared_call_signatures(self.list(&call_signatures));
-            let construct_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
-            d.set_declared_construct_signatures(self.list(&construct_signatures));
-            let index_infos = self.get_index_infos_of_symbol(symbol);
-            d.set_declared_index_infos(self.list(&index_infos));
-        }
-        d
-    }
-
-    /// Copy of `add_inherited_members` (checker_p22.rs).
-    fn add_inherited_members_lazy(
-        &mut self,
-        mut symbols: SymbolTable,
-        base_symbols: &[SymbolId],
-    ) -> SymbolTable {
-        for &base in base_symbols {
-            if !self.is_static_private_identifier_property_lazy(base) {
-                if symbols.is_nil() {
-                    symbols = SymbolTable::with_capacity(&self.heap, base_symbols.len());
-                }
-                let s = symbols.get(base.name());
-                if s.is_nil() || !s.flags().intersects(SymbolFlags::VALUE) {
-                    symbols.set(&self.heap, base.name(), base);
-                }
-            }
-        }
-        symbols
-    }
-
-    /// Copy of `is_static_private_identifier_property` (utilities_p1.rs).
-    fn is_static_private_identifier_property_lazy(&self, s: SymbolId) -> bool {
-        if !s.name().is_internal() && !s.name().is_default_symbol_name() {
-            return false;
-        }
-        let value_declaration = s.value_declaration();
-        value_declaration.is_some()
-            && is_private_identifier_class_element_declaration(value_declaration)
-            && is_static(value_declaration)
-    }
-
-    /// Copy of `is_thisless` (checker_p23.rs).
-    fn is_thisless_lazy(&self, symbol: SymbolId) -> bool {
-        let declarations = symbol.declarations();
-        if declarations.len() == 1 {
-            let declaration = declarations[0];
-            if declaration.is_some() {
-                match declaration.kind() {
-                    SyntaxKind::Parameter
-                    | SyntaxKind::PropertyDeclaration
-                    | SyntaxKind::PropertySignature => {
-                        return is_thisless_variable_like_declaration_lazy(declaration);
-                    }
-                    SyntaxKind::MethodDeclaration
-                    | SyntaxKind::MethodSignature
-                    | SyntaxKind::Constructor
-                    | SyntaxKind::GetAccessor
-                    | SyntaxKind::SetAccessor => {
-                        return is_thisless_function_like_declaration_lazy(declaration);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        false
-    }
-
-    /// Copy of `instantiate_shared_list` (checker_p21.rs).
-    fn instantiate_shared_list_lazy<T: Scalar + PartialEq>(
-        &mut self,
-        values: List<T>,
-        m: MapperId,
-        instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> List<T> {
-        match self.instantiate_list_if_changed(&values, m, instantiator) {
-            Some(list) => self.list(&list),
-            None => values,
-        }
     }
 
     /// Copy of `augment_lookups_miss` (checker_p21.rs) for a type whose
@@ -949,9 +789,9 @@ impl Checker {
         {
             return true;
         }
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
         let global_function_type = self.global_function_type;
-        self.get_member_of_structured_type(t, *BIND).is_some()
+        self.get_member_of_structured_type(t, checker_p34::BIND)
+            .is_some()
             && self.is_type_subtype_of(t, global_function_type)
     }
 

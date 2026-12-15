@@ -544,13 +544,13 @@ pub fn filter_object_members_list(
     file: Node,
     position: i32,
     type_checker: &mut Checker,
-) -> (Vec<SymbolId>, FxHashSet<String>) {
+) -> (Vec<SymbolId>, FxHashSet<&'static str>) {
     if existing_members.is_empty() {
         return (contextual_member_symbols.to_vec(), FxHashSet::default());
     }
 
-    let mut members_declared_by_spread_assignment: FxHashSet<String> = FxHashSet::default();
-    let mut existing_member_names: FxHashSet<String> = FxHashSet::default();
+    let mut members_declared_by_spread_assignment: FxHashSet<&'static str> = FxHashSet::default();
+    let mut existing_member_names: FxHashSet<&'static str> = FxHashSet::default();
     for &member in existing_members {
         // Ignore omitted expressions for missing members.
         if member.kind() != SyntaxKind::PropertyAssignment
@@ -569,7 +569,7 @@ pub fn filter_object_members_list(
             continue;
         }
 
-        let mut existing_name = String::new();
+        let mut existing_name = "";
 
         if is_spread_assignment(member) {
             set_member_declared_by_spread_assignment(
@@ -580,7 +580,7 @@ pub fn filter_object_members_list(
         } else if is_binding_element(member) && member.property_name().is_some() {
             // include only identifiers in completion list
             if member.property_name().kind() == SyntaxKind::Identifier {
-                existing_name = member.property_name().text().to_string();
+                existing_name = member.property_name().text();
             }
         } else {
             // TODO: Account for computed property name
@@ -588,7 +588,7 @@ pub fn filter_object_members_list(
             // things like '__proto__' are not filtered out.
             let name = get_name_of_declaration(member);
             if name.is_some() && is_property_name_literal(name) {
-                existing_name = name.text().to_string();
+                existing_name = name.text();
             }
         }
 
@@ -615,7 +615,7 @@ pub fn is_currently_editing_node(node: Node, file: Node, position: i32) -> bool 
 // Go: completions.go:4550 setMemberDeclaredBySpreadAssignment
 pub fn set_member_declared_by_spread_assignment(
     declaration: Node,
-    members: &mut FxHashSet<String>,
+    members: &mut FxHashSet<&'static str>,
     type_checker: &mut Checker,
 ) {
     let expression = declaration.expression();
@@ -629,7 +629,7 @@ pub fn set_member_declared_by_spread_assignment(
         properties = t.as_structured_type().properties();
     }
     for property in properties {
-        members.insert(property.name().to_string());
+        members.insert(property.name().as_str());
     }
 }
 
@@ -807,7 +807,7 @@ pub fn filter_class_members_list(
     file: Node,
     position: i32,
 ) -> Vec<SymbolId> {
-    let mut existing_member_names: FxHashSet<String> = FxHashSet::default();
+    let mut existing_member_names: FxHashSet<&'static str> = FxHashSet::default();
     for &member in existing_members {
         // Ignore omitted expressions for missing members.
         if member.kind() != SyntaxKind::PropertyDeclaration
@@ -843,7 +843,7 @@ pub fn filter_class_members_list(
         .iter()
         .copied()
         .filter(|&property_symbol| {
-            !existing_member_names.contains(&symbol_name(property_symbol))
+            !existing_member_names.contains(symbol_name(property_symbol))
                 && !property_symbol.declarations().is_empty()
                 && !type_checker
                     .get_declaration_modifier_flags_from_symbol_exported(property_symbol)
@@ -956,9 +956,9 @@ pub fn filter_jsx_attributes(
     file: Node,
     position: i32,
     type_checker: &mut Checker,
-) -> (Vec<SymbolId>, FxHashSet<String>) {
-    let mut existing_names: FxHashSet<String> = FxHashSet::default();
-    let mut members_declared_by_spread_assignment: FxHashSet<String> = FxHashSet::default();
+) -> (Vec<SymbolId>, FxHashSet<&'static str>) {
+    let mut existing_names: FxHashSet<&'static str> = FxHashSet::default();
+    let mut members_declared_by_spread_assignment: FxHashSet<&'static str> = FxHashSet::default();
     for &attr in attributes {
         // If this is the item we are editing right now, do not filter it out.
         if is_currently_editing_node(attr, file, position) {
@@ -966,7 +966,7 @@ pub fn filter_jsx_attributes(
         }
 
         if attr.kind() == SyntaxKind::JsxAttribute {
-            existing_names.insert(attr.name().text().to_string());
+            existing_names.insert(attr.name().text());
         } else if is_jsx_spread_attribute(attr) {
             set_member_declared_by_spread_assignment(
                 attr,

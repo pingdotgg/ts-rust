@@ -10,7 +10,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
 use crate::frontend::outputpaths::ForceEmitPaths;
@@ -61,6 +61,7 @@ pub struct EmitterOptions {
     pub emit_only: EmitOnly,
     pub force_emit: bool,
     pub write_file: Option<WriteFile>,
+    pub(super) spare_memory: SpareMemory,
 }
 
 impl EmitterOptions {
@@ -70,6 +71,7 @@ impl EmitterOptions {
             emit_only: options.emit_only,
             force_emit: options.force_emit,
             write_file: options.write_file.clone(),
+            spare_memory: SpareMemory::default(),
         }
     }
 
@@ -93,6 +95,32 @@ impl EmitterOptions {
             js: self.force_js_emit(),
             declaration_map: self.force_emit && self.emit_only == EmitOnly::Dts,
         }
+    }
+}
+
+/// PORT: not in Go. The memory of the files of one emit that are done. The
+/// next files take it, so they need no new pages from the operating system.
+// PERF: the kernel time of an effect `--noCheck` emit goes down by 20%.
+#[derive(Clone, Default)]
+pub(super) struct SpareMemory(Arc<Mutex<Vec<NodeMemory>>>);
+
+impl SpareMemory {
+    fn list(&self) -> MutexGuard<'_, Vec<NodeMemory>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The emit context of the next file.
+    pub(super) fn new_emit_context(&self) -> Rc<EmitContext> {
+        let memory = self.list().pop().unwrap_or_default();
+        new_emit_context_with_memory(memory)
+    }
+
+    /// Frees the nodes of `context`, whose outputs are written.
+    pub(super) fn end_emit_context(&self, context: &EmitContext) {
+        let memory = context.factory().memory();
+        let mut memory = memory.expect("a context that owns its nodes").take();
+        memory.clear();
+        self.list().push(memory);
     }
 }
 
@@ -226,28 +254,7 @@ pub fn start_emit_batch(targets: Vec<EmitOptions>) -> PendingEmitBatch {
     start_emit_batch_with(targets, |emit_file| emit_file())
 }
 
-/// `emit_with` for many targets at once, one result per target in input
-/// order. Each result is the same as `emit_with` of that target alone.
-///
-/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
-/// inside a work group, so the files emit in parallel. `emit_files_incremental`
-/// builds one `EmitOptions` per pending file (one target file each, from
-/// `get_emit_options`) and calls this once instead of `emit` per file.
-/// Each checker thread runs its files in `targets` order, also with
-/// `--singleThreaded`.
-///
-/// Each target must name one source file, and no file can be in the batch
-/// twice. With `noEmitOnError` each target runs through `emit_with`, one at
-/// a time, because the diagnostics check must come first. With `noEmit`
-/// each target also runs through `emit_with` (#4407).
-pub fn emit_batch_with(
-    targets: Vec<EmitOptions>,
-    wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
-) -> Vec<EmitResult> {
-    start_emit_batch_with(targets, wrap).wait()
-}
-
-/// An `emit_batch_with` whose jobs are sent and not waited for yet
+/// An emit of many targets whose jobs are sent and not waited for yet
 /// (`start_emit_batch_with`).
 pub struct PendingEmitBatch(PendingBatch);
 
@@ -270,7 +277,7 @@ enum PendingFiles {
 
 impl PendingEmitBatch {
     /// Waits for every job and returns one result per target, in target
-    /// order: the result of `emit_batch_with`.
+    /// order.
     #[must_use]
     pub fn wait(self) -> Vec<EmitResult> {
         let (has_file, files) = match self.0 {
@@ -297,12 +304,20 @@ impl PendingEmitBatch {
     }
 }
 
-/// The first half of `emit_batch_with`: sends the jobs of every target to
+/// `emit_with` for many targets at once: sends the jobs of every target to
 /// the emit pool and the checker threads, and returns without waiting.
-/// Each checker thread runs them after the jobs sent to it before (the
-/// early emit: `execute::incremental::Program::start_emit`).
-/// With `noEmitOnError` or `noEmit` it emits every target before it
-/// returns.
+/// Each result is the same as `emit_with` of that target alone.
+///
+/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
+/// inside a work group, so the files emit in parallel. The port builds one
+/// `EmitOptions` per pending file and calls this once. Each checker thread
+/// runs its files in `targets` order, also with `--singleThreaded`, after the
+/// jobs sent to it before (the early emit:
+/// `execute::incremental::Program::start_emit`).
+///
+/// Each target must name one source file, and no file can be in the batch
+/// twice. With `noEmitOnError` or `noEmit` (#4407) each target runs through
+/// `emit_with`, one at a time, before this returns.
 pub fn start_emit_batch_with(
     targets: Vec<EmitOptions>,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
@@ -324,13 +339,17 @@ pub fn start_emit_batch_with(
     let mut files = Vec::new();
     let mut has_file = Vec::with_capacity(targets.len());
     let mut file_targets: FxHashMap<Node, EmitterOptions> = FxHashMap::default();
+    let spare_memory = SpareMemory::default();
     for target in targets {
         let target_files = target.target_source_files.as_deref();
         debug_assert!(
             target_files.is_some_and(|files| files.len() == 1),
             "emit_batch target without one file"
         );
-        let emitter_options = EmitterOptions::of(&target);
+        let emitter_options = EmitterOptions {
+            spare_memory: spare_memory.clone(),
+            ..EmitterOptions::of(&target)
+        };
         let file = get_source_files_to_emit(
             target_files,
             emitter_options.force_dts_emit(),
@@ -554,7 +573,7 @@ fn wait_emit_jobs<R>(wait: impl FnOnce() -> R) -> R {
     }
 }
 
-/// The `wrap` of `emit_with` and `emit_batch_with`.
+/// The `wrap` of `emit_with` and `start_emit_batch_with`.
 type Wrap = fn(&dyn Fn() -> EmitResult) -> EmitResult;
 
 /// Where one file's emit runs when the emit pool is on (`file_emit`).
@@ -611,7 +630,7 @@ struct JsPart {
     emit_nodes: Receiver<ParseEmitNodes>,
 }
 
-/// PORT: not in Go. Starts `emit_with` and `emit_batch_with` of `files`
+/// PORT: not in Go. Starts `emit_with` and `start_emit_batch_with` of `files`
 /// (each with its `target`) with the emit pool, and returns without waiting.
 /// None, before any work, when the pool is off (`emit_pool_enabled`) or
 /// brings nothing: the caller then runs every file on its checker thread.
@@ -628,6 +647,7 @@ struct JsPart {
 /// One case is different from Go: a panic in the JS print comes after the
 /// checker calls of the d.ts transforms. They can add to the caches of the
 /// checker and make types. The writes and the result are the same.
+#[cfg(not(target_family = "wasm"))]
 fn start_emit_files_with_pool(
     files: &[Node],
     target: impl Fn(Node) -> EmitterOptions,
@@ -695,6 +715,16 @@ fn start_emit_files_with_pool(
     Some(PendingPoolEmit { jobs, checker })
 }
 
+/// wasm has one thread, so no emit pool.
+#[cfg(target_family = "wasm")]
+fn start_emit_files_with_pool(
+    _: &[Node],
+    _: impl Fn(Node) -> EmitterOptions,
+    _: Wrap,
+) -> Option<PendingPoolEmit> {
+    None
+}
+
 /// The jobs that `start_emit_files_with_pool` sent.
 struct PendingPoolEmit {
     /// The job of each file. `None`: its checker thread makes the job.
@@ -751,7 +781,7 @@ fn transform_file(
 ) -> FilePrint {
     let host = new_emit_host(source_file);
     let mut emitter = Emitter::new(source_file, target);
-    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_context = target.spare_memory.new_emit_context();
     if let Some(JsPart { job, emit_nodes }) = js_part {
         emitter.js_part = Some(job);
         // Go runs both parts in one context.
@@ -806,7 +836,10 @@ impl FilePrint {
                 }
             }
         }
-        emitter.finish()
+        let spare_memory = emitter.spare_memory.clone();
+        let result = emitter.finish();
+        spare_memory.end_emit_context(&emit_context);
+        result
     }
 }
 

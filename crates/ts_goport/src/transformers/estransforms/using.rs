@@ -47,12 +47,11 @@ pub(super) enum UsingKind {
 
 /// Go `printer.AutoGenerateOptions{Flags: ReservedInNestedScopes | FileLevel | Optimistic}`.
 fn default_export_binding_options() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES
+    AutoGenerateOptions::of(
+        GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES
             | GeneratedIdentifierFlags::FILE_LEVEL
             | GeneratedIdentifierFlags::OPTIMISTIC,
-        ..Default::default()
-    }
+    )
 }
 
 impl UsingDeclarationTransformer {

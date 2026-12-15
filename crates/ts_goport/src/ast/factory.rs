@@ -118,12 +118,6 @@ impl NodeFactory {
         memory.nodes.take()
     }
 
-    /// The memory of the file, for a parser that rewinds a failed try.
-    #[must_use]
-    pub fn file_heap(&self) -> Option<&Bump> {
-        self.memory.as_ref().map(|memory| &memory.nodes)
-    }
-
     /// The new nodes of a to-string call of the checker go to the print
     /// memory of the thread: the end of the call frees them
     /// (`heaps::enter_print_scope`).
@@ -589,46 +583,19 @@ impl NodeFactory {
         is_name_first: bool,
         comment: NodeList,
     ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        self.make_class(kind, class, bits, NodeFlags::NONE, &slots)
-    }
-
-    // Go: ast/ast_generated.go:8734 UpdateJSDocParameterOrPropertyTag
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_js_doc_parameter_or_property_tag(
-        &self,
-        node: Node,
-        tag_name: Node,
-        name: Node,
-        is_bracketed: bool,
-        type_expression: Node,
-        is_name_first: bool,
-        comment: NodeList,
-    ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        if class == node.class_byte() {
-            return self.update_with(node, bits, node.flags(), &slots);
-        }
-        self.updated(node, class, bits, &slots)
-    }
-}
-
-/// The class and the slots of a JSDoc parameter or property tag: its children
-/// in Go's order.
-fn tag_slots(
-    tag_name: Node,
-    name: Node,
-    type_expression: Node,
-    is_name_first: bool,
-    comment: NodeList,
-) -> (u8, [u32; 4]) {
-    let (name, ty) = (name.bits(), type_expression.bits());
-    if is_name_first {
-        (NAME_FIRST, [tag_name.bits(), name, ty, comment.bits()])
-    } else {
-        (TYPE_FIRST, [tag_name.bits(), ty, name, comment.bits()])
+        // The slots are the children in Go's order.
+        let (class, first, second) = if is_name_first {
+            (NAME_FIRST, name, type_expression)
+        } else {
+            (TYPE_FIRST, type_expression, name)
+        };
+        self.make_class(
+            kind,
+            class,
+            NodeBits::IS_BRACKETED.when(is_bracketed),
+            NodeFlags::NONE,
+            &[tag_name.bits(), first.bits(), second.bits(), comment.bits()],
+        )
     }
 }
 
@@ -709,7 +676,7 @@ mod tests {
         assert!(new != old && new.expression() == y && old.expression() == x);
         assert_eq!((new.loc(), new.flags()), (old.loc(), old.flags()));
         // An update of an empty text list compares the texts.
-        let link = f.new_js_doc_link(x, vec!["a".to_string()]);
+        let link = f.new_js_doc_link(x, "a");
         assert_eq!(f.update_js_doc_link(link, x, "a"), link);
         assert_ne!(f.update_js_doc_link(link, x, "b"), link);
     }

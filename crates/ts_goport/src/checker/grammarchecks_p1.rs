@@ -1736,9 +1736,8 @@ fn file_extension_is_one_of_gc1(path: &str, extensions: &[&str]) -> bool {
 
 impl Checker {
     // Go: checker/grammarchecks.go:2142 checkGrammarImportAttributeValues
-    // PORT: in Go this follows checkGrammarImportClause (grammarchecks_p3.rs);
-    // it is here because the checker lane owns this file. The children of an
-    // ImportAttributes node are its `Attributes` list.
+    // PORT: in Go this follows checkGrammarImportClause (grammarchecks_p3.rs).
+    // The children of an ImportAttributes node are its `Attributes` list.
     pub fn check_grammar_import_attribute_values(&mut self, node: Node) -> bool {
         let mut has_error = false;
         let mut attributes = Vec::new();
@@ -1764,8 +1763,6 @@ impl Checker {
     }
 
     // Go: checker/grammarchecks.go:2229 checkGrammarImportAttributesType
-    // PORT: the Go function is last in grammarchecks.go (grammarchecks_p3.rs);
-    // it is here because the checker lane owns this file.
     pub fn check_grammar_import_attributes_type(&mut self, attributes: Node) -> bool {
         let members = attributes.members();
         for member in members {

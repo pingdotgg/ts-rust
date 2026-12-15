@@ -1,8 +1,4 @@
 //! Port of `transformers/declarations/util.go`.
-//!
-//! These helpers are used by the declaration transformer body. Most of that
-//! body is not ported yet, so some are not called yet.
-#![allow(dead_code)]
 
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver};

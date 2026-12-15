@@ -145,7 +145,7 @@ impl ParseDiagnostics {
 // Rust vectors own their data, so they are not ported. `hasParseError` is in
 // `ParseDiagnostics` (see there). Go `setParentFromContext` is a closure
 // field; p5 `override_parent_in_immediate_children` uses `current_parent`
-// directly. `store` is the node store of the file (Go has no store).
+// directly.
 pub struct Parser<'a> {
     pub scanner: Scanner<'a>,
     pub factory: NodeFactory,
@@ -406,14 +406,15 @@ impl<'a> Parser<'a> {
         let node = self.factory.new_parsed_source_file(statements, eof);
         let node = self.finish_node(node, pos);
         if let Some(first) = statements.nodes().first() {
-            self.validate_json_value(node, first.expression());
+            self.validate_json_value(first.expression());
         }
         let info = self.finish_source_file(node, false);
         (node, info)
     }
 
     // Go: parser.go:235 validateJsonValue
-    pub fn validate_json_value(&mut self, source_file: Node, value_expression: Node) {
+    // PORT: Go gives the source file. Here `finish_source_file` sets it.
+    pub fn validate_json_value(&mut self, value_expression: Node) {
         if value_expression.is_nil() {
             return;
         }
@@ -427,7 +428,7 @@ impl<'a> Parser<'a> {
             SyntaxKind::StringLiteral => {
                 if !is_double_quoted_string(value_expression) {
                     let d = new_diagnostic(
-                        source_file,
+                        Node::NIL,
                         get_error_span_for_node(self.source_text, value_expression),
                         diag::String_literal_with_double_quotes_expected,
                         args![],
@@ -445,19 +446,19 @@ impl<'a> Parser<'a> {
                 // not valid JSON syntax
             }
             SyntaxKind::ObjectLiteralExpression => {
-                self.validate_json_object_literal(source_file, value_expression);
+                self.validate_json_object_literal(value_expression);
                 return;
             }
             SyntaxKind::ArrayLiteralExpression => {
                 for element in value_expression.elements().iter() {
-                    self.validate_json_value(source_file, element);
+                    self.validate_json_value(element);
                 }
                 return;
             }
             _ => {}
         }
         let d = new_diagnostic(
-            source_file,
+            Node::NIL,
             get_error_span_for_node(self.source_text, value_expression),
             diag::Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_literal,
             args![],
@@ -467,11 +468,11 @@ impl<'a> Parser<'a> {
 
     // Go: parser.go:269 validateJsonObjectLiteral
     /// validateJsonObjectLiteral validates properties of a JSON object literal.
-    pub fn validate_json_object_literal(&mut self, source_file: Node, node: Node) {
+    pub fn validate_json_object_literal(&mut self, node: Node) {
         for element in node.properties().iter() {
             if element.kind() != SyntaxKind::PropertyAssignment {
                 let d = new_diagnostic(
-                    source_file,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, element),
                     diag::Property_assignment_expected,
                     args![],
@@ -482,14 +483,14 @@ impl<'a> Parser<'a> {
             let name = element.name();
             if !name.is_nil() && !is_double_quoted_string(name) {
                 let d = new_diagnostic(
-                    source_file,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, name),
                     diag::String_literal_with_double_quotes_expected,
                     args![],
                 );
                 self.diagnostics.borrow_mut().diagnostics.push(d);
             }
-            self.validate_json_value(source_file, element.initializer());
+            self.validate_json_value(element.initializer());
         }
     }
 
@@ -531,14 +532,9 @@ impl<'a> Parser<'a> {
 
     /// Scans the whole text once for `GO_STRING_MARKER` and tells the
     /// scanner, so string token values skip the scan of each value
-    /// (`Scanner::set_text_has_no_go_string_marker`). A whole-file parse
-    /// calls it right before `parse_into_store`, not for a lib that loads
-    /// from the snapshot: the scan would read the whole lib text, which
-    /// the snapshot load does not (2.3 MiB more RSS on query-core, mostly
-    /// lib.dom.d.ts). A lazy JSDoc parse (`parse_js_doc_for_node`) does not
-    /// call it either: it reads a few values of a file that it would scan
-    /// whole on each call.
-    // PERF: parsefast2. Go uses the slice as is.
+    /// (`Scanner::set_text_has_no_go_string_marker`). A lazy JSDoc parse
+    /// (`parse_js_doc_for_node`) does not call it: it reads a few values of
+    /// a file that it would scan whole on each call.
     fn skip_go_string_marker_scans(&mut self) {
         let no_marker = !crate::scanner_util::contains_go_string_marker(self.source_text);
         self.scanner.set_text_has_no_go_string_marker(no_marker);
@@ -634,9 +630,7 @@ impl<'a> Parser<'a> {
     // Go: parser.go:384 nextToken
     pub fn next_token(&mut self) -> SyntaxKind {
         // if the keyword had an escape
-        // PERF: U1 (c). The escape flags are tested first. Both tests are
-        // pure, so the result is the same, and most tokens skip the load of
-        // `self.token` that was just stored.
+        // PERF: the escape flags first, they are rare.
         if (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
             && is_keyword(self.token)
         {
@@ -735,7 +729,8 @@ impl<'a> Parser<'a> {
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
         if is_in_js_file(node) {
-            info.js_diagnostics = attach_file_to_diagnostics(self.js_diagnostics.clone(), root);
+            info.js_diagnostics =
+                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
         }
         (root, info)
     }
@@ -761,8 +756,10 @@ impl<'a> Parser<'a> {
         };
         self.process_pragmas_into_fields(&mut info);
         let diagnostics = self.diagnostics.borrow().diagnostics.clone();
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root);
-        info.jsdoc_diagnostics = attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root);
+        let file_name = &self.opts.file_name;
+        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
+        info.jsdoc_diagnostics =
+            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
@@ -814,7 +811,7 @@ impl<'a> Parser<'a> {
         if self.possible_await_spans.len() % 2 == 1 {
             panic!("possibleAwaitSpans malformed: odd number of indices, not paired into spans.");
         }
-        let source_statements = source_file.statement_list().nodes().to_vec();
+        let source_statements = source_file.statement_list().nodes();
         let mut statements: Vec<Node> = Vec::new();
         let saved_parse_diagnostics =
             std::mem::take(&mut self.diagnostics.borrow_mut().diagnostics);
@@ -917,9 +914,8 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:613 parseListIndex
-    // PERF: identparse1. Go's `make([]*ast.Node, 0, 16)` stays on the stack
-    // (the list is cloned into the arena at the end), so the scratch list is
-    // a `SmallVec` of 16, not a heap `Vec` per list.
+    // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
+    // `SmallVec` does.
     pub fn parse_list_index(
         &mut self,
         kind: ParsingContext,
@@ -979,8 +975,6 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << (kind as i32);
-        // PERF: `new_node_list` copies the nodes out, so the scratch list
-        // stays on the stack. Most lists hold 16 nodes or fewer.
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
             if self.is_list_element(kind, false /*inErrorRecovery*/) {
@@ -1479,8 +1473,7 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:1005 parseExpectedWithDiagnostic
-    // PERF: parsefast2. The matched token is inline; the error is out of
-    // line (`parse_expected_failed`).
+    // PERF: the matched token is inline, the error is out of line.
     #[inline]
     pub fn parse_expected_with_diagnostic(
         &mut self,

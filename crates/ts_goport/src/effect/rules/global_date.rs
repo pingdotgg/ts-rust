@@ -49,7 +49,7 @@ fn run_global_date(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<
     let mut diags = Vec::new();
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
         visit(ctx, check_in_effect, date_symbol, &mut diags, n);
     }

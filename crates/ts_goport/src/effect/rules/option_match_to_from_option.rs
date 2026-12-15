@@ -240,7 +240,7 @@ fn analyze_option_conditionals(
 ) -> Vec<OptionMatchToFromOptionMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree under the file; the node order has the same
-    // nodes in the same order after the file node (effperf4).
+    // nodes in the same order after the file node.
     for &node in tp.node_order(sf).nodes().iter().skip(1) {
         if node.kind() == SyntaxKind::ConditionalExpression {
             let (m, ok) = analyze_option_conditional(tp, sf, node);

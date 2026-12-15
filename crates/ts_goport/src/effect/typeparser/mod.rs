@@ -140,7 +140,7 @@ pub struct TypeParser<'c> {
     pub program: &'static GoProgram,
     pub checker: &'c mut Checker,
     /// PORT: the node order of the file the rules run on
-    /// (`TypeParser::node_order`, effperf4). Not in Go.
+    /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
 }
 

@@ -8,6 +8,18 @@ use crate::printer::factory::NodeFactory;
 use crate::printer::{AutoGenerateOptions, EmitContext};
 use crate::transformers::modifier_visitor::extract_modifiers;
 
+/// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsOptimistic | GeneratedIdentifierFlagsFileLevel}`.
+pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
+    AutoGenerateOptions::of(
+        GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+    )
+}
+
+/// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsReservedInNestedScopes}`.
+pub(super) fn reserved_in_nested_scopes() -> AutoGenerateOptions {
+    AutoGenerateOptions::of(GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES)
+}
+
 /// Go `transformers.Transformer` visitor plumbing.
 ///
 /// PORT: Go builds `tx.visitor` once (`transformers/transformer.go:23`) and
@@ -82,14 +94,6 @@ pub(crate) trait TxVisitors: Sized {
     fn visit_parameters(&mut self, nodes: NodeList) -> NodeList {
         let ec = self.ec();
         self.with_visitor(Self::root_visit, |v| ec.visit_parameters(nodes, v))
-    }
-
-    /// Go `tx.EmitContext().VisitVariableEnvironment(nodes, tx.Visitor())`.
-    fn visit_variable_environment(&mut self, nodes: NodeList) -> NodeList {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| {
-            ec.visit_variable_environment(nodes, v)
-        })
     }
 
     // Go: transformers/transformer.go:39 Transformer.TransformSourceFile

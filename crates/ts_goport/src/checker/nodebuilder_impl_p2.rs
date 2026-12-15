@@ -14,8 +14,8 @@ type Nb = Rc<RefCell<NodeBuilderImpl>>;
 // PORT: small readers for `b.ctx` and `b.e`. Each one takes and drops the
 // borrow, so callers never hold it across a Checker call.
 // Go `b.ctx.<field>`. The context is its own `Rc<RefCell<..>>`. The readers
-// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone (nbctx1).
-// Rule (nbctx1): inside a `let b = b.borrow();` block, and inside an
+// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone.
+// Rule: inside a `let b = b.borrow();` block, and inside an
 // `nb_ctx` or `nb_ctx_mut` closure, touch ctx fields only. Make no Checker,
 // tracker or builder call there. The borrows of `b` and `b.ctx` live to the
 // end of the block. A Checker call can reach the cached to-string builder
@@ -677,9 +677,9 @@ impl Checker {
                 name_node = self.nb_new_string_literal(b, &name);
                 nb_add_approximate_length(b, 2);
             }
-            let value_node = self.nb_new_string_literal(b, &value);
+            let value_node = self.nb_new_string_literal(b, value);
             attributes.push(f.new_import_attribute(name_node, value_node));
-            nb_add_approximate_length(b, (go_len(&name) + go_len(&value) + 4) as i32); // `name: "value"`
+            nb_add_approximate_length(b, (go_len(&name) + go_len(value) + 4) as i32); // `name: "value"`
         }
         if attributes.is_empty() {
             return Node::NIL;

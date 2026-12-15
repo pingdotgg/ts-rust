@@ -32,9 +32,7 @@
 //! counts included, stays Go's. Fast mode changes the counts, and it can
 //! change the output where Go's output depends on the checker count (as Go
 //! with more checkers), where a stolen file changes which files share a
-//! checker (from run to run), and where lazy members change the work (see
-//! the lane reports, `target/continuation-r97-goport/fastmode1` and
-//! `fastmode2`).
+//! checker (from run to run), and where lazy members change the work.
 
 use std::cmp::Reverse;
 use std::sync::OnceLock;
@@ -89,7 +87,7 @@ pub fn take_flag(args: &mut [String]) {
 /// option takes no value that starts with "-"). So the other arguments
 /// parse as in Go, and only Go's unknown option error for `--fast` goes.
 /// Not in a response file (`@file`): Go reads it as an unknown option.
-// PORT: not in Go (followups49). The walk is Go's `parseStrings` with the
+// PORT: not in Go. The walk is Go's `parseStrings` with the
 // port's `parse_option_value` on a scratch parser, so each option takes
 // the arguments it takes in Go.
 fn blank_flags(args: &mut [String], build: bool) -> bool {
@@ -298,7 +296,7 @@ mod tests {
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept
-    /// where an option takes it as its value (followups49: each case gives
+    /// where an option takes it as its value (each case gives
     /// Go's output at fed0bf24149f with the taken `--fast` as "").
     #[test]
     fn take_flag_reads_the_command_line_as_go() {

@@ -461,7 +461,7 @@ impl SourceDefResolver<'_> {
         &mut self,
         original_node: Node,
         implementation_file: &str,
-        names: &[String],
+        names: &[&'static str],
     ) -> Vec<Node> {
         if implementation_file.is_empty() {
             return Vec::new();
@@ -475,7 +475,7 @@ impl SourceDefResolver<'_> {
             // matching unrelated declarations with the same identifier name.
             let default_declarations = self.find_declarations_in_file(
                 implementation_file,
-                &["default".to_string()],
+                &["default"],
                 &mut FxHashSet::default(),
             );
             if !default_declarations.is_empty() {
@@ -727,7 +727,7 @@ impl SourceDefResolver<'_> {
     pub fn find_declarations_in_file(
         &mut self,
         file_name: &str,
-        names: &[String],
+        names: &[&'static str],
         seen: &mut FxHashSet<String>,
     ) -> Vec<Node> {
         if file_name.is_empty() || names.is_empty() {
@@ -786,8 +786,8 @@ impl SourceDefResolver<'_> {
 pub fn get_candidate_source_declaration_names(
     original_node: Node,
     declaration: Node,
-) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
+) -> Vec<&'static str> {
+    let mut names = Vec::new();
     if declaration.is_some() {
         let name = get_name_of_declaration(declaration);
         if name.is_some() {
@@ -797,28 +797,28 @@ pub fn get_candidate_source_declaration_names(
             }
         }
         if declaration.kind() == SyntaxKind::ExportAssignment {
-            names.push("default".to_string());
+            names.push("default");
         }
         if (is_function_declaration(declaration) || is_class_declaration(declaration))
             && declaration
                 .modifier_flags()
                 .contains(ModifierFlags::EXPORT_DEFAULT)
         {
-            names.push("default".to_string());
+            names.push("default");
         }
         if is_import_specifier(declaration) || is_export_specifier(declaration) {
             let prop_name = declaration.property_name();
             if prop_name.is_some() {
-                names.push(prop_name.text().to_string());
+                names.push(prop_name.text());
             }
         }
     }
     if original_node.is_some() {
         if is_identifier(original_node) || is_private_identifier(original_node) {
-            names.push(original_node.text().to_string());
+            names.push(original_node.text());
         }
         if is_default_import_name(original_node) {
-            names.push("default".to_string());
+            names.push("default");
         }
         if original_node.parent().is_some() {
             if is_import_specifier(original_node.parent())
@@ -826,7 +826,7 @@ pub fn get_candidate_source_declaration_names(
             {
                 let prop_name = original_node.parent().property_name();
                 if prop_name.is_some() {
-                    names.push(prop_name.text().to_string());
+                    names.push(prop_name.text());
                 }
             }
         }
@@ -835,26 +835,19 @@ pub fn get_candidate_source_declaration_names(
 }
 
 // Go: ls/sourcedefinition.go:586 findDeclarationNodesByName
-pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Vec<Node> {
-    let names: Vec<String> = deduplicate(
-        names
-            .iter()
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .collect(),
-    );
-    if names.is_empty() {
-        return Vec::new();
-    }
-
-    let mut wanted: FxHashSet<String> = FxHashSet::default();
+pub fn find_declaration_nodes_by_name(source_file: Node, names: &[&'static str]) -> Vec<Node> {
+    // PORT: Go removes the empty and the double names first; `wanted` is a set.
+    let mut wanted: FxHashSet<&'static str> = FxHashSet::default();
     let mut want_default = false;
-    for name in &names {
+    for &name in names {
         if name == "default" {
             want_default = true;
-            continue;
+        } else if !name.is_empty() {
+            wanted.insert(name);
         }
-        wanted.insert(name.clone());
+    }
+    if wanted.is_empty() && !want_default {
+        return Vec::new();
     }
 
     struct Candidate {
@@ -866,7 +859,7 @@ pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Ve
     // `candidates` and `minDepth`; here they travel in one state value
     // through a recursive function.
     struct VisitState<'a> {
-        wanted: &'a FxHashSet<String>,
+        wanted: &'a FxHashSet<&'static str>,
         want_default: bool,
         candidates: Vec<Candidate>,
         min_depth: i32,
@@ -877,7 +870,7 @@ pub fn find_declaration_nodes_by_name(source_file: Node, names: &[String]) -> Ve
         let name = get_name_of_declaration(node);
         if name.is_some() {
             let text = get_text_of_property_name(name);
-            if !text.is_empty() && state.wanted.contains(&text) {
+            if !text.is_empty() && state.wanted.contains(text) {
                 matched = true;
             }
         }

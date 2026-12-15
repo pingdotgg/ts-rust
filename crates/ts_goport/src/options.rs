@@ -573,6 +573,18 @@ impl ModuleKind {
             || self == ModuleKind::ES_NEXT
     }
 
+    // Go: core/compileroptions.go:217 SupportsDeferredImports (ts#63915)
+    #[must_use]
+    pub fn supports_deferred_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::PRESERVE
+    }
+
+    // Go: core/compileroptions.go:221 SupportsSourcePhaseImports (ts#63915)
+    #[must_use]
+    pub fn supports_source_phase_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::NODE_NEXT || self == ModuleKind::PRESERVE
+    }
+
     // Go: core/modulekind_stringer_generated.go String
     #[must_use]
     pub fn string(self) -> String {

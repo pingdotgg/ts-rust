@@ -1271,9 +1271,9 @@ pub fn js_doc_param_element_worker(
     if is_identifier(element.name()) {
         // `{ b }` or `{ b: newB }`
         let property_name = if element.property_name().is_some() {
-            try_get_text_of_property_name(element.property_name()).0
+            get_text_of_property_name(element.property_name())
         } else {
-            element.name().text().to_string()
+            element.name().text()
         };
         if property_name.is_empty() {
             return Vec::new();

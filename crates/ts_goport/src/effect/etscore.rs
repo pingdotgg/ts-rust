@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(EffectPluginOptions::from_value(&value), Some(options));
     }
 
-    /// R190 reviewer item 5. A pointer to a nil list (an override `[]` cloned
+    /// A pointer to a nil list (an override `[]` cloned
     /// through `extends`, or an override `keyPatterns` with no pattern) is
     /// written as `[]` and read back as a pointer to an empty list, so it is
     /// not equal after the build info round trip (Go `reflect.DeepEqual`, patch
