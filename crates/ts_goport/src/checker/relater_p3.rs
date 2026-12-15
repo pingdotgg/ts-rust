@@ -1155,7 +1155,7 @@ impl Checker {
             return true;
         }
         if source_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(source);
+            let value = self.get_string_literal_value(source);
             return target_flags.intersects(TypeFlags::NUMBER)
                 && is_valid_number_string(value, false /*roundTripOnly*/)
                 || target_flags.intersects(TypeFlags::BIG_INT)
@@ -2122,7 +2122,7 @@ type T9 = Uppercase<string>;
                     &candidates[..],
                     &want[..],
                     "{:?}",
-                    c.get_string_literal_value_ref(s)
+                    c.get_string_literal_value(s)
                 );
                 kept += candidates.len();
                 for &t in &templates {
@@ -2131,7 +2131,7 @@ type T9 = Uppercase<string>;
                         assert!(
                             candidates.contains(&t),
                             "{:?}",
-                            c.get_string_literal_value_ref(s)
+                            c.get_string_literal_value(s)
                         );
                     }
                 }
