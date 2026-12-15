@@ -123,12 +123,13 @@ fn bytes(text: &str) -> Vec<u8> {
 
 /// The error of a failed host write: the host's Go error text, or a
 /// general one when it gave none.
-fn host_error(op: &'static str, path: &str, text: String) -> FsError {
-    if text.is_empty() {
-        FsError::path(op, path, std::io::Error::other("host file system error"))
+// An `io::Error` here would put the system error texts of std in the module.
+fn host_error(op: &str, path: &str, text: String) -> FsError {
+    FsError::Other(if text.is_empty() {
+        format!("{op} {path}: host file system error")
     } else {
-        FsError::Other(text)
-    }
+        text
+    })
 }
 
 /// A time in nanoseconds since the Unix epoch. `tsc -b` compares mtimes, so
