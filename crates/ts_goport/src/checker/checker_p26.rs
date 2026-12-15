@@ -665,7 +665,6 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         let slot = Instantiation(instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
@@ -673,6 +672,10 @@ impl Checker {
         let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
             let frame = self.begin();
+            // The key does not have the declared type, so the computation
+            // itself must read it.
+            let t = self.get_declared_type_of_symbol(symbol);
+            let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,

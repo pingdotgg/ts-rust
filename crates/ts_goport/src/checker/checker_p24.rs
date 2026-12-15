@@ -893,6 +893,11 @@ impl Checker {
         let mut result = self.get(slot);
         if result.is_nil() {
             let frame = self.begin();
+            if self.has_frames() {
+                // The key does not have `t`, so the computation itself must
+                // read it.
+                self.get_base_constraint_of_type(this_argument);
+            }
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
             result = self.finish(frame, slot, result);
