@@ -3070,14 +3070,22 @@ fn checker_count() -> usize {
         program.single_threaded(),
         program.options.checkers,
         files,
-        || np.map_or(files, |np| source_file_count(&np)),
+        || np.as_deref().map_or_else(crate::fast_mode::Size::default, program_size),
     )
 }
 
-/// The files of `np` that are not declaration files.
-fn source_file_count(np: &crate::frontend::compiler::NewProgram) -> usize {
-    let source_files = np.files.iter().filter(|file| !file.is_declaration_file);
-    source_files.count()
+/// What the checker count of fast mode depends on.
+fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
+    let mut size = crate::fast_mode::Size::default();
+    for file in &np.files {
+        if file.is_declaration_file {
+            size.declaration_nodes += file.node_count as usize;
+        } else {
+            size.source_files += 1;
+            size.source_nodes += file.node_count as usize;
+        }
+    }
+    size
 }
 
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
@@ -3085,7 +3093,7 @@ fn checker_count_of(
     single_threaded: bool,
     checkers: Option<i64>,
     files: usize,
-    source_files: impl FnOnce() -> usize,
+    size: impl FnOnce() -> crate::fast_mode::Size,
 ) -> usize {
     let mut checker_count: i64 = 4;
     if single_threaded {
@@ -3094,7 +3102,7 @@ fn checker_count_of(
         checker_count = count;
     } else if crate::fast_mode::enabled() {
         // PORT: not in Go (fastmode1): fast mode's count.
-        checker_count = crate::fast_mode::checker_count(source_files()) as i64;
+        checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
     checker_count.min(files as i64).min(256).max(1) as usize
 }

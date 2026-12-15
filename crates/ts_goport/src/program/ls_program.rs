@@ -1181,7 +1181,7 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         program.single_threaded(),
         program.options().checkers,
         files.len(),
-        || super::source_file_count(program),
+        || super::program_size(program),
     );
     if checker_count <= 1 {
         return;
