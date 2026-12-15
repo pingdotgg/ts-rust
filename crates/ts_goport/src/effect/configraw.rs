@@ -4,14 +4,18 @@
 //! appends. Override globs are rewritten relative to the config that
 //! declared them.
 
-use crate::effect::etscore::{EFFECT_PLUGIN_NAME, EffectPluginOptions, KeyPattern, SlicePtr};
+use crate::effect::etscore::{
+    EFFECT_PLUGIN_NAME, EffectPluginOptions, NAME_LISTS, OverrideOptions, SWITCHES, SlicePtr,
+    Switch,
+};
 use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue;
 use crate::frontend::tspath::path::{
     ComparePathsOptions, combine_paths, convert_to_relative_path, get_directory_path,
     is_rooted_disk_path,
 };
 use crate::options::CompilerOptions;
-use indexmap::IndexMap;
+use goport_cell::atom::Atom;
+use goport_cell::index_map::IndexMap;
 use std::sync::Arc;
 
 // Go: effectconfigraw MergeEffectCompilerOptions
@@ -27,73 +31,64 @@ pub fn merge_effect_compiler_options(
     let Some(source) = source_options.effect.as_deref() else {
         return;
     };
-    let mut source_effect = clone_effect_options(source);
-    rewrite_effect_options_overrides(&mut source_effect, source_config_path, base_path);
-    let Some(source_plugin_raw) = get_effect_plugin_raw(raw_source) else {
-        target_options.effect = Some(Arc::new(source_effect));
-        return;
+    let mut source = clone_effect_options(source);
+    rewrite_effect_options_overrides(&mut source, source_config_path, base_path);
+    let target = target_options.effect.as_deref();
+    let raw = get_effect_plugin_raw(raw_source);
+    let merged = match (target, raw) {
+        (Some(target), Some(raw)) => merge_effect_options(target, source, raw),
+        _ => source,
     };
-    let Some(target) = target_options.effect.as_deref() else {
-        target_options.effect = Some(Arc::new(source_effect));
-        return;
-    };
-    target_options.effect = Some(Arc::new(merge_effect_options(
-        target,
-        &source_effect,
-        source_plugin_raw,
-    )));
+    target_options.effect = Some(Arc::new(merged));
 }
 
+/// The options of `target`, with the ones that the source config sets
+/// (`raw`) in their place.
 fn merge_effect_options(
     target: &EffectPluginOptions,
-    source: &EffectPluginOptions,
+    mut source: EffectPluginOptions,
     raw: &IndexMap<String, CompilerOptionsValue>,
 ) -> EffectPluginOptions {
     let mut merged = clone_effect_options(target);
-    let has = |key: &str| raw.contains_key(key);
+    for (i, (name, _)) in SWITCHES.iter().enumerate() {
+        // Go does not merge `debug`.
+        if i != Switch::Debug as usize && raw.contains_key(*name) {
+            merged.switches[i] = source.switches[i];
+        }
+    }
     macro_rules! take {
-        ($($key:literal => $field:ident,)*) => {
-            $(if has($key) {
-                merged.$field = source.$field.clone();
+        ($($name:literal => $($field:ident).+,)*) => {
+            $(if raw.contains_key($name) {
+                std::mem::swap(&mut merged.$($field).+, &mut source.$($field).+);
             })*
         };
     }
     take! {
-        "refactors" => refactors,
-        "diagnostics" => diagnostics,
-        "includeSuggestionsInTsc" => include_suggestions_in_tsc,
-        "quickinfo" => quickinfo,
-        "completions" => completions,
-        "goto" => goto,
-        "renames" => renames,
-        "ignoreEffectSuggestionsInTscExitCode" => ignore_effect_suggestions_in_tsc_exit_code,
-        "ignoreEffectWarningsInTscExitCode" => ignore_effect_warnings_in_tsc_exit_code,
-        "ignoreEffectErrorsInTscExitCode" => ignore_effect_errors_in_tsc_exit_code,
-        "skipDisabledOptimization" => skip_disabled_optimization,
         "mermaidProvider" => mermaid_provider,
-        "noExternal" => no_external,
         "layerGraphFollowDepth" => layer_graph_follow_depth,
-        "inlays" => inlays,
         "namespaceImportPackages" => namespace_import_packages,
         "barrelImportPackages" => barrel_import_packages,
         "importAliases" => import_aliases,
         "topLevelNamedReexports" => top_level_named_reexports,
-        "keyPatterns" => key_patterns,
-        "extendedKeyDetection" => extended_key_detection,
-        "pipeableMinArgCount" => pipeable_min_arg_count,
-        "allowedUnstableApis" => allowed_unstable_apis,
-        "allowedExperimentalApis" => allowed_experimental_apis,
-        "allowedDuplicatedPackages" => allowed_duplicated_packages,
-        "effectFn" => effect_fn,
+        "keyPatterns" => base.key_patterns,
+        "extendedKeyDetection" => base.extended_key_detection,
+        "pipeableMinArgCount" => base.pipeable_min_arg_count,
     }
-    if has("diagnosticSeverity") {
-        merged.diagnostic_severity = merge_severity_maps(
-            merged.diagnostic_severity.as_ref(),
-            source.diagnostic_severity.as_ref(),
-        );
+    for (i, name) in NAME_LISTS.iter().enumerate() {
+        if raw.contains_key(*name) {
+            std::mem::swap(&mut merged.base.names[i], &mut source.base.names[i]);
+        }
     }
-    if has("overrides") {
-        merged.overrides.extend(source.overrides.iter().cloned());
+    if raw.contains_key("diagnosticSeverity")
+        && let Some(severities) = &source.base.diagnostic_severity
+    {
+        let merged = merged.base.diagnostic_severity.get_or_insert_default();
+        for (rule, severity) in severities.entries() {
+            merged.insert(rule, severity);
+        }
+    }
+    if raw.contains_key("overrides") {
+        merged.overrides.append(&mut source.overrides);
     }
     merged
 }
@@ -115,67 +110,28 @@ fn merge_effect_options(
 /// does not (text only; `PORTING.md`, "Where the port differs").
 fn clone_effect_options(source: &EffectPluginOptions) -> EffectPluginOptions {
     let mut cloned = source.clone();
-    for list in [
-        &mut cloned.allowed_unstable_apis,
-        &mut cloned.allowed_experimental_apis,
-        &mut cloned.allowed_duplicated_packages,
-    ] {
-        if list.as_ref().is_some_and(Vec::is_empty) {
-            *list = None;
-        }
-    }
-    cloned.key_patterns = clone_key_patterns(&source.key_patterns).unwrap_or_default();
+    empty_to_nil(&mut cloned.base, None);
     for o in &mut cloned.overrides {
-        let options = &mut o.options;
-        options.key_patterns = clone_slice_ptr(&options.key_patterns, clone_key_patterns);
-        for list in [
-            &mut options.allowed_unstable_apis,
-            &mut options.allowed_experimental_apis,
-            &mut options.allowed_duplicated_packages,
-            &mut options.effect_fn,
-        ] {
-            *list = clone_slice_ptr(list, go_copy);
-        }
+        empty_to_nil(&mut o.options, Some(None));
     }
     cloned
 }
 
-/// Go `append([]T(nil), s...)`: nil when `s` is empty.
-fn go_copy<T: Clone>(s: &[T]) -> Option<Vec<T>> {
-    (!s.is_empty()).then(|| s.to_vec())
-}
-
-// Go: effectconfigraw cloneStringSlicePtr and cloneKeyPatternsPtr: a nil
-// pointer stays nil, else a pointer to `copy` of the list (nil or not).
-fn clone_slice_ptr<T>(source: &SlicePtr<T>, copy: fn(&[T]) -> Option<Vec<T>>) -> SlicePtr<T> {
-    source
-        .as_ref()
-        .map(|list| copy(list.as_deref().unwrap_or_default()))
-}
-
-// Go: effectconfigraw cloneKeyPatterns
-fn clone_key_patterns(source: &[KeyPattern]) -> Option<Vec<KeyPattern>> {
-    let patterns = source.iter().map(|pattern| KeyPattern {
-        target: pattern.target.clone(),
-        pattern: pattern.pattern.clone(),
-        skip_leading_path: pattern.skip_leading_path.as_deref().and_then(go_copy),
-    });
-    (!source.is_empty()).then(|| patterns.collect())
-}
-
-// Go: mergeSeverityMaps. Go nil stays None only when both are nil.
-fn merge_severity_maps<V: Clone>(
-    target: Option<&IndexMap<String, V>>,
-    source: Option<&IndexMap<String, V>>,
-) -> Option<IndexMap<String, V>> {
-    let Some(source) = source else {
-        return target.cloned();
-    };
-    let mut merged = target.cloned().unwrap_or_default();
-    for (k, v) in source {
-        merged.insert(k.clone(), v.clone());
+/// Makes each empty list nil: `nil` for a list of names.
+fn empty_to_nil(options: &mut OverrideOptions, nil: SlicePtr<&'static str>) {
+    for list in &mut options.names {
+        if matches!(list, Some(Some(names)) if names.is_empty()) {
+            list.clone_from(&nil);
+        }
     }
-    Some(merged)
+    let Some(patterns) = &mut options.key_patterns else {
+        return;
+    };
+    for pattern in patterns.iter_mut().flatten() {
+        let folders = &mut pattern.skip_leading_path;
+        *folders = folders.take().filter(|folders| !folders.is_empty());
+    }
+    *patterns = patterns.take().filter(|patterns| !patterns.is_empty());
 }
 
 fn rewrite_effect_options_overrides(
@@ -196,22 +152,17 @@ fn rewrite_effect_options_overrides(
         return;
     }
     for o in &mut effect.overrides {
-        o.include = rewrite_specs(&o.include, &relative_difference);
-        o.exclude = rewrite_specs(&o.exclude, &relative_difference);
+        rewrite_specs(&mut o.include, &relative_difference);
+        rewrite_specs(&mut o.exclude, &relative_difference);
     }
 }
 
-fn rewrite_specs(specs: &[String], relative_difference: &str) -> Vec<String> {
-    specs
-        .iter()
-        .map(|spec| {
-            if starts_with_config_dir_template(spec) || is_rooted_disk_path(spec) {
-                spec.clone()
-            } else {
-                combine_paths(relative_difference, &[spec])
-            }
-        })
-        .collect()
+fn rewrite_specs(specs: &mut [&'static str], relative_difference: &str) {
+    for spec in specs {
+        if !starts_with_config_dir_template(spec) && !is_rooted_disk_path(spec) {
+            *spec = Atom::new(&combine_paths(relative_difference, &[spec])).as_str();
+        }
+    }
 }
 
 fn get_effect_plugin_raw(
@@ -254,14 +205,15 @@ mod tests {
     // would not start with the template.
     #[test]
     fn override_specs_keep_the_config_dir_template() {
-        let specs = [
-            "${confİgDir}/src/**".to_string(),
-            "${CONFIGDIR}/test/**".to_string(),
-            "/abs/**".to_string(),
-            "src/**".to_string(),
+        let mut specs = [
+            "${confİgDir}/src/**",
+            "${CONFIGDIR}/test/**",
+            "/abs/**",
+            "src/**",
         ];
+        rewrite_specs(&mut specs, "../base");
         assert_eq!(
-            rewrite_specs(&specs, "../base"),
+            specs,
             [
                 "${confİgDir}/src/**",
                 "${CONFIGDIR}/test/**",

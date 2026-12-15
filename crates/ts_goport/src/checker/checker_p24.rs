@@ -4,26 +4,27 @@
 
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use smallvec::SmallVec;
-use std::sync::OnceLock;
 
-/// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
-/// faster form of `some_property_reduces_to_never`
-/// (`some_property_reduces_to_never_fast`), `0` turns it off; else it
-/// follows fast mode (`crate::fast_mode`). `Checker::new` stores it in
-/// `Checker::fast_never_order`. Off by default, so the output, counts
-/// included, equals Go.
+/// `GOPORT_FAST_NEVER_ORDER=1`, read once per process: the faster name order of
+/// `some_property_reduces_to_never` (`some_property_reduces_to_never_fast`).
+/// `Checker::new` stores it in `Checker::fast_never_order`. Off by default and
+/// in fast mode (`crate::fast_mode`), so the output equals Go.
 // PORT: not in Go. An environment variable, not a tsconfig option: the
 // tsconfig is shared with Go, which reports an unknown option (TS5023), and
 // the option table is output too (`--showConfig`, `--help --all`, the build
 // info options, the API `parseCommandLine` result). The switch changes how
 // much work the checker does, for every checker of the process (tsc, the LSP
-// and the API server), as `GOPORT_FLOWSKIP` does. That can also change the
-// output near the TS2589 limit (5,000,000 instantiations in one statement or
-// expression, `instantiate_type_with_alias`): with fewer instantiations, a
-// TS2589 that Go reports can go away, and the types after it can change.
+// and the API server). That can also change the output near the TS2589 limit
+// (5,000,000 instantiations in one statement or expression,
+// `instantiate_type_with_alias`): with fewer instantiations, a TS2589 that Go
+// reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    crate::read_once!(bool, crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_FAST_NEVER_ORDER").as_deref() == Some("1")
+    )
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of
@@ -247,6 +248,7 @@ impl Checker {
                         .set(&self.heap, name, nested);
                 }
             }
+            lazy::replaces(cache.get(name), prop);
             cache.set(&self.heap, name, prop);
         }
         prop
@@ -924,14 +926,12 @@ impl Checker {
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
-                // The flag can be seen before the answer.
-                self.infer_memo.partial += 1;
-                if !self.is_mapping_of_same_object_type(&t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
+                if self.show_partly(|c| {
+                    !c.is_mapping_of_same_object_type(&t.types())
+                        && c.some_property_reduces_to_never(t)
+                }) {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
                 }
-                self.infer_memo.partial -= 1;
             }
             if t.object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
@@ -969,7 +969,7 @@ impl Checker {
     // property (a Symbol, and Types and Instantiations when a constituent
     // property type is new), and `--extendedDiagnostics` prints those
     // counts. So the port tests the names in Go's order too.
-    // With `GOPORT_FAST_NEVER_ORDER=1` the port tests fewer names
+    // With `GOPORT_FAST_NEVER_ORDER=1` the port uses its own faster order
     // (`some_property_reduces_to_never_fast`).
     // PERF: the counts are keyed by the name id with FxHash, and each lookup
     // passes the `Name`, so no name text is hashed, compared or copied (Go
@@ -1051,96 +1051,82 @@ impl Checker {
         self.free_property_counts.push(counts);
     }
 
-    /// `some_property_reduces_to_never` with fewer synthetic properties, used
-    /// when `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The
-    /// answer is the same. The `--extendedDiagnostics` Symbols, Types and
-    /// Instantiations (and the `--generateTrace` type ids) can be lower than
-    /// Go's. Diagnostics and emit equal Go, except near the TS2589 limit of
-    /// 5,000,000 instantiations: there the lower count can remove a TS2589
-    /// that Go reports, and change the types after it.
-    // PORT: not in Go. A property reduces an intersection to never as a
-    // required property with a literal type in some constituent
-    // (`is_discriminant_with_never_type`), or as a private member with more
-    // than one declaration (`is_conflicting_private_property`). So a name
-    // needs no test when it is a public optional property in each
-    // constituent (the props of React elements), or the same or another
-    // public method in each constituent (a function type is no literal
-    // type). Go makes a synthetic property for each name that two
-    // constituents have: 6.9 times the symbols in the mongodb test check,
-    // whose tuple intersections share the array methods.
+    /// `some_property_reduces_to_never` in a faster order, used when
+    /// `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The answer
+    /// is the same. It makes fewer synthetic properties, so the
+    /// `--extendedDiagnostics` Symbols, Types and Instantiations (and the
+    /// `--generateTrace` type ids) can be lower than Go's. Diagnostics and
+    /// emit equal Go, except near the TS2589 limit of 5,000,000
+    /// instantiations: there the lower count can remove a TS2589 that Go
+    /// reports, and change the types after it.
+    // PORT: not in Go. First the names that are not a public method in some
+    // constituent, then the names that are a public method in every
+    // constituent, each group in the order in which the names are first seen,
+    // and stop at the first name that reduces to never. A method's type is a
+    // function type, never a literal type, so a method is no discriminant. A
+    // method reduces to never only as a conflicting private member, so a
+    // method that can be private stays in the first group. The type of a
+    // method is made without a look at another type, and the names of the
+    // first group keep Go's order, so a circular type gets the same errors. In
+    // first-seen order, the `length` of a tuple intersection
+    // (`[] & [a: A] & ...`) comes after the array methods: the mongodb test
+    // check makes 6.9 times the symbols and takes 5.7 times as long.
     fn some_property_reduces_to_never_fast(&mut self, t: TypeId) -> bool {
-        // The names that are not public and optional in some constituent: the
-        // number of constituents that have the name, whether each has it as a
-        // public method, and the value declaration of the first property.
-        // PERF: a property with that value declaration is not tested again.
-        // It is an instantiation of the method, or a synthetic property that
-        // has the type of the method in its type.
-        let mut names: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
+        // PORT: with each count, whether every declaration of the name is a
+        // public method (`is_public_method`), and the value declaration of
+        // the first property of the name.
+        // PERF: a name seen again with that value declaration is not tested
+        // again. That is almost always an instantiation of the same method.
+        // It can be a union or intersection property of such methods
+        // (`tests::fast_never_order_can_skip_a_union_property`): then only the
+        // order changes, because both groups are tested.
+        let mut counts: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
         for u in t.types() {
             for prop in self.lazy_properties_of_type(u).declared() {
-                if self.is_public_optional_property(prop) {
-                    continue;
-                }
-                match names.entry(prop.name().id()) {
-                    indexmap::map::Entry::Occupied(entry) => {
+                match counts.entry(prop.name().id()) {
+                    goport_cell::index_map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
                         if entry.1 && prop.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
-                    indexmap::map::Entry::Vacant(entry) => {
+                    goport_cell::index_map::Entry::Vacant(entry) => {
                         entry.insert((1, self.is_public_method(prop), prop.value_declaration()));
                     }
                 }
             }
         }
-        if names.is_empty() {
-            return false;
-        }
-        for u in t.types() {
-            for prop in self.lazy_properties_of_type(u).declared() {
-                if self.is_public_optional_property(prop)
-                    && let Some(entry) = names.get_mut(&prop.name().id())
-                {
-                    entry.0 += 1;
-                    entry.1 = false;
-                }
-            }
-        }
-        for (&id, &(count, public_method, _)) in &names {
-            if count > 1 && !public_method {
-                let prop = self.get_property_of_union_or_intersection_type_key(
-                    t,
-                    TableKey::Name(Name::from_id(id)),
-                    true, /*skipObjectFunctionPropertyAugment*/
-                );
-                if prop.is_some() && self.is_never_reduced_property(prop) {
-                    return true;
+        for public_methods in [false, true] {
+            for (&id, &(count, all_public_methods, _)) in &counts {
+                if count > 1 && all_public_methods == public_methods {
+                    let prop = self.get_property_of_union_or_intersection_type_key(
+                        t,
+                        TableKey::Name(Name::from_id(id)),
+                        true, /*skipObjectFunctionPropertyAugment*/
+                    );
+                    if prop.is_some() && self.is_never_reduced_property(prop) {
+                        return true;
+                    }
                 }
             }
         }
         false
     }
 
-    /// True for a method that is not a private class member.
+    /// Whether `prop` is a method that cannot be private, for the name order
+    /// of `some_property_reduces_to_never_fast`.
+    // PORT: no Go counterpart. A method is never synthetic, and Go
+    // `getDeclarationModifierFlagsFromSymbol` drops the accessibility
+    // modifiers of a member whose parent is no class, so only a class method
+    // needs the modifier test. A method that is also a property takes the
+    // property's type, so it does not count as a method.
     fn is_public_method(&self, prop: SymbolId) -> bool {
         prop.flags() & (SymbolFlags::METHOD | SymbolFlags::PROPERTY) == SymbolFlags::METHOD
-            && !self.is_private_property(prop)
-    }
-
-    fn is_public_optional_property(&self, prop: SymbolId) -> bool {
-        prop.flags().intersects(SymbolFlags::OPTIONAL) && !self.is_private_property(prop)
-    }
-
-    /// True when `create_union_or_intersection_property` sets
-    /// `CONTAINS_PRIVATE` for `prop`.
-    fn is_private_property(&self, prop: SymbolId) -> bool {
-        prop.check_flags().intersects(CheckFlags::CONTAINS_PRIVATE)
-            || prop.parent().flags().intersects(SymbolFlags::CLASS)
+            && !(prop.parent().flags().intersects(SymbolFlags::CLASS)
                 && self
                     .get_declaration_modifier_flags_from_symbol(prop)
-                    .intersects(ModifierFlags::PRIVATE)
+                    .intersects(ModifierFlags::PRIVATE))
     }
 
     // Go: checker/checker.go:22341 getReducedUnionType
@@ -1380,10 +1366,6 @@ impl Checker {
         if self.pop_type_resolution() {
             if d.resolved_type_arguments().is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                // constvar1: the instantiation can write the list first.
-                let old = d.resolved_type_arguments();
-                let changed = old.is_some() && old[..] != resolved[..];
-                self.const_type_variable_memo.overwrite(changed);
                 d.set_resolved_type_arguments(self.list_non_nil(&resolved));
             }
         } else {
@@ -1562,7 +1544,7 @@ impl Checker {
                 }
                 if d.resolved_default_type() == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    d.set_resolved_default_type(default_type);
+                    lazy::settle(|| d.set_resolved_default_type(default_type));
                 }
             }
         } else if d.resolved_default_type() == self.resolving_default_type {
@@ -1808,12 +1790,12 @@ impl Checker {
             let cache_index = index as usize;
             let cache = &self.active_type_mappers_caches[cache_index];
             let cached = match &alias_key {
-                None => cache.get_plain(t),
+                None => cache.plain.get(&t),
                 Some(key) => cache.aliased.get(key),
             };
-            if let Some(&cached_type) = cached {
+            if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1834,10 +1816,8 @@ impl Checker {
             Some((cache_index, alias_key)) => {
                 let cache = &mut self.active_type_mappers_caches[cache_index];
                 match alias_key {
-                    None => cache.insert_plain(t, result),
-                    Some(key) => {
-                        cache.aliased.insert(key, result);
-                    }
+                    None => cache.plain.insert(t, result),
+                    Some(key) => cache.aliased.insert(key, result),
                 }
             }
         }
@@ -1855,8 +1835,7 @@ impl Checker {
         // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
         // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-        self.const_type_variable_memo.mark += 1;
+        lazy::touch();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,
@@ -1938,21 +1917,9 @@ impl Checker {
 
     // Go: checker/checker.go:22687 popActiveMapper
     pub fn pop_active_mapper(&mut self) {
-        // PORT: clearing costs time in the map capacity, so a mostly empty
-        // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<K, V, S: Default>(map: &mut std::collections::HashMap<K, V, S>) {
-            if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = std::collections::HashMap::default();
-            } else if !map.is_empty() {
-                map.clear();
-            }
-        }
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
-        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        // The same rule on `plain`, when it has keys that were not recorded.
-        cache.clear_plain(true);
-        drop_or_clear(&mut cache.aliased);
+        self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
     // Go: checker/checker.go:22697 findActiveMapper
@@ -1976,10 +1943,7 @@ impl Checker {
                 .all(ActiveMapperCache::is_empty)
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
-            cache.clear_plain(false);
-            if !cache.aliased.is_empty() {
-                cache.aliased.clear();
-            }
+            cache.clear();
         }
     }
 
@@ -2345,7 +2309,8 @@ type KM = C & D;
     }
 
     /// With `GOPORT_FAST_NEVER_ORDER=1`, `some_property_reduces_to_never`
-    /// does not test the public methods: neither property cache has `m`.
+    /// tests the public methods last: in `A & B` and in `C & D` `kind` ends
+    /// the test before `m` is tested, so neither property cache has `m`.
     #[test]
     fn fast_never_order_tests_public_methods_last() {
         const SOURCE: &str = r#"
@@ -2377,9 +2342,10 @@ type KM = C & D;
     /// method of `A<string>`. The `m` of `T` comes next: the union property
     /// of `A<string> | A<number>`, a property with the same value
     /// declaration (Go `createUnionOrIntersectionProperty`, checker.go:21888
-    /// and :22055). So `m` stays a public method and is not tested: the
-    /// property cache of the intersection has only `kind`
-    /// (`"a" & "a" & "b"` is never). Go keeps the order of an intersection
+    /// and :22055). So it is skipped, and `m` stays with the public methods:
+    /// `kind` (`"a" & "a" & "b"` is never) is tested first, though `m` is
+    /// seen first, and the test returns there. The property cache of the
+    /// intersection then has no `m`. Go keeps the order of an intersection
     /// (`addTypeToIntersection`, checker.go:26792), and distributes an
     /// intersection over a union (checker.go:26577), so
     /// `A<string> & (A<string> | B)` is a union.

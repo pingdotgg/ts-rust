@@ -55,6 +55,7 @@ pub mod jsdoc;
 pub mod jsx_p1;
 pub mod jsx_p2;
 pub mod links;
+pub mod managed_memo;
 pub mod mapper;
 pub mod member_layout;
 pub mod nameresolver;

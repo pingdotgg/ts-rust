@@ -52,7 +52,7 @@ use crate::modulespecifiers::symlinks::KnownSymlinks;
 use crate::program::ls_program;
 use crate::project::logging::{LogTreeMethods as _, Logger as _};
 use crate::project::{dirty, logging};
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 use std::time::Instant;
 
 // Go: ls/autoimport/registry.go:32 ProjectID

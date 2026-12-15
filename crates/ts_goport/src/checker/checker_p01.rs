@@ -8,15 +8,14 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::checker_p34::SettledAnswers;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
-use goport_cell::map::HMap;
-use std::sync::LazyLock;
+use goport_cell::map::{HMap, HSet};
+use goport_cell::once::LazyLock;
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -72,7 +71,9 @@ pub struct ContextualInfo {
     pub t: TypeId,
     pub is_cache: bool,
     /// PERF, not in Go: the answers of a cached entry that can be given
-    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    /// again (see `Checker::effects`) while `lazy::changes` is `changes`.
+    /// `is_settled` is true when `t` is one.
+    pub changes: u64,
     pub is_settled: bool,
     pub is_const_context: Option<bool>,
     pub apparent_type: TypeId,
@@ -136,10 +137,17 @@ pub struct EnumRelationKey {
 // CachedTypeKey
 
 // Go: checker/checker.go:149 CachedTypeKey
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedTypeKey {
     pub kind: CachedTypeKind,
     pub type_id: TypeId,
+}
+
+impl FlatKey for CachedTypeKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        mix(u64::from(self.kind.0 as u32) << 32 | u64::from(self.type_id.bits()))
+    }
 }
 
 // NarrowedTypeKey
@@ -167,11 +175,18 @@ pub struct UnionOfUnionKey {
 // CachedSignatureKey
 
 // Go: checker/checker.go:174 CachedSignatureKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct CachedSignatureKey {
     pub sig: SignatureId,
     /// Type list key or one of the special keys below
     pub key: CacheHashKey,
+}
+
+impl FlatKey for CachedSignatureKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        mix(self.key.lo ^ u64::from(self.sig.bits()))
+    }
 }
 
 // PORT: Go `CacheHashKey(xxh3.HashString128(s))`. A streaming xxh3 hash of
@@ -722,90 +737,34 @@ fn nil_iteration_types_resolver() -> Rc<IterationTypesResolver> {
 /// The instantiation cache of one active mapper (an entry of Go
 /// `activeTypeMappersCaches`, keyed by a `keyBuilder` hash).
 // PERF: Go hashes a key with no alias from the type id and a 0 byte, a
-// bijection of the id, so `plain` keys it by the type id itself, in a
-// `FlatMap` with 8-byte entries (the key and value share a cache line). A
-// key with an alias stays a hashed key in `aliased`. The maps are never
-// iterated, so their layout cannot change any output.
+// bijection of the id, so `plain` keys it by the type id itself. A key with
+// an alias stays a hashed key in `aliased`. The maps are never iterated, so
+// their layout cannot change any output.
 #[derive(Default)]
 pub struct ActiveMapperCache {
-    /// Written only through `insert_plain` and `clear_plain`, so
-    /// `plain_keys` stays in sync.
-    plain: FlatMap<TypeId, TypeId>,
-    /// The first keys put in `plain` since it was last empty, up to the
-    /// inline size. The list never spills to the heap.
-    plain_keys: smallvec::SmallVec<[TypeId; 8]>,
-    pub aliased: CacheKeyMap<TypeId>,
+    pub plain: ClearMap<TypeId, TypeId>,
+    pub aliased: ClearMap<CacheHashKey, TypeId>,
 }
 
 impl ActiveMapperCache {
-    #[inline]
-    #[must_use]
-    pub fn get_plain(&self, key: TypeId) -> Option<&TypeId> {
-        self.plain.get(&key)
-    }
-
-    #[inline]
-    pub fn insert_plain(&mut self, key: TypeId, value: TypeId) {
-        if self.plain.insert(key, value).is_none()
-            && self.plain_keys.len() < self.plain_keys.inline_size()
-        {
-            self.plain_keys.push(key);
-        }
-    }
-
-    /// Whether both maps are empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.plain.len() == 0 && self.aliased.is_empty()
+        self.plain.is_empty() && self.aliased.is_empty()
     }
 
-    /// Empties `plain` and keeps its table for reuse.
-    ///
-    /// PERF: most calls find `plain` empty, so that test is inline and the
-    /// rest is out of line (`clear_plain_keys`). The test is exact:
-    /// `plain_keys` holds only keys of `plain`, so it is empty too.
     #[inline]
-    pub fn clear_plain(&mut self, drop_sparse: bool) {
-        if self.plain.len() == 0 {
-            return;
-        }
-        self.clear_plain_keys(drop_sparse);
-    }
-
-    /// `clear_plain` for a `plain` with keys.
-    ///
-    /// PERF: a popped mapper often leaves a few keys in a large table. When
-    /// every key is in `plain_keys`, only those keys are removed, instead of
-    /// a reset of every slot. Else, with `drop_sparse`, a table of more than
-    /// 256 keys that is less than 1/8 full is dropped, because a clear costs
-    /// time in the table size, and any other table is cleared.
-    #[inline(never)]
-    fn clear_plain_keys(&mut self, drop_sparse: bool) {
-        let plain = &mut self.plain;
-        if plain.len() == self.plain_keys.len() {
-            for key in self.plain_keys.drain(..) {
-                plain.remove(&key);
-            }
-            return;
-        }
-        self.plain_keys.clear();
-        if drop_sparse && plain.capacity() > 256 && plain.len() < plain.capacity() / 8 {
-            *plain = FlatMap::default();
-        } else {
-            plain.clear();
-        }
+    pub fn clear(&mut self) {
+        self.plain.clear();
+        self.aliased.clear();
     }
 }
 
-// PORT: perf. `FlatMap` indexes by the low bits of the hash, and type ids
-// are dense, so the id is multiplied by the 64-bit golden ratio and the high
-// half is folded down to mix the low bits. The nil id is the empty-slot
-// marker; `FlatMap` keeps that key in its side slot.
+// PORT: perf. The nil id is the empty-slot marker; `FlatMap` keeps that key
+// in its side slot.
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        let x = u64::from(self.bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        x ^ (x >> 32)
+        mix(u64::from(self.bits()))
     }
 }
 
@@ -813,8 +772,7 @@ impl FlatKey for TypeId {
 impl FlatKey for Name {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        let x = u64::from(self.id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        x ^ (x >> 32)
+        mix(u64::from(self.id()))
     }
 }
 
@@ -920,31 +878,29 @@ pub struct Checker {
     pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
-    pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
-    pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+    pub subtype_reduction_cache: LazyMap<CacheHashKey, Vec<TypeId>>,
+    pub cached_types: LazyFlatMap<CachedTypeKey, TypeId>,
+    pub cached_signatures: LazyFlatMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
-    pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
-    pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
-    pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
+    pub narrowed_types: LazyMap<NarrowedTypeKey, TypeId>,
+    pub assignment_reduced_types: LazyMap<AssignmentReducedKey, TypeId>,
+    pub discriminated_contextual_types: LazyMap<DiscriminatedContextualTypeKey, TypeId>,
     /// By the specifier node: the last `location`, its module symbol and the
     /// `merge_version` then (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
-    pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
-    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
-    /// now. Such a type can have an incomplete member table.
+    pub applicable_index_infos: FlatMap<(u32, TypeId), IndexInfoId>,
+    /// Not in Go: the calls of `resolve_structured_type_members_slow` and
+    /// `get_base_types` that run now. A member table can be incomplete, or the
+    /// end of the call can replace it.
     pub members_in_progress: u32,
-    pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
+    pub instantiation_expression_types: LazyMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
-    pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
-    pub reverse_homomorphic_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
-    pub iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes>,
-    pub marker_types: FxHashSet<TypeId>,
+    pub reverse_mapped_cache: LazyMap<ReverseMappedTypeKey, TypeId>,
+    pub reverse_homomorphic_mapped_cache: LazyMap<ReverseMappedTypeKey, TypeId>,
+    pub iteration_types_cache: LazyMap<IterationTypesKey, IterationTypes>,
+    pub marker_types: HSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashSet<SymbolId>,
     // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
     pub constructor_or_function_checked: FxHashSet<SymbolId>,
@@ -966,14 +922,14 @@ pub struct Checker {
     /// nothing adds names to the globals table or removes them.
     pub globals_complete: bool,
     pub tuple_types: CacheKeyMap<TypeId>,
-    pub union_types: FxHashMap<CacheHashKey, TypeId>,
-    pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
+    pub union_types: CacheKeyMap<TypeId>,
+    pub union_of_union_types: LazyMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub intersection_types: CacheKeyMap<TypeId>,
-    pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
+    pub intersection_types: LazyCacheKeyMap<TypeId>,
+    pub properties_types: LazyMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
@@ -986,7 +942,7 @@ pub struct Checker {
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
-    pub context_free_types: FxHashMap<Node, TypeId>,
+    pub context_free_types: LazyMap<Node, TypeId>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
     pub wildcard_type: TypeId,
@@ -1103,14 +1059,12 @@ pub struct Checker {
     pub last_get_combined_modifier_flags_node: Node,
     pub last_get_combined_modifier_flags_result: ModifierFlags,
     pub freeinference_state: Option<Rc<RefCell<InferenceState>>>,
-    pub flow_loop_cache: FxHashMap<FlowLoopKey, TypeId>,
+    pub flow_loop_cache: LazyMap<FlowLoopKey, TypeId>,
     pub flow_loop_stack: Vec<FlowLoopInfo>,
     pub shared_flows: Vec<SharedFlow>,
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
-    /// The count at the start of the `get_type_of_expression` that runs now, or -1.
-    pub flow_count_reader: i32,
     pub flow_type_cache: FxHashMap<Node, TypeId>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
@@ -1120,17 +1074,8 @@ pub struct Checker {
     pub(crate) flow_bit: FlowFlags,
     /// The number of `get_effects_signature` calls that look for a signature.
     pub(crate) effects_lookups: u32,
-    pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
+    pub flow_node_post_super: LazyMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
-    /// PERF, not in Go: the type of a callee, and whether its check can start
-    /// a flow analysis (see `Checker::check_callee`).
-    pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
-    /// PERF, not in Go: the type of a property (type, name) of a contextual type.
-    pub(crate) settled_property_types: SettledAnswers<TypeId>,
-    /// PERF, not in Go: the union of a type and `undefined`.
-    pub(crate) settled_optional_types: SettledAnswers<TypeId>,
-    /// PERF, not in Go: the number of contextual types that were asked for.
-    pub(crate) contextual_type_reads: u64,
     pub contextual_infos: Vec<ContextualInfo>,
     /// PERF, not in Go: the cached entry that the last change of
     /// `contextual_infos` popped, or the zero value.
@@ -1146,7 +1091,7 @@ pub struct Checker {
     pub assignable_relation: Rc<RefCell<Relation>>,
     pub comparable_relation: Rc<RefCell<Relation>>,
     pub identity_relation: Rc<RefCell<Relation>>,
-    pub enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
+    pub enum_relation: LazyMap<EnumRelationKey, RelationComparisonResult>,
     pub get_global_es_symbol_type: GlobalTypeFn,
     pub get_global_big_int_type: GlobalTypeFn,
     pub get_global_import_meta_type: GlobalTypeFn,
@@ -1246,6 +1191,7 @@ pub struct Checker {
     /// The index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
+    pub managed_memo: crate::checker::managed_memo::ManagedMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1278,7 +1224,7 @@ pub struct Checker {
     pub heap: Bump,
     /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
     /// every target, by `instantiation_key`.
-    pub instantiations: CacheKeyMap<TypeId>,
+    pub instantiations: LazyCacheKeyMap<TypeId>,
     /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
@@ -1414,23 +1360,22 @@ impl Checker {
             unique_es_symbol_types: FxHashMap::default(),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            subtype_reduction_cache: CacheKeyMap::default(),
-            cached_types: FxHashMap::default(),
-            cached_signatures: FxHashMap::default(),
+            subtype_reduction_cache: Default::default(),
+            cached_types: Default::default(),
+            cached_signatures: Default::default(),
             undefined_properties: FxHashMap::default(),
-            narrowed_types: FxHashMap::default(),
-            assignment_reduced_types: FxHashMap::default(),
-            discriminated_contextual_types: FxHashMap::default(),
+            narrowed_types: Default::default(),
+            assignment_reduced_types: Default::default(),
+            discriminated_contextual_types: Default::default(),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: FxHashMap::default(),
-            applicable_index_infos: FxHashMap::default(),
+            applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
-            instantiation_expression_types: FxHashMap::default(),
+            instantiation_expression_types: Default::default(),
             substitution_types: FxHashMap::default(),
-            reverse_mapped_cache: FxHashMap::default(),
-            reverse_homomorphic_mapped_cache: FxHashMap::default(),
-            iteration_types_cache: FxHashMap::default(),
-            marker_types: FxHashSet::default(),
+            reverse_mapped_cache: Default::default(),
+            reverse_homomorphic_mapped_cache: Default::default(),
+            iteration_types_cache: Default::default(),
+            marker_types: HSet::new(),
             resolving_explicit_type_of_symbol: FxHashSet::default(),
             constructor_or_function_checked: FxHashSet::default(),
             undefined_symbol: SymbolId::NIL,
@@ -1445,12 +1390,12 @@ impl Checker {
             global_spelling_suggestions: FxHashMap::default(),
             globals_complete: false,
             tuple_types: CacheKeyMap::default(),
-            union_types: FxHashMap::default(),
-            union_of_union_types: FxHashMap::default(),
+            union_types: CacheKeyMap::default(),
+            union_of_union_types: Default::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            intersection_types: CacheKeyMap::default(),
-            properties_types: FxHashMap::default(),
+            intersection_types: Default::default(),
+            properties_types: Default::default(),
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
@@ -1460,7 +1405,7 @@ impl Checker {
             links,
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
-            context_free_types: FxHashMap::default(),
+            context_free_types: Default::default(),
             any_type: TypeId::NIL,
             auto_type: TypeId::NIL,
             wildcard_type: TypeId::NIL,
@@ -1565,25 +1510,20 @@ impl Checker {
             last_get_combined_modifier_flags_node: Node::NIL,
             last_get_combined_modifier_flags_result: ModifierFlags::default(),
             freeinference_state: None,
-            flow_loop_cache: FxHashMap::default(),
+            flow_loop_cache: Default::default(),
             flow_loop_stack: Vec::new(),
             shared_flows: Vec::new(),
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
-            flow_count_reader: -1,
             flow_type_cache: FxHashMap::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
-            flow_node_reachable: FxHashMap::default(),
+            flow_node_reachable: Default::default(),
             flow_bit,
             effects_lookups: 0,
-            flow_node_post_super: FxHashMap::default(),
+            flow_node_post_super: Default::default(),
             renamed_binding_elements_in_types: Vec::new(),
-            settled_callees: Default::default(),
-            settled_property_types: Default::default(),
-            settled_optional_types: Default::default(),
-            contextual_type_reads: 0,
             contextual_infos: Vec::new(),
             popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),
@@ -1597,7 +1537,7 @@ impl Checker {
             assignable_relation: Rc::new(RefCell::new(Relation::default())),
             comparable_relation: Rc::new(RefCell::new(Relation::default())),
             identity_relation: Rc::new(RefCell::new(Relation::default())),
-            enum_relation: FxHashMap::default(),
+            enum_relation: Default::default(),
             get_global_es_symbol_type: nil_global_type_fn(),
             get_global_big_int_type: nil_global_type_fn(),
             get_global_import_meta_type: nil_global_type_fn(),
@@ -1678,6 +1618,7 @@ impl Checker {
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
+            managed_memo: Default::default(),
             merge_version: 0,
             merges_at_start: u64::MAX,
             weak_bits_off: false,
@@ -1685,7 +1626,7 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            instantiations: CacheKeyMap::default(),
+            instantiations: Default::default(),
             deferred_mapper_targets: Vec::new(),
             mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),

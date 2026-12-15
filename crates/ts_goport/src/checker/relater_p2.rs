@@ -537,10 +537,10 @@ impl Checker {
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
-                        && {
-                            let prop_type = self.get_type_of_symbol(prop);
-                            !self.is_generic_type(prop_type)
-                        }
+                        && self.show_partly(|c| {
+                            let prop_type = c.get_type_of_symbol(prop);
+                            !c.is_generic_type(prop_type)
+                        })
                     {
                         prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
                     }
@@ -610,6 +610,10 @@ impl Checker {
         let u = t.as_union_type();
         if !u.key_property_known() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
+            lazy::touch();
+            if u.key_property_known() {
+                lazy::change();
+            }
             u.set_key_property_name(key_property_name);
             u.set_key_property_known(true);
             match constituent_map {
@@ -1068,7 +1072,8 @@ impl Checker {
                     // Another checker can have been faster. Its variances fit
                     // to those that this computation took from it.
                     let faster = shared.then(|| self.shared_variances(symbol)).flatten();
-                    links.set_variances(faster.unwrap_or_else(|| self.list_non_nil(&variances)));
+                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
+                    lazy::settle(|| links.set_variances(variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -1089,8 +1094,10 @@ impl Checker {
             }
         }
         let variances = links.variances();
-        // An open computation can show an empty list.
-        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        if variances.is_empty() {
+            // The marker of an open computation.
+            lazy::touch();
+        }
         variances
     }
 
@@ -1159,7 +1166,7 @@ impl Checker {
 
     // Go: checker/relater.go:1462 isMarkerType
     pub fn is_marker_type(&self, t: TypeId) -> bool {
-        self.marker_types.contains(&t)
+        self.marker_types.contains(t)
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers
@@ -1702,6 +1709,9 @@ impl Checker {
                 min_argument_count = i;
                 i -= 1;
             }
+            // -1 is no value.
+            let old = signature.resolved_min_argument_count();
+            lazy::replaces((old + 1) as u32, (min_argument_count + 1) as u32);
             signature.set_resolved_min_argument_count(min_argument_count);
         }
         signature.resolved_min_argument_count()

@@ -65,7 +65,7 @@ heap_struct! {
 /// separate from `heap_struct!` above because the size of the object depends
 /// on the kind.
 macro_rules! kind_fields {
-    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr, $has:expr;)*) => {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr, $has:expr $(, $lazy:ident)?;)*) => {
         impl TypeId {
             $(
                 $(#[$meta])*
@@ -74,13 +74,13 @@ macro_rules! kind_fields {
                 pub fn $get(self) -> $ty {
                     const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
                     debug_assert!(self.is_nil() || $has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
-                    <$ty as Scalar>::load(self.bits(), $offset)
+                    goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
                 }
                 #[inline(always)]
                 #[track_caller]
                 pub fn $set(self, value: $ty) {
                     debug_assert!($has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
-                    <$ty as Scalar>::store(self.bits(), $offset, value);
+                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);
                 }
             )*
         }
@@ -96,7 +96,7 @@ kind_fields! {
     name, set_name: Name = 24, |k| matches!(k, K::Intrinsic | K::UniqueESSymbol);
 
     // Go: checker/types.go:1106 ConstrainedType
-    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28, K::is_constrained;
+    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28, K::is_constrained, lazy;
 
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.
@@ -126,7 +126,7 @@ kind_fields! {
     call_signature_count, set_call_signature_count: i32 = 56, K::is_structured;
 
     // Go: checker/types.go:1215 TypeReference
-    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36, K::is_reference;
+    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36, K::is_reference, lazy;
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
     /// reference, else nil. Of an instantiation expression, its node.
     node, set_node: Node = 60, |k: K| k.is_reference() || k == K::InstantiationExpression;
@@ -142,7 +142,7 @@ kind_fields! {
     outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68, K::is_interface;
     /// The "this" type (nil if none).
     this_type, set_this_type: TypeId = 72, K::is_interface;
-    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76, K::is_interface;
+    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76, K::is_interface, lazy;
     resolved_base_types, set_resolved_base_types: List<TypeId> = 80, K::is_interface;
     declared_members, set_declared_members: SymbolTable = 84, K::is_interface;
     declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88, K::is_interface;
@@ -160,12 +160,12 @@ kind_fields! {
     // Go: checker/types.go:1320 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
     declaration, set_declaration: Node = 60, |k| k == K::Mapped;
-    type_parameter, set_type_parameter: TypeId = 64, |k| k == K::Mapped;
-    constraint_type, set_constraint_type: TypeId = 68, |k| matches!(k, K::Mapped | K::ReverseMapped);
-    name_type, set_name_type: TypeId = 72, |k| k == K::Mapped;
-    template_type, set_template_type: TypeId = 76, |k| k == K::Mapped;
-    modifiers_type, set_modifiers_type: TypeId = 80, |k| k == K::Mapped;
-    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84, |k| matches!(k, K::Mapped | K::Intersection);
+    type_parameter, set_type_parameter: TypeId = 64, |k| k == K::Mapped, lazy;
+    constraint_type, set_constraint_type: TypeId = 68, |k| matches!(k, K::Mapped | K::ReverseMapped), lazy;
+    name_type, set_name_type: TypeId = 72, |k| k == K::Mapped, lazy;
+    template_type, set_template_type: TypeId = 76, |k| k == K::Mapped, lazy;
+    modifiers_type, set_modifiers_type: TypeId = 80, |k| k == K::Mapped, lazy;
+    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84, |k| matches!(k, K::Mapped | K::Intersection), lazy;
 
     // Go: checker/types.go:1345 ReverseMappedType
     source, set_source: TypeId = 64, |k| k == K::ReverseMapped;
@@ -173,7 +173,7 @@ kind_fields! {
 
     // Go: checker/types.go:1354 EvolvingArrayType
     element_type, set_element_type: TypeId = 64, |k| k == K::EvolvingArray;
-    final_array_type, set_final_array_type: TypeId = 68, |k| k == K::EvolvingArray;
+    final_array_type, set_final_array_type: TypeId = 68, |k| k == K::EvolvingArray, lazy;
 
     // Go: checker/types.go:1362 UnionOrIntersectionType
     types, set_types: List<TypeId> = 36, |k| matches!(k, K::Union | K::Intersection | K::TemplateLiteral);
@@ -184,12 +184,12 @@ kind_fields! {
     property_cache, set_property_cache: SymbolTable = 64, K::is_union_or_intersection;
     property_cache_without_function_property_augment,
     set_property_cache_without_function_property_augment: SymbolTable = 68, K::is_union_or_intersection;
-    resolved_properties, set_resolved_properties: List<SymbolId> = 72, K::is_union_or_intersection;
+    resolved_properties, set_resolved_properties: List<SymbolId> = 72, K::is_union_or_intersection, lazy;
 
     // Go: checker/types.go:1378 UnionType
     /// Denormalized union, intersection, or index type in which union originates.
     origin, set_origin: TypeId = 24, |k| k == K::Union;
-    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76, |k| k == K::Union;
+    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76, |k| k == K::Union, lazy;
     /// Property with unique unit type that exists in every object/intersection
     /// in union type. Empty when it is not known or there is none
     /// (`has_key_property`).
@@ -201,14 +201,14 @@ kind_fields! {
 
     // Go: checker/types.go:1389 IntersectionType
     /// Instantiation with type parameters mapped to never type.
-    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76, |k| k == K::Intersection;
+    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76, |k| k == K::Intersection, lazy;
 
     // Go: checker/types.go:1397 TypeParameter
     /// Of a substitution type: the constraint that the target type is known
     /// to satisfy.
-    constraint, set_constraint: TypeId = 36, |k| matches!(k, K::TypeParameter | K::Substitution);
-    resolved_default_type, set_resolved_default_type: TypeId = 40, |k| k == K::TypeParameter;
-    distributed_type, set_distributed_type: TypeId = 44, |k| k == K::TypeParameter;
+    constraint, set_constraint: TypeId = 36, |k| matches!(k, K::TypeParameter | K::Substitution), lazy;
+    resolved_default_type, set_resolved_default_type: TypeId = 40, |k| k == K::TypeParameter, lazy;
+    distributed_type, set_distributed_type: TypeId = 44, |k| k == K::TypeParameter, lazy;
 
     // Go: checker/types.go:1423 IndexType
     index_flags, set_index_flags: IndexFlags = 32, |k| k == K::Index;
@@ -235,12 +235,12 @@ kind_fields! {
     combined_mapper, set_combined_mapper: MapperId = 36, |k| k == K::Conditional;
     check_type, set_check_type: TypeId = 40, |k| k == K::Conditional;
     extends_type, set_extends_type: TypeId = 44, |k| k == K::Conditional;
-    resolved_true_type, set_resolved_true_type: TypeId = 48, |k| k == K::Conditional;
-    resolved_false_type, set_resolved_false_type: TypeId = 52, |k| k == K::Conditional;
+    resolved_true_type, set_resolved_true_type: TypeId = 48, |k| k == K::Conditional, lazy;
+    resolved_false_type, set_resolved_false_type: TypeId = 52, |k| k == K::Conditional, lazy;
     /// The `trueType` instantiated with the `combinedMapper`, if present.
-    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56, |k| k == K::Conditional;
-    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60, |k| k == K::Conditional;
-    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64, |k| k == K::Conditional;
+    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56, |k| k == K::Conditional, lazy;
+    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60, |k| k == K::Conditional, lazy;
+    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64, |k| k == K::Conditional, lazy;
 }
 
 heap_bits! {
@@ -276,8 +276,6 @@ heap_bits! {
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference = 14;
-    /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
-    known_not_generic, set_known_not_generic = 15;
 }
 
 /// The Go struct that a type's data is.
@@ -837,11 +835,11 @@ heap_struct! {
         type_parameters, set_type_parameters: List<TypeId> = 16;
         parameters, set_parameters: List<SymbolId> = 20;
         this_parameter, set_this_parameter: SymbolId = 24;
-        resolved_return_type, set_resolved_return_type: TypeId = 28;
-        resolved_type_predicate, set_resolved_type_predicate: TypePredicateId = 32;
+        resolved_return_type, set_resolved_return_type: TypeId = 28, lazy;
+        resolved_type_predicate, set_resolved_type_predicate: TypePredicateId = 32, lazy;
         target, set_target: SignatureId = 36;
         mapper, set_mapper: MapperId = 40;
-        isolated_signature_type, set_isolated_signature_type: TypeId = 44;
+        isolated_signature_type, set_isolated_signature_type: TypeId = 44, lazy;
         composite, set_composite: CompositeSignature = 48;
         declaration, set_declaration: Node = 52;
     }

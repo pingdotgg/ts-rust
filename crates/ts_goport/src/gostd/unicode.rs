@@ -9,7 +9,7 @@
 //! Go table.
 
 use crate::packed::{Reader, unpack_bytes};
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: unicode/letter.go:10 MaxRune
 const MAX_RUNE: i32 = 0x10FFFF;

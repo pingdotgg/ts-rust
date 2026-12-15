@@ -806,7 +806,7 @@ fn write_stdout(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use goport_cell::channel as mpsc;
     use std::time::{Duration, Instant};
 
     /// The longest wait for a step that ends at once when it works. A lost
