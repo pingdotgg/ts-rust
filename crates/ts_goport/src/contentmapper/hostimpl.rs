@@ -2688,7 +2688,9 @@ mod tests {
         ) -> std::result::Result<Option<AnyValue>, GoError> {
             if !self.0.handles_projects() {
                 match method {
-                    METHOD_OPEN_PROJECT => return Ok(Some(Box::new(OpenProjectResult::default()))),
+                    METHOD_OPEN_PROJECT => {
+                        return Ok(Some(AnyValue::new(OpenProjectResult::default())));
+                    }
                     METHOD_CLOSE_PROJECT => return Ok(None),
                     _ => {}
                 }
@@ -2719,7 +2721,7 @@ mod tests {
     }
 
     fn initialize_result(source: &str) -> AnyValue {
-        Box::new(InitializeResult {
+        AnyValue::new(InitializeResult {
             position_encoding: PositionEncoding::UTF8,
             diagnostic_source: source.to_string(),
         })
@@ -2748,7 +2750,7 @@ mod tests {
                         ..Default::default()
                     }])
                     .marshal()?;
-                    Ok(Some(Box::new(TransformResult {
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
@@ -2840,7 +2842,7 @@ mod tests {
                         )));
                     }
                     let source = self.source.clone().unwrap_or_else(|| "mapper".to_string());
-                    Ok(Some(Box::new(InitializeResult {
+                    Ok(Some(AnyValue::new(InitializeResult {
                         position_encoding: self.encoding.clone(),
                         diagnostic_source: source,
                     })))
@@ -2852,7 +2854,7 @@ mod tests {
                     } else if self.encoding == PositionEncoding::UTF16 {
                         (1, 2)
                     } else {
-                        return Ok(Some(Box::new(TransformResult {
+                        return Ok(Some(AnyValue::new(TransformResult {
                             mapped_output: MappedOutput {
                                 text: p.content,
                                 extension: ".ts".to_string(),
@@ -2876,7 +2878,7 @@ mod tests {
                         &[],
                     )
                     .map_err(errors::from_value)?;
-                    Ok(Some(Box::new(TransformResult {
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
@@ -2920,11 +2922,11 @@ mod tests {
             _params: &JsonValue,
         ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
-                METHOD_INITIALIZE => Ok(Some(Box::new(InitializeResult {
+                METHOD_INITIALIZE => Ok(Some(AnyValue::new(InitializeResult {
                     position_encoding: self.encoding.clone(),
                     diagnostic_source: "mapper".to_string(),
                 }))),
-                METHOD_TRANSFORM => Ok(Some(Box::new(TransformResult {
+                METHOD_TRANSFORM => Ok(Some(AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         extension: ".ts".to_string(),
                         ..Default::default()
@@ -3214,7 +3216,7 @@ mod tests {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(JsonValue(br#"{"text":1}"#.to_vec()))
+                AnyValue::new(JsonValue(br#"{"text":1}"#.to_vec()))
             })),
             locale::DEFAULT,
         );
@@ -3432,7 +3434,7 @@ mod tests {
             let host = new_host(
                 &test_ctx(),
                 fake_spawner(response_mapper(move |_p| {
-                    Box::new(TransformResult {
+                    AnyValue::new(TransformResult {
                         mapped_output: output.clone(),
                         ..Default::default()
                     })
@@ -3714,7 +3716,7 @@ mod tests {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(TransformResult {
+                AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export default 1;".to_string(),
                         extension: ".ts".to_string(),
@@ -3775,7 +3777,7 @@ mod tests {
         let host = new_host(
             &test_ctx(),
             fake_spawner(response_mapper(|_p| {
-                Box::new(TransformResult {
+                AnyValue::new(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export {};".to_string(),
                         extension: ".ts".to_string(),
@@ -3845,7 +3847,7 @@ mod tests {
                                 },
                             }];
                         }
-                        Box::new(TransformResult {
+                        AnyValue::new(TransformResult {
                             mapped_output: MappedOutput {
                                 text: "export {};".to_string(),
                                 extension: canonical_extension,
@@ -4122,7 +4124,7 @@ mod tests {
                         && self.config_identity.is_none()
                         && self.option_diagnostics.is_empty()
                     {
-                        return Ok(Some(Box::new(OpenProjectResult::default())));
+                        return Ok(Some(AnyValue::new(OpenProjectResult::default())));
                     }
                     if self.dynamic_config && watched_files.is_none() {
                         watched_files = Some(vec![tspath::combine_paths(
@@ -4138,7 +4140,7 @@ mod tests {
                     if let Some(identity) = &self.config_identity {
                         config_identity = identity.clone();
                     }
-                    Ok(Some(Box::new(OpenProjectResult {
+                    Ok(Some(AnyValue::new(OpenProjectResult {
                         config_identity,
                         watched_files: watched_files.unwrap_or_default(),
                         option_diagnostics: self.option_diagnostics.clone(),
@@ -4156,7 +4158,7 @@ mod tests {
                         state.transform_handle = p.project_handle.clone();
                         state.transform_params = String::from_utf8_lossy(&params.0).into_owned();
                     }
-                    Ok(Some(Box::new(TransformResult {
+                    Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
@@ -4669,7 +4671,7 @@ mod tests {
             .transform(&mapper_definition, request("/a.vue", "x"))
             .expect("transform");
 
-        let want = json_marshal(&CompilerOptionsJSON(&compiler_options), &[]).expect("marshal");
+        let want = json_marshal(&*compiler_options, &[]).expect("marshal");
         {
             let state = lock(&mapper_process.state);
             assert_eq!(state.received, want);

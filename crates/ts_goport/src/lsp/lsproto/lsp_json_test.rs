@@ -8,8 +8,6 @@
 
 use crate::lsp::lsproto::prelude::*;
 
-use std::any::Any;
-
 // gotest.tools assert.NilError
 #[track_caller]
 fn assert_nil_error<T>(name: &str, err: &Result<T, JsonError>) {
@@ -33,25 +31,13 @@ fn assert_error_contains(name: &str, err: &Result<(), JsonError>, substring: &st
     }
 }
 
-// PORT: Go `target any` holds a pointer that `check` type-asserts. The
-// trait object keeps both the unmarshaler and the type assertion.
-trait Target: UnmarshalerFrom + Any {
-    fn as_any(&self) -> &dyn Any;
-}
-
-impl<T: UnmarshalerFrom + Any> Target for T {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
 // Go: lsp_json_test.go:12 TestUnmarshalRejectsNullForOptionalNonNullableFields
 #[test]
 fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
     struct Test {
         name: &'static str,
         input: &'static str,
-        target: Box<dyn UnmarshalerFrom>,
+        target: AnyValue,
         err_text: &'static str,
     }
 
@@ -59,91 +45,91 @@ fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
         Test {
             name: "InlayHint kind null",
             input: r#"{"position": {"line": 0, "character": 0}, "label": "foo", "kind": null}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             err_text: r#"null value is not allowed for field "kind""#,
         },
         Test {
             name: "InlayHint textEdits null",
             input: r#"{"position": {"line": 0, "character": 0}, "label": "foo", "textEdits": null}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             err_text: r#"null value is not allowed for field "textEdits""#,
         },
         Test {
             name: "InlayHint paddingLeft null",
             input: r#"{"position": {"line": 0, "character": 0}, "label": "foo", "paddingLeft": null}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             err_text: r#"null value is not allowed for field "paddingLeft""#,
         },
         Test {
             name: "FoldingRange kind null",
             input: r#"{"startLine": 0, "endLine": 10, "kind": null}"#,
-            target: Box::new(FoldingRange::default()),
+            target: AnyValue::new(FoldingRange::default()),
             err_text: r#"null value is not allowed for field "kind""#,
         },
         Test {
             name: "FoldingRange startCharacter null",
             input: r#"{"startLine": 0, "endLine": 10, "startCharacter": null}"#,
-            target: Box::new(FoldingRange::default()),
+            target: AnyValue::new(FoldingRange::default()),
             err_text: r#"null value is not allowed for field "startCharacter""#,
         },
         Test {
             name: "CompletionItem insertTextFormat null",
             input: r#"{"label": "test", "insertTextFormat": null}"#,
-            target: Box::new(CompletionItem::default()),
+            target: AnyValue::new(CompletionItem::default()),
             err_text: r#"null value is not allowed for field "insertTextFormat""#,
         },
         Test {
             name: "Hover range null",
             input: r#"{"contents": {"kind": "plaintext", "value": "hi"}, "range": null}"#,
-            target: Box::new(Hover::default()),
+            target: AnyValue::new(Hover::default()),
             err_text: r#"null value is not allowed for field "range""#,
         },
         Test {
             name: "WorkDoneProgressOptions workDoneProgress null",
             input: r#"{"workDoneProgress": null}"#,
-            target: Box::new(WorkDoneProgressOptions::default()),
+            target: AnyValue::new(WorkDoneProgressOptions::default()),
             err_text: r#"null value is not allowed for field "workDoneProgress""#,
         },
         Test {
             name: "CallHierarchyIncomingCallsParams item null",
             input: r#"{"item": null}"#,
-            target: Box::new(CallHierarchyIncomingCallsParams::default()),
+            target: AnyValue::new(CallHierarchyIncomingCallsParams::default()),
             err_text: r#"null value is not allowed for field "item""#,
         },
         Test {
             name: "CallHierarchyIncomingCall from null",
             input: r#"{"from": null, "fromRanges": []}"#,
-            target: Box::new(CallHierarchyIncomingCall::default()),
+            target: AnyValue::new(CallHierarchyIncomingCall::default()),
             err_text: r#"null value is not allowed for field "from""#,
         },
         Test {
             name: "InitializeParams capabilities null",
             input: r#"{"processId": null, "rootUri": null, "capabilities": null}"#,
-            target: Box::new(InitializeParams::default()),
+            target: AnyValue::new(InitializeParams::default()),
             err_text: r#"null value is not allowed for field "capabilities""#,
         },
         Test {
             name: "InitializeResult capabilities null",
             input: r#"{"capabilities": null}"#,
-            target: Box::new(InitializeResult::default()),
+            target: AnyValue::new(InitializeResult::default()),
             err_text: r#"null value is not allowed for field "capabilities""#,
         },
         Test {
             name: "SemanticTokens data null (required slice)",
             input: r#"{"data": null}"#,
-            target: Box::new(SemanticTokens::default()),
+            target: AnyValue::new(SemanticTokens::default()),
             err_text: r#"null value is not allowed for field "data""#,
         },
         Test {
             name: "TextDocumentEdit edits null (required slice)",
             input: r#"{"textDocument": {"uri": "file:///a.ts", "version": 1}, "edits": null}"#,
-            target: Box::new(TextDocumentEdit::default()),
+            target: AnyValue::new(TextDocumentEdit::default()),
             err_text: r#"null value is not allowed for field "edits""#,
         },
     ];
 
     for mut tt in tests {
-        let err = json_unmarshal(tt.input.as_bytes(), &mut tt.target, &[]);
+        let err = json_unmarshal_dyn(tt.input.as_bytes(), tt.target.as_mut(), &[]);
         assert_error_contains(tt.name, &err, tt.err_text);
     }
 }
@@ -154,39 +140,39 @@ fn test_unmarshal_accepts_null_for_nullable_fields() {
     struct Test {
         name: &'static str,
         input: &'static str,
-        target: Box<dyn UnmarshalerFrom>,
+        target: AnyValue,
     }
 
     let tests: Vec<Test> = vec![
         Test {
             name: "InitializeParams rootUri null",
             input: r#"{"processId": null, "rootUri": null, "capabilities": {}}"#,
-            target: Box::new(InitializeParams::default()),
+            target: AnyValue::new(InitializeParams::default()),
         },
         Test {
             name: "InitializeParams workspaceFolders null",
             input: r#"{"processId": null, "rootUri": null, "capabilities": {}, "workspaceFolders": null}"#,
-            target: Box::new(InitializeParams::default()),
+            target: AnyValue::new(InitializeParams::default()),
         },
         Test {
             name: "InitializeParams processId null",
             input: r#"{"processId": null, "rootUri": null, "capabilities": {}}"#,
-            target: Box::new(InitializeParams::default()),
+            target: AnyValue::new(InitializeParams::default()),
         },
         Test {
             name: "InitializationOptions userPreferences null",
             input: r#"{"userPreferences": null}"#,
-            target: Box::new(InitializationOptions::default()),
+            target: AnyValue::new(InitializationOptions::default()),
         },
         Test {
             name: "InitializeParams initializationOptions null",
             input: r#"{"processId": null, "rootUri": null, "capabilities": {}, "initializationOptions": null}"#,
-            target: Box::new(InitializeParams::default()),
+            target: AnyValue::new(InitializeParams::default()),
         },
     ];
 
     for mut tt in tests {
-        let err = json_unmarshal(tt.input.as_bytes(), &mut tt.target, &[]);
+        let err = json_unmarshal_dyn(tt.input.as_bytes(), tt.target.as_mut(), &[]);
         assert_nil_error(tt.name, &err);
     }
 }
@@ -197,15 +183,15 @@ fn test_unmarshal_accepts_omitted_optional_fields() {
     struct Test {
         name: &'static str,
         input: &'static str,
-        target: Box<dyn Target>,
-        check: fn(name: &str, target: &dyn Any),
+        target: AnyValue,
+        check: fn(name: &str, target: &AnyValue),
     }
 
     let tests: Vec<Test> = vec![
         Test {
             name: "InlayHint with only required fields",
             input: r#"{"position": {"line": 1, "character": 5}, "label": "test"}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             check: |name, target| {
                 let hint = target
                     .downcast_ref::<InlayHint>()
@@ -223,7 +209,7 @@ fn test_unmarshal_accepts_omitted_optional_fields() {
         Test {
             name: "FoldingRange with only required fields",
             input: r#"{"startLine": 5, "endLine": 10}"#,
-            target: Box::new(FoldingRange::default()),
+            target: AnyValue::new(FoldingRange::default()),
             check: |name, target| {
                 let fr = target
                     .downcast_ref::<FoldingRange>()
@@ -239,9 +225,9 @@ fn test_unmarshal_accepts_omitted_optional_fields() {
     ];
 
     for mut tt in tests {
-        let err = json_unmarshal(tt.input.as_bytes(), &mut tt.target, &[]);
+        let err = json_unmarshal_dyn(tt.input.as_bytes(), tt.target.as_mut(), &[]);
         assert_nil_error(tt.name, &err);
-        (tt.check)(tt.name, (*tt.target).as_any());
+        (tt.check)(tt.name, &tt.target);
     }
 }
 
@@ -251,7 +237,7 @@ fn test_unmarshal_rejects_incomplete_objects() {
     struct Test {
         name: &'static str,
         input: &'static str,
-        target: Box<dyn UnmarshalerFrom>,
+        target: AnyValue,
         err_text: &'static str,
     }
 
@@ -259,39 +245,37 @@ fn test_unmarshal_rejects_incomplete_objects() {
         Test {
             name: "InlayHint missing position",
             input: r#"{"label": "test"}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             err_text: "missing required properties: position",
         },
         Test {
             name: "InlayHint missing label",
             input: r#"{"position": {"line": 0, "character": 0}}"#,
-            target: Box::new(InlayHint::default()),
+            target: AnyValue::new(InlayHint::default()),
             err_text: "missing required properties: label",
         },
         Test {
             name: "Location missing uri",
             input: r#"{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}"#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
             err_text: "missing required properties: uri",
         },
         Test {
             name: "Location empty object",
             input: r#"{}"#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
             err_text: "missing required properties: uri, range",
         },
     ];
 
     for mut tt in tests {
-        let err = json_unmarshal(tt.input.as_bytes(), &mut tt.target, &[]);
+        let err = json_unmarshal_dyn(tt.input.as_bytes(), tt.target.as_mut(), &[]);
         assert_error_contains(tt.name, &err, tt.err_text);
     }
 }
 
 // PORT: Go `value any` holds one of four pointer types, and the test
-// switches on the dynamic type. This closed enum stands in for `any`. Its
-// `MarshalerTo` forwards to the held value, as Go dispatches on the dynamic
-// type.
+// switches on the dynamic type. This closed enum stands in for `any`.
 #[derive(Debug)]
 enum RoundTripValue {
     InlayHint(InlayHint),
@@ -300,13 +284,13 @@ enum RoundTripValue {
     InitializeParams(InitializeParams),
 }
 
-impl MarshalerTo for RoundTripValue {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl RoundTripValue {
+    fn marshal(&self) -> Result<String, JsonError> {
         match self {
-            RoundTripValue::InlayHint(v) => v.marshal_json_to(enc),
-            RoundTripValue::FoldingRange(v) => v.marshal_json_to(enc),
-            RoundTripValue::Location(v) => v.marshal_json_to(enc),
-            RoundTripValue::InitializeParams(v) => v.marshal_json_to(enc),
+            RoundTripValue::InlayHint(v) => json_marshal(v, &[]),
+            RoundTripValue::FoldingRange(v) => json_marshal(v, &[]),
+            RoundTripValue::Location(v) => json_marshal(v, &[]),
+            RoundTripValue::InitializeParams(v) => json_marshal(v, &[]),
         }
     }
 }
@@ -390,7 +374,7 @@ fn test_marshal_unmarshal_round_trip() {
     ];
 
     for tt in tests {
-        let data = json_marshal(&tt.value, &[]);
+        let data = tt.value.marshal();
         assert_nil_error(tt.name, &data);
         let data = data.unwrap();
 
@@ -573,39 +557,39 @@ fn test_unmarshal_rejects_wrong_types() {
     struct Test {
         name: &'static str,
         input: &'static str,
-        target: Box<dyn UnmarshalerFrom>,
+        target: AnyValue,
     }
 
     let tests: Vec<Test> = vec![
         Test {
             name: "Location receives array",
             input: r#"[]"#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
         },
         Test {
             name: "Location receives string",
             input: r#""not an object""#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
         },
         Test {
             name: "Location receives number",
             input: r#"42"#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
         },
         Test {
             name: "Location receives null",
             input: r#"null"#,
-            target: Box::new(Location::default()),
+            target: AnyValue::new(Location::default()),
         },
         Test {
             name: "FoldingRange receives boolean",
             input: r#"true"#,
-            target: Box::new(FoldingRange::default()),
+            target: AnyValue::new(FoldingRange::default()),
         },
     ];
 
     for mut tt in tests {
-        let err = json_unmarshal(tt.input.as_bytes(), &mut tt.target, &[]);
+        let err = json_unmarshal_dyn(tt.input.as_bytes(), tt.target.as_mut(), &[]);
         assert!(
             err.is_err(),
             "{}: expected error for input {}",
@@ -1323,7 +1307,7 @@ fn test_strictness_not_object() {
 /// A request whose raw params are `params` (`None` is absent).
 fn request_with_params(params: Option<&str>) -> RequestMessage {
     RequestMessage {
-        params: params.map(|p| Box::new(JsonValue(p.as_bytes().to_vec())) as AnyValue),
+        params: params.map(|p| AnyValue::new(JsonValue(p.as_bytes().to_vec()))),
         ..RequestMessage::default()
     }
 }

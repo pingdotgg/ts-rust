@@ -501,7 +501,7 @@ mod tests {
                 let conn = conn.clone();
                 std::thread::spawn(move || {
                     let result = conn
-                        .call(&context::background(), "echo", Some(Box::new(n)))
+                        .call(&context::background(), "echo", Some(AnyValue::new(n)))
                         .expect("the call returns");
                     assert_eq!(result.0, n.to_string().as_bytes());
                 })

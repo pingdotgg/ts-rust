@@ -564,10 +564,10 @@ mod tests {
         ) -> Result<Option<AnyValue>, GoError> {
             if json_text(&params) == r#""a""# {
                 let conn = self.conn.borrow().clone().expect("the connection");
-                let b = conn.call(ctx, "callback", Some(Box::new(json_value(r#""b""#))));
+                let b = conn.call(ctx, "callback", Some(AnyValue::new(json_value(r#""b""#))));
                 *self.b.borrow_mut() = b.ok();
             }
-            Ok(Some(Box::new(params)))
+            Ok(Some(AnyValue::new(params)))
         }
 
         fn handle_notification(
@@ -622,11 +622,11 @@ mod tests {
                 let _ = peer.write_request(
                     Some(&jsonrpc::new_id_string("resolve")),
                     "resolve",
-                    Some(Box::new(msg.params.clone())),
+                    Some(AnyValue::new(msg.params.clone())),
                 );
                 let answer = serve(peer, answers).unwrap_or_default();
                 answers.insert(json_text(&msg.params), json_text(&answer));
-                let _ = peer.write_response(msg.id.as_ref(), Some(Box::new(msg.params)));
+                let _ = peer.write_response(msg.id.as_ref(), Some(AnyValue::new(msg.params)));
             }
         }
         let peer_end = client.clone();
@@ -640,7 +640,7 @@ mod tests {
         let a = conn.call(
             &context::background(),
             "callback",
-            Some(Box::new(json_value(r#""a""#))),
+            Some(AnyValue::new(json_value(r#""a""#))),
         );
         let b = handler.b.borrow_mut().take();
         handler.conn.borrow_mut().take();
@@ -712,8 +712,8 @@ mod tests {
             let outer = peer.read_message().unwrap_or_default();
             let _ = peer.write_notification("notify", None);
             let inner = peer.read_message().unwrap_or_default();
-            let _ = peer.write_response(inner.id.as_ref(), Some(Box::new(inner.method)));
-            let _ = peer.write_response(outer.id.as_ref(), Some(Box::new(outer.method)));
+            let _ = peer.write_response(inner.id.as_ref(), Some(AnyValue::new(inner.method)));
+            let _ = peer.write_response(outer.id.as_ref(), Some(AnyValue::new(outer.method)));
         });
 
         let result = conn.call(&context::background(), "outer", None);

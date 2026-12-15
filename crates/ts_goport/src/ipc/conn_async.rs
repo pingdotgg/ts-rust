@@ -1783,7 +1783,7 @@ pub(crate) mod tests {
             _method: &str,
             _params: JsonValue,
         ) -> Result<Option<AnyValue>, GoError> {
-            Ok(Some(Box::new(true)))
+            Ok(Some(AnyValue::new(true)))
         }
 
         fn handle_notification(
@@ -2314,7 +2314,7 @@ pub(crate) mod tests {
                     self.notes.send(note).expect("notes");
                     return Ok(None);
                 }
-                _ => return Ok(Some(Box::new(true))),
+                _ => return Ok(Some(AnyValue::new(true))),
             }
             let conn = conn();
             if method == "late" {

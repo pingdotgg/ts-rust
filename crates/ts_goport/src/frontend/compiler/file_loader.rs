@@ -4370,13 +4370,13 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     match msg.method.as_str() {
                         "initialize" => answer(
                             &msg,
-                            Some(Box::new(InitializeResult {
+                            Some(AnyValue::new(InitializeResult {
                                 position_encoding: PositionEncoding::UTF8,
                                 diagnostic_source: "fake".to_string(),
                             })),
                         ),
                         "openProject" => {
-                            answer(&msg, Some(Box::new(OpenProjectResult::default())));
+                            answer(&msg, Some(AnyValue::new(OpenProjectResult::default())));
                         }
                         "closeProject" => answer(&msg, None),
                         "transform" => {
@@ -4447,7 +4447,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     },
                 });
             }
-            Box::new(result)
+            AnyValue::new(result)
         }
     }
 

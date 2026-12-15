@@ -4506,6 +4506,7 @@ mod config_file_response_tests {
 #[cfg(test)]
 mod unmarshal_error_tests {
     use super::*;
+    use crate::frontend::json_shape::Shaped;
 
     fn err_text<T: Shaped<Json> + Send + 'static>(data: &str) -> String {
         unmarshal_params(data.as_bytes(), AnyValue::default_of::<T>())
@@ -4580,8 +4581,7 @@ mod unmarshal_error_tests {
             data.as_bytes(),
             AnyValue::default_of::<TranspileFromFileParams>(),
         )
-        .expect("valid params")
-        .expect("params value");
+        .expect("valid params");
         let params = parsed
             .downcast_ref::<TranspileFromFileParams>()
             .expect("TranspileFromFileParams");

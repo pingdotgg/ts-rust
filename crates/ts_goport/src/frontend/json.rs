@@ -2182,8 +2182,11 @@ mod marshal_depth_tests {
     /// brackets in the middle.
     struct Nested(usize);
 
-    impl MarshalerTo for Nested {
-        fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    goport_cell::shape_custom!(Json, text_only Nested);
+    impl Custom<Json> for Nested {
+        const NAME: &'static str = "Nested";
+
+        fn write(&self, enc: &mut String) -> Result<(), JsonError> {
             for _ in 0..self.0 {
                 enc.push('[');
             }
@@ -2350,7 +2353,10 @@ mod marshal_indent_tests {
                 .unwrap(),
             "{\n \t\"a\": [\n \t\t\"x\",\n \t\t\"y:{\"\n \t],\n \t\"b\": [],\n \t\"c\": [\n \t\t[\n \t\t\ttrue\n \t\t],\n \t\t[]\n \t]\n }"
         );
-        assert_eq!(json_marshal_indent(&"s", "", "  ").unwrap(), "\"s\"");
+        assert_eq!(
+            json_marshal_indent(&"s".to_string(), "", "  ").unwrap(),
+            "\"s\""
+        );
     }
 
     /// The compact `--showConfig` value of a config with 31 files (one name
@@ -2376,8 +2382,11 @@ mod marshal_indent_tests {
     fn json_marshal_indent_write_writes_go_pieces() {
         /// A value whose compact text is given.
         struct Compact(&'static str);
-        impl MarshalerTo for Compact {
-            fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+        goport_cell::shape_custom!(Json, text_only Compact);
+        impl Custom<Json> for Compact {
+            const NAME: &'static str = "Compact";
+
+            fn write(&self, enc: &mut String) -> Result<(), JsonError> {
                 enc.push_str(self.0);
                 Ok(())
             }
