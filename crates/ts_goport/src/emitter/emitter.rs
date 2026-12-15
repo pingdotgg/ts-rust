@@ -18,9 +18,9 @@ use crate::declarations::{
 use crate::frontend::outputpaths::OutputPaths;
 use crate::frontend::outputpaths::get_source_file_path_in_new_dir;
 use crate::frontend::tspath::{
-    ComparePathsOptions, combine_paths, ensure_trailing_directory_separator, file_extension_is,
+    ComparePathsOptions, ensure_trailing_directory_separator, file_extension_is,
     get_base_file_name, get_directory_path, get_relative_path_to_directory_or_url, get_root_length,
-    normalize_path, normalize_slashes,
+    normalize_path, normalize_slashes, resolve_directory, to_rooted_path,
 };
 use crate::printer::EmitResolver;
 use crate::program::EmitHost;
@@ -555,7 +555,7 @@ impl Emitter {
             return common_source_directory().to_string();
         }
         if !map_options.map_root.is_empty() {
-            return get_source_map_root(map_options.map_root, source_file).0;
+            return get_map_root_directory(map_options.map_root, source_file);
         }
         get_directory_path(&normalize_path(file_path))
     }
@@ -575,49 +575,48 @@ impl Emitter {
         }
 
         let source_map_file = get_base_file_name(&normalize_slashes(source_map_file_path));
-        if map_options.map_root.is_empty() {
-            return encode_uri(&source_map_file);
+        if !map_options.map_root.is_empty() {
+            let source_map_dir = get_map_root_directory(map_options.map_root, source_file);
+            // This is where the user expects to see the source map.
+            let source_map_path = resolve_directory(&source_map_dir, &source_map_file);
+            if get_root_length(&normalize_slashes(map_options.map_root)) == 0 {
+                return encode_uri(&get_relative_path_to_directory_or_url(
+                    &get_directory_path(&normalize_path(file_path)),
+                    &source_map_path,
+                    /*isAbsolutePathAnUrl*/ true,
+                    &ComparePathsOptions {
+                        use_case_sensitive_file_names: use_case_sensitive_file_names(),
+                        current_directory: get_current_directory().to_string(),
+                    },
+                ));
+            }
+            return encode_uri(&source_map_path);
         }
-        let (source_map_dir, is_relative) = get_source_map_root(map_options.map_root, source_file);
-        let source_map_path = combine_paths(&source_map_dir, &[&source_map_file]);
-        if is_relative {
-            return encode_uri(&get_relative_path_to_directory_or_url(
-                &get_directory_path(&normalize_path(file_path)), // get the relative sourceMapDir path based on jsFilePath
-                &source_map_path, // this is where user expects to see sourceMap
-                /*isAbsolutePathAnUrl*/ true,
-                &ComparePathsOptions {
-                    use_case_sensitive_file_names: use_case_sensitive_file_names(),
-                    current_directory: get_current_directory().to_string(),
-                },
-            ));
-        }
-        encode_uri(&source_map_path)
+        encode_uri(&source_map_file)
     }
 }
 
-/// The directory of the source map of `source_file` for the option
-/// `mapRoot`, and whether the option is relative.
-// PORT: Go has this block in `getSourceMapDirectory` and in
-// `getSourceMappingURL`.
-fn get_source_map_root(map_root: &str, source_file: Node) -> (String, bool) {
-    let mut source_map_dir = normalize_slashes(map_root);
-    if source_file.is_some() {
-        // For modules or multiple emit files the mapRoot will have directory structure like the sources
-        // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
-        source_map_dir = get_directory_path(&get_source_file_path_in_new_dir(
-            source_file_file_name(source_file),
-            &source_map_dir,
-            get_current_directory(),
-            common_source_directory(),
-            use_case_sensitive_file_names(),
-        ));
+// Go: compiler/emitter.go:418 emitter.getMapRootDirectory
+/// The directory of the source maps: `map_root` with the directories of the
+/// sources in it. A source that is not under the common directory keeps its
+/// own directory.
+fn get_map_root_directory(map_root: &str, source_file: Node) -> String {
+    let map_root = normalize_slashes(map_root);
+    let directory = if get_root_length(&map_root) == 0 {
+        resolve_directory(common_source_directory(), &map_root)
+    } else {
+        to_rooted_path(&map_root, get_current_directory())
+    };
+    if source_file.is_nil() {
+        return directory;
     }
-    let is_relative = get_root_length(&source_map_dir) == 0;
-    if is_relative {
-        // The relative paths are relative to the common directory
-        source_map_dir = combine_paths(common_source_directory(), &[&source_map_dir]);
-    }
-    (source_map_dir, is_relative)
+    get_directory_path(&get_source_file_path_in_new_dir(
+        source_file_file_name(source_file),
+        &directory,
+        get_current_directory(),
+        common_source_directory(),
+        use_case_sensitive_file_names(),
+    ))
 }
 
 /// The options that the source map of one output file reads.

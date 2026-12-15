@@ -33,6 +33,10 @@ impl DeclarationTransformer<'_> {
             if is_omitted_expression(elem) {
                 continue;
             }
+            // A hole (`[a, , b]`) is an element without a name: Go reads its kind.
+            if elem.name().is_nil() {
+                crate::core::go_nil_dereference_at(0x0);
+            }
             if is_binding_pattern(elem.name()) {
                 let nested = self.walk_binding_pattern(elem.name(), param);
                 elems.extend(f, &nested);

@@ -153,12 +153,6 @@ fn get_effect_refactor_actions(
 /// Called by `ls/completions_p1.rs` after the completion list is built
 /// (Effect-TS/tsgo patch 022). Returns the items with the Effect completions
 /// of [`completions::ALL`] appended, in that order.
-// PORT: Go builds the completion context over `items` and appends each
-// provider's results to `items` in the loop; the context keeps the original
-// slice as `ExistingItems`. Here the context borrows the items, so the
-// results go to a second list, which is appended after the loop (the same
-// items in the same order). Go also passes the language service to the
-// context, which no provider reads.
 pub fn after_completion(
     ctx: &Context,
     sf: Node,
@@ -174,28 +168,23 @@ pub fn after_completion(
         return items;
     }
 
-    if completions::ALL.is_empty() {
-        return items;
-    }
-
     let (ch, done) = ls_program::get_type_checker_for_file(program, ctx, sf);
-    let mut added = Vec::new();
     {
         let mut ch = ch.borrow_mut();
         let tp_program = ch.program;
-        let mut tp = TypeParser::new(tp_program, &mut ch);
-
-        let mut completion_ctx =
-            completion::new_context(ctx, sf, position, &items, program, &mut tp);
-
-        for c in completions::ALL {
-            let results = (c.run)(&mut completion_ctx);
-            added.extend(results);
+        let mut ctx = completion::CompletionContext {
+            source_file: sf,
+            position,
+            program,
+            tp: &mut TypeParser::new(tp_program, &mut ch),
+            items,
+        };
+        for complete in completions::ALL {
+            complete(&mut ctx);
         }
+        items = ctx.items;
     }
     done.call();
-
-    items.extend(added);
     items
 }
 

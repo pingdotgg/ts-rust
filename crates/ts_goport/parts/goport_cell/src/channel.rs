@@ -402,7 +402,7 @@ mod tests {
                 send.send(value).unwrap();
             }
         });
-        assert!(receive.recv_timeout(Duration::from_secs(60)).is_ok());
+        assert!(receive.recv_timeout(Duration::from_mins(1)).is_ok());
         late.join().unwrap();
         send.send(value.clone()).unwrap();
         send.send(value.clone()).unwrap();
