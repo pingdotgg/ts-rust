@@ -394,12 +394,29 @@ impl<T: Word> Column<T> {
         self.len == 0
     }
 
+    /// The handle of the memory of the values.
+    #[inline(always)]
+    #[must_use]
+    pub fn object(self) -> u32 {
+        self.object
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        assert!(i < self.len(), "no value {i} in a column of {}", self.len);
+        self.load(i)
+    }
+
+    #[inline(always)]
+    fn load(self, i: usize) -> T {
+        let offset = self.first as usize + i * self.step as usize;
+        T::from_bits(raw::load32(self.object, offset))
+    }
+
     #[inline(always)]
     pub fn iter(self) -> impl Iterator<Item = T> + Clone {
-        (0..self.len as usize).map(move |i| {
-            let offset = self.first as usize + i * self.step as usize;
-            T::from_bits(raw::load32(self.object, offset))
-        })
+        (0..self.len()).map(move |i| self.load(i))
     }
 }
 
@@ -910,19 +927,26 @@ mod tests {
         let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
+    /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
+    /// system gets the other half. Both read as zeros.
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
+        const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
         let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
-        for i in 0..10_000 {
-            let pair = Pair::alloc(&heap);
-            assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
-            pair.set_flags(i + 1);
+        let first = Pair::alloc(&heap);
+        let mut last = first;
+        for i in 0..N {
+            last.set_flags(i + 1);
+            last = Pair::alloc(&heap);
+            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
         }
-        assert!(heap.bytes() >= 320_000);
+        last.set_flags(1);
+        assert!(heap.bytes() >= 32 * N as usize);
         drop(heap);
+        assert_eq!((first.flags(), last.flags()), (0, 0));
         let again = Bump::new();
-        for _ in 0..10_000 {
+        for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);
         }
     }

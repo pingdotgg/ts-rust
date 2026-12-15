@@ -111,7 +111,7 @@ impl Checker {
                 || prop.check_flags().intersects(CheckFlags::PARTIAL)
                 || assume_true;
         }
-        self.get_applicable_index_info_for_name(t, prop_name)
+        self.get_applicable_index_info_for_name(t, prop_name.into())
             .is_some()
             || !assume_true
     }
@@ -1042,35 +1042,10 @@ impl Checker {
         export
     }
 
-    /// True when the memo already shows that `is_matching_reference(source,
-    /// target)` is false for a variable or binding declaration `target` (see
-    /// the declaration test in `is_matching_reference`): the memo holds
-    /// `source` with its export symbol, and `target` is not one of that
-    /// symbol's declarations. It only reads; any other case is false, and the
-    /// caller makes the full call.
-    // PERF: `get_type_at_flow_assignment` tests each assignment of a walk
-    // against one reference, so after the first call the memo holds it.
-    #[inline]
-    pub fn matching_reference_memo_says_no(&self, source: Node, target: Node) -> bool {
-        let memo = &self.matching_reference_memo;
-        let says_no = matches!(
-            target.kind(),
-            SyntaxKind::VariableDeclaration | SyntaxKind::BindingElement
-        ) && memo.node == source
-            && source.is_some()
-            && !memo.this_in_type_query
-            && memo.export.is_some()
-            && memo.export_merge_version == self.merge_version
-            && !memo.export.declarations().contains(&target);
-        debug_assert!(!says_no || self.merge_rule_holds(memo.export, target));
-        says_no
-    }
-
-    /// The merge rule that the early returns depend on (the declaration test
-    /// in `is_matching_reference` and `matching_reference_memo_says_no`): when `export_symbol` is the merged
-    /// symbol of `target` (Go `getMergedSymbol(target.Symbol())`), `target`
-    /// is one of the declarations of `export_symbol`. Only `debug_assert!`
-    /// calls it.
+    /// The merge rule that the declaration test in `is_matching_reference`
+    /// depends on: when `export_symbol` is the merged symbol of `target` (Go
+    /// `getMergedSymbol(target.Symbol())`), `target` is one of the
+    /// declarations of `export_symbol`. Only `debug_assert!` calls it.
     fn merge_rule_holds(&self, export_symbol: SymbolId, target: Node) -> bool {
         let symbol = target.symbol();
         symbol.is_nil()
@@ -1471,8 +1446,7 @@ impl Checker {
         &mut self,
         node: Node,
     ) -> (Cow<'static, str>, bool) {
-        // flowskip1 verify: an effect site (flow_skip.rs).
-        self.flow_skip.effects += 1;
+        self.note_flow_effect();
         let symbol = self.resolve_entity_name(
             node,
             SymbolFlags::VALUE,

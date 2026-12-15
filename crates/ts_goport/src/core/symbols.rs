@@ -157,6 +157,17 @@ impl From<&String> for Name {
     }
 }
 
+/// Interns the text of a key that has no name yet.
+impl From<TableKey<'_>> for Name {
+    #[inline]
+    fn from(key: TableKey<'_>) -> Self {
+        match key {
+            TableKey::Name(name) => name,
+            TableKey::Text(text) => text.into(),
+        }
+    }
+}
+
 impl From<&Name> for Name {
     fn from(s: &Name) -> Self {
         *s
@@ -439,6 +450,12 @@ impl SymbolTable {
         self.0.set(heap, name.into().0, symbol);
     }
 
+    /// `set` for a name that the table does not have.
+    #[inline]
+    pub fn add(self, heap: &Bump, name: Name, symbol: SymbolId) {
+        self.0.add(heap, name.0, symbol);
+    }
+
     /// Go `delete(table, name)`.
     pub fn delete<'a>(self, name: impl Into<TableKey<'a>>) {
         if let Some(name) = name.into().name() {
@@ -543,6 +560,15 @@ impl SymbolId {
     #[must_use]
     pub const fn links(self) -> ValueSymbolLinks {
         ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), 32))
+    }
+
+    /// `publish_go_id` and `publish_links_state` in one step. False when the
+    /// symbol has an id or a checker has its links: then nothing changes.
+    // PERF: one compare-and-swap in place of two.
+    #[must_use]
+    pub fn publish_id_and_links(self, id: u32, state: u32) -> bool {
+        let both = u64::from(id) | u64::from(state) << 32;
+        goport_cell::heap::raw::swap64(self.bits(), 32, 0, both) == 0
     }
 
     /// Go `symbol != nil`, as an `Option`.
