@@ -122,6 +122,11 @@ kind_fields! {
     /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
     /// InstantiationExpression.
     node, set_node: Node = NODE;
+    /// PERF: no Go field. Go `typeNodeLinks.outerTypeParameters` of the
+    /// declaration, from the first instantiation of the type on
+    /// (`get_object_type_instantiation`). KINDS: Object,
+    /// InstantiationExpression, Mapped, ReverseMapped.
+    instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36;
 
     // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
     /// Type parameters (outer + local + thisType).

@@ -1185,7 +1185,8 @@ impl Checker {
 
     // Go: checker/checker.go:5597 checkImportAttributesExpression
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,
@@ -1204,9 +1205,10 @@ impl Checker {
             t.set_object_flags(
                 t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE,
             );
-            self.link_type(node, t);
+            linked = t;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:5614 getImportAttributesTypeForModuleSpecifier

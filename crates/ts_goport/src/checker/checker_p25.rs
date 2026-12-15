@@ -16,53 +16,27 @@ impl Checker {
         alias: TypeAliasId,
     ) -> TypeId {
         let t_object_flags = t.object_flags();
-        let declaration = if t_object_flags
-            .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-        {
-            // Deferred type reference or instantiation expression
-            t.node()
-        } else {
-            t.symbol().declarations()[0]
-        };
-        let links = self.type_node_links(declaration);
-        let mut outer_type_parameters = links.outer_type_parameters();
-        let target = if t_object_flags.intersects(ObjectFlags::REFERENCE) {
+        let is_reference = t_object_flags.intersects(ObjectFlags::REFERENCE);
+        let target = if is_reference {
             // Deferred type reference
-            self.linked_type(declaration)
+            self.linked_type(t.node())
         } else if t_object_flags.intersects(ObjectFlags::INSTANTIATED) {
             t.target()
         } else {
             t
         };
+        // PERF: the target keeps the list of its declaration, so most calls
+        // do not read the symbol, the declaration and the links.
+        let mut outer_type_parameters = if is_reference {
+            List::NIL
+        } else {
+            target.instantiation_parameters()
+        };
         if outer_type_parameters.is_nil() {
-            // The first time an anonymous type is instantiated we compute and store a list of the type
-            // parameters that are in scope (and therefore potentially referenced). For type literals that
-            // aren't the right hand side of a generic type alias declaration we optimize by reducing the
-            // set of type parameters to those that are possibly referenced in the literal.
-            let mut type_parameters =
-                self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
-            if target.alias().type_arguments().is_empty() {
-                if t_object_flags
-                    .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-                {
-                    type_parameters
-                        .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
-                } else if target
-                    .symbol()
-                    .flags()
-                    .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
-                {
-                    let declarations = t.symbol().declarations();
-                    type_parameters.retain(|&tp| {
-                        declarations
-                            .iter()
-                            .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
-                    });
-                }
+            outer_type_parameters = self.outer_type_parameters_of_declaration(t, target);
+            if !is_reference {
+                target.set_instantiation_parameters(outer_type_parameters);
             }
-            // An empty list is not nil, so the walk runs once per declaration.
-            outer_type_parameters = self.list_non_nil(&type_parameters);
-            links.set_outer_type_parameters(outer_type_parameters);
         }
         if outer_type_parameters.is_empty() {
             return t;
@@ -160,6 +134,53 @@ impl Checker {
             }
         }
         result
+    }
+
+    /// The part of Go `getObjectTypeInstantiation` that finds the type
+    /// parameters of the declaration of `t`, whose target is `target`.
+    fn outer_type_parameters_of_declaration(&mut self, t: TypeId, target: TypeId) -> List<TypeId> {
+        let t_object_flags = t.object_flags();
+        let declaration = if t_object_flags
+            .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+        {
+            // Deferred type reference or instantiation expression
+            t.node()
+        } else {
+            t.symbol().declarations()[0]
+        };
+        let links = self.type_node_links(declaration);
+        let mut outer_type_parameters = links.outer_type_parameters();
+        if outer_type_parameters.is_nil() {
+            // The first time an anonymous type is instantiated we compute and store a list of the type
+            // parameters that are in scope (and therefore potentially referenced). For type literals that
+            // aren't the right hand side of a generic type alias declaration we optimize by reducing the
+            // set of type parameters to those that are possibly referenced in the literal.
+            let mut type_parameters =
+                self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
+            if target.alias().type_arguments().is_empty() {
+                if t_object_flags
+                    .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+                {
+                    type_parameters
+                        .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
+                } else if target
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
+                {
+                    let declarations = t.symbol().declarations();
+                    type_parameters.retain(|&tp| {
+                        declarations
+                            .iter()
+                            .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
+                    });
+                }
+            }
+            // An empty list is not nil, so the walk runs once per declaration.
+            outer_type_parameters = self.list_non_nil(&type_parameters);
+            links.set_outer_type_parameters(outer_type_parameters);
+        }
+        outer_type_parameters
     }
 
     // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced
@@ -1001,11 +1022,13 @@ impl Checker {
 
     // Go: checker/checker.go:23426 getTypeFromThisTypeNode
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let t = self.get_this_type(node);
-            self.link_type(node, t);
+            linked = t;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23434 getThisType
@@ -1046,12 +1069,14 @@ impl Checker {
         if node.literal().kind() == SyntaxKind::NullKeyword {
             return self.null_type;
         }
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23459 getTypeFromTypeLiteralOrFunctionOrConstructorTypeNode
@@ -1059,7 +1084,8 @@ impl Checker {
         &mut self,
         node: Node,
     ) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
@@ -1071,14 +1097,16 @@ impl Checker {
                     t.set_alias(alias);
                     t
                 };
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23475 getTypeFromIndexedAccessTypeNode
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let object_type = self.get_type_from_type_node(node.object_type());
             let index_type = self.get_type_from_type_node(node.index_type());
             let potential_alias = self.get_alias_for_type_node(node);
@@ -1089,14 +1117,16 @@ impl Checker {
                 node,
                 potential_alias,
             );
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23486 getTypeFromTypeOperatorNode
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let arg_type = node.type_();
             let resolved = match node.operator() {
                 SyntaxKind::KeyOfKeyword => {
@@ -1115,9 +1145,10 @@ impl Checker {
                 SyntaxKind::ReadonlyKeyword => self.get_type_from_type_node(arg_type),
                 _ => panic!("Unhandled case in getTypeFromTypeOperatorNode"),
             };
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23508 getESSymbolLikeTypeForNode
@@ -1298,7 +1329,8 @@ impl Checker {
 
     // Go: checker/checker.go:23639 getSymbolFromTypeReference
     pub fn get_symbol_from_type_reference(&mut self, node: Node) -> SymbolId {
-        if self.linked_symbol(node).is_nil() {
+        let mut linked = self.linked_symbol(node);
+        if linked.is_nil() {
             // The `const` in a `const` assertion resolves to nothing; resolveName knows not to
             // report an error for it, so no special-casing is needed here.
             let resolved = self.resolve_type_reference_name(
@@ -1306,9 +1338,10 @@ impl Checker {
                 SymbolFlags::TYPE,
                 false, /*ignoreErrors*/
             );
-            self.link_symbol(node, resolved);
+            linked = resolved;
+            self.link_symbol(node, linked);
         }
-        self.linked_symbol(node)
+        linked
     }
 
     // Go: checker/checker.go:23649 resolveTypeReferenceName

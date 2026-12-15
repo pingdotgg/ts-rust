@@ -40,7 +40,8 @@ impl Checker {
 
     // Go: checker/checker.go:24736 getTypeFromNamedTupleTypeNode
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -51,9 +52,10 @@ impl Checker {
                     node.question_token().is_some(),
                 )
             };
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:24748 getTypeFromRestTypeNode
@@ -101,7 +103,8 @@ impl Checker {
 
     // Go: checker/checker.go:24781 getTypeFromUnionTypeNode
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -114,14 +117,16 @@ impl Checker {
                 alias,
                 TypeId::NIL, /*origin*/
             );
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:24790 getTypeFromIntersectionTypeNode
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -150,14 +155,16 @@ impl Checker {
                 IntersectionFlags::NONE
             };
             let resolved = self.get_intersection_type_ex(&types, flags, alias);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:24811 getTypeFromTemplateTypeNode
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let spans = node.template_spans().nodes().to_vec();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
@@ -167,9 +174,10 @@ impl Checker {
                 types[i] = self.get_type_from_type_node(span.type_());
             }
             let resolved = self.get_template_literal_type(&texts, &types);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:24827 getTypeFromMappedTypeNode
@@ -663,12 +671,14 @@ impl Checker {
 
     // Go: checker/checker.go:25139 getTypeFromInferTypeNode
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:25147 getTypeFromImportTypeNode
