@@ -182,6 +182,7 @@ dependencies = [
  "indexmap",
  "lzma-rust2",
  "memchr",
+ "miniz_oxide",
  "name-to-handle-at",
  "nix",
  "notify",

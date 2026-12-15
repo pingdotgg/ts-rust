@@ -323,18 +323,6 @@ fn packed_lib_index(rest: &str) -> Option<usize> {
 #[cfg(target_family = "wasm")]
 include!(concat!(env!("OUT_DIR"), "/libs.rs"));
 
-/// wasm: the text that `parts/goport_util/build.rs` packed (an `.lzma`
-/// stream): the diagnostic message texts.
-#[cfg(target_family = "wasm")]
-pub(crate) fn unpack(packed: &[u8]) -> String {
-    use std::io::Read;
-    let mut text = Vec::new();
-    lzma_rust2::LzmaReader::new_mem_limit(packed, u32::MAX, None)
-        .and_then(|mut reader| reader.read_to_end(&mut text))
-        .expect("build.rs packs the text");
-    String::from_utf8(text).expect("a packed text is UTF-8")
-}
-
 /// One `EMBEDDED_CONTENTS` entry (see `bundled_lib!`).
 #[cfg(not(target_family = "wasm"))]
 type EmbeddedLib = (&'static str, &'static str, u64);

@@ -33,6 +33,7 @@ pub mod gostd;
 pub mod jsnum;
 pub mod jsonrpc;
 pub mod locale;
+pub mod packed;
 #[path = "util_prelude.rs"]
 pub mod prelude;
 #[path = "gostring.rs"]

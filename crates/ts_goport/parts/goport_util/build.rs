@@ -1,17 +1,15 @@
-//! The wasm build packs the bundled libs and the diagnostic message texts.
-//! For a wasm target, this writes:
-//! - the `crates/ts_goport/libs/lib.*.d.ts` files (not with `noembed`) as one
-//!   LZMA stream to `OUT_DIR/libs.lzma`, and their paths and sizes in stream
-//!   order to `OUT_DIR/libs.rs`. `src/frontend/bundled/embed.rs` unpacks the
-//!   whole stream once, at the first lib that a run reads. One stream is
-//!   0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts
-//!   repeats much of lib.dom.d.ts.
-//! - the texts of `src/diagnostics/catalog.rs`, in catalog order and ended
-//!   by NUL, as one LZMA stream to `OUT_DIR/diagnostic_texts.lzma`.
-//!   `src/diagnostics/mod.rs` unpacks it on the first text read: 44 KB, not
-//!   151 KB.
+//! Packs data that most runs do not read. `src/packed.rs` unpacks each pack
+//! in `OUT_DIR` on its first use:
+//! - `diagnostic_texts.bin` and `effect_texts.bin`: the texts of
+//!   `src/diagnostics/catalog.rs` and `effect_catalog.rs`, in catalog order,
+//!   each ended by NUL.
 //!
-//! Native builds embed the texts as they are, so this does nothing for them.
+//! For a wasm target without `noembed`, `libs.lzma` has the
+//! `crates/ts_goport/libs/lib.*.d.ts` files as one LZMA stream, and `libs.rs`
+//! their paths and sizes in stream order. `src/frontend/bundled/embed.rs`
+//! unpacks the whole stream at the first lib that a run reads. One stream is
+//! 0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts repeats
+//! much of lib.dom.d.ts. Native builds embed the libs as they are.
 
 mod catalog_texts;
 
@@ -22,14 +20,15 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() != Ok("wasm") {
-        return;
+    pack_diagnostic_texts("catalog.rs", "diagnostic_texts.bin");
+    pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
+    if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
+        pack_libs();
     }
-    pack_diagnostic_texts();
-    if std::env::var_os("CARGO_FEATURE_NOEMBED").is_some() {
-        return;
-    }
-    pack_libs();
+}
+
+fn is_wasm() -> bool {
+    std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm")
 }
 
 /// Packs the libs into one stream, the webworker libs last. embed.rs
@@ -59,29 +58,45 @@ fn pack_libs() {
     }
     index.push_str("];\n");
     let out = PathBuf::from(env("OUT_DIR"));
-    std::fs::write(out.join("libs.lzma"), pack(&texts)).expect("write the libs");
+    std::fs::write(out.join("libs.lzma"), lzma(&texts)).expect("write the libs");
     std::fs::write(out.join("libs.rs"), index).expect("write the lib index");
 }
 
-/// Packs the message texts of the generated catalog (`catalog_texts`).
-fn pack_diagnostic_texts() {
-    let catalog = PathBuf::from(env("CARGO_MANIFEST_DIR")).join("../../src/diagnostics/catalog.rs");
+/// Packs the message texts of the generated `catalog` (`catalog_texts`).
+fn pack_diagnostic_texts(catalog: &str, out: &str) {
+    let catalog = PathBuf::from(env("CARGO_MANIFEST_DIR"))
+        .join("../../src/diagnostics")
+        .join(catalog);
     println!("cargo:rerun-if-changed={}", catalog.display());
-    let source = std::fs::read_to_string(&catalog).expect("read the diagnostic catalog");
-    let out = PathBuf::from(env("OUT_DIR")).join("diagnostic_texts.lzma");
-    std::fs::write(out, pack(catalog_texts::catalog_texts(&source).as_bytes()))
-        .expect("write the diagnostic texts");
+    let source = std::fs::read_to_string(&catalog).expect("read a diagnostic catalog");
+    let texts = catalog_texts::catalog_texts(&source);
+    std::fs::write(
+        PathBuf::from(env("OUT_DIR")).join(out),
+        pack(texts.as_bytes()),
+    )
+    .expect("write the diagnostic texts");
 }
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"))
 }
 
+/// `data` in the form that `src/packed.rs` unpacks on the target.
+fn pack(data: &[u8]) -> Vec<u8> {
+    if is_wasm() {
+        return lzma(data);
+    }
+    let len = u32::try_from(data.len()).expect("data under 4 GB");
+    let mut packed = len.to_le_bytes().to_vec();
+    packed.extend(miniz_oxide::deflate::compress_to_vec(data, 10));
+    packed
+}
+
 /// `text` as an `.lzma` stream with its size in the header, which
 /// `LzmaReader::new_mem_limit` reads. The dictionary holds the whole text.
 /// lc 0, pb 0 and the longest match length gave the smallest libs (one
 /// stream per lib: 478 KB; xz -9e gave 484 KB).
-fn pack(text: &[u8]) -> Vec<u8> {
+fn lzma(text: &[u8]) -> Vec<u8> {
     let len = u32::try_from(text.len()).expect("a text under 4 GB");
     let options = LzmaOptions::new(
         len.next_power_of_two().max(4096),
