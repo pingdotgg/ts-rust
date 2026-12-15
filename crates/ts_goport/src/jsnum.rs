@@ -371,13 +371,15 @@ fn parse_float_exact(text: &str) -> Option<f64> {
     let digits = [integer, fraction].concat();
     let digits = digits.trim_start_matches('0');
     let limit = if exponent.starts_with('-') {
-        i64::MIN / 2
+        i64::MIN
     } else {
-        i64::MAX / 2
+        i64::MAX
     };
-    let exponent = exponent.parse().unwrap_or(limit) - fraction.len() as i64;
+    let exponent = exponent.parse().unwrap_or(limit);
+    // Both steps stop at the ends of `i64`: a text can have an exponent there.
+    let exponent = exponent.saturating_sub(fraction.len() as i64);
     // The value is below 10^end, and not below 10^(end - 1).
-    let end = digits.len() as i64 + exponent;
+    let end = exponent.saturating_add(digits.len() as i64);
     if digits.is_empty() || end < -323 {
         return Some(sign * 0.0);
     }
@@ -1326,6 +1328,8 @@ mod tests {
             "1e400",
             "1e99999999999999999999",
             "1e-99999999999999999999",
+            "5e9223372036854775807",
+            "0.05e-9223372036854775808",
             "1.7976931348623157e308",
             "1.7976931348623158e308",
             "1.797693134862315808e308",
