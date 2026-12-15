@@ -530,28 +530,6 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:1533 createNameResolver
-    // PORT: Go makes the resolver once. Here each call of `resolve_name`
-    // makes one: it is a few words.
-    pub fn create_name_resolver(&mut self) -> NameResolver {
-        self.flow_skip.effects += 1;
-        NameResolver {
-            hooks: NameResolverHooks::Checker,
-            compiler_options: self.compiler_options,
-            globals: self.globals,
-            arguments_symbol: Cell::new(self.arguments_symbol),
-            require_symbol: self.require_symbol,
-        }
-    }
-
-    // Go: checker/checker.go:1551 createNameResolverForSuggestion
-    pub fn create_name_resolver_for_suggestion(&mut self) -> NameResolver {
-        NameResolver {
-            hooks: NameResolverHooks::Suggestion,
-            ..self.create_name_resolver()
-        }
-    }
-
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
         self.add_reference_kinds(symbol, meaning);
@@ -1061,10 +1039,16 @@ impl Checker {
         outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        self.create_name_resolver_for_suggestion().resolve(
-            self, location, outer_name, meaning, None,  /*nameNotFoundMessage*/
+        // Go: `c.resolveNameForSymbolSuggestion` (checker.go:1551 createNameResolverForSuggestion)
+        resolve(
+            self,
+            location,
+            outer_name,
+            meaning,
+            None,  /*nameNotFoundMessage*/
             false, /*isUse*/
             false, /*excludeGlobals*/
+            Lookup::Suggestion,
         )
     }
 

@@ -113,11 +113,17 @@ pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.export
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
 pub fn symbol_name(symbol: SymbolId) -> &'static str {
+    symbol_text_name(symbol).as_str()
+}
+
+/// `symbol_name` as a `Name`.
+#[must_use]
+pub fn symbol_text_name(symbol: SymbolId) -> Name {
     let declaration = symbol.value_declaration();
     if is_private_identifier_class_element_declaration(declaration) {
-        return declaration.name().text();
+        return declaration.name().text_name();
     }
-    symbol.name().as_str()
+    symbol.name()
 }
 
 // Go: ast/symbol.go:203 EscapeAllInternalSymbolNames

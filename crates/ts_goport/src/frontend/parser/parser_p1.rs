@@ -188,6 +188,8 @@ pub struct Parser<'a> {
     pub has_decorated_parameter: bool,
     /// `SourceFileInfo::has_enum_declaration`
     pub has_enum_declaration: bool,
+    /// `SourceFileInfo::export_statements`
+    pub export_statements: usize,
     /// `SourceFileInfo::has_arguments_identifier`
     pub has_arguments_identifier: bool,
 
@@ -240,6 +242,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
         has_enum_declaration: false,
+        export_statements: 0,
         has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
@@ -765,6 +768,7 @@ impl<'a> Parser<'a> {
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
             has_enum_declaration: self.has_enum_declaration,
+            export_statements: self.export_statements,
             has_arguments_identifier: self.has_arguments_identifier,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
@@ -932,6 +936,17 @@ impl<'a> Parser<'a> {
         result
     }
 
+    /// `is_list_element(kind, false)`.
+    #[inline(always)]
+    fn starts_element(&mut self, kind: ParsingContext) -> bool {
+        // PERF: a name starts an element of each of these lists.
+        const NAME: u32 = !(1 << ParsingContext::SwitchClauses as u32
+            | 1 << ParsingContext::TypeMembers as u32
+            | 1 << ParsingContext::HeritageClauses as u32);
+        self.token == SyntaxKind::Identifier && NAME >> kind as u32 & 1 != 0
+            || self.is_list_element(kind, false /*inErrorRecovery*/)
+    }
+
     // Go: parser.go:613 parseListIndex
     // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
     // `SmallVec` does.
@@ -945,7 +960,7 @@ impl<'a> Parser<'a> {
         let mut outer_reparse_list = std::mem::take(&mut self.reparse_list);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         while !self.is_list_terminator(kind) {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let elt = parse_element(self, list.len() as i32);
                 if !self.reparse_list.is_empty() {
                     for e in std::mem::take(&mut self.reparse_list) {
@@ -996,7 +1011,7 @@ impl<'a> Parser<'a> {
         self.parsing_contexts |= 1 << (kind as i32);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let start_pos = self.node_pos();
                 let element = parse_element(self);
                 if element.is_nil() {

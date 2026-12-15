@@ -11,9 +11,10 @@
 //! - Small objects, up to 32 KiB, have 40 sizes: 16 to 128 in steps of 16,
 //!   then 4 for each doubling. A span is 16 to 128 KiB with objects of one
 //!   size. Each thread has two lists of free objects for each size
-//!   (`Cache`), so most calls take no lock. A full list moves to or from the
-//!   shared lists (`Central`) in one step. wasm has one thread, so it has
-//!   only one list for each size.
+//!   (`Cache`), so most calls take no lock. The other free objects are bits
+//!   of a table (`Entry`), so a thread that needs a list gets objects that
+//!   are beside each other. wasm has one thread, so it has only one list for
+//!   each size.
 //! - Large blocks are whole granules. `Pages` finds them in lists of free
 //!   runs of about the same length. A freed block joins the free runs beside
 //!   it.
@@ -36,7 +37,7 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering::Relaxed};
 
 /// The allocator. Use it as `#[global_allocator]`.
 pub struct Alloc;
@@ -54,8 +55,8 @@ const BINS: usize = 40;
 
 /// What is in each granule: the bin of a span of small objects, `LARGE` for
 /// the first granule of a large block, `TAIL` for its other granules, `FREE`
-/// for the first and last granule of a free run, or 0. The last entry stays
-/// 0, so the scan of a tail ends.
+/// for the first and last granule of a free run, or 0 for all others. The
+/// last entry stays 0, so the scan of a tail ends.
 static KIND: [AtomicU8; GRANULES + 1] = [const { AtomicU8::new(0) }; GRANULES + 1];
 const LARGE: usize = BINS + 1;
 const TAIL: usize = BINS + 2;
@@ -73,6 +74,9 @@ const GRANULES: usize = 1 << (26 - SHIFT);
 
 /// A span is 1 to 8 times this many granules: 16 to 128 KiB.
 const SPAN: usize = (16 << 10) >> SHIFT;
+
+/// The most objects in a full list.
+const BATCH: usize = 64;
 
 /// The size of a bin and how it moves.
 #[derive(Clone, Copy)]
@@ -101,7 +105,8 @@ static BIN: [Bin; BINS + 1] = {
         } else {
             ((bin - 1) % 4 + 5, (bin - 1) / 4 + 3)
         };
-        let batch: usize = if shift < 10 { 1024 >> shift } else { 1 };
+        let batch = if shift < 10 { 1024 >> shift } else { 1 };
+        assert!(batch <= BATCH);
         bins[bin] = Bin {
             size: (granules << shift) as u16,
             batch: batch as u8,
@@ -145,13 +150,30 @@ fn address(granule: usize) -> *mut u8 {
     std::ptr::with_exposed_provenance_mut(sys::base() + (granule << SHIFT))
 }
 
-/// A free object. It has at least 16 bytes.
-#[allow(dead_code)] // `batch` is only for `Cache`.
+/// A free object in a list.
 struct Free {
     next: *mut Free,
-    /// In a shared list of full lists: the next full list.
-    batch: *mut Free,
 }
+
+/// The free objects that start in a granule of a span and that no thread
+/// has. The lock of their bin guards it.
+// PERF: with linked lists here, an edit in a language server needed 17% more
+// cycles (tRPC): the objects of a list were everywhere in memory, and each
+// step in a list was a cache miss.
+#[allow(dead_code)] // It is only for `Cache`.
+struct Entry {
+    /// One bit for each 16 bytes.
+    bits: [u64; GRANULE / 1024],
+    /// The next granule with free objects of this bin: its number plus 1, or
+    /// `END`. 0 when this granule has none.
+    next: u32,
+}
+
+/// The entries of `PART` granules each. They are in the region, and
+/// `new_span` makes them.
+static TABLE: [AtomicPtr<Entry>; GRANULES / PART] =
+    [const { AtomicPtr::new(null_mut()) }; GRANULES / PART];
+const PART: usize = 1024;
 
 // ── Large blocks ──────────────────────────────────────────────────────
 
@@ -217,6 +239,23 @@ fn is_free(granule: usize) -> bool {
 }
 
 impl Pages {
+    /// Makes the entries of these granules.
+    fn add_entries(&mut self, span: std::ops::Range<usize>) -> Option<()> {
+        for part in &TABLE[span.start / PART..=(span.end - 1) / PART] {
+            if part.load(Relaxed).is_null() {
+                let n = size_of::<[Entry; PART]>().div_ceil(GRANULE);
+                let (start, zeros) = self.take(n)?;
+                set_kinds(start..start + n, 0);
+                if !zeros {
+                    // SAFETY: `take` gave these granules to this call.
+                    unsafe { address(start).write_bytes(0, n << SHIFT) };
+                }
+                part.store(address(start).cast(), Relaxed);
+            }
+        }
+        Some(())
+    }
+
     /// `n` free granules that touch, and true when they read as zeros.
     fn take(&mut self, n: usize) -> Option<(usize, bool)> {
         let list = list_of(n);
@@ -459,7 +498,7 @@ fn alloc_large(size: usize, align: usize, zero: bool) -> *mut u8 {
         Some((start, zeros))
     });
     let Some((start, zeros)) = block else {
-        return null_mut();
+        crate::heap::out_of_memory();
     };
     kind(start).store(LARGE as u8, Relaxed);
     set_kinds(start + 1..start + n, TAIL);
@@ -768,31 +807,17 @@ fn own_stats() -> Stats {
 /// A new span of small objects: its first byte and the byte after it.
 fn new_span(index: usize) -> Option<(*mut u8, *mut u8)> {
     let n = bin(index).granules as usize;
-    let (start, _) = PAGES.with(|pages| {
-        if !small::CACHES {
+    let start = PAGES.with(|pages| {
+        let (start, _) = pages.take(n)?;
+        if small::CACHES {
+            pages.add_entries(start..start + n)?;
+        } else {
             pages.large += n;
         }
-        pages.take(n)
+        Some(start)
     })?;
     set_kinds(start..start + n, index);
     Some((address(start), address(start + n)))
-}
-
-/// Links the `n` objects of `size` bytes at `p`.
-///
-/// # Safety
-///
-/// No other code uses these bytes of a span.
-unsafe fn link(p: *mut u8, size: usize, n: usize) {
-    let mut next = null_mut();
-    for i in (0..n).rev() {
-        // SAFETY: each object is in the span.
-        unsafe {
-            let object = p.add(i * size).cast::<Free>();
-            (*object).next = next;
-            next = object;
-        }
-    }
 }
 
 // wasm has one thread. On windows-gnu, which is not shipped, std allocates
@@ -802,13 +827,13 @@ unsafe fn link(p: *mut u8, size: usize, n: usize) {
     all(windows, target_env = "gnu", not(target_abi = "llvm"))
 ))]
 mod small {
-    use super::{Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span};
+    use super::{Free, KINDS, LARGE, Shared, Stats, bin, free_large, new_span, null_mut};
 
     /// Each thread has its own lists.
     pub const CACHES: bool = false;
 
     /// The free objects of each bin.
-    static LISTS: Shared<[*mut Free; KINDS]> = Shared::new([std::ptr::null_mut(); KINDS]);
+    static LISTS: Shared<[*mut Free; KINDS]> = Shared::new([null_mut(); KINDS]);
 
     #[inline(always)]
     pub fn alloc(index: usize) -> *mut u8 {
@@ -818,12 +843,14 @@ mod small {
             unsafe {
                 let list = lists.get_unchecked_mut(index);
                 if list.is_null() {
-                    let Some((start, end)) = new_span(index) else {
-                        return std::ptr::null_mut();
+                    let Some((start, mut end)) = new_span(index) else {
+                        return null_mut();
                     };
-                    let size = bin(index).size as usize;
-                    link(start, size, end.offset_from_unsigned(start) / size);
-                    *list = start.cast();
+                    while end != start {
+                        end = end.sub(bin(index).size as usize);
+                        (*end.cast::<Free>()).next = *list;
+                        *list = end.cast();
+                    }
                 }
                 let p = *list;
                 *list = (*p).next;
@@ -867,7 +894,10 @@ mod small {
     all(windows, target_env = "gnu", not(target_abi = "llvm"))
 )))]
 mod small {
-    use super::{BINS, Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span, sys};
+    use super::{
+        BATCH, BINS, Entry, Free, GRANULE, KINDS, LARGE, PART, Relaxed, SHIFT, Shared, Stats,
+        TABLE, address, bin, free_large, new_span, sys,
+    };
     use std::cell::Cell;
     use std::ptr::null_mut;
 
@@ -915,14 +945,11 @@ mod small {
 
     /// The free objects of one bin that no thread has.
     #[repr(align(64))]
-    struct Central(Shared<Lists>);
+    struct Central(Shared<Stock>);
 
-    struct Lists {
-        /// Full lists, linked by `Free::batch`.
-        full: *mut Free,
-        /// Less than a full list, from threads that ended.
-        loose: *mut Free,
-        loose_len: usize,
+    struct Stock {
+        /// The first granule with free objects, as in `Entry::next`.
+        first: u32,
         /// The part of the newest span that no thread got yet.
         fresh: *mut u8,
         end: *mut u8,
@@ -931,11 +958,11 @@ mod small {
         requests: u64,
     }
 
+    const END: u32 = u32::MAX;
+
     static CENTRAL: [Central; BINS + 1] = [const {
-        Central(Shared::new(Lists {
-            full: null_mut(),
-            loose: null_mut(),
-            loose_len: 0,
+        Central(Shared::new(Stock {
+            first: END,
             fresh: null_mut(),
             end: null_mut(),
             out: 0,
@@ -943,7 +970,7 @@ mod small {
         }))
     }; BINS + 1];
 
-    fn central(index: usize) -> &'static Shared<Lists> {
+    fn central(index: usize) -> &'static Shared<Stock> {
         debug_assert!((1..=BINS).contains(&index));
         // SAFETY: as in `bin`.
         unsafe { &CENTRAL.get_unchecked(index).0 }
@@ -995,20 +1022,20 @@ mod small {
             let mut len = batch;
             if list.is_null() {
                 know(cache);
-                let linked;
-                (list, len, linked) = central(index).with(|lists| {
-                    lists.requests += std::mem::take(&mut used);
-                    lists.take(index)
+                let mut found = [null_mut::<Free>(); BATCH];
+                len = central(index).with(|stock| {
+                    stock.requests += std::mem::take(&mut used);
+                    stock.take(index, &mut found)
                 });
-                if list.is_null() {
-                    count.set((used << 32) + batch as u64);
-                    return null_mut();
+                if len == 0 {
+                    crate::heap::out_of_memory();
                 }
-                if !linked {
-                    // SAFETY: `take` gave this part of a span to this
-                    // thread only. The first write to it can cost page
-                    // faults, so it is not done with the lock.
-                    unsafe { link(list.cast(), bin(index).size as usize, len) };
+                // Not with the lock: a write to an object can be a page
+                // fault.
+                for &p in found[..len].iter().rev() {
+                    // SAFETY: `take` gave the object to this thread.
+                    unsafe { (*p).next = list };
+                    list = p;
                 }
             }
             // SAFETY: as in `alloc`.
@@ -1037,9 +1064,9 @@ mod small {
             } else {
                 let full = at(&cache.spare, index).replace(list);
                 if !full.is_null() {
-                    central(index).with(|lists| {
-                        lists.requests += std::mem::take(&mut used);
-                        lists.put(full, index);
+                    central(index).with(|stock| {
+                        stock.requests += std::mem::take(&mut used);
+                        stock.put(full);
                     });
                 }
             }
@@ -1047,62 +1074,73 @@ mod small {
         });
     }
 
-    impl Lists {
-        /// Free objects for a thread, their number, and true when they are
-        /// linked: a full list, what ended threads left, or a new part of a
-        /// span. Null when there is no memory.
-        fn take(&mut self, index: usize) -> (*mut Free, usize, bool) {
+    /// The entry of a granule of a span.
+    fn entry(granule: usize) -> *mut Entry {
+        // SAFETY: `new_span` made it.
+        unsafe {
+            let part = TABLE.get_unchecked(granule / PART).load(Relaxed);
+            part.add(granule % PART)
+        }
+    }
+
+    impl Stock {
+        /// Puts free objects for a thread in `found`: what the first
+        /// granules have, or a new part of a span. Returns their number, 0
+        /// when there is no memory.
+        fn take(&mut self, index: usize, found: &mut [*mut Free; BATCH]) -> usize {
             let bin = bin(index);
-            let mut len = bin.batch as usize;
-            let list;
-            let mut linked = true;
-            if !self.full.is_null() {
-                list = self.full;
-                // SAFETY: a list in `full` is free memory, and `put` set
-                // the link.
-                self.full = unsafe { (*list).batch };
-            } else if !self.loose.is_null() {
-                list = std::mem::replace(&mut self.loose, null_mut());
-                len = std::mem::take(&mut self.loose_len);
-            } else {
-                if self.fresh == self.end {
-                    let Some((start, end)) = new_span(index) else {
-                        return (null_mut(), 0, true);
-                    };
-                    (self.fresh, self.end) = (start, end);
+            let batch = bin.batch as usize;
+            let mut len = 0;
+            while len < batch && self.first != END {
+                let granule = self.first as usize - 1;
+                // SAFETY: the lock of the bin of this granule is held.
+                let entry = unsafe { &mut *entry(granule) };
+                for (i, bits) in entry.bits.iter_mut().enumerate() {
+                    while *bits != 0 && len < batch {
+                        let at = i * 1024 + bits.trailing_zeros() as usize * 16;
+                        found[len] = address(granule).wrapping_add(at).cast();
+                        len += 1;
+                        *bits &= *bits - 1;
+                    }
                 }
-                list = self.fresh.cast();
-                linked = false;
-                // SAFETY: a span holds full lists a whole number of times,
-                // so this is not after its end.
-                self.fresh = unsafe { self.fresh.add(len * bin.size as usize) };
+                if entry.bits.iter().all(|&bits| bits == 0) {
+                    self.first = std::mem::take(&mut entry.next);
+                }
+            }
+            if len == 0 {
+                if self.fresh == self.end {
+                    let Some(span) = new_span(index) else {
+                        return 0;
+                    };
+                    (self.fresh, self.end) = span;
+                }
+                while len < batch {
+                    found[len] = self.fresh.cast();
+                    len += 1;
+                    // SAFETY: a span holds full lists a whole number of
+                    // times, so this is not after its end.
+                    self.fresh = unsafe { self.fresh.add(bin.size as usize) };
+                }
             }
             self.out += len;
-            (list, len, linked)
+            len
         }
 
-        /// Takes a full list back.
-        fn put(&mut self, list: *mut Free, index: usize) {
-            // SAFETY: the thread gave its free objects up.
-            unsafe { (*list).batch = self.full };
-            self.full = list;
-            self.out -= bin(index).batch as usize;
-        }
-
-        /// Takes a list of any length back.
-        fn put_loose(&mut self, mut list: *mut Free, index: usize) {
+        /// Takes a list back.
+        fn put(&mut self, mut list: *mut Free) {
             while !list.is_null() {
-                // SAFETY: as in `put`.
-                let next = unsafe { std::mem::replace(&mut (*list).next, self.loose) };
-                self.loose = list;
-                self.loose_len += 1;
-                self.out -= 1;
-                if self.loose_len == bin(index).batch as usize {
-                    self.loose = null_mut();
-                    self.out += std::mem::take(&mut self.loose_len);
-                    self.put(list, index);
+                let at = list.expose_provenance() - sys::base();
+                let granule = at >> SHIFT;
+                // SAFETY: as in `take`.
+                let entry = unsafe { &mut *entry(granule) };
+                entry.bits[at % GRANULE / 1024] |= 1 << (at / 16 % 64);
+                if entry.next == 0 {
+                    entry.next = self.first;
+                    self.first = granule as u32 + 1;
                 }
-                list = next;
+                self.out -= 1;
+                // SAFETY: the thread gave its free objects up.
+                list = unsafe { (*list).next };
             }
         }
     }
@@ -1127,12 +1165,10 @@ mod small {
                 if list.is_null() && full.is_null() && used == 0 {
                     continue;
                 }
-                central.0.with(|lists| {
-                    lists.requests += used;
-                    if !full.is_null() {
-                        lists.put(full, index);
-                    }
-                    lists.put_loose(list, index);
+                central.0.with(|stock| {
+                    stock.requests += used;
+                    stock.put(full);
+                    stock.put(list);
                 });
             }
             cache.known.set(false);
@@ -1142,9 +1178,9 @@ mod small {
     pub fn stats() -> Stats {
         let mut stats = Stats::default();
         for (index, central) in CENTRAL.iter().enumerate().skip(1) {
-            central.0.with(|lists| {
-                stats.bytes += (lists.out * bin(index).size as usize) as u64;
-                stats.requests += lists.requests;
+            central.0.with(|stock| {
+                stats.bytes += (stock.out * bin(index).size as usize) as u64;
+                stats.requests += stock.requests;
             });
             stats.requests += CACHE.with(|cache| at(&cache.count, index).get() >> 32);
         }

@@ -16,8 +16,8 @@ const FIRST_LEN: u32 = 1024;
 ///
 /// Index 0 is an object without an id. It has no entry: `set` does nothing.
 // PERF: the directory is a heap object too. The system gives memory only to
-// the part of it that is used, so the size of the largest index costs
-// nothing. In a language server the ids grow with each edit.
+// the parts of a large one that are used, so a large index costs nothing. In
+// a language server the ids grow with each edit.
 #[derive(Default)]
 pub struct IndexTable {
     /// The page of each `PAGE_LEN` indexes, or `NIL`.
@@ -27,7 +27,7 @@ pub struct IndexTable {
 }
 
 impl IndexTable {
-    #[inline(always)]
+    #[inline]
     #[must_use]
     pub fn get(&self, index: u32) -> u32 {
         let number = index >> PAGE_SHIFT;

@@ -21,6 +21,11 @@ impl Checker {
         let object_literal = element.parent();
         let t = self.get_apparent_type_of_contextual_type(object_literal, context_flags);
         if t.is_some() {
+            // PERF: the symbol of this element has the same name, and no name type.
+            if is_identifier(element.name()) {
+                let name = element.name().text_name();
+                return self.get_type_of_property_of_contextual_type(t, name);
+            }
             if self.has_bindable_name(element) {
                 // For a (non-symbol) computed property, there is no reason to look up the name
                 // in the type. It will just be "__computed", which does not appear in any
@@ -352,10 +357,11 @@ impl Checker {
     // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
-        let links = self.signature_links(node);
-        if links.decorator_signature().is_nil() {
-            let any_signature = self.any_signature;
-            links.set_decorator_signature(any_signature);
+        let slot = self.signature_links(node).decorator_signature();
+        let mut decorator_signature = self.get(slot);
+        if decorator_signature.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(slot, self.any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -367,7 +373,7 @@ impl Checker {
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig =
                         self.new_call_signature(&[], SymbolId::NIL, &[target_param], return_type);
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::Parameter => 'arm: {
                     if !is_constructor_declaration(node.parent())
@@ -416,7 +422,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -450,7 +456,7 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        links.set_decorator_signature(sig);
+                        let _ = self.set(slot, sig);
                     } else {
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig = self.new_call_signature(
@@ -459,13 +465,17 @@ impl Checker {
                             &[target_param, key_param],
                             union,
                         );
-                        links.set_decorator_signature(sig);
+                        let _ = self.set(slot, sig);
                     }
                 }
                 _ => {}
             }
+            decorator_signature = self.get(slot);
+            if decorator_signature == self.any_signature {
+                decorator_signature = self.set(slot, decorator_signature);
+            }
+            self.end(frame);
         }
-        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -555,10 +565,11 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent();
-        let links = self.signature_links(node);
-        if links.decorator_signature().is_nil() {
-            let any_signature = self.any_signature;
-            links.set_decorator_signature(any_signature);
+        let slot = self.signature_links(node).decorator_signature();
+        let mut decorator_signature = self.get(slot);
+        if decorator_signature.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(slot, self.any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -571,7 +582,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -621,7 +632,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::PropertyDeclaration => 'arm: {
                     if !is_class_like(node.parent()) {
@@ -667,12 +678,16 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 _ => {}
             }
+            decorator_signature = self.get(slot);
+            if decorator_signature == self.any_signature {
+                decorator_signature = self.set(slot, decorator_signature);
+            }
+            self.end(frame);
         }
-        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -794,7 +809,7 @@ impl Checker {
         let is_static = has_static_modifier(node);
         let is_private = is_private_identifier(node.name());
         let name_type = if is_private {
-            self.get_string_literal_type(node.name().text())
+            self.get_string_literal_type(node.name().text_name())
         } else {
             self.get_literal_type_from_property_name(node.name())
         };
@@ -944,7 +959,7 @@ impl Checker {
         let name = element.name();
         match name.kind() {
             SyntaxKind::Identifier | SyntaxKind::NumericLiteral | SyntaxKind::StringLiteral => {
-                return self.get_string_literal_type(name.text());
+                return self.get_string_literal_type(name.text_name());
             }
             SyntaxKind::ComputedPropertyName => {
                 let name_type = self.check_computed_property_name(name);
@@ -978,6 +993,29 @@ impl Checker {
         name_type: TypeId,
     ) -> TypeId {
         let key: TableKey<'a> = name.into();
+        let name = match key {
+            TableKey::Name(name) if name_type.is_nil() => name,
+            _ => return self.get_type_of_property_of_contextual_type_worker(t, key, name_type),
+        };
+        // PERF: many literals have the same contextual type.
+        let settled_key = (t.bits(), name.0.bits());
+        if let Some(prop_type) = self.settled_property_types.get(settled_key) {
+            return prop_type;
+        }
+        let effects = self.effects();
+        let prop_type = self.get_type_of_property_of_contextual_type_worker(t, key, name_type);
+        if self.effects() == effects {
+            self.settled_property_types.put(settled_key, prop_type);
+        }
+        prop_type
+    }
+
+    fn get_type_of_property_of_contextual_type_worker(
+        &mut self,
+        t: TypeId,
+        key: TableKey<'_>,
+        name_type: TypeId,
+    ) -> TypeId {
         self.map_type_ex(
             t,
             &mut |c: &mut Checker, t: TypeId| -> TypeId {
@@ -996,7 +1034,7 @@ impl Checker {
                             let substituted_type = c
                                 .get_indexed_mapped_type_substituted_type_of_contextual_type(
                                     constituent_type,
-                                    key.text(),
+                                    key,
                                     name_type,
                                 );
                             types = c.append_contextual_property_type_constituent(
@@ -1021,9 +1059,7 @@ impl Checker {
                     }
                     for candidate in index_info_candidates {
                         let index_info_type = c.get_type_from_index_infos_of_contextual_type(
-                            candidate,
-                            key.text(),
-                            name_type,
+                            candidate, key, name_type,
                         );
                         types =
                             c.append_contextual_property_type_constituent(types, index_info_type);
@@ -1043,16 +1079,14 @@ impl Checker {
                     && c.get_mapped_type_name_type_kind(t) != MappedTypeNameTypeKind::REMAPPING
                 {
                     return c.get_indexed_mapped_type_substituted_type_of_contextual_type(
-                        t,
-                        key.text(),
-                        name_type,
+                        t, key, name_type,
                     );
                 }
                 let result = c.get_type_of_concrete_property_of_contextual_type(t, key);
                 if result.is_some() {
                     return result;
                 }
-                c.get_type_from_index_infos_of_contextual_type(t, key.text(), name_type)
+                c.get_type_from_index_infos_of_contextual_type(t, key, name_type)
             },
             true, /*noReductions*/
         )
@@ -1062,7 +1096,7 @@ impl Checker {
     pub fn get_indexed_mapped_type_substituted_type_of_contextual_type(
         &mut self,
         t: TypeId,
-        name: &str,
+        name: TableKey<'_>,
         name_type: TypeId,
     ) -> TypeId {
         let mut property_name_type = name_type;
@@ -1136,12 +1170,12 @@ impl Checker {
     pub fn get_type_from_index_infos_of_contextual_type(
         &mut self,
         t: TypeId,
-        name: &str,
+        name: TableKey<'_>,
         mut name_type: TypeId,
     ) -> TypeId {
         if self.is_tuple_type(t)
-            && is_numeric_literal_name(name)
-            && crate::jsnum::from_string(name) >= Number::new(0.0)
+            && is_numeric_literal_name(name.text())
+            && crate::jsnum::from_string(name.text()) >= Number::new(0.0)
         {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
@@ -1201,7 +1235,32 @@ impl Checker {
     // Return the contextual type for a given expression node. During overload resolution, a contextual type may temporarily
     // be "pushed" onto a node using the contextualType property.
     // Go: checker/checker.go:31330 getApparentTypeOfContextualType
+    // PERF: Go computes it again for each child of an object or array literal.
+    // Here the entry of the literal keeps it.
     pub fn get_apparent_type_of_contextual_type(
+        &mut self,
+        node: Node,
+        context_flags: ContextFlags,
+    ) -> TypeId {
+        self.contextual_type_reads += 1;
+        let Some(index) = self
+            .cached_contextual_info(node)
+            .filter(|_| context_flags == ContextFlags::NONE)
+        else {
+            return self.get_apparent_type_of_contextual_type_worker(node, context_flags);
+        };
+        let mut t = self.contextual_infos[index].apparent_type;
+        if t.is_nil() {
+            let effects = self.effects();
+            t = self.get_apparent_type_of_contextual_type_worker(node, context_flags);
+            if self.effects() == effects {
+                self.contextual_infos[index].apparent_type = t;
+            }
+        }
+        t
+    }
+
+    fn get_apparent_type_of_contextual_type_worker(
         &mut self,
         node: Node,
         context_flags: ContextFlags,

@@ -20,7 +20,7 @@ pub struct SymbolExtractor<'c> {
     pub package_name: String,
     pub stats: Rc<ExtractorStats>,
 
-    pub local_name_resolver: NameResolver,
+    pub local_name_resolver: BinderSymbols,
     pub checker: &'c mut Checker,
     pub to_path: Option<Rc<dyn Fn(&str) -> tspath::Path>>,
     // realpath, if set, is used to resolve symlinks for ModuleID generation.
@@ -91,7 +91,7 @@ impl CheckerLease {
 }
 
 // Go: ls/autoimport/extract.go:60 newSymbolExtractor
-// PORT: Go nil funcs are `None`. Go `&binder.NameResolver{CompilerOptions:
+// PORT: Go `&binder.NameResolver{CompilerOptions:
 // core.EmptyCompilerOptions}` leaves every callback nil. ts#64159 (behavior
 // only) takes a `caseSensitivity` for `toPath`; Go N' `getModuleID` needs only
 // `realpath` (extract.go:82), and every Rust caller with a `realpath` passes
@@ -105,13 +105,7 @@ pub fn new_symbol_extractor<'c>(
     SymbolExtractor {
         package_name: package_name.to_string(),
         checker,
-        local_name_resolver: NameResolver {
-            hooks: NameResolverHooks::None,
-            compiler_options: empty_compiler_options(),
-            globals: SymbolTable::NIL,
-            arguments_symbol: Cell::new(SymbolId::NIL),
-            require_symbol: SymbolId::NIL,
-        },
+        local_name_resolver: BinderSymbols::new(empty_compiler_options()),
         stats: Rc::new(ExtractorStats::default()),
         to_path,
         realpath,
@@ -662,14 +656,15 @@ impl SymbolExtractor<'_> {
         }
 
         if loc.is_some() {
-            let local = self.local_name_resolver.resolve(
-                &mut *self.checker,
+            let local = resolve(
+                &mut self.local_name_resolver,
                 loc,
                 name,
                 SymbolFlags::ALL,
                 None,
                 false,
                 false,
+                Lookup::Name,
             );
             if local.is_some() && !is_non_local_alias(local, SymbolFlags::NONE) {
                 return local;

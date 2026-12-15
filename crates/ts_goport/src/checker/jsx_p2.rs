@@ -438,33 +438,33 @@ impl Checker {
     ) -> TypeId {
         debug_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
         let links = self.jsx_element_links(node);
-        let resolved = links.resolved_jsx_element_attributes_type();
-        if resolved.is_some() {
-            return resolved;
+        let slot = links.resolved_jsx_element_attributes_type();
+        let mut resolved = self.get(slot);
+        if resolved.is_nil() {
+            let frame = self.begin();
+            resolved = self.compute_intrinsic_attributes_type(node, links);
+            resolved = self.finish(frame, slot, resolved);
         }
+        resolved
+    }
+
+    fn compute_intrinsic_attributes_type(&mut self, node: Node, links: JsxElementLinks) -> TypeId {
         let symbol = self.get_intrinsic_tag_symbol(node);
         let jsx_flags = links.jsx_flags();
         if jsx_flags.intersects(JsxFlags::INTRINSIC_NAMED_ELEMENT) {
-            let mut t = self.get_type_of_symbol(symbol);
-            if t.is_nil() {
-                t = self.error_type;
-            }
-            links.set_resolved_jsx_element_attributes_type(t);
-            return t;
+            let t = self.get_type_of_symbol(symbol);
+            return if t.is_nil() { self.error_type } else { t };
         }
         if jsx_flags.intersects(JsxFlags::INTRINSIC_INDEXED_ELEMENT) {
             let intrinsic_elements_type = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, node);
             let index_info = self.get_applicable_index_info_for_name(
                 intrinsic_elements_type,
-                node.tag_name().text(),
+                node.tag_name().text().into(),
             );
             if index_info.is_some() {
-                let value_type = index_info.value_type();
-                links.set_resolved_jsx_element_attributes_type(value_type);
-                return value_type;
+                return index_info.value_type();
             }
         }
-        links.set_resolved_jsx_element_attributes_type(self.error_type);
         self.error_type
     }
 

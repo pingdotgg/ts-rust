@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::checker_p34::SettledAnswers;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -72,6 +73,11 @@ pub struct ContextualInfo {
     pub node: Node,
     pub t: TypeId,
     pub is_cache: bool,
+    /// PERF, not in Go: the answers of a cached entry that can be given
+    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    pub is_settled: bool,
+    pub is_const_context: Option<bool>,
+    pub apparent_type: TypeId,
 }
 
 // InferenceContextInfo
@@ -747,6 +753,8 @@ impl FlatKey for Name {
 pub struct Fixed {
     pub program: &'static GoProgram,
     pub compiler_options: &'static CompilerOptions,
+    /// Not in Go: a file of the program is a JS file.
+    pub has_js_files: bool,
     pub file_index_map: Arc<FxHashMap<Node, i32>>,
     pub language_version: ScriptTarget,
     pub module_kind: ModuleKind,
@@ -885,6 +893,7 @@ impl Fixed {
         Self {
             program,
             compiler_options,
+            has_js_files: files.iter().any(|&file| is_source_file_js(file)),
             file_index_map: Arc::new(create_file_index_map(files)),
             language_version: compiler_options.get_emit_script_target(),
             module_kind: compiler_options.get_emit_module_kind(),
@@ -1166,13 +1175,32 @@ pub struct Checker {
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
+    /// The count at the start of the `get_type_of_expression` that runs now, or -1.
+    pub flow_count_reader: i32,
     pub flow_type_cache: FxHashMap<Node, (TypeId, Time)>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
+    /// PORT: has no reachable flow node with the bit of this checker.
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
+    /// The bit of this checker in the flow nodes (`ast/flow.rs`).
+    pub(crate) flow_bit: FlowFlags,
+    /// The number of `get_effects_signature` calls that look for a signature.
+    pub(crate) effects_lookups: u32,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
+    /// PERF, not in Go: the type of a callee, and whether its check can start
+    /// a flow analysis (see `Checker::check_callee`).
+    pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
+    /// PERF, not in Go: the type of a property (type, name) of a contextual type.
+    pub(crate) settled_property_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the union of a type and `undefined`.
+    pub(crate) settled_optional_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the number of contextual types that were asked for.
+    pub(crate) contextual_type_reads: u64,
     pub contextual_infos: Vec<ContextualInfo>,
+    /// PERF, not in Go: the cached entry that the last change of
+    /// `contextual_infos` popped, or the zero value.
+    pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
     pub awaited_type_stack: Vec<(TypeId, Time)>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
@@ -1213,9 +1241,11 @@ pub struct Checker {
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
     pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    /// By `Properties::id` (`pair_properties`).
+    pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
-    /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
+    /// The index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
@@ -1302,6 +1332,8 @@ impl Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
+        let links = crate::checker::links::Links::default();
+        let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
             fixed: Fixed::new(program, &files),
@@ -1367,7 +1399,7 @@ impl Checker {
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
-            links: Default::default(),
+            links,
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
             reliability_flags: RelationComparisonResult::default(),
@@ -1390,13 +1422,21 @@ impl Checker {
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
+            flow_count_reader: -1,
             flow_type_cache: FxHashMap::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
+            flow_bit,
+            effects_lookups: 0,
             flow_node_post_super: FxHashMap::default(),
             renamed_binding_elements_in_types: Vec::new(),
+            settled_callees: Default::default(),
+            settled_property_types: Default::default(),
+            settled_optional_types: Default::default(),
+            contextual_type_reads: 0,
             contextual_infos: Vec::new(),
+            popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),
             awaited_type_stack: Vec::new(),
             reverse_mapped_source_stack: Vec::new(),
@@ -1430,6 +1470,7 @@ impl Checker {
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
             member_layouts: Default::default(),
+            long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),

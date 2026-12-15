@@ -14,28 +14,6 @@ impl Checker {
         self.compare_symbol_chains_worker(a, b)
     }
 
-    // PORT: takes the plain Go message. A caller that defers the "cannot
-    // find name" message calls `NameResolver::resolve` with a `NameNotFound`.
-    pub fn resolve_name(
-        &mut self,
-        location: Node,
-        name: impl Into<Name>,
-        meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
-        is_use: bool,
-        exclude_globals: bool,
-    ) -> SymbolId {
-        self.create_name_resolver().resolve(
-            self,
-            location,
-            name.into(),
-            meaning,
-            name_not_found_message.map(NameNotFound::Message),
-            is_use,
-            exclude_globals,
-        )
-    }
-
     pub fn evaluate(&mut self, expr: Node, location: Node) -> EvaluatorResult {
         let evaluate_entity =
             |c: &mut Self, expr: Node, location: Node| c.evaluate_entity(expr, location);
@@ -73,9 +51,5 @@ impl Checker {
 
     pub fn is_string_index_signature_only_type(&mut self, t: TypeId) -> bool {
         self.is_string_index_signature_only_type_worker(t)
-    }
-
-    pub fn mark_node_assignments(&mut self, node: Node) -> bool {
-        self.mark_node_assignments_worker(node)
     }
 }

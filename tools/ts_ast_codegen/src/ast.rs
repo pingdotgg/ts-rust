@@ -125,7 +125,7 @@ const TAIL: [&str; 25] = [
 ];
 
 /// Fields that the port writes after a node is made: those of the binder, and
-/// those that the reparser of JSDoc and the transformers of Go write.
+/// those that the reparser of `JSDoc` and the transformers of Go write.
 const SETTERS: [&str; 24] = [
     "modifiers",
     "Symbol",
@@ -551,7 +551,7 @@ use SyntaxKind as K;
 ",
         );
         self.write_tables(&mut out)?;
-        self.write_accessors(&mut out)?;
+        self.write_accessors(&mut out);
         self.write_factory(&mut out)?;
         Ok(out)
     }
@@ -647,7 +647,7 @@ use SyntaxKind as K;
         Ok(())
     }
 
-    fn write_accessors(&self, out: &mut String) -> Result<(), String> {
+    fn write_accessors(&self, out: &mut String) {
         // Accessor -> Go name, type, and the offset in each class.
         let mut fields: BTreeMap<String, (&str, Storage, BTreeMap<usize, usize>)> = BTreeMap::new();
         for (class, slots) in self.classes.iter().enumerate() {
@@ -747,7 +747,6 @@ use SyntaxKind as K;
              impl Node {{\n{methods}\n{setters}}}\n"
         )
         .unwrap();
-        Ok(())
     }
 
     fn write_factory(&self, out: &mut String) -> Result<(), String> {

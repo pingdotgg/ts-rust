@@ -40,44 +40,41 @@ impl Checker {
 
     // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
-        if !self
-            .find_node_links(declaration)
-            .flags()
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
-        {
-            if !self.push_type_resolution(
-                TypeSystemEntity::Node(declaration),
-                TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED,
-            ) {
-                self.report_circularity_error(declaration.symbol());
-                return true;
-            }
-            let initializer_type =
-                self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
-            let contains_undefined = self.has_type_facts(initializer_type, TypeFacts::IS_UNDEFINED);
-            if !self.pop_type_resolution() {
-                self.report_circularity_error(declaration.symbol());
-                return true;
-            }
-            let links = self.node_links(declaration);
-            if !links
-                .flags()
-                .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
+        let slot = InitializerIsUndefined(declaration);
+        if self.get(slot) == Tristate::Unknown {
+            let frame = self.begin();
+            let contains_undefined = self.compute_initializer_contains_undefined(declaration);
+            // Go returns true without a value for a circularity.
+            if let Some(contains_undefined) = contains_undefined
+                && self.get(slot) == Tristate::Unknown
             {
-                links.set_flags(
-                    links.flags()
-                        | NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                        | if contains_undefined {
-                            NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-                        } else {
-                            NodeCheckFlags::NONE
-                        },
-                );
+                let _ = self.set(slot, bool_to_tristate(contains_undefined));
+            }
+            self.end(frame);
+            if contains_undefined.is_none() {
+                return true;
             }
         }
-        self.find_node_links(declaration)
-            .flags()
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
+        self.get(slot).is_true()
+    }
+
+    /// None for a circularity.
+    fn compute_initializer_contains_undefined(&mut self, declaration: Node) -> Option<bool> {
+        if !self.push_type_resolution(
+            TypeSystemEntity::Node(declaration),
+            TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED,
+        ) {
+            self.report_circularity_error(declaration.symbol());
+            return None;
+        }
+        let initializer_type =
+            self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
+        let contains_undefined = self.has_type_facts(initializer_type, TypeFacts::IS_UNDEFINED);
+        if !self.pop_type_resolution() {
+            self.report_circularity_error(declaration.symbol());
+            return None;
+        }
+        Some(contains_undefined)
     }
 
     // Go: checker/checker.go:11471 isInAmbientOrTypeNode
@@ -265,7 +262,8 @@ impl Checker {
                     || !self.is_generic_object_type(left_type)
                     || self.is_this_type_parameter(left_type))
             {
-                index_info = self.get_applicable_index_info_for_name(apparent_type, right.text());
+                index_info = self
+                    .get_applicable_index_info_for_name(apparent_type, right.text_name().into());
             }
             if index_info.is_nil() {
                 let left_symbol = left_type.symbol();
@@ -363,10 +361,13 @@ impl Checker {
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
             self.link_symbol(node, prop);
+            // PERF: a write access to a property is always an assignment
+            // target, so most reads need no walk for their access kind.
+            let is_target = assignment_kind != AssignmentKind::NONE;
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,
-                is_write_access(node),
+                is_target && is_write_access(node),
                 apparent_type,
                 prop,
             );
@@ -380,7 +381,7 @@ impl Checker {
             }
             prop_type = if self.is_this_property_access_in_constructor(node, prop) {
                 self.auto_type
-            } else if write_only || is_write_only_access(node) {
+            } else if write_only || is_target && is_write_only_access(node) {
                 self.get_write_type_of_symbol(prop)
             } else {
                 self.get_type_of_symbol(prop)
@@ -701,7 +702,7 @@ impl Checker {
                     .get_property_of_type(subtype, prop_node.text())
                     .is_nil()
                     && self
-                        .get_applicable_index_info_for_name(subtype, prop_node.text())
+                        .get_applicable_index_info_for_name(subtype, prop_node.text().into())
                         .is_nil()
                 {
                     let prop_name = declaration_name_to_string(prop_node);

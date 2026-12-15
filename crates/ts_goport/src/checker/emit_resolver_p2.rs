@@ -17,9 +17,7 @@
 
 use crate::prelude::*;
 
-use crate::binder::reference_resolver::{
-    ReferenceResolver, ReferenceResolverHooks, new_reference_resolver,
-};
+use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::emit_resolver_p1::{EmitResolver, is_common_js_module_exports};
 use crate::printer::{
     SymbolAccessibility, SymbolAccessibilityResult, TypeReferenceSerializationKind,
@@ -310,53 +308,6 @@ impl EmitResolver {
         self.with_checker(|c| c.get_external_module_file_from_declaration(declaration))
     }
 
-    // Go: checker/emitresolver.go:532 getReferenceResolver
-    // PORT: Go caches the resolver in `r.referenceResolver`. The resolver only
-    // holds the options, the hooks and a lazy name resolver that is used only
-    // when `ResolveName` is nil. All hooks are set here, so a new resolver per
-    // call behaves the same, and `EmitResolver` needs no cache field.
-    pub fn get_reference_resolver(&self, c: &Checker) -> ReferenceResolver {
-        new_reference_resolver(
-            c.compiler_options,
-            ReferenceResolverHooks {
-                resolve_name: Some(
-                    |c,
-                     location,
-                     name,
-                     meaning,
-                     name_not_found_message,
-                     is_use,
-                     exclude_globals| {
-                        c.resolve_name(
-                            location,
-                            name,
-                            meaning,
-                            name_not_found_message,
-                            is_use,
-                            exclude_globals,
-                        )
-                    },
-                ),
-                get_resolved_symbol: Some(|c, node| c.get_resolved_symbol_or_nil(node)),
-                get_merged_symbol: Some(|c, symbol| c.get_merged_symbol(symbol)),
-                get_parent_of_symbol: Some(|c, symbol| c.get_parent_of_symbol(symbol)),
-                get_symbol_of_declaration: Some(|c, declaration| {
-                    c.get_symbol_of_declaration(declaration)
-                }),
-                get_type_only_alias_declaration: Some(|c, symbol, include| {
-                    c.get_type_only_alias_declaration_ex(symbol, include)
-                }),
-                get_export_symbol_of_value_symbol_if_exported: Some(|c, symbol| {
-                    c.get_export_symbol_of_value_symbol_if_exported(symbol)
-                }),
-                get_element_access_expression_name: Some(|c, expression| {
-                    let (name, ok) = c.try_get_element_access_expression_name(expression);
-                    (name.into_owned(), ok)
-                }),
-            },
-        )
-    }
-
     // Go: checker/emitresolver.go:548 GetReferencedExportContainer
     pub fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node /*SourceFile|ModuleDeclaration|EnumDeclaration*/
     {
@@ -364,10 +315,7 @@ impl EmitResolver {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_export_container(c, node, prefix_locals)
-        })
+        self.with_checker(|c| c.get_referenced_export_container(node, prefix_locals))
     }
 
     // Go: checker/emitresolver.go:559 SetReferencedImportDeclaration
@@ -401,28 +349,15 @@ impl EmitResolver {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_value_declaration(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_value_declaration(node))
     }
 
     // Go: checker/emitresolver.go:590 GetReferencedValueDeclarationUnsafe
     // PORT: Go takes no lock because its callers already hold it. The trait signature has
-    // no checker, so this borrows it. Callers that hold the checker use the `_worker` twin.
+    // no checker, so this borrows it. Callers that hold the checker ask it
+    // (`ReferenceResolver::get_referenced_value_declaration`).
     pub fn get_referenced_value_declaration_unsafe(&self, node: Node) -> Node {
-        self.with_checker(|c| self.get_referenced_value_declaration_unsafe_worker(c, node))
-    }
-
-    // Go: checker/emitresolver.go:590 GetReferencedValueDeclarationUnsafe
-    // PORT: body of Go `GetReferencedValueDeclarationUnsafe` with the checker passed in.
-    pub fn get_referenced_value_declaration_unsafe_worker(
-        &self,
-        c: &mut Checker,
-        node: Node,
-    ) -> Node {
-        self.get_reference_resolver(c)
-            .get_referenced_value_declaration(c, node)
+        self.with_checker(|c| c.get_referenced_value_declaration(node))
     }
 
     // Go: checker/emitresolver.go:594 GetReferencedValueDeclarations
@@ -431,10 +366,7 @@ impl EmitResolver {
             return Vec::new();
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_value_declarations(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_value_declarations(node))
     }
 
     // Go: checker/emitresolver.go:606 IsNameResolvable
@@ -459,10 +391,7 @@ impl EmitResolver {
             return String::new();
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_element_access_expression_name(c, expression)
-        })
+        self.with_checker(|c| c.get_element_access_expression_name(expression))
     }
 
     // Go: checker/emitresolver.go:625 GetReferencedMemberValueDeclaration
@@ -471,10 +400,7 @@ impl EmitResolver {
             return Node::NIL;
         }
 
-        self.with_checker(|c| {
-            self.get_reference_resolver(c)
-                .get_referenced_member_value_declaration(c, node)
-        })
+        self.with_checker(|c| c.get_referenced_member_value_declaration(node))
     }
 
     // TODO: the emit resolver being responsible for some amount of node construction is a very leaky abstraction,
