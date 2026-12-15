@@ -1,6 +1,7 @@
 //! `IndexTable`: a `u32` for each dense index, for the links of a checker.
 
 use crate::heap::{Bump, NIL, raw};
+use std::cell::UnsafeCell;
 
 /// log2 of the entries of a page.
 const PAGE_SHIFT: u32 = 6;
@@ -12,17 +13,20 @@ const PAGE_LEN: u32 = 1 << PAGE_SHIFT;
 #[derive(Default)]
 pub struct IndexTable {
     /// The page of each `PAGE_LEN` indexes, or `NIL`.
-    pages: Vec<u32>,
+    pages: UnsafeCell<Vec<u32>>,
 }
 
+#[allow(unsafe_code)]
 impl IndexTable {
     #[inline(always)]
     #[must_use]
     pub fn get(&self, index: u32) -> u32 {
+        // SAFETY: a table has one thread, and `set`, the only method that
+        // changes `pages`, does not call out and does not run now.
+        let pages = unsafe { &*self.pages.get() };
         // PERF: a page that does not exist is the nil page, which reads as
         // zeros, so only the length needs a test.
-        let page = self
-            .pages
+        let page = pages
             .get((index >> PAGE_SHIFT) as usize)
             .copied()
             .unwrap_or(NIL);
@@ -32,12 +36,14 @@ impl IndexTable {
     // PERF: one copy for all tables. A checker sets an entry once and reads
     // it about 5 times.
     #[inline(never)]
-    pub fn set(&mut self, heap: &Bump, index: u32, value: u32) {
+    pub fn set(&self, heap: &Bump, index: u32, value: u32) {
+        // SAFETY: as in `get`: no other reference to `pages` lives.
+        let pages = unsafe { &mut *self.pages.get() };
         let at = (index >> PAGE_SHIFT) as usize;
-        if at >= self.pages.len() {
-            self.pages.resize(at + 1, NIL);
+        if at >= pages.len() {
+            pages.resize(at + 1, NIL);
         }
-        let page = &mut self.pages[at];
+        let page = &mut pages[at];
         if *page == NIL {
             *page = heap.alloc_bytes(PAGE_LEN as usize * 4);
         }
@@ -57,8 +63,10 @@ impl IndexTable {
             }
             new
         };
+        // SAFETY: as in `get`.
+        let pages = unsafe { &*self.pages.get() };
         Self {
-            pages: self.pages.iter().map(copy).collect(),
+            pages: UnsafeCell::new(pages.iter().map(copy).collect()),
         }
     }
 }
@@ -70,7 +78,7 @@ mod tests {
     #[test]
     fn an_entry_that_was_not_set_is_zero() {
         let heap = Bump::new();
-        let mut table = IndexTable::default();
+        let table = IndexTable::default();
         assert_eq!(table.get(0), 0);
         assert_eq!(table.get(u32::MAX), 0);
         table.set(&heap, 200, 7);

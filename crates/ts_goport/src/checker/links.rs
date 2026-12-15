@@ -23,8 +23,6 @@ use crate::prelude::*;
 use goport_cell::heap::EMPTY;
 use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
-use goport_cell::map::Map32;
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 // ── Records ───────────────────────────────────────────────────────────
@@ -236,9 +234,9 @@ pub struct Links {
     /// `ValueSymbolLinks::state` of a symbol of this checker that has its id.
     state: u32,
     ids: SymbolIdGenerator,
-    /// Symbol to `ValueSymbolLinks`, where another checker has the links in
-    /// the symbol object.
-    others: RefCell<Map32>,
+    /// The `ValueSymbolLinks` of each symbol whose own links another checker
+    /// has (`other_index`). Their `id` is the state of the owner.
+    others: IndexTable,
     nodes: NodeIndex,
     /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
     node_symbols: IndexTable,
@@ -255,6 +253,15 @@ pub struct Links {
     containers: Vec<ContainingSymbolLinks>,
 }
 
+/// The index of `symbol` in `Links::others`.
+// PERF: from the handle, so it needs no field and no hash. A symbol has 64
+// bytes (8 units), so two symbols never start in the same 8 units.
+#[inline(always)]
+fn other_index(symbol: SymbolId) -> u32 {
+    const { assert!(SymbolId::BYTES >= 64) };
+    symbol.bits() / 8
+}
+
 impl Default for Links {
     fn default() -> Self {
         let number = LAST_CHECKER.fetch_add(1, Ordering::Relaxed) + 1;
@@ -262,7 +269,7 @@ impl Default for Links {
         Self {
             state: number * CHECKER + HAS_ID,
             ids: SymbolIdGenerator::default(),
-            others: RefCell::default(),
+            others: IndexTable::default(),
             nodes: NodeIndex::default(),
             node_symbols: IndexTable::default(),
             node_types: IndexTable::default(),
@@ -285,35 +292,8 @@ impl Links {
         if links.state() ^ self.state < CHECKER {
             links
         } else {
-            self.take(heap, symbol)
+            self.other(heap, symbol)
         }
-    }
-
-    /// `of` for a symbol whose links this checker does not have.
-    #[inline(never)]
-    fn take(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
-        let links = symbol.links();
-        let state = self.state - HAS_ID;
-        if symbol.is_some()
-            && symbol.links_state() == 0
-            && symbol.publish_links_state(state) == state
-        {
-            return links;
-        }
-        let owner = links.state() / CHECKER;
-        // The nil symbol has links in Go too.
-        let key = symbol.bits().max(EMPTY);
-        let mut others = self.others.borrow_mut();
-        let found = ValueSymbolLinks::of(others.find(key).unwrap_or(0));
-        // Other owner: the memory of a dead checker has a new symbol.
-        if found.is_some() && found.id() == owner {
-            return found;
-        }
-        let links = ValueSymbolLinks::alloc(heap);
-        links.set_id(owner);
-        links.set_state(state);
-        others.insert(key, links.bits());
-        links
     }
 
     /// Go `symbolLinkStore.Get` (`Checker::value_symbol_links`).
@@ -324,17 +304,72 @@ impl Links {
         if links.state() ^ self.state < HAS_ID {
             links
         } else {
+            self.other_value(heap, symbol)
+        }
+    }
+
+    /// `of` for a symbol whose links this checker does not have.
+    // PERF: a checker of `--fast` reads such a symbol as often as its own.
+    #[inline(never)]
+    fn other(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = self.find_other(symbol);
+        if links.state() ^ self.state < CHECKER {
+            links
+        } else {
+            self.take(heap, symbol)
+        }
+    }
+
+    /// `value` for a symbol whose links this checker does not have, or that
+    /// has no id.
+    #[inline(never)]
+    fn other_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = self.find_other(symbol);
+        if links.state() ^ self.state < HAS_ID {
+            links
+        } else {
             self.first_value(heap, symbol)
         }
     }
 
+    /// The record of `symbol` in `others`, or nil.
+    #[inline(always)]
+    fn find_other(&self, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = ValueSymbolLinks::of(self.others.get(other_index(symbol)));
+        // Another owner: this memory was a symbol of a checker that is gone.
+        if links.id() ^ symbol.links_state() < CHECKER {
+            links
+        } else {
+            ValueSymbolLinks::NIL
+        }
+    }
+
+    /// The first `of` for `symbol`: takes its links when no checker has
+    /// them, else makes a record in `others`.
+    #[cold]
+    #[inline(never)]
+    fn take(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let state = self.state - HAS_ID;
+        if symbol.is_some()
+            && symbol.links_state() == 0
+            && symbol.publish_links_state(state) == state
+        {
+            return symbol.links();
+        }
+        // The nil symbol has links in Go too.
+        let links = ValueSymbolLinks::alloc(heap);
+        links.set_id(symbol.links_state());
+        links.set_state(state);
+        self.others.set(heap, other_index(symbol), links.bits());
+        links
+    }
+
+    #[cold]
     #[inline(never)]
     fn first_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
         let links = self.of(heap, symbol);
-        if links.state() & HAS_ID == 0 {
-            self.ids.get_symbol_id(symbol);
-            links.set_state(links.state() | HAS_ID);
-        }
+        self.ids.get_symbol_id(symbol);
+        links.set_state(links.state() | HAS_ID);
         links
     }
 
