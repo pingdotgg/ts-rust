@@ -16,6 +16,7 @@
 
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use goport_cell::fact::Fact;
 use goport_cell::heap::Bump;
 use goport_cell::list::{List, Span};
 use goport_cell::{heap_bits, heap_struct};
@@ -76,8 +77,6 @@ kind_fields! {
     name, set_name: Name = 24;
 
     // Go: checker/types.go:1106 ConstrainedType
-    /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
-    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28;
 
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.
@@ -111,7 +110,6 @@ kind_fields! {
     call_signature_count, set_call_signature_count: i32 = 56;
 
     // Go: checker/types.go:1215 TypeReference
-    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36;
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
     /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
     /// InstantiationExpression.
@@ -129,7 +127,6 @@ kind_fields! {
     outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68;
     /// The "this" type (nil if none).
     this_type, set_this_type: TypeId = 72;
-    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76;
     resolved_base_types, set_resolved_base_types: List<TypeId> = 80;
     declared_members, set_declared_members: SymbolTable = 84;
     declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88;
@@ -147,14 +144,8 @@ kind_fields! {
     // Go: checker/types.go:1320 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
     declaration, set_declaration: Node = 60;
-    type_parameter, set_type_parameter: TypeId = 64;
-    /// KINDS: Mapped, ReverseMapped.
+    /// KINDS: ReverseMapped.
     constraint_type, set_constraint_type: TypeId = 68;
-    name_type, set_name_type: TypeId = 72;
-    template_type, set_template_type: TypeId = 76;
-    modifiers_type, set_modifiers_type: TypeId = 80;
-    /// KINDS: Mapped, Intersection.
-    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84;
 
     // Go: checker/types.go:1345 ReverseMappedType
     source, set_source: TypeId = 64;
@@ -173,27 +164,21 @@ kind_fields! {
     property_cache, set_property_cache: SymbolTable = 64;
     property_cache_without_function_property_augment,
     set_property_cache_without_function_property_augment: SymbolTable = 68;
-    resolved_properties, set_resolved_properties: List<SymbolId> = 72;
 
     // Go: checker/types.go:1378 UnionType
     /// Denormalized union, intersection, or index type in which union originates.
     origin, set_origin: TypeId = 24;
-    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76;
     /// Property with unique unit type that exists in every object/intersection
     /// in union type. Empty when it is not known or there is none
     /// (`has_key_property`).
     key_property_name, set_key_property_name: Name = 80;
 
     // Go: checker/types.go:1389 IntersectionType
-    /// Instantiation with type parameters mapped to never type.
-    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76;
 
     // Go: checker/types.go:1397 TypeParameter
-    /// KINDS: TypeParameter, Substitution (the constraint that the target
-    /// type is known to satisfy).
+    /// The constraint that the target type is known to satisfy. KINDS:
+    /// Substitution.
     constraint, set_constraint: TypeId = 36;
-    resolved_default_type, set_resolved_default_type: TypeId = 40;
-    distributed_type, set_distributed_type: TypeId = 44;
 
     // Go: checker/types.go:1423 IndexType
     index_flags, set_index_flags: IndexFlags = 32;
@@ -216,12 +201,54 @@ kind_fields! {
     combined_mapper, set_combined_mapper: MapperId = 36;
     check_type, set_check_type: TypeId = 40;
     extends_type, set_extends_type: TypeId = 44;
-    resolved_true_type, set_resolved_true_type: TypeId = 48;
-    resolved_false_type, set_resolved_false_type: TypeId = 52;
+}
+
+/// The lazy fields of some kinds: facts (`frames.rs`).
+macro_rules! kind_facts {
+    ($($(#[$meta:meta])* $get:ident: $ty:ty = $offset:expr;)*) => {
+        impl TypeId {
+            $(
+                $(#[$meta])*
+                #[inline(always)]
+                pub fn $get(self) -> Fact<$ty> {
+                    const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
+                    debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
+                    Fact::at(self.bits(), $offset)
+                }
+            )*
+        }
+    };
+}
+
+kind_facts! {
+    /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
+    resolved_base_constraint: TypeId = 28;
+    distributed_type: TypeId = 44;
+    /// Go `TypeParameter.constraint`.
+    type_parameter_constraint: TypeId = 36;
+    resolved_default_type: TypeId = 40;
+    resolved_true_type: TypeId = 48;
+    resolved_false_type: TypeId = 52;
     /// The `trueType` instantiated with the `combinedMapper`, if present.
-    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56;
-    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60;
-    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64;
+    resolved_inferred_true_type: TypeId = 56;
+    resolved_default_constraint: TypeId = 60;
+    resolved_constraint_of_distributive: TypeId = 64;
+    /// Go `MappedType.typeParameter`.
+    mapped_type_parameter: TypeId = 64;
+    /// Go `MappedType.constraintType`.
+    mapped_constraint_type: TypeId = 68;
+    /// Go `MappedType.nameType`.
+    mapped_name_type: TypeId = 72;
+    template_type: TypeId = 76;
+    modifiers_type: TypeId = 80;
+    /// KINDS: Mapped, Intersection.
+    resolved_apparent_type: TypeId = 84;
+    resolved_type_arguments: List<TypeId> = 36;
+    resolved_base_constructor_type: TypeId = 76;
+    resolved_reduced_type: TypeId = 76;
+    resolved_properties: List<SymbolId> = 72;
+    /// Instantiation with type parameters mapped to never type.
+    unique_literal_filled_instantiation: TypeId = 76;
 }
 
 heap_bits! {
@@ -776,7 +803,11 @@ heap_struct! {
 
     // Go: checker/types.go:1523 Signature
     /// Go `*Signature`.
-    pub struct SignatureId: (56) {
+    pub struct SignatureId: (56) [
+        resolved_return_type: TypeId = 28;
+        resolved_type_predicate: TypePredicateId = 32;
+        isolated_signature_type: TypeId = 44;
+    ] {
         flags, set_flags: SignatureFlags = 0;
         /// The number of this signature in its checker, from 1.
         id, set_id: u32 = 4;
@@ -787,11 +818,8 @@ heap_struct! {
         type_parameters, set_type_parameters: List<TypeId> = 16;
         parameters, set_parameters: List<SymbolId> = 20;
         this_parameter, set_this_parameter: SymbolId = 24;
-        resolved_return_type, set_resolved_return_type: TypeId = 28;
-        resolved_type_predicate, set_resolved_type_predicate: TypePredicateId = 32;
         target, set_target: SignatureId = 36;
         mapper, set_mapper: MapperId = 40;
-        isolated_signature_type, set_isolated_signature_type: TypeId = 44;
         composite, set_composite: CompositeSignature = 48;
         declaration, set_declaration: Node = 52;
     }

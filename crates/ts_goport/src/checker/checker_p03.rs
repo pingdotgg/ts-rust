@@ -88,7 +88,7 @@ impl Checker {
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
         if symbol.flags().intersects(SymbolFlags::ALIAS) {
             self.resolve_alias(symbol);
-            return self.find_alias_symbol_links(symbol).type_only_declaration();
+            return self.get(self.find_alias_symbol_links(symbol).type_only_declaration());
         }
         Node::NIL
     }
@@ -104,7 +104,7 @@ impl Checker {
         while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
             let type_only_declaration =
-                self.find_alias_symbol_links(symbol).type_only_declaration();
+                self.get(self.find_alias_symbol_links(symbol).type_only_declaration());
             if type_only_declaration.is_some() {
                 return type_only_declaration;
             }
@@ -120,15 +120,16 @@ impl Checker {
             "Should only get Alias here."
         );
         let links = self.alias_symbol_links(symbol);
-        if links.immediate_target().is_nil() {
+        let mut target = self.get(links.immediate_target());
+        if target.is_nil() {
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
-            let target = self.get_target_of_alias_declaration(node);
-            links.set_immediate_target(target);
+            target = self.get_target_of_alias_declaration(node);
+            self.set(links.immediate_target(), target);
         }
-        links.immediate_target()
+        target
     }
 
     // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo

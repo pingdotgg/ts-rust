@@ -6,7 +6,7 @@
 //! entry of a `RecordTable` is one.
 //!
 //! The order of the writes: `publish` stores the value with release order
-//! and `get` loads it with acquire order. So a thread that gets the handle
+//! and `published` loads it with acquire order. So a thread that gets the handle
 //! of an object sees all that was written to it, and to the objects that it
 //! refers to, before the handle was published. Fields of a new object need no
 //! order of their own.
@@ -31,7 +31,7 @@ pub(crate) fn is_value(bits: u32) -> bool {
 }
 
 /// A field that gets its value once.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fact<T = u32> {
     object: u32,
     offset: u16,
@@ -39,7 +39,7 @@ pub struct Fact<T = u32> {
 }
 
 /// A fact and its value in a group (`Fact::with`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Write {
     pub fact: Fact,
     pub value: u32,
@@ -64,10 +64,11 @@ impl<T: Word> Fact<T> {
         }
     }
 
-    /// The value, or nil.
+    /// The value that all threads see, or nil. A thread can also have a value
+    /// of its own for a fact.
     #[inline(always)]
     #[must_use]
-    pub fn get(self) -> T {
+    pub fn published(self) -> T {
         let value = self.load();
         T::from_bits(if value == BUSY {
             self.untyped().wait()
@@ -92,7 +93,7 @@ impl<T: Word> Fact<T> {
     /// but not to `u32::MAX`. Only while no other thread can reach the object:
     /// in a new object, and in each object when the threads share none.
     #[inline(always)]
-    pub fn set(self, value: T) {
+    pub fn init(self, value: T) {
         debug_assert!(value.to_bits() != BUSY, "the value of a fact is wrong");
         self.store(value.to_bits());
     }
@@ -116,8 +117,10 @@ impl<T: Word> Fact<T> {
         }
     }
 
+    /// The place alone.
     #[inline(always)]
-    fn untyped(self) -> Fact {
+    #[must_use]
+    pub fn untyped(self) -> Fact {
         Fact {
             object: self.object,
             offset: self.offset,

@@ -59,7 +59,7 @@ impl<T: Word> RecordTable<T> {
     pub fn get(&self, index: u32) -> T {
         // PERF: a page that does not exist is the nil page, which reads as
         // zeros, so only the length of the directory needs a test.
-        Fact::at(self.pages.find(index), offset(index)).get()
+        Fact::at(self.pages.find(index), offset(index)).published()
     }
 
     /// Sets the entry of `index` when it is still nil. Returns the value that
@@ -184,7 +184,7 @@ impl Pages {
             return fact.publish(value);
         }
         assert!(is_value(value), "a record is nil");
-        let first = fact.get();
+        let first = fact.published();
         if first != NIL {
             return first;
         }

@@ -431,7 +431,8 @@ impl Checker {
                     symbol.set_declarations(self.list(&declarations));
                     symbol.set_parent(t.symbol());
                     self.value_symbol_links(symbol)
-                        .set_resolved_type(info.value_type());
+                        .resolved_type()
+                        .init(info.value_type());
                     info.set_index_symbol(symbol);
                 }
             }

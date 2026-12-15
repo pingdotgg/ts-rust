@@ -512,9 +512,9 @@ impl Checker {
                 if is_function_expression_or_arrow_function(ancestor_node) {
                     let symbol = self.get_symbol_of_declaration(ancestor_node);
                     let symbol_links = self.value_symbol_links(symbol);
-                    let resolved_type = symbol_links.resolved_type();
+                    let resolved_type = self.get(symbol_links.resolved_type());
                     cached_types.insert(symbol, resolved_type);
-                    symbol_links.set_resolved_type(TypeId::NIL);
+                    symbol_links.resolved_type().init(TypeId::NIL);
                 }
                 ancestor_node = find_ancestor(
                     ancestor_node.parent(),
@@ -527,7 +527,8 @@ impl Checker {
             }
             for (symbol, resolved_type) in cached_types {
                 self.value_symbol_links(symbol)
-                    .set_resolved_type(resolved_type);
+                    .resolved_type()
+                    .init(resolved_type);
             }
             return result;
         }

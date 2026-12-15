@@ -77,7 +77,7 @@ impl Checker {
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
             );
-            links.set_resolved_type(resolved_type);
+            links.resolved_type().init(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos = self.get_index_infos_of_type(t);
@@ -175,11 +175,14 @@ impl Checker {
     // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
-            let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            links.set_resolved_type(t);
+        let mut t = self.get(links.resolved_type());
+        if t.is_nil() {
+            let frame = self.begin();
+            t = self.get_type_of_func_class_enum_module_worker(symbol);
+            self.set(links.resolved_type(), t);
+            self.end(frame);
         }
-        links.resolved_type()
+        t
     }
 
     // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
@@ -244,20 +247,33 @@ impl Checker {
      */
     // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
-        let data = t.as_interface_type();
-        if data.resolved_base_constructor_type().is_some() {
-            return data.resolved_base_constructor_type();
+        let base_constructor_type = t.as_interface_type().resolved_base_constructor_type();
+        if self.get(base_constructor_type).is_nil() {
+            let frame = self.begin();
+            let resolved = self.get_base_constructor_type_of_class_worker(t);
+            // The worker can set it.
+            if resolved.is_some() && self.get(base_constructor_type).is_nil() {
+                self.set(base_constructor_type, resolved);
+            }
+            self.end(frame);
+            if resolved.is_nil() {
+                return self.error_type;
+            }
         }
+        self.get(base_constructor_type)
+    }
+
+    /// Nil when the resolution of `t` runs already.
+    fn get_base_constructor_type_of_class_worker(&mut self, t: TypeId) -> TypeId {
         let base_type_node = self.get_base_type_node_of_class(t);
         if base_type_node.is_nil() {
-            data.set_resolved_base_constructor_type(self.undefined_type);
             return self.undefined_type;
         }
         if !self.push_type_resolution(
             t.into(),
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE,
         ) {
-            return self.error_type;
+            return TypeId::NIL;
         }
         let base_constructor_type = self.check_expression(base_type_node.expression());
         if base_constructor_type
@@ -275,10 +291,7 @@ impl Checker {
                 diag::X_0_is_referenced_directly_or_indirectly_in_its_own_base_expression,
                 args![symbol_string],
             );
-            if data.resolved_base_constructor_type().is_nil() {
-                data.set_resolved_base_constructor_type(self.error_type);
-            }
-            return data.resolved_base_constructor_type();
+            return self.error_type;
         }
         if !base_constructor_type.flags().intersects(TypeFlags::ANY)
             && base_constructor_type != self.null_widening_type
@@ -323,15 +336,9 @@ impl Checker {
                 }
             }
             self.add_diagnostic(err);
-            if data.resolved_base_constructor_type().is_nil() {
-                data.set_resolved_base_constructor_type(self.error_type);
-            }
-            return data.resolved_base_constructor_type();
+            return self.error_type;
         }
-        if data.resolved_base_constructor_type().is_nil() {
-            data.set_resolved_base_constructor_type(base_constructor_type);
-        }
-        data.resolved_base_constructor_type()
+        base_constructor_type
     }
 
     // Go: checker/checker.go:17418 isFunctionType
@@ -445,8 +452,10 @@ impl Checker {
             return TypeId::NIL;
         }
 
-        if t.as_type_parameter().constraint().is_nil() {
-            let mut constraint: TypeId;
+        let slot = t.as_type_parameter().type_parameter_constraint();
+        let mut constraint = self.get(slot);
+        if constraint.is_nil() {
+            let frame = self.begin();
             let tp_target = t.as_type_parameter().target();
             let tp_mapper = t.as_type_parameter().mapper();
             if tp_target.is_some() {
@@ -474,9 +483,9 @@ impl Checker {
             if constraint.is_nil() {
                 constraint = self.no_constraint_type;
             }
-            t.as_type_parameter().set_constraint(constraint);
+            self.set(slot, constraint);
+            self.end(frame);
         }
-        let constraint = t.as_type_parameter().constraint();
         if constraint != self.no_constraint_type {
             return constraint;
         }
@@ -617,7 +626,8 @@ impl Checker {
     ) -> Span<TypeId> {
         if !self.is_error_type(t) {
             if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-                let type_parameters = self.find_type_alias_links(symbol).type_parameters();
+                let type_parameters =
+                    self.get(self.find_type_alias_links(symbol).type_parameters());
                 if !type_parameters.is_empty() {
                     return type_parameters.all();
                 }
@@ -705,14 +715,16 @@ impl Checker {
     // Go: checker/checker.go:17672 getDefaultConstraintOfConditionalType
     pub fn get_default_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
-        if d.resolved_default_constraint().is_nil() {
+        let mut resolved = self.get(d.resolved_default_constraint());
+        if resolved.is_nil() {
+            let frame = self.begin();
             // An `any` branch of a conditional type would normally be viral - specifically, without special handling here,
             // a conditional type with a single branch of type `any` would be assignable to anything, since it's constraint would simplify to
             // just `any`. This result is _usually_ unwanted - so instead here we elide an `any` branch from the constraint type,
             // in effect treating `any` like `never` rather than `unknown` in this location.
             let true_constraint = self.get_inferred_true_type_from_conditional_type(t);
             let false_constraint = self.get_false_type_from_conditional_type(t);
-            let resolved = if self.is_type_any(true_constraint) {
+            resolved = if self.is_type_any(true_constraint) {
                 false_constraint
             } else if self.is_type_any(false_constraint) {
                 true_constraint
@@ -720,18 +732,42 @@ impl Checker {
                 self.get_union_type(&[true_constraint, false_constraint])
             };
             // constvar1: the computation can write the field first.
-            let old = d.resolved_default_constraint();
+            let old = self.get(d.resolved_default_constraint());
             self.const_type_variable_memo
                 .overwrite(old.is_some() && old != resolved);
-            d.set_resolved_default_constraint(resolved);
+            self.set(d.resolved_default_constraint(), resolved);
+            self.end(frame);
         }
-        d.resolved_default_constraint()
+        resolved
     }
 
     // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let mut constraint = self.get(slot);
+        if constraint.is_nil() {
+            let frame = self.begin();
+            constraint = self.compute_constraint_of_distributive_conditional_type(t);
+            // constvar1: the instantiation can write the field first.
+            let old = self.get(slot);
+            self.const_type_variable_memo
+                .overwrite(old.is_some() && old != constraint);
+            self.set(slot, constraint);
+            self.end(frame);
+        }
+        if constraint == self.no_constraint_type {
+            return TypeId::NIL;
+        }
+        constraint
+    }
+
+    /// The part of Go `getConstraintOfDistributiveConditionalType` that runs
+    /// once for each type.
+    fn compute_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
-        if d.resolved_constraint_of_distributive().is_nil() {
+        {
             // Check if we have a conditional type of the form 'T extends U ? X : Y', where T is a constrained
             // type parameter. If so, create an instantiation of the conditional type where T is replaced
             // with its constraint. We do this because if the constraint is a union type it will be distributed
@@ -743,14 +779,10 @@ impl Checker {
             // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
             // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
             // likely doesn't need to exist.
-            let cached = self
-                .cached_types
-                .get(&CachedTypeKey {
-                    kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                    type_id: t,
-                })
-                .copied()
-                .unwrap_or_default();
+            let cached = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+                type_id: t,
+            }));
             if d.root().is_distributive() && cached != t {
                 let mut constraint =
                     self.get_simplified_type(d.check_type(), false /*writing*/);
@@ -767,38 +799,27 @@ impl Checker {
                         TypeAliasId::NIL,
                     );
                     if !instantiated.flags().intersects(TypeFlags::NEVER) {
-                        // constvar1: the instantiation can write the field first.
-                        let old = d.resolved_constraint_of_distributive();
-                        self.const_type_variable_memo
-                            .overwrite(old.is_some() && old != instantiated);
-                        d.set_resolved_constraint_of_distributive(instantiated);
                         return instantiated;
                     }
                 }
             }
-            let no_constraint_type = self.no_constraint_type;
-            let old = d.resolved_constraint_of_distributive();
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != no_constraint_type);
-            d.set_resolved_constraint_of_distributive(no_constraint_type);
         }
-        if d.resolved_constraint_of_distributive() != self.no_constraint_type {
-            return d.resolved_constraint_of_distributive();
-        }
-        TypeId::NIL
+        self.no_constraint_type
     }
 
     // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
-        let links = self.declared_type_links(symbol);
-        if links.declared_type().is_nil() {
+        // No frame: what goes into the new type is the same for all callers.
+        let declared_type = self.declared_type_links(symbol).declared_type();
+        let mut t = self.get(declared_type);
+        if t.is_nil() {
             let kind = if symbol.flags().intersects(SymbolFlags::CLASS) {
                 ObjectFlags::CLASS
             } else {
                 ObjectFlags::INTERFACE
             };
-            let t = self.new_object_type(kind, symbol);
-            links.set_declared_type(t);
+            t = self.new_object_type(kind, symbol);
+            self.set(declared_type, t);
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -821,20 +842,21 @@ impl Checker {
                 t.set_object_flags(t.object_flags() | ObjectFlags::REFERENCE);
                 let this_type = self.new_type_parameter(symbol);
                 this_type.as_type_parameter().set_is_this_type(true);
-                this_type.as_type_parameter().set_constraint(t);
+                this_type.type_parameter_constraint().init(t);
                 let mut all_type_parameters = type_parameters;
                 all_type_parameters.push(this_type);
                 t.set_this_type(this_type);
                 t.set_all_type_parameters(self.list(&all_type_parameters));
                 t.set_outer_type_parameter_count(outer_type_parameter_count as i32);
                 let type_parameters = t.type_parameters();
-                t.set_resolved_type_arguments(self.list(&type_parameters));
+                t.resolved_type_arguments()
+                    .init(self.list(&type_parameters));
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-                self.instantiations.insert(key, t);
+                self.set(Instantiation(key), t);
                 t.set_target(t);
             }
         }
-        links.declared_type()
+        t
     }
 
     /**
@@ -1377,7 +1399,7 @@ impl KeyBuilder {
         constrained: &mut bool,
     ) {
         self.write_type(ref_.target());
-        for t in ref_.as_type_reference().resolved_type_arguments() {
+        for t in c.get(ref_.as_type_reference().resolved_type_arguments()) {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 if ignore_constraints || c.get_constraint_of_type_parameter(t).is_nil() {
                     let index = match type_parameters.iter().position(|&p| p == t) {
@@ -1850,7 +1872,7 @@ impl Checker {
         if !self.is_non_deferred_type_reference(t) {
             return false;
         }
-        let type_arguments = t.as_type_reference().resolved_type_arguments();
+        let type_arguments = self.get(t.as_type_reference().resolved_type_arguments());
         if type_arguments.is_empty() {
             let type_arguments = self.get_type_arguments(t);
             return self.has_generic_type_argument(type_arguments);
@@ -1944,7 +1966,7 @@ impl Checker {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
-                let resolved_type = self.value_symbol_links(symbol).resolved_type();
+                let resolved_type = self.get(self.value_symbol_links(symbol).resolved_type());
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {

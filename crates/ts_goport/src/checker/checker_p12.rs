@@ -184,7 +184,7 @@ impl Checker {
     // Go: checker/checker.go:10632 assignParameterType
     pub fn assign_parameter_type(&mut self, parameter: SymbolId, contextual_type: TypeId) {
         let links = self.value_symbol_links(parameter);
-        if links.resolved_type().is_some() {
+        if self.get(links.resolved_type()).is_some() {
             return;
         }
         let declaration = parameter.value_declaration();
@@ -203,15 +203,15 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        links.set_resolved_type(resolved_type);
+        self.set(links.resolved_type(), resolved_type);
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if links.resolved_type() == self.unknown_type {
+            if self.get(links.resolved_type()) == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                links.set_resolved_type(binding_pattern_type);
+                self.set(links.resolved_type(), binding_pattern_type);
             }
-            let resolved_type = links.resolved_type();
+            let resolved_type = self.get(links.resolved_type());
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -230,7 +230,7 @@ impl Checker {
                 );
                 if is_identifier(name) {
                     let symbol = self.get_symbol_of_declaration(element);
-                    self.value_symbol_links(symbol).set_resolved_type(t);
+                    self.set(self.value_symbol_links(symbol).resolved_type(), t);
                 } else {
                     self.assign_binding_element_types(name, t);
                 }
@@ -1370,11 +1370,13 @@ impl Checker {
         // 'const [a, b = a + 1] = [2]' when we're computing the contextual type for the array literal '[2]'.
         if declaration.is_some()
             && declaration.kind() == SyntaxKind::BindingElement
-            && self
+            && let Some(&(_, time)) = self
                 .contextual_binding_patterns
-                .contains(&declaration.parent())
+                .iter()
+                .find(|(pattern, _)| *pattern == declaration.parent())
             && find_ancestor(node, |parent| parent == declaration.parent()).is_some()
         {
+            self.depends_on(time);
             return self.non_inferrable_any_type;
         }
         let mut t = self.get_narrowed_type_of_symbol(local_or_export_symbol, node);

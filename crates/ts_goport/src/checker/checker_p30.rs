@@ -863,7 +863,7 @@ impl Checker {
     #[inline]
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
-            let resolved = t.as_constrained_type().resolved_base_constraint();
+            let resolved = self.get(t.as_constrained_type().resolved_base_constraint());
             if resolved.is_some() {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
@@ -898,13 +898,16 @@ impl Checker {
         ) {
             return t;
         }
-        if t.resolved_base_constraint().is_some() {
-            return t.resolved_base_constraint();
+        let resolved = self.get(t.resolved_base_constraint());
+        if resolved.is_some() {
+            return resolved;
         }
+        let frame = self.begin();
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
         ) {
+            self.end(frame);
             return self.circular_constraint_type;
         }
         let mut constraint = TypeId::NIL;
@@ -924,6 +927,8 @@ impl Checker {
             new_stack.extend_from_slice(stack);
             new_stack.push(identity);
             constraint = self.compute_base_constraint(simplified, &new_stack);
+        } else {
+            self.never_final();
         }
         if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -959,9 +964,10 @@ impl Checker {
         if constraint.is_nil() {
             constraint = self.no_constraint_type;
         }
-        if t.resolved_base_constraint().is_nil() {
-            t.set_resolved_base_constraint(constraint);
+        if self.get(t.resolved_base_constraint()).is_nil() {
+            self.set(t.resolved_base_constraint(), constraint);
         }
+        self.end(frame);
         constraint
     }
 
@@ -1498,30 +1504,31 @@ impl Checker {
     // the target of an assignment.
     // Go: checker/checker.go:28530 getSimplifiedIndexedAccessType
     pub fn get_simplified_indexed_access_type(&mut self, t: TypeId, writing: bool) -> TypeId {
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: if writing {
                 CachedTypeKind::INDEXED_ACCESS_FOR_WRITING
             } else {
                 CachedTypeKind::INDEXED_ACCESS_FOR_READING
             },
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
-            if cached.is_some() {
-                return if cached == self.circular_constraint_type {
-                    t
-                } else {
-                    cached
-                };
-            }
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return if cached == self.circular_constraint_type {
+                t
+            } else {
+                cached
+            };
         }
-        self.cached_types.insert(key, t);
+        let frame = self.begin();
+        self.set_unfinished(slot, t);
         let mut result = self.get_simplified_indexed_access_type_worker(t, writing);
         if result != t {
             // If the simplification is a union type that includes t, remove t from the type.
             result = self.remove_type(result, t);
-            self.cached_types.insert(key, result);
         }
+        self.set(slot, result);
+        self.end(frame);
         result
     }
 

@@ -147,7 +147,7 @@ pub enum RelationKey {
 
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
@@ -191,7 +191,7 @@ fn fold_mul(x: u64, y: u64) -> u64 {
     (p >> 64) as u64 ^ p as u64
 }
 
-// Only for `RelationKeySet`: `CacheKeyHasher` takes one `u64` as the hash.
+// One `u64`, because `CacheKeyHasher` of `RelationKeySet` takes it as the hash.
 impl std::hash::Hash for RelationKey {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -382,7 +382,7 @@ impl Relation {
 // c.identityRelation`). Hot code here tests a `RelationKind`, so it does not
 // clone the `Rc` of the relation to keep it while `self` is borrowed.
 /// One of the checker's five relations (see `Checker::relation_of`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RelationKind {
     #[default]
     Identity,
@@ -549,7 +549,7 @@ impl Checker {
         {
             let (id, _) =
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
-            let related = self.relation_of(kind).borrow().get(id);
+            let related = self.get(Related(kind, id));
             if related != RelationComparisonResult::NONE {
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
@@ -987,8 +987,8 @@ impl Checker {
                 is_identity,
                 false, /*ignoreConstraints*/
             );
-            relation.borrow_mut().set(
-                id,
+            self.set(
+                Related(self.relation_kind(relation), id),
                 RelationComparisonResult::FAILED | RelationComparisonResult::COMPLEXITY_OVERFLOW,
             );
             if let Some(tr) = self.tracer {

@@ -190,14 +190,14 @@ impl Checker {
     // Go: checker/checker.go:14360 newParameter
     pub fn new_parameter(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, name);
-        self.value_symbol_links(symbol).set_resolved_type(t);
+        self.value_symbol_links(symbol).resolved_type().init(t);
         symbol
     }
 
     // Go: checker/checker.go:14366 newProperty
     pub fn new_property(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::PROPERTY, name);
-        self.value_symbol_links(symbol).set_resolved_type(t);
+        self.value_symbol_links(symbol).resolved_type().init(t);
         symbol
     }
 
@@ -906,18 +906,17 @@ impl Checker {
         if node.phase_modifier() == SyntaxKind::SourceKeyword {
             let alias = self.get_symbol_of_declaration(node);
             let alias_links = self.alias_symbol_links(alias);
-            let immediate_target = alias_links.immediate_target();
-            if immediate_target.is_nil() {
-                let symbol =
-                    self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
+            let mut symbol = self.get(alias_links.immediate_target());
+            if symbol.is_nil() {
+                symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
                 symbol.set_declarations(alias.declarations());
                 // Go reads the links (and gives the id) before the right side.
                 let links = self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
-                links.set_resolved_type(resolved_type);
-                alias_links.set_immediate_target(symbol);
+                links.resolved_type().init(resolved_type);
+                self.set(alias_links.immediate_target(), symbol);
             }
-            return alias_links.immediate_target();
+            return symbol;
         }
         let module_specifier = get_module_specifier_from_node(node.parent());
         let import_attributes_type =
@@ -1422,9 +1421,7 @@ impl Checker {
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
-            let export_star_declaration = self
-                .find_module_symbol_links(symbol)
-                .type_only_export_star(name_text);
+            let export_star_declaration = self.type_only_export_star(symbol, name_text);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }

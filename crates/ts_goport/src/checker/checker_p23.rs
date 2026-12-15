@@ -338,7 +338,7 @@ impl Checker {
     pub fn resolve_anonymous_type_members(&mut self, t: TypeId) {
         let d = t.as_object_type();
         if d.target().is_some() {
-            self.set_structured_type_members(t, SymbolTable::NIL, &[], &[], &[]);
+            self.start_type_members(t, SymbolTable::NIL);
             let properties = self.get_properties_of_object_type(d.target());
             let members = self.create_instantiated_symbol_table(&properties, d.mapper());
             let calls = self.get_signatures_of_type(d.target(), SignatureKind::CALL);
@@ -347,7 +347,7 @@ impl Checker {
             let construct_signatures = self.instantiate_signatures(&constructs, d.mapper());
             let target_index_infos = self.get_index_infos_of_type(d.target());
             let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
-            self.set_structured_type_members(
+            self.write_type_members(
                 t,
                 members,
                 &call_signatures,
@@ -358,14 +358,14 @@ impl Checker {
         }
         let symbol = self.get_merged_symbol(t.symbol());
         if symbol.flags().intersects(SymbolFlags::TYPE_LITERAL) {
-            self.set_structured_type_members(t, SymbolTable::NIL, &[], &[], &[]);
+            self.start_type_members(t, SymbolTable::NIL);
             let members = self.get_members_of_symbol(symbol);
             let call_symbol = members.get(INTERNAL_SYMBOL_NAME_CALL);
             let call_signatures = self.get_signatures_of_symbol(call_symbol);
             let new_symbol = members.get(INTERNAL_SYMBOL_NAME_NEW);
             let construct_signatures = self.get_signatures_of_symbol(new_symbol);
             let index_infos = self.get_index_infos_of_symbol(symbol);
-            self.set_structured_type_members(
+            self.write_type_members(
                 t,
                 members,
                 &call_signatures,
@@ -391,7 +391,7 @@ impl Checker {
             members = vars_only;
         }
         let mut base_constructor_index_info = IndexInfoId::NIL;
-        self.set_structured_type_members(t, members, &[], &[], &[]);
+        self.start_type_members(t, members);
         if symbol.flags().intersects(SymbolFlags::CLASS) {
             let class_type = self.get_declared_type_of_class_or_interface(symbol);
             let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
@@ -402,7 +402,7 @@ impl Checker {
                 members = members.copy(&self.heap);
                 let base_properties = self.get_properties_of_type(base_constructor_type);
                 self.add_inherited_members(members, &base_properties);
-                self.set_structured_type_members(t, members, &[], &[], &[]);
+                self.write_type_members(t, members, &[], &[], &[]);
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = self.any_base_type_index_info;
             }
@@ -488,7 +488,7 @@ impl Checker {
     #[inline]
     pub(crate) fn is_unaffected_by_instantiation(&mut self, symbol: SymbolId, m: MapperId) -> bool {
         let links = self.value_symbol_links(symbol);
-        let resolved_type = links.resolved_type();
+        let resolved_type = self.get(links.resolved_type());
         if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
             return true;
         }
@@ -499,7 +499,7 @@ impl Checker {
                 return true;
             }
             // If we're a setter, check writeType.
-            let write_type = links.write_type();
+            let write_type = self.get(links.write_type());
             if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return true;
             }
@@ -703,7 +703,7 @@ impl Checker {
                     self.clone_signature(base_sig)
                 };
                 sig.set_type_parameters(self.class_local_type_parameters(class_type));
-                sig.set_resolved_return_type(class_type);
+                sig.resolved_return_type().init(class_type);
                 if is_abstract {
                     sig.set_flags(sig.flags() | SignatureFlags::ABSTRACT);
                 } else {
@@ -743,7 +743,7 @@ impl Checker {
         let members = SymbolTable::new(&self.heap);
         let mut index_infos: Vec<IndexInfoId> = Vec::new();
         // Resolve upfront such that recursive references see an empty object type.
-        self.set_structured_type_members(t, SymbolTable::NIL, &[], &[], &[]);
+        self.start_type_members(t, SymbolTable::NIL);
         // In { [P in K]: T }, we refer to P as the type parameter type, K as the constraint type,
         // and T as the template type.
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
@@ -898,13 +898,14 @@ impl Checker {
                 self.for_each_type(lower_bound, &mut add_member_for_key_type);
             }
         }
-        self.set_structured_type_members(t, members, &[], &[], &index_infos);
+        self.write_type_members(t, members, &[], &[], &index_infos);
     }
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
+        if self.get(links.resolved_type()).is_nil() {
+            let frame = self.begin();
             let mapped_type = links.containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
@@ -919,6 +920,7 @@ impl Checker {
             }
             if !pushed {
                 mapped_type.as_mapped_type().set_contains_error(true);
+                self.end(frame);
                 return self.error_type;
             }
             let mapped_type_target = mapped_type.as_mapped_type().target();
@@ -945,13 +947,13 @@ impl Checker {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
-                if links.resolved_type().is_nil() {
-                    links.set_resolved_type(prop_type);
+                if self.get(links.resolved_type()).is_nil() {
+                    self.set(links.resolved_type(), prop_type);
                 }
             } else {
                 let error_type = self.error_type;
-                if links.resolved_type().is_nil() {
-                    links.set_resolved_type(error_type);
+                if self.get(links.resolved_type()).is_nil() {
+                    self.set(links.resolved_type(), error_type);
                 }
                 let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);
@@ -962,8 +964,9 @@ impl Checker {
                     args![symbol_string, type_string],
                 );
             }
+            self.end(frame);
         }
-        links.resolved_type()
+        self.get(links.resolved_type())
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1053,7 +1056,7 @@ impl Checker {
             .collect();
         let construct_signatures = self.get_union_signatures(&construct_signature_lists);
         let index_infos = self.get_union_index_infos(&types);
-        self.set_structured_type_members(
+        self.write_type_members(
             t,
             SymbolTable::NIL,
             &call_signatures,
@@ -1406,7 +1409,8 @@ impl Checker {
                 combined_param_type
             };
             self.value_symbol_links(param_symbol)
-                .set_resolved_type(resolved_type);
+                .resolved_type()
+                .init(resolved_type);
             params[i as usize] = param_symbol;
         }
         if needs_extra_rest_element {
@@ -1419,10 +1423,10 @@ impl Checker {
             let links = self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            links.set_resolved_type(resolved_type);
+            links.resolved_type().init(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                links.set_resolved_type(resolved_type);
+                links.resolved_type().init(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }
@@ -1488,7 +1492,7 @@ impl Checker {
                                 &mixin_flags,
                                 i as i32,
                             );
-                            clone.set_resolved_return_type(mixed);
+                            clone.resolved_return_type().init(mixed);
                             clone
                         })
                         .collect();
@@ -1501,7 +1505,7 @@ impl Checker {
                 index_infos = self.append_index_info(index_infos, info, false /*union*/);
             }
         }
-        self.set_structured_type_members(
+        self.write_type_members(
             t,
             SymbolTable::NIL,
             &call_signatures,

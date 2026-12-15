@@ -57,6 +57,7 @@ impl From<SignatureId> for TypeSystemEntity {
 // Go: checker/checker.go:70 TypeResolution
 #[derive(Clone, Copy, Debug)]
 pub struct TypeResolution {
+    pub time: Time,
     pub target: TypeSystemEntity,
     pub property_name: TypeSystemPropertyName,
     pub result: bool,
@@ -67,6 +68,7 @@ pub struct TypeResolution {
 // Go: checker/checker.go:78 ContextualInfo
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ContextualInfo {
+    pub time: Time,
     pub node: Node,
     pub t: TypeId,
     pub is_cache: bool,
@@ -77,6 +79,7 @@ pub struct ContextualInfo {
 // Go: checker/checker.go:86 InferenceContextInfo
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InferenceContextInfo {
+    pub time: Time,
     pub node: Node,
     pub context: InferenceContextId,
 }
@@ -290,6 +293,7 @@ pub struct FlowLoopKey {
 // Go: checker/checker.go:260 FlowLoopInfo
 #[derive(Clone)]
 pub struct FlowLoopInfo {
+    pub time: Time,
     pub key: FlowLoopKey,
     pub types: Vec<TypeId>,
 }
@@ -583,6 +587,7 @@ pub struct WideningContext {
 // Go: checker/checker.go:550 VarianceStackEntry
 #[derive(Clone, Debug, Default)]
 pub struct VarianceStackEntry {
+    pub time: Time,
     pub symbol: SymbolId,
     pub type_parameters: Vec<TypeId>,
 }
@@ -752,9 +757,19 @@ pub struct ActiveMapperCache {
     /// inline size. The list never spills to the heap.
     plain_keys: smallvec::SmallVec<[TypeId; 8]>,
     pub aliased: CacheKeyMap<TypeId>,
+    /// The oldest unfinished state that a value depends on.
+    pub low: Time,
 }
 
 impl ActiveMapperCache {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            low: FINAL,
+            ..Self::default()
+        }
+    }
+
     #[inline]
     #[must_use]
     pub fn get_plain(&self, key: TypeId) -> Option<&TypeId> {
@@ -918,20 +933,12 @@ pub struct Checker {
     pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
-    pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
-    pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
-    pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
-    pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
     pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
-    pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
-    pub reverse_homomorphic_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
-    pub iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes>,
     pub marker_types: FxHashSet<TypeId>,
-    pub resolving_explicit_type_of_symbol: FxHashSet<SymbolId>,
+    pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
     pub constructor_or_function_checked: FxHashSet<SymbolId>,
     pub undefined_symbol: SymbolId,
@@ -959,7 +966,6 @@ pub struct Checker {
     pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
-    pub intersection_types: CacheKeyMap<TypeId>,
     pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
@@ -973,7 +979,6 @@ pub struct Checker {
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
-    pub context_free_types: FxHashMap<Node, TypeId>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
     pub wildcard_type: TypeId,
@@ -1071,7 +1076,7 @@ pub struct Checker {
     pub auto_array_type: TypeId,
     pub any_readonly_array_type: TypeId,
     pub deferred_global_import_meta_expression_type: TypeId,
-    pub contextual_binding_patterns: Vec<Node>,
+    pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub empty_string_type: TypeId,
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
@@ -1087,13 +1092,12 @@ pub struct Checker {
     pub last_get_combined_modifier_flags_node: Node,
     pub last_get_combined_modifier_flags_result: ModifierFlags,
     pub freeinference_state: Option<Rc<RefCell<InferenceState>>>,
-    pub flow_loop_cache: FxHashMap<FlowLoopKey, TypeId>,
     pub flow_loop_stack: Vec<FlowLoopInfo>,
     pub shared_flows: Vec<SharedFlow>,
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
-    pub flow_type_cache: FxHashMap<Node, TypeId>,
+    pub flow_type_cache: FxHashMap<Node, (TypeId, Time)>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
@@ -1101,9 +1105,11 @@ pub struct Checker {
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub contextual_infos: Vec<ContextualInfo>,
     pub inference_context_infos: Vec<InferenceContextInfo>,
-    pub awaited_type_stack: Vec<TypeId>,
+    pub awaited_type_stack: Vec<(TypeId, Time)>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
     pub reverse_mapped_target_stack: Vec<TypeId>,
+    /// The start of the first computation on these stacks.
+    pub reverse_mapped_start: Time,
     pub reverse_expanding_flags: ExpandingFlags,
     pub free_relater: Option<Rc<RefCell<Relater>>>,
     pub subtype_relation: Rc<RefCell<Relation>>,
@@ -1232,9 +1238,8 @@ pub struct Checker {
     /// The memory of the types, signatures, mappers and other objects that
     /// this checker makes. Go allocates each with `new`.
     pub heap: Bump,
-    /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
-    /// every target, by `instantiation_key`.
-    pub instantiations: CacheKeyMap<TypeId>,
+    /// Which facts are final, and the maps of facts.
+    pub(crate) frames: Frames,
     /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
@@ -1364,20 +1369,12 @@ impl Checker {
             unique_es_symbol_types: FxHashMap::default(),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            subtype_reduction_cache: CacheKeyMap::default(),
-            cached_types: FxHashMap::default(),
-            cached_signatures: FxHashMap::default(),
             undefined_properties: FxHashMap::default(),
-            narrowed_types: FxHashMap::default(),
-            assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
-            reverse_mapped_cache: FxHashMap::default(),
-            reverse_homomorphic_mapped_cache: FxHashMap::default(),
-            iteration_types_cache: FxHashMap::default(),
             marker_types: FxHashSet::default(),
-            resolving_explicit_type_of_symbol: FxHashSet::default(),
+            resolving_explicit_type_of_symbol: FxHashMap::default(),
             constructor_or_function_checked: FxHashSet::default(),
             undefined_symbol: SymbolId::NIL,
             arguments_symbol: SymbolId::NIL,
@@ -1397,7 +1394,6 @@ impl Checker {
             union_types: FxHashMap::default(),
             union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
-            intersection_types: CacheKeyMap::default(),
             properties_types: FxHashMap::default(),
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
@@ -1408,7 +1404,6 @@ impl Checker {
             links: Default::default(),
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
-            context_free_types: FxHashMap::default(),
             any_type: TypeId::NIL,
             auto_type: TypeId::NIL,
             wildcard_type: TypeId::NIL,
@@ -1512,7 +1507,6 @@ impl Checker {
             last_get_combined_modifier_flags_node: Node::NIL,
             last_get_combined_modifier_flags_result: ModifierFlags::default(),
             freeinference_state: None,
-            flow_loop_cache: FxHashMap::default(),
             flow_loop_stack: Vec::new(),
             shared_flows: Vec::new(),
             antecedent_types: Vec::new(),
@@ -1529,6 +1523,7 @@ impl Checker {
             awaited_type_stack: Vec::new(),
             reverse_mapped_source_stack: Vec::new(),
             reverse_mapped_target_stack: Vec::new(),
+            reverse_mapped_start: FINAL,
             reverse_expanding_flags: ExpandingFlags::default(),
             free_relater: None,
             subtype_relation: Rc::new(RefCell::new(Relation::default())),
@@ -1619,9 +1614,9 @@ impl Checker {
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
+            frames: Frames::new(crate::fast_mode::enabled()),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            instantiations: CacheKeyMap::default(),
             deferred_mapper_targets: Vec::new(),
             mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
@@ -1887,7 +1882,8 @@ impl Checker {
         let (marker_sub_type, marker_super_type) = (c.marker_sub_type, c.marker_super_type);
         marker_sub_type
             .as_type_parameter()
-            .set_constraint(marker_super_type);
+            .type_parameter_constraint()
+            .init(marker_super_type);
         c.marker_other_type = c.new_type_parameter(SymbolId::NIL);
         c.marker_super_type_for_check = c.new_type_parameter(SymbolId::NIL);
         c.marker_sub_type_for_check = c.new_type_parameter(SymbolId::NIL);
@@ -1895,7 +1891,8 @@ impl Checker {
             (c.marker_sub_type_for_check, c.marker_super_type_for_check);
         marker_sub_type_for_check
             .as_type_parameter()
-            .set_constraint(marker_super_type_for_check);
+            .type_parameter_constraint()
+            .init(marker_super_type_for_check);
         c.no_type_predicate = TypePredicateId::new(
             &c.heap,
             TypePredicateKind::IDENTIFIER,

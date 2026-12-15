@@ -652,10 +652,14 @@ impl Checker {
         }
         // if we fail to get a signature and return type here, we will have already reported a grammar error in `checkDecorators`.
         let decorator_signature = self.get_decorator_call_signature(node);
-        if decorator_signature.is_nil() || decorator_signature.resolved_return_type().is_nil() {
+        if decorator_signature.is_nil()
+            || self
+                .get(decorator_signature.resolved_return_type())
+                .is_nil()
+        {
             return;
         }
-        let expected_return_type = decorator_signature.resolved_return_type();
+        let expected_return_type = self.get(decorator_signature.resolved_return_type());
         let head_message: &'static Message = match node.parent().kind() {
             SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                 diag::Decorator_function_return_type_0_is_not_assignable_to_type_1
@@ -970,23 +974,32 @@ impl Checker {
                 next_type: self.any_type,
             };
         }
-        let key = IterationTypesKey {
+        let slot = IterationTypesOf(IterationTypesKey {
             type_id: t,
             use_: use_ & IterationUse::CACHE_FLAGS,
-        };
+        });
         // If we are reporting errors and encounter a cached `noIterationTypes`, we should ignore the cached value and continue as if nothing was cached.
         // In addition, we should not cache any new results for this call.
         let mut no_cache = false;
-        if let Some(cached) = self.iteration_types_cache.get(&key).cloned() {
+        if let [yield_type, return_type, next_type] = *self.get(slot) {
+            let cached = IterationTypes {
+                yield_type,
+                return_type,
+                next_type,
+            };
             if error_node.is_nil() || cached.has_types() {
                 return cached;
             }
             no_cache = true;
         }
+        let frame = self.begin();
         let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
         if !no_cache {
-            self.iteration_types_cache.insert(key, result.clone());
+            let types = [result.yield_type, result.return_type, result.next_type];
+            let types = self.list(&types);
+            self.set(slot, types);
         }
+        self.end(frame);
         result
     }
 

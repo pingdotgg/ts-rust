@@ -30,19 +30,19 @@ pub fn get_non_primitive_type(c: &Checker) -> TypeId {
 // Go: shim/checker/integration.go GetMappedTypeConstraintType
 /// ConstraintType returns only the already-resolved constraint of a mapped type.
 pub fn get_mapped_type_constraint_type(c: &Checker, t: TypeId) -> TypeId {
-    t.as_mapped_type().constraint_type()
+    c.get(t.as_mapped_type().mapped_constraint_type())
 }
 
 // Go: shim/checker/integration.go GetMappedTypeNameType
 /// NameType returns only the already-resolved remapped key type of a mapped type.
 pub fn get_mapped_type_name_type(c: &Checker, t: TypeId) -> TypeId {
-    t.as_mapped_type().name_type()
+    c.get(t.as_mapped_type().mapped_name_type())
 }
 
 // Go: shim/checker/integration.go GetMappedTypeTemplateType
 /// TemplateType returns only the already-resolved mapped property value type.
 pub fn get_mapped_type_template_type(c: &Checker, t: TypeId) -> TypeId {
-    t.as_mapped_type().template_type()
+    c.get(t.as_mapped_type().template_type())
 }
 
 // Go: shim/checker/integration.go GetResolvedConditionalTypeBranch
@@ -57,9 +57,9 @@ pub fn get_resolved_conditional_type_branch(c: &Checker, t: TypeId, true_branch:
     }
     let d = t.as_conditional_type();
     if true_branch {
-        return d.resolved_true_type();
+        return c.get(d.resolved_true_type());
     }
-    d.resolved_false_type()
+    c.get(d.resolved_false_type())
 }
 
 // Go: shim/checker/integration.go GetConditionalTypeBranchNode
@@ -101,7 +101,8 @@ pub fn get_resolved_type_arguments(c: &Checker, t: TypeId) -> Vec<TypeId> {
     {
         return Vec::new();
     }
-    t.as_type_reference().resolved_type_arguments().to_vec()
+    c.get(t.as_type_reference().resolved_type_arguments())
+        .to_vec()
 }
 
 // Go: shim/checker/integration.go GetResolvedTypeOfSymbolIfMaterialized
@@ -113,7 +114,7 @@ pub fn get_resolved_type_of_symbol_if_materialized(c: &Checker, symbol: SymbolId
     if symbol.is_nil() {
         return TypeId::NIL;
     }
-    materialized_value_symbol_links(c, symbol).resolved_type()
+    c.get(materialized_value_symbol_links(c, symbol).resolved_type())
 }
 
 // Go: shim/checker/integration.go GetResolvedDeclaredTypeOfSymbolIfMaterialized
@@ -130,9 +131,9 @@ pub fn get_resolved_declared_type_of_symbol_if_materialized(
     }
     let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::ALIAS) {
-        c.find_declared_type_links(symbol).declared_type()
+        c.get(c.find_declared_type_links(symbol).declared_type())
     } else if flags.intersects(SymbolFlags::TYPE_ALIAS) {
-        c.find_type_alias_links(symbol).declared_type()
+        c.get(c.find_type_alias_links(symbol).declared_type())
     } else {
         TypeId::NIL
     }
@@ -213,7 +214,7 @@ pub fn get_resolved_return_type_of_signature_if_materialized(
     if signature.is_nil() {
         return TypeId::NIL;
     }
-    signature.resolved_return_type()
+    c.get(signature.resolved_return_type())
 }
 
 // Go: shim/checker/integration.go GetResolvedConstraintOfTypeParameterIfMaterialized
@@ -226,7 +227,7 @@ pub fn get_resolved_constraint_of_type_parameter_if_materialized(c: &Checker, t:
     if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         return TypeId::NIL;
     }
-    let constraint = t.as_type_parameter().constraint();
+    let constraint = c.get(t.as_type_parameter().type_parameter_constraint());
     if constraint.is_nil()
         || constraint == c.no_constraint_type
         || constraint == c.circular_constraint_type
@@ -244,7 +245,7 @@ pub fn get_resolved_default_from_type_parameter_if_materialized(c: &Checker, t: 
     if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         return TypeId::NIL;
     }
-    let default_type = t.as_type_parameter().resolved_default_type();
+    let default_type = c.get(t.as_type_parameter().resolved_default_type());
     if default_type.is_nil()
         || default_type == c.no_constraint_type
         || default_type == c.circular_constraint_type
@@ -272,7 +273,7 @@ pub fn get_resolved_base_types_of_type_if_materialized(
         return (Vec::new(), false);
     }
     let data = t.as_interface_type();
-    if !data.base_types_resolved() {
+    if c.get(BaseTypes(t)).is_nil() {
         return (Vec::new(), false);
     }
     (data.resolved_base_types().to_vec(), true)
@@ -288,10 +289,7 @@ pub fn get_resolved_members_of_type_if_materialized(
     c: &mut Checker,
     t: TypeId,
 ) -> (SymbolTable, bool) {
-    if t.is_nil()
-        || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-    {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
         return (SymbolTable::NIL, false);
     }
     (c.get_members(t), true)
@@ -307,10 +305,7 @@ pub fn get_resolved_signatures_of_type_if_materialized(
     t: TypeId,
     kind: SignatureKind,
 ) -> (Vec<SignatureId>, bool) {
-    if t.is_nil()
-        || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-    {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
         return (Vec::new(), false);
     }
     let data = t.as_structured_type();
@@ -329,10 +324,7 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
     c: &Checker,
     t: TypeId,
 ) -> (Vec<IndexInfoId>, bool) {
-    if t.is_nil()
-        || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-    {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::OBJECT) || c.get(Members(t)).is_nil() {
         return (Vec::new(), false);
     }
     (t.as_structured_type().index_infos().to_vec(), true)
@@ -379,7 +371,7 @@ pub fn is_alias_resolution_failed(c: &Checker, symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }
-    c.find_alias_symbol_links(symbol).alias_target() == c.unknown_symbol
+    c.get(c.find_alias_symbol_links(symbol).alias_target()) == c.unknown_symbol
 }
 
 // Go: shim/checker/integration.go materializedValueSymbolLinks

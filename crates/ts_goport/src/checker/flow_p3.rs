@@ -437,9 +437,12 @@ impl Checker {
         diagnostic: Option<&mut Vec<Diagnostic>>,
     ) -> TypeId {
         let symbol = self.resolve_symbol(symbol);
-        if !self.resolving_explicit_type_of_symbol.insert(symbol) {
+        if let Some(&time) = self.resolving_explicit_type_of_symbol.get(&symbol) {
+            self.depends_on(time);
             return TypeId::NIL;
         }
+        let now = self.now();
+        self.resolving_explicit_type_of_symbol.insert(symbol, now);
         // PORT: Go `defer c.resolvingExplicitTypeOfSymbol.Delete(symbol)`. The
         // body is in `get_explicit_type_of_symbol_worker`, so every return path
         // deletes the symbol here. A panic skips the delete, as it skips the
@@ -817,18 +820,16 @@ impl Checker {
         if assigned_type.flags().intersects(TypeFlags::NEVER) {
             return assigned_type;
         }
-        let key = AssignmentReducedKey {
+        let slot = AssignmentReduced(AssignmentReducedKey {
             id1: declared_type,
             id2: assigned_type,
-        };
-        let mut result = self
-            .assignment_reduced_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
+        });
+        let mut result = self.get(slot);
         if result.is_nil() {
+            let frame = self.begin();
             result = self.get_assignment_reduced_type_worker(declared_type, assigned_type);
-            self.assignment_reduced_types.insert(key, result);
+            self.set(slot, result);
+            self.end(frame);
         }
         result
     }

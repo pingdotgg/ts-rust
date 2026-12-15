@@ -214,6 +214,7 @@ impl Checker {
             return false;
         }
         self.type_resolutions.push(TypeResolution {
+            time: self.now(),
             target,
             property_name,
             result: true,
@@ -242,14 +243,34 @@ impl Checker {
         while i >= self.resolution_start {
             let resolution = self.type_resolutions[i as usize];
             if self.type_resolution_has_property(&resolution) {
-                return -1;
+                break;
             }
             if resolution.target == target && resolution.property_name == property_name {
+                self.depends_on(resolution.time);
                 return i;
             }
             i -= 1;
         }
+        self.depends_on_hidden_resolution(target, property_name, i);
         -1
+    }
+
+    /// The search above did not reach the entries up to `last`. When one of
+    /// them is the one that it looked for, a computation that starts now
+    /// would find another answer than one that starts later.
+    #[inline]
+    fn depends_on_hidden_resolution(
+        &self,
+        target: TypeSystemEntity,
+        property_name: TypeSystemPropertyName,
+        last: i32,
+    ) {
+        let hidden = self.type_resolutions[..(last + 1) as usize]
+            .iter()
+            .rfind(|entry| entry.target == target && entry.property_name == property_name);
+        if let Some(hidden) = hidden {
+            self.depends_on(hidden.time);
+        }
     }
 
     // Go: checker/checker.go:19232 typeResolutionHasProperty
@@ -264,33 +285,33 @@ impl Checker {
         };
         match r.property_name {
             // Go `Get` gives no id here: each push site read the symbol first.
-            TypeSystemPropertyName::TYPE => self
-                .value_symbol_links_without_id(as_symbol(r.target))
-                .resolved_type()
-                .is_some(),
-            TypeSystemPropertyName::DECLARED_TYPE => self
-                .find_type_alias_links(as_symbol(r.target))
-                .declared_type()
-                .is_some(),
-            TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => !as_type(r.target)
-                .as_type_reference()
-                .resolved_type_arguments()
-                .is_nil(),
-            TypeSystemPropertyName::RESOLVED_BASE_TYPES => {
-                as_type(r.target).as_interface_type().base_types_resolved()
+            TypeSystemPropertyName::TYPE => {
+                let links = self.value_symbol_links_without_id(as_symbol(r.target));
+                self.get(links.resolved_type()).is_some()
             }
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE => as_type(r.target)
-                .as_interface_type()
-                .resolved_base_constructor_type()
-                .is_some(),
+            TypeSystemPropertyName::DECLARED_TYPE => {
+                let links = self.find_type_alias_links(as_symbol(r.target));
+                self.get(links.declared_type()).is_some()
+            }
+            TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => {
+                let slot = as_type(r.target).as_type_reference();
+                self.get(slot.resolved_type_arguments()).is_some()
+            }
+            TypeSystemPropertyName::RESOLVED_BASE_TYPES => {
+                self.get(BaseTypes(as_type(r.target))).is_some()
+            }
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE => {
+                let slot = as_type(r.target).as_interface_type();
+                self.get(slot.resolved_base_constructor_type()).is_some()
+            }
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE => match r.target {
-                TypeSystemEntity::Signature(s) => s.resolved_return_type().is_some(),
+                TypeSystemEntity::Signature(s) => self.get(s.resolved_return_type()).is_some(),
                 _ => panic!("interface conversion: TypeSystemEntity is not *Signature"),
             },
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => as_type(r.target)
-                .as_constrained_type()
-                .resolved_base_constraint()
-                .is_some(),
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => {
+                let slot = as_type(r.target).as_constrained_type();
+                self.get(slot.resolved_base_constraint()).is_some()
+            }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
                 TypeSystemEntity::Node(n) => self
                     .find_node_links(n)
@@ -299,14 +320,14 @@ impl Checker {
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
-            TypeSystemPropertyName::WRITE_TYPE => self
-                .value_symbol_links_without_id(as_symbol(r.target))
-                .write_type()
-                .is_some(),
-            TypeSystemPropertyName::ALIAS_TARGET => self
-                .find_alias_symbol_links(as_symbol(r.target))
-                .alias_target()
-                .is_some(),
+            TypeSystemPropertyName::WRITE_TYPE => {
+                let links = self.value_symbol_links_without_id(as_symbol(r.target));
+                self.get(links.write_type()).is_some()
+            }
+            TypeSystemPropertyName::ALIAS_TARGET => {
+                let links = self.find_alias_symbol_links(as_symbol(r.target));
+                self.get(links.alias_target()).is_some()
+            }
             _ => panic!("Unhandled case in typeResolutionHasProperty"),
         }
     }
@@ -374,7 +395,9 @@ impl Checker {
     // Go: checker/checker.go:19297 getPropertiesOfUnionOrIntersectionType
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
-        if d.resolved_properties().is_nil() {
+        let mut properties = self.get(d.resolved_properties());
+        if properties.is_nil() {
+            let frame = self.begin();
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
@@ -407,9 +430,11 @@ impl Checker {
                     break;
                 }
             }
-            d.set_resolved_properties(self.list_non_nil(&props));
+            properties = self.list_non_nil(&props);
+            self.set(d.resolved_properties(), properties);
+            self.end(frame);
         }
-        d.resolved_properties()
+        properties
     }
 
     // Go: checker/checker.go:19323 getPropertyOfType
@@ -485,10 +510,7 @@ impl Checker {
                 if !include_type_only_members
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
-                    && self
-                        .find_module_symbol_links(t_symbol)
-                        .type_only_export_star(name.text())
-                        .is_some()
+                    && self.type_only_export_star(t_symbol, name.text()).is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being
@@ -602,9 +624,7 @@ impl Checker {
             return false;
         }
         if self.augment_filters.of[slot] != g {
-            if g.flags().intersects(TypeFlags::OBJECT)
-                && !g.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-            {
+            if g.flags().intersects(TypeFlags::OBJECT) && self.get(Members(g)).is_nil() {
                 return false;
             }
             self.build_augment_filter(g);
@@ -883,7 +903,7 @@ impl Checker {
     // dispatch below is out of line.
     #[inline]
     pub fn resolve_structured_type_members(&mut self, t: TypeId) -> TypeId {
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
+        if Members(t).load(self).is_nil() {
             self.resolve_structured_type_members_slow(t);
         }
         t.as_structured_type()
@@ -892,6 +912,11 @@ impl Checker {
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
+        // The members are not final, or they are in work.
+        if self.get(Members(t)).is_some() {
+            return;
+        }
+        let frame = self.begin();
         let flags = t.flags();
         let object_flags = t.object_flags();
         if flags.intersects(TypeFlags::OBJECT) {
@@ -926,6 +951,8 @@ impl Checker {
         {
             self.empty_anonymous_resolves += 1;
         }
+        self.set(Members(t), t);
+        self.end(frame);
     }
 
     // Go: checker/checker.go:19530 resolveClassOrInterfaceMembers
@@ -982,7 +1009,7 @@ impl Checker {
         if lazy.is_nil() {
             if base_types.is_empty() {
                 // The type shares the declared table.
-                self.set_structured_type_members_ex(
+                self.write_type_members_ex(
                     t,
                     declared_members,
                     self.concat_lists(call_signatures, construct_signatures),
@@ -1031,7 +1058,6 @@ impl Checker {
             call_signatures.len() as i32,
             index_infos,
         );
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
         t.clear_weak_bits();
         self.augment_members_set(t);
     }
@@ -1088,11 +1114,13 @@ impl Checker {
             return List::NIL;
         }
         let data = t.as_interface_type();
-        if !data.base_types_resolved() {
+        if self.get(BaseTypes(t)).is_nil() {
+            let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
                 TypeSystemPropertyName::RESOLVED_BASE_TYPES,
             ) {
+                self.end(frame);
                 return data.resolved_base_types();
             }
             let t_symbol = t.symbol();
@@ -1123,10 +1151,11 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
-            t.set_object_flags(t.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));
+            self.set(Members(t), TypeId::NIL);
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
-            data.set_base_types_resolved(true);
+            self.set(BaseTypes(t), t);
+            self.end(frame);
         }
         data.resolved_base_types()
     }
@@ -1320,7 +1349,9 @@ impl Checker {
                     .as_object_type()
                     .set_mapper(instantiated_mapper);
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
-                new_instantiated_signature.set_resolved_return_type(new_return_type);
+                new_instantiated_signature
+                    .resolved_return_type()
+                    .init(new_return_type);
                 return new_instantiated_signature;
             }
         }
@@ -1351,18 +1382,14 @@ impl Checker {
         sig: SignatureId,
         type_arguments: &[TypeId],
     ) -> SignatureId {
-        let key = CachedSignatureKey {
+        let slot = CachedSignature(CachedSignatureKey {
             sig,
             key: get_type_list_key(type_arguments),
-        };
-        let mut instantiation = self
-            .cached_signatures
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
+        });
+        let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
             instantiation = self.create_signature_instantiation(sig, type_arguments);
-            self.cached_signatures.insert(key, instantiation);
+            self.set(slot, instantiation);
         }
         instantiation
     }
@@ -1447,7 +1474,8 @@ impl Checker {
         // using the constructor keyword, and the other is declaring a bare construct signature in an
         // object type literal or interface (using the new keyword). Each way of declaring a constructor
         // will result in a different declaration kind.
-        if sig.isolated_signature_type().is_nil() {
+        let mut t = self.get(sig.isolated_signature_type());
+        if t.is_nil() {
             let declaration = sig.declaration();
             let kind = if declaration.is_some() {
                 declaration.kind()
@@ -1465,7 +1493,7 @@ impl Checker {
             } else {
                 SymbolId::NIL
             };
-            let t = self.new_object_type(
+            t = self.new_object_type(
                 ObjectFlags::ANONYMOUS | ObjectFlags::SINGLE_SIGNATURE_TYPE,
                 symbol,
             );
@@ -1474,9 +1502,9 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
-            sig.set_isolated_signature_type(t);
+            self.set(sig.isolated_signature_type(), t);
         }
-        sig.isolated_signature_type()
+        t
     }
 
     // Go: checker/checker.go:19832 getErasedSignature
@@ -1484,22 +1512,18 @@ impl Checker {
         if signature.type_parameters().is_empty() {
             return signature;
         }
-        let key = CachedSignatureKey {
+        let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
             key: *SIGNATURE_KEY_ERASED,
-        };
-        let mut erased = self
-            .cached_signatures
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
+        });
+        let mut erased = self.get(slot);
         if erased.is_nil() {
             let type_parameters = signature.type_parameters();
             let any_type = self.any_type;
             let mapper = self.new_array_to_single_type_mapper(&type_parameters, any_type);
             erased =
                 self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-            self.cached_signatures.insert(key, erased);
+            self.set(slot, erased);
         }
         erased
     }
@@ -1509,18 +1533,16 @@ impl Checker {
         if signature.type_parameters().is_empty() {
             return signature;
         }
-        let key = CachedSignatureKey {
+        let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
             key: *SIGNATURE_KEY_CANONICAL,
-        };
-        let mut canonical = self
-            .cached_signatures
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
+        });
+        let mut canonical = self.get(slot);
         if canonical.is_nil() {
+            let frame = self.begin();
             canonical = self.create_canonical_signature(signature);
-            self.cached_signatures.insert(key, canonical);
+            self.set(slot, canonical);
+            self.end(frame);
         }
         canonical
     }
@@ -1558,15 +1580,15 @@ impl Checker {
         if type_parameters.is_empty() {
             return signature;
         }
-        let key = CachedSignatureKey {
+        let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
             key: *SIGNATURE_KEY_BASE,
-        };
-        if let Some(&cached) = self.cached_signatures.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
         }
+        let frame = self.begin();
         // PERF: the constraints and the passes use stack lists
         // (`base_constraints` and `scratch` swap after each pass). The calls
         // and their order are Go's.
@@ -1601,7 +1623,8 @@ impl Checker {
         let mapper = self.new_type_mapper(&type_parameters, &base_constraints);
         let result =
             self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-        self.cached_signatures.insert(key, result);
+        self.set(slot, result);
+        self.end(frame);
         result
     }
 

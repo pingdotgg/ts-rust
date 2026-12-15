@@ -285,57 +285,59 @@ impl Checker {
 
     // Go: checker/relater.go:2049 getTypePredicateOfSignature
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
-        if sig.resolved_type_predicate().is_nil() {
-            let target = sig.target();
-            let composite = sig.composite();
-            if target.is_some() {
-                let target_type_predicate = self.get_type_predicate_of_signature(target);
-                if target_type_predicate.is_some() {
-                    let mapper = sig.mapper();
-                    let p = self.instantiate_type_predicate(target_type_predicate, mapper);
-                    sig.set_resolved_type_predicate(p);
-                }
-            } else if composite.is_some() {
-                let p = self.get_union_or_intersection_type_predicate(
-                    &composite.signatures(),
-                    composite.is_union(),
-                );
-                sig.set_resolved_type_predicate(p);
-            } else {
-                let declaration = sig.declaration();
-                if declaration.is_some() {
-                    let type_node = declaration.type_();
-                    if type_node.is_some() {
-                        if is_type_predicate_node(type_node) {
-                            let p =
-                                self.create_type_predicate_from_type_predicate_node(type_node, sig);
-                            sig.set_resolved_type_predicate(p);
-                        }
-                    } else if is_function_like_declaration(declaration)
-                        && {
-                            let resolved_return_type = sig.resolved_return_type();
-                            resolved_return_type.is_nil()
-                                || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN)
-                        }
-                        && self.get_parameter_count(sig) > 0
-                    {
-                        let no_type_predicate = self.no_type_predicate;
-                        sig.set_resolved_type_predicate(no_type_predicate); // avoid infinite loop
-                        let p = self.get_type_predicate_from_body(declaration);
-                        sig.set_resolved_type_predicate(p);
-                    }
-                }
+        let mut resolved = self.get(sig.resolved_type_predicate());
+        if resolved.is_nil() {
+            let frame = self.begin();
+            resolved = self.compute_type_predicate_of_signature(sig);
+            if resolved.is_nil() {
+                resolved = self.no_type_predicate;
             }
-            if sig.resolved_type_predicate().is_nil() {
-                let no_type_predicate = self.no_type_predicate;
-                sig.set_resolved_type_predicate(no_type_predicate);
-            }
+            self.set(sig.resolved_type_predicate(), resolved);
+            self.end(frame);
         }
-        let resolved = sig.resolved_type_predicate();
         if resolved == self.no_type_predicate {
             return TypePredicateId::NIL;
         }
         resolved
+    }
+
+    /// The part of Go `getTypePredicateOfSignature` that runs once.
+    fn compute_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
+        let target = sig.target();
+        let composite = sig.composite();
+        if target.is_some() {
+            let target_type_predicate = self.get_type_predicate_of_signature(target);
+            if target_type_predicate.is_some() {
+                return self.instantiate_type_predicate(target_type_predicate, sig.mapper());
+            }
+        } else if composite.is_some() {
+            return self.get_union_or_intersection_type_predicate(
+                &composite.signatures(),
+                composite.is_union(),
+            );
+        } else {
+            let declaration = sig.declaration();
+            if declaration.is_some() {
+                let type_node = declaration.type_();
+                if type_node.is_some() {
+                    if is_type_predicate_node(type_node) {
+                        return self.create_type_predicate_from_type_predicate_node(type_node, sig);
+                    }
+                } else if is_function_like_declaration(declaration)
+                    && {
+                        let resolved_return_type = self.get(sig.resolved_return_type());
+                        resolved_return_type.is_nil()
+                            || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN)
+                    }
+                    && self.get_parameter_count(sig) > 0
+                {
+                    // avoid infinite loop
+                    self.set_unfinished(sig.resolved_type_predicate(), self.no_type_predicate);
+                    return self.get_type_predicate_from_body(declaration);
+                }
+            }
+        }
+        TypePredicateId::NIL
     }
 
     // Go: checker/relater.go:2084 getUnionOrIntersectionTypePredicate
@@ -463,7 +465,7 @@ impl Checker {
                 return true;
             }
         }
-        signature.resolved_return_type().is_nil()
+        self.get(signature.resolved_return_type()).is_nil()
             && self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
@@ -1289,9 +1291,11 @@ pub struct Relater {
     pub error_chain: Option<Rc<ErrorChain>>,
     pub related_info: RelatedInfo,
     pub maybe_keys: Vec<RelationKey>,
+    /// The start of the comparison of each key.
+    pub maybe_times: Vec<Time>,
     // PORT: perf. Go keeps the set in sync with `maybeKeys` at all times.
     // Here it is empty while `maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT` and
-    // holds exactly the stack keys above that. Use `maybe_keys_contain`,
+    // holds exactly the stack keys above that. Use `maybe_key_time`,
     // `push_maybe_key` and `truncate_maybe_keys`, not the fields directly.
     pub maybe_keys_set: RelationKeySet,
     pub source_stack: Vec<TypeId>,
@@ -1339,20 +1343,22 @@ impl Relater {
     // PORT: perf. Replaces Go `r.maybeKeysSet.Has(key)` (relater.go:3121,
     // 3129) with the same result: the stack keys are unique (a key is pushed
     // only when absent), and the set mirrors them above the scan limit.
+    // The result is the start of the comparison that has the key.
     #[inline]
-    pub fn maybe_keys_contain(&self, key: &RelationKey) -> bool {
-        if self.maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT {
-            self.maybe_keys.contains(key)
-        } else {
-            self.maybe_keys_set.contains(key)
+    pub fn maybe_key_time(&self, key: &RelationKey) -> Option<Time> {
+        if self.maybe_keys.len() > MAYBE_KEYS_SCAN_LIMIT && !self.maybe_keys_set.contains(key) {
+            return None;
         }
+        let at = self.maybe_keys.iter().position(|maybe| maybe == key)?;
+        Some(self.maybe_times[at])
     }
 
     // PORT: perf. Replaces the Go `maybeKeys` append and `maybeKeysSet.Add`
     // (relater.go:3140-3141). The set is written only above the scan limit. The
     // push that crosses the limit fills it with every stack key.
     #[inline]
-    pub fn push_maybe_key(&mut self, key: RelationKey) {
+    pub fn push_maybe_key(&mut self, key: RelationKey, time: Time) {
+        self.maybe_times.push(time);
         self.maybe_keys.push(key);
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
@@ -1375,6 +1381,7 @@ impl Relater {
             }
         }
         self.maybe_keys.truncate(maybe_start);
+        self.maybe_times.truncate(maybe_start);
         self.debug_check_maybe_keys();
     }
 
@@ -1427,6 +1434,7 @@ impl Checker {
                 error_chain,
                 related_info,
                 maybe_keys,
+                maybe_times,
                 maybe_keys_set,
                 source_stack,
                 target_stack,
@@ -1444,6 +1452,7 @@ impl Checker {
             *error_chain = None;
             related_info.clear();
             maybe_keys.clear();
+            maybe_times.clear();
             // PORT: resetMaybeStack usually removed every key already.
             clear_maybe_keys_set(maybe_keys_set);
             source_stack.clear();

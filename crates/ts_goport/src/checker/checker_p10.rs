@@ -921,22 +921,21 @@ impl Checker {
         if (signature.flags() & SignatureFlags::CALL_CHAIN_FLAGS) == call_chain_flags {
             return signature;
         }
-        let key = CachedSignatureKey {
+        let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
             key: if call_chain_flags == SignatureFlags::IS_INNER_CALL_CHAIN {
                 *SIGNATURE_KEY_INNER
             } else {
                 *SIGNATURE_KEY_OUTER
             },
-        };
-        if let Some(&cached) = self.cached_signatures.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
         }
         let result = self.clone_signature(signature);
         result.set_flags(result.flags() | call_chain_flags);
-        self.cached_signatures.insert(key, result);
+        self.set(slot, result);
         result
     }
 

@@ -398,14 +398,16 @@ impl Checker {
     // PORT: Go `UnionType.constituentMap` is in `Checker::constituent_maps`.
     pub fn get_key_property_name(&mut self, t: TypeId) -> Name {
         let u = t.as_union_type();
-        if !u.key_property_known() {
+        if self.get(KeyProperty(t)).is_nil() {
+            let frame = self.begin();
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
             u.set_key_property_name(key_property_name);
-            u.set_key_property_known(true);
             match constituent_map {
                 Some(map) => self.constituent_maps.insert(t, map),
                 None => self.constituent_maps.remove(&t),
             };
+            self.set(KeyProperty(t), t);
+            self.end(frame);
         }
         u.key_property_name()
     }
@@ -697,7 +699,7 @@ impl Checker {
 
     // Go: checker/relater.go:1325 getAliasVariances
     pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
-        let type_parameters = self.find_type_alias_links(symbol).type_parameters();
+        let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         self.get_variances_worker(symbol, &type_parameters)
     }
 
@@ -712,8 +714,9 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        let links = self.variance_links(symbol);
-        if links.variances().is_nil() {
+        let slot = self.variance_links(symbol).variances();
+        if self.get(slot).is_nil() {
+            let frame = self.begin();
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -726,6 +729,7 @@ impl Checker {
                 )
             });
             if let Some(stack_index) = self.get_variance_stack_index(symbol) {
+                self.depends_on(self.variance_stack[stack_index].time);
                 // We've detected a circularity. Since we may compute different variances depending on where
                 // we enter a circularity, we find the generic type with the "smallest" symbol in the circular
                 // region of the variance stack and restart the computation from there if necessary. This
@@ -748,8 +752,8 @@ impl Checker {
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if links.variances().is_nil() {
-                    links.set_variances(self.list_non_nil(&[]));
+                if self.get(slot).is_nil() {
+                    self.set(slot, self.list_non_nil(&[]));
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -757,6 +761,7 @@ impl Checker {
                     self.resolution_start = self.type_resolutions.len() as i32;
                 }
                 self.variance_stack.push(VarianceStackEntry {
+                    time: self.now(),
                     symbol,
                     type_parameters: type_parameters.to_vec(),
                 });
@@ -822,14 +827,14 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if !links.variances().is_empty() {
+                    if !self.get(slot).is_empty() {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if links.variances().is_empty() {
-                    links.set_variances(self.list_non_nil(&variances));
+                if self.get(slot).is_empty() {
+                    self.set(slot, self.list_non_nil(&variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -837,13 +842,14 @@ impl Checker {
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
-                let formatted: Vec<String> =
-                    links.variances().iter().map(ToString::to_string).collect();
+                let variances = self.get(slot);
+                let formatted: Vec<String> = variances.iter().map(ToString::to_string).collect();
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
+            self.end(frame);
         }
-        links.variances()
+        self.get(slot)
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -868,7 +874,7 @@ impl Checker {
         }
         let result: TypeId;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let type_parameters = self.find_type_alias_links(symbol).type_parameters();
+            let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {

@@ -146,7 +146,7 @@ impl EmitResolver {
                     if alias_links.referenced() {
                         return true;
                     }
-                    let target = alias_links.alias_target();
+                    let target = c.get(alias_links.alias_target());
                     if target.is_some()
                         && node.modifier_flags().intersects(ModifierFlags::EXPORT)
                         && c.get_symbol_flags(target).intersects(SymbolFlags::VALUE)

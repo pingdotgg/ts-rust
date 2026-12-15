@@ -184,7 +184,7 @@ macro_rules! scalar_newtype {
 #[macro_export]
 macro_rules! heap_struct {
     ($($(#[$meta:meta])* $vis:vis struct $name:ident : ($size:expr)
-        $([ $($(#[$lmeta:meta])* $lget:ident, $publish:ident $(, $fact:ident)? : $lty:ty = $loffset:expr;)* ])?
+        $([ $($(#[$lmeta:meta])* $lget:ident $(, $publish:ident $(, $fact:ident)?)? : $lty:ty = $loffset:expr;)* ])?
         { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr;)* }
     )*) => {$(
         $(#[$meta])*
@@ -249,7 +249,7 @@ macro_rules! heap_struct {
             )*
             $($(
                 $crate::fact_field! {
-                    $size; $(#[$lmeta])* $lget, $publish $(, $fact)? : $lty = $loffset
+                    $size; $(#[$lmeta])* $lget $(, $publish $(, $fact)?)? : $lty = $loffset
                 }
             )*)?
         }
@@ -266,6 +266,14 @@ macro_rules! heap_struct {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! fact_field {
+    ($size:expr; $(#[$meta:meta])* $get:ident : $ty:ty = $offset:expr) => {
+        $(#[$meta])*
+        #[inline(always)]
+        pub fn $get(self) -> $crate::fact::Fact<$ty> {
+            const { $crate::list::check_field::<$ty>($offset, $size) };
+            $crate::fact::Fact::at(self.0, $offset)
+        }
+    };
     ($size:expr; $(#[$meta:meta])* $get:ident, $publish:ident : $ty:ty = $offset:expr) => {
         $(#[$meta])*
         #[inline(always)]
@@ -285,7 +293,7 @@ macro_rules! fact_field {
         $(#[$meta])*
         #[inline(always)]
         pub fn $get(self) -> $ty {
-            self.$fact().get()
+            self.$fact().published()
         }
         /// Sets the field when it is still nil, and returns its value.
         #[inline]

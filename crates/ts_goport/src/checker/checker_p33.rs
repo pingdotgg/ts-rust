@@ -764,14 +764,13 @@ impl Checker {
         } else {
             CachedTypeKind::DECORATOR_CONTEXT
         };
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind,
             type_id: name_type,
-        };
-        if let Some(&override_type) = self.cached_types.get(&key) {
-            if override_type.is_some() {
-                return override_type;
-            }
+        });
+        let override_type = self.get(slot);
+        if override_type.is_some() {
+            return override_type;
         }
         let members = SymbolTable::new(&self.heap);
         let name_prop = self.new_property("name", name_type);
@@ -791,7 +790,7 @@ impl Checker {
         let static_prop = self.new_property("static", static_type);
         members.set(&self.heap, "static", static_prop);
         let override_type = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
-        self.cached_types.insert(key, override_type);
+        self.set(slot, override_type);
         override_type
     }
 
@@ -1085,7 +1084,7 @@ impl Checker {
         }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         // special case for conditional types pretending to be negated types
-        let mapped_name_type = t.as_mapped_type().name_type();
+        let mapped_name_type = self.get(t.as_mapped_type().mapped_name_type());
         if mapped_name_type.is_some()
             && self.is_excluded_mapped_property_name(mapped_name_type, property_name_type)
             || self.is_excluded_mapped_property_name(constraint, property_name_type)
@@ -1182,7 +1181,7 @@ impl Checker {
     // Go: checker/checker.go:31307 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
         if symbol.check_flags().intersects(CheckFlags::MAPPED) {
-            let resolved_type = self.value_symbol_links(symbol).resolved_type();
+            let resolved_type = self.get(self.value_symbol_links(symbol).resolved_type());
             return resolved_type.is_nil()
                 && self.find_resolution_cycle_start_index(
                     TypeSystemEntity::Symbol(symbol),

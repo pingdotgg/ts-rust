@@ -332,11 +332,12 @@ impl SnapshotData {
                 c.get_name_type_from_mapped_type(t);
                 c.get_template_type_from_mapped_type(t);
             }
-            let mapped = t.as_mapped_type();
-            resp.type_parameter = self.register_type(project_id, mapped.type_parameter());
-            resp.constraint_type = self.register_type(project_id, mapped.constraint_type());
-            resp.name_type = self.register_type(project_id, mapped.name_type());
-            resp.template_type = self.register_type(project_id, mapped.template_type());
+            let (c, mapped) = (checker.borrow(), t.as_mapped_type());
+            let register = |t| self.register_type(project_id, t);
+            resp.type_parameter = register(c.get(mapped.mapped_type_parameter()));
+            resp.constraint_type = register(c.get(mapped.mapped_constraint_type()));
+            resp.name_type = register(c.get(mapped.mapped_name_type()));
+            resp.template_type = register(c.get(mapped.template_type()));
         }
         // ts#64109
         if checker.borrow().is_tuple_type_target(t) {
@@ -4800,7 +4801,9 @@ impl Session {
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
         self.resolve_type_property_of_type(ctx, params, |t| {
-            cast_type(t, TypeKind::Mapped).type_parameter()
+            cast_type(t, TypeKind::Mapped)
+                .mapped_type_parameter()
+                .published()
         })
     }
 
@@ -4811,7 +4814,9 @@ impl Session {
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
         self.resolve_type_property_of_type(ctx, params, |t| {
-            cast_type(t, TypeKind::Mapped).constraint_type()
+            cast_type(t, TypeKind::Mapped)
+                .mapped_constraint_type()
+                .published()
         })
     }
 
@@ -4822,7 +4827,9 @@ impl Session {
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
         self.resolve_type_property_of_type(ctx, params, |t| {
-            cast_type(t, TypeKind::Mapped).name_type()
+            cast_type(t, TypeKind::Mapped)
+                .mapped_name_type()
+                .published()
         })
     }
 
@@ -4833,7 +4840,7 @@ impl Session {
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
         self.resolve_type_property_of_type(ctx, params, |t| {
-            cast_type(t, TypeKind::Mapped).template_type()
+            cast_type(t, TypeKind::Mapped).template_type().published()
         })
     }
 

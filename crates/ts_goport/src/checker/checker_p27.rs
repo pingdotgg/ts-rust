@@ -42,6 +42,7 @@ impl Checker {
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -54,6 +55,7 @@ impl Checker {
             };
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -105,6 +107,7 @@ impl Checker {
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -119,6 +122,7 @@ impl Checker {
             );
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -127,6 +131,7 @@ impl Checker {
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -157,6 +162,7 @@ impl Checker {
             let resolved = self.get_intersection_type_ex(&types, flags, alias);
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -165,6 +171,7 @@ impl Checker {
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
@@ -176,14 +183,17 @@ impl Checker {
             let resolved = self.get_template_literal_type(&texts, &types);
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
 
     // Go: checker/checker.go:24827 getTypeFromMappedTypeNode
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
-            let t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
+        let mut t = self.linked_type(node);
+        if t.is_nil() {
+            let frame = self.begin();
+            t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
             t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
             t.set_alias(alias);
@@ -191,13 +201,16 @@ impl Checker {
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
             self.get_constraint_type_from_mapped_type(t);
+            self.end(frame);
         }
-        self.linked_type(node)
+        t
     }
 
     // Go: checker/checker.go:24841 getTypeFromConditionalTypeNode
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut resolved = self.linked_type(node);
+        if resolved.is_nil() {
+            let frame = self.begin();
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
             let mut outer_type_parameters =
@@ -218,7 +231,7 @@ impl Checker {
             root.set_infer_type_parameters(self.list(&infer_type_parameters));
             root.set_outer_type_parameters(outer_type_parameters);
             root.set_alias(alias);
-            let resolved = self.get_conditional_type(
+            resolved = self.get_conditional_type(
                 root,
                 MapperId::NIL, /*mapper*/
                 false,         /*forConstraint*/
@@ -234,11 +247,12 @@ impl Checker {
                     TypeAliasId::NIL, /*alias*/
                     false,            /*forConstraint*/
                 );
-                self.instantiations
-                    .insert(instantiation_key(root.bits(), key), resolved);
+                let key = instantiation_key(root.bits(), key);
+                self.set(Instantiation(key), resolved);
             }
+            self.end(frame);
         }
-        self.linked_type(node)
+        resolved
     }
 
     // Go: checker/checker.go:24872 getConditionalType
@@ -542,17 +556,19 @@ impl Checker {
         {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::PERMISSIVE_INSTANTIATION,
             type_id: t,
-        };
-        let cached = self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        let cached = self.get(slot);
         if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let permissive_mapper = self.permissive_mapper;
         let result = self.instantiate_type(t, permissive_mapper);
-        self.cached_types.insert(key, result);
+        self.set(slot, result);
+        self.end(frame);
         result
     }
 
@@ -563,45 +579,45 @@ impl Checker {
         {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
-        };
-        let cached = self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        let cached = self.get(slot);
         if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
-        self.cached_types.insert(key, result);
+        self.set(slot, result);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance
         // which is redundant - we'll produce new type identities, but all type params have already been mapped.
         // This also gives us a way to detect restrictive instances upon comparisons and _disable_ the "distributeive constraint"
         // assignability check for them, which is distinctly unsafe, as once you have a restrctive instance, all the type parameters
         // are constrained to `unknown` and produce tons of false positives/negatives!
-        self.cached_types.insert(
-            CachedTypeKey {
-                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                type_id: result,
-            },
-            result,
-        );
+        let own = CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: result,
+        };
+        self.set(CachedType(own), result);
+        self.end(frame);
         result
     }
 
     // Go: checker/checker.go:25083 getRestrictiveTypeParameter
     pub fn get_restrictive_type_parameter(&mut self, t: TypeId) -> TypeId {
-        let constraint = t.as_type_parameter().constraint();
+        let constraint = self.get(t.as_type_parameter().type_parameter_constraint());
         if constraint.is_nil() && self.get_constraint_declaration(t).is_nil()
             || constraint == self.no_constraint_type
         {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::RESTRICTIVE_TYPE_PARAMETER,
             type_id: t,
-        };
-        let cached = self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        let cached = self.get(slot);
         if cached.is_some() {
             return cached;
         }
@@ -610,8 +626,9 @@ impl Checker {
         let no_constraint_type = self.no_constraint_type;
         result
             .as_type_parameter()
-            .set_constraint(no_constraint_type);
-        self.cached_types.insert(key, result);
+            .type_parameter_constraint()
+            .init(no_constraint_type);
+        self.set(slot, result);
         result
     }
 
@@ -634,177 +651,186 @@ impl Checker {
     // Go: checker/checker.go:25111 getTrueTypeFromConditionalType
     pub fn get_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
-        if d.resolved_true_type().is_nil() {
+        let mut resolved = self.get(d.resolved_true_type());
+        if resolved.is_nil() {
+            let frame = self.begin();
             let true_type = self.get_type_from_type_node(d.root().node().true_type());
-            d.set_resolved_true_type(self.instantiate_type(true_type, d.mapper()));
+            resolved = self.instantiate_type(true_type, d.mapper());
+            self.set(d.resolved_true_type(), resolved);
+            self.end(frame);
         }
-        d.resolved_true_type()
+        resolved
     }
 
     // Go: checker/checker.go:25119 getFalseTypeFromConditionalType
     pub fn get_false_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
-        if d.resolved_false_type().is_nil() {
+        let mut resolved = self.get(d.resolved_false_type());
+        if resolved.is_nil() {
+            let frame = self.begin();
             let false_type = self.get_type_from_type_node(d.root().node().false_type());
-            d.set_resolved_false_type(self.instantiate_type(false_type, d.mapper()));
+            resolved = self.instantiate_type(false_type, d.mapper());
+            self.set(d.resolved_false_type(), resolved);
+            self.end(frame);
         }
-        d.resolved_false_type()
+        resolved
     }
 
     // Go: checker/checker.go:25127 getInferredTrueTypeFromConditionalType
     pub fn get_inferred_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
-        if d.resolved_inferred_true_type().is_nil() {
-            let resolved = if d.combined_mapper().is_some() {
+        let mut resolved = self.get(d.resolved_inferred_true_type());
+        if resolved.is_nil() {
+            let frame = self.begin();
+            resolved = if d.combined_mapper().is_some() {
                 let true_type = self.get_type_from_type_node(d.root().node().true_type());
                 self.instantiate_type(true_type, d.combined_mapper())
             } else {
                 self.get_true_type_from_conditional_type(t)
             };
-            d.set_resolved_inferred_true_type(resolved);
+            self.set(d.resolved_inferred_true_type(), resolved);
+            self.end(frame);
         }
-        d.resolved_inferred_true_type()
+        resolved
     }
 
     // Go: checker/checker.go:25139 getTypeFromInferTypeNode
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
 
     // Go: checker/checker.go:25147 getTypeFromImportTypeNode
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
-            if !is_literal_import_type_node(node) {
-                self.error(node.argument(), diag::String_literal_expected, args![]);
-                let unknown_symbol = self.unknown_symbol;
-                self.link_symbol(node, unknown_symbol);
-                let error_type = self.error_type;
-                self.link_type(node, error_type);
-                return error_type;
-            }
-            let target_meaning = if node.is_type_of() {
-                SymbolFlags::VALUE
-            } else {
-                SymbolFlags::TYPE
-            };
-            // Go comment: Future work: support unions/generics/whatever via a deferred import-type
-            let import_attributes_type =
-                self.get_type_from_import_attributes(get_import_attributes(node));
-            let inner_module_symbol = self.resolve_external_module_name(
-                node,
-                node.argument().literal(),
-                false, /*ignoreErrors*/
-                import_attributes_type,
-            );
-            if inner_module_symbol.is_nil() {
-                let unknown_symbol = self.unknown_symbol;
-                self.link_symbol(node, unknown_symbol);
-                let error_type = self.error_type;
-                self.link_type(node, error_type);
-                return error_type;
-            }
-            let module_symbol = self.resolve_external_module_symbol(
-                inner_module_symbol,
-                false, /*dontResolveAlias*/
-            );
-            if !node_is_missing(node.qualifier()) {
-                let name_chain = self.get_identifier_chain(node.qualifier());
-                let mut current_namespace = module_symbol;
-                let chain_len = name_chain.len();
-                for (i, current) in name_chain.into_iter().enumerate() {
-                    let mut meaning = SymbolFlags::NAMESPACE;
-                    if i == chain_len - 1 {
-                        meaning = target_meaning;
-                    }
-                    // typeof a.b.c is normally resolved using `checkExpression` which in turn defers to `checkQualifiedName`
-                    // That, in turn, ultimately uses `getPropertyOfType` on the type of the symbol, which differs slightly from
-                    // the `exports` lookup process that only looks up namespace members which is used for most type references
-                    let resolved_namespace = self.resolve_symbol(current_namespace);
-                    let merged_resolved_symbol = self.get_merged_symbol(resolved_namespace);
-                    let mut symbol_from_variable = SymbolId::NIL;
-                    let mut symbol_from_module = SymbolId::NIL;
-                    if node.is_type_of() {
-                        let t = self.get_type_of_symbol(merged_resolved_symbol);
-                        symbol_from_variable = self.get_property_of_type_ex(
-                            t,
-                            current.text(),
-                            false, /*skipObjectFunctionPropertyAugment*/
-                            true,  /*includeTypeOnlyMembers*/
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
+            let frame = self.begin();
+            linked = self.get_type_from_import_type_node_worker(node);
+            self.link_type(node, linked);
+            self.end(frame);
+        }
+        linked
+    }
+
+    fn get_type_from_import_type_node_worker(&mut self, node: Node) -> TypeId {
+        if !is_literal_import_type_node(node) {
+            self.error(node.argument(), diag::String_literal_expected, args![]);
+            let unknown_symbol = self.unknown_symbol;
+            self.link_symbol(node, unknown_symbol);
+            return self.error_type;
+        }
+        let target_meaning = if node.is_type_of() {
+            SymbolFlags::VALUE
+        } else {
+            SymbolFlags::TYPE
+        };
+        // Go comment: Future work: support unions/generics/whatever via a deferred import-type
+        let import_attributes_type =
+            self.get_type_from_import_attributes(get_import_attributes(node));
+        let inner_module_symbol = self.resolve_external_module_name(
+            node,
+            node.argument().literal(),
+            false, /*ignoreErrors*/
+            import_attributes_type,
+        );
+        if inner_module_symbol.is_nil() {
+            let unknown_symbol = self.unknown_symbol;
+            self.link_symbol(node, unknown_symbol);
+            return self.error_type;
+        }
+        let module_symbol = self
+            .resolve_external_module_symbol(inner_module_symbol, false /*dontResolveAlias*/);
+        if !node_is_missing(node.qualifier()) {
+            let name_chain = self.get_identifier_chain(node.qualifier());
+            let mut current_namespace = module_symbol;
+            let chain_len = name_chain.len();
+            for (i, current) in name_chain.into_iter().enumerate() {
+                let mut meaning = SymbolFlags::NAMESPACE;
+                if i == chain_len - 1 {
+                    meaning = target_meaning;
+                }
+                // typeof a.b.c is normally resolved using `checkExpression` which in turn defers to `checkQualifiedName`
+                // That, in turn, ultimately uses `getPropertyOfType` on the type of the symbol, which differs slightly from
+                // the `exports` lookup process that only looks up namespace members which is used for most type references
+                let resolved_namespace = self.resolve_symbol(current_namespace);
+                let merged_resolved_symbol = self.get_merged_symbol(resolved_namespace);
+                let mut symbol_from_variable = SymbolId::NIL;
+                let mut symbol_from_module = SymbolId::NIL;
+                if node.is_type_of() {
+                    let t = self.get_type_of_symbol(merged_resolved_symbol);
+                    symbol_from_variable = self.get_property_of_type_ex(
+                        t,
+                        current.text(),
+                        false, /*skipObjectFunctionPropertyAugment*/
+                        true,  /*includeTypeOnlyMembers*/
+                    );
+                } else {
+                    let exports = self.get_exports_of_symbol(merged_resolved_symbol);
+                    symbol_from_module = self.get_symbol(exports, current.text(), meaning);
+                    if symbol_from_module.is_nil() {
+                        // a CommonJS module might have typedefs exported alongside an export=
+                        // !!!
+                        let immediate_module_symbol = self.resolve_external_module_symbol(
+                            inner_module_symbol,
+                            true, /*dontResolveAlias*/
                         );
-                    } else {
-                        let exports = self.get_exports_of_symbol(merged_resolved_symbol);
-                        symbol_from_module = self.get_symbol(exports, current.text(), meaning);
-                        if symbol_from_module.is_nil() {
-                            // a CommonJS module might have typedefs exported alongside an export=
-                            // !!!
-                            let immediate_module_symbol = self.resolve_external_module_symbol(
-                                inner_module_symbol,
-                                true, /*dontResolveAlias*/
-                            );
-                            if immediate_module_symbol.is_some()
-                                && immediate_module_symbol.declarations().iter().any(|&d| {
-                                    get_assignment_declaration_kind(d)
-                                        == JSDeclarationKind::MODULE_EXPORTS
-                                })
-                            {
-                                let parent = immediate_module_symbol.parent();
-                                let parent_exports = self.get_exports_of_symbol(parent);
-                                symbol_from_module =
-                                    self.get_symbol(parent_exports, current.text(), meaning);
-                            }
+                        if immediate_module_symbol.is_some()
+                            && immediate_module_symbol.declarations().iter().any(|&d| {
+                                get_assignment_declaration_kind(d)
+                                    == JSDeclarationKind::MODULE_EXPORTS
+                            })
+                        {
+                            let parent = immediate_module_symbol.parent();
+                            let parent_exports = self.get_exports_of_symbol(parent);
+                            symbol_from_module =
+                                self.get_symbol(parent_exports, current.text(), meaning);
                         }
                     }
-                    let next = if symbol_from_module.is_some() {
-                        symbol_from_module
-                    } else {
-                        symbol_from_variable
-                    };
-                    if next.is_nil() {
-                        let namespace_name =
-                            self.get_fully_qualified_name(current_namespace, Node::NIL);
-                        self.error(
-                            current,
-                            diag::Namespace_0_has_no_exported_member_1,
-                            args![namespace_name, declaration_name_to_string(current)],
-                        );
-                        let error_type = self.error_type;
-                        self.link_type(node, error_type);
-                        return error_type;
-                    }
-                    self.link_symbol(current, next);
-                    self.link_symbol(current.parent(), next);
-                    current_namespace = next;
                 }
-                let resolved =
-                    self.resolve_import_symbol_type(node, current_namespace, target_meaning);
-                self.link_type(node, resolved);
-            } else if self
-                .get_symbol_flags(module_symbol)
-                .intersects(target_meaning)
-            {
-                let resolved = self.resolve_import_symbol_type(node, module_symbol, target_meaning);
-                self.link_type(node, resolved);
-            } else {
-                let message = if target_meaning == SymbolFlags::VALUE {
-                    diag::Module_0_does_not_refer_to_a_value_but_is_used_as_a_value_here
+                let next = if symbol_from_module.is_some() {
+                    symbol_from_module
                 } else {
-                    diag::Module_0_does_not_refer_to_a_type_but_is_used_as_a_type_here_Did_you_mean_typeof_import_0
+                    symbol_from_variable
                 };
-                self.error(node, message, args![node.argument().literal().text()]);
-                let unknown_symbol = self.unknown_symbol;
-                self.link_symbol(node, unknown_symbol);
-                let error_type = self.error_type;
-                self.link_type(node, error_type);
+                if next.is_nil() {
+                    let namespace_name =
+                        self.get_fully_qualified_name(current_namespace, Node::NIL);
+                    self.error(
+                        current,
+                        diag::Namespace_0_has_no_exported_member_1,
+                        args![namespace_name, declaration_name_to_string(current)],
+                    );
+                    return self.error_type;
+                }
+                self.link_symbol(current, next);
+                self.link_symbol(current.parent(), next);
+                current_namespace = next;
             }
+            self.resolve_import_symbol_type(node, current_namespace, target_meaning)
+        } else if self
+            .get_symbol_flags(module_symbol)
+            .intersects(target_meaning)
+        {
+            self.resolve_import_symbol_type(node, module_symbol, target_meaning)
+        } else {
+            let message = if target_meaning == SymbolFlags::VALUE {
+                diag::Module_0_does_not_refer_to_a_value_but_is_used_as_a_value_here
+            } else {
+                diag::Module_0_does_not_refer_to_a_type_but_is_used_as_a_type_here_Did_you_mean_typeof_import_0
+            };
+            self.error(node, message, args![node.argument().literal().text()]);
+            let unknown_symbol = self.unknown_symbol;
+            self.link_symbol(node, unknown_symbol);
+            self.error_type
         }
-        self.linked_type(node)
     }
 
     // Go: checker/checker.go:25222 getIdentifierChain
@@ -865,7 +891,8 @@ impl Checker {
                 self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
             meta_property_symbol.set_parent(symbol);
             self.value_symbol_links(meta_property_symbol)
-                .set_resolved_type(import_meta_type);
+                .resolved_type()
+                .init(import_meta_type);
             let members = self.create_symbol_table(&[meta_property_symbol]);
             symbol.set_members(members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1036,7 +1063,8 @@ impl Checker {
                     };
                     let property = self.new_symbol_ex(symbol_flags, &i.to_string(), check_flags);
                     self.value_symbol_links(property)
-                        .set_resolved_type(type_parameter);
+                        .resolved_type()
+                        .init(type_parameter);
                     // c.valueSymbolLinks.get(property).tupleLabelDeclaration = elementInfos[i].labeledDeclaration
                     members.set(&self.heap, property.name(), property);
                 }
@@ -1054,29 +1082,29 @@ impl Checker {
         );
         let length_links = self.value_symbol_links(length_symbol);
         if combined_flags.intersects(ElementFlags::VARIABLE) {
-            length_links.set_resolved_type(self.number_type);
+            length_links.resolved_type().init(self.number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {
                 literal_types.push(self.get_number_literal_type(Number(i as f64)));
             }
             let union = self.get_union_type(&literal_types);
-            length_links.set_resolved_type(union);
+            length_links.resolved_type().init(union);
         }
         members.set(&self.heap, length_symbol.name(), length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);
         let this_type = self.new_type_parameter(SymbolId::NIL);
         this_type.as_type_parameter().set_is_this_type(true);
-        this_type.as_type_parameter().set_constraint(t);
+        this_type.type_parameter_constraint().init(t);
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        self.instantiations.insert(key, t);
+        self.set(Instantiation(key), t);
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
         t.set_target(t);
-        t.set_resolved_type_arguments(resolved_type_arguments);
+        t.resolved_type_arguments().init(resolved_type_arguments);
         t.set_declared_members_resolved(true);
         t.set_declared_members(members);
         t.set_element_infos(self.list(element_infos));
@@ -1275,11 +1303,13 @@ impl Checker {
     // Go: checker/checker.go:25509 isReducibleIntersection
     pub fn is_reducible_intersection(&mut self, t: TypeId) -> bool {
         let d = t.as_intersection_type();
-        if d.unique_literal_filled_instantiation().is_nil() {
-            let instantiated = self.instantiate_type(t, self.unique_literal_mapper);
-            d.set_unique_literal_filled_instantiation(instantiated);
+        let mut filled = self.get(d.unique_literal_filled_instantiation());
+        if filled.is_nil() {
+            let frame = self.begin();
+            filled = self.instantiate_type(t, self.unique_literal_mapper);
+            self.set(d.unique_literal_filled_instantiation(), filled);
+            self.end(frame);
         }
-        let filled = d.unique_literal_filled_instantiation();
         self.get_reduced_type(filled) != filled
     }
 

@@ -1685,9 +1685,7 @@ impl Checker {
                 return;
             }
         } else if original_target.flags().intersects(TypeFlags::INTERSECTION)
-            && original_target
-                .object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
+            && self.get(ReducedIntersection(original_target)) == self.never_type
         {
             let mut message = diag::The_intersection_0_was_reduced_to_never_because_property_1_has_conflicting_types_in_some_constituents;
             let props = self.get_properties_of_union_or_intersection_type(original_target);
@@ -1731,7 +1729,8 @@ impl Checker {
             let constraint = self.instantiate_type(target, mapper);
             synthetic_param
                 .as_type_parameter()
-                .set_constraint(constraint);
+                .type_parameter_constraint()
+                .init(constraint);
             if self.has_non_circular_base_constraint(synthetic_param) {
                 let target_constraint_string = self.type_to_string_exported(target);
                 let declaration = source_symbol.declarations()[0];
@@ -1798,7 +1797,7 @@ impl Checker {
             if self.is_distributed_type_parameter(target)
                 && self.is_type_assignable_to(
                     generalized_source,
-                    target.as_type_parameter().constraint(),
+                    self.get(target.as_type_parameter().type_parameter_constraint()),
                 )
             {
                 self.report_error(

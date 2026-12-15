@@ -39,18 +39,18 @@ impl Checker {
         target: TypeId,
         constraint: TypeId,
     ) -> TypeId {
-        let key = ReverseMappedTypeKey {
+        let slot = ReverseHomomorphicMapped(ReverseMappedTypeKey {
             source_id: source,
             target_id: target,
             constraint_id: constraint,
-        };
-        if let Some(&cached) = self.reverse_homomorphic_mapped_cache.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let mut t = self.get(slot);
+        if t.is_nil() {
+            let frame = self.begin();
+            t = self.create_reverse_mapped_type(source, target, constraint);
+            self.set(slot, t);
+            self.end(frame);
         }
-        let t = self.create_reverse_mapped_type(source, target, constraint);
-        self.reverse_homomorphic_mapped_cache.insert(key, t);
         t
     }
 
@@ -168,17 +168,18 @@ impl Checker {
             // Go loads `id` (offset 8) of each: addr=0x8 (inference.go:1078).
             crate::core::go_nil_dereference_at(0x8);
         }
-        let key = ReverseMappedTypeKey {
+        let slot = ReverseMapped(ReverseMappedTypeKey {
             source_id: source,
             target_id: target,
             constraint_id: constraint,
-        };
-        if let Some(&cached) = self.reverse_mapped_cache.get(&key) {
-            return if cached.is_some() {
-                cached
-            } else {
-                self.unknown_type
-            };
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
+        }
+        let frame = self.begin();
+        if self.reverse_mapped_source_stack.is_empty() {
+            self.reverse_mapped_start = self.now();
         }
         self.reverse_mapped_source_stack.push(source);
         self.reverse_mapped_target_stack.push(target);
@@ -194,11 +195,15 @@ impl Checker {
         let mut t = TypeId::NIL;
         if self.reverse_expanding_flags != ExpandingFlags::BOTH {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);
+        } else {
+            self.depends_on(self.reverse_mapped_start);
         }
         self.reverse_mapped_source_stack.pop();
         self.reverse_mapped_target_stack.pop();
         self.reverse_expanding_flags = save_expanding_flags;
-        self.reverse_mapped_cache.insert(key, t);
+        // Go stores nil, and a later call returns the unknown type for it.
+        self.set(slot, if t.is_nil() { self.unknown_type } else { t });
+        self.end(frame);
         t
     }
 
@@ -332,27 +337,30 @@ impl Checker {
             }
             members.set(&self.heap, prop.name(), inferred_prop);
         }
-        self.set_structured_type_members(t, members, &[], &[], &index_infos);
+        self.write_type_members(t, members, &[], &[], &index_infos);
     }
 
     // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol
     pub fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
+        let mut resolved_type = self.get(links.resolved_type());
+        if resolved_type.is_nil() {
+            let frame = self.begin();
             let reverse_links = self.find_reverse_mapped_symbol_links(symbol);
             let inferred = self.infer_reverse_mapped_type(
                 reverse_links.property_type(),
                 reverse_links.mapped_type(),
                 reverse_links.constraint_type(),
             );
-            let resolved = if inferred.is_some() {
+            resolved_type = if inferred.is_some() {
                 inferred
             } else {
                 self.unknown_type
             };
-            links.set_resolved_type(resolved);
+            self.set(links.resolved_type(), resolved_type);
+            self.end(frame);
         }
-        links.resolved_type()
+        resolved_type
     }
 
     // If the original mapped type had an intersection constraint we extract its components,
@@ -703,8 +711,8 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            self.identity_relation.borrow_mut().set(
-                id,
+            self.set(
+                Related(RelationKind::Identity, id),
                 RelationComparisonResult::FAILED | RelationComparisonResult::COMPLEXITY_OVERFLOW,
             );
             if let Some(tr) = self.tracer {
@@ -773,7 +781,8 @@ impl Checker {
             let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, name);
             let any_type = self.any_type;
             self.value_symbol_links(literal_prop)
-                .set_resolved_type(any_type);
+                .resolved_type()
+                .init(any_type);
             if t.symbol().is_some() {
                 literal_prop.set_declarations(t.symbol().declarations());
                 literal_prop.set_value_declaration(t.symbol().value_declaration());

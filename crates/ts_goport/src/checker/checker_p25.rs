@@ -70,7 +70,8 @@ impl Checker {
                 t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
             ),
         );
-        if let Some(&result) = self.instantiations.get(&key) {
+        let mut result = self.get(Instantiation(key));
+        if result.is_some() {
             return result;
         }
         // Go adds the target as the instantiation with its own type
@@ -79,7 +80,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        self.instantiations.insert(own_key, target);
+        self.set(Instantiation(own_key), target);
         if key == own_key {
             return target;
         }
@@ -94,14 +95,20 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
-        let result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
-            self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
-        } else if target_object_flags.intersects(ObjectFlags::MAPPED) {
-            self.instantiate_mapped_type(target, new_mapper, new_alias)
+        if target_object_flags.intersects(ObjectFlags::MAPPED) {
+            let frame = self.begin();
+            result = self.instantiate_mapped_type(target, new_mapper, new_alias);
+            self.set(Instantiation(key), result);
+            self.end(frame);
         } else {
-            self.instantiate_anonymous_type(target, new_mapper, new_alias)
-        };
-        self.instantiations.insert(key, result);
+            // No frame: the new type depends on its key only.
+            result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
+                self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
+            } else {
+                self.instantiate_anonymous_type(target, new_mapper, new_alias)
+            };
+            self.set(Instantiation(key), result);
+        }
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -148,8 +155,8 @@ impl Checker {
         } else {
             t.symbol().declarations()[0]
         };
-        let links = self.type_node_links(declaration);
-        let mut outer_type_parameters = links.outer_type_parameters();
+        let slot = self.type_node_links(declaration).outer_type_parameters();
+        let mut outer_type_parameters = self.get(slot);
         if outer_type_parameters.is_nil() {
             // The first time an anonymous type is instantiated we compute and store a list of the type
             // parameters that are in scope (and therefore potentially referenced). For type literals that
@@ -178,7 +185,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            links.set_outer_type_parameters(outer_type_parameters);
+            self.set(slot, outer_type_parameters);
         }
         outer_type_parameters
     }
@@ -294,7 +301,8 @@ impl Checker {
             let fresh_type_parameter = self.clone_type_parameter(orig_type_parameter);
             result
                 .as_mapped_type()
-                .set_type_parameter(fresh_type_parameter);
+                .mapped_type_parameter()
+                .init(fresh_type_parameter);
             let simple = self.new_simple_type_mapper(orig_type_parameter, fresh_type_parameter);
             m = self.combine_type_mappers(simple, m);
             fresh_type_parameter.as_type_parameter().set_mapper(m);
@@ -360,8 +368,10 @@ impl Checker {
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),
             );
-            let mut result = self.instantiations.get(&key).copied().unwrap_or_default();
+            let slot = Instantiation(key);
+            let mut result = self.get(slot);
             if result.is_nil() {
+                let frame = self.begin();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
                 let check_type = root.check_type();
@@ -395,7 +405,8 @@ impl Checker {
                 } else {
                     result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
-                self.instantiations.insert(key, result);
+                self.set(slot, result);
+                self.end(frame);
             }
             return result;
         }
@@ -673,21 +684,24 @@ pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) 
 impl Checker {
     // Go: checker/checker.go:23196 getTypeParameterFromMappedType
     pub fn get_type_parameter_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if t.as_mapped_type().type_parameter().is_nil() {
+        let mut type_parameter = self.get(t.as_mapped_type().mapped_type_parameter());
+        if type_parameter.is_nil() {
             let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
-            let type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            t.as_mapped_type().set_type_parameter(type_parameter);
+            type_parameter = self.get_declared_type_of_type_parameter(symbol);
+            self.set(t.as_mapped_type().mapped_type_parameter(), type_parameter);
         }
-        t.as_mapped_type().type_parameter()
+        type_parameter
     }
 
     // Go: checker/checker.go:23204 getConstraintTypeFromMappedType
     pub fn get_constraint_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        let constraint_type = t.as_mapped_type().constraint_type();
+        let slot = t.as_mapped_type().mapped_constraint_type();
+        let constraint_type = self.get(slot);
         if constraint_type.is_some() {
             return constraint_type;
         }
+        let frame = self.begin();
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
         let constraint = self.get_constraint_of_type_parameter(type_parameter);
         let constraint_type = if constraint.is_some() {
@@ -696,10 +710,11 @@ impl Checker {
             self.error_type
         };
         // constvar1: the constraint can write the field first.
-        let old = t.as_mapped_type().constraint_type();
+        let old = self.get(slot);
         self.const_type_variable_memo
             .overwrite(old.is_some() && old != constraint_type);
-        t.as_mapped_type().set_constraint_type(constraint_type);
+        self.set(slot, constraint_type);
+        self.end(frame);
         constraint_type
     }
 
@@ -710,18 +725,24 @@ impl Checker {
         if name_type_node.is_nil() {
             return TypeId::NIL;
         }
-        if m.name_type().is_nil() {
+        let mut name_type = self.get(m.mapped_name_type());
+        if name_type.is_nil() {
+            let frame = self.begin();
             let type_from_node = self.get_type_from_type_node(name_type_node);
-            m.set_name_type(self.instantiate_type(type_from_node, m.mapper()));
+            name_type = self.instantiate_type(type_from_node, m.mapper());
+            self.set(m.mapped_name_type(), name_type);
+            self.end(frame);
         }
-        m.name_type()
+        name_type
     }
 
     // Go: checker/checker.go:23223 getTemplateTypeFromMappedType
     pub fn get_template_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if t.as_mapped_type().template_type().is_nil() {
+        let mut template_type = self.get(t.as_mapped_type().template_type());
+        if template_type.is_nil() {
+            let frame = self.begin();
             let declaration = t.as_mapped_type().declaration();
-            let template_type = if declaration.type_().is_some() {
+            template_type = if declaration.type_().is_some() {
                 let type_from_node = self.get_type_from_type_node(declaration.type_());
                 let is_optional = self
                     .get_mapped_type_modifiers(t)
@@ -732,9 +753,10 @@ impl Checker {
             } else {
                 self.error_type
             };
-            t.as_mapped_type().set_template_type(template_type);
+            self.set(t.as_mapped_type().template_type(), template_type);
+            self.end(frame);
         }
-        t.as_mapped_type().template_type()
+        template_type
     }
 
     // Go: checker/checker.go:23235 isMappedTypeWithKeyofConstraintDeclaration
@@ -1017,9 +1039,11 @@ impl Checker {
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let t = self.get_this_type(node);
             linked = t;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -1064,10 +1088,12 @@ impl Checker {
         }
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -1079,6 +1105,7 @@ impl Checker {
     ) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
@@ -1092,6 +1119,7 @@ impl Checker {
                 };
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -1100,6 +1128,7 @@ impl Checker {
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let object_type = self.get_type_from_type_node(node.object_type());
             let index_type = self.get_type_from_type_node(node.index_type());
             let potential_alias = self.get_alias_for_type_node(node);
@@ -1112,6 +1141,7 @@ impl Checker {
             );
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -1120,6 +1150,7 @@ impl Checker {
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let arg_type = node.type_();
             let resolved = match node.operator() {
                 SyntaxKind::KeyOfKeyword => {
@@ -1140,6 +1171,7 @@ impl Checker {
             };
             linked = resolved;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }
@@ -1176,6 +1208,7 @@ impl Checker {
         // result and returns it, which is what Go reads back from the links.
         let cached = self.linked_type(node);
         if cached.is_nil() {
+            let frame = self.begin();
             // Cache both the resolved symbol and the resolved type. The resolved symbol is needed when we check the
             // type reference in checkTypeReferenceNode.
             // handle LS queries on the `const` in `x as const` by resolving to the type of `x`
@@ -1193,6 +1226,7 @@ impl Checker {
                     }
                 };
             self.link_type(node, resolved);
+            self.end(frame);
             return resolved;
         }
         cached
@@ -1223,21 +1257,22 @@ impl Checker {
 
     // Go: checker/checker.go:23561 getDistributedTypeFromTypeParameter
     pub fn get_distributed_type_from_type_parameter(&mut self, t: TypeId) -> TypeId {
-        if t.as_type_parameter().distributed_type().is_nil() {
-            let distributed_type = self.new_type_parameter(t.symbol());
-            t.as_type_parameter().set_distributed_type(distributed_type);
+        let mut distributed_type = self.get(t.as_type_parameter().distributed_type());
+        if distributed_type.is_nil() {
+            distributed_type = self.new_type_parameter(t.symbol());
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
-            tp.set_constraint(t);
+            tp.type_parameter_constraint().init(t);
+            self.set(t.as_type_parameter().distributed_type(), distributed_type);
         }
-        t.as_type_parameter().distributed_type()
+        distributed_type
     }
 
     // Go: checker/checker.go:23571 getNonDistributedTypeParameter
     pub fn get_non_distributed_type_parameter(&self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
         {
-            return t.as_type_parameter().constraint();
+            return self.get(t.as_type_parameter().type_parameter_constraint());
         }
         t
     }
@@ -1397,8 +1432,8 @@ impl Checker {
                 self.unresolved_symbols.insert(path, result);
                 result.set_parent(parent_symbol);
                 let unresolved_type = self.unresolved_type;
-                self.type_alias_links(result)
-                    .set_declared_type(unresolved_type);
+                let links = self.type_alias_links(result);
+                links.declared_type().init(unresolved_type);
             }
             return result;
         }

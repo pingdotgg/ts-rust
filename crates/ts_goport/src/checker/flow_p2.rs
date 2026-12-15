@@ -590,13 +590,12 @@ impl Checker {
         };
         // If we have previously computed the control flow type for the reference at
         // this flow loop junction, return the cached type.
-        if let Some(&cached) = self.flow_loop_cache.get(&key) {
-            if cached.is_some() {
-                return FlowType {
-                    t: cached,
-                    incomplete: false,
-                };
-            }
+        let cached = self.get(FlowLoopType(key));
+        if cached.is_some() {
+            return FlowType {
+                t: cached,
+                incomplete: false,
+            };
         }
         // If this flow loop junction and reference are already being processed, return
         // the union of the types computed for each branch so far, marked as incomplete.
@@ -610,12 +609,26 @@ impl Checker {
             .flow_loop_stack
             .iter()
             .find(|loop_info| loop_info.key == key && !loop_info.types.is_empty())
-            .map(|loop_info| loop_info.types.clone());
-        if let Some(loop_types) = in_process {
+            .map(|loop_info| (loop_info.time, loop_info.types.clone()));
+        if let Some((time, loop_types)) = in_process {
+            self.depends_on(time);
             let union =
                 self.get_union_or_evolving_array_type(f, &loop_types, UnionReduction::LITERAL);
             return self.new_flow_type(union, true /*incomplete*/);
         }
+        let frame = self.begin();
+        let result = self.get_type_at_flow_loop_antecedents(f, flow, key);
+        self.end(frame);
+        result
+    }
+
+    /// The part of Go `getTypeAtFlowLoopLabel` that computes the type.
+    fn get_type_at_flow_loop_antecedents(
+        &mut self,
+        f: &mut FlowState,
+        flow: FlowNodeId,
+        key: FlowLoopKey,
+    ) -> FlowType {
         // Add the flow loop junction and reference to the in-process stack and analyze
         // each antecedent code path.
         let mut antecedent_types: Vec<TypeId> = Vec::with_capacity(4);
@@ -641,6 +654,7 @@ impl Checker {
                 // frame does not change `antecedentTypes` while the entry is on the
                 // stack, so a copy is equivalent.
                 self.flow_loop_stack.push(FlowLoopInfo {
+                    time: self.now(),
                     key,
                     types: antecedent_types.clone(),
                 });
@@ -653,13 +667,12 @@ impl Checker {
                 // If we see a value appear in the cache it is a sign that control flow analysis
                 // was restarted and completed by checkExpressionCached. We can simply pick up
                 // the resulting type and bail out.
-                if let Some(&cached) = self.flow_loop_cache.get(&key) {
-                    if cached.is_some() {
-                        return FlowType {
-                            t: cached,
-                            incomplete: false,
-                        };
-                    }
+                let cached = self.get(FlowLoopType(key));
+                if cached.is_some() {
+                    return FlowType {
+                        t: cached,
+                        incomplete: false,
+                    };
                 }
             }
             if !antecedent_types.contains(&flow_type.t) {
@@ -693,7 +706,7 @@ impl Checker {
         if first_antecedent_type.incomplete {
             return self.new_flow_type(result, true /*incomplete*/);
         }
-        self.flow_loop_cache.insert(key, result);
+        self.set(FlowLoopType(key), result);
         FlowType {
             t: result,
             incomplete: false,
@@ -861,17 +874,17 @@ impl Checker {
     // and never escape the getFlowTypeOfReference function.
     // Go: checker/flow.go:1509 getEvolvingArrayType
     pub fn get_evolving_array_type(&mut self, element_type: TypeId) -> TypeId {
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::EVOLVING_ARRAY_TYPE,
             type_id: element_type,
-        };
-        let mut result = self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        let mut result = self.get(slot);
         if result.is_nil() {
             result = self.new_object_type(ObjectFlags::EVOLVING_ARRAY, SymbolId::NIL);
             result
                 .as_evolving_array_type()
                 .set_element_type(element_type);
-            self.cached_types.insert(key, result);
+            self.set(slot, result);
         }
         result
     }
