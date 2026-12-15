@@ -594,8 +594,9 @@ impl Region {
             };
             let first = ((at - region::base()) / PAGE) as u32;
             if first != self.mapped {
-                // Go on after it.
-                give_pages(self.next, self.mapped - self.next);
+                // Go on after it. The pages before it keep their `TAIL`.
+                let left = self.mapped - self.next;
+                give_pages(self.next, left.saturating_sub(TAIL));
                 self.next = first;
             }
             self.mapped = first + n;
