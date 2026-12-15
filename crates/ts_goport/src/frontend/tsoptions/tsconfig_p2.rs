@@ -1956,13 +1956,11 @@ pub(crate) fn get_file_names_from_config_specs(
             Usage::Files,
             use_case_sensitive_file_names,
         );
-        // PERF: with no such matcher, no json file is taken below.
-        let extensions = if json_only_include_matchers.is_some() {
-            &supported_extensions_with_json_if_resolve_json_module
-        } else {
-            &supported_extensions
-        };
-        let flat_extensions: Vec<String> = extensions.iter().flatten().cloned().collect();
+        let flat_extensions: Vec<String> = supported_extensions_with_json_if_resolve_json_module
+            .iter()
+            .flatten()
+            .cloned()
+            .collect();
         let files = if !cfg!(target_family = "wasm") && threads > 1 {
             read_os_directory(
                 host,
