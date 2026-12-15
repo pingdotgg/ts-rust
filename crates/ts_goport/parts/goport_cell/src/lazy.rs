@@ -189,7 +189,8 @@ mod tests {
 
     #[test]
     fn a_missing_value_and_a_write_are_touches_and_only_a_new_value_is_a_change() {
-        let links = Links::alloc(&Bump::new());
+        let heap = Bump::new();
+        let links = Links::alloc(&heap);
         let mut cache = Cache::<FxHashMap<u32, u32>>::default();
         // Other tests of this process can change a value too.
         let changed = |f: &mut dyn FnMut()| {
