@@ -350,17 +350,6 @@ pub fn create_completion_details(
     item
 }
 
-// Go: completions.go:5731 codeAction
-// PORT: Go's unexported `codeAction` is unused. It stays private because the
-// exported `CodeAction` (codeactions.go) has the same Rust name in package `ls`.
-#[allow(dead_code)]
-struct CodeAction {
-    // Description of the code action to display in the UI of the editor
-    description: String,
-    // Text changes to apply to each file as part of the code action
-    changes: Vec<lsproto::TextEdit>,
-}
-
 impl LanguageService {
     // Go: completions.go:5738 createCompletionDetailsForSymbol
     pub fn create_completion_details_for_symbol(

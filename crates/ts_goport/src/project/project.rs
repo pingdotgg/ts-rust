@@ -13,7 +13,6 @@ use crate::contentmapper;
 use crate::frontend::compiler::CompilerHost as _;
 use crate::frontend::core_ext::{ProjectReference, TypeAcquisition};
 use crate::frontend::module;
-use crate::frontend::vfs::Fs as _;
 use crate::program::ls_program;
 use std::cell::Cell;
 

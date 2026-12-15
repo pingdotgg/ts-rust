@@ -435,10 +435,4 @@ impl<'t> FormattingScanner<'t> {
         }
         self.s.token_full_start()
     }
-
-    // Go: format/scanner.go:372 getStartPos
-    pub fn get_start_pos(&self) -> i32 {
-        // TODO: redundant?
-        self.get_token_full_start()
-    }
 }

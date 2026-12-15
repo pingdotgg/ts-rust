@@ -200,8 +200,6 @@ pub struct FormatSpanWorker<'t> {
 }
 
 // Go: format/span.go:188 newFormatSpanWorker
-// PORT: `range_contains_error` is 'static: every caller passes a closure over
-// the file's parse diagnostics (`&'static`) or none.
 pub fn new_format_span_worker<'t>(
     ctx: &Context,
     original_range: TextRange,

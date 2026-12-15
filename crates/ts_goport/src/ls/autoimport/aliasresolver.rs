@@ -13,11 +13,9 @@ use crate::ls::autoimport::prelude::*;
 
 use crate::frontend::core_ext::HasFileName;
 use crate::frontend::module;
-use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
-use crate::frontend::vfs::Fs as _;
 use crate::modulespecifiers::symlinks::KnownSymlinks;
 use crate::program::{AliasResolverProgram, AliasResolverProgramScope};
 use std::cell::Cell;

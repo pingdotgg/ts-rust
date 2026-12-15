@@ -1746,14 +1746,6 @@ pub fn get_dot_accessor(file: Node, position: i32) -> String {
     String::new()
 }
 
-// Go: ls/completions.go:3010 strPtrIsEmpty
-pub fn str_ptr_is_empty(ptr: Option<String>) -> bool {
-    match ptr {
-        None => true,
-        Some(ptr) => ptr.is_empty(),
-    }
-}
-
 // Go: ls/completions.go:3017 strPtrTo
 pub fn str_ptr_to(v: &str) -> Option<String> {
     if v.is_empty() {

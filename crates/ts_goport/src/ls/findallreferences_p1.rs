@@ -1898,9 +1898,10 @@ impl<P: ProgramView> LanguageService<P> {
         references_to_merge: Vec<Vec<Rc<RefCell<SymbolAndEntries>>>>,
     ) -> Vec<Rc<RefCell<SymbolAndEntries>>> {
         let mut result: Vec<Rc<RefCell<SymbolAndEntries>>> = Vec::new();
-        // PERF: Go searches the file list in each compare of the sort.
+        // PERF: Go searches the file list in each compare of the sort. The
+        // first index of a file wins, as in Go `slices.Index`.
         let file_indexes: LazyCell<FxHashMap<Node, i32>, _> = LazyCell::new(|| {
-            let files = program.get_source_files().iter().enumerate();
+            let files = program.get_source_files().iter().enumerate().rev();
             files.map(|(i, file)| (file.root, i as i32)).collect()
         });
         let get_source_file_index_of_entry = |entry: &Rc<RefCell<ReferenceEntry>>| -> i32 {

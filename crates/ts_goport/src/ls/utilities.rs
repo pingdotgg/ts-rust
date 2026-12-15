@@ -5,7 +5,6 @@
 
 use crate::ls::prelude::*;
 
-use crate::ast::SourceFile;
 use crate::spanmap::{Feature, Fidelity};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -1049,23 +1048,6 @@ pub fn get_adjusted_location_for_export_declaration(node: Node, for_rename: bool
         return node.module_specifier();
     }
     Node::NIL
-}
-
-// Go: ls/utilities.go:791 symbolFlagsHaveMeaning
-pub fn symbol_flags_have_meaning(flags: SymbolFlags, meaning: SemanticMeaning) -> bool {
-    if meaning == SemanticMeaning::ALL {
-        return true;
-    }
-    if meaning.intersects(SemanticMeaning::VALUE) {
-        return flags.intersects(SymbolFlags::VALUE);
-    }
-    if meaning.intersects(SemanticMeaning::TYPE) {
-        return flags.intersects(SymbolFlags::TYPE);
-    }
-    if meaning.intersects(SemanticMeaning::NAMESPACE) {
-        return flags.intersects(SymbolFlags::NAMESPACE);
-    }
-    false
 }
 
 // Go: ls/utilities.go:807 getMeaningFromLocation
