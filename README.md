@@ -351,6 +351,9 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
   that project ends. So it can read old or missing output where `tsc` reads new output, or the
   reverse. Often the only difference is the file hashes in the reading project's `.tsbuildinfo`.
   Sometimes it is an error, such as TS2305, TS2307 or TS2322. Add the reference to fix it.
+- Some errors print a private name with a number (`#4@#secret`). `tsc -b` and `tsc -w` check more than
+  one program in a process, and there the number depends on the order of the checks, as in `tsc`. So
+  it can change between runs.
 - In the editor, memory grows slowly during long edit sessions: 3.1 to 4.6 MiB per 1,000 edits in
   our 10,000-edit sessions, where `tsc` grows 2.6 to 2.8. It starts within 10% of `tsc`'s, and from
   about edit 20 it stays below `tsc`'s. After 10,000 edits (two sessions each) it was 232 and 249
