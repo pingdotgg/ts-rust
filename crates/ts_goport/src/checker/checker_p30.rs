@@ -1040,10 +1040,13 @@ impl Checker {
         constraint
     }
 
-    /// Shared rule `depth`: `t` closes a cycle of base constraints that has
-    /// the identity of `t` two times. In Go such a chain is a circularity
-    /// when it starts near the cycle, and from level 10 on it is cut before
-    /// the cycle closes. The answer is always the cut.
+    /// Shared rule `depth`: `t` closes a cycle in which its identity is two
+    /// times. In Go such a chain is a circularity when it starts near the
+    /// cycle, and from level 10 on it is cut before the cycle closes. The
+    /// answer is always the cut.
+    ///
+    /// Not for a cycle with a type parameter: that is an error (TS2313), and
+    /// all its members keep what Go gives them.
     fn is_repeating_constraint_cycle(&mut self, t: TypeId) -> bool {
         let start = self.find_resolution_cycle_start_index(
             TypeSystemEntity::Type(t),
@@ -1052,14 +1055,22 @@ impl Checker {
         let Ok(start) = usize::try_from(start) else {
             return false;
         };
-        self.constraint_cycle = self.constraint_cycle.min(start);
         let identity = self.get_recursion_identity(t);
-        (start + 1..self.type_resolutions.len()).any(|i| {
+        let mut repeats = false;
+        for i in start..self.type_resolutions.len() {
             let entry = self.type_resolutions[i];
-            entry.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
-                && matches!(entry.target, TypeSystemEntity::Type(other)
-                    if self.get_recursion_identity(other) == identity)
-        })
+            match entry.target {
+                TypeSystemEntity::Type(other)
+                    if entry.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+                        && !other.flags().intersects(TypeFlags::TYPE_PARAMETER) =>
+                {
+                    repeats |= i > start && self.get_recursion_identity(other) == identity;
+                }
+                _ => return false,
+            }
+        }
+        self.constraint_cycle = self.constraint_cycle.min(start);
+        repeats
     }
 
     // Go: checker/checker.go:28095 computeBaseConstraint
