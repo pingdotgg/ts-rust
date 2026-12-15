@@ -38,6 +38,7 @@ use std::alloc::{GlobalAlloc, Layout};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 /// The allocator. Use it as `#[global_allocator]`.
 pub struct Alloc;
@@ -215,6 +216,10 @@ struct Pages {
     /// Granules in dirty runs, and how many of them start a `purge`.
     unused: usize,
     purge_at: usize,
+    /// When the last `purge` was.
+    purged: Option<Instant>,
+    /// The granules without memory that came in use since then.
+    refilled: usize,
     /// Granules in large blocks (without `CACHES` also in spans), and the
     /// blocks that were ever asked for.
     large: usize,
@@ -228,6 +233,8 @@ static PAGES: Shared<Pages> = Shared::new(Pages {
     mapped: 0,
     unused: 0,
     purge_at: KEEP,
+    purged: None,
+    refilled: 0,
     large: 0,
     requests: 0,
 });
@@ -305,6 +312,9 @@ impl Pages {
         if len > n {
             self.link(start + n, len - n, dirty);
         }
+        if PURGES && !dirty {
+            self.refilled += n;
+        }
     }
 
     /// Frees `n` granules. They join the free runs beside them.
@@ -326,7 +336,12 @@ impl Pages {
         }
         self.link(start, n, dirty);
         if PURGES && self.unused > self.purge_at {
-            self.purge();
+            // Not again and again for large blocks that live for a moment:
+            // each of them would get new pages from the system.
+            let soon = |last: Instant| last.elapsed() < PAUSE;
+            if self.refilled < PURGE || !self.purged.is_some_and(soon) {
+                self.purge(PURGE);
+            }
         }
     }
 
@@ -411,29 +426,25 @@ impl Pages {
         Some(())
     }
 
-    /// Gives the memory of long dirty runs back to the system, so that a
-    /// language server does not keep the memory of its largest moment. The
-    /// next call is after another 16 MiB, or a sixteenth of the region.
+    /// Gives the memory of dirty runs of `least` or more granules back to the
+    /// system, so that a language server does not keep the memory of its
+    /// largest moment. The next call is after another 16 MiB, or a sixteenth
+    /// of the region.
     // PERF: a check of a project makes at most 3 calls. A language server
     // makes about 2 for each edit, which costs no measurable time. With 64
     // MiB and an eighth, it held 45 MiB more.
     #[cold]
     #[inline(never)]
-    fn purge(&mut self) {
-        for list in list_of(PURGE)..LISTS {
+    fn purge(&mut self, least: usize) {
+        for list in list_of(least)..LISTS {
             let mut run = self.lists[list];
             while !run.is_null() {
-                // SAFETY: a run in a list is free memory. The links are in
-                // its first page and its length in its last page, so these
-                // stay.
+                // SAFETY: a run in a list is free memory. Its first bytes
+                // are the links and its last 8 bytes the length: they stay.
                 unsafe {
                     if (*run).dirty {
-                        let bytes = (*run).len << SHIFT;
-                        let p = run
-                            .cast::<u8>()
-                            .map_addr(|p| (p + 1).next_multiple_of(PAGE));
-                        let end = (run.addr() + bytes - 1) & !(PAGE - 1);
-                        sys::purge(p, end - p.addr());
+                        let ends = size_of::<Run>() + size_of::<usize>();
+                        sys::purge(run.add(1).cast(), ((*run).len << SHIFT) - ends);
                         (*run).dirty = false;
                         self.unused -= (*run).len;
                     }
@@ -442,6 +453,8 @@ impl Pages {
             }
         }
         self.purge_at = self.unused + KEEP.max(self.fresh / 16);
+        self.purged = Some(Instant::now());
+        self.refilled = 0;
     }
 
     /// Makes the block of `old` granules at `start` `new` granules long, if
@@ -468,10 +481,11 @@ impl Pages {
     }
 }
 
-/// Runs of at least this many granules (1 MiB) go back to the system.
+/// Runs of at least this many granules (1 MiB) go back to the system while
+/// the program works.
 const PURGE: usize = (1 << 20) >> SHIFT;
-/// No system has larger pages than this.
-const PAGE: usize = 64 << 10;
+/// The least time between two purges when the memory was in use again.
+const PAUSE: Duration = Duration::from_millis(50);
 
 fn set_kinds(granules: std::ops::Range<usize>, value: usize) {
     for granule in granules {
@@ -547,8 +561,10 @@ fn malloc(size: usize) -> *mut u8 {
 /// # Safety
 ///
 /// `p` came from this allocator and was not freed. Nothing uses it again.
+// `extern "C"`: a call cannot unwind, so its 36,000 callers have no tables for
+// that (54 KB). The compiler does not find it out: `Instant::now` can panic.
 #[inline(never)]
-unsafe fn free(p: *mut u8) {
+unsafe extern "C" fn free(p: *mut u8) {
     // SAFETY: as this function.
     unsafe { small::free(whole(p), kind(granule_of(p)).load(Relaxed) as usize) }
 }
@@ -1057,9 +1073,10 @@ mod small {
 
     /// `free` of a large block, or with a full `list`, or the first one of a
     /// thread.
+    // `extern "C"`: as `super::free`, which then needs no stack.
     #[cold]
     #[inline(never)]
-    unsafe fn free_slow(p: *mut u8, index: usize) {
+    unsafe extern "C" fn free_slow(p: *mut u8, index: usize) {
         if index == LARGE {
             return free_large(p);
         }
@@ -1652,6 +1669,7 @@ mod tests {
         for block in &mut blocks {
             block.realloc(block.layout.size() * 2);
         }
+        std::thread::sleep(PAUSE);
         drop(blocks);
         // They had 360 MiB. Short runs stay, and `purge` waits for `KEEP`.
         let (unused, fresh) = PAGES.with(|pages| (pages.unused, pages.fresh));

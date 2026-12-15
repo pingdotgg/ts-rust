@@ -222,18 +222,24 @@ mod os {
         }
     }
 
-    /// Gives the memory of a range back to the system. The range is committed
-    /// again at once. Returns the part that now reads as zeros.
+    /// Gives the memory of a range back to the system, as far as it has whole
+    /// pages. The range is committed again at once. Returns the part that now
+    /// reads as zeros.
     ///
     /// # Safety
     ///
     /// The range is from `map`, and nothing needs what is in it.
     pub unsafe fn purge(at: usize, len: usize) -> Range<usize> {
-        let mut done = at;
-        while done < at + len {
+        const PAGE: usize = 4096;
+        let (first, end) = (at.next_multiple_of(PAGE), (at + len) & !(PAGE - 1));
+        if first >= end {
+            return at..at;
+        }
+        let mut done = first;
+        while done < end {
             // `VirtualFree` takes only memory that came from one call of
             // `VirtualAlloc`. Each call gave a multiple of 2 MiB.
-            let next = (done + 1).next_multiple_of(2 << 20).min(at + len);
+            let next = (done + 1).next_multiple_of(2 << 20).min(end);
             let p = std::ptr::with_exposed_provenance_mut(done);
             // SAFETY: as this function.
             if unsafe { VirtualFree(p, next - done, MEM_DECOMMIT) } == 0 {
@@ -244,6 +250,6 @@ mod os {
             }
             done = next;
         }
-        at..done
+        first..done
     }
 }
