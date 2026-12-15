@@ -72,7 +72,7 @@ impl Checker {
             let name = self.get_property_name_from_binding_element(e);
             let symbol = self.new_symbol(SymbolFlags::PROPERTY | SymbolFlags::OPTIONAL, &name);
             // Go reads the links (and gives the id) before the right side.
-            self.value_symbol_links.get_by_id(symbol);
+            self.value_symbol_links(symbol);
             let resolved_type = self.get_type_from_binding_element(
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
@@ -180,7 +180,7 @@ impl Checker {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
             // PORT: Go assigns through the links pointer taken before the
             // worker call; re-fetch the record here.
-            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+            self.value_symbol_links(symbol).set_resolved_type(t);
         }
         self.value_symbol_links(symbol).resolved_type()
     }

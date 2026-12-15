@@ -1192,7 +1192,7 @@ impl Checker {
             for attribute in import_attributes_list_p06(node) {
                 let member = self.new_symbol(SymbolFlags::PROPERTY, attribute.name().text());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(member);
+                self.value_symbol_links(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
                 self.value_symbol_links(member).set_resolved_type(resolved_type);

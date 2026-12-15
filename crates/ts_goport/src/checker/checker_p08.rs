@@ -847,10 +847,7 @@ impl Checker {
 
     // Go: checker/checker.go:7271 isReferenced
     pub fn is_referenced(&mut self, symbol: SymbolId) -> bool {
-        !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+        !self.reference_kinds(symbol)
             .is_empty()
     }
 
@@ -967,7 +964,7 @@ impl Checker {
         let mut variable_parents: IndexSet<Node> = IndexSet::new();
         let mut import_clauses: IndexMap<Node, Vec<Node>> = IndexMap::new();
         for local in node.locals().values() {
-            let reference_kinds = self.symbol_reference_links.get(local).reference_kinds;
+            let reference_kinds = self.reference_kinds(local);
             let local_flags = local.flags();
             let local_export_symbol = local.export_symbol();
             if local_flags.intersects(SymbolFlags::TYPE_PARAMETER)
@@ -1110,10 +1107,7 @@ impl Checker {
             return self.every_unreferenced_variable_declaration(&elements);
         }
         let symbol = self.get_symbol_of_declaration(node);
-        if self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+        if self.reference_kinds(symbol)
             .intersects(SymbolFlags::VARIABLE)
         {
             return false;
@@ -1258,10 +1252,7 @@ impl Checker {
     // Go: checker/checker.go:7508 isUnreferencedTypeParameter
     pub fn is_unreferenced_type_parameter(&mut self, type_parameter: Node) -> bool {
         let symbol = self.get_merged_symbol(type_parameter.symbol());
-        !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+        !self.reference_kinds(symbol)
             .intersects(SymbolFlags::TYPE_PARAMETER)
             && !is_identifier_that_starts_with_underscore(type_parameter.name())
     }
@@ -1271,10 +1262,7 @@ impl Checker {
         let nodes = self.renamed_binding_elements_in_types.clone();
         for node in nodes {
             let symbol = self.get_symbol_of_declaration(node);
-            if self
-                .symbol_reference_links
-                .get(symbol)
-                .reference_kinds
+            if self.reference_kinds(symbol)
                 .is_empty()
             {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);

@@ -1425,7 +1425,7 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links.get_by_id(rest_param_symbol);
+            self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
             self.value_symbol_links(rest_param_symbol).set_resolved_type(resolved_type);

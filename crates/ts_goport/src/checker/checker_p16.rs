@@ -939,7 +939,7 @@ impl Checker {
                     self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
                 symbol.set_declarations(alias.declarations());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(symbol);
+                self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
                 self.value_symbol_links(symbol).set_resolved_type(resolved_type);
                 self.alias_symbol_links(alias).set_immediate_target(symbol);

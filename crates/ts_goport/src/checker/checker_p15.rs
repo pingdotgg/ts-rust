@@ -679,7 +679,7 @@ impl Checker {
                     let flags = SymbolFlags::PROPERTY | (left_prop.flags() & SymbolFlags::OPTIONAL);
                     let result = self.new_symbol(flags, left_name);
                     // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                    self.value_symbol_links.get_by_id(result);
+                    self.value_symbol_links(result);
                     // Optimization: avoid calculating the union type if spreading into the exact same type.
                     // This is common, e.g. spreading one options bag into another where the bags have the
                     // same type, or have properties which overlap. If the unions are large, it may turn out
@@ -883,7 +883,7 @@ impl Checker {
                     };
                 let result = self.new_symbol_ex(flags, prop.name(), check_flags);
                 // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                self.value_symbol_links.get_by_id(result);
+                self.value_symbol_links(result);
                 if is_setonly_accessor {
                     let undefined_type = self.undefined_type;
                     self.value_symbol_links(result).set_resolved_type(undefined_type);
@@ -944,7 +944,7 @@ impl Checker {
             };
         let result = self.new_symbol_ex(flags, prop.name(), check_flags);
         // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-        self.value_symbol_links.get_by_id(result);
+        self.value_symbol_links(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
             self.value_symbol_links(result).set_resolved_type(undefined_type);

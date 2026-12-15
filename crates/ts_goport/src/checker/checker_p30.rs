@@ -1321,7 +1321,7 @@ impl Checker {
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
         }
-        self.symbol_reference_links.get(target).reference_kinds |= SymbolFlags::ALL;
+        self.add_reference_kinds(target, SymbolFlags::ALL);
     }
 
     // Go: checker/checker.go:28337 expandSignatureParametersWithTupleMembers

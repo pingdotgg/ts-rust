@@ -879,7 +879,7 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
-        self.symbol_reference_links.get(symbol).reference_kinds |= meaning;
+        self.add_reference_kinds(symbol, meaning);
     }
 
     // Go: checker/checker.go:1570 getRequiresScopeChangeCache

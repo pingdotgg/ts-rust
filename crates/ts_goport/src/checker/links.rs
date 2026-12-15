@@ -125,6 +125,26 @@ fn find_or_add<T: LinkRecord>(heap: &Bump, links: ValueSymbolLinks) -> T {
     T::from_bits(record.bits())
 }
 
+impl MembersAndExportsLinks {
+    /// Go `links[kind]`.
+    #[must_use]
+    pub fn table(self, kind: MembersOrExportsResolutionKind) -> SymbolTable {
+        if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
+            self.exports()
+        } else {
+            self.members()
+        }
+    }
+
+    pub fn set_table(self, kind: MembersOrExportsResolutionKind, table: SymbolTable) {
+        if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
+            self.set_exports(table);
+        } else {
+            self.set_members(table);
+        }
+    }
+}
+
 impl ValueSymbolLinks {
     // Go: checker/types.go:203 getNameType
     #[inline]

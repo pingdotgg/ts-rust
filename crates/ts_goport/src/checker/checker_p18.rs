@@ -250,8 +250,8 @@ impl Checker {
         symbol: SymbolId,
         resolution_kind: MembersOrExportsResolutionKind,
     ) -> SymbolTable {
-        let kind = resolution_kind.0 as usize;
-        if self.members_and_exports_links.get(symbol)[kind].is_nil() {
+        let links = self.members_and_exports_links(symbol);
+        if links.table(resolution_kind).is_nil() {
             let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
             let mut early_symbols = symbol.exports();
             if !is_static {
@@ -259,7 +259,7 @@ impl Checker {
             } else if symbol.flags().intersects(SymbolFlags::MODULE) {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
-            self.members_and_exports_links.get(symbol)[kind] = early_symbols;
+            links.set_table(resolution_kind, early_symbols);
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -295,9 +295,9 @@ impl Checker {
                 }
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
-            self.members_and_exports_links.get(symbol)[kind] = combined;
+            links.set_table(resolution_kind, combined);
         }
-        self.members_and_exports_links.get(symbol)[kind]
+        links.table(resolution_kind)
     }
 
     // Go: checker/checker.go:16413 lateBindMember
@@ -341,7 +341,7 @@ impl Checker {
         if self.linked_symbol(decl).is_nil() {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
-            self.symbol_node_links.get(decl).resolved_symbol = decl.symbol();
+            self.link_symbol(decl, decl.symbol());
             let decl_name = if is_binary_expression(decl) {
                 decl.left()
             } else {

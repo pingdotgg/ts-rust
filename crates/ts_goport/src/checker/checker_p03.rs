@@ -281,7 +281,7 @@ impl Checker {
             // Set first as a guard, not a need: `get_relation_errors` checks a file only
             // when `type_checked` is false, and every rule passes this file, which is
             // already type checked here.
-            self.source_file_links.get(source_file).effect_checked = true;
+            self.source_file_links(source_file).effect_checked = true;
             crate::effect::after_check_source_file(ctx, self, source_file);
         }
         if self.is_canceled() {
@@ -650,7 +650,7 @@ impl Checker {
             i += 1;
         }
         // Go (#4825) replaces the set so its storage is freed.
-        self.source_file_links.get(context).deferred_nodes = IndexSet::default();
+        self.source_file_links(context).deferred_nodes = IndexSet::default();
     }
 
     // Go: checker/checker.go:2570 checkDeferredNode
