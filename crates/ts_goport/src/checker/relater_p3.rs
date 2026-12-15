@@ -1393,8 +1393,7 @@ pub struct Relater {
 const MAYBE_KEYS_SCAN_LIMIT: usize = 16;
 
 // PORT: perf. A set that grew past this capacity is dropped when the stack
-// becomes small again, because hashbrown never shrinks and `clear` costs time
-// in its capacity.
+// becomes small again, because `clear` costs time in its capacity.
 const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
@@ -1432,9 +1431,11 @@ impl Relater {
         self.maybe_keys.push(key);
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
-            self.maybe_keys_set.extend(self.maybe_keys.iter().copied());
+            for &key in &self.maybe_keys {
+                self.maybe_keys_set.insert(key, ());
+            }
         } else if len > MAYBE_KEYS_SCAN_LIMIT {
-            self.maybe_keys_set.insert(key);
+            self.maybe_keys_set.insert(key, ());
         }
         self.debug_check_maybe_keys();
     }

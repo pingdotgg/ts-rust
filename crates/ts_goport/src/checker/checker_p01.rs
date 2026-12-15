@@ -15,7 +15,7 @@ use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
-use goport_cell::map::HMap;
+use goport_cell::map::{HMap, HSet};
 use goport_cell::once::LazyLock;
 
 // Go: checker/checker.go:53 TypeSystemEntity
@@ -136,10 +136,17 @@ pub struct EnumRelationKey {
 // CachedTypeKey
 
 // Go: checker/checker.go:149 CachedTypeKey
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedTypeKey {
     pub kind: CachedTypeKind,
     pub type_id: TypeId,
+}
+
+impl FlatKey for CachedTypeKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        mix(u64::from(self.kind.0 as u32) << 32 | u64::from(self.type_id.bits()))
+    }
 }
 
 // NarrowedTypeKey
@@ -167,11 +174,18 @@ pub struct UnionOfUnionKey {
 // CachedSignatureKey
 
 // Go: checker/checker.go:174 CachedSignatureKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct CachedSignatureKey {
     pub sig: SignatureId,
     /// Type list key or one of the special keys below
     pub key: CacheHashKey,
+}
+
+impl FlatKey for CachedSignatureKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        mix(self.key.lo ^ u64::from(self.sig.bits()))
+    }
 }
 
 // PORT: Go `CacheHashKey(xxh3.HashString128(s))`. A streaming xxh3 hash of
@@ -797,15 +811,12 @@ impl ActiveMapperCache {
     }
 }
 
-// PORT: perf. `FlatMap` indexes by the low bits of the hash, and type ids
-// are dense, so the id is multiplied by the 64-bit golden ratio and the high
-// half is folded down to mix the low bits. The nil id is the empty-slot
-// marker; `FlatMap` keeps that key in its side slot.
+// PORT: perf. The nil id is the empty-slot marker; `FlatMap` keeps that key
+// in its side slot.
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        let x = u64::from(self.bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        x ^ (x >> 32)
+        mix(u64::from(self.bits()))
     }
 }
 
@@ -813,8 +824,7 @@ impl FlatKey for TypeId {
 impl FlatKey for Name {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        let x = u64::from(self.id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        x ^ (x >> 32)
+        mix(u64::from(self.id()))
     }
 }
 
@@ -920,9 +930,9 @@ pub struct Checker {
     pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
-    pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
-    pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+    pub subtype_reduction_cache: FxHashMap<CacheHashKey, Vec<TypeId>>,
+    pub cached_types: FlatMap<CachedTypeKey, TypeId>,
+    pub cached_signatures: FlatMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
@@ -935,7 +945,7 @@ pub struct Checker {
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
-    pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
+    pub applicable_index_infos: FlatMap<(u32, TypeId), IndexInfoId>,
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
@@ -944,7 +954,7 @@ pub struct Checker {
     pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
     pub reverse_homomorphic_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
     pub iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes>,
-    pub marker_types: FxHashSet<TypeId>,
+    pub marker_types: HSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashSet<SymbolId>,
     // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
     pub constructor_or_function_checked: FxHashSet<SymbolId>,
@@ -966,7 +976,7 @@ pub struct Checker {
     /// nothing adds names to the globals table or removes them.
     pub globals_complete: bool,
     pub tuple_types: CacheKeyMap<TypeId>,
-    pub union_types: FxHashMap<CacheHashKey, TypeId>,
+    pub union_types: CacheKeyMap<TypeId>,
     pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
@@ -1404,23 +1414,23 @@ impl Checker {
             unique_es_symbol_types: FxHashMap::default(),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            subtype_reduction_cache: CacheKeyMap::default(),
-            cached_types: FxHashMap::default(),
-            cached_signatures: FxHashMap::default(),
+            subtype_reduction_cache: FxHashMap::default(),
+            cached_types: FlatMap::default(),
+            cached_signatures: FlatMap::default(),
             undefined_properties: FxHashMap::default(),
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
-            applicable_index_infos: FxHashMap::default(),
+            applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             reverse_mapped_cache: FxHashMap::default(),
             reverse_homomorphic_mapped_cache: FxHashMap::default(),
             iteration_types_cache: FxHashMap::default(),
-            marker_types: FxHashSet::default(),
+            marker_types: HSet::new(),
             resolving_explicit_type_of_symbol: FxHashSet::default(),
             constructor_or_function_checked: FxHashSet::default(),
             undefined_symbol: SymbolId::NIL,
@@ -1435,7 +1445,7 @@ impl Checker {
             global_spelling_suggestions: FxHashMap::default(),
             globals_complete: false,
             tuple_types: CacheKeyMap::default(),
-            union_types: FxHashMap::default(),
+            union_types: CacheKeyMap::default(),
             union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
             type_order: Default::default(),

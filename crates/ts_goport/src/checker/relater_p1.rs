@@ -91,40 +91,11 @@ pub fn as_recursion_id<T: Into<RecursionId>>(value: T) -> RecursionId {
     value.into()
 }
 
-/// Hasher for maps keyed by `CacheHashKey`. The key is already an xxh3 hash
-/// and `CacheHashKey` hashes only its low half, so that half is the map hash
-/// as is. Iteration order differs from `FxHashMap`, so use it only for maps
-/// that no code iterates.
-#[derive(Clone, Copy, Default)]
-pub struct CacheKeyHasher(u64);
-
-impl std::hash::Hasher for CacheKeyHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value;
-    }
-
-    // Only reached if a key other than `CacheHashKey` is used.
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-}
-
-type CacheKeyBuildHasher = std::hash::BuildHasherDefault<CacheKeyHasher>;
-
-/// A map keyed by `CacheHashKey` that hashes with `CacheKeyHasher`.
-pub type CacheKeyMap<V> =
-    hashbrown::HashMap<CacheHashKey, V, CacheKeyBuildHasher, hashbrown::Shared>;
+/// A map keyed by `CacheHashKey`.
+pub type CacheKeyMap<V> = FlatMap<CacheHashKey, V>;
 
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
-// low half as is (the same bits `CacheKeyHasher` uses).
+// low half as is.
 impl FlatKey for CacheHashKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -139,7 +110,7 @@ impl FlatKey for CacheHashKey {
 // key (`'g'`, with type references) stays Go's xxh3 hash. Go's xxh3 keys
 // collide with a chance of about 2^-128; plain keys here never do.
 /// Go `getRelationKey` result: the key of a `Relation` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelationKey {
     /// A key without generic type references, as its key bytes.
     Plain(PlainRelationKey),
@@ -149,7 +120,7 @@ pub enum RelationKey {
 
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
@@ -193,19 +164,25 @@ fn fold_mul(x: u64, y: u64) -> u64 {
     (p >> 64) as u64 ^ p as u64
 }
 
-// Only for `RelationKeySet`: `CacheKeyHasher` takes one `u64` as the hash.
-impl std::hash::Hash for RelationKey {
+/// The key that no pair has: it marks an empty slot of `FlatMap`.
+impl Default for RelationKey {
+    fn default() -> Self {
+        RelationKey::Plain(PlainRelationKey::default())
+    }
+}
+
+impl FlatKey for RelationKey {
     #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        state.write_u64(match self {
+    fn flat_hash(&self) -> u64 {
+        match self {
             RelationKey::Plain(key) => key.flat_hash(),
             RelationKey::Generic(key) => key.lo,
-        });
+        }
     }
 }
 
 /// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet = hashbrown::HashSet<RelationKey, CacheKeyBuildHasher, hashbrown::Shared>;
+pub type RelationKeySet = FlatMap<RelationKey, ()>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;
@@ -347,7 +324,7 @@ pub struct Relation {
     // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
     // assignable results. Each was a cache miss in `plain`. The templates of
     // a mapped type have ids side by side.
-    templates: FxHashMap<(u32, u32), TemplateResults>,
+    templates: FlatMap<(u32, u32), TemplateResults>,
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
 }
@@ -373,8 +350,7 @@ impl Relation {
     #[inline]
     fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
         let word = (source.id(), target.id() / 64);
-        let results = self.templates.entry(word).or_default();
-        (results, 1 << (target.id() % 64))
+        (self.templates.at(word), 1 << (target.id() % 64))
     }
 
     /// Stores that `source` failed against the template literal type

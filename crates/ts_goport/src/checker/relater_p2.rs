@@ -1118,7 +1118,7 @@ impl Checker {
 
     // Go: checker/relater.go:1462 isMarkerType
     pub fn is_marker_type(&self, t: TypeId) -> bool {
-        self.marker_types.contains(&t)
+        self.marker_types.contains(t)
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers

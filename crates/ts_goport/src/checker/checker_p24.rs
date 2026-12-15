@@ -1920,21 +1920,17 @@ impl Checker {
 
     // Go: checker/checker.go:22687 popActiveMapper
     pub fn pop_active_mapper(&mut self) {
-        // PORT: clearing costs time in the map capacity, so a mostly empty
-        // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<V>(map: &mut CacheKeyMap<V>) {
-            if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = CacheKeyMap::default();
-            } else if !map.is_empty() {
-                map.clear();
-            }
-        }
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
         let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        // The same rule on `plain`, when it has keys that were not recorded.
         cache.clear_plain(true);
-        drop_or_clear(&mut cache.aliased);
+        // The same rule as for `plain` with keys that were not recorded.
+        let aliased = &mut cache.aliased;
+        if aliased.capacity() > 256 && aliased.len() < aliased.capacity() / 8 {
+            *aliased = CacheKeyMap::default();
+        } else {
+            aliased.clear();
+        }
     }
 
     // Go: checker/checker.go:22697 findActiveMapper
@@ -1959,9 +1955,7 @@ impl Checker {
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
             cache.clear_plain(false);
-            if !cache.aliased.is_empty() {
-                cache.aliased.clear();
-            }
+            cache.aliased.clear();
         }
     }
 

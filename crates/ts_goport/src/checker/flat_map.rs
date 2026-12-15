@@ -1,7 +1,8 @@
-//! PORT: perf. Not in Go. A small open-addressing hash map for hot checker
-//! caches: `Relation::plain_wide` and `Relation::generic`,
-//! `ActiveMapperCache::plain`, `InstantiationMap`, `InferenceStack::top` and
-//! `Checker::string_literal_types`.
+//! PORT: perf. Not in Go. A small open-addressing hash map for the hot caches
+//! of the checker: the results of a `Relation`, `Checker::instantiations` and
+//! the other tables that find a type by its content, `Checker::cached_types`
+//! and `InferenceStack::top`. An `FxHashMap` runs code that does not know its
+//! types (`crates/vendor`), so a lookup costs more there.
 //! `InferenceState::visited` has its own map of this kind
 //! (`InferenceVisitedMap`).
 //!
@@ -12,17 +13,35 @@
 //!
 //! `K::default()` marks an empty slot. A real key equal to `K::default()` is
 //! kept in a side slot. `remove` uses backward-shift deletion, so the map
-//! never needs tombstones. There is no iteration, so its layout cannot change
-//! any output.
+//! never needs tombstones. No code of the compiler iterates such a map, so its
+//! layout cannot change any output.
 //!
 //! The API is the subset of `std::collections::HashMap` that the users need,
 //! with the same signatures, so a type alias can switch a map back to
 //! hashbrown for an A/B run.
 
+use goport_cell::list::Word;
+
 /// A key for `FlatMap`. `flat_hash` must be well mixed in its low bits,
 /// because the table index is `flat_hash() & (capacity - 1)`.
 pub trait FlatKey: Copy + Eq + Default {
     fn flat_hash(&self) -> u64;
+}
+
+/// Mixes all bits of `x` into the low bits.
+// The 64-bit golden ratio. The product has the bits of `x` in its high half.
+#[inline]
+#[must_use]
+pub fn mix(x: u64) -> u64 {
+    let x = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^ (x >> 32)
+}
+
+impl<A: Word + Eq + Default, B: Word + Eq + Default> FlatKey for (A, B) {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        mix(u64::from(self.0.to_bits()) << 32 | u64::from(self.1.to_bits()))
+    }
 }
 
 /// Growth load: the table grows before more than
@@ -42,7 +61,6 @@ pub struct FlatMap<K, V> {
     zero: Option<V>,
 }
 
-#[allow(clippy::len_without_is_empty)]
 impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     /// An empty map that holds `n` keys before it grows, like
     /// `HashMap::with_capacity`. It has the smallest power-of-two slot count
@@ -88,37 +106,52 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         }
     }
 
+    #[inline]
+    #[must_use]
+    pub fn contains(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
     /// Inserts or overwrites. Returns the old value, like `HashMap::insert`.
     #[inline]
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         if key == K::default() {
             return self.zero.replace(value);
         }
-        if !self.slots.is_empty() {
-            let max_used = self.max_used();
-            let mask = self.slots.len() - 1;
-            let mut i = (key.flat_hash() as usize) & mask;
-            loop {
-                let slot = &mut self.slots[i];
-                if slot.0 == key {
-                    return Some(std::mem::replace(&mut slot.1, value));
-                }
-                if slot.0 == K::default() {
-                    if self.used < max_used {
-                        *slot = (key, value);
-                        self.used += 1;
-                        return None;
-                    }
-                    break;
-                }
-                i = (i + 1) & mask;
-            }
+        let (i, new) = self.place(key);
+        let old = std::mem::replace(&mut self.slots[i].1, value);
+        (!new).then_some(old)
+    }
+
+    /// Go `m[key]` to write to: an absent key gets `V::default()`.
+    #[inline]
+    pub fn at(&mut self, key: K) -> &mut V {
+        if key == K::default() {
+            return self.zero.get_or_insert_default();
         }
-        // The key is absent and the table is empty or full to its load.
-        self.grow();
-        self.insert_absent(key, value);
-        self.used += 1;
-        None
+        let (i, _) = self.place(key);
+        &mut self.slots[i].1
+    }
+
+    /// The slot of `key`, and whether `key` is new there.
+    fn place(&mut self, key: K) -> (usize, bool) {
+        if self.used == self.max_used() {
+            self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = (key.flat_hash() as usize) & mask;
+        loop {
+            let slot = &mut self.slots[i];
+            if slot.0 == key {
+                return (i, false);
+            }
+            if slot.0 == K::default() {
+                slot.0 = key;
+                self.used += 1;
+                return (i, true);
+            }
+            i = (i + 1) & mask;
+        }
     }
 
     /// Removes a key. Returns its value, like `HashMap::remove`.
@@ -176,6 +209,18 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         self.used + usize::from(self.zero.is_some())
     }
 
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The values in the order of the slots, only for tests.
+    pub fn values(&self) -> impl Iterator<Item = V> + '_ {
+        let used = self.slots.iter().filter(|slot| slot.0 != K::default());
+        self.zero.into_iter().chain(used.map(|slot| slot.1))
+    }
+
     /// Removes all keys and keeps the allocation.
     pub fn clear(&mut self) {
         if self.used != 0 {
@@ -197,33 +242,17 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         self.slots.len() * MAX_LOAD_NUM / MAX_LOAD_DEN
     }
 
-    /// Doubles the slot count and puts every key back.
-    #[cold]
-    fn grow(&mut self) {
-        self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
-    }
-
     /// Moves every key to a new table of `new_len` slots.
     #[cold]
     fn rehash(&mut self, new_len: usize) {
         let old = std::mem::replace(&mut self.slots, empty_slots(new_len));
-        for &(k, v) in &*old {
-            if k != K::default() {
-                self.insert_absent(k, v);
+        self.used = 0;
+        for &(key, value) in &*old {
+            if key != K::default() {
+                let (i, _) = self.place(key);
+                self.slots[i].1 = value;
             }
         }
-    }
-
-    /// Writes a key that is not in `slots` into its first empty slot. The
-    /// caller keeps `used` and makes sure an empty slot exists.
-    #[inline]
-    fn insert_absent(&mut self, key: K, value: V) {
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        while self.slots[i].0 != K::default() {
-            i = (i + 1) & mask;
-        }
-        self.slots[i] = (key, value);
     }
 }
 

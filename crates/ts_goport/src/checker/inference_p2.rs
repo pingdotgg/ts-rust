@@ -1545,8 +1545,12 @@ impl Checker {
     }
 
     // Go: checker/inference.go:1634 isSkipDirectInferenceNode
+    // PERF: each checked expression asks, and the set is empty outside the
+    // language service.
+    #[inline(always)]
     pub fn is_skip_direct_inference_node(&self, node: Node) -> bool {
-        self.skip_direct_inference_nodes.contains(&node)
+        !self.skip_direct_inference_nodes.is_empty()
+            && self.skip_direct_inference_nodes.contains(&node)
     }
 }
 
