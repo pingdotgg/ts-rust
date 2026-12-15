@@ -127,9 +127,9 @@ impl Checker {
         if state == ExhaustiveState::UNKNOWN {
             let frame = self.begin();
             // Indicate resolution is in process
-            self.set_unfinished(slot, ExhaustiveState::COMPUTING);
+            self.set_unfinished_cycle(slot, ExhaustiveState::COMPUTING);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
-            state = self.get(slot);
+            state = self.get_result(slot);
             if state == ExhaustiveState::COMPUTING {
                 state = if is_exhaustive {
                     ExhaustiveState::TRUE

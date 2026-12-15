@@ -118,6 +118,6 @@ pub fn declaration_mentions(symbol: SymbolId, mark: &str) -> bool {
     })
 }
 
-pub(crate) fn get_package_json_directory(sf: Node) -> String {
+pub fn get_package_json_directory(sf: Node) -> String {
     get_source_file_meta_data(&source_file_info(sf).path()).package_json_directory
 }

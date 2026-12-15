@@ -2454,7 +2454,8 @@ type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
             let a = c.create_tuple_type(&[twins[0], types[0]]);
             let b = c.create_tuple_type(&[twins[1], types[1]]);
             let mut twin_orders = FxHashSet::default();
-            for seed in 0..8 {
+            // All seeds can give one order by chance.
+            for seed in 0..64 {
                 c.fixed.shared_rules.type_order = true;
                 c.fixed.shared_rules.scramble = seed;
                 assert!(c.compare_types(a, b) < 0 && c.compare_types(b, a) > 0);

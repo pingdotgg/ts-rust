@@ -56,7 +56,7 @@ jobs:
           cargo run --locked --quiet -p ts_ast_codegen -- check crates/ts_goport/src/astdata/syntax_kind.rs
           cargo run --locked --quiet -p ts_ast_codegen -- check-ast crates/ts_goport/src/ast/ast_generated.rs
       # The packages of the revision quality step (candidate.sh): 0 warnings.
-      - run: cargo clippy --locked -p ts_goport -p goport_core -p goport_util -p goport_lsproto --all-targets -- -D warnings
+      - run: cargo clippy --locked -p ts_goport -p goport_core -p goport_util -p goport_lsproto -p goport_cell --all-targets -- -D warnings
 
   test:
     name: test (${{ matrix.runner }})
@@ -200,6 +200,12 @@ jobs:
           WASM_OPT: none
       # `npm test` runs `node --test test/*.test.mjs`, with the #83 repro in test/tsc.test.mjs.
       - name: Package tests
+        working-directory: npm/wasm
+        run: npm test
+      # The same with the settings that ship: the size profile, its own toolchain and wasm-opt.
+      - name: Build the module that ships
+        run: scripts/wasm/build.sh
+      - name: Package tests of the module that ships
         working-directory: npm/wasm
         run: npm test
       # The wasm-only Rust tests, in Node: release_checker in crates/ts_wasm, and the WASI case

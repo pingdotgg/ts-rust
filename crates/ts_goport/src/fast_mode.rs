@@ -254,16 +254,18 @@ pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) && !store() {
         return 4;
     }
-    static CORES: OnceLock<(usize, usize)> = OnceLock::new();
-    let (cores, for_repeated_work) = *CORES.get_or_init(|| {
+    static CORES: OnceLock<(usize, bool)> = OnceLock::new();
+    let (cores, shared) = *CORES.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, Into::into);
-        let share = if threads_share_cores() {
-            cores / 2
-        } else {
-            cores * 3 / 4
-        };
-        (cores, share)
+        (cores, threads_share_cores())
     });
+    count_for(size, cores, shared)
+}
+
+/// `checker_count` on a machine with `cores` hardware threads. `shared`: two
+/// of them share a core.
+fn count_for(size: Size, cores: usize, shared: bool) -> usize {
+    let for_repeated_work = if shared { cores / 2 } else { cores * 3 / 4 };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
     cores.min(16).min(useful).min(filled).max(4)
@@ -280,7 +282,7 @@ fn threads_share_cores() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::blank_flags;
+    use super::{Size, blank_flags, count_for};
 
     fn owned(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| (*arg).to_string()).collect()
@@ -292,6 +294,34 @@ mod tests {
         let mut args = owned(args);
         let taken = blank_flags(&mut args, build);
         (args, taken)
+    }
+
+    /// The count follows the cores, the files and the repeated work.
+    #[test]
+    fn checker_count_follows_the_machine_and_the_program() {
+        let size = |source_files, source_nodes, declaration_nodes| Size {
+            source_files,
+            source_nodes,
+            declaration_nodes,
+        };
+        // Many declarations for each source node: one checker for each core
+        // or for 3 of 4 vCPUs. 201 files fill 7 checkers.
+        let small = size(201, 2_000, 60_000);
+        for (cores, shared, count) in [
+            (2, true, 4),
+            (8, true, 4),
+            (8, false, 6),
+            (12, true, 6),
+            (16, true, 7),
+            (16, false, 7),
+        ] {
+            assert_eq!(count_for(small, cores, shared), count, "{cores} {shared}");
+        }
+        // Few declarations: one for each thread, at most 16.
+        let large = size(5_000, 10_000_000, 500_000);
+        assert_eq!(count_for(large, 12, true), 12);
+        assert_eq!(count_for(large, 64, false), 16);
+        assert_eq!(count_for(size(7, 100, 60_000), 64, false), 4);
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept

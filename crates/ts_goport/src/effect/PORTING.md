@@ -78,7 +78,7 @@ and "Types" sections and follow them. This file adds the Effect rules.
   back as empty, so neither checks a file again: only the text differs. Where
   nil and `[]` change the compare after a round trip (the override lists and
   `skipLeadingPath`), the port keeps them apart as Go
-  (`configraw::clone_effect_options`, `etscore::SlicePtr`).
+  (`etscore::Origin`, `etscore::SlicePtr`).
 
 ## Go shim -> Rust
 
@@ -248,7 +248,7 @@ of the same names. `checker_integration.rs` is the Effect-owned Go shim
   no ids. The port gives none there either, as Go.
 - The lists `allowedUnstableApis` and `allowedExperimentalApis` can be absent or
   empty: Go writes a root `[]` to build info, and its `cloneEffectOptions`
-  (through `extends`) drops it (`configraw.rs`, `empty_to_nil`).
+  (through `extends`) drops it (`etscore::Origin::Extends`).
 - Dead Go branches are left out with a note: the `IndexSignature` case of
   `typeNodeMentionsReplacedParameter` and of `collectDeclarationProvenance`
   (an index signature has function-like data, so an earlier branch takes it).

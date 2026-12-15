@@ -6,7 +6,8 @@ import { tsc } from "../node.js";
 
 try {
     const { exitCode } = await tsc(process.argv.slice(2), {
-        env: process.env,
+        // A plain object: Deno cannot send `process.env` to a worker.
+        env: { ...process.env },
         // Not `process.stdout.isTTY`: opening `process.stdout` on a pipe
         // makes the pipe non-blocking (see node-worker.js `streamTo`).
         tty: isatty(1),
