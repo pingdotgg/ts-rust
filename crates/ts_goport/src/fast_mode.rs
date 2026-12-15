@@ -207,8 +207,8 @@ pub fn store_workers() -> usize {
 /// Tests of the store: how a pass takes its files. `rev`, a seed, or `@` and
 /// the path of a list: the pass checks only the files with these names, in
 /// this order.
-pub fn store_order() -> String {
-    std::env::var("GOPORT_STORE_ORDER").unwrap_or_default()
+pub fn store_order() -> Option<String> {
+    std::env::var("GOPORT_STORE_ORDER").ok()
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.

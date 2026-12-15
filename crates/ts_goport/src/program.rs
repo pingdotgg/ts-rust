@@ -33,6 +33,7 @@ use std::{
 };
 
 mod fast_check;
+mod file_queue;
 mod go_frontend;
 pub mod ls_program;
 

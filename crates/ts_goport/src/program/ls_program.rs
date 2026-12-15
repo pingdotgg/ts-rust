@@ -1052,7 +1052,7 @@ impl SplitInputs {
             .unzip();
         let weights = get_checker_association_weights(&base_weights, &import_counts);
         let weights = weights.into_iter().map(|weight| weight as u64).collect();
-        let split = Split::new(weights, &self.imports(redirect), checker_count);
+        let split = Split::new(weights, self.imports(redirect), checker_count);
         (split.checkers(), Some(split))
     }
 }
