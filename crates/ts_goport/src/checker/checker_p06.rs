@@ -488,7 +488,7 @@ impl Checker {
                             let error_info = new_diagnostic_for_node(
                                 type_node,
                                 diag::Named_property_0_of_types_1_and_2_are_not_identical,
-                                args![self.symbol_to_string(prop), type_name1, type_name2],
+                                args![self.symbol_to_string(prop), &type_name1, &type_name2],
                             );
                             let t_name = self.type_to_string(t);
                             self.add_diagnostic(new_diagnostic_chain(

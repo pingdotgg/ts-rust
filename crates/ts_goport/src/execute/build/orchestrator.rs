@@ -1189,7 +1189,8 @@ impl Orchestrator {
         pool: Option<PrefetchPool>,
     ) -> Option<BuildInfoPrefetch> {
         let num_routines = usize::try_from(self.num_routines()).unwrap_or(0);
-        if num_routines < 2
+        if cfg!(target_family = "wasm")
+            || num_routines < 2
             || self.opts.command.build_options.force.is_true()
             || !is_wrapped_os_fs(&self.opts.sys.fs())
         {

@@ -18,6 +18,7 @@ use crate::diagnostics::Message;
 use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::module::cache::{SharedMap, key_hash};
 use crate::frontend::prelude::*;
+use crate::switch::OfThreads;
 use goport_cell::once::{LazyLock, OnceLock};
 use goport_util::json_struct;
 
@@ -1023,7 +1024,7 @@ impl InfoCacheEntry {
 pub struct InfoCache {
     cache: RefCell<FxHashMap<Path, Arc<InfoCacheEntry>>>,
     /// The entries of all threads of the load that runs now.
-    shared: RefCell<Option<Arc<SharedInfoCache>>>,
+    shared: RefCell<Option<OfThreads<SharedInfoCache>>>,
     /// What only the parse workers of an earlier load read (`end_load`). `range`
     /// and `contains_key` do not see it, nor `shared`: `get` makes the entry of
     /// this cache.
@@ -1080,7 +1081,7 @@ impl Clone for InfoCache {
 impl InfoCache {
     /// Starts the part of this thread in a load whose threads share `shared`.
     // PORT: not in Go.
-    pub fn share(&self, shared: Arc<SharedInfoCache>) {
+    pub fn share(&self, shared: OfThreads<SharedInfoCache>) {
         *self.shared.borrow_mut() = Some(shared);
     }
 
@@ -1238,7 +1239,7 @@ mod info_cache_tests {
     fn set_keeps_a_pending_read_as_the_first_entry() {
         let cache = new_info_cache("/p", true);
         let load = |file_name: &str, entry: Arc<InfoCacheEntry>| {
-            let shared = Arc::new(SharedInfoCache::default());
+            let shared = OfThreads::new(SharedInfoCache::default());
             cache.share(shared.clone());
             let worker = new_info_cache("/p", true);
             worker.share(shared);

@@ -7,7 +7,6 @@
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
-#![allow(clippy::missing_panics_doc)]
 
 use crate::atom::Atom;
 use crate::heap::{Bump, NIL, raw, units};
@@ -178,6 +177,10 @@ impl<V: Word> NameMap<V> {
     /// Puts `n` entries, each with another name, into a new map. It takes
     /// only the memory of these entries, so the next `set` of a new name
     /// copies them. The map can be the first `BYTES` of a larger object.
+    ///
+    /// # Panics
+    ///
+    /// When the map is not new.
     pub fn fill(self, heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) {
         let map = self.0;
         assert!(raw::load64(map, LEN) == 0, "the map is not new");

@@ -2,7 +2,6 @@
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
-#![allow(clippy::missing_panics_doc)]
 
 use crate::heap::{self, Bump, raw};
 use std::marker::PhantomData;
@@ -404,6 +403,11 @@ impl<T: Word> Column<T> {
         self.object
     }
 
+    /// Value `i`.
+    ///
+    /// # Panics
+    ///
+    /// When there is no value `i`.
     #[inline(always)]
     #[must_use]
     pub fn get(self, i: usize) -> T {

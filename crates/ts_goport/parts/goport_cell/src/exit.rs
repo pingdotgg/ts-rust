@@ -1,7 +1,7 @@
 //! The end of a process that holds much memory, on Linux.
 
 #![allow(unsafe_code)]
-// The number of an open file is small and not negative.
+// The child gets the number of a file as a pointer.
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 use libc::{c_int, c_uint, c_void};

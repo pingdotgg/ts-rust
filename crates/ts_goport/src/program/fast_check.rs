@@ -29,6 +29,7 @@ pub(super) struct Split {
     kept: Vec<usize>,
     /// The work of each program file.
     weights: Vec<u64>,
+    threads: Threads,
 }
 
 impl Split {
@@ -55,6 +56,7 @@ impl Split {
                 queues,
                 kept,
                 weights,
+                threads: Threads::default(),
             };
         }
         let share = weights.iter().sum::<u64>() / count as u64 + 1;
@@ -109,6 +111,7 @@ impl Split {
             queues,
             kept,
             weights,
+            threads: Threads::default(),
         }
     }
 
