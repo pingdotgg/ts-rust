@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/service_not_as_class.go ServiceNotAsClass
 pub static SERVICE_NOT_AS_CLASS: Rule = Rule {
     name: "serviceNotAsClass",
-    group: "style",
-    description: "Warns when Context.Service is used as a variable instead of a class declaration",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377056],
     run: run_service_not_as_class,
 };

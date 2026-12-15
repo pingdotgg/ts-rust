@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/effect_fn_opportunity.go EffectFnOpportunity
 pub static EFFECT_FN_OPPORTUNITY: Rule = Rule {
     name: "effectFnOpportunity",
-    group: "style",
-    description: "Suggests using Effect.fn for functions that return an Effect",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377047],
     run: run_effect_fn_opportunity,
 };

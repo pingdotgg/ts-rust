@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/prefer_unsafe_constructor.go PreferUnsafeConstructor
 pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
     name: "preferUnsafeConstructor",
-    group: "antipattern",
-    description: "Suggests replacing Effect.runSync of a pure effect constructor with the synchronous *Unsafe variant exported by the same module",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377109],
     run: run_prefer_unsafe_constructor,
 };

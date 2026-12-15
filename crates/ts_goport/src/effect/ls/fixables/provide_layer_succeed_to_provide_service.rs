@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/provide_layer_succeed_to_provide_service.go:12 ProvideLayerSucceedToProvideServiceFix
 pub static PROVIDE_LAYER_SUCCEED_TO_PROVIDE_SERVICE_FIX: Fixable = Fixable {
-    name: "provideLayerSucceedToProvideService",
-    description: "Replace an inline single-service layer with direct service provision",
-    // Go: tsdiag.Effect_0_provides_this_inline_single_service_layer_directly_effect_provideLayerSucceedToProvideService
     error_codes: &[377124],
     fix_ids: &["provideLayerSucceedToProvideService_fix"],
     run: run_provide_layer_succeed_to_provide_service_fix,

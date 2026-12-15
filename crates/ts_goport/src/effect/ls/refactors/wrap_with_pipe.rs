@@ -6,9 +6,6 @@ use crate::ls::CodeAction;
 
 // Go: refactors/wrap_with_pipe.go:9 WrapWithPipe
 pub static WRAP_WITH_PIPE: Refactor = Refactor {
-    name: "wrapWithPipe",
-    description: "Wrap with pipe",
-    kind: "rewrite.effect.wrapWithPipe",
     run: run_wrap_with_pipe,
 };
 

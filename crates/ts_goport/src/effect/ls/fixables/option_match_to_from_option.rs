@@ -11,9 +11,6 @@ use crate::prelude::*;
 
 // Go: fixables/option_match_to_from_option.go:13 OptionMatchToFromOptionFix
 pub static OPTION_MATCH_TO_FROM_OPTION_FIX: Fixable = Fixable {
-    name: "optionMatchToFromOption",
-    description: "Replace Option.match or an Option tag conditional with Effect.fromOption",
-    // Go: tsdiag.Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_Option_tag_conditional_effect_optionMatchToFromOption
     error_codes: &[377118],
     fix_ids: &["optionMatchToFromOption_fix"],
     run: run_option_match_to_from_option_fix,

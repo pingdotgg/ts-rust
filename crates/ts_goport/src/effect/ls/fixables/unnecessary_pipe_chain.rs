@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/unnecessary_pipe_chain.go:13 UnnecessaryPipeChainFix
 pub static UNNECESSARY_PIPE_CHAIN_FIX: Fixable = Fixable {
-    name: "unnecessaryPipeChain",
-    description: "Rewrite as single pipe call",
-    // Go: tsdiag.This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unnecessaryPipeChain
     error_codes: &[377015],
     fix_ids: &["unnecessaryPipeChain_fix"],
     run: run_unnecessary_pipe_chain_fix,

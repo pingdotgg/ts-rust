@@ -11,8 +11,6 @@ use crate::ls::prelude::*;
 /// genFunctionStar provides a completion for `gen(function*(){})` when dot-accessing
 /// an object that has a callable `gen` property (e.g., `Effect.gen`, `Micro.gen`).
 pub static GEN_FUNCTION_STAR: Completion = Completion {
-    name: "genFunctionStar",
-    description: "Provides gen(function*(){}) completion when accessing an object with a callable gen property",
     run: run_gen_function_star,
 };
 

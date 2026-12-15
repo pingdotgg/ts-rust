@@ -14,9 +14,6 @@ use crate::prelude::*;
 
 // Go: refactors/write_tag_class_accessors.go:17 WriteTagClassAccessors
 pub static WRITE_TAG_CLASS_ACCESSORS: Refactor = Refactor {
-    name: "writeTagClassAccessors",
-    description: "Implement Service accessors",
-    kind: "rewrite.effect.writeTagClassAccessors",
     run: run_write_tag_class_accessors,
 };
 

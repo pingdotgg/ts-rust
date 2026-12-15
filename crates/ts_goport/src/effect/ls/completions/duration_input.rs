@@ -11,8 +11,6 @@ use crate::ls::prelude::*;
 /// (containing template literals with "nanos" text), it offers snippet completions
 /// for all 8 duration units.
 pub static DURATION_INPUT: Completion = Completion {
-    name: "durationInput",
-    description: "Provides duration unit completions inside Duration string literals",
     run: run_duration_input,
 };
 

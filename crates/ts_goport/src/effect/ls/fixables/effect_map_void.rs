@@ -8,9 +8,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/effect_map_void.go:11 EffectMapVoidFix
 pub static EFFECT_MAP_VOID_FIX: Fixable = Fixable {
-    name: "effectMapVoid",
-    description: "Replace with Effect.asVoid",
-    // Go: tsdiag.This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_directly_effect_effectMapVoid
     error_codes: &[377018],
     fix_ids: &["effectMapVoid_fix"],
     run: run_effect_map_void_fix,

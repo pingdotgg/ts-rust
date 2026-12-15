@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// other branch.
 pub static CATCH_CONDITIONAL_REFAIL_TO_CATCH_IF: Rule = Rule {
     name: "catchConditionalRefailToCatchIf",
-    group: "style",
-    description: "Suggests Effect.catchIf, Effect.catchCauseIf, or Effect.catchTag for conditional catch handlers that re-fail their untouched input",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377116],
     run: run_catch_conditional_refail_to_catch_if,
 };

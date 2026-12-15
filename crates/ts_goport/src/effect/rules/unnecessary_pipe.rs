@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// arguments and suggests removing the unnecessary pipe wrapper.
 pub static UNNECESSARY_PIPE: Rule = Rule {
     name: "unnecessaryPipe",
-    group: "style",
-    description: "Removes pipe calls with no arguments",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377013],
     run: run_unnecessary_pipe,
 };

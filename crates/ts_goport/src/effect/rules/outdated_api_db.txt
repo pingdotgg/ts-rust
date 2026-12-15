@@ -1,0 +1,337 @@
+# Go `EffectModuleMigrationDb` (Effect-TS/tsgo internal/rules/outdated_api_db.go):
+# what Effect v4 did with each API of Effect v3. A line is the name of an API
+# and, after a tab, the text of Go `migrationHintText` for it. An API with no
+# text is the same in v4. parts/goport_util/build.rs packs the lines with a tab.
+# Common APIs (in both v3 and v4, unchanged)
+acquireRelease
+acquireUseRelease
+addFinalizer
+all
+andThen
+annotateCurrentSpan
+annotateLogs
+annotateSpans
+as
+asSome
+asVoid
+cached
+cachedInvalidateWithTTL
+cachedWithTTL
+catch
+catchIf
+catchTag
+catchTags
+clockWith
+currentParentSpan
+currentSpan
+delay
+die
+ensuring
+eventually
+exit
+fail
+failCause
+failCauseSync
+failSync
+fiberId
+filter
+filterMap
+filterOrElse
+filterOrFail
+flatMap
+flatten
+flip
+fn
+fnUntraced
+forEach
+forever
+forkIn
+forkScoped
+gen
+ignore
+interrupt
+interruptible
+interruptibleMask
+isEffect
+isFailure
+isSuccess
+linkSpans
+log
+logDebug
+logError
+logFatal
+logInfo
+logTrace
+logWarning
+logWithLevel
+makeLatch	Use Latch.make instead of Effect.makeLatch.
+makeSemaphore	Use Semaphore.make instead of Effect.makeSemaphore.
+makeSpan
+makeSpanScoped
+map
+mapBoth
+mapError
+match
+matchCause
+matchCauseEffect
+matchEffect
+never
+onError
+onExit
+onInterrupt
+option
+orDie
+orElseSucceed
+promise
+provide
+provideService
+provideServiceEffect
+race
+raceAll
+raceFirst
+repeat
+repeatOrElse
+replicate
+replicateEffect
+request
+retry
+retryOrElse
+runCallback
+runFork
+runPromise
+runPromiseExit
+runSync
+runSyncExit
+sandbox
+schedule
+scheduleFrom
+scope
+scoped
+scopedWith
+serviceOption
+sleep
+spanAnnotations
+spanLinks
+succeed
+succeedNone
+succeedSome
+suspend
+sync
+tap
+tapDefect
+tapError
+tapErrorTag
+timed
+timeout
+timeoutOption
+tracer
+try
+tryPromise
+uninterruptible
+uninterruptibleMask
+updateService
+useSpan
+void
+when
+whileLoop
+withConcurrency
+withExecutionPlan
+withLogSpan
+withParentSpan
+withSpan
+withSpanScoped
+withTracer
+withTracerEnabled
+withTracerTiming
+yieldNow
+zip
+zipWith
+# Renamed APIs (v3 name → v4 name)
+catchAll	Renamed to catch.
+catchAllCause	Renamed to catchCause.
+catchAllDefect	Renamed to catchDefect.
+catchSome	Use Effect.catchIf instead. Note: the API shape changed from returning Option<Effect> to taking a predicate and handler separately.
+catchSomeCause	Use Effect.catchCauseIf instead. Note: the API shape changed from returning Option<Effect> to taking a predicate and handler separately.
+ensureErrorType	Renamed to satisfiesErrorType.
+ensureRequirementsType	Renamed to satisfiesServicesType.
+ensureSuccessType	Renamed to satisfiesSuccessType.
+fork	Renamed to forkChild.
+forkDaemon	Renamed to forkDetach.
+scopeWith	Renamed to scopedWith.
+serviceOptional	Renamed to serviceOption.
+tapErrorCause	Renamed to tapCause.
+# APIs that are unchanged between v3 and v4 (post-fix from commit 0154667)
+annotateLogsScoped
+awaitAllChildren
+bind
+bindTo
+Do
+let
+partition
+validate
+# Removed APIs
+catchSomeDefect	Use Effect.catchDefect or Effect.matchCause to handle specific defects.
+forkAll	Fork effects individually with Effect.forEach and Effect.forkChild, or use Effect.all with concurrency options.
+forkWithErrorHandler	Fork the effect with Effect.forkChild and observe the fiber result via Fiber.join or Fiber.await.
+Tag	Use Context.Service instead of Effect.Tag.
+Service	Use Context.Service instead of Effect.Service.
+runtime	Runtime has been removed in Effect v4. Use Effect.context to grab services and then run using Effect.runPromiseWith.
+bindAll	Use Effect.gen instead of Effect.bindAll.
+EffectTypeId	EffectTypeId has been removed in Effect v4.
+acquireReleaseInterruptible	Use Effect.acquireRelease instead.
+allSuccesses	Use Effect.all with the { mode: 'either' } option and filter successes.
+allWith	Use Effect.all with options instead.
+allowInterrupt	Use Effect.yieldNow instead.
+ap	Use Effect.map and Effect.flatMap to apply functions instead.
+asSomeError	Use Effect.mapError(Option.some) instead.
+async	Renamed to callback. Note: in v4 the callback receives a Scheduler as 'this' context.
+asyncEffect	Use Effect.suspend combined with Effect.promise instead.
+blocked	The request batching API has been reworked in Effect v4.
+cacheRequestResult	The request batching API has been reworked in Effect v4.
+cachedFunction	Use Effect.cached or implement caching with a Ref instead.
+cause	Use Effect.matchCause or Effect.sandbox to access the cause.
+checkInterruptible	Interruption checking has been removed in Effect v4.
+clock	Use Effect.clockWith instead.
+configProviderWith	ConfigProvider access has been reworked in Effect v4.
+console	Use Effect.consoleWith or the Console service directly.
+consoleWith	Console access has been reworked in Effect v4.
+context
+contextWith
+contextWithEffect	Use Effect.flatMap with service access instead.
+custom	Use Effect.suspend or Effect.sync to create custom effects.
+daemonChildren	Use Effect.forkDetach to fork detached fibers instead.
+descriptor	Fiber descriptor access has been removed in Effect v4.
+descriptorWith	Fiber descriptor access has been removed in Effect v4.
+dieMessage	Use Effect.die(new Error(message)) instead.
+dieSync	Use Effect.die with a lazily evaluated value instead.
+diffFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+disconnect	Fiber disconnect has been removed in Effect v4.
+dropUntil	Use Array.dropUntil and Effect.forEach instead.
+dropWhile	Use Array.dropWhile and Effect.forEach instead.
+either	Renamed to result. Note: returns Result.Result<A, E> instead of Either<E, A>. Use the Result module to work with the result.
+ensuringChild	Use Effect.onExit to manage child fiber cleanup instead.
+ensuringChildren	Use Effect.onExit to manage child fiber cleanup instead.
+every	Use Effect.forEach with a predicate check instead.
+exists	Use Effect.forEach with a predicate check instead.
+fiberIdWith	Use Effect.fiberId instead.
+filterEffectOrElse	Use Effect.filterOrElse with an effectful predicate instead.
+filterEffectOrFail	Use Effect.filterOrFail with an effectful predicate instead.
+filterOrDie	Use Effect.filterOrFail and Effect.orDie instead.
+filterOrDieMessage	Use Effect.filterOrFail and Effect.orDie instead.
+finalizersMask	Finalizer masking has been removed in Effect v4.
+findFirst
+firstSuccessOf
+flipWith	Use Effect.flip combined with the desired transformation instead.
+fromFiber	Use Fiber.join instead.
+fromFiberEffect	Use Effect.flatMap with Fiber.join instead.
+fromNullable	Use Effect.suspend with null checks instead.
+functionWithSpan	Use Effect.withSpan instead.
+getFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+getRuntimeFlags	Runtime flags have been removed in Effect v4.
+head	Use Array.head and Effect.flatMap instead.
+if	Use Effect.when instead of Effect.if.
+ignoreLogged	Logging configuration has been reworked in Effect v4.
+inheritFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+interruptWith	Use Effect.interrupt instead.
+intoDeferred	Use Deferred.complete instead.
+iterate	Use Effect.whileLoop or recursion with Effect.suspend instead.
+labelMetrics	Metric labeling has been reworked in Effect v4.
+labelMetricsScoped	Metric labeling has been reworked in Effect v4.
+liftPredicate	Use Effect.filterOrFail instead.
+linkSpanCurrent	Use Effect.linkSpans instead.
+locally	FiberRef.locally has been removed. Use Effect.provideService with Context.Reference instead.
+locallyScoped	FiberRef.locally has been removed. Use Effect.provideService with Context.Reference instead.
+locallyScopedWith	FiberRef.locally has been removed. Use Effect.provideService with Context.Reference instead.
+locallyWith	FiberRef.locally has been removed. Use Effect.provideService with Context.Reference instead.
+logAnnotations	Use Effect.annotateLogs instead.
+loop	Use Effect.whileLoop or recursion with Effect.suspend instead.
+mapAccum	Use Effect.gen with a mutable accumulator instead.
+mapErrorCause	Use Effect.sandbox and Effect.mapError instead.
+mapInputContext	Use Effect.provide with a layer instead.
+merge	Use Effect.match or Effect.exit instead.
+mergeAll	Use Effect.forEach with a mutable accumulator instead.
+metricLabels	Metric labeling has been reworked in Effect v4.
+negate	Use Effect.map with boolean negation instead.
+none	Use Effect.filterOrFail or Effect.option instead.
+once	Use Effect.cached instead.
+optionFromOptional	Use Effect.option instead.
+orDieWith	Use Effect.orDie or Effect.mapError combined with Effect.orDie instead.
+orElse	Use Effect.catch or Effect.matchEffect instead.
+orElseFail	Use Effect.mapError instead.
+parallelErrors	Use Effect.all with concurrency options instead.
+parallelFinalizers	Finalizer ordering configuration has been removed in Effect v4.
+patchFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+patchRuntimeFlags	Runtime flags have been removed in Effect v4.
+raceWith	Use Effect.race or Effect.raceFirst instead.
+random	Use Effect.randomWith instead.
+randomWith	Random access has been reworked in Effect v4.
+reduce	Use Effect.forEach with a mutable accumulator or Effect.gen instead.
+reduceEffect	Use Effect.forEach with a mutable accumulator or Effect.gen instead.
+reduceRight	Use Effect.forEach with a mutable accumulator or Effect.gen instead.
+reduceWhile	Use Effect.gen with early return instead.
+repeatN	Use Effect.repeat with a schedule instead.
+runRequestBlock	The request batching API has been reworked in Effect v4.
+scheduleForked	Use Effect.schedule combined with Effect.forkChild instead.
+sequentialFinalizers	Finalizer ordering configuration has been removed in Effect v4.
+serviceConstants	Service helpers have been removed. Use Context.Service and yield* to access services.
+serviceFunction	Service helpers have been removed. Use Context.Service and yield* to access services.
+serviceFunctionEffect	Service helpers have been removed. Use Context.Service and yield* to access services.
+serviceFunctions	Service helpers have been removed. Use Context.Service and yield* to access services.
+serviceMembers	Service helpers have been removed. Use Context.Service and yield* to access services.
+setFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+step	The request batching API has been reworked in Effect v4.
+summarized	Use Effect.gen to capture before/after state instead.
+supervised	Supervision has been reworked in Effect v4.
+tagMetrics	Metric labeling has been reworked in Effect v4.
+tagMetricsScoped	Metric labeling has been reworked in Effect v4.
+takeUntil	Use Array.takeUntil and Effect.forEach instead.
+takeWhile	Use Array.takeWhile and Effect.forEach instead.
+tapBoth	Use Effect.tap and Effect.tapError instead.
+timedWith	Use Effect.timed instead.
+timeoutFail	Use Effect.timeout combined with Effect.catchTag for TimeoutException instead.
+timeoutFailCause	Use Effect.timeout combined with Effect.sandbox instead.
+timeoutTo	Use Effect.timeoutOption and Effect.map instead.
+tracerWith	Use Effect.tracer instead.
+transplant	Fiber transplanting has been removed in Effect v4.
+transposeMapOption	Use Effect.map with Option operations instead.
+transposeOption	Use Effect.option instead.
+tryMap	Use Effect.map inside Effect.try instead.
+tryMapPromise	Use Effect.tryPromise instead.
+unless	Use Effect.when with a negated condition instead.
+unlessEffect	Use Effect.when with a negated effectful condition instead.
+unsafeMakeLatch	Use Effect.makeLatch instead.
+unsafeMakeSemaphore	Use Effect.makeSemaphore instead.
+unsandbox	Use Effect.catchCause instead.
+updateFiberRefs	FiberRef has been replaced by Context.Reference in Effect v4.
+using	Use Effect.scoped instead.
+validateAll	Use Effect.all with { mode: 'validate' } instead.
+validateFirst	Use Effect.all with { mode: 'validate' } instead.
+validateWith	Use Effect.all with { mode: 'validate' } instead.
+whenEffect	Use Effect.when with an effectful condition via Effect.flatMap instead.
+whenFiberRef	FiberRef has been replaced by Context.Reference in Effect v4.
+whenLogLevel	Log level checking has been reworked in Effect v4.
+whenRef	Use Ref.get and Effect.when instead.
+withClock	Clock configuration has been reworked in Effect v4.
+withClockScoped	Clock configuration has been reworked in Effect v4.
+withConfigProvider	ConfigProvider configuration has been reworked in Effect v4.
+withConfigProviderScoped	ConfigProvider configuration has been reworked in Effect v4.
+withConsole	Console configuration has been reworked in Effect v4.
+withConsoleScoped	Console configuration has been reworked in Effect v4.
+withEarlyRelease	Use Effect.scoped with manual resource management instead.
+withFiberRuntime	Renamed to withFiber. Note: in v4, only the Fiber is provided (not the full FiberRuntime with status). The callback receives (fiber: Fiber<unknown, unknown>) instead of (fiber: FiberRuntime<A, E>, status: FiberStatus).
+withMaxOpsBeforeYield	Use Context.Reference for MaxOpsBeforeYield configuration instead.
+withMetric	Metric configuration has been reworked in Effect v4.
+withRandom	Random configuration has been reworked in Effect v4.
+withRandomFixed	Random configuration has been reworked in Effect v4.
+withRandomScoped	Random configuration has been reworked in Effect v4.
+withRequestBatching	Request batching configuration has been reworked in Effect v4.
+withRequestCache	Request caching configuration has been reworked in Effect v4.
+withRequestCaching	Request caching configuration has been reworked in Effect v4.
+withRuntimeFlagsPatch	Runtime flags have been removed in Effect v4.
+withRuntimeFlagsPatchScoped	Runtime flags have been removed in Effect v4.
+withScheduler	Use Context.Reference for Scheduler configuration instead.
+withSchedulingPriority	Scheduling priority configuration has been removed in Effect v4.
+withTracerScoped	Use Effect.withTracer instead.
+withUnhandledErrorLogLevel	Use Context.Reference for UnhandledLogLevel configuration instead.
+zipLeft	Use Effect.tap instead of Effect.zipLeft.
+zipRight	Use Effect.andThen instead of Effect.zipRight.

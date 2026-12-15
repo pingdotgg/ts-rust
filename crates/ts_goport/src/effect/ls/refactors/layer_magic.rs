@@ -21,9 +21,6 @@ use crate::prelude::*;
 
 // Go: refactors/layer_magic.go:17 LayerMagic
 pub static LAYER_MAGIC: Refactor = Refactor {
-    name: "layerMagic",
-    description: "Layer Magic",
-    kind: "rewrite.effect.layerMagic",
     run: run_layer_magic,
 };
 

@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/catch_all_to_map_error.go CatchAllToMapError
 pub static CATCH_ALL_TO_MAP_ERROR: Rule = Rule {
     name: "catchAllToMapError",
-    group: "style",
-    description: "Suggests using Effect.mapError instead of Effect.catch + Effect.fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377010],
     run: run_catch_all_to_map_error,
 };

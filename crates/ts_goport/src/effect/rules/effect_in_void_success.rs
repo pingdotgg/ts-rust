@@ -12,10 +12,7 @@ use crate::prelude::*;
 /// an Effect type, this likely means a nested Effect<Effect<...>> that won't be executed.
 pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
     name: "effectInVoidSuccess",
-    group: "antipattern",
-    description: "Detects nested Effects in void success channels that may cause unexecuted effects",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377020],
     run: run_effect_in_void_success,
 };

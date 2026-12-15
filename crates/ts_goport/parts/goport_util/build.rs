@@ -7,6 +7,8 @@
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `scanner.bin`: the tables of `src/scanner_util/identifier_tables.rs` and
 //!   `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
+//!   `src/effect/rules/outdated_api_db.rs`.
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
@@ -45,6 +47,7 @@ fn main() {
     pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
     pack_unicode_tables();
     pack_scanner_tables();
+    pack_outdated_apis();
     pack_norm_tables();
     if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
         pack_libs();
@@ -210,6 +213,13 @@ fn ranges(table: impl Iterator<Item = (u32, u32, u32)>) -> Vec<(u32, u32)> {
         }
     }
     ranges
+}
+
+fn pack_outdated_apis() {
+    let table = String::from_utf8(read_source("effect/rules/outdated_api_db.txt"));
+    let table = table.expect("UTF-8");
+    let lines: Vec<&str> = table.lines().filter(|line| line.contains('\t')).collect();
+    write_out("outdated_apis.bin", &pack(lines.join("\n").as_bytes()));
 }
 
 fn pack_norm_tables() {

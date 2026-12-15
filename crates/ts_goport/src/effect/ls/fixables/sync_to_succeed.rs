@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/sync_to_succeed.go:11 SyncToSucceedFix
 pub static SYNC_TO_SUCCEED_FIX: Fixable = Fixable {
-    name: "syncToSucceed",
-    description: "Replace Effect.sync with Effect.succeed",
-    // Go: tsdiag.Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed
     error_codes: &[377103],
     fix_ids: &["syncToSucceed_fix"],
     run: run_sync_to_succeed_fix,

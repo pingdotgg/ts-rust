@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/strict_effect_provide.go StrictEffectProvide
 pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
     name: "strictEffectProvide",
-    group: "antipattern",
-    description: "Warns when using Effect.provide with layers outside of application entry points",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377032],
     run: run_strict_effect_provide,
 };

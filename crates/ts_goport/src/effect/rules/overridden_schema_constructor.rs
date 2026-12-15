@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/overridden_schema_constructor.go OverriddenSchemaConstructor
 pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR: Rule = Rule {
     name: "overriddenSchemaConstructor",
-    group: "correctness",
-    description: "Prevents overriding constructors in Schema classes which breaks decoding behavior",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377044],
     run: run_overridden_schema_constructor,
 };

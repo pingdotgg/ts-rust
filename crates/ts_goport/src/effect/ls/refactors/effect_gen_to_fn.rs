@@ -15,9 +15,6 @@ use crate::prelude::*;
 
 // Go: refactors/effect_gen_to_fn.go:13 EffectGenToFn
 pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
-    name: "effectGenToFn",
-    description: "Convert to Effect.fn",
-    kind: "rewrite.effect.effectGenToFn",
     run: run_effect_gen_to_fn,
 };
 

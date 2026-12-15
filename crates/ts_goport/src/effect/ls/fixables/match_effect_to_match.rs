@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/match_effect_to_match.go:11 MatchEffectToMatchFix
 pub static MATCH_EFFECT_TO_MATCH_FIX: Fixable = Fixable {
-    name: "matchEffectToMatch",
-    description: "Replace Effect.matchEffect with Effect.match and unwrap Effect.succeed handlers",
-    // Go: tsdiag.Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers_effect_matchEffectToMatch
     error_codes: &[377125],
     fix_ids: &["matchEffectToMatch_fix"],
     run: run_match_effect_to_match_fix,

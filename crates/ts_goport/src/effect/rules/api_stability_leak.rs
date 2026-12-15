@@ -20,10 +20,7 @@ use crate::prelude::*;
 /// expose experimental types. Experimental exports impose no restriction.
 pub static API_STABILITY_LEAK: Rule = Rule {
     name: "apiStabilityLeak",
-    group: "maintainers",
-    description: "Reports exported APIs whose public surface exposes a less stable type",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377137, 377138],
     run: check_api_stability_leaks,
 };

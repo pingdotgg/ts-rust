@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/run_of_exit_to_run_exit.go RunOfExitToRunExit
 pub static RUN_OF_EXIT_TO_RUN_EXIT: Rule = Rule {
     name: "runOfExitToRunExit",
-    group: "style",
-    description: "Suggests using Effect.runPromiseExit instead of passing Effect.exit to Effect.runPromise",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377123],
     run: run_run_of_exit_to_run_exit,
 };

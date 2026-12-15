@@ -13,10 +13,7 @@ use crate::prelude::*;
 // Supports both V3 and V4, default severity suggestion.
 pub static LEAKING_REQUIREMENTS: Rule = Rule {
     name: "leakingRequirements",
-    group: "antipattern",
-    description: "Detects implementation services leaked in service methods",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377041],
     run: run_leaking_requirements,
 };

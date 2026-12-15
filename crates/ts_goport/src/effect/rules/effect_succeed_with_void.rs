@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// EffectSucceedWithVoid suggests using Effect.void instead of Effect.succeed(undefined) or Effect.succeed(void 0).
 pub static EFFECT_SUCCEED_WITH_VOID: Rule = Rule {
     name: "effectSucceedWithVoid",
-    group: "style",
-    description: "Suggests using Effect.void instead of Effect.succeed(undefined) or Effect.succeed(void 0)",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377016],
     run: run_effect_succeed_with_void,
 };

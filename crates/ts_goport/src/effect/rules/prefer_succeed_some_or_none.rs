@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Effect.succeed calls that directly wrap Option.none or Option.some.
 pub static PREFER_SUCCEED_SOME_OR_NONE: Rule = Rule {
     name: "preferSucceedSomeOrNone",
-    group: "style",
-    description: "Suggests using Effect.succeedNone or Effect.succeedSome instead of wrapping Option.none or Option.some with Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377117],
     run: run_prefer_succeed_some_or_none,
 };

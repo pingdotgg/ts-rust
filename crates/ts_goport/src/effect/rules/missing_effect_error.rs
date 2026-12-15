@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/missing_effect_error.go MissingEffectError
 pub static MISSING_EFFECT_ERROR: Rule = Rule {
     name: "missingEffectError",
-    group: "correctness",
-    description: "Detects Effect values with unhandled error types",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377003],
     run: run_missing_effect_error,
 };

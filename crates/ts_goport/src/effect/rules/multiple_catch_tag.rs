@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static MULTIPLE_CATCH_TAG: Rule = Rule {
     name: "multipleCatchTag",
-    group: "style",
-    description: "Suggests collapsing consecutive Effect.catchTag transformations into a single Effect.catchTags call when semantics stay equivalent",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377092],
     run: run_multiple_catch_tag,
 };

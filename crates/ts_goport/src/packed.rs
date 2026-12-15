@@ -10,6 +10,9 @@
 /// The identifier and case tables of `scanner_util.rs`, packed.
 pub static SCANNER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scanner.bin"));
 
+/// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
+pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
+
 /// The bytes of `packed`: their number (4 bytes, little endian) and a raw
 /// deflate stream.
 #[cfg(not(target_family = "wasm"))]

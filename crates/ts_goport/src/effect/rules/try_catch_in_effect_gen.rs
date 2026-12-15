@@ -10,10 +10,7 @@ use crate::prelude::*;
 // and suggests using Effect's error handling mechanisms instead.
 pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
     name: "tryCatchInEffectGen",
-    group: "antipattern",
-    description: "Discourages try/catch in Effect generators in favor of Effect error handling",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377012],
     run: run_try_catch_in_effect_gen,
 };

@@ -11,9 +11,6 @@ use crate::prelude::*;
 
 // Go: fixables/catch_tag_to_catch_reason.go:12 CatchTagToCatchReasonFix
 pub static CATCH_TAG_TO_CATCH_REASON_FIX: Fixable = Fixable {
-    name: "catchTagToCatchReason",
-    description: "Replace hand-rolled reason dispatch with Effect.catchReason or Effect.catchReasons",
-    // Go: tsdiag.Branching_on_0_reason_tag_inside_Effect_1_hand_rolls_reason_dispatch_use_Effect_catchReason_or_Effect_catchReasons_which_re_fail_unmatched_reasons_automatically_effect_catchTagToCatchReason
     error_codes: &[377110],
     fix_ids: &["catchTagToCatchReason_fix"],
     run: run_catch_tag_to_catch_reason_fix,

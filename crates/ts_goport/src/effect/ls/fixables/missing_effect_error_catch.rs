@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/missing_effect_error_catch.go:19 MissingEffectErrorCatchFix
 pub static MISSING_EFFECT_ERROR_CATCH_FIX: Fixable = Fixable {
-    name: "missingEffectErrorCatch",
-    description: "Catch all errors with Effect.catch/catchAll",
-    // Go: tsdiag.Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError
     error_codes: &[377003],
     fix_ids: &[
         "missingEffectError_catch",

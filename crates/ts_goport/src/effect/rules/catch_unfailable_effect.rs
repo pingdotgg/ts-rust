@@ -21,10 +21,7 @@ static CATCH_FUNCTIONS: [ExportMember; 6] = [
 /// to an Effect whose error type is never, meaning the handler will never trigger.
 pub static CATCH_UNFAILABLE_EFFECT: Rule = Rule {
     name: "catchUnfailableEffect",
-    group: "antipattern",
-    description: "Warns when using error handling on Effects that never fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377009],
     run: run_catch_unfailable_effect,
 };

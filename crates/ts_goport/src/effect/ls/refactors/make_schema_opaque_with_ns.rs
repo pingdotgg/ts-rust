@@ -12,9 +12,6 @@ use crate::prelude::*;
 
 // Go: refactors/make_schema_opaque_with_ns.go:12 MakeSchemaOpaqueWithNs
 pub static MAKE_SCHEMA_OPAQUE_WITH_NS: Refactor = Refactor {
-    name: "makeSchemaOpaqueWithNs",
-    description: "Make Schema opaque with namespace",
-    kind: "rewrite.effect.makeSchemaOpaqueWithNs",
     run: run_make_schema_opaque_with_ns,
 };
 

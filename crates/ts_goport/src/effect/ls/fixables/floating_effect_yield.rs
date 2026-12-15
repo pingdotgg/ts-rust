@@ -9,10 +9,6 @@ use crate::prelude::*;
 // Go: fixables/floating_effect_yield.go:14 FloatingEffectYieldFix
 /// FloatingEffectYieldFix yields a floating Effect when it occurs in an Effect generator.
 pub static FLOATING_EFFECT_YIELD_FIX: Fixable = Fixable {
-    name: "floatingEffectYield",
-    description: "Add yield* statement",
-    // Go: tsdiag.This_Effect_value_is_neither_yielded_nor_used_in_an_assignment_effect_floatingEffect,
-    // tsdiag.This_Effect_able_0_value_is_neither_yielded_nor_assigned_to_a_variable_effect_floatingEffect
     error_codes: &[377001, 377058],
     fix_ids: &["floatingEffectYield_fix"],
     run: run_floating_effect_yield_fix,

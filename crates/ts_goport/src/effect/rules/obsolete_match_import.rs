@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static OBSOLETE_MATCH_IMPORT: Rule = Rule {
     name: "obsoleteMatchImport",
-    group: "correctness",
-    description: "Warns when importing @effect/match in projects targeting Effect v4, where Match is included directly in the effect package",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377129],
     run: run_obsolete_match_import,
 };

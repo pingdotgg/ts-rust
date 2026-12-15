@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// EffectGenUsesAdapter warns when using the deprecated adapter parameter in Effect.gen.
 pub static EFFECT_GEN_USES_ADAPTER: Rule = Rule {
     name: "effectGenUsesAdapter",
-    group: "antipattern",
-    description: "Warns when using the deprecated adapter parameter in Effect.gen",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377027],
     run: run_effect_gen_uses_adapter,
 };

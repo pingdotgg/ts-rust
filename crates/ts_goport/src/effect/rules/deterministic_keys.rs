@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// follow a deterministic, location-based naming convention.
 pub static DETERMINISTIC_KEYS: Rule = Rule {
     name: "deterministicKeys",
-    group: "style",
-    description: "Enforces deterministic naming for service/tag/error identifiers based on class names",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377049],
     run: run_deterministic_keys,
 };

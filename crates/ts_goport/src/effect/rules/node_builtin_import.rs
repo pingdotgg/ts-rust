@@ -496,10 +496,7 @@ fn lookup_module_alternative(
 
 pub static NODE_BUILTIN_IMPORT: Rule = Rule {
     name: "nodeBuiltinImport",
-    group: "effectNative",
-    description: "Warns when importing Node.js built-in modules that have Effect-native counterparts",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377057],
     run: run_node_builtin_import,
 };

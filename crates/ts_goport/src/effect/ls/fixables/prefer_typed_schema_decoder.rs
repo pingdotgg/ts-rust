@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/prefer_typed_schema_decoder.go:12 PreferTypedSchemaDecoderFix
 pub static PREFER_TYPED_SCHEMA_DECODER_FIX: Fixable = Fixable {
-    name: "preferTypedSchemaDecoder",
-    description: "Replace the unknown-input Schema decoder with its typed variant",
-    // Go: tsdiag.This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_checking_instead_of_discarding_the_input_type_through_1_effect_preferTypedSchemaDecoder
     error_codes: &[377112],
     fix_ids: &["preferTypedSchemaDecoder_fix"],
     run: run_prefer_typed_schema_decoder_fix,

@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/extends_native_error.go ExtendsNativeError
 pub static EXTENDS_NATIVE_ERROR: Rule = Rule {
     name: "extendsNativeError",
-    group: "effectNative",
-    description: "Warns when a class directly extends the native Error class",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377055],
     run: run_extends_native_error,
 };

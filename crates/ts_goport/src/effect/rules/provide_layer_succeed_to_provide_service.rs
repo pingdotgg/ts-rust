@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PROVIDE_LAYER_SUCCEED_TO_PROVIDE_SERVICE: Rule = Rule {
     name: "provideLayerSucceedToProvideService",
-    group: "style",
-    description: "Suggests providing inline Layer.succeed and Layer.effect services directly",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377124],
     run: run_provide_layer_succeed_to_provide_service,
 };

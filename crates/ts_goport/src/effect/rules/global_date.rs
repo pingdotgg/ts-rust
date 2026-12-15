@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules.GlobalDate
 pub static GLOBAL_DATE: Rule = Rule {
     name: "globalDate",
-    group: "effectNative",
-    description: "Warns when using Date.now() or new Date() outside Effect generators instead of Clock/DateTime",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377066, 377068],
     run: run_global_date_rule,
 };
@@ -24,10 +21,7 @@ fn run_global_date_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // Go: rules.GlobalDateInEffect
 pub static GLOBAL_DATE_IN_EFFECT: Rule = Rule {
     name: "globalDateInEffect",
-    group: "effectNative",
-    description: "Warns when using Date.now() or new Date() inside Effect generators instead of Clock/DateTime",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377067, 377069],
     run: run_global_date_in_effect_rule,
 };

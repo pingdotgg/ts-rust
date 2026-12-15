@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/redundant_schema_tag_identifier.go:15 RedundantSchemaTagIdentifierRemoveIdentifierFix
 pub static REDUNDANT_SCHEMA_TAG_IDENTIFIER_REMOVE_IDENTIFIER_FIX: Fixable = Fixable {
-    name: "redundantSchemaTagIdentifier",
-    description: "Remove redundant identifier",
-    // Go: tsdiag.Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier
     error_codes: &[377045],
     fix_ids: &["redundantSchemaTagIdentifier_removeIdentifier"],
     run: run_redundant_schema_tag_identifier_fix,

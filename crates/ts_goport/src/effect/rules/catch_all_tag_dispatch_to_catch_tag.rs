@@ -15,10 +15,7 @@ use super::result_dispatch::result_dispatch_tag_value;
 
 pub static CATCH_ALL_TAG_DISPATCH_TO_CATCH_TAG: Rule = Rule {
     name: "catchAllTagDispatchToCatchTag",
-    group: "style",
-    description: "Suggests Effect.catchTag or Effect.catchTags for catch-all handlers that re-fail unmatched tagged errors",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377122],
     run: run_catch_all_tag_dispatch_to_catch_tag,
 };

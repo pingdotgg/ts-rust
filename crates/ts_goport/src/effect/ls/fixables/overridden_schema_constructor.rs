@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/overridden_schema_constructor.go:12 OverriddenSchemaConstructorFix
 pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR_FIX: Fixable = Fixable {
-    name: "overriddenSchemaConstructorFix",
-    description: "Remove or rewrite constructor in Schema class",
-    // Go: tsdiag.This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor
     error_codes: &[377044],
     fix_ids: &[
         "overriddenSchemaConstructor_fix",

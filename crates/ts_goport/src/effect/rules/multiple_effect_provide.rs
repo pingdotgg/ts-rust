@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/multiple_effect_provide.go MultipleEffectProvide
 pub static MULTIPLE_EFFECT_PROVIDE: Rule = Rule {
     name: "multipleEffectProvide",
-    group: "antipattern",
-    description: "Warns against chaining Effect.provide calls which can cause service lifecycle issues",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377033],
     run: run_multiple_effect_provide,
 };

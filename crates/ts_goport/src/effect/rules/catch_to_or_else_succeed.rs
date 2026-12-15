@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// CatchToOrElseSucceed suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed.
 pub static CATCH_TO_OR_ELSE_SUCCEED: Rule = Rule {
     name: "catchToOrElseSucceed",
-    group: "style",
-    description: "Suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377095],
     run: run_catch_to_or_else_succeed,
 };

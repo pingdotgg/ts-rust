@@ -12,10 +12,7 @@ use crate::prelude::*;
 /// V3-only, default severity error.
 pub static NON_OBJECT_EFFECT_SERVICE_TYPE: Rule = Rule {
     name: "nonObjectEffectServiceType",
-    group: "correctness",
-    description: "Ensures Effect.Service types are objects, not primitives",
     default_severity: Severity::Error,
-    supported_effect: &["v3"],
     codes: &[377048],
     run: run_non_object_effect_service_type,
 };

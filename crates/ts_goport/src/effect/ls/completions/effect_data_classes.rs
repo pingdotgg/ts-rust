@@ -13,8 +13,6 @@ use crate::ls::prelude::*;
 /// when the cursor is in the extends clause of a class declaration.
 /// For example, typing `class Foo extends Data.|` will suggest `TaggedError("Foo")` and `TaggedClass("Foo")`.
 pub static EFFECT_DATA_CLASSES: Completion = Completion {
-    name: "effectDataClasses",
-    description: "Provides Data.TaggedError and Data.TaggedClass completions in extends clauses",
     run: run_effect_data_classes,
 };
 

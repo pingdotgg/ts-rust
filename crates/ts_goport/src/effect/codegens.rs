@@ -5,13 +5,11 @@
 //! no codegen diagnostic or fix.
 
 // Go: codegen/codegen.go:5 Codegen
-/// Codegen defines a code generation directive with its metadata.
+/// Codegen defines a code generation directive.
+// PORT: no field for Go `Description`: nothing in tsgo reads it.
 pub struct Codegen {
     /// Name is the unique identifier used in @effect-codegens directives.
     pub name: &'static str,
-
-    /// Description explains what the codegen does.
-    pub description: &'static str,
 }
 
 // Go: codegens/codegens.go:9 All
@@ -19,14 +17,11 @@ pub struct Codegen {
 pub static ALL: &[Codegen] = &[
     Codegen {
         name: "accessors",
-        description: "Generate accessors for the service",
     },
     Codegen {
         name: "annotate",
-        description: "Annotate with type",
     },
     Codegen {
         name: "typeToSchema",
-        description: "Generate Schemas from types",
     },
 ];

@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static NEW_PROMISE: Rule = Rule {
     name: "newPromise",
-    group: "effectNative",
-    description: "Warns when constructing promises with new Promise instead of using Effect APIs",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377080],
     run: run_new_promise,
 };

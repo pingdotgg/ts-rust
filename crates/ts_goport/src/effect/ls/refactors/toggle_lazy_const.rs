@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: refactors/toggle_lazy_const.go:12 ToggleLazyConst
 pub static TOGGLE_LAZY_CONST: Refactor = Refactor {
-    name: "toggleLazyConst",
-    description: "Toggle lazy const",
-    kind: "rewrite.effect.toggleLazyConst",
     run: run_toggle_lazy_const,
 };
 

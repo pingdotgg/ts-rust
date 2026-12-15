@@ -10,9 +10,6 @@ use crate::prelude::*;
 
 // Go: refactors/structural_type_to_schema.go:12 StructuralTypeToSchema
 pub static STRUCTURAL_TYPE_TO_SCHEMA: Refactor = Refactor {
-    name: "structuralTypeToSchema",
-    description: "Refactor to Schema (Structural)",
-    kind: "rewrite.effect.structuralTypeToSchema",
     run: run_structural_type_to_schema,
 };
 

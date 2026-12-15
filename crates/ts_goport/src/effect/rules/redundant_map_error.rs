@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/redundant_map_error.go RedundantMapError
 pub static REDUNDANT_MAP_ERROR: Rule = Rule {
     name: "redundantMapError",
-    group: "style",
-    description: "Suggests hoisting a repeated trailing Effect.mapError from every yield in an Effect generator",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377088, 377089],
     run: run_redundant_map_error,
 };

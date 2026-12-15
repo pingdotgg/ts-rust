@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/unnecessary_pipe.go:12 UnnecessaryPipeFix
 pub static UNNECESSARY_PIPE_FIX: Fixable = Fixable {
-    name: "unnecessaryPipe",
-    description: "Remove the pipe call",
-    // Go: tsdiag.This_pipe_call_contains_no_arguments_effect_unnecessaryPipe
     error_codes: &[377013],
     fix_ids: &["unnecessaryPipe_fix"],
     run: run_unnecessary_pipe_fix,

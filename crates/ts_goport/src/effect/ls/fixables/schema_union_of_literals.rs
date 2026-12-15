@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/schema_union_of_literals.go:12 SchemaUnionOfLiteralsFix
 pub static SCHEMA_UNION_OF_LITERALS_FIX: Fixable = Fixable {
-    name: "schemaUnionOfLiterals",
-    description: "Replace with a single Schema.Literal call",
-    // Go: tsdiag.This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals
     error_codes: &[377038],
     fix_ids: &["schemaUnionOfLiterals_fix"],
     run: run_schema_union_of_literals_fix,

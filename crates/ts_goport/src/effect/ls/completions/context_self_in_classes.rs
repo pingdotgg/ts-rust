@@ -14,8 +14,6 @@ use crate::ls::prelude::*;
 /// contextSelfInClasses provides completion items for Effect context/service class
 /// constructors when the cursor is in the extends clause of a class declaration.
 pub static CONTEXT_SELF_IN_CLASSES: Completion = Completion {
-    name: "contextSelfInClasses",
-    description: "Provides Context.Tag / Context.Service completions in extends clauses",
     run: run_context_self_in_classes,
 };
 
