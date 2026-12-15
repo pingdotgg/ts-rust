@@ -512,36 +512,12 @@ impl Checker {
         if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
         }
-        // PERF: a resolved type reads its members below; the rest is out of
-        // line (with the switch on, the Go body of #64475).
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.is_function_object_type_of_unresolved(t);
-        }
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a type whose members are not resolved.
-    #[inline(never)]
-    fn is_function_object_type_of_unresolved(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_function_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a resolved type.
-    #[inline]
-    fn is_function_object_type_of_resolved(&mut self, t: TypeId) -> bool {
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
         // PERF: unionfn1. Looked up by its interned name: no text hash or
         // text compare per call.
         static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
-        let resolved = t.as_structured_type();
+        let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
             || resolved.members().get(*BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)

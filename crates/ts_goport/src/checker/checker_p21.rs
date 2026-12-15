@@ -486,23 +486,7 @@ impl Checker {
         let t = self.get_reduced_apparent_type(t);
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
-            // Go (#64475) reads the member with getMemberOfStructuredType and
-            // the signatures with getSignaturesOfStructuredType. A type with a
-            // ready lazy member table takes that path out of line
-            // (lazy_members.rs); any other type is resolved here, as before.
-            let Some(resolved) = self.resolve_structured_type_members_unless_lazy(t) else {
-                let lazy = crate::checker::lazy_members::opaque(
-                    Self::get_property_of_unresolved_object_type_lazy
-                        as fn(&mut Self, TypeId, TableKey<'a>, bool, bool) -> SymbolId,
-                );
-                return lazy(
-                    self,
-                    t,
-                    name,
-                    skip_object_function_property_augment,
-                    include_type_only_members,
-                );
-            };
+            let resolved = self.resolve_structured_type_members(t);
             let mut symbol = resolved.members().get(name);
             if symbol.is_some() {
                 let t_symbol = t.symbol();
@@ -761,39 +745,7 @@ impl Checker {
         if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             return List::NIL.all();
         }
-        // PERF: Go reads a ready lazy member table first (#64475). A type
-        // with one is not resolved, so a resolved type reads its members
-        // here and the rest is out of line.
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.get_signatures_of_unresolved_structured_type(t, kind);
-        }
-        Self::signatures_of_resolved(t.as_structured_type(), kind)
-    }
-
-    /// `get_signatures_of_structured_type` of a type whose members are not
-    /// resolved: its lazy member table, else its resolved members.
-    #[inline(never)]
-    fn get_signatures_of_unresolved_structured_type(
-        &mut self,
-        t: TypeId,
-        kind: SignatureKind,
-    ) -> Span<SignatureId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_signatures_of_structured_type
-                    as fn(&mut Self, TypeId, SignatureKind) -> Option<Span<SignatureId>>,
-            );
-            if let Some(signatures) = lazy(self, t, kind) {
-                return signatures;
-            }
-        }
         let resolved = self.resolve_structured_type_members(t);
-        Self::signatures_of_resolved(resolved, kind)
-    }
-
-    /// The signatures of `kind` of resolved members.
-    #[inline(always)]
-    fn signatures_of_resolved(resolved: TypeId, kind: SignatureKind) -> Span<SignatureId> {
         if kind == SignatureKind::CALL {
             return resolved.call_signatures();
         }
@@ -809,29 +761,9 @@ impl Checker {
     // Go: checker/checker.go:19417 getIndexInfosOfStructuredType
     pub fn get_index_infos_of_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
         if t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-            // PERF: as in `get_signatures_of_structured_type`.
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.get_index_infos_of_unresolved_structured_type(t);
-            }
-            return t.as_structured_type().index_infos();
+            return self.resolve_structured_type_members(t).index_infos();
         }
         List::NIL
-    }
-
-    /// `get_index_infos_of_structured_type` of a type whose members are not
-    /// resolved: its lazy member table, else its resolved members.
-    #[inline(never)]
-    fn get_index_infos_of_unresolved_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_index_infos_of_structured_type
-                    as fn(&mut Self, TypeId) -> Option<List<IndexInfoId>>,
-            );
-            if let Some(index_infos) = lazy(self, t) {
-                return index_infos;
-            }
-        }
-        self.resolve_structured_type_members(t).index_infos()
     }
 
     // Go: checker/checker.go:19426 getIndexInfoOfType
@@ -963,35 +895,6 @@ impl Checker {
         t.as_structured_type()
     }
 
-    /// `resolve_structured_type_members`, or `None` when `t` has a ready lazy
-    /// member table (lazy_members.rs). Same shape as the former, so the
-    /// resolved case costs the same.
-    #[inline]
-    pub(crate) fn resolve_structured_type_members_unless_lazy(
-        &mut self,
-        t: TypeId,
-    ) -> Option<TypeId> {
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.resolve_structured_type_members_unless_lazy_slow(t);
-        }
-        Some(t.as_structured_type())
-    }
-
-    #[inline(never)]
-    fn resolve_structured_type_members_unless_lazy_slow(&mut self, t: TypeId) -> Option<TypeId> {
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::has_ready_lazy_member_table as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
-            return None;
-        }
-        // The first read can prepare the table, and the prepare step can
-        // resolve `t`: then this reads those members (Go
-        // getMemberOfUnresolvedStructuredType calls resolveStructuredTypeMembers).
-        Some(self.resolve_structured_type_members(t))
-    }
-
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
@@ -1038,14 +941,6 @@ impl Checker {
 
     // Go: checker/checker.go:19534 resolveTypeReferenceMembers
     pub fn resolve_type_reference_members(&mut self, t: TypeId) {
-        // Go (#64475): a ready lazy member table gives the full table.
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::resolve_type_reference_members_lazy as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
-            return;
-        }
         let source = t.target();
         let type_parameters = source.as_interface_type().all_type_parameters();
         let type_arguments = self.get_type_arguments(t);
@@ -1537,55 +1432,22 @@ impl Checker {
         allow_members: bool,
     ) -> SignatureId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            // PERF: a resolved type reads its members here; the rest is out
-            // of line (with the switch on, the Go body of #64475).
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.get_single_signature_of_unresolved(t, kind, allow_members);
-            }
-            return Self::single_signature_of_resolved(t.as_structured_type(), kind, allow_members);
-        }
-        SignatureId::NIL
-    }
-
-    /// `get_single_signature` of an object type whose members are not
-    /// resolved.
-    #[inline(never)]
-    fn get_single_signature_of_unresolved(
-        &mut self,
-        t: TypeId,
-        kind: SignatureKind,
-        allow_members: bool,
-    ) -> SignatureId {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::get_single_signature_lazy
-                    as fn(&mut Self, TypeId, SignatureKind, bool) -> SignatureId,
-            );
-            return lazy(self, t, kind, allow_members);
-        }
-        let resolved = self.resolve_structured_type_members(t);
-        Self::single_signature_of_resolved(resolved, kind, allow_members)
-    }
-
-    /// The object type case of `get_single_signature` on resolved members.
-    #[inline(always)]
-    fn single_signature_of_resolved(
-        resolved: TypeId,
-        kind: SignatureKind,
-        allow_members: bool,
-    ) -> SignatureId {
-        if allow_members || resolved.properties().is_empty() && resolved.index_infos().is_empty() {
-            if kind == SignatureKind::CALL
-                && resolved.call_signatures().len() == 1
-                && resolved.construct_signatures().is_empty()
+            let resolved = self.resolve_structured_type_members(t);
+            if allow_members
+                || resolved.properties().is_empty() && resolved.index_infos().is_empty()
             {
-                return resolved.call_signatures()[0];
-            }
-            if kind == SignatureKind::CONSTRUCT
-                && resolved.construct_signatures().len() == 1
-                && resolved.call_signatures().is_empty()
-            {
-                return resolved.construct_signatures()[0];
+                if kind == SignatureKind::CALL
+                    && resolved.call_signatures().len() == 1
+                    && resolved.construct_signatures().is_empty()
+                {
+                    return resolved.call_signatures()[0];
+                }
+                if kind == SignatureKind::CONSTRUCT
+                    && resolved.construct_signatures().len() == 1
+                    && resolved.call_signatures().is_empty()
+                {
+                    return resolved.construct_signatures()[0];
+                }
             }
         }
         SignatureId::NIL

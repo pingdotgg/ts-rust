@@ -973,12 +973,6 @@ pub struct Checker {
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
-    /// Go `lazyMemberTables` (microsoft/TypeScript#64475, not in the pin;
-    /// lazy_members.rs). Empty unless `lazy_members` is on.
-    pub(crate) lazy_member_tables: crate::checker::lazy_members::LazyMemberTables,
-    /// lazymem1: `GOPORT_LAZY_MEMBERS=1` or fast mode (lazy_members.rs). Not in Go. Set
-    /// once at creation; off, no lazy member table is made.
-    pub lazy_members: bool,
     pub context_free_types: FxHashMap<Node, TypeId>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
@@ -1421,8 +1415,6 @@ impl Checker {
             links: Default::default(),
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
-            lazy_member_tables: Default::default(),
-            lazy_members: crate::checker::lazy_members::lazy_members_from_env(),
             context_free_types: FxHashMap::default(),
             any_type: TypeId::NIL,
             auto_type: TypeId::NIL,

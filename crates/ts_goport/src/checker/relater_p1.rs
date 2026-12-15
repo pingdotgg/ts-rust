@@ -1793,11 +1793,7 @@ impl Checker {
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            // PERF: a resolved type reads its members here; the rest is out
-            // of line (with the switch on, the Go body of #64475).
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.is_weak_unresolved_object_type(t);
-            }
+            self.resolve_structured_type_members(t);
             // PERF: memberflags1. A resolved type keeps its answer in
             // `TypeId::is_weak`. The answer reads the properties, the
             // signatures, the index infos and each property's `OPTIONAL`
@@ -1819,19 +1815,6 @@ impl Checker {
             return t.types().into_iter().all(|t| self.is_weak_type(t));
         }
         false
-    }
-
-    /// `is_weak_type` of an object type whose members are not resolved.
-    #[inline(never)]
-    fn is_weak_unresolved_object_type(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_weak_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_weak_resolved_object_type(t)
     }
 
     /// `is_weak_resolved_object_type`, and keep the answer in the type

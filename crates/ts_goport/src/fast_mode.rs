@@ -9,7 +9,6 @@
 //!   (`checker_count`). An explicit `--checkers N` or `--singleThreaded`
 //!   still wins, and `tsc -b` keeps Go's 4 (it can check several projects
 //!   at once);
-//! - lazy member tables (`GOPORT_LAZY_MEMBERS`, `checker/lazy_members.rs`);
 //! - the fast name order of `some_property_reduces_to_never`
 //!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
 //! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
@@ -17,25 +16,24 @@
 //! `GOPORT_FAST_SPLIT=cost` (an experiment, off by default) replaces Go's
 //! split with `cost_split`.
 //!
-//! Each part also has its own switch: `GOPORT_LAZY_MEMBERS=0`,
-//! `GOPORT_FAST_NEVER_ORDER=0` and `GOPORT_FAST_ARENAS=0` turn that part off
-//! in fast mode, and `=1` turns the first two on without it.
+//! Two parts also have their own switch: `GOPORT_FAST_NEVER_ORDER=0` and
+//! `GOPORT_FAST_ARENAS=0` turn that part off in fast mode, and
+//! `GOPORT_FAST_NEVER_ORDER=1` turns the first one on without it.
 //!
 //! Fast mode is deterministic: each file goes to the checker of Go's split
 //! for the chosen count (or of the cost split with `GOPORT_FAST_SPLIT=cost`,
 //! which can differ from Go's output), so the output is the same on every run
 //! and, with Go's split, equals Go's `--checkers N` for that N, except where
-//! lazy members or the never order change the work. `GOPORT_FAST_STEAL=1` opts in to a work-stealing
-//! check pass (`steal`), which is faster on some projects but not
-//! deterministic.
+//! the never order changes the work. `GOPORT_FAST_STEAL=1` opts in to a
+//! work-stealing check pass (`steal`), which is faster on some projects but
+//! not deterministic.
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, and it can
 //! change the output where Go's output depends on the checker count (as Go
-//! with more checkers), where a stolen file changes which files share a
-//! checker (from run to run), and where lazy members change the work (see
-//! the lane reports, `target/continuation-r97-goport/fastmode1` and
-//! `fastmode2`).
+//! with more checkers) and where a stolen file changes which files share a
+//! checker (from run to run; see the lane reports,
+//! `target/continuation-r97-goport/fastmode1` and `fastmode2`).
 
 use std::cmp::Reverse;
 use std::sync::OnceLock;
