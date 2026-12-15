@@ -141,7 +141,7 @@ slot_kinds! {
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
     IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
-    InstantiationExpressionType ModuleImportAttributes EnumRelation Related UnionProperty
+    InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members DeclaredMembers BaseTypes KeyProperty ReducedIntersection GenericKind
     UnknownLikeUnion NotGeneric
@@ -297,6 +297,9 @@ fact_maps! {
     EnumRelation(EnumRelationKey) -> RelationComparisonResult,
         enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
         |key| pair_code(Kind::EnumRelation, key.source_id.bits(), key.target_id.bits(), 0);
+    /// Go `mergedSymbols`.
+    Merged(SymbolId) -> SymbolId, merged_symbols: FxHashMap<SymbolId, SymbolId>,
+        |symbol| object_code(Kind::Merged, symbol.bits());
 }
 
 #[inline]

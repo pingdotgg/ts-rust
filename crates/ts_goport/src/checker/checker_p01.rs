@@ -906,7 +906,6 @@ pub struct Checker {
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
     pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
-    pub merged_symbols: Table<FxHashMap<SymbolId, SymbolId>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
@@ -1142,7 +1141,6 @@ impl Checker {
             job: FileJob::default(),
             start_errors: Arc::default(),
             foreign_nodes: None,
-            merged_symbols: Table::new(store),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,

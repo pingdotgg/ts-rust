@@ -272,6 +272,11 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             self.set_unfinished(table, early_symbols);
+            if self.has_frames() && has_dynamic_members {
+                // The late symbols, the links to them and the merged symbols
+                // go out together with the table that has them.
+                self.depends_on(self.now());
+            }
             // The early symbols can be seen while this runs.
             self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
