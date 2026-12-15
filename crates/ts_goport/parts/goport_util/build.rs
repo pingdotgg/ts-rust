@@ -5,8 +5,8 @@
 //!   each ended by NUL.
 //! - `unicode.bin`: the categories, the scripts and the folding tables of
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
-//! - `scanner.bin`: the tables of `src/scanner_util/identifier_tables.rs` and
-//!   `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
+//!   and `js_case_tables.rs`, for `src/scanner_util.rs`.
 //! - `property_names.bin`: the lists of
 //!   `src/frontend/scanner/unicode_property_names.rs`, for
 //!   `src/frontend/scanner/unicode_properties.rs`.
@@ -17,8 +17,10 @@
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
-//! `case_tables.bin` has the case mapping of `src/gostd/unicode_tables.rs` in
-//! the same number form, but not packed: it is 2 KB.
+//! Two tables have the same number form, but are not packed, because more runs
+//! read them: `identifiers.bin` (3 KB) has the identifier tables of
+//! `src/scanner_util/identifier_tables.rs`, and `case_tables.bin` (2 KB) the
+//! case mapping of `src/gostd/unicode_tables.rs`.
 //!
 //! For a wasm target without `noembed`, `libs.lzma` has the
 //! `crates/ts_goport/libs/lib.*.d.ts` files as one LZMA stream, and `libs.rs`
@@ -183,9 +185,13 @@ fn pack_scanner_tables() {
     for table in [
         UNICODE_ES_NEXT_IDENTIFIER_START,
         UNICODE_ES_NEXT_IDENTIFIER_PART,
-        UNICODE_CASED_RANGES,
-        UNICODE_CASE_IGNORABLE_RANGES,
     ] {
+        write_ranges(&mut out, &ranges(table.iter().copied()));
+    }
+    write_out("identifiers.bin", &out);
+
+    let mut out = Vec::new();
+    for table in [UNICODE_CASED_RANGES, UNICODE_CASE_IGNORABLE_RANGES] {
         write_ranges(&mut out, &ranges(table.iter().copied()));
     }
     let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, ..)| (lo, hi)).collect();
@@ -200,7 +206,7 @@ fn pack_scanner_tables() {
         write_text(&mut out, lower);
         write_text(&mut out, upper);
     }
-    write_out("scanner.bin", &pack(&out));
+    write_out("js_case.bin", &pack(&out));
 }
 
 fn pack_property_names() {

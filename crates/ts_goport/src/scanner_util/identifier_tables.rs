@@ -3,7 +3,7 @@
 //! entries are sorted and do not overlap.
 //!
 //! Only `parts/goport_util/build.rs` compiles this file: it packs the tables,
-//! and `CodePointTables` in scanner_util.rs reads them.
+//! and `IdentifierTables` and `JsCaseTables` in scanner_util.rs read them.
 
 // Go: stringutil/identifier_parts_generated.go unicodeESNextIdentifierStart (Unicode 15.1.0)
 pub(super) static UNICODE_ES_NEXT_IDENTIFIER_START: &[(u32, u32, u32)] = &[

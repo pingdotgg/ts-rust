@@ -52,15 +52,29 @@ fn decode_last_rune_before(text: &str, end: usize) -> (char, usize) {
     }
 }
 
-/// The generated tables of `identifier_tables.rs` and `js_case_tables.rs`,
-/// which `parts/goport_util/build.rs` packs: 32 KB as statics, 4 KB packed. The
-/// first identifier with a non-ASCII character unpacks them.
-struct CodePointTables {
-    /// Go `unicodeESNextIdentifierStart`, `unicodeESNextIdentifierPart`,
-    /// `unicodeCasedRanges` and `unicodeCaseIgnorableRanges`: sorted ranges
-    /// (first, last).
-    identifier_start: Vec<(u32, u32)>,
-    identifier_part: Vec<(u32, u32)>,
+/// Go `unicodeESNextIdentifierStart` and `unicodeESNextIdentifierPart`: sorted
+/// ranges (first, last). `parts/goport_util/build.rs` writes them from
+/// `identifier_tables.rs`.
+// PERF: one non-ASCII character in a JSDoc comment is enough to read them, so
+// many runs do. They are in a number form, 3 KB for 16 KB, but not packed.
+struct IdentifierTables {
+    start: Vec<(u32, u32)>,
+    part: Vec<(u32, u32)>,
+}
+
+static IDENTIFIER_TABLES: LazyLock<IdentifierTables> = LazyLock::new(|| {
+    let mut reader = packed::Reader(packed::IDENTIFIER_TABLES);
+    IdentifierTables {
+        start: reader.ranges(),
+        part: reader.ranges(),
+    }
+});
+
+/// The tables of `to_lower_js` and `to_upper_js`, which the same build.rs
+/// packs. The first text with a non-ASCII character unpacks them.
+struct JsCaseTables {
+    /// Go `unicodeCasedRanges` and `unicodeCaseIgnorableRanges`: sorted
+    /// ranges (first, last).
     cased: Vec<(u32, u32)>,
     case_ignorable: Vec<(u32, u32)>,
     /// `js_case_tables::CASE_RANGES` and `SPECIAL_CASE_MAPPINGS`.
@@ -68,11 +82,9 @@ struct CodePointTables {
     special_case_mappings: Vec<(u32, &'static str, &'static str)>,
 }
 
-static CODE_POINT_TABLES: LazyLock<CodePointTables> = LazyLock::new(|| {
-    let reader = &mut packed::Reader(packed::unpack_bytes(packed::SCANNER_TABLES).leak());
-    CodePointTables {
-        identifier_start: reader.ranges(),
-        identifier_part: reader.ranges(),
+static JS_CASE_TABLES: LazyLock<JsCaseTables> = LazyLock::new(|| {
+    let reader = &mut packed::Reader(packed::unpack_bytes(packed::JS_CASE_TABLES).leak());
+    JsCaseTables {
         cased: reader.ranges(),
         case_ignorable: reader.ranges(),
         case_ranges: reader
@@ -86,7 +98,7 @@ static CODE_POINT_TABLES: LazyLock<CodePointTables> = LazyLock::new(|| {
     }
 });
 
-/// Go `unicode.Is(table, ch)` for a table of `CODE_POINT_TABLES`.
+/// Go `unicode.Is(table, ch)` for a table of sorted ranges.
 fn unicode_is(table: &[(u32, u32)], ch: char) -> bool {
     let next = table.partition_point(|&(first, _)| first <= ch as u32);
     next > 0 && ch as u32 <= table[next - 1].1
@@ -224,7 +236,7 @@ pub use goport_util::scanner_util::*;
 // identifier, i.e. whether it has the Unicode ID_Start (or Other_ID_Start)
 // property.
 pub fn is_unicode_identifier_start(ch: char) -> bool {
-    unicode_is(&CODE_POINT_TABLES.identifier_start, ch)
+    unicode_is(&IDENTIFIER_TABLES.start, ch)
 }
 
 // Go: stringutil/identifier.go:15 IsUnicodeIdentifierPart
@@ -232,7 +244,7 @@ pub fn is_unicode_identifier_start(ch: char) -> bool {
 // character of an ECMAScript identifier, i.e. whether it has the Unicode
 // ID_Continue (or Other_ID_Continue) property, which also includes ID_Start.
 pub fn is_unicode_identifier_part(ch: char) -> bool {
-    unicode_is(&CODE_POINT_TABLES.identifier_part, ch)
+    unicode_is(&IDENTIFIER_TABLES.part, ch)
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +279,7 @@ impl CaseMapping {
 // mapping (`conditionalLower`, Final_Sigma) as `FINAL_SIGMA`.
 fn special_casing_mapping(r: char) -> Option<(CaseMapping, CaseMapping)> {
     let code = r as u32;
-    let ranges = &CODE_POINT_TABLES.case_ranges;
+    let ranges = &JS_CASE_TABLES.case_ranges;
     let index = ranges.partition_point(|&(_, hi, _, _)| hi < code);
     if let Some(&(lo, _, lower, upper)) = ranges.get(index)
         && lo <= code
@@ -286,7 +298,7 @@ fn special_casing_mapping(r: char) -> Option<(CaseMapping, CaseMapping)> {
             |code| CaseMapping::Char(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
         return Some((mapping(lower), mapping(upper)));
     }
-    let special = &CODE_POINT_TABLES.special_case_mappings;
+    let special = &JS_CASE_TABLES.special_case_mappings;
     let index = special.binary_search_by_key(&code, |entry| entry.0).ok()?;
     let (_, lower, upper) = special[index];
     Some((CaseMapping::Str(lower), CaseMapping::Str(upper)))
@@ -418,12 +430,12 @@ fn has_sigma_cased_after(str: &str, start: usize) -> bool {
 
 // Go: stringutil/js_case.go:151 isSigmaCased
 fn is_sigma_cased(r: char) -> bool {
-    unicode_is(&CODE_POINT_TABLES.cased, r)
+    unicode_is(&JS_CASE_TABLES.cased, r)
 }
 
 // Go: stringutil/js_case.go:155 isUnicodeCaseIgnorable
 fn is_unicode_case_ignorable(r: char) -> bool {
-    unicode_is(&CODE_POINT_TABLES.case_ignorable, r)
+    unicode_is(&JS_CASE_TABLES.case_ignorable, r)
 }
 
 // ---------------------------------------------------------------------------

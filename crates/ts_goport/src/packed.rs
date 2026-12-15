@@ -7,8 +7,11 @@
 //! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
 // PORT: not in Go.
 
-/// The identifier and case tables of `scanner_util.rs`, packed.
-pub static SCANNER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scanner.bin"));
+/// The identifier tables of `scanner_util.rs`, for `Reader`, not packed.
+pub static IDENTIFIER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identifiers.bin"));
+
+/// The JavaScript case tables of `scanner_util.rs`, packed.
+pub static JS_CASE_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js_case.bin"));
 
 /// The lists of `frontend/scanner/unicode_property_names.rs`, packed.
 pub static PROPERTY_NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/property_names.bin"));
