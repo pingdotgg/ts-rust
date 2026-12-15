@@ -453,7 +453,7 @@ impl Checker {
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
                             .is_nil()
-                        && self.get_private(cached(prop_name)).is_nil()
+                        && (!self.has_frames() || self.get(cached(prop_name)).is_nil())
                     {
                         let mut prop = self.property_at(current_props, k, declared);
                         if self.infer_memo.partial != 0 {

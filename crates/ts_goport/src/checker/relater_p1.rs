@@ -518,21 +518,22 @@ impl Relation {
     // Go: checker/relater.go:113 Relation.size
     /// In a store: how often its checkers called `set`, without the last
     /// calls of the others (`StoreResults::count`).
+    #[inline]
     pub fn size(&self) -> i32 {
-        let size = match &self.store {
-            Some(store) => store.size.load(Ordering::Relaxed) + self.new_results,
-            None => {
-                self.plain.used
-                    + self.plain_wide.len()
-                    + self.generic.own().len()
-                    + self.failed_templates
-            }
-        };
-        size as i32
+        if let Some(store) = &self.store {
+            return store.size(self.new_results);
+        }
+        let plain = self.plain.used + self.plain_wide.len();
+        (plain + self.generic.own().len() + self.failed_templates) as i32
     }
 }
 
 impl StoreResults {
+    #[inline(never)]
+    fn size(&self, new: usize) -> i32 {
+        (self.size.load(Ordering::Relaxed) + new) as i32
+    }
+
     /// Counts a result of a checker. `new` is what `size` does not have.
     // PERF: a write to `size` for each result makes the checkers wait for
     // each other.

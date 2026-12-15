@@ -12,6 +12,7 @@
 //! table.
 
 use crate::checker::flat_map::{FlatKey, FlatMap};
+use crate::checker::frames::UnionProperty;
 use crate::checker::relater_p1::{PlainRelationKey, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
@@ -82,6 +83,7 @@ keys! {
     DiscriminatedContextualTypeKey: |k| [pair(k.node_id, k.type_id), 0];
     InstantiationExpressionKey: |k| [pair(k.node_id, k.type_id), 0];
     EnumRelationKey: |k| [pair(k.source_id, k.target_id), 0];
+    UnionProperty: |k| [pair(k.t, k.name), k.without_augment.into()];
     PlainRelationKey: |k| [pair(k.source, k.target), k.intersection_state.into()];
     UnionOfUnionKey: |k| {
         let mut key = KeyBuilder::default();
@@ -307,6 +309,12 @@ impl<M: Map> Table<M> {
     #[must_use]
     pub fn fact(&self, heap: &Bump, key: M::Key) -> Option<Fact> {
         Some(self.shared.as_ref()?.fact(heap, key))
+    }
+
+    /// True for the table of a store.
+    #[must_use]
+    pub fn is_shared(&self) -> bool {
+        self.shared.is_some()
     }
 
     /// The map of a checker that works alone. Empty in a store.

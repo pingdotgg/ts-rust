@@ -401,8 +401,9 @@ impl Slot for ReducedIntersection {
 }
 
 /// Go `propertyCache` and `propertyCacheWithoutFunctionPropertyAugment` of a
-/// union or intersection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// union or intersection. In a store they are not in the union: one table has
+/// the properties of all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionProperty {
     pub t: TypeId,
     pub name: Name,
@@ -412,10 +413,17 @@ pub struct UnionProperty {
 impl Slot for UnionProperty {
     type Value = SymbolId;
     fn load(self, c: &Checker) -> Option<SymbolId> {
+        if c.frames.union_properties.is_shared() {
+            return c.frames.union_properties.get(self);
+        }
         let cache = c.property_cache_table(self.t, self.without_augment);
         Some(cache.get(self.name))
     }
     fn store(self, c: &mut Checker, value: SymbolId) -> SymbolId {
+        let shared = &mut c.frames.union_properties;
+        if shared.is_shared() {
+            return shared.insert(&c.heap, self, value);
+        }
         let cache = c.property_cache_table(self.t, self.without_augment);
         cache.set(&c.heap, self.name, value);
         value
@@ -667,6 +675,8 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
+    /// Only in a store. Else each union has its own caches.
+    union_properties: Table<FxHashMap<UnionProperty, SymbolId>>,
 }
 
 /// A computation between `begin` and `end`.
@@ -704,6 +714,7 @@ impl Frames {
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
             maps: Maps::new(on),
+            union_properties: Table::new(on),
         }
     }
 
