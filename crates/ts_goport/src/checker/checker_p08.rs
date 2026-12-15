@@ -1535,16 +1535,8 @@ impl Checker {
             self.check_expression_ex(node, check_mode | CheckMode::CONTEXTUAL | inferential);
         // In CheckMode.Inferential we collect intra-expression inference sites to process before fixing any type
         // parameters. This information is no longer needed after the call to checkExpression.
-        // PORT: Go sets the slice to nil; an empty Vec is the Rust nil.
-        if inference_context.is_some()
-            && !self
-                .inference_context(inference_context)
-                .intra_expression_inference_sites()
-                .is_empty()
-        {
-            self.inference_context_mut(inference_context)
-                .rare_mut()
-                .intra_expression_inference_sites = Vec::new();
+        if inference_context.is_some() {
+            inference_context.set_intra_expression_inference_sites(List::NIL);
         }
         // We strip literal freshness when an appropriate contextual type is present such that contextually typed
         // literals always preserve their literal types (otherwise they might widen during type inference). An alternative

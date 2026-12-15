@@ -5,9 +5,9 @@ use crate::diagnostics::Message;
 
 // PORT: Go methods on `*Relater` are `impl Checker` methods with the Go snake
 // name that take the relater handle `r: &Rc<RefCell<Relater>>` right after
-// `self`. The relater is shared (`Checker::free_relater` pools it) and Go
-// passes `r.reportError` and `r.isRelatedTo` as func values into
-// `compareSignaturesRelated` (a 'static `TypeComparer`), so each borrow of the
+// `self`. The relater is shared (`Checker::relaters`) and Go passes
+// `r.reportError` and `r.isRelatedTo` as func values into
+// `compareSignaturesRelated` (see `TypeComparer`), so each borrow of the
 // relater is kept short and never held across a checker call. Go `r.c` is
 // `self`. Go `r.relation == r.c.xxxRelation` compares the relater's
 // `RelationKind`.
@@ -1285,7 +1285,10 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        let relation = r.borrow().kind;
+        let (relation, is_related_to_worker) = {
+            let r = r.borrow();
+            (r.kind, r.comparer(intersection_state))
+        };
         let mut check_mode = SignatureCheckMode::NONE;
         if relation == RelationKind::Subtype {
             check_mode = SignatureCheckMode::STRICT_TOP_SIGNATURE;
@@ -1297,26 +1300,6 @@ impl Checker {
             source = self.get_erased_signature(source);
             target = self.get_erased_signature(target);
         }
-        // PORT: the Go closure `isRelatedToWorker` is a `TypeComparer`
-        // (`Rc<dyn Fn>`), so it holds its own clone of the relater handle.
-        let rr = r.clone();
-        let is_related_to_worker: TypeComparer = Rc::new(
-            move |c: &mut Checker,
-                  source: TypeId,
-                  target: TypeId,
-                  report_errors: bool|
-                  -> Ternary {
-                c.is_related_to_ex(
-                    &rr,
-                    source,
-                    target,
-                    RecursionFlags::BOTH,
-                    report_errors,
-                    None, /*headMessage*/
-                    intersection_state,
-                )
-            },
-        );
         let report_unreliable_mapper = self.report_unreliable_mapper;
         self.compare_signatures_related(
             source,
