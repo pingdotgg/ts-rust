@@ -120,18 +120,17 @@ impl Checker {
             "Should only get Alias here."
         );
         let links = self.alias_symbol_links(symbol);
-        // PERF: the target of the search of `resolve_alias` is good here if
-        // nothing merged since. From now on it is Go's `immediateTarget`.
-        let kept_at = links.kept_at();
-        if links.immediate_target().is_nil() || kept_at != 0 && kept_at != self.merge_mark() {
-            let node = self.get_declaration_of_alias_symbol(symbol);
-            if node.is_nil() {
-                panic!("Unexpected nil in getImmediateAliasedSymbol");
+        if links.immediate_target().is_nil() {
+            let mut target = self.kept_alias_target(symbol);
+            if target.is_nil() {
+                let node = self.get_declaration_of_alias_symbol(symbol);
+                if node.is_nil() {
+                    panic!("Unexpected nil in getImmediateAliasedSymbol");
+                }
+                target = self.get_target_of_alias_declaration(node);
             }
-            let target = self.get_target_of_alias_declaration(node);
             links.set_immediate_target(target);
         }
-        links.set_kept_at(0);
         links.immediate_target()
     }
 

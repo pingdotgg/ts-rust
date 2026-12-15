@@ -778,15 +778,12 @@ impl Checker {
                 );
             }
             let effects = self.effects();
-            let merge_mark = self.merge_mark();
             let immediate_target = self.get_target_of_alias_declaration(node);
             // PERF: Go searches for the target again in
-            // `getImmediateAliasedSymbol`. A search that changed nothing and
-            // saw no half made members gives the same answer again, until a
-            // merge gives a name another symbol.
-            let repeats = immediate_target.is_some()
-                && merge_mark != 0
-                && effects == self.effects()
+            // `getImmediateAliasedSymbol` and `getTypeOfAlias`. A search that
+            // changed nothing and saw no half made members gives the same
+            // answer again (`kept_alias_target`).
+            let repeats = effects == self.effects()
                 && self.infer_memo.partial == 0
                 && self.serialization_level < MAX_SERIALIZATION_LEVEL;
             let mut target = immediate_target;
@@ -812,12 +809,20 @@ impl Checker {
                 );
                 let unknown_symbol = self.unknown_symbol;
                 links.set_alias_target(unknown_symbol);
-            } else if repeats && links.immediate_target().is_nil() {
-                links.set_immediate_target(immediate_target);
-                links.set_kept_at(merge_mark);
+            } else if repeats && self.names_are_final() {
+                links.set_kept_target(immediate_target);
             }
         }
         links.alias_target()
+    }
+
+    /// PERF: not in Go. The target that `resolve_alias` found for `symbol`, or
+    /// nil when a new search can give another answer or an error.
+    pub(crate) fn kept_alias_target(&self, symbol: SymbolId) -> SymbolId {
+        if !self.names_are_final() {
+            return SymbolId::NIL;
+        }
+        self.alias_symbol_links(symbol).kept_target()
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias

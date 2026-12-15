@@ -929,7 +929,7 @@ pub struct Checker {
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u32)>,
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
     /// this JSX namespace and attributes type.
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
@@ -1245,8 +1245,11 @@ pub struct Checker {
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
-    /// `global_spelling_suggestions`, `merge_mark`).
+    /// `global_spelling_suggestions`).
     pub(crate) merge_version: u64,
+    /// PERF: not in Go. `merge_version` when the globals were complete, or
+    /// `u64::MAX` before that (`names_are_final`).
+    pub(crate) merges_at_start: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
@@ -1671,6 +1674,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
+            merges_at_start: u64::MAX,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),

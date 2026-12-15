@@ -107,7 +107,7 @@ heap_struct! {
         immediate_target, set_immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target, set_alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
         type_only_declaration, set_type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
-        kept_at, set_kept_at: u32 = 20; // PERF (not in Go): not 0 while `immediate_target` is the target that `resolve_alias` found (`merge_mark`)
+        kept_target, set_kept_target: SymbolId = 20; // PERF (not in Go): see `checker.kept_alias_target`.
     }
 
     // Links for module symbols
