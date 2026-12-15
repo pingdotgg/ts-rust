@@ -36,7 +36,9 @@
 use std::cell::Cell;
 
 /// How many computations began before something was made. 0 is older than all.
-pub type Time = u64;
+// PERF: 4 bytes, because caches keep one with each value. A thread that begins
+// 4 billion computations works for minutes.
+pub type Time = u32;
 
 /// Newer than all: nothing unfinished was read.
 pub const FINAL: Time = Time::MAX;
@@ -180,9 +182,14 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// A computation starts. Before it makes unfinished state.
+    ///
+    /// # Panics
+    ///
+    /// At the 4 billionth one.
     #[inline]
     pub fn begin(&mut self) {
         self.time += 1;
+        assert!(self.time != FINAL, "too many computations");
         self.running.push(Running {
             start: self.time,
             outer: self.low.replace(FINAL),
