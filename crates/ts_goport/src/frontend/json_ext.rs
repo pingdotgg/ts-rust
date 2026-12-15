@@ -769,8 +769,6 @@ pub(super) fn unmarshal_float(dec: &mut JsonDecoder<'_>, f: &mut f64) -> Result<
             let JsonToken::Number(raw) = dec.read_token()? else {
                 unreachable!("peeked a number")
             };
-            // The strict JSON grammar is a subset of the Rust float syntax,
-            // and both round to nearest.
             let v = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
                 message: "invalid number".to_string(),
             })?;
