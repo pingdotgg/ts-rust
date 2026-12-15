@@ -24,7 +24,8 @@ pub enum Topic {
     Generator,
     // The Effect types in a type.
     Parsed,
-    // The symbol is this export of a module.
+    // The packages that declare the symbol, and: it is this export of a module.
+    Packages,
     Export,
     // The signature has a form for `pipe`, for its first, its second or its
     // last parameter.

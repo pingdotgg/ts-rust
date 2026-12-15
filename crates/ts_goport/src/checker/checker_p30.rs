@@ -109,7 +109,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        let _ = self.link_symbol(access_node, prop);
+                        self.link_property(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;

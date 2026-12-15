@@ -274,6 +274,7 @@ impl Checker {
             }
             // The early symbols can be seen while this runs.
             self.show_cycle(table, early_symbols);
+            self.open_tables.push((symbol, resolution_kind));
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -303,7 +304,16 @@ impl Checker {
                 }
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
+            self.open_tables.pop();
+            // A merged member has more declarations than before.
+            if late_symbols.is_some() && resolved.len() < early_symbols.len() + late_symbols.len() {
+                self.cycle_decides();
+            }
             resolved = self.settle_part(frame, table, resolved);
+        } else if !self.open_tables.is_empty()
+            && self.open_tables.contains(&(symbol, resolution_kind))
+        {
+            self.cycle_decides();
         }
         resolved
     }
@@ -1245,7 +1255,21 @@ impl Checker {
         let frame = self.begin_fact(links.resolved_type());
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        let resolved_type = self.instantiate_type(t, mapper);
+        // Fast mode: Go's `instantiateSymbol` keeps a symbol when its type is
+        // known and has no type variable. The checker of the file knows it,
+        // so another checker keeps the type here. It can have an alias with a
+        // type variable: `A<T>` of `type A<T> = 1`.
+        let declaration = target.value_declaration();
+        let is_kept = t.alias().is_some()
+            && declaration.is_some()
+            && self.is_foreign_file_node(declaration)
+            && !self.could_contain_type_variables(t)
+            && !crate::program::skip_type_checking(get_source_file_of_node(declaration), false);
+        let resolved_type = if is_kept {
+            t
+        } else {
+            self.instantiate_type(t, mapper)
+        };
         self.finish(frame, links.resolved_type(), resolved_type)
     }
 

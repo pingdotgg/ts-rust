@@ -4,18 +4,14 @@
 //! appends. Override globs are rewritten relative to the config that
 //! declared them.
 
-use crate::effect::etscore::{
-    EFFECT_PLUGIN_NAME, EffectPluginOptions, NAME_LISTS, OverrideOptions, SWITCHES, SlicePtr,
-    Switch,
-};
-use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue;
+use crate::effect::etscore::{EFFECT_PLUGIN_NAME, EffectPluginOptions, Origin, Values, put};
+use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue as Value;
 use crate::frontend::tspath::path::{
     ComparePathsOptions, combine_paths, convert_to_relative_path, get_directory_path,
     is_rooted_disk_path,
 };
 use crate::options::CompilerOptions;
 use goport_cell::atom::Atom;
-use goport_cell::index_map::IndexMap;
 use std::sync::Arc;
 
 // Go: effectconfigraw MergeEffectCompilerOptions
@@ -24,114 +20,50 @@ use std::sync::Arc;
 pub fn merge_effect_compiler_options(
     target_options: &mut CompilerOptions,
     source_options: &CompilerOptions,
-    raw_source: Option<&IndexMap<String, CompilerOptionsValue>>,
+    raw_source: Option<&Values>,
     source_config_path: &str,
     base_path: &str,
 ) {
     let Some(source) = source_options.effect.as_deref() else {
         return;
     };
-    let mut source = clone_effect_options(source);
-    rewrite_effect_options_overrides(&mut source, source_config_path, base_path);
+    // Go cloneEffectOptions
+    let copy =
+        |options: &Values| EffectPluginOptions::read(options, Default::default(), Origin::Extends);
+    let mut merged = copy(&source.values(&Value::NilList));
+    rewrite_effect_options_overrides(&mut merged, source_config_path, base_path);
     let target = target_options.effect.as_deref();
     let raw = get_effect_plugin_raw(raw_source);
-    let merged = match (target, raw) {
-        (Some(target), Some(raw)) => merge_effect_options(target, source, raw),
-        _ => source,
-    };
+    if let (Some(target), Some(raw)) = (target, raw) {
+        let target = target.values(&Value::NilList);
+        let source = merged.values(&Value::NilList);
+        merged = copy(&merge_effect_options(target, source, raw));
+    }
     target_options.effect = Some(Arc::new(merged));
 }
 
+// Go: effectconfigraw mergeEffectOptions
 /// The options of `target`, with the ones that the source config sets
 /// (`raw`) in their place.
-fn merge_effect_options(
-    target: &EffectPluginOptions,
-    mut source: EffectPluginOptions,
-    raw: &IndexMap<String, CompilerOptionsValue>,
-) -> EffectPluginOptions {
-    let mut merged = clone_effect_options(target);
-    for (i, (name, _)) in SWITCHES.iter().enumerate() {
-        // Go does not merge `debug`.
-        if i != Switch::Debug as usize && raw.contains_key(*name) {
-            merged.switches[i] = source.switches[i];
-        }
-    }
-    macro_rules! take {
-        ($($name:literal => $($field:ident).+,)*) => {
-            $(if raw.contains_key($name) {
-                std::mem::swap(&mut merged.$($field).+, &mut source.$($field).+);
-            })*
+fn merge_effect_options(mut target: Values, mut source: Values, raw: &Values) -> Values {
+    for name in raw.keys() {
+        let (old, new) = (target.shift_remove(name), source.shift_remove(name));
+        let merged = match (name.as_str(), old, new) {
+            // Go does not merge `debug`.
+            ("debug", old, _) | ("diagnosticSeverity" | "overrides", old, None) => old,
+            ("diagnosticSeverity", Some(Value::Map(mut rules)), Some(Value::Map(new))) => {
+                rules.extend(new);
+                Some(Value::Map(rules))
+            }
+            ("overrides", Some(Value::List(mut overrides)), Some(Value::List(new))) => {
+                overrides.extend(new);
+                Some(Value::List(overrides))
+            }
+            (_, _, new) => new,
         };
+        put(&mut target, name, merged);
     }
-    take! {
-        "mermaidProvider" => mermaid_provider,
-        "layerGraphFollowDepth" => layer_graph_follow_depth,
-        "namespaceImportPackages" => namespace_import_packages,
-        "barrelImportPackages" => barrel_import_packages,
-        "importAliases" => import_aliases,
-        "topLevelNamedReexports" => top_level_named_reexports,
-        "keyPatterns" => base.key_patterns,
-        "extendedKeyDetection" => base.extended_key_detection,
-        "pipeableMinArgCount" => base.pipeable_min_arg_count,
-    }
-    for (i, name) in NAME_LISTS.iter().enumerate() {
-        if raw.contains_key(*name) {
-            std::mem::swap(&mut merged.base.names[i], &mut source.base.names[i]);
-        }
-    }
-    if raw.contains_key("diagnosticSeverity")
-        && let Some(severities) = &source.base.diagnostic_severity
-    {
-        let merged = merged.base.diagnostic_severity.get_or_insert_default();
-        for (rule, severity) in severities.entries() {
-            merged.insert(rule, severity);
-        }
-    }
-    if raw.contains_key("overrides") {
-        merged.overrides.append(&mut source.overrides);
-    }
-    merged
-}
-
-// Go: effectconfigraw cloneEffectOptions
-/// A copy of the options. Go copies each list with `append([]T(nil), ...)`,
-/// which turns `[]` into nil. The port keeps nil apart where Go output or its
-/// build info compare tells them apart:
-/// - the 3 root allow lists: through `extends`, a root `[]` is not written;
-/// - the override lists (`cloneOverrides`, `cloneStringSlicePtr`,
-///   `cloneKeyPatternsPtr`) and each `skipLeadingPath` (`cloneKeyPatterns`):
-///   build info writes nil as `[]` and reads it back as an empty list, so Go
-///   checks every file again (`etscore::SlicePtr`).
-///
-/// Root `effectFn`, `namespaceImportPackages`, `barrelImportPackages`,
-/// `importAliases`, `overrides` and the override `include` and `exclude`
-/// keep the plain clone: their nil is not written, as the port's empty. Go
-/// writes a `[]` (or `{}`) that a config without `extends` sets, and the port
-/// does not (text only; `PORTING.md`, "Where the port differs").
-fn clone_effect_options(source: &EffectPluginOptions) -> EffectPluginOptions {
-    let mut cloned = source.clone();
-    empty_to_nil(&mut cloned.base, None);
-    for o in &mut cloned.overrides {
-        empty_to_nil(&mut o.options, Some(None));
-    }
-    cloned
-}
-
-/// Makes each empty list nil: `nil` for a list of names.
-fn empty_to_nil(options: &mut OverrideOptions, nil: SlicePtr<&'static str>) {
-    for list in &mut options.names {
-        if matches!(list, Some(Some(names)) if names.is_empty()) {
-            list.clone_from(&nil);
-        }
-    }
-    let Some(patterns) = &mut options.key_patterns else {
-        return;
-    };
-    for pattern in patterns.iter_mut().flatten() {
-        let folders = &mut pattern.skip_leading_path;
-        *folders = folders.take().filter(|folders| !folders.is_empty());
-    }
-    *patterns = patterns.take().filter(|patterns| !patterns.is_empty());
+    target
 }
 
 fn rewrite_effect_options_overrides(
@@ -165,18 +97,16 @@ fn rewrite_specs(specs: &mut [&'static str], relative_difference: &str) {
     }
 }
 
-fn get_effect_plugin_raw(
-    raw: Option<&IndexMap<String, CompilerOptionsValue>>,
-) -> Option<&IndexMap<String, CompilerOptionsValue>> {
-    let CompilerOptionsValue::Map(compiler_options) = raw?.get("compilerOptions")? else {
+fn get_effect_plugin_raw(raw: Option<&Values>) -> Option<&Values> {
+    let Value::Map(compiler_options) = raw?.get("compilerOptions")? else {
         return None;
     };
-    let CompilerOptionsValue::List(plugins) = compiler_options.get("plugins")? else {
+    let Value::List(plugins) = compiler_options.get("plugins")? else {
         return None;
     };
     plugins.iter().find_map(|plugin| match plugin {
-        CompilerOptionsValue::Map(plugin)
-            if matches!(plugin.get("name"), Some(CompilerOptionsValue::String(name)) if name == EFFECT_PLUGIN_NAME) =>
+        Value::Map(plugin)
+            if matches!(plugin.get("name"), Some(Value::String(name)) if name == EFFECT_PLUGIN_NAME) =>
         {
             Some(plugin)
         }
