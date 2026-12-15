@@ -237,7 +237,7 @@ impl CommandLineParser {
                 } else {
                     self.errors.push(new_compiler_diagnostic(
                         diag::Unterminated_quoted_string_in_response_file_0,
-                        args![file_name],
+                        args![&file_name],
                     ));
                 }
             } else {

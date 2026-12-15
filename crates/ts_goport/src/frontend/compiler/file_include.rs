@@ -363,23 +363,23 @@ impl FileIncludeReason {
                     if !data.package_id.name.is_empty() {
                         new_compiler_diagnostic(
                             diag::Entry_point_of_type_library_0_specified_in_compilerOptions_with_packageId_1,
-                            args![data.type_reference, data.package_id.string()],
+                            args![&data.type_reference, data.package_id.string()],
                         )
                     } else {
                         new_compiler_diagnostic(
                             diag::Entry_point_of_type_library_0_specified_in_compilerOptions,
-                            args![data.type_reference],
+                            args![&data.type_reference],
                         )
                     }
                 } else if !data.package_id.name.is_empty() {
                     new_compiler_diagnostic(
                         diag::Entry_point_for_implicit_type_library_0_with_packageId_1,
-                        args![data.type_reference, data.package_id.string()],
+                        args![&data.type_reference, data.package_id.string()],
                     )
                 } else {
                     new_compiler_diagnostic(
                         diag::Entry_point_for_implicit_type_library_0,
-                        args![data.type_reference],
+                        args![&data.type_reference],
                     )
                 }
             }
@@ -389,7 +389,7 @@ impl FileIncludeReason {
                     return new_compiler_diagnostic(
                         diag::Library_0_specified_in_compilerOptions,
                         args![
-                            program
+                            &program
                                 .options()
                                 .lib
                                 .as_ref()

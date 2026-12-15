@@ -1613,7 +1613,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 name,
                 diag::X_0_has_no_exported_member_named_1_Did_you_mean_2,
-                args![module_name, declaration_name, suggestion_name],
+                args![module_name, declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {

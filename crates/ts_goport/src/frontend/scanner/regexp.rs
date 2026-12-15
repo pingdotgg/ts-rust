@@ -1684,7 +1684,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                     diag::There_is_no_capturing_group_named_0_in_this_regular_expression,
                     reference.pos,
                     reference.end - reference.pos,
-                    args![reference.name],
+                    args![&reference.name],
                 );
                 if !self.group_specifiers.is_empty() {
                     // PORT: Go iterates the map keys in random order. The

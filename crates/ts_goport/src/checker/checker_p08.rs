@@ -364,7 +364,7 @@ impl Checker {
                             let name = node.property_name_or_name().text().to_string();
                             // PORT: Go adds related info to the diagnostic returned by
                             // `c.error`. Build, annotate, then add (same steps as `c.error`).
-                            let diagnostic = new_diagnostic_for_node(node, message, args![name]);
+                            let diagnostic = new_diagnostic_for_node(node, message, args![&name]);
                             let diagnostic = self.add_type_only_declaration_related_info(
                                 diagnostic,
                                 if is_type { Node::NIL } else { type_only_alias },
@@ -410,7 +410,7 @@ impl Checker {
                                 new_diagnostic_for_node(
                                     node,
                                     diag::X_0_resolves_to_a_type_only_declaration_and_must_be_re_exported_using_a_type_only_re_export_when_1_is_enabled,
-                                    args![name, flag_name],
+                                    args![&name, flag_name],
                                 )
                             };
                             let diagnostic = self.add_type_only_declaration_related_info(

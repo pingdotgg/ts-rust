@@ -197,7 +197,7 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
             ctx.get_error_range(class_name),
             diag::Service_0_is_required_but_not_provided_by_dependencies_effect_missingEffectServiceDependency,
             Vec::new(),
-            args![missing_type_names[0]],
+            args![&missing_type_names[0]],
         );
         return vec![d];
     }

@@ -3647,7 +3647,7 @@ impl Session {
                     if let Some(client) = s.client.as_ref() {
                         client.progress_start(
                             diag::Installing_types_for_0,
-                            args![project_display_name],
+                            args![&project_display_name],
                         );
                     }
                     let typings_installer = s

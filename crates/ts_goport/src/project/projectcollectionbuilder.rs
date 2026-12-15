@@ -2522,7 +2522,7 @@ impl ProjectCollectionBuilder {
         });
         if notified_loading {
             if let Some(client) = &self.client {
-                client.progress_start(diag::Project_0, args![display_name]);
+                client.progress_start(diag::Project_0, args![&display_name]);
             }
         }
         if delete_project {

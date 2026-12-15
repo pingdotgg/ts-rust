@@ -125,7 +125,7 @@ impl Fix {
                         crate::diagnostics_loc::message_localize(
                             diag::Import_0_from_1,
                             &locale,
-                            &args![f.name, f.module_specifier],
+                            &args![&f.name, &f.module_specifier],
                         ),
                         safe,
                     );
@@ -135,7 +135,7 @@ impl Fix {
                     crate::diagnostics_loc::message_localize(
                         diag::Update_import_from_0,
                         &locale,
-                        &args![f.module_specifier],
+                        &args![&f.module_specifier],
                     ),
                     safe,
                 )
@@ -226,7 +226,7 @@ impl Fix {
                         crate::diagnostics_loc::message_localize(
                             diag::Import_0_from_1,
                             &locale,
-                            &args![f.name, f.module_specifier],
+                            &args![&f.name, &f.module_specifier],
                         ),
                         safe,
                     );
@@ -236,7 +236,7 @@ impl Fix {
                     crate::diagnostics_loc::message_localize(
                         diag::Add_import_from_0,
                         &locale,
-                        &args![f.module_specifier],
+                        &args![&f.module_specifier],
                     ),
                     safe,
                 )
@@ -258,7 +258,7 @@ impl Fix {
                         crate::diagnostics_loc::message_localize(
                             diag::Remove_type_from_import_of_0_from_1,
                             &locale,
-                            &args![f.name, module_spec],
+                            &args![&f.name, module_spec],
                         ),
                         safe,
                     );
@@ -326,7 +326,7 @@ pub fn add_import_type(
     crate::diagnostics_loc::message_localize(
         diag::Change_0_to_1,
         locale,
-        &args![f.name, format!("{}{}", import_type_prefix, f.name)],
+        &args![&f.name, format!("{}{}", import_type_prefix, f.name)],
     )
 }
 
@@ -343,7 +343,11 @@ pub fn add_namespace_qualifier(
     let usage_position = f.usage_position.expect("checked above");
     let qualified = format!("{}.{}", f.namespace_prefix, f.name);
     tracker.insert_text(file, usage_position, &format!("{}.", f.namespace_prefix));
-    crate::diagnostics_loc::message_localize(diag::Change_0_to_1, locale, &args![f.name, qualified])
+    crate::diagnostics_loc::message_localize(
+        diag::Change_0_to_1,
+        locale,
+        &args![&f.name, qualified],
+    )
 }
 
 // Go: ls/autoimport/fix.go:169 getAddToExistingImportFix

@@ -125,9 +125,49 @@ pub struct Diagnostic {
 macro_rules! args {
     () => { ::std::vec::Vec::new() };
     ($($arg:expr),* $(,)?) => {
-        $crate::core::args_list([$(::std::string::ToString::to_string(&$arg)),*])
+        $crate::core::args_list([$($crate::core::Arg::text($arg)),*])
     };
 }
+
+/// A value of `args!`. A `String` moves into the list.
+pub trait Arg {
+    fn text(self) -> String;
+}
+
+impl Arg for String {
+    fn text(self) -> String {
+        self
+    }
+}
+
+impl<T: ToString + ?Sized> Arg for &T {
+    fn text(self) -> String {
+        self.to_string()
+    }
+}
+
+macro_rules! arg_texts {
+    ($($t:ty),*) => {
+        $(impl Arg for $t {
+            fn text(self) -> String {
+                self.to_string()
+            }
+        })*
+    };
+}
+arg_texts!(
+    u8,
+    i32,
+    u32,
+    i64,
+    usize,
+    char,
+    bool,
+    crate::jsnum::Number,
+    Name,
+    goport_cell::atom::Known,
+    std::borrow::Cow<'_, str>
+);
 
 /// The list of `args!`. A function, so that the 850 places with arguments are
 /// small.
