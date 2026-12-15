@@ -1560,8 +1560,10 @@ fn early_bind_is_off() -> bool {
 /// Turns `bind_after_parse` on. Call it before the one load of a `tsc`
 /// process with `options`.
 pub(crate) fn start_bind_after_parse(options: &CompilerOptions) {
-    // A trace has the binds that `bind_all` makes.
-    let on = options.generate_trace.is_empty() && !early_bind_is_off();
+    // A trace has the binds that `bind_all` makes. On wasm the stack is
+    // smaller, and `bind_after_parse` cannot catch a panic.
+    let on =
+        !cfg!(target_family = "wasm") && options.generate_trace.is_empty() && !early_bind_is_off();
     BIND_AFTER_PARSE.store(on, Ordering::Relaxed);
 }
 
