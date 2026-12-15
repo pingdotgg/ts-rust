@@ -176,7 +176,7 @@ slot_kinds! {
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
     IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
-    InstantiationExpressionType ModuleImportAttributes EnumRelation Related UnionProperty
+    InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members ReducedIntersection GenericKind UnknownLikeUnion NotGeneric
     // Of a symbol.
@@ -227,7 +227,7 @@ macro_rules! fact_maps {
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) {
-                    let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
+                    c.frames.maps.$map.put(&c.heap, self.0, value);
                 }
                 fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
                     let fact = c.frames.maps.$map.fact(&c.heap, self.0)?;
@@ -345,6 +345,9 @@ fact_maps! {
     EnumRelation(EnumRelationKey) -> RelationComparisonResult,
         enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
         |key| pair_code(Kind::EnumRelation, key.source_id.bits(), key.target_id.bits(), 0);
+    /// Go `mergedSymbols`.
+    Merged(SymbolId) -> SymbolId, merged_symbols: FxHashMap<SymbolId, SymbolId>,
+        |symbol| object_code(Kind::Merged, symbol.bits());
 }
 
 #[inline]
@@ -466,8 +469,9 @@ impl Slot for ReducedIntersection {
 }
 
 /// Go `propertyCache` and `propertyCacheWithoutFunctionPropertyAugment` of a
-/// union or intersection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// union or intersection. In a store they are not in the union: one table has
+/// the properties of all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionProperty {
     pub t: TypeId,
     pub name: Name,
@@ -477,12 +481,23 @@ pub struct UnionProperty {
 impl Slot for UnionProperty {
     type Value = SymbolId;
     fn load(self, c: &Checker) -> Option<SymbolId> {
+        if c.tables.union_properties.is_shared() {
+            return c.tables.union_properties.get(self);
+        }
         let cache = c.property_cache_table(self.t, self.without_augment);
         Some(cache.get(self.name))
     }
     fn store(self, c: &mut Checker, value: SymbolId) {
         let cache = c.property_cache_table(self.t, self.without_augment);
         cache.set(&c.heap, self.name, value);
+    }
+    fn write(self, c: &Checker, value: SymbolId) -> Option<Write<'static>> {
+        let fact = c.tables.union_properties.fact(&c.heap, self)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, _: &mut Checker, _: SymbolId) {}
+    fn publish(self, c: &mut Checker, value: SymbolId) -> SymbolId {
+        c.tables.union_properties.insert(&c.heap, self, value)
     }
     #[inline(always)]
     fn place(self) -> Place {
