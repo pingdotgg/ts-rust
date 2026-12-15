@@ -1591,12 +1591,9 @@ child_test! {
     // R191 reviewer item 7: no program imports dep-pkg, so its other.d.ts
     // is in no program. The checker asks for it when it resolves the alias
     // `y`, and the alias resolver reads and binds it then
-    // (aliasresolver.go:83-91), after the checker copied the binder
-    // lineage. The checker must add the new lineage chunks before it reads
-    // the file's symbols (`program::catch_up_alias_resolver_checker`, at
-    // the checker.go:15531 site). The tests above do not show this: their
-    // alias targets are program files, which the program bound before the
-    // checker was made.
+    // (aliasresolver.go:83-91), after the checker was made. The tests above
+    // do not show this: their alias targets are program files, which the
+    // program bound before the checker was made.
     fn alias_target_in_no_program_is_bound_after_the_checker() {
         let root = "/home/src/alias-catch-up";
         let pkg = format!("{root}/node_modules/dep-pkg");

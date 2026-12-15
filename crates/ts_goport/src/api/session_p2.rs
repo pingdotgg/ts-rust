@@ -5,9 +5,7 @@ use crate::api::prelude::*;
 // and printing, emit (tsgo#4699), intrinsic types, diagnostics, `resolveNodeHandle`,
 // `computeSnapshotChanges`, `Close`, and the references, signature usage and
 // completion handlers. The file header of `session_p1.rs` holds the PORT
-// notes for both files (registry entries keep the owning checker; handles
-// cross to the setup checker only through `checker_symbol`, `checker_type`
-// and `checker_signature`).
+// notes for both files.
 
 use crate::api::encoder;
 use crate::api::requestfilesystem;
@@ -29,22 +27,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 impl Session {
     // Go: api/session.go:2971 resolveTypePropertyOfType
     // resolveTypePropertyOfType resolves a type property of type `Type` and returns a type response.
-    // PORT: the getter reads the type in the arena of its checker.
     // ts#64397: takes the context and uses the setup checker.
     pub fn resolve_type_property_of_type(
         &self,
         ctx: &Context,
         params: &GetTypePropertyParams,
-        getter: &dyn Fn(&Checker, TypeId) -> TypeId,
+        getter: fn(TypeId) -> TypeId,
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup
+        let t = setup
             .sd
             .resolve_type_handle(&params.project, params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
 
-        let result = getter(&setup.checker.borrow(), t);
+        let result = getter(t);
         if result.is_nil() {
             return Ok(None);
         }
@@ -61,16 +57,15 @@ impl Session {
         &self,
         ctx: &Context,
         params: &GetTypePropertyParams,
-        getter: &dyn Fn(&Checker, TypeId) -> Vec<TypeId>,
+        getter: fn(TypeId) -> Span<TypeId>,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup
+        let t = setup
             .sd
             .resolve_type_handle(&params.project, params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
 
-        let types = getter(&setup.checker.borrow(), t);
+        let types = getter(t);
         if types.is_empty() {
             return Ok(Vec::new());
         }
@@ -91,19 +86,17 @@ impl Session {
     pub fn resolve_symbol_property_of_type(
         &self,
         params: &GetTypePropertyParams,
-        getter: &dyn Fn(&Checker, TypeId) -> SymbolId,
+        getter: fn(TypeId) -> SymbolId,
     ) -> Result<Option<SymbolResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let (checker, t) = sd.resolve_type_handle(&params.project, params.type_)?;
-        // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-        let _program = ls_program::enter_version(checker.borrow().program);
+        let t = sd.resolve_type_handle(&params.project, params.type_)?;
 
-        let result = getter(&checker.borrow(), t);
+        let result = getter(t);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_symbol_response(&checker, result, &params.project))
+        Ok(sd.new_symbol_response(result, &params.project))
     }
 
     // Go: api/session.go:405 resolveSymbolReference (ts#64518)
@@ -111,9 +104,7 @@ impl Session {
     // exact cached AST until the returned release function is called; a snapshot reference also returns
     // the snapshot and canonical project that own the symbol.
     // PORT: the Go release function is the lease guard in the result; it
-    // releases when the result drops. A file symbol is read from a copy of
-    // the binder lineage (`program::lineage_for_checker`), which holds every
-    // live bound file; Go reads the `*ast.Symbol` with no checker.
+    // releases when the result drops.
     pub fn resolve_symbol_reference(
         &self,
         reference: &SymbolReference,
@@ -133,12 +124,11 @@ impl Session {
                 return client_error("invalid file symbol reference".to_string());
             };
             let lease = LeaseGuard(Some(self.acquire_cached_source_file(file)?));
-            let symbols = crate::program::lineage_for_checker();
             let root = lease
                 .0
                 .as_ref()
                 .map_or(Node::NIL, |lease| lease.source_file());
-            let symbol = get_source_file_symbol_index(&symbols, root)
+            let symbol = get_source_file_symbol_index(root)
                 .get(&reference.id)
                 .copied();
             let Some(symbol) = symbol else {
@@ -148,11 +138,7 @@ impl Session {
                     reference.id.0
                 ));
             };
-            Ok(ResolvedSymbolReference::File {
-                symbols,
-                symbol,
-                _lease: lease,
-            })
+            Ok(ResolvedSymbolReference::File { symbol, lease })
         } else if reference.kind == SymbolOwnerKind::SNAPSHOT {
             if reference.file.is_some()
                 || reference.snapshot.0 == 0
@@ -161,11 +147,10 @@ impl Session {
                 return client_error("invalid snapshot symbol reference".to_string());
             }
             let sd = self.get_snapshot_data(reference.snapshot)?;
-            let (checker, symbol) = sd.resolve_symbol_handle(reference.id)?;
+            let symbol = sd.resolve_symbol_handle(reference.id)?;
             Ok(ResolvedSymbolReference::Snapshot {
                 sd,
                 project: reference.project.clone(),
-                checker,
                 symbol,
             })
         } else {
@@ -177,8 +162,6 @@ impl Session {
     }
 
     // Go: api/session.go:2164 handleGetSymbolOfDeclaration (ts#64571)
-    // PORT: the binder symbol is read from a copy of the binder lineage, as
-    // in `resolve_symbol_reference`.
     pub fn handle_get_symbol_of_declaration(
         &self,
         params: &GetSymbolOfDeclarationParams,
@@ -215,8 +198,7 @@ impl Session {
                 params.index
             ));
         }
-        let symbols = crate::program::lineage_for_checker();
-        Ok(lease.file_symbol_response(&symbols, symbol))
+        Ok(lease.file_symbol_response(symbol))
     }
 
     // Go: api/session.go:3318 resolveSymbolPropertyOfSymbol
@@ -226,34 +208,27 @@ impl Session {
     pub fn resolve_symbol_property_of_symbol(
         &self,
         params: &GetSymbolPropertyParams,
-        getter: &dyn Fn(&SymbolArena, SymbolId) -> SymbolId,
+        getter: fn(SymbolId) -> SymbolId,
     ) -> Result<Option<SymbolResponse>, GoError> {
         let resolved = self.resolve_symbol_reference(&params.symbol)?;
         match &resolved {
-            ResolvedSymbolReference::File {
-                symbols,
-                symbol,
-                _lease: lease,
-            } => {
-                let result = getter(symbols, *symbol);
+            ResolvedSymbolReference::File { symbol, lease } => {
+                let result = getter(*symbol);
                 if result.is_nil() {
                     return Ok(None);
                 }
-                Ok(Some(lease.file_symbol_response(symbols, result)))
+                Ok(Some(lease.file_symbol_response(result)))
             }
             ResolvedSymbolReference::Snapshot {
                 sd,
                 project,
-                checker,
                 symbol,
             } => {
-                // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-                let _program = ls_program::enter_version(checker.borrow().program);
-                let result = getter(&checker.borrow().symbols, *symbol);
+                let result = getter(*symbol);
                 if result.is_nil() {
                     return Ok(None);
                 }
-                Ok(sd.new_symbol_response(checker, result, project))
+                Ok(sd.new_symbol_response(result, project))
             }
         }
     }
@@ -266,97 +241,72 @@ impl Session {
         &self,
         ctx: &Context,
         params: &GetSymbolPropertyParams,
-        getter: &dyn Fn(&SymbolArena, SymbolId) -> SymbolTable,
+        getter: fn(SymbolId) -> SymbolTable,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let resolved = self.resolve_symbol_reference(&params.symbol)?;
-        let (sd, project, checker, symbol) = match &resolved {
-            ResolvedSymbolReference::File {
-                symbols,
-                symbol,
-                _lease: lease,
-            } => {
-                let symbol_table = getter(symbols, *symbol);
-                if symbol_table.is_nil() || symbols.len(symbol_table) == 0 {
-                    return Ok(Vec::new());
-                }
-                let mut subs = symbols.values(symbol_table);
-                if subs.len() > 1 {
-                    // Binder tables of a file-owned symbol only contain symbols from the same file, so they
-                    // can be ordered by declaration position without a checker.
-                    let file = get_source_file_of_symbol(symbols, *symbol);
-                    crate::gostd::slices::sort_func(&mut subs, |&left, &right| {
-                        go_assert!(get_source_file_of_symbol(symbols, left) == file);
-                        go_assert!(get_source_file_of_symbol(symbols, right) == file);
-                        let (l, r) = (symbols.sym(left), symbols.sym(right));
-                        let left_has_declaration = !l.declarations.is_empty();
-                        let right_has_declaration = !r.declarations.is_empty();
+        let symbol = match &resolved {
+            ResolvedSymbolReference::File { symbol, .. }
+            | ResolvedSymbolReference::Snapshot { symbol, .. } => *symbol,
+        };
+        let mut symbols: Vec<SymbolId> = getter(symbol).values().collect();
+        let (sd, project) = match &resolved {
+            ResolvedSymbolReference::File { lease, .. } => {
+                // Binder tables of a file-owned symbol only contain symbols from the same file, so they
+                // can be ordered by declaration position without a checker.
+                if symbols.len() > 1 {
+                    let file = get_source_file_of_symbol(symbol);
+                    crate::gostd::slices::sort_func(&mut symbols, |&left, &right| {
+                        go_assert!(get_source_file_of_symbol(left) == file);
+                        go_assert!(get_source_file_of_symbol(right) == file);
+                        let (left_declarations, right_declarations) =
+                            (left.declarations(), right.declarations());
+                        let left_has_declaration = !left_declarations.is_empty();
+                        let right_has_declaration = !right_declarations.is_empty();
                         if left_has_declaration != right_has_declaration {
                             return if left_has_declaration { -1 } else { 1 };
                         }
                         let order = if left_has_declaration {
-                            l.declarations[0].pos().cmp(&r.declarations[0].pos())
+                            left_declarations[0].pos().cmp(&right_declarations[0].pos())
                         } else {
                             std::cmp::Ordering::Equal
                         }
-                        .then_with(|| {
-                            go_symbol_name(symbols, left).cmp(&go_symbol_name(symbols, right))
-                        })
-                        .then_with(|| {
-                            get_symbol_id(symbols, left).cmp(&get_symbol_id(symbols, right))
-                        });
+                        .then_with(|| go_symbol_name(left).cmp(&go_symbol_name(right)))
+                        .then_with(|| get_symbol_id(left).cmp(&get_symbol_id(right)));
                         order as i32
                     });
                 }
-                return Ok(subs
+                return Ok(symbols
                     .into_iter()
-                    .map(|sub| Some(lease.file_symbol_response(symbols, sub)))
+                    .map(|sub| Some(lease.file_symbol_response(sub)))
                     .collect());
             }
-            ResolvedSymbolReference::Snapshot {
-                sd,
-                project,
-                checker,
-                symbol,
-            } => (sd, project, checker, *symbol),
+            ResolvedSymbolReference::Snapshot { sd, project, .. } => (sd, project),
         };
-        // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-        let _program = ls_program::enter_version(checker.borrow().program);
-
-        let symbol_table = getter(&checker.borrow().symbols, symbol);
-        let table_len = checker.borrow().symbols.len(symbol_table);
-        if symbol_table.is_nil() || table_len == 0 {
-            return Ok(Vec::new());
-        }
-        let subs = checker.borrow().symbols.values(symbol_table);
-        if table_len == 1 {
-            return Ok(vec![sd.new_symbol_response(checker, subs[0], project)]);
+        if symbols.len() <= 1 {
+            return Ok(symbols
+                .into_iter()
+                .map(|sub| sd.new_symbol_response(sub, project))
+                .collect());
         }
 
         // Tables of snapshot-owned symbols may contain symbols from several files, so they use the
         // checker's ordering.
         let setup = self.setup_checker(ctx, params.symbol.snapshot, &params.symbol.project)?;
 
-        // PORT: the setup checker only sorts. Each entry keeps the symbol of
-        // `checker` for its answer, which Go reads with no checker, as the
-        // one-entry answer above does.
-        let mut symbols: Vec<(SymbolId, SymbolId)> = Vec::with_capacity(table_len);
-        for sub in subs {
-            symbols.push((checker_symbol(&setup.checker, checker, sub), sub));
-        }
         // Go: api/session.go:3402 slices.SortFunc(symbols, setup.checker.CompareSymbols)
         // PORT: `CompareSymbols` is not a total order (see
         // `sort_symbol_sort_keys`), so this is Go's pdqsort, not std `sort_by`,
         // which can panic.
         {
             let mut c = setup.checker.borrow_mut();
-            crate::gostd::slices::sort_func(&mut symbols, |&(a, _), &(b, _)| {
+            crate::gostd::slices::sort_func(&mut symbols, |&a, &b| {
                 c.compare_symbols_exported(a, b)
             });
         }
 
         let mut results = Vec::with_capacity(symbols.len());
-        for (_, sub) in symbols {
-            results.push(sd.new_symbol_response(checker, sub, &setup.project_id));
+        for sub in symbols {
+            results.push(setup.new_symbol_response(sub));
         }
         Ok(results)
     }
@@ -366,22 +316,20 @@ impl Session {
     pub fn resolve_symbol_array_property_of_signature(
         &self,
         params: &GetSignaturePropertyParams,
-        getter: &dyn Fn(&Checker, SignatureId) -> Vec<SymbolId>,
+        getter: fn(SignatureId) -> List<SymbolId>,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let (checker, sig) = sd.resolve_signature_handle(&params.project, params.signature)?;
-        // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-        let _program = ls_program::enter_version(checker.borrow().program);
+        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
 
-        let symbols = getter(&checker.borrow(), sig);
+        let symbols = getter(sig);
         if symbols.is_empty() {
             return Ok(Vec::new());
         }
 
         let mut results = Vec::with_capacity(symbols.len());
         for sym in symbols {
-            results.push(sd.new_symbol_response(&checker, sym, &params.project));
+            results.push(sd.new_symbol_response(sym, &params.project));
         }
         Ok(results)
     }
@@ -391,19 +339,17 @@ impl Session {
     pub fn resolve_symbol_property_of_signature(
         &self,
         params: &GetSignaturePropertyParams,
-        getter: &dyn Fn(&Checker, SignatureId) -> SymbolId,
+        getter: fn(SignatureId) -> SymbolId,
     ) -> Result<Option<SymbolResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let (checker, sig) = sd.resolve_signature_handle(&params.project, params.signature)?;
-        // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-        let _program = ls_program::enter_version(checker.borrow().program);
+        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
 
-        let result = getter(&checker.borrow(), sig);
+        let result = getter(sig);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_symbol_response(&checker, result, &params.project))
+        Ok(sd.new_symbol_response(result, &params.project))
     }
 
     // Go: api/session.go:3141 resolveTypeArrayPropertyOfSignature
@@ -412,16 +358,15 @@ impl Session {
         &self,
         ctx: &Context,
         params: &GetSignaturePropertyParams,
-        getter: &dyn Fn(&Checker, SignatureId) -> Vec<TypeId>,
+        getter: fn(SignatureId) -> List<TypeId>,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup
+        let sig = setup
             .sd
             .resolve_signature_handle(&params.project, params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
 
-        let types = getter(&setup.checker.borrow(), sig);
+        let types = getter(sig);
         if types.is_empty() {
             return Ok(Vec::new());
         }
@@ -441,19 +386,17 @@ impl Session {
     pub fn resolve_signature_property_of_signature(
         &self,
         params: &GetSignaturePropertyParams,
-        getter: &dyn Fn(&Checker, SignatureId) -> SignatureId,
+        getter: fn(SignatureId) -> SignatureId,
     ) -> Result<Option<SignatureResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let (checker, sig) = sd.resolve_signature_handle(&params.project, params.signature)?;
-        // Node handles in the answer read lazy JSDoc (session_p1.rs header).
-        let _program = ls_program::enter_version(checker.borrow().program);
+        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
 
-        let result = getter(&checker.borrow(), sig);
+        let result = getter(sig);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_signature_response(&params.project, &checker, result))
+        Ok(sd.new_signature_response(&params.project, result))
     }
 
     // Go: api/session.go:3185 handleGetContextualType
@@ -513,8 +456,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
         let awaited = setup.checker.borrow_mut().get_awaited_type_exported(t);
         Ok(setup
             .sd
@@ -530,8 +472,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup
             .checker
@@ -551,8 +492,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow_mut().get_non_nullable_type(t);
         Ok(setup
@@ -591,8 +531,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow_mut().get_widened_type_exported(t);
         Ok(setup
@@ -609,8 +548,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
 
         if params.index < 0 {
             return Err(errors::errorf(
@@ -636,8 +574,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
         if params.index < 0 {
             return Err(errors::errorf(
                 format!("{}: invalid parameter index", *ERR_CLIENT_ERROR),
@@ -662,8 +599,7 @@ impl Session {
     ) -> Result<bool, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow_mut().is_array_like_type_exported(t);
         Ok(result)
@@ -678,10 +614,8 @@ impl Session {
     ) -> Result<bool, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (source_owner, source) = setup.resolve_type_handle(params.source)?;
-        let (target_owner, target) = setup.resolve_type_handle(params.target)?;
-        let source = checker_type(&setup.checker, &source_owner, source);
-        let target = checker_type(&setup.checker, &target_owner, target);
+        let source = setup.resolve_type_handle(params.source)?;
+        let target = setup.resolve_type_handle(params.target)?;
 
         let result = setup
             .checker
@@ -726,8 +660,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let node = setup
             .sd
@@ -751,8 +684,7 @@ impl Session {
     ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let mut enclosing_declaration = Node::NIL;
         if !params.location.0.is_empty() {
@@ -797,8 +729,7 @@ impl Session {
     ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
 
         let mut enclosing_declaration = Node::NIL;
         if !params.location.0.is_empty() {
@@ -853,8 +784,7 @@ impl Session {
     ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let mut enclosing_declaration = Node::NIL;
         if !params.location.0.is_empty() {
@@ -1156,21 +1086,12 @@ impl Session {
             )
         };
         // ts#64518
-        {
-            let c = setup.checker.borrow();
-            for symbol in [unknown, undefined, arguments] {
-                go_assert!(c.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT));
-            }
+        for symbol in [unknown, undefined, arguments] {
+            go_assert!(symbol.flags().intersects(SymbolFlags::TRANSIENT));
         }
-        let (unknown, _) = setup
-            .sd
-            .register_symbol(&setup.checker, unknown, &setup.project_id);
-        let (undefined, _) = setup
-            .sd
-            .register_symbol(&setup.checker, undefined, &setup.project_id);
-        let (arguments, _) = setup
-            .sd
-            .register_symbol(&setup.checker, arguments, &setup.project_id);
+        let (unknown, _) = setup.sd.register_symbol(unknown, &setup.project_id);
+        let (undefined, _) = setup.sd.register_symbol(undefined, &setup.project_id);
+        let (arguments, _) = setup.sd.register_symbol(arguments, &setup.project_id);
         Ok(Some(WellKnownSymbolsResponse {
             unknown,
             undefined,
@@ -1190,9 +1111,7 @@ impl Session {
 
         let unknown = setup.checker.borrow().get_unknown_signature();
         Ok(Some(WellKnownSignaturesResponse {
-            unknown: setup
-                .sd
-                .register_signature(&setup.project_id, &setup.checker, unknown),
+            unknown: setup.sd.register_signature(&setup.project_id, unknown),
         }))
     }
 
@@ -1345,8 +1264,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
 
         let t = setup
             .checker
@@ -1366,8 +1284,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
 
         let t = setup
             .checker
@@ -1387,8 +1304,7 @@ impl Session {
     ) -> Result<Option<TypePredicateResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, sig) = setup.resolve_signature_handle(params.signature)?;
-        let sig = checker_signature(&setup.checker, &owner, sig);
+        let sig = setup.resolve_signature_handle(params.signature)?;
 
         let pred = setup
             .checker
@@ -1398,26 +1314,17 @@ impl Session {
             return Ok(None);
         }
 
-        let (kind, parameter_index, parameter_name, pred_type) = {
-            let c = setup.checker.borrow();
-            let p = c.pred(pred);
-            (
-                p.kind().0,
-                p.parameter_index(),
-                p.parameter_name().to_string(),
-                p.type_(),
-            )
-        };
         let mut resp = TypePredicateResponse {
-            kind,
-            parameter_index,
-            parameter_name,
+            kind: pred.kind().0,
+            parameter_index: pred.parameter_index(),
+            parameter_name: pred.parameter_name().to_string(),
             ..Default::default()
         };
-        if pred_type.is_some() {
-            resp.type_ = setup
-                .sd
-                .new_type_response(&setup.project_id, &setup.checker, pred_type);
+        if pred.type_().is_some() {
+            resp.type_ =
+                setup
+                    .sd
+                    .new_type_response(&setup.project_id, &setup.checker, pred.type_());
         }
 
         Ok(Some(resp))
@@ -1432,8 +1339,7 @@ impl Session {
     ) -> Result<bool, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow().is_array_type_exported(t);
         Ok(result)
@@ -1449,8 +1355,7 @@ impl Session {
     ) -> Result<(CheckerSetup, TypeId, TypeId), GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let key_type = match IndexKind(params.kind) {
             IndexKind::STRING => setup.checker.borrow().get_string_type(),
@@ -1487,8 +1392,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         let export_symbol = setup.checker.borrow().get_export_symbol_of_symbol(symbol);
         Ok(setup.new_symbol_response(export_symbol))
     }
@@ -1502,8 +1406,7 @@ impl Session {
     ) -> Result<bool, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let result = setup
             .checker
@@ -1521,8 +1424,7 @@ impl Session {
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let base_types = setup.checker.borrow_mut().get_base_types_exported(t);
         if base_types.is_empty() {
@@ -1550,8 +1452,7 @@ impl Session {
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let props = setup
             .checker
@@ -1579,8 +1480,7 @@ impl Session {
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let props = setup.checker.borrow_mut().get_apparent_properties(t);
         let mut results = Vec::with_capacity(props.len());
@@ -1599,8 +1499,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let apparent = setup.checker.borrow_mut().get_apparent_type_exported(t);
         Ok(setup
@@ -1617,8 +1516,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let reduced = setup.checker.borrow_mut().get_reduced_type_exported(t);
         Ok(setup
@@ -1635,8 +1533,7 @@ impl Session {
     ) -> Result<Vec<IndexInfoResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let infos = setup
             .checker
@@ -1668,8 +1565,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let constraint = setup
             .checker
@@ -1693,8 +1589,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup
             .checker
@@ -1714,8 +1609,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let constraint = setup
             .checker
@@ -1739,8 +1633,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let prop = setup
             .checker
@@ -1761,8 +1654,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let prop_type = setup
             .checker
@@ -1853,8 +1745,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let merged = setup.checker.borrow().get_merged_symbol(symbol);
         Ok(setup.new_symbol_response(merged))
@@ -1902,8 +1793,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let parent = setup.checker.borrow_mut().get_parent_of_symbol(symbol);
         Ok(setup.new_symbol_response(parent))
@@ -1918,8 +1808,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let aliased = setup.checker.borrow_mut().get_aliased_symbol(symbol);
         Ok(setup.new_symbol_response(aliased))
@@ -1935,11 +1824,10 @@ impl Session {
     ) -> Result<String, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(String::new());
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         let result = setup
             .checker
@@ -1958,11 +1846,10 @@ impl Session {
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(Vec::new());
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         let mut exports = setup
             .checker
@@ -1996,14 +1883,12 @@ impl Session {
     ) -> Result<Vec<JSDocTagInfo>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(Vec::new());
         }
 
-        // PORT: Go reads the symbol with no checker; the port reads it in
-        // the arena of the checker that owns the handle.
-        let tags = ls::get_symbol_js_doc_tags(&owner.borrow(), symbol);
+        let tags = ls::get_symbol_js_doc_tags(symbol);
         if tags.is_empty() {
             return Ok(Vec::new());
         }
@@ -2026,11 +1911,10 @@ impl Session {
     ) -> Result<String, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(String::new());
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         let result = ls::get_symbol_documentation_comment(&mut setup.checker.borrow_mut(), symbol);
         Ok(result)
@@ -2045,8 +1929,11 @@ impl Session {
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
+        if !t.kind().is_reference() {
+            // Go's cast (`AsTypeReference`) is nil.
+            crate::core::go_nil_dereference();
+        }
 
         let type_args = setup.checker.borrow_mut().get_type_arguments_exported(t);
         if type_args.is_empty() {
@@ -2074,23 +1961,17 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(None);
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         // PORT: Go's getImmediateAliasedSymbol asserts that the symbol is an
         // alias (checker.go:2200). The checker's assert is a debug_assert!,
         // so that no Go assert panic is new on a CLI path; this request can
         // name any symbol, so it asserts here.
         go_assert!(
-            setup
-                .checker
-                .borrow()
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::ALIAS),
+            symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
         let aliased = setup
@@ -2114,8 +1995,7 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let target = setup
             .checker
@@ -2133,11 +2013,10 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(None);
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         let member = setup
             .checker
@@ -2160,10 +2039,9 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup
+        let t = setup
             .sd
             .resolve_type_handle(&params.project, params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
 
         let result = setup
             .checker
@@ -2182,10 +2060,9 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup
+        let t = setup
             .sd
             .resolve_type_handle(&params.project, params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
 
         let result = setup
             .checker
@@ -2773,11 +2650,10 @@ impl Session {
     ) -> Result<Vec<NodeHandle>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
             return Ok(Vec::new());
         }
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
 
         let source_file = setup
             .program
@@ -2865,8 +2741,8 @@ impl Session {
         };
         let sd = self.get_snapshot_data(params.snapshot)?;
         // ts#64133
-        // PORT: `run` also returns the source file; the symbol reads below take
-        // the checker for it.
+        // PORT: `run` also returns the source file, which selects the checker
+        // to keep below.
         let run = |snapshot: &Rc<project::Snapshot>,
                    program: &Rc<compiler::NewProgram>|
          -> Result<(Option<ls::CompletionList>, Node), GoError> {
@@ -3030,11 +2906,13 @@ impl Session {
             Ok((None, _)) => return Ok(None),
             Ok((Some(result), source_file)) => (result, source_file),
         };
-        // PORT: Go reads `item.Symbol` without a checker. The symbols live in
-        // the arena of the checker the completion request used, so the port
-        // takes that checker again (same request context and file; the pool
-        // returns the same checker) to read them.
-        let mut symbol_checker: Option<(Rc<RefCell<Checker>>, ls_program::Release)> = None;
+        // PORT: the API checker made the symbols, so the snapshot data keeps it
+        // (session_p1.rs header). The pool returns it again for the same
+        // context and file.
+        if result.items.iter().any(|item| item.symbol.is_some()) {
+            let (checker, _done) = ls_program::get_type_checker_for_file(program, ctx, source_file);
+            sd.keep_checker(&checker);
+        }
         let mut entries = Vec::with_capacity(result.items.len());
         for item in &result.items {
             let mut entry = CompletionEntryResponse {
@@ -3055,10 +2933,7 @@ impl Session {
                 });
             }
             if item.symbol.is_some() {
-                let (checker, _) = symbol_checker.get_or_insert_with(|| {
-                    ls_program::get_type_checker_for_file(program, ctx, source_file)
-                });
-                entry.symbol = sd.new_symbol_response(checker, item.symbol, &params.project);
+                entry.symbol = sd.new_symbol_response(item.symbol, &params.project);
             }
             entries.push(entry);
         }
@@ -3106,17 +2981,16 @@ impl Session {
             return Ok(Vec::new());
         }
 
-        // PORT: Go reads `symbol.Declarations` (DefinitionNode) and the
-        // definition symbols without a checker. They live in the arena of the
-        // request checker, which the language service took with
-        // `GetTypeChecker(ctx)`; the port takes it again to read them
-        // (ls/findallreferences_p1.rs header).
+        // PORT: the request checker made the definition symbols that no file
+        // owns, so the snapshot data keeps it when it registers one
+        // (session_p1.rs header). The pool returns it again for the same
+        // context.
         let (checker, _done) = ls_program::get_type_checker(program, ctx);
 
         let mut result: Vec<ReferencedSymbolEntry> = Vec::new();
         for entry in &entries {
             let entry = entry.borrow();
-            let def_node = entry.definition_node(&checker.borrow().symbols);
+            let def_node = entry.definition_node();
             if def_node.is_nil() {
                 continue;
             }
@@ -3134,7 +3008,10 @@ impl Session {
             };
             let sym = entry.definition_symbol();
             if sym.is_some() {
-                re.symbol = sd.new_symbol_response(&checker, sym, &params.project);
+                if symbol_owner_file(sym).is_none() {
+                    sd.keep_checker(&checker);
+                }
+                re.symbol = sd.new_symbol_response(sym, &params.project);
             }
             result.push(re);
         }
@@ -3464,18 +3341,12 @@ fn past_text_reads_jsdoc_snippet(file: Node, trigger: Option<&str>, jsdoc_on: bo
 /// snapshot data and canonical project of a snapshot-owned symbol, and the
 /// release function of a file-owned one.
 pub enum ResolvedSymbolReference {
-    /// A file-owned symbol. `symbols` (a binder lineage copy) holds it; the
-    /// lease holds its file until this value drops.
-    File {
-        symbols: SymbolArena,
-        symbol: SymbolId,
-        _lease: LeaseGuard,
-    },
-    /// A snapshot-owned symbol and the checker whose arena holds it.
+    /// A file-owned symbol. The lease holds its file until this value drops.
+    File { symbol: SymbolId, lease: LeaseGuard },
+    /// A snapshot-owned symbol.
     Snapshot {
         sd: Rc<SnapshotData>,
         project: project::ID,
-        checker: Rc<RefCell<Checker>>,
         symbol: SymbolId,
     },
 }
@@ -3486,12 +3357,10 @@ pub struct LeaseGuard(Option<Rc<project::SourceFileLease>>);
 impl LeaseGuard {
     /// Go `newFileSymbolResponse(symbol)` for a symbol of the leased file
     /// (`new_leased_file_symbol_response`).
-    fn file_symbol_response(&self, symbols: &SymbolArena, symbol: SymbolId) -> SymbolResponse {
+    fn file_symbol_response(&self, symbol: SymbolId) -> SymbolResponse {
         match &self.0 {
-            Some(lease) => {
-                new_leased_file_symbol_response(symbols, symbol, lease.parsed_source_file())
-            }
-            None => new_file_symbol_response(symbols, symbol),
+            Some(lease) => new_leased_file_symbol_response(symbol, lease.parsed_source_file()),
+            None => new_file_symbol_response(symbol),
         }
     }
 }

@@ -21,16 +21,13 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 // Go: ls/autoimport/util.go:24 tryGetModuleIDAndFileNameOfModuleSymbol
-// PORT: Go reads the symbol through its pointer; the port takes the arena
-// that owns it (a checker's `symbols`), like the ast helpers.
 pub fn try_get_module_id_and_file_name_of_module_symbol(
-    symbols: &SymbolArena,
     symbol: SymbolId,
 ) -> (ModuleID, String, bool) {
-    if !symbols.sym(symbol).is_external_module() {
+    if !symbol.is_external_module() {
         return (ModuleID::default(), String::new(), false);
     }
-    let decl = get_non_augmentation_declaration(symbols, symbol);
+    let decl = get_non_augmentation_declaration(symbol);
     if decl.is_nil() {
         return (ModuleID::default(), String::new(), false);
     }
@@ -48,15 +45,11 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
 }
 
 // Go: ls/autoimport/util.go:41 getModuleIDAndFileNameOfModuleSymbol
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn get_module_id_and_file_name_of_module_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> (ModuleID, String) {
-    if !symbols.sym(symbol).is_external_module() {
+pub fn get_module_id_and_file_name_of_module_symbol(symbol: SymbolId) -> (ModuleID, String) {
+    if !symbol.is_external_module() {
         crate::core::go_panic("symbol is not an external module".to_string());
     }
-    let decl = get_non_augmentation_declaration(symbols, symbol);
+    let decl = get_non_augmentation_declaration(symbol);
     if decl.is_nil() {
         crate::core::go_panic("module symbol has no non-augmentation declaration".to_string());
     }
@@ -158,12 +151,8 @@ pub fn get_package_names_in_node_modules(
 }
 
 // Go: ls/autoimport/util.go:118 getDefaultLikeExportNameFromDeclaration
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn get_default_like_export_name_from_declaration(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> String {
-    for &d in symbols.sym(symbol).declarations.iter() {
+pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String {
+    for d in symbol.declarations() {
         // "export default" in this case. See `ExportAssignment`for more details.
         if is_export_assignment(d) {
             let inner_expression =
@@ -175,7 +164,7 @@ pub fn get_default_like_export_name_from_declaration(
         }
         // "export { ~ as default }"
         if is_export_specifier(d)
-            && symbols.sym(d.symbol()).flags == SymbolFlags::ALIAS
+            && d.symbol().flags() == SymbolFlags::ALIAS
             && d.property_name().is_some()
         {
             if d.property_name().kind() == SyntaxKind::Identifier {
@@ -188,20 +177,12 @@ pub fn get_default_like_export_name_from_declaration(
         if name.is_some() && name.kind() == SyntaxKind::Identifier {
             return name.text().to_string();
         }
-        let parent = symbols.sym(symbol).parent;
-        if parent.is_some() && !is_external_module_symbol_in(symbols, parent) {
-            return symbols.sym(parent).name.to_string();
+        let parent = symbol.parent();
+        if parent.is_some() && !parent.is_external_module() {
+            return parent.name().to_string();
         }
     }
     String::new()
-}
-
-/// Go `checker.IsExternalModuleSymbol(moduleSymbol)`.
-// PORT: the port has it as a `Checker` method; this is the same test on an
-// arena, for callers that have no checker.
-fn is_external_module_symbol_in(symbols: &SymbolArena, module_symbol: SymbolId) -> bool {
-    let s = symbols.sym(module_symbol);
-    s.flags.intersects(SymbolFlags::MODULE) && s.name.as_bytes()[0] == b'"'
 }
 
 // Go: ls/autoimport/util.go:145 getResolvedPackageNames
@@ -239,7 +220,7 @@ pub fn get_resolved_package_names(
             for name in unresolved_package_names {
                 let symbol = checker.try_find_ambient_module_exported(name);
                 if symbol.is_some() {
-                    let declaring_file = get_source_file_of_module(&checker.symbols, symbol);
+                    let declaring_file = get_source_file_of_module(symbol);
                     let package_name = modulespecifiers::get_package_name_from_directory(
                         source_file_file_name(declaring_file),
                     );

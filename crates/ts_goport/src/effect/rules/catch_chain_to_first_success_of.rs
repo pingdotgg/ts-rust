@@ -203,8 +203,8 @@ fn catch_chain_preserves_first_success_of_error(
     if initial_error.is_nil()
         || output_error.is_nil()
         || chain.len() < 2
-        || c.ty(initial_error).flags.intersects(TypeFlags::ANY)
-        || c.ty(output_error).flags.intersects(TypeFlags::ANY)
+        || initial_error.flags().intersects(TypeFlags::ANY)
+        || output_error.flags().intersects(TypeFlags::ANY)
     {
         return false;
     }
@@ -213,7 +213,7 @@ fn catch_chain_preserves_first_success_of_error(
     // catch retains only the final fallback error, while firstSuccessOf unions all
     // candidate errors. The union is unchanged only when each earlier error fits.
     if final_error.is_nil()
-        || c.ty(final_error).flags.intersects(TypeFlags::ANY)
+        || final_error.flags().intersects(TypeFlags::ANY)
         || !c.is_type_assignable_to_exported(final_error, output_error)
         || !c.is_type_assignable_to_exported(output_error, final_error)
         || !c.is_type_assignable_to_exported(initial_error, output_error)
@@ -223,7 +223,7 @@ fn catch_chain_preserves_first_success_of_error(
 
     for candidate in &chain[..chain.len() - 1] {
         if candidate.error_type.is_nil()
-            || c.ty(candidate.error_type).flags.intersects(TypeFlags::ANY)
+            || candidate.error_type.flags().intersects(TypeFlags::ANY)
             || !c.is_type_assignable_to_exported(candidate.error_type, output_error)
         {
             return false;

@@ -391,11 +391,7 @@ fn write_type_or_symbol_with_checker(
             && !is_export_statement_name(node)
             && !is_intrinsic_jsx_tag(node, current_source_file)
         {
-            type_string = file_checker
-                .ty(t)
-                .as_intrinsic_type()
-                .intrinsic_name()
-                .to_string();
+            type_string = t.as_intrinsic_type().name().to_string();
         } else {
             let builder = Rc::new(RefCell::new(new_node_builder(file_checker, Rc::clone(ctx))));
             let type_format_flags = TypeFormatFlags::NO_TRUNCATION
@@ -465,7 +461,7 @@ fn write_type_or_symbol_with_checker(
             SymbolFormatFlags::ALLOW_ANY_NODE_KIND,
         ),
     ));
-    let declarations = file_checker.sym(symbol).declarations.clone();
+    let declarations = symbol.declarations();
     let mut count = 0;
     for declaration in &declarations {
         if count >= 5 {

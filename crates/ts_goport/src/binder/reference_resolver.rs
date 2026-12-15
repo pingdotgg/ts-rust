@@ -82,7 +82,7 @@ impl ReferenceResolver {
             if let Some(get_parent_of_symbol) = self.hooks.get_parent_of_symbol {
                 return get_parent_of_symbol(c.hook_checker(), symbol);
             }
-            return c.symbol_arena().sym(symbol).parent;
+            return symbol.parent();
         }
         SymbolId::NIL
     }
@@ -215,9 +215,8 @@ impl ReferenceResolver {
         c: &H,
         symbol: SymbolId,
     ) -> Node {
-        c.symbol_arena()
-            .sym(symbol)
-            .declarations
+        symbol
+            .declarations()
             .iter()
             .rev()
             .copied()
@@ -237,9 +236,10 @@ impl ReferenceResolver {
             {
                 return get_export_symbol_of_value_symbol_if_exported(c.hook_checker(), symbol);
             }
-            let data = c.symbol_arena().sym(symbol);
-            if data.flags.intersects(SymbolFlags::EXPORT_VALUE) && data.export_symbol.is_some() {
-                symbol = data.export_symbol;
+            let data = symbol;
+            if data.flags().intersects(SymbolFlags::EXPORT_VALUE) && data.export_symbol().is_some()
+            {
+                symbol = data.export_symbol();
             }
             return self.get_merged_symbol(c, symbol);
         }
@@ -263,17 +263,13 @@ impl ReferenceResolver {
             && node == node.parent().name();
         let mut symbol = self.get_referenced_value_symbol(c, node, start_in_declaration_container);
         if symbol.is_some() {
-            if c.symbol_arena()
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::EXPORT_VALUE)
-            {
+            if symbol.flags().intersects(SymbolFlags::EXPORT_VALUE) {
                 // If we reference an exported entity within the same module declaration, then whether
                 // we prefix depends on the kind of entity. SymbolFlags.ExportHasLocal encompasses all the
                 // kinds that we do NOT prefix.
-                let export_symbol = c.symbol_arena().sym(symbol).export_symbol;
+                let export_symbol = symbol.export_symbol();
                 let export_symbol = self.get_merged_symbol(c, export_symbol);
-                let export_flags = c.symbol_arena().sym(export_symbol).flags;
+                let export_flags = export_symbol.flags();
                 if !prefix_locals
                     && export_flags.intersects(SymbolFlags::EXPORT_HAS_LOCAL)
                     && !export_flags.intersects(SymbolFlags::VARIABLE)
@@ -284,12 +280,8 @@ impl ReferenceResolver {
             }
             let parent_symbol = self.get_parent_of_symbol(c, symbol);
             if parent_symbol.is_some() {
-                let parent_value_declaration =
-                    c.symbol_arena().sym(parent_symbol).value_declaration;
-                if c.symbol_arena()
-                    .sym(parent_symbol)
-                    .flags
-                    .intersects(SymbolFlags::VALUE_MODULE)
+                let parent_value_declaration = parent_symbol.value_declaration();
+                if parent_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && parent_value_declaration.is_some()
                     && parent_value_declaration.kind() == SyntaxKind::SourceFile
                 {
@@ -325,11 +317,8 @@ impl ReferenceResolver {
         if symbol.is_some() {
             // We should only get the declaration of an alias if there isn't a local value
             // declaration for the symbol
-            if is_non_local_alias(
-                c.symbol_arena(),
-                symbol,
-                SymbolFlags::VALUE, /*excludes*/
-            ) && !self.is_type_only_alias_declaration(c, symbol)
+            if is_non_local_alias(symbol, SymbolFlags::VALUE /*excludes*/)
+                && !self.is_type_only_alias_declaration(c, symbol)
             {
                 return self.get_declaration_of_alias_symbol(c, symbol);
             }
@@ -348,7 +337,7 @@ impl ReferenceResolver {
             self.get_referenced_value_symbol(c, node, false /*startInDeclarationContainer*/);
         if symbol.is_some() {
             let symbol = self.get_export_symbol_of_value_symbol_if_exported(c, symbol);
-            return c.symbol_arena().sym(symbol).value_declaration;
+            return symbol.value_declaration();
         }
         Node::NIL
     }
@@ -364,7 +353,7 @@ impl ReferenceResolver {
             self.get_referenced_value_symbol(c, node, false /*startInDeclarationContainer*/);
         if symbol.is_some() {
             let symbol = self.get_export_symbol_of_value_symbol_if_exported(c, symbol);
-            for &declaration in &c.symbol_arena().sym(symbol).declarations {
+            for &declaration in &symbol.declarations() {
                 match declaration.kind() {
                     SyntaxKind::VariableDeclaration
                     | SyntaxKind::Parameter
@@ -426,6 +415,6 @@ impl ReferenceResolver {
             return Node::NIL;
         }
         let s = self.get_export_symbol_of_value_symbol_if_exported(c, s);
-        c.symbol_arena().sym(s).value_declaration
+        s.value_declaration()
     }
 }

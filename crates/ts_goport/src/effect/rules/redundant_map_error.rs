@@ -337,7 +337,7 @@ fn mapper_can_be_hoisted(
         if node.kind() == SyntaxKind::Identifier && is_hoist_sensitive_value_reference(node) {
             let symbol = hoist_sensitive_reference_symbol(tp, node);
             if symbol.is_some() {
-                if all_symbol_declarations_inside_node(tp.checker, symbol, mapper_node) {
+                if all_symbol_declarations_inside_node(symbol, mapper_node) {
                     node.for_each_child(|child| {
                         walk(
                             tp,
@@ -351,11 +351,7 @@ fn mapper_can_be_hoisted(
                     return !*can_hoist;
                 }
 
-                if !all_symbol_declarations_outside_node(
-                    tp.checker,
-                    symbol,
-                    generator_function_node,
-                ) {
+                if !all_symbol_declarations_outside_node(symbol, generator_function_node) {
                     *can_hoist = false;
                     return true;
                 }
@@ -392,11 +388,11 @@ fn mapper_can_be_hoisted(
 }
 
 // Go: rules/redundant_map_error.go allSymbolDeclarationsInsideNode
-fn all_symbol_declarations_inside_node(c: &Checker, symbol: SymbolId, node: Node) -> bool {
-    if symbol.is_nil() || node.is_nil() || c.sym(symbol).declarations.is_empty() {
+fn all_symbol_declarations_inside_node(symbol: SymbolId, node: Node) -> bool {
+    if symbol.is_nil() || node.is_nil() || symbol.declarations().is_empty() {
         return false;
     }
-    for &declaration in c.sym(symbol).declarations.iter() {
+    for declaration in symbol.declarations() {
         if declaration.is_nil() || !is_node_descendant_of(declaration, node) {
             return false;
         }
@@ -405,11 +401,11 @@ fn all_symbol_declarations_inside_node(c: &Checker, symbol: SymbolId, node: Node
 }
 
 // Go: rules/redundant_map_error.go allSymbolDeclarationsOutsideNode
-fn all_symbol_declarations_outside_node(c: &Checker, symbol: SymbolId, node: Node) -> bool {
+fn all_symbol_declarations_outside_node(symbol: SymbolId, node: Node) -> bool {
     if symbol.is_nil() || node.is_nil() {
         return false;
     }
-    for &declaration in c.sym(symbol).declarations.iter() {
+    for declaration in symbol.declarations() {
         if declaration.is_some() && is_node_descendant_of(declaration, node) {
             return false;
         }

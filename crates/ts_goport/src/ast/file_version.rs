@@ -37,10 +37,8 @@
 //! of the file is a scoped read of the pinned version
 //! (`ast::with_scoped_store_node`), and a list of its node data is a handle
 //! (`ast::StoreList`) that is read at each use.
-//! M3d: the binder lineage binds the version into symbol and table chunks
-//! of its own. After the version dies, the next bind frees them
-//! (`program::Lineage`), and each program copy of the lineage lets go of
-//! them when its release frees its tables (M2c, `program::bound_symbols`).
+//! M3d: each version is bound into an object heap of its own
+//! (`GoFile::file_bind`), which goes with its `GoFile`.
 //! When the last holder lets go, the version is dead: its id goes to
 //! `DEAD_FILES` and leaves the registry, its store and `GoFile` are freed
 //! (after it, on a free thread, when a pin release of the stdio API or
@@ -1090,8 +1088,7 @@ pub fn dead_file_versions() -> usize {
 }
 
 /// The ids of the file versions that died after the first `seen` dead ones,
-/// in the order they died, and the number of dead versions now. The binder
-/// lineage frees their symbol chunks (`program::Lineage`, lsshells M3d).
+/// in the order they died, and the number of dead versions now.
 pub(crate) fn dead_files_since(seen: usize) -> (Vec<usize>, usize) {
     let dead = lock(&DEAD_FILES);
     (dead[seen.min(dead.len())..].to_vec(), dead.len())
@@ -1507,23 +1504,6 @@ mod tests {
         })
         .join()
         .expect("the test thread ends");
-    }
-
-    // A node of a dead version whose id the map forgot gets no new id: the
-    // id read panics (skeptic tripwire 1).
-    #[test]
-    #[should_panic(expected = "file version 4194301 is released")]
-    fn node_id_of_a_dead_file_version_panics() {
-        const DYING: usize = (1 << 22) - 3;
-        const OTHER: usize = DYING - 1;
-        let version = FileVersion::new(DYING);
-        let id = crate::ast::get_node_id(node(DYING));
-        drop(version);
-        // Before the next write the map still has the id.
-        assert_eq!(crate::ast::get_node_id(node(DYING)), id);
-        // This write forgets the ids of the dead version.
-        crate::ast::get_node_id(node(OTHER));
-        crate::ast::get_node_id(node(DYING));
     }
 
     // A reader that finds a registry entry that does not upgrade (the

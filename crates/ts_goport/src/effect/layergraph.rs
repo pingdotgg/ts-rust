@@ -432,14 +432,14 @@ pub fn extract_layer_graph(
         if current_depth > 0 && is_simple_identifier(current) {
             let mut sym = tp.get_symbol_at_location(current);
             if sym.is_some() {
-                if tp.checker.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
+                if sym.flags().intersects(SymbolFlags::ALIAS) {
                     let resolved = tp.checker.skip_alias(sym);
                     if resolved.is_some() {
                         sym = resolved;
                     }
                 }
-                if tp.checker.sym(sym).declarations.len() == 1 {
-                    let decl = tp.checker.sym(sym).declarations[0];
+                if sym.declarations().len() == 1 {
+                    let decl = sym.declarations()[0];
                     let decl_node = get_adjusted_node(decl);
                     if decl_node.is_some() {
                         if !visited {
@@ -539,12 +539,12 @@ fn extract_node_info(
 
     // Unroll provides and requires, filtering out Never types.
     for p in tp.unroll_union_members(layer.r_out) {
-        if !tp.checker.ty(p).flags.intersects(TypeFlags::NEVER) {
+        if !p.flags().intersects(TypeFlags::NEVER) {
             info.provides.push(p);
         }
     }
     for r in tp.unroll_union_members(layer.r_in) {
-        if !tp.checker.ty(r).flags.intersects(TypeFlags::NEVER) {
+        if !r.flags().intersects(TypeFlags::NEVER) {
             info.requires.push(r);
         }
     }

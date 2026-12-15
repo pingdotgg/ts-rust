@@ -22,6 +22,9 @@
     non_snake_case
 )]
 
+/// The object heap. The flag macros name it as `$crate::goport_cell`.
+pub use goport_cell;
+
 pub mod astdata;
 #[path = "gopanic.rs"]
 pub mod core;

@@ -299,19 +299,8 @@ pub fn parse_source_file(
         Box::leak(opts.file_name.clone().into_boxed_str())
     };
     p.store = new_file_store(file_name, source_text.clone());
-    // PERF: R3-1. A large bundled lib whose snapshot key matches is loaded
-    // into the new store from `lib_parse.bin` (`lib_parse_snapshot.rs`),
-    // with the same store and result as a parse. A lib text is static.
-    let loaded = source_text
-        .as_static()
-        .and_then(|text| super::lib_parse_snapshot::load(p.store, opts, text, script_kind));
-    let result = match loaded {
-        Some(loaded) => loaded.file,
-        None => {
-            p.skip_go_string_marker_scans();
-            p.parse_into_store()
-        }
-    };
+    p.skip_go_string_marker_scans();
+    let result = p.parse_into_store();
     // PORT: only the tsconfig parser reads this table, and it parses no
     // file of the parse cache. A freeable parse (an edited source file)
     // does not add to it, so an edit leaks no entry (lsshells M3c).
@@ -383,22 +372,6 @@ pub fn parse_source_file_detached_reading<R>(
     let _ = take_detached_file_store();
     p.store = new_detached_file_store(job, file_name, source_text.clone());
     reset_module_indicator_options_read();
-    // PERF: R3-1, as in `parse_source_file`. A snapshot parse did not read
-    // the module indicator options.
-    if let Some(loaded) = source_text
-        .as_static()
-        .and_then(|text| super::lib_parse_snapshot::load(p.store, opts, text, script_kind))
-    {
-        let read = read(&loaded.file);
-        let parse = DetachedParse {
-            file: loaded.file,
-            store: take_detached_file_store().expect("the detached store of the parse"),
-            read_module_indicator_options: false,
-            import_specifiers: loaded.import_specifiers,
-            freeable,
-        };
-        return (parse, read);
-    }
     p.skip_go_string_marker_scans();
     let file = p.parse_into_store();
     let import_specifiers = file.imports.iter().map(|n| n.text().to_string()).collect();

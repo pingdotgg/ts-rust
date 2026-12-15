@@ -183,7 +183,7 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
     if error_type.is_nil() {
         return false;
     }
-    if tp.checker.ty(error_type).flags.intersects(TypeFlags::NEVER) {
+    if error_type.flags().intersects(TypeFlags::NEVER) {
         return true;
     }
     for member in tp.unroll_union_members(error_type) {
@@ -194,15 +194,10 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
             return false;
         }
         for value in tp.unroll_union_members(tag) {
-            if !tp
-                .checker
-                .ty(value)
-                .flags
-                .intersects(TypeFlags::STRING_LITERAL)
-            {
+            if !value.flags().intersects(TypeFlags::STRING_LITERAL) {
                 return false;
             }
-            match tp.checker.ty(value).as_literal_type().value() {
+            match value.as_literal_type().literal_value() {
                 Some(LiteralValue::String(text)) if text != "TimeoutError" => {}
                 _ => return false,
             }

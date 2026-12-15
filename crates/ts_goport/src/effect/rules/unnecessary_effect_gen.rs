@@ -140,11 +140,7 @@ fn analyze_unnecessary_effect_gen_node(
         if let Some(effect) = tp.effect_type(t)
             && effect.a.is_some()
         {
-            success_is_void = tp
-                .checker
-                .ty(effect.a)
-                .flags()
-                .intersects(TypeFlags::VOID_LIKE);
+            success_is_void = effect.a.flags().intersects(TypeFlags::VOID_LIKE);
         }
     }
 

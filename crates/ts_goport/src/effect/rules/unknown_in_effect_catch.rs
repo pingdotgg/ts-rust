@@ -61,7 +61,7 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
         return None;
     }
 
-    let params = ctx.tp.checker.sig(sig).parameters().to_vec();
+    let params = sig.parameters();
     if params.is_empty() {
         return None;
     }
@@ -107,10 +107,7 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
             continue;
         }
 
-        if ctx
-            .tp
-            .checker
-            .ty(return_type)
+        if return_type
             .flags()
             .intersects(TypeFlags::UNKNOWN | TypeFlags::ANY)
         {

@@ -338,16 +338,16 @@ impl Checker {
     /// first two worker tests run inline here, because they answer most calls.
     #[inline]
     pub fn could_contain_type_variables(&mut self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        if !ty.flags.intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
+        let ty = t;
+        if !ty.flags().intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
             return false;
         }
         if ty
-            .object_flags
+            .object_flags()
             .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
         {
             return ty
-                .object_flags
+                .object_flags()
                 .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES);
         }
         self.could_contain_type_variables_worker(t)

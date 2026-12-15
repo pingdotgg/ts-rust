@@ -62,15 +62,15 @@ impl TypeParser<'_> {
             }
 
             // Module/namespace imports are safe
-            if self.checker.sym(sym).flags.intersects(
+            if sym.flags().intersects(
                 SymbolFlags::MODULE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE_MODULE,
             ) {
                 return true;
             }
 
             // Check if the symbol's declaration is a function, variable, or import (not a method)
-            if !self.checker.sym(sym).declarations.is_empty() {
-                let decl = self.checker.sym(sym).declarations[0];
+            if !sym.declarations().is_empty() {
+                let decl = sym.declarations()[0];
                 match decl.kind() {
                     SyntaxKind::FunctionDeclaration
                     | SyntaxKind::VariableDeclaration
@@ -93,15 +93,15 @@ impl TypeParser<'_> {
             }
 
             // Check if subject is a module/namespace
-            if self.checker.sym(sym).flags.intersects(
+            if sym.flags().intersects(
                 SymbolFlags::MODULE | SymbolFlags::NAMESPACE | SymbolFlags::VALUE_MODULE,
             ) {
                 return true;
             }
 
             // Check if the symbol's declaration indicates it's a module import
-            if !self.checker.sym(sym).declarations.is_empty() {
-                let decl = self.checker.sym(sym).declarations[0];
+            if !sym.declarations().is_empty() {
+                let decl = sym.declarations()[0];
                 match decl.kind() {
                     SyntaxKind::NamespaceImport
                     | SyntaxKind::SourceFile

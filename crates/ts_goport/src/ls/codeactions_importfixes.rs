@@ -332,7 +332,7 @@ fn get_fixes_info_for_umd_import(
         }
         result.push(FixInfo {
             fix,
-            symbol_name: ch.sym(umd_symbol).name.as_str().to_string(),
+            symbol_name: umd_symbol.name().to_string(),
             error_identifier_text,
             is_jsx_namespace_fix: false,
         });
@@ -347,7 +347,7 @@ fn get_umd_symbol(token: Node, ch: &mut Checker) -> SymbolId {
     if is_identifier(token) {
         umd_symbol = ch.get_resolved_symbol_exported(token);
     }
-    if is_umd_export_symbol(&ch.symbols, umd_symbol) {
+    if is_umd_export_symbol(umd_symbol) {
         return umd_symbol;
     }
 
@@ -368,7 +368,7 @@ fn get_umd_symbol(token: Node, ch: &mut Checker) -> SymbolId {
             SymbolFlags::VALUE,
             false, /* excludeGlobals */
         );
-        if is_umd_export_symbol(&ch.symbols, parent_symbol) {
+        if is_umd_export_symbol(parent_symbol) {
             return parent_symbol;
         }
     }
@@ -376,12 +376,11 @@ fn get_umd_symbol(token: Node, ch: &mut Checker) -> SymbolId {
 }
 
 // Go: ls/codeactions_importfixes.go:297 isUMDExportSymbol
-// PORT: Go reads the symbol through its pointer; here through the arena.
-fn is_umd_export_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
+fn is_umd_export_symbol(symbol: SymbolId) -> bool {
     symbol.is_some()
-        && !symbols.sym(symbol).declarations.is_empty()
-        && symbols.sym(symbol).declarations[0].is_some()
-        && is_namespace_export_declaration(symbols.sym(symbol).declarations[0])
+        && !symbol.declarations().is_empty()
+        && symbol.declarations()[0].is_some()
+        && is_namespace_export_declaration(symbol.declarations()[0])
 }
 
 // Go: ls/codeactions_importfixes.go:303 getFixesInfoForNonUMDImport
@@ -580,16 +579,12 @@ fn needs_jsx_namespace_fix(jsx_namespace: &str, symbol_token: Node, ch: &mut Che
     if namespace_symbol.is_nil() {
         return true;
     }
-    if ch
-        .sym(namespace_symbol)
-        .declarations
+    if namespace_symbol
+        .declarations()
         .iter()
         .any(|&d| is_type_only_import_or_export_declaration(d))
     {
-        return !ch
-            .sym(namespace_symbol)
-            .flags
-            .intersects(SymbolFlags::VALUE);
+        return !namespace_symbol.flags().intersects(SymbolFlags::VALUE);
     }
     false
 }

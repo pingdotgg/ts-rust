@@ -41,7 +41,7 @@ go_comparable_by_value!(
     crate::frontend::tspath::Path,
     crate::core::Node,
     crate::core::SymbolId,
-    crate::core::TypeId,
+    crate::checker::TypeId,
 );
 
 impl<T: ?Sized> GoComparable for Rc<T> {

@@ -362,6 +362,51 @@ pub fn known_atom(index: usize) -> Atom {
     Atom(heap::after(first, KNOWN_OFFSETS[index] as usize))
 }
 
+/// A name of `known_names.in`, as a constant: `const X: Known =
+/// Known::new("default")`. `atom` needs no table lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Known(u16);
+
+impl Known {
+    /// Fails in the compiler when `text` is not in `known_names.in`.
+    #[must_use]
+    pub const fn new(text: &str) -> Self {
+        Self(known_index(text) as u16)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        KNOWN[self.0 as usize]
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn atom(self) -> Atom {
+        known_atom(self.0 as usize)
+    }
+}
+
+impl std::ops::Deref for Known {
+    type Target = str;
+    #[inline(always)]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Debug for Known {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl std::fmt::Display for Known {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.as_str(), f)
+    }
+}
+
 /// The name with this text. The text must be a constant that is in
 /// `known_names.in`. No table lookup: it compiles to a constant.
 #[macro_export]
@@ -396,6 +441,8 @@ mod tests {
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
         assert_eq!(Atom::get("default"), Some(known!("default")));
+        const LENGTH: Known = Known::new("length");
+        assert_eq!((LENGTH.atom(), &*LENGTH), (Atom::new("length"), "length"));
         let default = known!("default");
         assert_eq!(Atom::new("default"), default);
         assert_eq!(default.as_str(), "default");

@@ -59,18 +59,13 @@ impl Checker {
             }
             let symbol = self.get_resolved_symbol_or_nil(node);
             if symbol.is_some() {
-                let declarations = self.sym(symbol).declarations.clone();
-                let mut some = false;
-                for &d in &declarations {
-                    if is_type_declaration(d) && self.is_deprecated_declaration(d) {
-                        some = true;
-                        break;
-                    }
-                }
-                if some {
-                    let name = self.sym(symbol).name.clone();
+                let declarations = symbol.declarations();
+                if declarations
+                    .iter()
+                    .any(|&d| is_type_declaration(d) && self.is_deprecated_declaration(d))
+                {
                     let suggestion_node = self.get_deprecated_suggestion_node(node);
-                    self.add_deprecated_suggestion(suggestion_node, &declarations, &name);
+                    self.add_deprecated_suggestion(suggestion_node, &declarations, &symbol.name());
                 }
             }
         }
@@ -158,12 +153,12 @@ impl Checker {
             return;
         }
         let parameter_name = node.parameter_name();
-        let pred_kind = self.pred(type_predicate).kind;
+        let pred_kind = type_predicate.kind();
         if pred_kind != TypePredicateKind::THIS && pred_kind != TypePredicateKind::ASSERTS_THIS {
-            let parameter_index = self.pred(type_predicate).parameter_index;
+            let parameter_index = type_predicate.parameter_index();
             if parameter_index >= 0 {
                 if self.signature_has_rest_parameter(signature)
-                    && parameter_index as i32 == self.sig(signature).parameters.len() as i32 - 1
+                    && parameter_index as i32 == signature.parameters().len() as i32 - 1
                 {
                     self.error(
                         parameter_name,
@@ -171,10 +166,10 @@ impl Checker {
                         args![],
                     );
                 } else {
-                    let pred_type = self.pred(type_predicate).t;
+                    let pred_type = type_predicate.type_();
                     if pred_type.is_some() {
                         let mut diags: Vec<Diagnostic> = Vec::new();
-                        let param = self.sig(signature).parameters[parameter_index as usize];
+                        let param = signature.parameters()[parameter_index as usize];
                         let param_type = self.get_type_of_symbol(param);
                         if !self.check_type_assignable_to_ex(
                             pred_type,
@@ -193,7 +188,7 @@ impl Checker {
                 }
             } else if parameter_name.is_some() {
                 let mut has_reported_error = false;
-                let predicate_parameter_name = self.pred(type_predicate).parameter_name.clone();
+                let predicate_parameter_name = type_predicate.parameter_name();
                 for param in parent.parameters() {
                     let name = param.name();
                     if is_binding_pattern(name)
@@ -280,7 +275,7 @@ impl Checker {
     pub fn check_type_literal(&mut self, node: Node) {
         self.check_source_elements(node.members());
         let t = self.get_type_from_type_literal_or_function_or_constructor_type_node(node);
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         self.check_index_constraints(t, symbol, false /*isStaticIndex*/);
         self.check_type_for_duplicate_index_signatures(node);
         self.check_object_type_for_duplicate_declarations(node, false /*checkPrivateNames*/);
@@ -308,13 +303,13 @@ impl Checker {
             kind: i32,
             is_static: bool,
         ) {
-            if c.sym(symbol).declarations.len() > 1 {
+            if symbol.declarations().len() > 1 {
                 let names = if is_static {
                     static_names.get_or_insert_with(FxHashMap::default)
                 } else {
                     instance_names.get_or_insert_with(FxHashMap::default)
                 };
-                let symbol_name = c.sym(symbol).name.to_string();
+                let symbol_name = symbol.name().to_string();
                 let state = names.get(&symbol_name).copied().unwrap_or(0);
                 if state == 0 {
                     // On first occurrence just record the kind
@@ -358,9 +353,9 @@ impl Checker {
                 if !node_in_ambient_context
                     && is_static_member
                     && symbol.is_some()
-                    && self.sym(symbol).name == "prototype"
+                    && symbol.name() == "prototype"
                 {
-                    let symbol_name = self.sym(symbol).name.to_string();
+                    let symbol_name = symbol.name().to_string();
                     let node_symbol = self.get_symbol_of_declaration(node);
                     let node_symbol_string = self.symbol_to_string(node_symbol);
                     self.error(
@@ -402,7 +397,7 @@ impl Checker {
                     && member.name().is_some()
                     && is_private_identifier(member.name())
                 {
-                    let symbol_name = self.sym(symbol).name.to_string();
+                    let symbol_name = symbol.name().to_string();
                     let mut flags = private_names
                         .as_ref()
                         .and_then(|m| m.get(&symbol_name).copied())
@@ -443,7 +438,7 @@ impl Checker {
                         && !is_binding_pattern(param.name())
                     {
                         let symbol = self.get_symbol_of_declaration(param);
-                        if self.sym(symbol).name == name {
+                        if symbol.name() == name {
                             let symbol_string = self.symbol_to_string(symbol);
                             self.error(param.name(), message, args![symbol_string]);
                         }
@@ -452,7 +447,7 @@ impl Checker {
             } else {
                 let symbol = self.get_symbol_of_declaration(member);
                 if symbol.is_some()
-                    && self.sym(symbol).name == name
+                    && symbol.name() == name
                     && (!check_static || is_static_ == is_static(member))
                 {
                     let symbol_string = self.symbol_to_string(symbol);
@@ -480,16 +475,12 @@ impl Checker {
                     self.error(e, diag::A_rest_element_type_must_be_an_array_type, args![]);
                     break;
                 }
-                // PORT: Go `t.TargetTupleType().combinedFlags` reads the tuple
-                // data of the reference target; spelled out through the arena.
-                let is_rest_tuple = self.is_tuple_type(t) && {
-                    let target = self.ty(t).target();
-                    self.ty(target)
-                        .as_tuple_type()
-                        .combined_flags
-                        .intersects(ElementFlags::REST)
-                };
-                if self.is_array_type(t) || is_rest_tuple {
+                if self.is_array_type(t)
+                    || self.is_tuple_type(t)
+                        && t.target_tuple_type()
+                            .combined_flags()
+                            .intersects(ElementFlags::REST)
+                {
                     flags |= ElementFlags::REST;
                 }
             }
@@ -566,7 +557,7 @@ impl Checker {
         let type_parameter_declaration_node = node.type_parameter();
         self.check_source_element(type_parameter_declaration_node);
         let symbol = self.get_symbol_of_declaration(type_parameter_declaration_node);
-        if self.sym(symbol).declarations.len() > 1 {
+        if symbol.declarations().len() > 1 {
             if !self.declared_type_links.get(symbol).type_parameters_checked {
                 self.declared_type_links.get(symbol).type_parameters_checked = true;
                 let type_parameter = self.get_declared_type_of_type_parameter(symbol);
@@ -732,7 +723,7 @@ impl Checker {
             if !node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE) {
                 self.check_function_or_constructor_symbol(local_symbol);
             }
-            if self.sym(symbol).parent.is_some() {
+            if symbol.parent().is_some() {
                 // run check on export symbol to check that modifiers agree across all exported declarations
                 self.check_function_or_constructor_symbol(symbol);
             }
@@ -799,8 +790,8 @@ impl Checker {
         let mut body_declaration = Node::NIL;
         let mut last_seen_non_ambient_declaration = Node::NIL;
         let mut previous_declaration = Node::NIL;
-        let declarations = self.sym(symbol).declarations.clone();
-        let is_constructor = self.sym(symbol).flags.intersects(SymbolFlags::CONSTRUCTOR);
+        let declarations = symbol.declarations();
+        let is_constructor = symbol.flags().intersects(SymbolFlags::CONSTRUCTOR);
         let mut duplicate_function_declaration = false;
         let mut multiple_constructor_implementation = false;
         let mut has_non_ambient_class = false;
@@ -1083,7 +1074,7 @@ impl Checker {
         }
         if has_non_ambient_class
             && !is_constructor
-            && self.sym(symbol).flags.intersects(SymbolFlags::FUNCTION)
+            && symbol.flags().intersects(SymbolFlags::FUNCTION)
             && !declarations.is_empty()
         {
             let mut related_diagnostics: Vec<Diagnostic> = Vec::new();
@@ -1096,7 +1087,7 @@ impl Checker {
                     ));
                 }
             }
-            let symbol_name = self.sym(symbol).name.clone();
+            let symbol_name = symbol.name();
             for &declaration in &declarations {
                 let diagnostic: Option<&'static Message> = match declaration.kind() {
                     SyntaxKind::ClassDeclaration => {
@@ -1151,7 +1142,7 @@ impl Checker {
                 let body_signature = self.get_signature_from_declaration(body_declaration);
                 for &signature in &signatures {
                     if !self.is_implementation_compatible_with_overload(body_signature, signature) {
-                        let error_node = self.sig(signature).declaration;
+                        let error_node = signature.declaration();
                         // PORT: Go `c.error(...).AddRelatedInfo(...)`; see the
                         // SetRelatedInfo note above.
                         let mut d = new_diagnostic_for_node(
@@ -1246,10 +1237,7 @@ impl Checker {
         // need any return statements.
         if t.is_some()
             && (self.maybe_type_of_kind(t, TypeFlags::VOID)
-                || self
-                    .ty(t)
-                    .flags
-                    .intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
+                || t.flags().intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
         {
             return;
         }
@@ -1276,7 +1264,7 @@ impl Checker {
         if error_node.is_nil() {
             error_node = fn_;
         }
-        if t.is_some() && self.ty(t).flags.intersects(TypeFlags::NEVER) {
+        if t.is_some() && t.flags().intersects(TypeFlags::NEVER) {
             self.error(
                 error_node,
                 diag::A_function_returning_never_cannot_have_a_reachable_end_point,
@@ -1318,10 +1306,7 @@ impl Checker {
         let t = self.unwrap_return_type(return_type, get_function_flags(fn_));
         t.is_some()
             && (self.maybe_type_of_kind(t, TypeFlags::VOID)
-                || self
-                    .ty(t)
-                    .flags
-                    .intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
+                || t.flags().intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
     }
 
     // Go: checker/checker.go:3838 checkBlock
@@ -1337,7 +1322,7 @@ impl Checker {
         } else {
             self.check_source_elements(node.statements());
         }
-        if self.symbols.len(node.locals()) != 0 {
+        if node.locals().len() != 0 {
             self.register_for_unused_identifiers_check(node);
         }
     }
@@ -1416,21 +1401,20 @@ impl Checker {
         if location != cond_expr {
             t = self.check_expression(location);
         }
-        if self.ty(t).flags.intersects(TypeFlags::ENUM_LITERAL)
+        if t.flags().intersects(TypeFlags::ENUM_LITERAL)
             && is_property_access_expression(location)
             && {
                 let resolved = self.get_resolved_symbol_or_nil(location.expression());
                 let unknown_symbol = self.unknown_symbol;
-                self.sym(or_else_symbol_p04(resolved, unknown_symbol))
-                    .flags
+                or_else_symbol_p04(resolved, unknown_symbol)
+                    .flags()
                     .intersects(SymbolFlags::ENUM)
             }
         {
             // EnumLiteral type at condition with known value is always truthy or always falsy, likely an error
             let truthy = crate::evaluator::is_truthy(
-                self.ty(t)
-                    .as_literal_type()
-                    .value
+                t.as_literal_type()
+                    .literal_value()
                     .as_ref()
                     .expect("Unhandled case in IsTruthy"),
             );

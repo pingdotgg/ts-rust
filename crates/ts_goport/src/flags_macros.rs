@@ -1,7 +1,8 @@
 //! Newtype macros for Go integer flag and enum types.
 //!
 //! `go_flags!` makes a bit set. `go_enum!` makes a plain Go enum. Both keep
-//! the Go numeric values, so tables and switches port one to one.
+//! the Go numeric values, so tables and switches port one to one. Both can be
+//! a field of a heap object (`goport_cell::heap_struct!`).
 //!
 //! Both are `#[macro_export]` in `goport_util`. `ts_goport` files import
 //! them from `crate::flags_macros` (an inline module in its `lib.rs`).
@@ -11,6 +12,8 @@ macro_rules! go_flags {
     ($name:ident, $repr:ty { $($(#[$meta:meta])* $konst:ident = $value:expr;)* }) => {
         #[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(pub $repr);
+
+        $crate::goport_cell::scalar_newtype!($name: $repr;);
 
         #[allow(non_upper_case_globals)]
         impl $name {
@@ -96,6 +99,8 @@ macro_rules! go_enum {
     ($name:ident, $repr:ty { $($(#[$meta:meta])* $konst:ident = $value:expr;)* }) => {
         #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(pub $repr);
+
+        $crate::goport_cell::scalar_newtype!($name: $repr;);
 
         #[allow(non_upper_case_globals)]
         impl $name {

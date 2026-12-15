@@ -47,10 +47,9 @@ impl Checker {
             if self.symbol_node_links.get(left).resolved_symbol.is_nil()
                 && get_containing_class(left).is_some()
             {
-                let right_symbol = self.ty(right_type).symbol;
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
                     left,
-                    right_symbol,
+                    right_type.symbol(),
                     true, /*excludeClasses*/
                 );
                 self.report_nonexistent_property(left, right_type, is_unchecked_js);
@@ -88,7 +87,7 @@ impl Checker {
             if t == c.unknown_empty_object_type {
                 return true;
             }
-            if c.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
+            if t.flags().intersects(TypeFlags::INTERSECTION) {
                 let constraint = c.get_base_constraint_or_type(t);
                 return c.is_empty_anonymous_object_type(constraint);
             }
@@ -105,11 +104,9 @@ impl Checker {
         if self.is_tuple_type(source) && self.is_tuple_type(target) {
             return Vec::new();
         }
-        let props = self.get_properties_of_type(target);
         let mut result = Vec::new();
-        for target_prop in props {
-            let name = self.sym(target_prop).name.clone();
-            let source_type = self.get_type_of_property_of_type(source, &name);
+        for target_prop in self.get_properties_of_type(target) {
+            let source_type = self.get_type_of_property_of_type(source, target_prop.name());
             let target_type = self.get_type_of_symbol(target_prop);
             if self.is_exact_optional_property_mismatch(source_type, target_type) {
                 result.push(target_prop);
@@ -157,14 +154,11 @@ impl Checker {
     pub fn check_object_literal(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // Expando object literals have empty properties but filled exports
         let node_symbol = node.symbol();
-        if node.properties().is_empty()
-            && node_symbol.is_some()
-            && self.symbols.len(self.sym(node_symbol).exports) != 0
+        if node.properties().is_empty() && node_symbol.is_some() && node_symbol.exports().len() != 0
         {
-            let exports = self.sym(node_symbol).exports;
-            let result = self.new_anonymous_type(node_symbol, exports, &[], &[], &[]);
+            let result = self.new_anonymous_type(node_symbol, node_symbol.exports(), &[], &[], &[]);
             if is_in_js_file(node) && !is_in_json_file(node) {
-                self.ty_mut(result).object_flags |= ObjectFlags::JS_LITERAL;
+                result.set_object_flags(result.object_flags() | ObjectFlags::JS_LITERAL);
             }
             // An expando object literal has no property children (len == 0), so there
             // is nothing to check here.
@@ -176,9 +170,9 @@ impl Checker {
         self.check_grammar_object_literal_expression(node, in_destructuring_pattern);
         let mut all_properties_table = SymbolTable::NIL;
         if self.strict_null_checks {
-            all_properties_table = self.symbols.new_table();
+            all_properties_table = SymbolTable::new(&self.heap);
         }
-        let properties_table = self.symbols.new_table();
+        let properties_table = SymbolTable::new(&self.heap);
         let mut spread = self.empty_object_type;
         self.push_cached_contextual_type(node);
         let contextual_type = self.get_apparent_type_of_contextual_type(node, ContextFlags::NONE);
@@ -247,47 +241,45 @@ impl Checker {
                         ),
                     _ => self.check_object_literal_method(member_decl, check_mode),
                 };
-                st.object_flags |= self.ty(t).object_flags & ObjectFlags::PROPAGATING_FLAGS;
+                st.object_flags |= t.object_flags() & ObjectFlags::PROPAGATING_FLAGS;
                 let mut name_type = TypeId::NIL;
                 if computed_name_type.is_some()
                     && self.is_type_usable_as_property_name(computed_name_type)
                 {
                     name_type = computed_name_type;
                 }
-                let member_flags = self.sym(member).flags;
                 let prop = if name_type.is_some() {
-                    let name = self.get_property_name_from_type(name_type);
                     self.new_symbol_ex(
-                        SymbolFlags::PROPERTY | member_flags,
-                        &name,
+                        SymbolFlags::PROPERTY | member.flags(),
+                        self.get_property_name_from_type_as_name(name_type),
                         check_flags | CheckFlags::LATE,
                     )
                 } else {
-                    let name = self.sym(member).name.clone();
-                    self.new_symbol_ex(SymbolFlags::PROPERTY | member_flags, &name, check_flags)
+                    self.new_symbol_ex(
+                        SymbolFlags::PROPERTY | member.flags(),
+                        member.name(),
+                        check_flags,
+                    )
                 };
                 // Go `links := c.valueSymbolLinks.Get(prop)` gives the id here.
-                let links = self.value_symbol_links.get_by_id(&self.symbols, prop);
+                let links = self.value_symbol_links.get_by_id(prop);
                 if name_type.is_some() {
                     links.name_type = name_type;
                 }
                 if in_destructuring_pattern && self.has_default_value(member_decl) {
                     // If object literal is an assignment pattern and if the assignment pattern specifies a default value
                     // for the property, make the property optional.
-                    self.sym_mut(prop).flags |= SymbolFlags::OPTIONAL;
+                    prop.set_flags(prop.flags() | SymbolFlags::OPTIONAL);
                 } else if contextual_type_has_pattern
-                    && !self
-                        .ty(contextual_type)
-                        .object_flags
+                    && !contextual_type
+                        .object_flags()
                         .intersects(ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES)
                 {
                     // If object literal is contextually typed by the implied type of a binding pattern, and if the
                     // binding pattern specifies a default value for the property, make the property optional.
-                    let member_name = self.sym(member).name.clone();
-                    let implied_prop = self.get_property_of_type(contextual_type, &member_name);
+                    let implied_prop = self.get_property_of_type(contextual_type, member.name());
                     if implied_prop.is_some() {
-                        let implied_flags = self.sym(implied_prop).flags;
-                        self.sym_mut(prop).flags |= implied_flags & SymbolFlags::OPTIONAL;
+                        prop.set_flags(prop.flags() | implied_prop.flags() & SymbolFlags::OPTIONAL);
                     } else {
                         let string_type = self.string_type;
                         if self
@@ -304,25 +296,15 @@ impl Checker {
                         }
                     }
                 }
-                let (declarations, parent, value_declaration) = {
-                    let m = self.sym(member);
-                    (m.declarations.clone(), m.parent, m.value_declaration)
-                };
-                {
-                    let p = self.sym_mut(prop);
-                    p.declarations = declarations;
-                    p.parent = parent;
-                    p.value_declaration = value_declaration;
-                }
-                {
-                    let links = self.value_symbol_links.get_by_id(&self.symbols, prop);
-                    links.resolved_type = t;
-                    links.target = member;
-                }
+                prop.set_declarations(member.declarations());
+                prop.set_parent(member.parent());
+                prop.set_value_declaration(member.value_declaration());
+                let links = self.value_symbol_links.get_by_id(prop);
+                links.resolved_type = t;
+                links.target = member;
                 member = prop;
                 if all_properties_table.is_some() {
-                    let prop_name = self.sym(prop).name.clone();
-                    self.symbols.set(all_properties_table, prop_name, prop);
+                    all_properties_table.set(&self.heap, prop.name(), prop);
                 }
                 if contextual_type.is_some()
                     && check_mode.intersects(CheckMode::INFERENTIAL)
@@ -349,7 +331,7 @@ impl Checker {
                         in_const_context,
                     );
                     st.properties_array = Vec::new();
-                    st.properties_table = self.symbols.new_table();
+                    st.properties_table = SymbolTable::new(&self.heap);
                     st.has_computed_string_property = false;
                     st.has_computed_number_property = false;
                     st.has_computed_symbol_property = false;
@@ -402,9 +384,8 @@ impl Checker {
                 self.check_node_deferred(member_decl);
             }
             if computed_name_type.is_some()
-                && !self
-                    .ty(computed_name_type)
-                    .flags
+                && !computed_name_type
+                    .flags()
                     .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
             {
                 let string_number_symbol_type = self.string_number_symbol_type;
@@ -423,8 +404,7 @@ impl Checker {
                     }
                 }
             } else {
-                let member_name = self.sym(member).name.clone();
-                self.symbols.set(st.properties_table, member_name, member);
+                st.properties_table.set(&self.heap, member.name(), member);
             }
             st.properties_array.push(member);
         }
@@ -443,7 +423,7 @@ impl Checker {
                     in_const_context,
                 );
                 st.properties_array = Vec::new();
-                st.properties_table = self.symbols.new_table();
+                st.properties_table = SymbolTable::new(&self.heap);
                 st.has_computed_string_property = false;
                 st.has_computed_number_property = false;
             }
@@ -496,15 +476,20 @@ impl Checker {
         }
         let result =
             self.new_anonymous_type(node.symbol(), st.properties_table, &[], &[], &index_infos);
-        self.ty_mut(result).object_flags |= st.object_flags
-            | ObjectFlags::OBJECT_LITERAL
-            | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
+        result.set_object_flags(
+            result.object_flags()
+                | st.object_flags
+                | ObjectFlags::OBJECT_LITERAL
+                | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+        );
         if st.contextual_type.is_nil() && is_in_js_file(node) && !is_in_json_file(node) {
-            self.ty_mut(result).object_flags |= ObjectFlags::JS_LITERAL;
+            result.set_object_flags(result.object_flags() | ObjectFlags::JS_LITERAL);
         }
         if st.pattern_with_computed_properties {
-            self.ty_mut(result).object_flags |=
-                ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES;
+            result.set_object_flags(
+                result.object_flags()
+                    | ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES,
+            );
         }
         if st.in_destructuring_pattern {
             self.pattern_for_type.insert(result, node);
@@ -535,39 +520,33 @@ impl Checker {
         }
         // PERF (jsxname1): the property name's `Name` (`text_name`), so the
         // lookup compares name ids.
-        let prop = self.get_property_of_type(contextual_type, &name.text_name());
-        if prop.is_nil() || self.sym(prop).declarations.is_empty() {
+        let prop = self.get_property_of_type(contextual_type, name.text_name());
+        if prop.is_nil() || prop.declarations().is_empty() {
             return;
         }
         if self.is_deprecated_symbol(prop) {
-            let prop_declarations = self.sym(prop).declarations.clone();
-            self.add_deprecated_suggestion(name, &prop_declarations, name.text());
+            self.add_deprecated_suggestion(name, &prop.declarations(), name.text());
         }
     }
 
     // Go: checker/checker.go:13622 checkSpreadPropOverrides
     pub fn check_spread_prop_overrides(&mut self, t: TypeId, props: SymbolTable, spread: Node) {
         for right in self.get_properties_of_type(t) {
-            let (right_flags, right_check_flags, right_name) = {
-                let r = self.sym(right);
-                (r.flags, r.check_flags, r.name.clone())
-            };
-            if !right_flags.intersects(SymbolFlags::OPTIONAL)
-                && !right_check_flags.intersects(CheckFlags::PARTIAL)
+            if !right.flags().intersects(SymbolFlags::OPTIONAL)
+                && !right.check_flags().intersects(CheckFlags::PARTIAL)
             {
-                let left = self.symbols.get(props, &right_name);
+                let left = props.get(right.name());
                 if left.is_some() {
                     // PORT: a private name holds the key of its class, where
                     // Go's `left.Name()` holds the class's symbol id, which
                     // Go prints here (`go_symbol_name`).
-                    let left_value_declaration = self.sym(left).value_declaration;
-                    let left_name = go_symbol_name(&self.symbols, left);
+                    let left_name = go_symbol_name(left);
                     // PORT: Go calls `c.error` (which adds the diagnostic) and then
                     // mutates the returned `*ast.Diagnostic` with `AddRelatedInfo`.
                     // Diagnostics are owned values here, so the related info is
                     // attached before the diagnostic is added. The result is the same.
                     let mut diagnostic = new_diagnostic_for_node(
-                        left_value_declaration,
+                        left.value_declaration(),
                         diag::X_0_is_specified_more_than_once_so_this_usage_will_be_overwritten,
                         args![left_name],
                     );
@@ -598,24 +577,22 @@ impl Checker {
     ) -> TypeId {
         let mut left = left;
         let mut right = right;
-        if self.ty(left).flags.intersects(TypeFlags::ANY)
-            || self.ty(right).flags.intersects(TypeFlags::ANY)
-        {
+        if left.flags().intersects(TypeFlags::ANY) || right.flags().intersects(TypeFlags::ANY) {
             return self.any_type;
         }
-        if self.ty(left).flags.intersects(TypeFlags::UNKNOWN)
-            || self.ty(right).flags.intersects(TypeFlags::UNKNOWN)
+        if left.flags().intersects(TypeFlags::UNKNOWN)
+            || right.flags().intersects(TypeFlags::UNKNOWN)
         {
             return self.unknown_type;
         }
-        if self.ty(left).flags.intersects(TypeFlags::NEVER) {
+        if left.flags().intersects(TypeFlags::NEVER) {
             return right;
         }
-        if self.ty(right).flags.intersects(TypeFlags::NEVER) {
+        if right.flags().intersects(TypeFlags::NEVER) {
             return left;
         }
         left = self.try_merge_union_of_object_type_and_empty_object(left, readonly);
-        if self.ty(left).flags.intersects(TypeFlags::UNION) {
+        if left.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(left, &mut |c: &mut Checker, t: TypeId| {
                     c.get_spread_type(t, right, symbol, object_flags, readonly)
@@ -624,7 +601,7 @@ impl Checker {
             return self.error_type;
         }
         right = self.try_merge_union_of_object_type_and_empty_object(right, readonly);
-        if self.ty(right).flags.intersects(TypeFlags::UNION) {
+        if right.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(right, &mut |c: &mut Checker, t: TypeId| {
                     c.get_spread_type(left, t, symbol, object_flags, readonly)
@@ -632,7 +609,7 @@ impl Checker {
             }
             return self.error_type;
         }
-        if self.ty(right).flags.intersects(
+        if right.flags().intersects(
             TypeFlags::BOOLEAN_LIKE
                 | TypeFlags::NUMBER_LIKE
                 | TypeFlags::BIG_INT_LIKE
@@ -650,8 +627,8 @@ impl Checker {
             // When the left type is an intersection, we may need to merge the last constituent of the
             // intersection with the right type. For example when the left type is 'T & { a: string }'
             // and the right type is '{ b: string }' we produce 'T & { a: string, b: string }'.
-            if self.ty(left).flags.intersects(TypeFlags::INTERSECTION) {
-                let types = self.ty(left).types_list();
+            if left.flags().intersects(TypeFlags::INTERSECTION) {
+                let types = left.types();
                 let last_left = types[types.len() - 1];
                 if self.is_non_generic_object_type(last_left)
                     && self.is_non_generic_object_type(right)
@@ -665,7 +642,7 @@ impl Checker {
             }
             return self.get_intersection_type(&[left, right]);
         }
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         // PERF (jsxname1): names are `Name`s, so the set and the member
         // lookups compare name ids and copy no text.
         let mut skipped_private_members: FxHashSet<Name> = FxHashSet::default();
@@ -679,33 +656,30 @@ impl Checker {
                 .get_declaration_modifier_flags_from_symbol(right_prop)
                 .intersects(ModifierFlags::PRIVATE | ModifierFlags::PROTECTED)
             {
-                let name = self.sym(right_prop).name.clone();
-                skipped_private_members.insert(name);
+                skipped_private_members.insert(right_prop.name());
             } else if self.is_spreadable_property(right_prop) {
-                let name = self.sym(right_prop).name.clone();
                 let spread_symbol = self.get_spread_symbol(right_prop, readonly);
-                self.symbols.set(members, name, spread_symbol);
+                members.set(&self.heap, right_prop.name(), spread_symbol);
             }
         }
 
         for left_prop in self.get_properties_of_type(left) {
-            let left_name = self.sym(left_prop).name.clone();
+            let left_name = left_prop.name();
             if skipped_private_members.contains(&left_name)
                 || !self.is_spreadable_property(left_prop)
             {
                 continue;
             }
-            if self.symbols.get_name(members, &left_name).is_some() {
-                let right_prop = self.symbols.get_name(members, &left_name);
+            let right_prop = members.get(left_name);
+            if right_prop.is_some() {
                 let right_type = self.get_type_of_symbol(right_prop);
-                if self.sym(right_prop).flags.intersects(SymbolFlags::OPTIONAL) {
-                    let mut declarations: Vec<Node> = self.sym(left_prop).declarations.to_vec();
-                    declarations.extend(self.sym(right_prop).declarations.iter().copied());
-                    let flags =
-                        SymbolFlags::PROPERTY | (self.sym(left_prop).flags & SymbolFlags::OPTIONAL);
-                    let result = self.new_symbol(flags, &left_name);
+                if right_prop.flags().intersects(SymbolFlags::OPTIONAL) {
+                    let declarations =
+                        self.concat_lists(left_prop.declarations(), right_prop.declarations());
+                    let flags = SymbolFlags::PROPERTY | (left_prop.flags() & SymbolFlags::OPTIONAL);
+                    let result = self.new_symbol(flags, left_name);
                     // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                    self.value_symbol_links.get_by_id(&self.symbols, result);
+                    self.value_symbol_links.get_by_id(result);
                     // Optimization: avoid calculating the union type if spreading into the exact same type.
                     // This is common, e.g. spreading one options bag into another where the bags have the
                     // same type, or have properties which overlap. If the unions are large, it may turn out
@@ -716,35 +690,26 @@ impl Checker {
                     let right_type_without_undefined =
                         self.remove_missing_or_undefined_type(right_type);
                     if left_type_without_undefined == right_type_without_undefined {
-                        self.value_symbol_links
-                            .get_by_id(&self.symbols, result)
-                            .resolved_type = left_type;
+                        self.value_symbol_links.get_by_id(result).resolved_type = left_type;
                     } else {
                         let union = self.get_union_type_ex(
                             &[left_type, right_type_without_undefined],
                             UnionReduction::SUBTYPE,
-                            None,
+                            TypeAliasId::NIL,
                             TypeId::NIL,
                         );
-                        self.value_symbol_links
-                            .get_by_id(&self.symbols, result)
-                            .resolved_type = union;
+                        self.value_symbol_links.get_by_id(result).resolved_type = union;
                     }
                     self.spread_links.get(result).left_spread = left_prop;
                     self.spread_links.get(result).right_spread = right_prop;
-                    self.sym_mut(result).declarations = declarations.into();
-                    let name_type = self
-                        .value_symbol_links
-                        .get_by_id(&self.symbols, left_prop)
-                        .name_type;
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, result)
-                        .name_type = name_type;
-                    self.symbols.set(members, left_name, result);
+                    result.set_declarations(declarations);
+                    let name_type = self.value_symbol_links.get_by_id(left_prop).name_type;
+                    self.value_symbol_links.get_by_id(result).name_type = name_type;
+                    members.set(&self.heap, left_name, result);
                 }
             } else {
                 let spread_symbol = self.get_spread_symbol(left_prop, readonly);
-                self.symbols.set(members, left_name, spread_symbol);
+                members.set(&self.heap, left_name, spread_symbol);
             }
         }
         let mut spread_index_infos: Vec<IndexInfoId> = Vec::with_capacity(index_infos.len());
@@ -753,10 +718,13 @@ impl Checker {
             spread_index_infos.push(info);
         }
         let spread = self.new_anonymous_type(symbol, members, &[], &[], &spread_index_infos);
-        self.ty_mut(spread).object_flags |= ObjectFlags::OBJECT_LITERAL
-            | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL
-            | ObjectFlags::CONTAINS_SPREAD
-            | object_flags;
+        spread.set_object_flags(
+            spread.object_flags()
+                | ObjectFlags::OBJECT_LITERAL
+                | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL
+                | ObjectFlags::CONTAINS_SPREAD
+                | object_flags,
+        );
         spread
     }
 
@@ -766,17 +734,14 @@ impl Checker {
         info: IndexInfoId,
         readonly: bool,
     ) -> IndexInfoId {
-        if self.index_info(info).is_readonly != readonly {
-            let (key_type, value_type, declaration, components) = {
-                let i = self.index_info(info);
-                (
-                    i.key_type,
-                    i.value_type,
-                    i.declaration,
-                    i.components.clone(),
-                )
-            };
-            return self.new_index_info(key_type, value_type, readonly, declaration, &components);
+        if info.is_readonly() != readonly {
+            return self.new_index_info(
+                info.key_type(),
+                info.value_type(),
+                readonly,
+                info.declaration(),
+                &info.components(),
+            );
         }
         info
     }
@@ -787,7 +752,7 @@ impl Checker {
             c.get_base_constraint_or_type(t)
         });
         let s = self.remove_definitely_falsy_types(mapped);
-        let s_flags = self.ty(s).flags;
+        let s_flags = s.flags();
         if s_flags.intersects(
             TypeFlags::ANY
                 | TypeFlags::NON_PRIMITIVE
@@ -797,8 +762,7 @@ impl Checker {
             return true;
         }
         if s_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-            let types = self.ty(s).types_list();
-            for t in types {
+            for t in s.types() {
                 if !self.is_valid_spread_type(t) {
                     return false;
                 }
@@ -813,7 +777,7 @@ impl Checker {
         let source_infos = self.get_index_infos_of_type(types[0]);
         let mut result: Vec<IndexInfoId> = Vec::new();
         for info in source_infos {
-            let index_type = self.index_info(info).key_type;
+            let index_type = info.key_type();
             let mut every = true;
             for &t in types {
                 if self.get_index_info_of_type(t, index_type).is_nil() {
@@ -831,7 +795,7 @@ impl Checker {
                 let mut is_readonly = false;
                 for &t in types {
                     let i = self.get_index_info_of_type(t, index_type);
-                    if self.index_info(i).is_readonly {
+                    if i.is_readonly() {
                         is_readonly = true;
                         break;
                     }
@@ -846,7 +810,7 @@ impl Checker {
 
     // Go: checker/checker.go:13777 isNonGenericObjectType
     pub fn is_non_generic_object_type(&mut self, t: TypeId) -> bool {
-        self.ty(t).flags.intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
+        t.flags().intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
     }
 
     // Go: checker/checker.go:13781 tryMergeUnionOfObjectTypeAndEmptyObject
@@ -855,10 +819,10 @@ impl Checker {
         t: TypeId,
         readonly: bool,
     ) -> TypeId {
-        if !self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if !t.flags().intersects(TypeFlags::UNION) {
             return t;
         }
-        let types = self.ty(t).types_list();
+        let types = t.types();
         let mut every = true;
         for &u in &types {
             if !self.is_empty_object_type_or_spreads_into_empty_object(u) {
@@ -900,7 +864,7 @@ impl Checker {
             return t;
         }
         // gets the type as if it had been spread, but where everything in the spread is made optional
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         for prop in self.get_properties_of_type(first_type) {
             if self
                 .get_declaration_modifier_flags_from_symbol(prop)
@@ -908,115 +872,89 @@ impl Checker {
             {
                 // do nothing, skip privates
             } else if self.is_spreadable_property(prop) {
-                let (prop_flags, prop_check_flags, prop_name) = {
-                    let p = self.sym(prop);
-                    (p.flags, p.check_flags, p.name.clone())
-                };
-                let is_setonly_accessor = prop_flags.intersects(SymbolFlags::SET_ACCESSOR)
-                    && !prop_flags.intersects(SymbolFlags::GET_ACCESSOR);
+                let is_setonly_accessor = prop.flags().intersects(SymbolFlags::SET_ACCESSOR)
+                    && !prop.flags().intersects(SymbolFlags::GET_ACCESSOR);
                 let flags = SymbolFlags::PROPERTY | SymbolFlags::OPTIONAL;
-                let check_flags = (prop_check_flags & CheckFlags::LATE)
+                let check_flags = (prop.check_flags() & CheckFlags::LATE)
                     | if readonly {
                         CheckFlags::READONLY
                     } else {
                         CheckFlags::NONE
                     };
-                let result = self.new_symbol_ex(flags, &prop_name, check_flags);
+                let result = self.new_symbol_ex(flags, prop.name(), check_flags);
                 // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                self.value_symbol_links.get_by_id(&self.symbols, result);
+                self.value_symbol_links.get_by_id(result);
                 if is_setonly_accessor {
                     let undefined_type = self.undefined_type;
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, result)
-                        .resolved_type = undefined_type;
+                    self.value_symbol_links.get_by_id(result).resolved_type = undefined_type;
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
                     let resolved = self.add_optionality_ex(
                         prop_type, true, /*isProperty*/
                         true, /*isOptional*/
                     );
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, result)
-                        .resolved_type = resolved;
+                    self.value_symbol_links.get_by_id(result).resolved_type = resolved;
                 }
-                let declarations = self.sym(prop).declarations.clone();
-                self.sym_mut(result).declarations = declarations;
-                let name_type = self
-                    .value_symbol_links
-                    .get_by_id(&self.symbols, prop)
-                    .name_type;
-                self.value_symbol_links
-                    .get_by_id(&self.symbols, result)
-                    .name_type = name_type;
+                result.set_declarations(prop.declarations());
+                let name_type = self.value_symbol_links.get_by_id(prop).name_type;
+                self.value_symbol_links.get_by_id(result).name_type = name_type;
                 self.mapped_symbol_links.get(result).synthetic_origin = prop;
-                self.symbols.set(members, prop_name, result);
+                members.set(&self.heap, prop.name(), result);
             }
         }
-        let first_symbol = self.ty(first_type).symbol;
         let index_infos = self.get_index_infos_of_type(first_type);
-        let spread = self.new_anonymous_type(first_symbol, members, &[], &[], &index_infos);
-        self.ty_mut(spread).object_flags |=
-            ObjectFlags::OBJECT_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
+        let spread = self.new_anonymous_type(first_type.symbol(), members, &[], &[], &index_infos);
+        spread.set_object_flags(
+            spread.object_flags()
+                | ObjectFlags::OBJECT_LITERAL
+                | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+        );
         spread
     }
 
     // We approximate own properties as non-methods plus methods that are inside the object literal
     // Go: checker/checker.go:13831 isSpreadableProperty
     pub fn is_spreadable_property(&self, prop: SymbolId) -> bool {
-        let p = self.sym(prop);
-        !p.declarations
+        !prop
+            .declarations()
             .iter()
             .any(|&d| is_private_identifier_class_element_declaration(d))
-            && !p.flags.intersects(
+            && !prop.flags().intersects(
                 SymbolFlags::METHOD | SymbolFlags::GET_ACCESSOR | SymbolFlags::SET_ACCESSOR,
             )
-            || !p
-                .declarations
+            || !prop
+                .declarations()
                 .iter()
                 .any(|&d| d.parent().is_some() && is_class_like(d.parent()))
     }
 
     // Go: checker/checker.go:13836 getSpreadSymbol
     pub fn get_spread_symbol(&mut self, prop: SymbolId, readonly: bool) -> SymbolId {
-        let (prop_flags, prop_check_flags, prop_name) = {
-            let p = self.sym(prop);
-            (p.flags, p.check_flags, p.name.clone())
-        };
-        let is_setonly_accessor = prop_flags.intersects(SymbolFlags::SET_ACCESSOR)
-            && !prop_flags.intersects(SymbolFlags::GET_ACCESSOR);
+        let is_setonly_accessor = prop.flags().intersects(SymbolFlags::SET_ACCESSOR)
+            && !prop.flags().intersects(SymbolFlags::GET_ACCESSOR);
         if !is_setonly_accessor && readonly == self.is_readonly_symbol(prop) {
             return prop;
         }
-        let flags = SymbolFlags::PROPERTY | (prop_flags & SymbolFlags::OPTIONAL);
-        let check_flags = (prop_check_flags & CheckFlags::LATE)
+        let flags = SymbolFlags::PROPERTY | (prop.flags() & SymbolFlags::OPTIONAL);
+        let check_flags = (prop.check_flags() & CheckFlags::LATE)
             | if readonly {
                 CheckFlags::READONLY
             } else {
                 CheckFlags::NONE
             };
-        let result = self.new_symbol_ex(flags, &prop_name, check_flags);
+        let result = self.new_symbol_ex(flags, prop.name(), check_flags);
         // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-        self.value_symbol_links.get_by_id(&self.symbols, result);
+        self.value_symbol_links.get_by_id(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
-            self.value_symbol_links
-                .get_by_id(&self.symbols, result)
-                .resolved_type = undefined_type;
+            self.value_symbol_links.get_by_id(result).resolved_type = undefined_type;
         } else {
             let prop_type = self.get_type_of_symbol(prop);
-            self.value_symbol_links
-                .get_by_id(&self.symbols, result)
-                .resolved_type = prop_type;
+            self.value_symbol_links.get_by_id(result).resolved_type = prop_type;
         }
-        let declarations = self.sym(prop).declarations.clone();
-        self.sym_mut(result).declarations = declarations;
-        let name_type = self
-            .value_symbol_links
-            .get_by_id(&self.symbols, prop)
-            .name_type;
-        self.value_symbol_links
-            .get_by_id(&self.symbols, result)
-            .name_type = name_type;
+        result.set_declarations(prop.declarations());
+        let name_type = self.value_symbol_links.get_by_id(prop).name_type;
+        self.value_symbol_links.get_by_id(result).name_type = name_type;
         self.mapped_symbol_links.get(result).synthetic_origin = prop;
         result
     }
@@ -1024,7 +962,7 @@ impl Checker {
     // Go: checker/checker.go:13855 isEmptyObjectTypeOrSpreadsIntoEmptyObject
     pub fn is_empty_object_type_or_spreads_into_empty_object(&mut self, t: TypeId) -> bool {
         self.is_empty_object_type(t)
-            || self.ty(t).flags.intersects(
+            || t.flags().intersects(
                 TypeFlags::NULL
                     | TypeFlags::UNDEFINED
                     | TypeFlags::BOOLEAN_LIKE
@@ -1133,7 +1071,7 @@ impl Checker {
                         Node::NIL,
                     );
                 }
-                symbol.is_some() && self.sym(symbol).flags.intersects(SymbolFlags::ENUM)
+                symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM)
             }
             _ => false,
         }
@@ -1146,9 +1084,8 @@ impl Checker {
         if depth >= 5 || t.is_nil() {
             return false;
         }
-        if !self
-            .ty(t)
-            .flags
+        if !t
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::CONDITIONAL)
         {
             return self.is_const_type_variable_walk(t, depth);
@@ -1168,40 +1105,36 @@ impl Checker {
     /// The body of Go `isConstTypeVariable` after its first test: `t` is not
     /// nil and `depth` is less than 5.
     fn is_const_type_variable_walk(&mut self, t: TypeId, depth: i32) -> bool {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
-            let symbol = self.ty(t).symbol;
+            let symbol = t.symbol();
             return symbol.is_some()
-                && self
-                    .sym(symbol)
-                    .declarations
+                && symbol
+                    .declarations()
                     .iter()
                     .any(|&d| has_syntactic_modifier(d, ModifierFlags::CONST));
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-            let types = self.ty(t).types_list();
-            for s in types {
+            for s in t.types() {
                 if self.is_const_type_variable(s, depth) {
                     return true;
                 }
             }
             return false;
         } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let object_type = self.ty(t).as_indexed_access_type().object_type;
-            return self.is_const_type_variable(object_type, depth + 1);
+            return self.is_const_type_variable(t.object_type(), depth + 1);
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
             let constraint = self.get_constraint_of_conditional_type(t);
             return self.is_const_type_variable(constraint, depth + 1);
         } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = self.ty(t).as_substitution_type().base_type;
-            return self.is_const_type_variable(base_type, depth);
-        } else if self.ty(t).object_flags.intersects(ObjectFlags::MAPPED) {
+            return self.is_const_type_variable(t.base_type(), depth);
+        } else if t.object_flags().intersects(ObjectFlags::MAPPED) {
             let type_variable = self.get_homomorphic_type_variable(t);
             return type_variable.is_some() && self.is_const_type_variable(type_variable, depth);
         } else if self.is_generic_tuple_type(t) {
             let element_types = self.get_element_types(t);
             for (i, s) in element_types.into_iter().enumerate() {
-                if self.target_tuple_type(t).element_infos[i]
-                    .flags
+                if t.target_tuple_type().element_infos()[i]
+                    .flags()
                     .intersects(ElementFlags::VARIADIC)
                     && self.is_const_type_variable(s, depth)
                 {
@@ -1309,7 +1242,7 @@ impl Checker {
     // Go: checker/checker.go:13991 getNarrowedTypeOfSymbol
     pub fn get_narrowed_type_of_symbol(&mut self, symbol: SymbolId, location: Node) -> TypeId {
         let mut t = self.get_type_of_symbol(symbol);
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         if declaration.is_some() {
             // If we have a non-rest binding element with no initializer declared as a const variable or a const-like
             // parameter (a parameter for which there are no assignments in the function body), and if the parent type
@@ -1378,10 +1311,7 @@ impl Checker {
                             let links = self.node_links.get(parent);
                             links.flags = links.flags.without(NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             if parent_type_constraint.is_some()
-                                && self
-                                    .ty(parent_type_constraint)
-                                    .flags
-                                    .intersects(TypeFlags::UNION)
+                                && parent_type_constraint.flags().intersects(TypeFlags::UNION)
                                 && !(is_parameter_declaration(root_declaration)
                                     && self.is_some_symbol_assigned(root_declaration))
                             {
@@ -1393,7 +1323,7 @@ impl Checker {
                                     Node::NIL, /*flowContainer*/
                                     get_flow_node_of_node(location),
                                 );
-                                if self.ty(narrowed_type).flags.intersects(TypeFlags::NEVER) {
+                                if narrowed_type.flags().intersects(TypeFlags::NEVER) {
                                     t = self.never_type;
                                 } else {
                                     // Destructurings are validated against the parent type elsewhere. Here we disable tuple bounds
@@ -1440,7 +1370,7 @@ impl Checker {
                 {
                     let contextual_signature = self.get_contextual_signature(func);
                     if contextual_signature.is_some()
-                        && self.sig(contextual_signature).parameters.len() == 1
+                        && contextual_signature.parameters().len() == 1
                         && self.signature_has_rest_parameter(contextual_signature)
                     {
                         let mut mapper = MapperId::NIL;
@@ -1448,11 +1378,11 @@ impl Checker {
                         if context.is_some() {
                             mapper = self.inference_context(context).non_fixing_mapper;
                         }
-                        let rest_param = self.sig(contextual_signature).parameters[0];
+                        let rest_param = contextual_signature.parameters()[0];
                         let rest_param_type = self.get_type_of_symbol(rest_param);
                         let instantiated = self.instantiate_type(rest_param_type, mapper);
                         let rest_type = self.get_reduced_apparent_type(instantiated);
-                        if self.ty(rest_type).flags.intersects(TypeFlags::UNION)
+                        if rest_type.flags().intersects(TypeFlags::UNION)
                             && self.every_type(rest_type, &mut |c: &mut Checker, t: TypeId| {
                                 c.is_tuple_type(t)
                             })
@@ -1504,17 +1434,14 @@ impl Checker {
         if value_type.is_some() {
             let writable_prop = self.get_property_of_type(property_descriptor_type, "writable");
             if writable_prop.is_some() {
-                let value_declaration = self.sym(writable_prop).value_declaration;
+                let value_declaration = writable_prop.value_declaration();
                 let writable_type =
                     if value_declaration.is_some() && is_property_assignment(value_declaration) {
                         self.check_expression(value_declaration.initializer())
                     } else {
                         self.get_type_of_symbol(writable_prop)
                     };
-                return self
-                    .ty(writable_type)
-                    .flags
-                    .intersects(TypeFlags::BOOLEAN_LITERAL)
+                return writable_type.flags().intersects(TypeFlags::BOOLEAN_LITERAL)
                     && !self.get_boolean_literal_value(writable_type);
             }
             return true;
@@ -1532,11 +1459,8 @@ impl Checker {
         // Enum members
         // Object.defineProperty assignments with writable false or no setter
         // Unions and intersections of the above (unions and intersections eagerly set isReadonly on creation)
-        let (flags, check_flags) = {
-            let s = self.sym(symbol);
-            (s.flags, s.check_flags)
-        };
-        if check_flags.intersects(CheckFlags::READONLY) {
+        let flags = symbol.flags();
+        if symbol.check_flags().intersects(CheckFlags::READONLY) {
             return true;
         }
         if flags.intersects(SymbolFlags::PROPERTY)
@@ -1559,18 +1483,8 @@ impl Checker {
         if flags.intersects(SymbolFlags::ENUM_MEMBER) {
             return true;
         }
-        // PORT: isReadonlyAssignmentDeclaration is false for anything but a
-        // call expression, so the list is only copied when it has one.
-        if !self
-            .sym(symbol)
-            .declarations
-            .iter()
-            .any(|&d| is_call_expression(d))
-        {
-            return false;
-        }
-        let declarations = self.sym(symbol).declarations.clone();
-        declarations
+        symbol
+            .declarations()
             .iter()
             .any(|&d| self.is_readonly_assignment_declaration(d))
     }
@@ -1895,7 +1809,7 @@ impl ConstTypeVariableMemo {
     /// The key of (`t`, `depth`): never 0, because `depth` is 0 to 4.
     #[inline]
     fn key(t: TypeId, depth: i32) -> u64 {
-        (u64::from(t.0) << 3) | (depth as u64 + 1)
+        (u64::from(t.bits()) << 3) | (depth as u64 + 1)
     }
 
     #[inline]

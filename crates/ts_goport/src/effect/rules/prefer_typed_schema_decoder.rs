@@ -169,9 +169,7 @@ fn analyze_typed_schema_decoder_application(
         input_type = tp.get_type_at_location(input_node);
     }
     if input_type.is_nil()
-        || tp
-            .checker
-            .ty(input_type)
+        || input_type
             .flags()
             .intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
         || contains_unresolved_type_variable(tp.checker, input_type, &mut FxHashMap::default())
@@ -225,19 +223,18 @@ fn contains_unresolved_type_variable(
         return false;
     }
     seen.insert(t, true);
-    let flags = c.ty(t).flags();
+    let flags = t.flags();
     if flags.intersects(TypeFlags::TYPE_VARIABLE) {
         return true;
     }
     if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-        let parts = c.ty(t).types().to_vec();
-        for part in parts {
+        for part in t.types() {
             if contains_unresolved_type_variable(c, part, seen) {
                 return true;
             }
         }
     }
-    if c.ty(t).object_flags().intersects(ObjectFlags::REFERENCE) {
+    if t.object_flags().intersects(ObjectFlags::REFERENCE) {
         for arg in c.get_type_arguments(t) {
             if contains_unresolved_type_variable(c, arg, seen) {
                 return true;
@@ -251,7 +248,7 @@ fn contains_unresolved_type_variable(
         }
     }
     for index_info in c.get_index_infos_of_type(t) {
-        let value_type = c.index_info(index_info).value_type;
+        let value_type = index_info.value_type();
         if contains_unresolved_type_variable(c, value_type, seen) {
             return true;
         }

@@ -298,7 +298,7 @@ impl Checker {
             if self.some_signature(
                 &construct_signatures,
                 &mut |c: &mut Checker, sig: SignatureId| {
-                    c.sig(sig).flags.intersects(SignatureFlags::ABSTRACT)
+                    sig.flags().intersects(SignatureFlags::ABSTRACT)
                 },
             ) {
                 self.error(
@@ -308,10 +308,9 @@ impl Checker {
                 );
                 return self.resolve_error_call(node);
             }
-            let expression_symbol = self.ty(expression_type).symbol;
+            let expression_symbol = expression_type.symbol();
             if expression_symbol.is_some() {
-                let value_decl =
-                    get_class_like_declaration_of_symbol(&self.symbols, expression_symbol);
+                let value_decl = get_class_like_declaration_of_symbol(expression_symbol);
                 if value_decl.is_some() && has_modifier(value_decl, ModifierFlags::ABSTRACT) {
                     self.error(
                         node,
@@ -345,7 +344,7 @@ impl Checker {
                 None,
             );
             if !self.no_implicit_any {
-                if self.sig(signature).declaration.is_some()
+                if signature.declaration().is_some()
                     && self.get_return_type_of_signature(signature) != self.void_type
                 {
                     self.error(
@@ -382,17 +381,17 @@ impl Checker {
         modifiers_mask: ModifierFlags,
     ) -> Option<ConstructorAccessibilityError> {
         for &signature in signatures {
-            if self.sig(signature).declaration.is_nil() {
+            if signature.declaration().is_nil() {
                 continue;
             }
-            let declaration = self.sig(signature).declaration;
+            let declaration = signature.declaration();
             let modifiers = get_selected_modifier_flags(declaration, modifiers_mask);
             // (1) Public constructors and (2) constructor functions are always accessible.
             if modifiers.0 == 0 || !is_constructor_declaration(declaration) {
                 continue;
             }
             let declaring_class_declaration =
-                get_class_like_declaration_of_symbol(&self.symbols, declaration.parent().symbol());
+                get_class_like_declaration_of_symbol(declaration.parent().symbol());
             // A private or protected constructor can only be instantiated within its own class (or a subclass, for protected)
             if !self.is_node_within_class(node, declaring_class_declaration) {
                 let containing_class = get_containing_class(node);
@@ -424,28 +423,17 @@ impl Checker {
             return false;
         }
         let first_base = base_types[0];
-        if self
-            .ty(first_base)
-            .flags
-            .intersects(TypeFlags::INTERSECTION)
-        {
-            let types = self
-                .ty(first_base)
-                .as_intersection_type()
-                .union_or_intersection
-                .types
-                .clone();
+        if first_base.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = first_base.types();
             let (mixin_flags, _) = self.find_mixins(&types);
-            let members = self.ty(first_base).types_list();
-            for (i, intersection_member) in members.into_iter().enumerate() {
+            for (i, intersection_member) in types.into_iter().enumerate() {
                 // We want to ignore mixin ctors
                 if !mixin_flags[i] {
-                    if self
-                        .ty(intersection_member)
-                        .object_flags
+                    if intersection_member
+                        .object_flags()
                         .intersects(ObjectFlags::CLASS | ObjectFlags::INTERFACE)
                     {
-                        if self.ty(intersection_member).symbol == target {
+                        if intersection_member.symbol() == target {
                             return true;
                         }
                         if self.type_has_protected_accessible_base(target, intersection_member) {
@@ -456,36 +444,28 @@ impl Checker {
             }
             return false;
         }
-        if self.ty(first_base).symbol == target {
+        if first_base.symbol() == target {
             return true;
         }
         self.type_has_protected_accessible_base(target, first_base)
     }
 
     // Go: checker/checker.go:8924 someSignature
-    // PORT: Go package-level func; it reads signature data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn some_signature(
         &mut self,
         signatures: &[SignatureId],
         f: &mut dyn FnMut(&mut Checker, SignatureId) -> bool,
     ) -> bool {
         for &sig in signatures {
-            let composite = self.sig(sig).composite.clone();
-            match composite {
-                Some(composite) => {
-                    if composite.is_union {
-                        for &s in &composite.signatures {
-                            if f(self, s) {
-                                return true;
-                            }
-                        }
-                    }
+            let composite = sig.composite();
+            if composite.is_nil() {
+                if f(self, sig) {
+                    return true;
                 }
-                None => {
-                    if f(self, sig) {
-                        return true;
-                    }
-                }
+            } else if composite.is_union() && composite.signatures().into_iter().any(|s| f(self, s))
+            {
+                return true;
             }
         }
         false
@@ -620,9 +600,9 @@ impl Checker {
             return false;
         }
         for &sig in signatures {
-            let ok = self.sig(sig).min_argument_count == 0
+            let ok = sig.min_argument_count() == 0
                 && !self.signature_has_rest_parameter(sig)
-                && (self.sig(sig).parameters.len() as i32)
+                && (sig.parameters().len() as i32)
                     < self.get_decorator_argument_count(decorator, sig);
             if !ok {
                 return false;
@@ -791,7 +771,7 @@ impl Checker {
         // For a decorator, no arguments are susceptible to contextual typing due to the fact
         // decorators are applied to a declaration by the emitter, and not to an expression.
         s.is_single_non_generic_candidate =
-            s.candidates.len() == 1 && self.sig(s.candidates[0]).type_parameters.is_empty();
+            s.candidates.len() == 1 && s.candidates[0].type_parameters().is_empty();
         let mut any_context_sensitive = false;
         if !is_decorator && !s.is_single_non_generic_candidate {
             for &arg in &s.args {
@@ -913,7 +893,7 @@ impl Checker {
             let mut signature = signature;
             let mut symbol = SymbolId::NIL;
             let mut parent = Node::NIL;
-            let declaration = self.sig(signature).declaration;
+            let declaration = signature.declaration();
             if declaration.is_some() {
                 symbol = self.get_symbol_of_declaration(declaration);
                 parent = declaration.parent();
@@ -954,11 +934,9 @@ impl Checker {
     }
 
     // Go: checker/checker.go:9225 signatureHasLiteralTypes
-    // PORT: Go package-level func; it reads signature data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn signature_has_literal_types(&self, s: SignatureId) -> bool {
-        self.sig(s)
-            .flags
-            .intersects(SignatureFlags::HAS_LITERAL_TYPES)
+        s.flags().intersects(SignatureFlags::HAS_LITERAL_TYPES)
     }
 
     // Go: checker/checker.go:9229 getOptionalCallSignature
@@ -967,7 +945,7 @@ impl Checker {
         signature: SignatureId,
         call_chain_flags: SignatureFlags,
     ) -> SignatureId {
-        if (self.sig(signature).flags & SignatureFlags::CALL_CHAIN_FLAGS) == call_chain_flags {
+        if (signature.flags() & SignatureFlags::CALL_CHAIN_FLAGS) == call_chain_flags {
             return signature;
         }
         let key = CachedSignatureKey {
@@ -984,7 +962,7 @@ impl Checker {
             }
         }
         let result = self.clone_signature(signature);
-        self.sig_mut(result).flags |= call_chain_flags;
+        result.set_flags(result.flags() | call_chain_flags);
         self.cached_signatures.insert(key, result);
         result
     }
@@ -1031,9 +1009,7 @@ impl Checker {
             }
             let mut check_candidate: SignatureId;
             let mut inference_context = InferenceContextId::NIL;
-            // PERF: the type parameters are read from the candidate in place
-            // (`new_inference_context_of_signature`), not copied.
-            if !self.sig(candidate).type_parameters.is_empty() {
+            if !candidate.type_parameters().is_empty() {
                 let type_argument_types: SmallVec<[TypeId; 4]>;
                 if !s.type_arguments.is_empty() {
                     match self.check_type_arguments(
@@ -1058,7 +1034,12 @@ impl Checker {
                     if is_in_js_file(s.node) {
                         flags |= InferenceFlags::ANY_DEFAULT;
                     }
-                    inference_context = self.new_inference_context_of_signature(candidate, flags);
+                    inference_context = self.new_inference_context(
+                        &candidate.type_parameters(),
+                        candidate,
+                        flags,
+                        None,
+                    );
                     type_argument_types = self.infer_type_arguments(
                         s.node,
                         candidate,
@@ -1074,20 +1055,17 @@ impl Checker {
                         s.arg_check_mode |= CheckMode::SKIP_GENERIC_FUNCTIONS;
                     }
                 }
-                let mut inferred_type_parameters: Vec<TypeId> = Vec::new();
-                let mut inferred_type_parameters_origin = 0;
+                let mut inferred_type_parameters = List::NIL;
                 if inference_context.is_some() {
-                    let context = self.inference_context(inference_context);
-                    inferred_type_parameters = context.inferred_type_parameters().to_vec();
-                    inferred_type_parameters_origin = context.inferred_type_parameters_origin();
+                    inferred_type_parameters = self
+                        .inference_context(inference_context)
+                        .inferred_type_parameters();
                 }
-                let candidate_declaration = self.sig(candidate).declaration;
                 check_candidate = self.get_signature_instantiation(
                     candidate,
                     &type_argument_types,
-                    is_in_js_file(candidate_declaration),
-                    &inferred_type_parameters,
-                    inferred_type_parameters_origin,
+                    is_in_js_file(candidate.declaration()),
+                    inferred_type_parameters,
                 );
                 // If the original signature has a generic rest type, instantiation may produce a
                 // signature with different arity and we need to perform another arity check.
@@ -1131,16 +1109,14 @@ impl Checker {
                         s.arg_check_mode,
                         inference_context,
                     );
-                    let context = self.inference_context(inference_context);
-                    let inferred_type_parameters = context.inferred_type_parameters().to_vec();
-                    let inferred_type_parameters_origin = context.inferred_type_parameters_origin();
-                    let candidate_declaration = self.sig(candidate).declaration;
+                    let inferred_type_parameters = self
+                        .inference_context(inference_context)
+                        .inferred_type_parameters();
                     check_candidate = self.get_signature_instantiation(
                         candidate,
                         &type_argument_types,
-                        is_in_js_file(candidate_declaration),
-                        &inferred_type_parameters,
-                        inferred_type_parameters_origin,
+                        is_in_js_file(candidate.declaration()),
+                        inferred_type_parameters,
                     );
                     // If the original signature has a generic rest type, instantiation may produce a
                     // signature with different arity and we need to perform another arity check.
@@ -1264,7 +1240,7 @@ impl Checker {
         for i in arg_count..effective_minimum_arguments {
             let t = self.get_type_at_position(signature, i);
             let filtered = self.filter_type(t, &mut |c: &mut Checker, t: TypeId| c.accepts_void(t));
-            if self.ty(filtered).flags.intersects(TypeFlags::NEVER) {
+            if filtered.flags().intersects(TypeFlags::NEVER) {
                 return false;
             }
         }
@@ -1272,9 +1248,9 @@ impl Checker {
     }
 
     // Go: checker/checker.go:9401 acceptsVoid
-    // PORT: Go package-level func; it reads type data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn accepts_void(&self, t: TypeId) -> bool {
-        self.ty(t).flags.intersects(TypeFlags::VOID)
+        t.flags().intersects(TypeFlags::VOID)
     }
 
     // Go: checker/checker.go:9405 getDecoratorArgumentCount
@@ -1324,12 +1300,11 @@ impl Checker {
         // the declared number of type parameters, the call has an incorrect arity.
         let len = type_arguments.len() as i32;
         // PERF: callcopy1. Go reads the minimum count first; it only reads
-        // declarations, so a call with no type arguments skips it and the
-        // list copy.
+        // declarations, so a call with no type arguments skips it.
         if len == 0 {
             return true;
         }
-        let type_parameters = self.sig(signature).type_parameters.clone();
+        let type_parameters = signature.type_parameters();
         let num_type_parameters = type_parameters.len() as i32;
         let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
         len >= min_type_argument_count && len <= num_type_parameters
@@ -1344,8 +1319,8 @@ impl Checker {
         report_errors: bool,
         head_message: Option<&'static crate::diagnostics::Message>,
     ) -> Option<Vec<TypeId>> {
-        let is_java_script = is_in_js_file(self.sig(signature).declaration);
-        let type_parameters = self.sig(signature).type_parameters.clone();
+        let is_java_script = is_in_js_file(signature.declaration());
+        let type_parameters = signature.type_parameters();
         let mut mapped: Vec<TypeId> = Vec::with_capacity(type_argument_nodes.len());
         for &n in type_argument_nodes {
             mapped.push(self.get_type_from_type_node(n));

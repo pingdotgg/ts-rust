@@ -354,7 +354,7 @@ pub fn get_source_def_checker_info(
             let left_type = c.get_type_at_location(left);
             let prop = c.get_property_of_type_exported(left_type, node.text());
             if prop.is_some() {
-                declarations = c.sym(prop).declarations.to_vec();
+                declarations = prop.declarations().to_vec();
             }
         }
     }
@@ -384,8 +384,7 @@ pub fn get_source_def_checker_info(
     }
     let sym = c.get_symbol_at_location_exported(resolve_node);
     if sym.is_some() {
-        let sym_declarations = c.sym(sym).declarations.to_vec();
-        for d in sym_declarations {
+        for d in sym.declarations() {
             if !is_import_specifier(d)
                 && !is_import_clause(d)
                 && !is_namespace_import(d)
@@ -645,7 +644,7 @@ impl SourceDefResolver<'_> {
 
     // Go: ls/sourcedefinition.go:452 getOrParseSourceFile
     // PORT: the parsed file is published with no program
-    // (`program::publish_parsed_files`), then bound into the binder lineage
+    // (`program::publish_parsed_files`), then bound
     // (`program::bind_file_outside_program`), which is Go `BindSourceFile`.
     // The text is leaked, as in the parse cache.
     pub fn get_or_parse_source_file(&mut self, file_name: &str) -> Node {

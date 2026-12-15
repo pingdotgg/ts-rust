@@ -245,7 +245,7 @@ impl Checker {
     pub fn get_index_type_or_string(&mut self, t: TypeId) -> TypeId {
         let index = self.get_index_type(t);
         let index_type = self.get_extract_string_type(index);
-        if self.ty(index_type).flags.intersects(TypeFlags::NEVER) {
+        if index_type.flags().intersects(TypeFlags::NEVER) {
             self.string_type
         } else {
             index_type
@@ -372,7 +372,7 @@ impl Checker {
         let function_flags = get_function_flags(container);
         if self.strict_null_checks
             || expr_node.is_some()
-            || self.ty(return_type).flags.intersects(TypeFlags::NEVER)
+            || return_type.flags().intersects(TypeFlags::NEVER)
         {
             if is_set_accessor_declaration(container) {
                 if expr_node.is_some() {
@@ -627,7 +627,7 @@ impl Checker {
             let type_node = declaration.type_();
             if type_node.is_some() {
                 let t = self.get_type_from_type_node(type_node);
-                if t.is_some() && !self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
+                if t.is_some() && !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                     self.grammar_error_on_first_token(
                         type_node,
                         diag::Catch_clause_variable_type_annotation_must_be_any_or_unknown_if_specified,
@@ -644,13 +644,14 @@ impl Checker {
                 let block_locals = node.block().locals();
                 if block_locals.is_some() {
                     // PORT: Go ranges over a map (random order); we use insertion order.
-                    for (caught_name, _) in self.symbols.entries(node.locals()) {
-                        let block_local = self.symbols.get(block_locals, &caught_name);
+                    for (caught_name, _) in node.locals().iter() {
+                        let block_local = block_locals.get(caught_name);
                         if block_local.is_some() {
-                            let value_declaration = self.sym(block_local).value_declaration;
-                            let flags = self.sym(block_local).flags;
+                            let value_declaration = block_local.value_declaration();
                             if value_declaration.is_some()
-                                && flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
+                                && block_local
+                                    .flags()
+                                    .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
                             {
                                 self.grammar_error_on_node(
                                     value_declaration,
@@ -766,13 +767,13 @@ impl Checker {
                         &type_argument_nodes,
                         base_type_node,
                     ) {
-                        let type_parameters = self.sig(constructor).type_parameters.clone();
+                        let type_parameters = constructor.type_parameters();
                         if !self.check_type_argument_constraints(base_type_node, &type_parameters) {
                             break;
                         }
                     }
                 }
-                let class_this_type = self.ty(class_type).as_interface_type().this_type;
+                let class_this_type = class_type.this_type();
                 let base_with_this =
                     self.get_type_with_this_argument(base_type, class_this_type, false);
                 if !self.check_type_assignable_to(type_with_this, base_with_this, Node::NIL, None) {
@@ -794,9 +795,8 @@ impl Checker {
                         ),
                     );
                 }
-                if self
-                    .ty(base_constructor_type)
-                    .flags
+                if base_constructor_type
+                    .flags()
                     .intersects(TypeFlags::TYPE_VARIABLE)
                 {
                     if !self.is_mixin_constructor_type(static_type) {
@@ -811,9 +811,7 @@ impl Checker {
                             SignatureKind::CONSTRUCT,
                         );
                         if construct_signatures.iter().any(|&signature| {
-                            self.sig(signature)
-                                .flags
-                                .intersects(SignatureFlags::ABSTRACT)
+                            signature.flags().intersects(SignatureFlags::ABSTRACT)
                         }) && !has_syntactic_modifier(node, ModifierFlags::ABSTRACT)
                         {
                             self.error(
@@ -824,15 +822,11 @@ impl Checker {
                         }
                     }
                 }
-                let static_base_symbol = self.ty(static_base_type).symbol;
+                let static_base_symbol = static_base_type.symbol();
                 if !(static_base_symbol.is_some()
-                    && self
-                        .sym(static_base_symbol)
-                        .flags
-                        .intersects(SymbolFlags::CLASS))
-                    && !self
-                        .ty(base_constructor_type)
-                        .flags
+                    && static_base_symbol.flags().intersects(SymbolFlags::CLASS))
+                    && !base_constructor_type
+                        .flags()
                         .intersects(TypeFlags::TYPE_VARIABLE)
                 {
                     // When the static base type is a "class-like" constructor function (but not actually a class), we verify
@@ -879,15 +873,15 @@ impl Checker {
             let t = self.get_reduced_type(from_node);
             if !self.is_error_type(t) {
                 if self.is_valid_base_type(t) {
-                    let t_symbol = self.ty(t).symbol;
+                    let t_symbol = t.symbol();
                     let generic_diag = if t_symbol.is_some()
-                        && self.sym(t_symbol).flags.intersects(SymbolFlags::CLASS)
+                        && t_symbol.flags().intersects(SymbolFlags::CLASS)
                     {
                         diag::Class_0_incorrectly_implements_class_1_Did_you_mean_to_extend_1_and_inherit_its_members_as_a_subclass
                     } else {
                         diag::Class_0_incorrectly_implements_interface_1
                     };
-                    let class_this_type = self.ty(class_type).as_interface_type().this_type;
+                    let class_this_type = class_type.this_type();
                     let base_with_this =
                         self.get_type_with_this_argument(t, class_this_type, false);
                     if !self.check_type_assignable_to(
@@ -1007,7 +1001,7 @@ impl Checker {
     // Check that type parameter lists are identical across multiple declarations
     // Go: checker/checker.go:4485 checkTypeParameterListsIdentical
     pub fn check_type_parameter_lists_identical(&mut self, symbol: SymbolId) {
-        if self.sym(symbol).declarations.len() == 1 {
+        if symbol.declarations().len() == 1 {
             return;
         }
         let links = self.declared_type_links.get(symbol);
@@ -1018,14 +1012,9 @@ impl Checker {
                 return;
             }
             let t = self.get_declared_type_of_symbol(symbol);
-            let local_type_parameters = self
-                .ty(t)
-                .as_interface_type()
-                .local_type_parameters()
-                .to_vec();
             if !self.are_type_parameters_identical(
                 &declarations,
-                &local_type_parameters,
+                &t.local_type_parameters(),
                 &|n: Node| n.type_parameters().to_vec(),
             ) {
                 // Report an error on every conflicting declaration.
@@ -1043,10 +1032,9 @@ impl Checker {
 
     // Go: checker/checker.go:4507 getClassOrInterfaceDeclarationsOfSymbol
     pub fn get_class_or_interface_declarations_of_symbol(&self, symbol: SymbolId) -> Vec<Node> {
-        self.sym(symbol)
-            .declarations
-            .iter()
-            .copied()
+        symbol
+            .declarations()
+            .into_iter()
             .filter(|&d| is_class_declaration(d) || is_interface_declaration(d))
             .collect()
     }
@@ -1074,8 +1062,7 @@ impl Checker {
                 let target = target_parameters[i];
                 // If the type parameter node does not have the same name as the resolved type
                 // parameter at this position, we report an error.
-                let target_symbol = self.ty(target).symbol;
-                if source.name().text() != self.sym(target_symbol).name {
+                if source.name().text() != target.symbol().name() {
                     return false;
                 }
                 // If the type parameter node does not have an identical constraintNode as the resolved
@@ -1111,7 +1098,7 @@ impl Checker {
         let accessibility_error =
             self.get_constructor_accessibility_error(node, &signatures, ModifierFlags::PRIVATE);
         if let Some(accessibility_error) = accessibility_error {
-            let declaring_class_symbol = self.ty(accessibility_error.declaring_class).symbol;
+            let declaring_class_symbol = accessibility_error.declaring_class.symbol();
             let name = self.get_fully_qualified_name(declaring_class_symbol, Node::NIL);
             self.error(
                 node,
@@ -1136,12 +1123,9 @@ impl Checker {
                 continue;
             }
             let declared_prop = self.get_symbol_of_declaration(member);
-            if declared_prop.is_some()
-                && self.sym(declared_prop).name != INTERNAL_SYMBOL_NAME_COMPUTED
-            {
-                let declared_name = self.sym(declared_prop).name.clone();
-                let prop = self.get_property_of_type(type_with_this, &declared_name);
-                let base_prop = self.get_property_of_type(base_with_this, &declared_name);
+            if declared_prop.is_some() && declared_prop.name() != INTERNAL_SYMBOL_NAME_COMPUTED {
+                let prop = self.get_property_of_type(type_with_this, declared_prop.name());
+                let base_prop = self.get_property_of_type(base_with_this, declared_prop.name());
                 if prop.is_some() && base_prop.is_some() {
                     let mut diags: Vec<Diagnostic> = Vec::new();
                     let prop_type = self.get_type_of_symbol(prop);
@@ -1180,30 +1164,17 @@ impl Checker {
 
     // Go: checker/checker.go:4583 getTypeWithoutSignatures
     pub fn get_type_without_signatures(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
-        if flags.intersects(TypeFlags::OBJECT) {
-            // PORT: Go `resolveStructuredTypeMembers` returns `t.AsStructuredType()`,
-            // so we read the resolved members back from `t`.
-            let _ = self.resolve_structured_type_members(t);
-            let (has_signatures, members, properties) = {
-                let resolved = self.ty(t).as_structured_type();
-                (
-                    !resolved.signatures().is_empty(),
-                    resolved.members,
-                    resolved.properties.clone(),
-                )
-            };
-            if has_signatures {
-                let symbol = self.ty(t).symbol;
-                let result = self.new_object_type(ObjectFlags::ANONYMOUS, symbol);
-                self.ty_mut(result).object_flags |= ObjectFlags::MEMBERS_RESOLVED;
-                let structured = self.ty_mut(result).as_structured_type_mut();
-                structured.members = members;
-                structured.properties = properties;
+        if t.flags().intersects(TypeFlags::OBJECT) {
+            self.resolve_structured_type_members(t);
+            if !t.signatures().is_empty() {
+                let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
+                result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+                result.set_members(t.members());
+                result.set_properties(t.properties());
                 return result;
             }
-        } else if flags.intersects(TypeFlags::INTERSECTION) {
-            let types = self.ty(t).types_list();
+        } else if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = t.types();
             let mut mapped = Vec::with_capacity(types.len());
             for member in types {
                 mapped.push(self.get_type_without_signatures(member));
@@ -1239,11 +1210,11 @@ impl Checker {
         let mut not_implemented_info: IndexMap<Node, MemberInfo> = IndexMap::new();
         'base_property_check: for base_property in self.get_properties_of_type(base_type) {
             let base = self.get_target_symbol(base_property);
-            if self.sym(base).flags.intersects(SymbolFlags::PROTOTYPE) {
+            if base.flags().intersects(SymbolFlags::PROTOTYPE) {
                 continue;
             }
-            let base_name = self.sym(base).name.clone();
-            let base_symbol = self.get_property_of_object_type(t, &base_name);
+            let base_name = base.name();
+            let base_symbol = self.get_property_of_object_type(t, base_name);
             if base_symbol.is_nil() {
                 continue;
             }
@@ -1258,9 +1229,7 @@ impl Checker {
                     // It is an error to inherit an abstract member without implementing it or being declared abstract.
                     // If there is no declaration for the derived class (as in the case of class expressions),
                     // then the class cannot be declared abstract.
-                    let t_symbol = self.ty(t).symbol;
-                    let derived_class_decl =
-                        get_class_like_declaration_of_symbol(&self.symbols, t_symbol);
+                    let derived_class_decl = get_class_like_declaration_of_symbol(t.symbol());
                     if derived_class_decl.is_nil()
                         || !has_syntactic_modifier(derived_class_decl, ModifierFlags::ABSTRACT)
                     {
@@ -1272,7 +1241,7 @@ impl Checker {
                                 continue;
                             }
                             let base_symbol =
-                                self.get_property_of_object_type(other_base_type, &base_name);
+                                self.get_property_of_object_type(other_base_type, base_name);
                             if base_symbol.is_some() && base != self.get_target_symbol(base_symbol)
                             {
                                 // Derived property exists elsewhere.
@@ -1307,14 +1276,14 @@ impl Checker {
                     continue;
                 }
                 let error_message: &'static Message;
-                let base_flags = self.sym(base).flags;
-                let derived_flags = self.sym(derived).flags;
+                let base_flags = base.flags();
+                let derived_flags = derived.flags();
                 let base_property_flags = base_flags & SymbolFlags::PROPERTY_OR_ACCESSOR;
                 let derived_property_flags = derived_flags & SymbolFlags::PROPERTY_OR_ACCESSOR;
-                let derived_value_declaration = self.sym(derived).value_declaration;
+                let derived_value_declaration = derived.value_declaration();
                 if !base_property_flags.is_empty() && !derived_property_flags.is_empty() {
                     // property/accessor is overridden with property/accessor
-                    if self.sym(base).check_flags.intersects(CheckFlags::MAPPED)
+                    if base.check_flags().intersects(CheckFlags::MAPPED)
                         || derived_value_declaration.is_some()
                             && is_binary_expression(derived_value_declaration)
                         || self.are_properties_abstract_or_interface(base, base_declaration_flags)
@@ -1347,10 +1316,9 @@ impl Checker {
                             args![base_string, base_type_string, type_string],
                         );
                     } else if self.compiler_options.get_use_define_for_class_fields() {
-                        let derived_declarations = self.sym(derived).declarations.clone();
+                        let derived_declarations = derived.declarations();
                         let uninitialized = derived_declarations
-                            .iter()
-                            .copied()
+                            .into_iter()
                             .find(|&d| is_property_declaration(d) && d.initializer().is_nil())
                             .unwrap_or(Node::NIL);
                         if uninitialized.is_some()
@@ -1361,9 +1329,8 @@ impl Checker {
                                 .iter()
                                 .any(|&d| d.flags().intersects(NodeFlags::AMBIENT))
                         {
-                            let t_symbol = self.ty(t).symbol;
                             let constructor = find_constructor_declaration(
-                                get_class_like_declaration_of_symbol(&self.symbols, t_symbol),
+                                get_class_like_declaration_of_symbol(t.symbol()),
                             );
                             let prop_name = uninitialized.name();
                             if is_exclamation_token(uninitialized.postfix_token())
@@ -1480,15 +1447,13 @@ impl Checker {
         base: SymbolId,
         base_declaration_flags: ModifierFlags,
     ) -> bool {
-        let symbol = self.sym(base);
-        if symbol.check_flags.intersects(CheckFlags::SYNTHETIC) {
-            return symbol
-                .declarations
+        if base.check_flags().intersects(CheckFlags::SYNTHETIC) {
+            return base
+                .declarations()
                 .iter()
                 .any(|&d| self.is_property_abstract_or_interface(d, base_declaration_flags));
         }
-        symbol
-            .declarations
+        base.declarations()
             .iter()
             .all(|&d| self.is_property_abstract_or_interface(d, base_declaration_flags))
     }
@@ -1517,8 +1482,8 @@ impl Checker {
         if base_type_node.is_some() {
             let base_types = self.get_base_types(t);
             if !base_types.is_empty() {
-                let this_type = self.ty(t).as_interface_type().this_type;
-                base_with_this = self.get_type_with_this_argument(base_types[0], this_type, false);
+                base_with_this =
+                    self.get_type_with_this_argument(base_types[0], t.this_type(), false);
             }
         }
         let base_static_type = self.get_base_constructor_type_of_class(t);
@@ -1609,8 +1574,8 @@ impl Checker {
         if get_class_extends_heritage_element(node).is_some() {
             let base_types = self.get_base_types(t);
             if !base_types.is_empty() {
-                let this_type = self.ty(t).as_interface_type().this_type;
-                base_with_this = self.get_type_with_this_argument(base_types[0], this_type, false);
+                base_with_this =
+                    self.get_type_with_this_argument(base_types[0], t.this_type(), false);
             }
         }
 
@@ -1649,7 +1614,7 @@ impl Checker {
         error_node: Node,
     ) -> MemberOverrideStatus {
         let is_js = is_in_js_file(node);
-        let value_declaration = self.sym(member).value_declaration;
+        let value_declaration = member.value_declaration();
         if member_has_override_modifier
             && value_declaration.is_some()
             && is_class_element(value_declaration)
@@ -1681,13 +1646,12 @@ impl Checker {
             } else {
                 base_with_this
             };
-            let member_name = self.sym(member).name.clone();
-            let prop = self.get_property_of_type(this_type, &member_name);
-            let base_prop = self.get_property_of_type(base_type, &member_name);
+            let prop = self.get_property_of_type(this_type, member.name());
+            let base_prop = self.get_property_of_type(base_type, member.name());
 
             if prop.is_some() && base_prop.is_nil() && member_has_override_modifier {
                 if error_node.is_some() {
-                    let name = symbol_name(&self.symbols, member);
+                    let name = symbol_name(member);
                     let suggestion =
                         self.get_suggested_symbol_for_nonexistent_class_member(&name, base_type);
                     if suggestion.is_some() {
@@ -1714,13 +1678,12 @@ impl Checker {
 
             if prop.is_some()
                 && base_prop.is_some()
-                && !self.sym(base_prop).declarations.is_empty()
+                && !base_prop.declarations().is_empty()
                 && self.compiler_options.no_implicit_override.is_true()
                 && !node.flags().intersects(NodeFlags::AMBIENT)
             {
-                let base_has_abstract = self
-                    .sym(base_prop)
-                    .declarations
+                let base_has_abstract = base_prop
+                    .declarations()
                     .iter()
                     .any(|&d| has_abstract_modifier(d));
                 if member_has_override_modifier {
@@ -1790,7 +1753,7 @@ impl Checker {
             return;
         }
         for prop in self.get_properties_of_object_type(t) {
-            if !(is_static_index && self.sym(prop).flags.intersects(SymbolFlags::PROTOTYPE)) {
+            if !(is_static_index && prop.flags().intersects(SymbolFlags::PROTOTYPE)) {
                 let prop_name_type = self.get_literal_type_from_property(
                     prop,
                     TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
@@ -1800,7 +1763,7 @@ impl Checker {
                 self.check_index_constraint_for_property(t, prop, prop_name_type, prop_type);
             }
         }
-        let type_declaration = self.sym(symbol).value_declaration;
+        let type_declaration = symbol.value_declaration();
         if type_declaration.is_some() && is_class_like(type_declaration) {
             for member in type_declaration.members() {
                 // Only process instance properties against instance index signatures and static properties against static index signatures

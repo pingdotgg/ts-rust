@@ -9,6 +9,9 @@ use std::marker::PhantomData;
 /// A value that a heap field can hold: a plain number, a flags type, an enum
 /// that is stored as a number, or a handle.
 pub trait Scalar: Copy + 'static {
+    /// The stored bytes are the bytes of the value in memory, so a `List`
+    /// gives its elements as a slice. Only the macros of this crate set it.
+    const PLAIN: bool = false;
     /// Bytes of the field: 1, 2, 4 or 8.
     const SIZE: usize;
     fn load(h: u32, offset: usize) -> Self;
@@ -19,6 +22,7 @@ macro_rules! scalar_int {
     ($($int:ty, $load:ident, $store:ident;)*) => {$(
         impl Scalar for $int {
             const SIZE: usize = size_of::<$int>();
+            const PLAIN: bool = true;
             #[inline(always)]
             fn load(h: u32, offset: usize) -> Self {
                 raw::$load(h, offset)
@@ -37,15 +41,34 @@ scalar_int! {
     u64, load64, store64;
 }
 
-impl Scalar for i32 {
-    const SIZE: usize = 4;
+macro_rules! scalar_signed {
+    ($($int:ty: $unsigned:ty;)*) => {$(
+        impl Scalar for $int {
+            const SIZE: usize = size_of::<$int>();
+            const PLAIN: bool = true;
+            #[inline(always)]
+            fn load(h: u32, offset: usize) -> Self {
+                <$unsigned>::load(h, offset).cast_signed()
+            }
+            #[inline(always)]
+            fn store(h: u32, offset: usize, value: Self) {
+                <$unsigned>::store(h, offset, value.cast_unsigned());
+            }
+        }
+    )*};
+}
+scalar_signed! { i8: u8; i16: u16; i32: u32; i64: u64; }
+
+impl Scalar for f64 {
+    const SIZE: usize = 8;
+    const PLAIN: bool = true;
     #[inline(always)]
     fn load(h: u32, offset: usize) -> Self {
-        raw::load32(h, offset).cast_signed()
+        Self::from_bits(raw::load64(h, offset))
     }
     #[inline(always)]
     fn store(h: u32, offset: usize, value: Self) {
-        raw::store32(h, offset, value.cast_unsigned());
+        raw::store64(h, offset, value.to_bits());
     }
 }
 
@@ -102,6 +125,7 @@ macro_rules! word_scalar {
     ($ty:ty) => {
         impl $crate::list::Scalar for $ty {
             const SIZE: usize = 4;
+            const PLAIN: bool = size_of::<$ty>() == 4;
             #[inline(always)]
             fn load(h: u32, offset: usize) -> Self {
                 $crate::list::Word::from_bits($crate::heap::raw::load32(h, offset))
@@ -114,12 +138,32 @@ macro_rules! word_scalar {
     };
 }
 
+/// Makes `Scalar` for a newtype of a `Scalar` whose field is visible.
+#[macro_export]
+macro_rules! scalar_newtype {
+    ($($ty:ty: $inner:ty;)*) => {$(
+        impl $crate::list::Scalar for $ty {
+            const SIZE: usize = <$inner as $crate::list::Scalar>::SIZE;
+            const PLAIN: bool = <$inner as $crate::list::Scalar>::PLAIN
+                && size_of::<$ty>() == size_of::<$inner>();
+            #[inline(always)]
+            fn load(h: u32, offset: usize) -> Self {
+                Self(<$inner as $crate::list::Scalar>::load(h, offset))
+            }
+            #[inline(always)]
+            fn store(h: u32, offset: usize, value: Self) {
+                <$inner as $crate::list::Scalar>::store(h, offset, value.0);
+            }
+        }
+    )*};
+}
+
 /// Defines a handle type and its fields:
 ///
 /// ```ignore
 /// heap_struct! {
 ///     /// Go `*ast.FlowNode`.
-///     pub struct FlowNode: 16 {
+///     pub struct FlowNode: (16) {
 ///         flags, set_flags: FlowFlags = 0;
 ///         node, set_node: Node = 4;
 ///         antecedent, set_antecedent: FlowNode = 8;
@@ -128,20 +172,21 @@ macro_rules! word_scalar {
 /// ```
 ///
 /// The number after the name is the size in bytes and the number after a
-/// field its byte offset. The type is `Copy`, 4 bytes, `NIL` by default, and
-/// compares by identity, as a Go pointer. A getter of `NIL` returns zero (nil,
+/// field its byte offset. Both can be constant expressions. The type is
+/// `Copy`, 4 bytes, `NIL` by default, and compares by identity, as a Go
+/// pointer. It has no order: Go orders such objects by an id field. A getter of `NIL` returns zero (nil,
 /// false, no flags). Fields in brackets before the braces
 /// (`[ name, publish_name: Type = 16; ]`) are filled while other threads
 /// read them: `name()` sees all that the value refers to, and
 /// `publish_name` keeps the first value.
 #[macro_export]
 macro_rules! heap_struct {
-    ($($(#[$meta:meta])* $vis:vis struct $name:ident : $size:literal
+    ($($(#[$meta:meta])* $vis:vis struct $name:ident : ($size:expr)
         $([ $($(#[$lmeta:meta])* $lget:ident, $publish:ident : $lty:ty = $loffset:expr;)* ])?
         { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr;)* }
     )*) => {$(
         $(#[$meta])*
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
         #[repr(transparent)]
         $vis struct $name(u32);
 
@@ -225,6 +270,39 @@ macro_rules! heap_struct {
     )*};
 }
 
+/// Defines `bool` fields that share one `u16` of a `heap_struct!` type:
+///
+/// ```ignore
+/// heap_bits! { TypeId at 22: is_this_type, set_is_this_type = 0; }
+/// ```
+///
+/// The number after a field is its bit.
+#[macro_export]
+macro_rules! heap_bits {
+    ($name:ident at $offset:literal: $($(#[$meta:meta])* $get:ident, $set:ident = $bit:literal;)*) => {
+        #[allow(dead_code)]
+        impl $name {
+            $(
+                $(#[$meta])*
+                #[inline(always)]
+                pub fn $get(self) -> bool {
+                    $crate::heap::raw::load16(self.bits(), $offset) & (1 << $bit) != 0
+                }
+                #[inline]
+                pub fn $set(self, value: bool) {
+                    const { $crate::list::check_field::<u16>($offset, $name::BYTES) };
+                    let bits = $crate::heap::raw::load16(self.bits(), $offset);
+                    $crate::heap::raw::store16(
+                        self.bits(),
+                        $offset,
+                        if value { bits | 1 << $bit } else { bits & !(1 << $bit) },
+                    );
+                }
+            )*
+        }
+    };
+}
+
 /// Compile-time check of a field of `heap_struct!`.
 #[doc(hidden)]
 pub const fn check_field<T: Scalar>(offset: usize, size: usize) {
@@ -253,6 +331,11 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
 /// elements after it. A copy shares the elements, as a Go slice does. `NIL`
 /// is Go's nil slice and `EMPTY` an empty slice that is not nil. Both have
 /// length 0.
+///
+/// It derefs to `[T]`, so `list[i]`, `list.iter()` and `&list` work as for a
+/// slice, and `for item in list` gives the items by value. Two lists are the
+/// same Go slice when `same` is true. There is no `==`: compare `a[..]` with
+/// `b[..]` for equal elements.
 #[repr(transparent)]
 pub struct List<T>(u32, PhantomData<fn() -> T>);
 
@@ -286,6 +369,7 @@ impl<T: 'static> Word for List<T> {
 }
 impl<T: 'static> Scalar for List<T> {
     const SIZE: usize = 4;
+    const PLAIN: bool = true;
     #[inline(always)]
     fn load(h: u32, offset: usize) -> Self {
         Self::from_bits(raw::load32(h, offset))
@@ -307,11 +391,25 @@ impl<T> List<T> {
         self.0 == heap::NIL
     }
 
+    /// Go `s != nil`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.0 != heap::NIL
+    }
+
     /// The identity of the list (Go: the address of its first element).
     #[inline(always)]
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0
+    }
+
+    /// Go `core.Same`: both are one list.
+    #[inline(always)]
+    #[must_use]
+    pub const fn same(self, other: Self) -> bool {
+        self.0 == other.0
     }
 
     #[inline(always)]
@@ -350,140 +448,149 @@ impl<T: Scalar> List<T> {
         Self(h, PhantomData)
     }
 
+    /// The elements. Private, as the slice must not outlive the owner of the
+    /// list: `Deref` ties it to the handle.
     #[inline(always)]
-    fn element(self, i: usize) -> T {
-        T::load(self.0, Self::FIRST + i * T::SIZE)
+    fn slice(self) -> &'static [T] {
+        const { assert!(T::PLAIN, "the element is stored in another form") };
+        raw::elements(self.0, Self::FIRST, self.len())
     }
 
-    /// Element `i`.
+    /// A new list of these elements and then `item`.
+    #[must_use]
+    pub fn with(self, heap: &Bump, item: T) -> Self {
+        let n = self.len();
+        Self::build(heap, n + 1, |i| if i < n { self[i] } else { item })
+    }
+
+    /// Go `s = append(s, item)` for a list that grows while it is made: it
+    /// writes in place when there is room.
+    ///
+    /// Only for a list that every `push` made and that nothing else holds:
+    /// its room is the next power of two of its length, and a copy of the
+    /// handle would see the new element.
+    #[must_use]
+    pub fn push(self, heap: &Bump, item: T) -> Self {
+        let n = self.len();
+        let mut list = self;
+        if n.is_power_of_two() || n == 0 {
+            list = Self(
+                heap.alloc_bytes(Self::FIRST + (n * 2).max(1) * T::SIZE),
+                PhantomData,
+            );
+            for (i, &old) in self.iter().enumerate() {
+                T::store(list.0, Self::FIRST + i * T::SIZE, old);
+            }
+        }
+        T::store(list.0, Self::FIRST + n * T::SIZE, item);
+        raw::store32(list.0, 0, n as u32 + 1);
+        list
+    }
+
+    /// Go `s[:]`.
+    #[inline]
+    #[must_use]
+    pub fn all(self) -> Span<T> {
+        Span {
+            list: self,
+            from: 0,
+            to: self.len() as u32,
+        }
+    }
+
+    /// Go `s[from:to]`.
     ///
     /// # Panics
     ///
-    /// At the end of the list, as Go does.
-    #[inline(always)]
+    /// When the range is not in the list.
+    #[inline]
     #[must_use]
-    #[track_caller]
-    pub fn at(self, i: usize) -> T {
-        if i >= self.len() {
-            index_panic(i, self.len());
-        }
-        self.element(i)
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub fn get(self, i: usize) -> Option<T> {
-        (i < self.len()).then(|| self.element(i))
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub fn first(self) -> Option<T> {
-        self.get(0)
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub fn last(self) -> Option<T> {
-        self.len().checked_sub(1).map(|i| self.element(i))
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub fn iter(self) -> ListIter<T> {
-        ListIter {
+    pub fn span(self, from: usize, to: usize) -> Span<T> {
+        assert!(
+            from <= to && to <= self.len(),
+            "runtime error: slice bounds out of range [{from}:{to}] with length {}",
+            self.len()
+        );
+        Span {
             list: self,
-            next: 0,
-            end: self.len(),
+            from: from as u32,
+            to: to as u32,
         }
     }
-
-    #[must_use]
-    pub fn to_vec(self) -> Vec<T> {
-        self.iter().collect()
-    }
 }
 
-impl<T: Word + Scalar> List<T> {
-    #[inline]
-    #[must_use]
-    pub fn contains(self, item: T) -> bool {
-        words_contain(List::from_bits(self.0), item.to_bits())
-    }
-
-    /// True when both lists have the same elements in the same order.
-    #[inline]
-    #[must_use]
-    pub fn same_elements(self, other: Self) -> bool {
-        self.0 == other.0 || words_equal(List::from_bits(self.0), List::from_bits(other.0))
-    }
-}
-
-/// One copy for all element types.
-#[inline(never)]
-fn words_contain(list: List<u32>, bits: u32) -> bool {
-    list.iter().any(|b| b == bits)
-}
-
-#[inline(never)]
-fn words_equal(a: List<u32>, b: List<u32>) -> bool {
-    a.len() == b.len() && a.iter().eq(b.iter())
-}
-
-#[cold]
-#[inline(never)]
-#[track_caller]
-fn index_panic(i: usize, len: usize) -> ! {
-    panic!("runtime error: index out of range [{i}] with length {len}")
-}
-
-/// The elements of a `List`, in order.
-pub struct ListIter<T> {
-    list: List<T>,
-    next: usize,
-    end: usize,
-}
-
-impl<T> Clone for ListIter<T> {
-    fn clone(&self) -> Self {
-        Self { ..*self }
-    }
-}
-
-impl<T: Scalar> Iterator for ListIter<T> {
-    type Item = T;
+impl<T: Scalar> std::ops::Deref for List<T> {
+    type Target = [T];
     #[inline(always)]
-    fn next(&mut self) -> Option<T> {
-        if self.next == self.end {
-            return None;
-        }
-        let i = self.next;
-        self.next += 1;
-        Some(self.list.element(i))
-    }
-    #[inline(always)]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.end - self.next;
-        (left, Some(left))
+    fn deref(&self) -> &[T] {
+        self.slice()
     }
 }
-impl<T: Scalar> ExactSizeIterator for ListIter<T> {}
-impl<T: Scalar> DoubleEndedIterator for ListIter<T> {
-    #[inline(always)]
-    fn next_back(&mut self) -> Option<T> {
-        if self.next == self.end {
-            return None;
-        }
-        self.end -= 1;
-        Some(self.list.element(self.end))
-    }
-}
+
 impl<T: Scalar> IntoIterator for List<T> {
     type Item = T;
-    type IntoIter = ListIter<T>;
+    type IntoIter = std::iter::Copied<std::slice::Iter<'static, T>>;
     #[inline(always)]
-    fn into_iter(self) -> ListIter<T> {
-        self.iter()
+    fn into_iter(self) -> Self::IntoIter {
+        self.slice().iter().copied()
+    }
+}
+
+impl<'a, T: Scalar> IntoIterator for &'a List<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.slice().iter()
+    }
+}
+
+/// Go `s[from:to]` of a `List`. It derefs to `[T]`, and a copy shares the
+/// elements.
+pub struct Span<T> {
+    list: List<T>,
+    from: u32,
+    to: u32,
+}
+
+impl<T> Clone for Span<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Span<T> {}
+
+impl<T: Scalar> Span<T> {
+    #[inline(always)]
+    fn slice(self) -> &'static [T] {
+        &self.list.slice()[self.from as usize..self.to as usize]
+    }
+}
+
+impl<T: Scalar> std::ops::Deref for Span<T> {
+    type Target = [T];
+    #[inline(always)]
+    fn deref(&self) -> &[T] {
+        self.slice()
+    }
+}
+
+impl<T: Scalar> IntoIterator for Span<T> {
+    type Item = T;
+    type IntoIter = std::iter::Copied<std::slice::Iter<'static, T>>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.slice().iter().copied()
+    }
+}
+
+impl<'a, T: Scalar> IntoIterator for &'a Span<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    #[inline(always)]
+    fn into_iter(self) -> Self::IntoIter {
+        self.slice().iter()
     }
 }
 
@@ -566,7 +673,7 @@ mod tests {
 
     heap_struct! {
         /// A test object.
-        struct Pair: 24 [ first, publish_first: Pair = 20; ] {
+        struct Pair: (32) [ first, publish_first: Pair = 20; ] {
             flags, set_flags: u32 = 0;
             small, set_small: u16 = 4;
             on, set_on: bool = 6;
@@ -575,6 +682,8 @@ mod tests {
             text, set_text: Str = 16;
         }
     }
+
+    heap_bits! { Pair at 24: old, set_old = 0; big, set_big = 15; }
 
     #[test]
     fn fields_lists_and_strings() {
@@ -593,9 +702,9 @@ mod tests {
         assert_eq!((a.flags(), a.small(), a.on(), a.other()), (7, 300, true, b));
         assert_eq!(b.flags(), 0);
         assert_eq!(a.text().as_str(), "héllo");
-        assert_eq!(a.items().iter().collect::<Vec<_>>(), [b, a, b]);
-        assert_eq!(a.items().iter().rev().nth(1), Some(a));
-        assert!(a.items().contains(a) && !b.items().contains(a));
+        assert_eq!(a.items().into_iter().collect::<Vec<_>>(), [b, a, b]);
+        assert_eq!(a.items().iter().rev().nth(1), Some(&a));
+        assert!(a.items().contains(&a) && !b.items().contains(&a));
         assert_eq!(
             (a.publish_first(b), a.publish_first(a), a.first()),
             (b, b, b)
@@ -603,9 +712,9 @@ mod tests {
         assert!(List::<Pair>::NIL.is_nil() && !List::<Pair>::EMPTY.is_nil());
         assert!(List::<Pair>::EMPTY.is_empty());
         let big = List::build(&heap, 100_000, |i| Pair::of(i as u32));
-        assert_eq!(big.at(99_999).bits(), 99_999);
+        assert_eq!(big[99_999].bits(), 99_999);
         let wide = List::new(&heap, &[1u64 << 40, 7]);
-        assert_eq!((wide.at(0), wide.last()), (1 << 40, Some(7)));
+        assert_eq!((wide[0], wide.last()), (1 << 40, Some(&7)));
         assert_eq!(
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
             99_999 * 50_000
@@ -613,10 +722,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "index out of range [3] with length 3")]
+    #[should_panic(expected = "the len is 3 but the index is 3")]
     fn index_past_the_end_panics() {
         let heap = Bump::new();
-        let _ = List::new(&heap, &[1u32, 2, 3]).at(3);
+        let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
     #[test]
@@ -628,7 +737,7 @@ mod tests {
             assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
             last.set_flags(i + 1);
         }
-        assert!(heap.bytes() >= 240_000);
+        assert!(heap.bytes() >= 320_000);
         drop(heap);
         assert_eq!(last.flags(), 0);
         let again = Bump::new();

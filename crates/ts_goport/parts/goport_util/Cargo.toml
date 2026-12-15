@@ -12,6 +12,7 @@ publish = false
 path = "../../src/goport_util_root.rs"
 
 [dependencies]
+goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
 indexmap = "=2.14.0"
 memchr = "=2.8.2"

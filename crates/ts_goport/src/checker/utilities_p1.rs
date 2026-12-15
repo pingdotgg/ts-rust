@@ -86,7 +86,6 @@ pub fn has_readonly_modifier(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
-        let sym = self.sym(s);
         // PERF: the binder names the symbol of a private-identifier class
         // element `INTERNAL_SYMBOL_NAME_PREFIX` + "#..." (or
         // `INTERNAL_SYMBOL_NAME_MISSING` outside a class, or "default" when
@@ -94,12 +93,10 @@ impl Checker {
         // Checker copies (instantiated, transient, merged, union and spread
         // properties) keep the name of a symbol that has that value
         // declaration. Any other name gives false without a declaration load.
-        // PERF: effect P7-2. Both tests read only the name id: the id holds
-        // the internal bit, and "default" has a fixed id.
-        if !sym.name.is_internal() && !sym.name.is_default_symbol_name() {
+        if !s.name().is_internal() && !s.name().is_default_symbol_name() {
             return false;
         }
-        let value_declaration = sym.value_declaration;
+        let value_declaration = s.value_declaration();
         value_declaration.is_some()
             && is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
@@ -288,7 +285,7 @@ pub fn can_have_locals(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:198 isShorthandAmbientModuleSymbol
     pub fn is_shorthand_ambient_module_symbol(&self, module_symbol: SymbolId) -> bool {
-        is_shorthand_ambient_module(self.sym(module_symbol).value_declaration)
+        is_shorthand_ambient_module(module_symbol.value_declaration())
     }
 }
 
@@ -368,11 +365,9 @@ pub fn is_syntactic_default(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:257 hasExportAssignmentSymbol
     pub fn has_export_assignment_symbol(&self, module_symbol: SymbolId) -> bool {
-        self.symbols
-            .get(
-                self.sym(module_symbol).exports,
-                INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-            )
+        module_symbol
+            .exports()
+            .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
             .is_some()
     }
 }
@@ -409,7 +404,7 @@ pub fn has_dot_dot_dot_token(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:287 IsTypeAny
     pub fn is_type_any(&self, t: TypeId) -> bool {
-        t.is_some() && self.ty(t).flags.intersects(TypeFlags::ANY)
+        t.is_some() && t.flags().intersects(TypeFlags::ANY)
     }
 }
 
@@ -510,14 +505,13 @@ pub fn checker_is_type_assertion(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/utilities.go:351 createSymbolTable
-    pub fn create_symbol_table(&mut self, symbols: &[SymbolId]) -> SymbolTable {
+    pub fn create_symbol_table(&self, symbols: &[SymbolId]) -> SymbolTable {
         if symbols.is_empty() {
             return SymbolTable::NIL;
         }
-        let result = self.symbols.new_table_with_capacity(symbols.len());
+        let result = SymbolTable::with_capacity(&self.heap, symbols.len());
         for &symbol in symbols {
-            let name = self.sym(symbol).name.clone();
-            self.symbols.set(result, name, symbol);
+            result.set(&self.heap, symbol.name(), symbol);
         }
         result
     }
@@ -599,9 +593,9 @@ impl Checker {
                 name: Name::default(),
             };
         }
-        let sym = self.sym(symbol);
-        let has_declaration = !sym.declarations.is_empty();
-        let declaration = sym.declarations.first().copied().unwrap_or(Node::NIL);
+        let declarations = symbol.declarations();
+        let has_declaration = !declarations.is_empty();
+        let declaration = declarations.first().copied().unwrap_or(Node::NIL);
         let (file, file_index, pos, order) = if declaration.is_some() {
             // PERF: noderef1 G2. The file and the position through one view
             // (`NodeRef`).
@@ -628,7 +622,7 @@ impl Checker {
         } else {
             // The first 63 bits of the name's Go bytes, after every
             // declared symbol (see `SymbolSortKey::order`).
-            let order = NO_DECLARATION_ORDER | (go_bytes_prefix(&sym.name) >> 25) as u64;
+            let order = NO_DECLARATION_ORDER | (go_bytes_prefix(&symbol.name()) >> 25) as u64;
             (Node::NIL, 0, 0, order)
         };
         SymbolSortKey {
@@ -639,7 +633,7 @@ impl Checker {
             file_index,
             pos,
             order,
-            name: sym.name.clone(),
+            name: symbol.name(),
         }
     }
 
@@ -676,15 +670,15 @@ impl Checker {
         } else if k2.has_declaration {
             return 1;
         }
-        // Equal ids are equal texts, which compare as 0.
+        // Equal names compare as 0.
         if k1.name != k2.name {
             let r = compare_strings(&k1.name, &k2.name);
             if r != 0 {
                 return r;
             }
         }
-        let id1 = get_symbol_id(&self.symbols, k1.symbol);
-        let id2 = get_symbol_id(&self.symbols, k2.symbol);
+        let id1 = get_symbol_id(k1.symbol);
+        let id2 = get_symbol_id(k2.symbol);
         id1.cmp(&id2) as i32
     }
 
@@ -699,26 +693,24 @@ impl Checker {
         if s2.is_nil() {
             return -1;
         }
-        let sym1 = self.sym(s1);
-        let sym2 = self.sym(s2);
-        if !sym1.declarations.is_empty() && !sym2.declarations.is_empty() {
-            let r = self.compare_nodes(sym1.declarations[0], sym2.declarations[0]);
+        if !s1.declarations().is_empty() && !s2.declarations().is_empty() {
+            let r = self.compare_nodes(s1.declarations()[0], s2.declarations()[0]);
             if r != 0 {
                 return r;
             }
-        } else if !sym1.declarations.is_empty() {
+        } else if !s1.declarations().is_empty() {
             return -1;
-        } else if !sym2.declarations.is_empty() {
+        } else if !s2.declarations().is_empty() {
             return 1;
         }
-        let r = compare_strings(&sym1.name, &sym2.name);
+        let r = compare_strings(&s1.name(), &s2.name());
         if r != 0 {
             return r;
         }
         // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
         // no declaration and duplicate names.
-        let id1 = get_symbol_id(&self.symbols, s1);
-        let id2 = get_symbol_id(&self.symbols, s2);
+        let id1 = get_symbol_id(s1);
+        let id2 = get_symbol_id(s2);
         id1.cmp(&id2) as i32
     }
 
@@ -840,8 +832,8 @@ fn compare_numbers(a: crate::jsnum::Number, b: crate::jsnum::Number) -> i32 {
 
 impl Checker {
     // Go: checker/utilities.go:418 CompareTypes
-    // PORT: Go panics when the types come from different checkers; one
-    // checker owns all `TypeId`s here, so that check is dropped. Go calls
+    // PORT: Go panics when the types come from different checkers. A type has
+    // no checker field here, so that check is dropped. Go calls
     // `t1.checker.compareSymbols`, which is always `compareSymbolsWorker`, so
     // this calls the worker directly and needs only `&self`.
     pub fn compare_types(&self, t1: TypeId, t2: TypeId) -> i32 {
@@ -854,21 +846,18 @@ impl Checker {
         if t2.is_nil() {
             return 1;
         }
-        let ty1 = self.ty(t1);
-        let ty2 = self.ty(t2);
         // First sort in order of increasing type flags values.
-        let c = clamp_compare(get_sort_order_flags(ty1) - get_sort_order_flags(ty2));
+        let c = clamp_compare(get_sort_order_flags(t1) - get_sort_order_flags(t2));
         if c != 0 {
             return c;
         }
         // Order named types by name and, in the case of aliased types, by alias type arguments.
-        // PERF: chkA. The two types are passed as read (`compare_type_names_of`).
-        let c = self.compare_type_names_of(ty1, ty2);
+        let c = self.compare_type_names(t1, t2);
         if c != 0 {
             return c;
         }
         // We have unnamed types or types with identical names. Now sort by data specific to the type.
-        if ty1.flags.intersects(
+        if t1.flags().intersects(
             TypeFlags::ANY
                 | TypeFlags::UNKNOWN
                 | TypeFlags::STRING
@@ -883,23 +872,23 @@ impl Checker {
                 | TypeFlags::NON_PRIMITIVE,
         ) {
             // Only distinguished by type IDs, handled below.
-        } else if ty1.flags.intersects(TypeFlags::OBJECT) {
+        } else if t1.flags().intersects(TypeFlags::OBJECT) {
             // Order instantiation expression types without relying on lazy symbol IDs.
             // Order other unnamed or identically named object types by symbol.
-            if ty1
-                .object_flags
+            if t1
+                .object_flags()
                 .intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-                && ty2
-                    .object_flags
+                && t2
+                    .object_flags()
                     .intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
             {
                 let mut declaration1 = Node::NIL;
                 let mut declaration2 = Node::NIL;
-                if ty1.symbol.is_some() && !self.sym(ty1.symbol).declarations.is_empty() {
-                    declaration1 = self.sym(ty1.symbol).declarations[0];
+                if t1.symbol().is_some() && !t1.symbol().declarations().is_empty() {
+                    declaration1 = t1.symbol().declarations()[0];
                 }
-                if ty2.symbol.is_some() && !self.sym(ty2.symbol).declarations.is_empty() {
-                    declaration2 = self.sym(ty2.symbol).declarations[0];
+                if t2.symbol().is_some() && !t2.symbol().declarations().is_empty() {
+                    declaration2 = t2.symbol().declarations()[0];
                 }
                 // A single instantiation expression can produce multiple types for union constituents,
                 // so compare their source declarations before comparing the shared expression node.
@@ -908,107 +897,102 @@ impl Checker {
                     return c;
                 }
                 let c = self.compare_nodes(
-                    ty1.as_instantiation_expression_type().node,
-                    ty2.as_instantiation_expression_type().node,
+                    t1.as_instantiation_expression_type().node(),
+                    t2.as_instantiation_expression_type().node(),
                 );
                 if c != 0 {
                     return c;
                 }
             } else {
-                let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+                let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
                 if c != 0 {
                     return c;
                 }
             }
             // When object types have the same or no symbol, order by kind. We order type references before other kinds.
-            if ty1.object_flags.intersects(ObjectFlags::REFERENCE)
-                && ty2.object_flags.intersects(ObjectFlags::REFERENCE)
+            if t1.object_flags().intersects(ObjectFlags::REFERENCE)
+                && t2.object_flags().intersects(ObjectFlags::REFERENCE)
             {
-                let r1 = ty1.as_type_reference();
-                let r2 = ty2.as_type_reference();
-                let r1_target = r1.object.target;
-                let r2_target = r2.object.target;
-                if self
-                    .ty(r1_target)
-                    .object_flags
-                    .intersects(ObjectFlags::TUPLE)
-                    && self
-                        .ty(r2_target)
-                        .object_flags
-                        .intersects(ObjectFlags::TUPLE)
+                let r1 = t1.as_type_reference();
+                let r2 = t2.as_type_reference();
+                if r1.target().object_flags().intersects(ObjectFlags::TUPLE)
+                    && r2.target().object_flags().intersects(ObjectFlags::TUPLE)
                 {
                     // Tuple types have no associated symbol, instead we order by tuple element information.
                     let c = compare_tuple_types(
-                        self.ty(r1_target).as_tuple_type(),
-                        self.ty(r2_target).as_tuple_type(),
+                        r1.target().as_tuple_type(),
+                        r2.target().as_tuple_type(),
                     );
                     if c != 0 {
                         return c;
                     }
                 }
                 // Here we know we have references to instantiations of the same type because we have matching targets.
-                if r1.node.is_nil() && r2.node.is_nil() {
+                if r1.node().is_nil() && r2.node().is_nil() {
                     // Non-deferred type references with the same target are sorted by their type argument lists.
                     let c = self.compare_type_lists(
-                        &r1.resolved_type_arguments,
-                        &r2.resolved_type_arguments,
+                        &r1.resolved_type_arguments(),
+                        &r2.resolved_type_arguments(),
                     );
                     if c != 0 {
                         return c;
                     }
                 } else {
                     // Deferred type references with the same target are ordered by the source location of the reference.
-                    let c = self.compare_nodes(r1.node, r2.node);
+                    let c = self.compare_nodes(r1.node(), r2.node());
                     if c != 0 {
                         return c;
                     }
                     // Instantiations of the same deferred type reference are ordered by their associated type mappers
                     // (which reflect the mapping of in-scope type parameters to type arguments).
                     let c = self.compare_type_mappers(
-                        ty1.as_object_type().mapper,
-                        ty2.as_object_type().mapper,
+                        t1.as_object_type().mapper(),
+                        t2.as_object_type().mapper(),
                     );
                     if c != 0 {
                         return c;
                     }
                 }
-            } else if ty1.object_flags.intersects(ObjectFlags::REFERENCE) {
+            } else if t1.object_flags().intersects(ObjectFlags::REFERENCE) {
                 return -1;
-            } else if ty2.object_flags.intersects(ObjectFlags::REFERENCE) {
+            } else if t2.object_flags().intersects(ObjectFlags::REFERENCE) {
                 return 1;
             } else {
                 // Order unnamed non-reference object types by kind and instantiation data.
-                let k1 = i64::from((ty1.object_flags & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
-                let k2 = i64::from((ty2.object_flags & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
+                let k1 = i64::from((t1.object_flags() & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
+                let k2 = i64::from((t2.object_flags() & ObjectFlags::OBJECT_TYPE_KIND_MASK).0);
                 let c = clamp_compare(k1 - k2);
                 if c != 0 {
                     return c;
                 }
-                if ty1.object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
-                    let r1 = ty1.as_reverse_mapped_type();
-                    let r2 = ty2.as_reverse_mapped_type();
-                    let c = self.compare_types(r1.source, r2.source);
+                if t1.object_flags().intersects(ObjectFlags::REVERSE_MAPPED) {
+                    let r1 = t1.as_reverse_mapped_type();
+                    let r2 = t2.as_reverse_mapped_type();
+                    let c = self.compare_types(r1.source(), r2.source());
                     if c != 0 {
                         return c;
                     }
-                    let c = self.compare_types(r1.mapped_type, r2.mapped_type);
+                    let c = self.compare_types(r1.mapped_type(), r2.mapped_type());
                     if c != 0 {
                         return c;
                     }
-                    let c = self.compare_types(r1.constraint_type, r2.constraint_type);
+                    let c = self.compare_types(r1.constraint_type(), r2.constraint_type());
                     if c != 0 {
                         return c;
                     }
                 }
-                let mut m1 = ty1.as_object_type().mapper;
-                let mut m2 = ty2.as_object_type().mapper;
-                if ty1.object_flags.intersects(ObjectFlags::MAPPED) {
+                let mut m1 = t1.as_object_type().mapper();
+                let mut m2 = t2.as_object_type().mapper();
+                if t1.object_flags().intersects(ObjectFlags::MAPPED) {
                     // instantiateAnonymousType prepends a fresh type parameter mapping.
                     // Compare the effective instantiation, not the identity of that fresh parameter.
                     // PORT: Go `m.data.(*CompositeTypeMapper).m2` panics for any other mapper.
-                    let composite_m2 = |m: MapperId| match self.mapper(m) {
-                        TypeMapper::Composite(d) => d.m2,
-                        _ => panic!("interface conversion: not *checker.CompositeTypeMapper"),
+                    let composite_m2 = |m: MapperId| {
+                        assert!(
+                            m.data() == MapperData::Composite,
+                            "interface conversion: not *checker.CompositeTypeMapper"
+                        );
+                        m.m2()
                     };
                     if m1.is_some() {
                         m1 = composite_m2(m1);
@@ -1022,12 +1006,12 @@ impl Checker {
                     return c;
                 }
             }
-        } else if ty1.flags.intersects(TypeFlags::UNION) {
+        } else if t1.flags().intersects(TypeFlags::UNION) {
             // Unions are ordered by origin and then constituent type lists.
-            let o1 = ty1.as_union_type().origin;
-            let o2 = ty2.as_union_type().origin;
+            let o1 = t1.as_union_type().origin();
+            let o2 = t2.as_union_type().origin();
             if o1.is_nil() && o2.is_nil() {
-                let c = self.compare_type_lists(ty1.types(), ty2.types());
+                let c = self.compare_type_lists(&t1.types(), &t2.types());
                 if c != 0 {
                     return c;
                 }
@@ -1041,136 +1025,136 @@ impl Checker {
                     return c;
                 }
             }
-        } else if ty1.flags.intersects(TypeFlags::INTERSECTION) {
+        } else if t1.flags().intersects(TypeFlags::INTERSECTION) {
             // Intersections are ordered by their constituent type lists.
-            let c = self.compare_type_lists(ty1.types(), ty2.types());
+            let c = self.compare_type_lists(&t1.types(), &t2.types());
             if c != 0 {
                 return c;
             }
-        } else if ty1
-            .flags
+        } else if t1
+            .flags()
             .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
         {
             // Enum members are ordered by their symbol (and thus their declaration order).
-            let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+            let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::STRING_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::STRING_LITERAL) {
             // String literal types are ordered by their values.
-            let c = compare_strings(literal_string_value(ty1), literal_string_value(ty2));
+            let c = compare_strings(&literal_string_value(t1), &literal_string_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::NUMBER_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::NUMBER_LITERAL) {
             // Numeric literal types are ordered by their values.
-            let c = compare_numbers(literal_number_value(ty1), literal_number_value(ty2));
+            let c = compare_numbers(literal_number_value(t1), literal_number_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::BIG_INT_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::BIG_INT_LITERAL) {
             let c = self
                 .get_big_int_literal_value(t1)
                 .compare(&self.get_big_int_literal_value(t2));
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            let b1 = literal_bool_value(ty1);
-            let b2 = literal_bool_value(ty2);
+        } else if t1.flags().intersects(TypeFlags::BOOLEAN_LITERAL) {
+            let b1 = literal_bool_value(t1);
+            let b2 = literal_bool_value(t2);
             if b1 != b2 {
                 if b1 {
                     return 1;
                 }
                 return -1;
             }
-        } else if ty1.flags.intersects(TypeFlags::TYPE_PARAMETER) {
-            let c = self.compare_symbols_worker(ty1.symbol, ty2.symbol);
+        } else if t1.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+            let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::INDEX) {
-            let c = self.compare_types(ty1.as_index_type().target, ty2.as_index_type().target);
+        } else if t1.flags().intersects(TypeFlags::INDEX) {
+            let c = self.compare_types(t1.as_index_type().target(), t2.as_index_type().target());
             if c != 0 {
                 return c;
             }
             let c = clamp_compare(
-                i64::from(ty1.as_index_type().index_flags.0)
-                    - i64::from(ty2.as_index_type().index_flags.0),
+                i64::from(t1.as_index_type().index_flags().0)
+                    - i64::from(t2.as_index_type().index_flags().0),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::INDEXED_ACCESS) {
+        } else if t1.flags().intersects(TypeFlags::INDEXED_ACCESS) {
             let c = self.compare_types(
-                ty1.as_indexed_access_type().object_type,
-                ty2.as_indexed_access_type().object_type,
+                t1.as_indexed_access_type().object_type(),
+                t2.as_indexed_access_type().object_type(),
             );
             if c != 0 {
                 return c;
             }
             let c = self.compare_types(
-                ty1.as_indexed_access_type().index_type,
-                ty2.as_indexed_access_type().index_type,
+                t1.as_indexed_access_type().index_type(),
+                t2.as_indexed_access_type().index_type(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::CONDITIONAL) {
-            let n1 = ty1.as_conditional_type().root.borrow().node;
-            let n2 = ty2.as_conditional_type().root.borrow().node;
+        } else if t1.flags().intersects(TypeFlags::CONDITIONAL) {
+            let n1 = t1.as_conditional_type().root().node();
+            let n2 = t2.as_conditional_type().root().node();
             let c = self.compare_nodes(n1, n2);
             if c != 0 {
                 return c;
             }
             let c = self.compare_type_mappers(
-                ty1.as_conditional_type().mapper,
-                ty2.as_conditional_type().mapper,
+                t1.as_conditional_type().mapper(),
+                t2.as_conditional_type().mapper(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::SUBSTITUTION) {
+        } else if t1.flags().intersects(TypeFlags::SUBSTITUTION) {
             let c = self.compare_types(
-                ty1.as_substitution_type().base_type,
-                ty2.as_substitution_type().base_type,
+                t1.as_substitution_type().base_type(),
+                t2.as_substitution_type().base_type(),
             );
             if c != 0 {
                 return c;
             }
             let c = self.compare_types(
-                ty1.as_substitution_type().constraint,
-                ty2.as_substitution_type().constraint,
+                t1.as_substitution_type().constraint(),
+                t2.as_substitution_type().constraint(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+        } else if t1.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
             let c = compare_string_slices(
-                &ty1.as_template_literal_type().texts,
-                &ty2.as_template_literal_type().texts,
+                &t1.as_template_literal_type().texts(),
+                &t2.as_template_literal_type().texts(),
             );
             if c != 0 {
                 return c;
             }
             let c = self.compare_type_lists(
-                &ty1.as_template_literal_type().types,
-                &ty2.as_template_literal_type().types,
+                &t1.as_template_literal_type().types(),
+                &t2.as_template_literal_type().types(),
             );
             if c != 0 {
                 return c;
             }
-        } else if ty1.flags.intersects(TypeFlags::STRING_MAPPING) {
+        } else if t1.flags().intersects(TypeFlags::STRING_MAPPING) {
             let c = self.compare_types(
-                ty1.as_string_mapping_type().target,
-                ty2.as_string_mapping_type().target,
+                t1.as_string_mapping_type().target(),
+                t2.as_string_mapping_type().target(),
             );
             if c != 0 {
                 return c;
             }
         }
         // Fall back to type IDs. This results in type creation order for built-in types.
-        clamp_compare(i64::from(ty1.id.0) - i64::from(ty2.id.0))
+        clamp_compare(i64::from(t1.id()) - i64::from(t2.id()))
     }
 }
 
@@ -1302,13 +1286,12 @@ impl Checker {
     /// The union sort key of `t` (see the PERF note above).
     #[inline]
     pub(crate) fn union_sort_key(&self, t: TypeId) -> u128 {
-        let ty = self.ty(t);
-        let flags = u128::from(get_sort_order_flags(ty) as u32) << 96;
-        let s = type_name_symbol(ty);
+        let flags = u128::from(get_sort_order_flags(t) as u32) << 96;
+        let s = get_type_name_symbol(t);
         if s.is_some() {
-            return flags | go_bytes_prefix(&self.sym(s).name) << 7;
+            return flags | go_bytes_prefix(&s.name()) << 7;
         }
-        let f = ty.flags;
+        let f = t.flags();
         // The branches of `compare_types`, in its order.
         let value = if f.intersects(
             TypeFlags::ANY
@@ -1324,13 +1307,13 @@ impl Checker {
                 | TypeFlags::NEVER
                 | TypeFlags::NON_PRIMITIVE,
         ) {
-            u128::from(ty.id.0)
+            u128::from(t.id())
         } else if f.intersects(TypeFlags::OBJECT) {
-            u128::from(self.symbol_sort_rank(ty.symbol))
+            u128::from(self.symbol_sort_rank(t.symbol()))
         } else if f.intersects(TypeFlags::UNION) {
             0
         } else if f.intersects(TypeFlags::INTERSECTION) {
-            let members = ty.types();
+            let members = t.types();
             // More than 254 members all get 255 and tie.
             match members.first() {
                 Some(&first) if members.len() < 255 => {
@@ -1341,15 +1324,15 @@ impl Checker {
         } else if f
             .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
         {
-            u128::from(self.symbol_sort_rank(ty.symbol))
+            u128::from(self.symbol_sort_rank(t.symbol()))
         } else if f.intersects(TypeFlags::STRING_LITERAL) {
-            go_bytes_prefix(literal_string_value(ty)) << 7
+            go_bytes_prefix(&literal_string_value(t)) << 7
         } else if f.intersects(TypeFlags::NUMBER_LITERAL) {
-            u128::from(number_sort_value(literal_number_value(ty)))
+            u128::from(number_sort_value(literal_number_value(t)))
         } else if f.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            u128::from(literal_bool_value(ty))
+            u128::from(literal_bool_value(t))
         } else if f.intersects(TypeFlags::TEMPLATE_LITERAL) {
-            match ty.as_template_literal_type().texts.first() {
+            match t.as_template_literal_type().texts().first() {
                 Some(text) => go_bytes_prefix(text) << 7,
                 None => 0,
             }
@@ -1373,7 +1356,7 @@ impl Checker {
         if s.is_nil() {
             return u64::MAX;
         }
-        let Some(&declaration) = self.sym(s).declarations.first() else {
+        let Some(&declaration) = s.declarations().first() else {
             return u64::MAX;
         };
         let file = get_source_file_of_node(declaration);
@@ -1444,14 +1427,14 @@ impl Checker {
                 table.push(self.large_sort_entry(ty));
                 (table.len() - 1) as u32
             });
-            *t = TypeId(slot);
+            *t = TypeId::of(slot);
         }
         // A hot site (long lists): `sort_stable_func_hot`.
         crate::gostd::slices::sort_stable_func_hot(types, |&a, &b| {
             if a == b {
                 return 0;
             }
-            let (x, y) = (&table[a.0 as usize], &table[b.0 as usize]);
+            let (x, y) = (&table[a.bits() as usize], &table[b.bits() as usize]);
             match x.keyed_order(y) {
                 Ordering::Less => -1,
                 Ordering::Greater => 1,
@@ -1459,7 +1442,7 @@ impl Checker {
             }
         });
         for t in types.iter_mut() {
-            *t = table[t.0 as usize].t;
+            *t = table[t.bits() as usize].t;
         }
     }
 
@@ -1471,9 +1454,8 @@ impl Checker {
             first: TypeId::NIL,
             t,
         };
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::INTERSECTION) && type_name_symbol(ty).is_nil() {
-            let members = ty.types();
+        if t.flags().intersects(TypeFlags::INTERSECTION) && get_type_name_symbol(t).is_nil() {
+            let members = t.types();
             // The key holds the member count only below 255.
             if (2..255).contains(&members.len()) {
                 entry.first = members[0];
@@ -1549,32 +1531,33 @@ impl Checker {
 }
 
 // PORT: Go `t.AsLiteralType().value.(string)`; panics like the Go type assertion.
-fn literal_string_value(t: &Type) -> &str {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::String(s)) => s,
+fn literal_string_value(t: TypeId) -> Name {
+    match t.as_literal_type().literal_kind() {
+        LiteralKind::String => t.literal_text(),
         _ => panic!("interface conversion: interface {{}} is not string"),
     }
 }
 
 // PORT: Go `t.AsLiteralType().value.(jsnum.Number)`.
-fn literal_number_value(t: &Type) -> crate::jsnum::Number {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::Number(n)) => *n,
+fn literal_number_value(t: TypeId) -> crate::jsnum::Number {
+    match t.as_literal_type().literal_kind() {
+        LiteralKind::Number => t.literal_number(),
         _ => panic!("interface conversion: interface {{}} is not jsnum.Number"),
     }
 }
 
 // PORT: Go `t.AsLiteralType().value.(bool)`.
-fn literal_bool_value(t: &Type) -> bool {
-    match t.as_literal_type().value.as_ref() {
-        Some(LiteralValue::Bool(b)) => *b,
+fn literal_bool_value(t: TypeId) -> bool {
+    match t.as_literal_type().literal_kind() {
+        LiteralKind::True => true,
+        LiteralKind::False => false,
         _ => panic!("interface conversion: interface {{}} is not bool"),
     }
 }
 
 // PORT: Go `slices.Compare` on `[]string`: element-wise `strings.Compare`,
 // then the shorter slice is less.
-fn compare_string_slices(s1: &[String], s2: &[String]) -> i32 {
+fn compare_string_slices(s1: &[Name], s2: &[Name]) -> i32 {
     for (a, b) in s1.iter().zip(s2.iter()) {
         let c = compare_strings(a, b);
         if c != 0 {
@@ -1591,34 +1574,33 @@ fn compare_string_slices(s1: &[String], s2: &[String]) -> i32 {
 }
 
 // Go: checker/utilities.go:628 getSortOrderFlags
-// PORT: takes `&Type` (pure read of one type's flags); returns Go `int` as `i64`.
-pub fn get_sort_order_flags(t: &Type) -> i64 {
+// PORT: returns Go `int` as `i64`.
+pub fn get_sort_order_flags(t: TypeId) -> i64 {
     // Return TypeFlagsEnum for all enum-like unit types (they'll be sorted by their symbols)
-    if t.flags
+    if t.flags()
         .intersects(TypeFlags::ENUM_LITERAL | TypeFlags::ENUM)
-        && !t.flags.intersects(TypeFlags::UNION)
+        && !t.flags().intersects(TypeFlags::UNION)
     {
         return i64::from(TypeFlags::ENUM.0);
     }
-    i64::from(t.flags.0)
+    i64::from(t.flags().0)
 }
 
 impl Checker {
     // Go: checker/utilities.go:636 compareTypeNames
-    // PERF: chkA. It takes the two types as `compare_types` read them from
-    // the arena. unionfn1: inlined into `compare_types`, its one caller.
+    // PERF: unionfn1. Inlined into `compare_types`, its one caller.
     #[inline(always)]
-    pub fn compare_type_names_of(&self, ty1: &Type, ty2: &Type) -> i32 {
-        let s1 = type_name_symbol(ty1);
-        let s2 = type_name_symbol(ty2);
+    pub fn compare_type_names(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let s1 = get_type_name_symbol(t1);
+        let s2 = get_type_name_symbol(t2);
         if s1 == s2 {
-            let (a1, a2) = (ty1.alias.type_arguments(), ty2.alias.type_arguments());
+            let (a1, a2) = (t1.alias().type_arguments(), t2.alias().type_arguments());
             // PERF: unionfn1. Two empty lists compare as 0 (`compare_type_lists`).
             // Unnamed types (both symbols nil) take this branch, so skip the call.
             if a1.is_empty() && a2.is_empty() {
                 return 0;
             }
-            return self.compare_type_lists(a1, a2);
+            return self.compare_type_lists(&a1, &a2);
         }
         if s1.is_nil() {
             return 1;
@@ -1626,10 +1608,9 @@ impl Checker {
         if s2.is_nil() {
             return -1;
         }
-        let (name1, name2) = (&self.sym(s1).name, &self.sym(s2).name);
-        // Equal name ids are equal texts, which compare as 0.
-        if name1 != name2 {
-            let c = compare_strings(name1, name2);
+        // Equal names compare as 0.
+        if s1.name() != s2.name() {
+            let c = compare_strings(&s1.name(), &s2.name());
             if c != 0 {
                 return c;
             }
@@ -1638,67 +1619,56 @@ impl Checker {
         // PORT: Go `t1.checker.compareSymbols` is always the worker (see `compare_types`).
         self.compare_symbols_worker(s1, s2)
     }
-
-    // Go: checker/utilities.go:655 getTypeNameSymbol
-    pub fn get_type_name_symbol(&self, t: TypeId) -> SymbolId {
-        type_name_symbol(self.ty(t))
-    }
-
-    // Go: checker/utilities.go:665 getObjectTypeName
-    pub fn get_object_type_name(&self, t: TypeId) -> SymbolId {
-        let ty = self.ty(t);
-        if ty
-            .object_flags
-            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
-        {
-            return ty.symbol;
-        }
-        SymbolId::NIL
-    }
 }
 
-/// Go `getTypeNameSymbol` of a type already read from the arena.
-fn type_name_symbol(ty: &Type) -> SymbolId {
-    if let Some(alias) = &ty.alias {
-        return alias.symbol;
+// Go: checker/utilities.go:655 getTypeNameSymbol
+pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
+    if t.alias().is_some() {
+        return t.alias().symbol();
     }
-    if ty
-        .flags
+    if t.flags()
         .intersects(TypeFlags::TYPE_PARAMETER | TypeFlags::STRING_MAPPING)
-        || ty
-            .object_flags
+        || t.object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
     {
-        return ty.symbol;
+        return t.symbol();
+    }
+    SymbolId::NIL
+}
+
+// Go: checker/utilities.go:665 getObjectTypeName
+pub fn get_object_type_name(t: TypeId) -> SymbolId {
+    if t.object_flags()
+        .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+    {
+        return t.symbol();
     }
     SymbolId::NIL
 }
 
 // Go: checker/utilities.go:672 compareTupleTypes
-// PORT: Go takes `*TupleType`; here `&TupleType` borrowed from the type arena.
-// Go pointer equality is `std::ptr::eq`.
-pub fn compare_tuple_types(t1: &TupleType, t2: &TupleType) -> i32 {
-    if std::ptr::eq(t1, t2) {
+pub fn compare_tuple_types(t1: TypeId, t2: TypeId) -> i32 {
+    if t1 == t2 {
         return 0;
     }
-    if t1.readonly != t2.readonly {
-        return if t1.readonly { 1 } else { -1 };
+    if t1.readonly() != t2.readonly() {
+        return if t1.readonly() { 1 } else { -1 };
     }
-    if t1.element_infos.len() != t2.element_infos.len() {
-        return t1.element_infos.len() as i32 - t2.element_infos.len() as i32;
+    let infos1 = t1.element_infos();
+    let infos2 = t2.element_infos();
+    if infos1.len() != infos2.len() {
+        return infos1.len() as i32 - infos2.len() as i32;
     }
-    for i in 0..t1.element_infos.len() {
-        let c = clamp_compare(
-            i64::from(t1.element_infos[i].flags.0) - i64::from(t2.element_infos[i].flags.0),
-        );
+    for i in 0..infos1.len() {
+        let c = clamp_compare(i64::from(infos1[i].flags().0) - i64::from(infos2[i].flags().0));
         if c != 0 {
             return c;
         }
     }
-    for i in 0..t1.element_infos.len() {
+    for i in 0..infos1.len() {
         let c = compare_element_labels(
-            t1.element_infos[i].labeled_declaration,
-            t2.element_infos[i].labeled_declaration,
+            infos1[i].labeled_declaration(),
+            infos2[i].labeled_declaration(),
         );
         if c != 0 {
             return c;
@@ -1751,37 +1721,34 @@ impl Checker {
         if m2.is_nil() {
             return -1;
         }
-        let kind1 = self.mapper(m1).kind();
-        let kind2 = self.mapper(m2).kind();
+        let kind1 = m1.kind();
+        let kind2 = m2.kind();
         if kind1 != kind2 {
             return kind1 as i32 - kind2 as i32;
         }
-        match (self.mapper(m1), self.mapper(m2)) {
-            (TypeMapper::Simple(m1), TypeMapper::Simple(m2)) => {
-                let c = self.compare_types(m1.source, m2.source);
+        match kind1 {
+            TypeMapperKind::Simple => {
+                let c = self.compare_types(m1.source(), m2.source());
                 if c != 0 {
                     return c;
                 }
-                self.compare_types(m1.target, m2.target)
+                self.compare_types(m1.target(), m2.target())
             }
-            (TypeMapper::Array(m1, _), TypeMapper::Array(m2, _)) => {
-                let c = self.compare_type_lists(&m1.sources, &m2.sources);
+            TypeMapperKind::Array => {
+                let c = self.compare_type_lists(&m1.sources(), &m2.sources());
                 if c != 0 {
                     return c;
                 }
-                self.compare_type_lists(&m1.targets, &m2.targets)
+                self.compare_type_lists(&m1.targets(), &m2.targets())
             }
-            (TypeMapper::Merged(m1), TypeMapper::Merged(m2)) => {
-                let (a1, a2, b1, b2) = (m1.m1, m1.m2, m2.m1, m2.m2);
-                let c = self.compare_type_mappers(a1, b1);
+            TypeMapperKind::Merged => {
+                let c = self.compare_type_mappers(m1.m1(), m2.m1());
                 if c != 0 {
                     return c;
                 }
-                self.compare_type_mappers(a2, b2)
+                self.compare_type_mappers(m1.m2(), m2.m2())
             }
-            // PORT: Go switches on `kind1`; kinds other than Simple, Array and
-            // Merged (all `TypeMapperKindUnknown`) fall through to `return 0`.
-            _ => 0,
+            TypeMapperKind::Unknown => 0,
         }
     }
 
@@ -1796,9 +1763,8 @@ impl Checker {
         s: SymbolId,
         is_write: bool,
     ) -> ModifierFlags {
-        let sym = self.sym(s);
-        if sym.check_flags.intersects(CheckFlags::SYNTHETIC) {
-            let check_flags = sym.check_flags;
+        let check_flags = s.check_flags();
+        if check_flags.intersects(CheckFlags::SYNTHETIC) {
             let mut access_modifier = ModifierFlags::NONE;
             if !is_write && check_flags.intersects(CheckFlags::CONTAINS_PUBLIC)
                 || is_write && check_flags.intersects(CheckFlags::CONTAINS_WRITE_PUBLIC)
@@ -1818,34 +1784,32 @@ impl Checker {
             }
             return access_modifier;
         }
-        if sym.value_declaration.is_some() {
+        if s.value_declaration().is_some() {
             let mut declaration = Node::NIL;
             if is_write {
-                declaration = sym
-                    .declarations
-                    .iter()
-                    .copied()
+                declaration = s
+                    .declarations()
+                    .into_iter()
                     .find(|&d| is_set_accessor_declaration(d))
                     .unwrap_or(Node::NIL);
             }
-            if declaration.is_nil() && sym.flags.intersects(SymbolFlags::GET_ACCESSOR) {
-                declaration = sym
-                    .declarations
-                    .iter()
-                    .copied()
+            if declaration.is_nil() && s.flags().intersects(SymbolFlags::GET_ACCESSOR) {
+                declaration = s
+                    .declarations()
+                    .into_iter()
                     .find(|&d| is_get_accessor_declaration(d))
                     .unwrap_or(Node::NIL);
             }
             if declaration.is_nil() {
-                declaration = sym.value_declaration;
+                declaration = s.value_declaration();
             }
             let flags = get_combined_modifier_flags(declaration);
-            if sym.parent.is_some() && self.sym(sym.parent).flags.intersects(SymbolFlags::CLASS) {
+            if s.parent().is_some() && s.parent().flags().intersects(SymbolFlags::CLASS) {
                 return flags;
             }
             return flags.without(ModifierFlags::ACCESSIBILITY_MODIFIER);
         }
-        if sym.flags.intersects(SymbolFlags::PROTOTYPE) {
+        if s.flags().intersects(SymbolFlags::PROTOTYPE) {
             return ModifierFlags::PUBLIC | ModifierFlags::STATIC;
         }
         ModifierFlags::NONE
@@ -1965,9 +1929,7 @@ pub fn checker_is_binary_operator(kind: SyntaxKind) -> bool {
 impl Checker {
     // Go: checker/utilities.go:881 isObjectLiteralType
     pub fn is_object_literal_type(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .object_flags
-            .intersects(ObjectFlags::OBJECT_LITERAL)
+        t.object_flags().intersects(ObjectFlags::OBJECT_LITERAL)
     }
 }
 
@@ -2053,8 +2015,7 @@ pub fn checker_is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:1001 isTypeUsableAsPropertyName
     pub fn is_type_usable_as_property_name(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .flags
+        t.flags()
             .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
     }
 
@@ -2063,15 +2024,14 @@ impl Checker {
      * Gets the symbolic name for a member from its type.
      */
     pub fn get_property_name_from_type(&self, t: TypeId) -> String {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::STRING_LITERAL) {
-            return literal_string_value(ty).to_string();
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            return literal_string_value(t).to_string();
         }
-        if ty.flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            return literal_number_value(ty).to_string();
+        if t.flags().intersects(TypeFlags::NUMBER_LITERAL) {
+            return literal_number_value(t).to_string();
         }
-        if ty.flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-            return ty.as_unique_es_symbol_type().name.clone();
+        if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+            return t.as_unique_es_symbol_type().name().to_string();
         }
         panic!("Unhandled case in getPropertyNameFromType")
     }
@@ -2242,12 +2202,11 @@ pub(crate) mod union_sort_tests {
             // Then the members of the unions and intersections, which have
             // no alias.
             for i in 0..types.len() {
-                if checker
-                    .ty(types[i])
-                    .flags
+                if types[i]
+                    .flags()
                     .intersects(TypeFlags::UNION_OR_INTERSECTION)
                 {
-                    for &m in checker.ty(types[i]).types().to_vec().iter() {
+                    for m in types[i].types() {
                         if !types.contains(&m) {
                             types.push(m);
                         }
@@ -2284,7 +2243,7 @@ type U = I & M & O;
         with_alias_types(SYMBOL_SOURCE, |c, types| {
             let mut symbols: Vec<SymbolId> = Vec::new();
             for &t in types {
-                for &s in c.get_properties_of_type(t).iter() {
+                for s in c.get_properties_of_type(t) {
                     if !symbols.contains(&s) {
                         symbols.push(s);
                     }
@@ -2531,11 +2490,11 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
             // The aliases and the members of the union aliases.
             let mut types = aliases.to_vec();
             for &t in aliases {
-                if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                    types.extend_from_slice(c.ty(t).types());
+                if t.flags().intersects(TypeFlags::UNION) {
+                    types.extend(t.types());
                 }
             }
-            types.sort_unstable();
+            types.sort_unstable_by_key(|t| t.id());
             types.dedup();
             let (mut second, mut ties) = (0, 0);
             for &a in &types {
@@ -2582,11 +2541,11 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), |c, aliases| {
             let mut types = aliases.to_vec();
             for &t in aliases {
-                if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                    types.extend_from_slice(c.ty(t).types());
+                if t.flags().intersects(TypeFlags::UNION) {
+                    types.extend(t.types());
                 }
             }
-            types.sort_unstable();
+            types.sort_unstable_by_key(|t| t.id());
             types.dedup();
             sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
             let go = |targets: &[TypeId], sources: &[TypeId]| {
@@ -2636,19 +2595,19 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
     /// makes such symbols for import attributes, checker.go:5604). So the
     /// `LARGE_SOURCE` types get 24 anonymous types of such symbols, and the
     /// intersections of each with `A`, and the two sorts of one shuffle,
-    /// each on its own checker, give the same list and the same ids to the
-    /// same symbols, in the same order.
+    /// each on its own checker, give the same list, and give ids to the
+    /// same symbols in the same order.
     #[test]
     fn large_union_sort_assigns_go_symbol_ids() {
         let run = |large: bool| {
             with_alias_types(&format!("{SOURCE}{LARGE_SOURCE}"), move |c, aliases| {
                 let mut types = aliases.to_vec();
                 for &t in aliases {
-                    if c.ty(t).flags.intersects(TypeFlags::UNION) {
-                        types.extend_from_slice(c.ty(t).types());
+                    if t.flags().intersects(TypeFlags::UNION) {
+                        types.extend(t.types());
                     }
                 }
-                types.sort_unstable();
+                types.sort_unstable_by_key(|t| t.id());
                 types.dedup();
                 let a = aliases[0];
                 let bare: Vec<SymbolId> = (0..24)
@@ -2673,33 +2632,27 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
                         types[(state % types.len() as u64) as usize]
                     })
                     .collect();
-                let first = crate::ast::next_ids().1;
+                assert!(bare.iter().all(|symbol| symbol.go_id() == 0));
                 if large {
                     c.sort_union_types(&mut list);
                 } else {
                     sort_stable_func(&mut list, |&x, &y| c.compare_types(x, y));
                 }
-                let last = crate::ast::next_ids().1;
-                // The id that the sort gave each bare symbol, from 1 in the
-                // order the sort gave them; 0 for none.
-                let ids: Vec<u64> = bare
-                    .iter()
-                    .map(|&symbol| {
-                        let id = crate::ast::get_symbol_id(&c.symbols, symbol);
-                        if id <= last { id - first } else { 0 }
-                    })
-                    .collect();
+                // The bare symbols that the sort gave an id, in the order of
+                // their ids. Other tests of the process take ids too.
+                let mut given: Vec<usize> =
+                    (0..bare.len()).filter(|&i| bare[i].go_id() != 0).collect();
+                given.sort_by_key(|&i| bare[i].go_id());
                 let order: Vec<usize> = list
                     .iter()
                     .map(|t| types.iter().position(|x| x == t).unwrap())
                     .collect();
-                (order, last - first, ids)
+                (order, given)
             })
         };
         let (large, go) = (run(true), run(false));
-        assert!(go.1 >= 12, "Go's sort gave {} symbol ids", go.1);
-        assert_eq!(large.1, go.1, "symbol ids given");
-        assert_eq!(large.2, go.2, "the ids of the bare symbols");
+        assert!(go.1.len() >= 12, "Go's sort gave {} symbol ids", go.1.len());
+        assert_eq!(large.1, go.1, "the bare symbols with an id");
         assert_eq!(large.0, go.0, "the order");
     }
 }

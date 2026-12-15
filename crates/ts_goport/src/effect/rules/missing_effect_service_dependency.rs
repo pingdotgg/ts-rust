@@ -51,7 +51,7 @@ fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) -> Vec<D
 
 // Go: the `excludeNever` closure of checkServiceDependencies.
 fn exclude_never(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
-    tp.checker.ty(t).flags.intersects(TypeFlags::NEVER)
+    t.flags().intersects(TypeFlags::NEVER)
 }
 
 /// checkServiceDependencies checks if a class extending Effect.Service has all

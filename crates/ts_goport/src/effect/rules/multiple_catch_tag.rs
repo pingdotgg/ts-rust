@@ -177,7 +177,7 @@ fn collect_error_tag_types(tp: &mut TypeParser<'_>, error_type: TypeId) -> Vec<T
     }
 
     for member in tp.unroll_union_members(error_type) {
-        if member.is_nil() || tp.checker.ty(member).flags.intersects(TypeFlags::NEVER) {
+        if member.is_nil() || member.flags().intersects(TypeFlags::NEVER) {
             continue;
         }
 

@@ -1,12 +1,9 @@
 //! Port-only tests of a symbol of project A used in a request on project B
 //! (editfuzz4 triage G1, apisym1). Go hands the `*ast.Symbol` to B's checker
 //! (api/session.go:2439 handleGetTypeOfSymbol), which reads the bound
-//! declarations of any file. A port checker reads the binder lineage ids of
-//! its copy. B's API checker copies the lineage when it is made
-//! (`ls_program::new_api_checker`), and catches up to the lineage before a
-//! symbol of another checker enters it (`api::checker_symbol`, apisym1c). So
-//! it gets Go's answer also for a file version bound after it was made, and
-//! B's next answers do not change.
+//! declarations of any file. The port does the same: a symbol handle is
+//! valid in each checker. So B gets Go's answer also for a file version
+//! bound after its checker was made, and B's next answers do not change.
 //!
 //! ts#64518 (Go N' api/session.go:777 checkerSetup.resolveSymbolHandle): a
 //! binder symbol is now file-owned. Its reference names its source file,
@@ -265,14 +262,13 @@ impl Api {
             .collect()
     }
 
-    /// The symbol and table chunks that B's API checker holds
-    /// (`SymbolArena::live_chunk_count`).
-    fn b_live_chunks(&self) -> usize {
+    /// The bytes that B's API checker holds.
+    fn b_heap_bytes(&self) -> usize {
         let setup = nil_error(
             self.session
                 .setup_checker(&self.ctx, self.snapshot, &self.b),
         );
-        setup.checker.borrow().symbols.live_chunk_count()
+        setup.checker.borrow().heap.bytes()
     }
 
     fn close(self) {
@@ -375,25 +371,23 @@ child_test! {
 
 child_test! {
     // apisym1c: an edit loop with a request on B's older API checker after
-    // each edit. B catches up to each new x.ts version, and frees the
-    // versions that died with the released snapshots, so the chunks that
-    // it holds do not grow with the edits (it gained 2 or more per edit
-    // without the frees). ts#64518: B now rejects the file-owned `f`, so
-    // it does not catch up, and its chunks still do not grow.
+    // each edit. The versions that died with the released snapshots leave
+    // nothing in B's checker, so its heap does not grow with the edits.
+    // ts#64518: B rejects the file-owned `f`.
     fn older_api_checker_frees_dead_versions_when_it_catches_up() {
         let mut api = Api::new();
         let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
         assert_eq!(api.type_text(&api.b, &g), G_TYPE);
-        let mut chunks = Vec::new();
+        let mut bytes = Vec::new();
         for n in 0..30 {
             let text = format!("{X_EDITED}// {n}\n");
             api.edit_x_and_release(&text);
             let f = api.symbol(&api.a, X_TS, &text, "f =");
             // ts#64518: B rejects the file-owned `f` (module header).
             api.rejects(&api.b, &f);
-            chunks.push(api.b_live_chunks());
+            bytes.push(api.b_heap_bytes());
         }
-        assert!(chunks[29] <= chunks[4] + 4, "{chunks:?}");
+        assert_eq!(bytes[29], bytes[4], "{bytes:?}");
         api.close();
     }
 }

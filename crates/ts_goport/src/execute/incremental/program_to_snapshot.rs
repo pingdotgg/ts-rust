@@ -554,7 +554,7 @@ fn add_referenced_files_from_symbol(
     if symbol.is_nil() {
         return;
     }
-    for &declaration in checker.sym(symbol).declarations.iter() {
+    for &declaration in symbol.declarations().iter() {
         let file_of_decl = get_source_file_of_node(declaration);
         if file_of_decl.is_nil() {
             continue;
@@ -844,7 +844,7 @@ fn ambient_module_files(checker: &mut Checker) -> Rc<[Node]> {
             && modules
                 .iter()
                 .zip(&cache.counts)
-                .all(|(&module, &count)| checker.sym(module).declarations.len() == count)
+                .all(|(&module, &count)| module.declarations().len() == count)
     };
     let cached = AMBIENT_MODULE_FILES.with(|slot| {
         slot.borrow()
@@ -859,7 +859,7 @@ fn ambient_module_files(checker: &mut Checker) -> Rc<[Node]> {
     let mut files = Vec::new();
     let mut counts = Vec::with_capacity(modules.len());
     for &module in &modules {
-        let declarations = &checker.sym(module).declarations;
+        let declarations = &module.declarations();
         counts.push(declarations.len());
         for &declaration in declarations.iter() {
             let file_of_decl = get_source_file_of_node(declaration);

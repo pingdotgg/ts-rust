@@ -1777,10 +1777,9 @@ impl RegistryBuilder {
                 // PORT: Go reads each source file after NewChecker
                 // (registry.go:1122). Here they are read first, and the
                 // checker's program keeps them live with the root files
-                // (`AliasResolver::new_checker`), so the extraction reads
-                // them with no catch-up of the checker's arena. The order
-                // does not change the set of file system calls: each
-                // distinct call reaches the client once per clone.
+                // (`AliasResolver::new_checker`). The order does not change
+                // the set of file system calls: each distinct call reaches
+                // the client once per clone.
                 let source_files: Vec<Node> = sources
                     .values()
                     .map(|source| alias_resolver.get_source_file(&source.borrow().file_name))

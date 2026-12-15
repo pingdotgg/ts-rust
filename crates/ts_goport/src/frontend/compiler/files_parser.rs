@@ -5548,7 +5548,7 @@ fn prefetch_parse(
             FileText::new(text, job.freeable)
         }
     };
-    let before = (synthetic_slot_count(), next_ids());
+    let before = synthetic_slot_count();
     let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // The parse of a freeable file version owns its nodes, as the
         // loader's parse of it does (`CompilerHostImpl::get_source_file`), so
@@ -5563,8 +5563,7 @@ fn prefetch_parse(
     }));
     let (parse, names) = match parse {
         Ok((parse, names)) => {
-            let usable =
-                parse.store.is_self_contained() && (synthetic_slot_count(), next_ids()) == before;
+            let usable = parse.store.is_self_contained() && synthetic_slot_count() == before;
             (usable.then_some(parse), names.filter(|_| usable))
         }
         Err(_) => {
@@ -5614,13 +5613,12 @@ fn prefetch_mapped(
             // The virtual text is leaked, as the loader leaks it
             // (`contentmapper::parse_result`).
             let virtual_text = FileText::new(result.text.clone(), false);
-            let before = (synthetic_slot_count(), next_ids());
+            let before = synthetic_slot_count();
             let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 parse_source_file_detached(job.job, &opts, virtual_text, script_kind)
             }));
             match parse {
-                Ok(parse) => (parse.store.is_self_contained()
-                    && (synthetic_slot_count(), next_ids()) == before)
+                Ok(parse) => (parse.store.is_self_contained() && synthetic_slot_count() == before)
                     .then_some(parse),
                 Err(_) => {
                     let _ = take_detached_file_store();

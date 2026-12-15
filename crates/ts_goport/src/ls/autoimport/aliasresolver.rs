@@ -11,11 +11,8 @@ use crate::ls::autoimport::prelude::*;
 // functions call the lazy ones through `program::AliasResolverProgram`, and
 // give Go's constant or panic for the others.
 // PORT: the registry host parses the files outside any program. Each file
-// is published with no program and bound into the binder lineage, as
-// sourcedefinition does (`bind_alias_resolver_source_file`). A file that
-// the checker asks for is read, published and bound then, and the checker
-// catches its arena up to the lineage before it reads the file (see
-// `new_checker`).
+// is published with no program and bound, as sourcedefinition does
+// (`bind_alias_resolver_source_file`).
 
 use crate::frontend::core_ext::HasFileName;
 use crate::frontend::module;
@@ -85,7 +82,7 @@ pub fn new_alias_resolver(
 /// Go `binder.BindSourceFile(file)` on a file that the registry host parsed
 /// for the alias resolver. `current_directory` is the host's.
 // PORT: the file is in no program. It is published with no program
-// (`program::publish_parsed_files`) and bound into the binder lineage
+// (`program::publish_parsed_files`), then bound
 // (`program::bind_file_outside_program`, Go `BindOnce`).
 pub fn bind_alias_resolver_source_file(current_directory: &str, file: Node) {
     crate::program::publish_parsed_files(current_directory);
@@ -99,19 +96,13 @@ impl AliasResolver {
     /// read with `get_source_file` before the checker (the second pass of
     /// the node_modules index update); the program keeps them live with the
     /// root files.
-    // PORT: a checker copies the binder lineage when it is made
-    // (`SymbolArena::for_checker`). Go binds a file when `GetSourceFile`
-    // reads it, while the checker runs, and the checker reads its symbols at
-    // once (checker.go:15531, :15639). Here `get_source_file` binds the file
-    // into the lineage, and the checker catches its arena up to the lineage
-    // before it reads the file (`program::catch_up_alias_resolver_checker`,
-    // at the one checker read site). So, as in Go, a module name resolves
-    // (`get_resolved_module`) and a file is read only when the checker asks
-    // for it, also inside `NewChecker` (`mergeModuleAugmentation`,
-    // checker.go:1458). There is one checker and one pass. The checker gets
-    // nil only when the host gives nil (aliasresolver.go:86). A file read on
-    // demand does not join the checker's files (Go `c.files`): the host's
-    // parse cache key keeps it live until the clone's `dispose`.
+    // As in Go, a module name resolves (`get_resolved_module`) and a file is
+    // read and bound (`get_source_file`) only when the checker asks for it,
+    // also inside `NewChecker` (`mergeModuleAugmentation`, checker.go:1458).
+    // The checker gets nil only when the host gives nil
+    // (aliasresolver.go:86). A file read on demand does not join the
+    // checker's files (Go `c.files`): the host's parse cache key keeps it
+    // live until the clone's `dispose`.
     // PORT: Go reads a second-pass root file from the host with no bind
     // (registry.go:1102), but Go's parse cache binds each new parse
     // (project/parsecache.go:80, ts#63952). So a root file is always bound
@@ -166,9 +157,6 @@ impl AliasResolver {
     }
 
     /// Go `binder.BindSourceFile(file)` in `GetSourceFile`.
-    // PORT: the file is published and bound into the binder lineage
-    // (`bind_alias_resolver_source_file`). A checker that exists catches up
-    // before it reads the file (see `new_checker`).
     fn bind_source_file(&self, file: Node) {
         bind_alias_resolver_source_file(self.host.get_current_directory(), file);
     }

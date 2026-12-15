@@ -5,6 +5,7 @@
 //! `crate::flags`).
 
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 // ---------------------------------------------------------------------------
 // symbol.go
@@ -14,68 +15,64 @@ use crate::prelude::*;
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
-// PORT: Go reads `symbol.Parent` directly; here the arena that owns the
-// symbol is passed in. The result is the SourceFile node (`Node::NIL` for
-// Go nil).
+// PORT: the result is the SourceFile node (`Node::NIL` for Go nil).
 #[must_use]
-pub fn get_source_file_of_symbol(symbols: &SymbolArena, symbol: SymbolId) -> Node {
+pub fn get_source_file_of_symbol(symbol: SymbolId) -> Node {
     go_assert!(symbol.is_some(), "Expected a symbol");
-    let mut s = symbols.sym(symbol);
-    if s.flags.intersects(SymbolFlags::TRANSIENT) {
+    let mut s = symbol;
+    if s.flags().intersects(SymbolFlags::TRANSIENT) {
         return Node::NIL;
     }
-    if s.declarations.is_empty() {
+    if s.declarations().is_empty() {
         // A class's implicit prototype has no declaration of its own.
         go_assert!(
-            s.flags.intersects(SymbolFlags::PROTOTYPE),
+            s.flags().intersects(SymbolFlags::PROTOTYPE),
             "File-bound symbol has no declarations"
         );
         go_assert!(
-            s.parent.is_some() && symbols.sym(s.parent).flags.intersects(SymbolFlags::CLASS),
+            s.parent().is_some() && s.parent().flags().intersects(SymbolFlags::CLASS),
             "Prototype has no declaring class"
         );
-        s = symbols.sym(s.parent);
+        s = s.parent();
         go_assert!(
-            !s.flags.intersects(SymbolFlags::TRANSIENT),
+            !s.flags().intersects(SymbolFlags::TRANSIENT),
             "Prototype parent is not file-bound"
         );
         go_assert!(
-            !s.declarations.is_empty(),
+            !s.declarations().is_empty(),
             "Prototype parent has no declarations"
         );
     }
-    let file = get_source_file_of_node(s.declarations[0]);
+    let file = get_source_file_of_node(s.declarations()[0]);
     go_assert!(file.is_some(), "File-bound declaration has no source file");
     file
 }
 
-impl Symbol {
+impl SymbolId {
     // Go: ast/symbol.go:146 IsExternalModule
     #[must_use]
-    pub fn is_external_module(&self) -> bool {
-        self.flags.intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name)
+    pub fn is_external_module(self) -> bool {
+        self.flags().intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name())
     }
 
     // Go: ast/symbol.go:150 IsStatic
     #[must_use]
-    pub fn is_static(&self) -> bool {
-        if self.value_declaration.is_nil() {
+    pub fn is_static(self) -> bool {
+        if self.value_declaration().is_nil() {
             return false;
         }
-        let modifier_flags = self.value_declaration.modifier_flags();
+        let modifier_flags = self.value_declaration().modifier_flags();
         modifier_flags.intersects(ModifierFlags::STATIC)
     }
 
     // Go: ast/symbol.go:159 CombinedLocalAndExportSymbolFlags
     // See comment on `declareModuleMember` in `binder.go`.
-    // PORT: Go follows `s.ExportSymbol` directly; here the arena that owns the
-    // export symbol is passed in.
     #[must_use]
-    pub fn combined_local_and_export_symbol_flags(&self, symbols: &SymbolArena) -> SymbolFlags {
-        if self.export_symbol.is_some() {
-            return self.flags | symbols.sym(self.export_symbol).flags;
+    pub fn combined_local_and_export_symbol_flags(self) -> SymbolFlags {
+        if self.export_symbol().is_some() {
+            return self.flags() | self.export_symbol().flags();
         }
-        self.flags
+        self.flags()
     }
 }
 
@@ -87,37 +84,37 @@ impl Symbol {
 // `name[0] == '\xFE'` port to `name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)`.
 pub const INTERNAL_SYMBOL_NAME_PREFIX: &str = "\u{FDD0}\u{10F7FE}"; // Invalid as IdentifierName
 
-pub const INTERNAL_SYMBOL_NAME_CALL: &str = "\u{FDD0}\u{10F7FE}call"; // Call signatures
-pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: &str = "\u{FDD0}\u{10F7FE}constructor"; // Constructor implementations
-pub const INTERNAL_SYMBOL_NAME_NEW: &str = "\u{FDD0}\u{10F7FE}new"; // Constructor signatures
-pub const INTERNAL_SYMBOL_NAME_INDEX: &str = "\u{FDD0}\u{10F7FE}index"; // Index signatures
-pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: &str = "\u{FDD0}\u{10F7FE}export"; // Module export * declarations
-pub const INTERNAL_SYMBOL_NAME_GLOBAL: &str = "\u{FDD0}\u{10F7FE}global"; // Global self-reference
-pub const INTERNAL_SYMBOL_NAME_MISSING: &str = "\u{FDD0}\u{10F7FE}missing"; // Indicates missing symbol
-pub const INTERNAL_SYMBOL_NAME_TYPE: &str = "\u{FDD0}\u{10F7FE}type"; // Anonymous type literal symbol
-pub const INTERNAL_SYMBOL_NAME_OBJECT: &str = "\u{FDD0}\u{10F7FE}object"; // Anonymous object literal declaration
-pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}jsxAttributes"; // Anonymous JSX attributes object literal declaration
-pub const INTERNAL_SYMBOL_NAME_CLASS: &str = "\u{FDD0}\u{10F7FE}class"; // Unnamed class expression
-pub const INTERNAL_SYMBOL_NAME_FUNCTION: &str = "\u{FDD0}\u{10F7FE}function"; // Unnamed function expression
-pub const INTERNAL_SYMBOL_NAME_COMPUTED: &str = "\u{FDD0}\u{10F7FE}computed"; // Computed property name declaration with dynamic name
-pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: &str = "\u{FDD0}\u{10F7FE}assignment"; // Assignment declarations
-pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: &str =
-    "\u{FDD0}\u{10F7FE}instantiationExpression"; // Instantiation expressions
-pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}importAttributes";
-pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: &str = "export="; // Export assignment symbol
-/// `INTERNAL_SYMBOL_NAME_EXPORT_EQUALS` as a `Name`, interned once, so a
-/// table lookup of it compares ids and hashes no text.
-// PERF (jsxname1): the module resolution lookups of `export=`.
-pub static EXPORT_EQUALS_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS));
-pub const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default"; // Default export symbol (technically not wholly internal, but included here for usability)
-pub const INTERNAL_SYMBOL_NAME_THIS: &str = "this";
-pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
+// PORT: `Known` names, so a compare with a `Name` or a table lookup hashes
+// no text.
+pub const INTERNAL_SYMBOL_NAME_CALL: Known = Known::new("\u{FDD0}\u{10F7FE}call"); // Call signatures
+pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: Known = Known::new("\u{FDD0}\u{10F7FE}constructor"); // Constructor implementations
+pub const INTERNAL_SYMBOL_NAME_NEW: Known = Known::new("\u{FDD0}\u{10F7FE}new"); // Constructor signatures
+pub const INTERNAL_SYMBOL_NAME_INDEX: Known = Known::new("\u{FDD0}\u{10F7FE}index"); // Index signatures
+pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: Known = Known::new("\u{FDD0}\u{10F7FE}export"); // Module export * declarations
+pub const INTERNAL_SYMBOL_NAME_GLOBAL: Known = Known::new("\u{FDD0}\u{10F7FE}global"); // Global self-reference
+pub const INTERNAL_SYMBOL_NAME_MISSING: Known = Known::new("\u{FDD0}\u{10F7FE}missing"); // Indicates missing symbol
+pub const INTERNAL_SYMBOL_NAME_TYPE: Known = Known::new("\u{FDD0}\u{10F7FE}type"); // Anonymous type literal symbol
+pub const INTERNAL_SYMBOL_NAME_OBJECT: Known = Known::new("\u{FDD0}\u{10F7FE}object"); // Anonymous object literal declaration
+pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}jsxAttributes"); // Anonymous JSX attributes object literal declaration
+pub const INTERNAL_SYMBOL_NAME_CLASS: Known = Known::new("\u{FDD0}\u{10F7FE}class"); // Unnamed class expression
+pub const INTERNAL_SYMBOL_NAME_FUNCTION: Known = Known::new("\u{FDD0}\u{10F7FE}function"); // Unnamed function expression
+pub const INTERNAL_SYMBOL_NAME_COMPUTED: Known = Known::new("\u{FDD0}\u{10F7FE}computed"); // Computed property name declaration with dynamic name
+pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}assignment"); // Assignment declarations
+pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}instantiationExpression"); // Instantiation expressions
+pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}importAttributes");
+pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: Known = Known::new("export="); // Export assignment symbol
+pub const INTERNAL_SYMBOL_NAME_DEFAULT: Known = Known::new("default"); // Default export symbol (technically not wholly internal, but included here for usability)
+pub const INTERNAL_SYMBOL_NAME_THIS: Known = Known::new("this");
+pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.exports");
 
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
-pub fn symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    symbol_name_str(symbols, symbol).to_string()
+pub fn symbol_name(symbol: SymbolId) -> String {
+    symbol_name_str(symbol).to_string()
 }
 
 /// `symbol_name` as the interned text, with no new String.
@@ -125,14 +122,14 @@ pub fn symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
 // only read the text (the node builder's `len(ast.SymbolName(...))`) use
 // this.
 #[must_use]
-pub fn symbol_name_str(symbols: &SymbolArena, symbol: SymbolId) -> &'static str {
-    let s = symbols.sym(symbol);
-    if s.value_declaration.is_some()
-        && is_private_identifier_class_element_declaration(s.value_declaration)
+pub fn symbol_name_str(symbol: SymbolId) -> &'static str {
+    let s = symbol;
+    if s.value_declaration().is_some()
+        && is_private_identifier_class_element_declaration(s.value_declaration())
     {
-        return s.value_declaration.name().text();
+        return s.value_declaration().name().text();
     }
-    s.name.as_str()
+    s.name().as_str()
 }
 
 // Go: ast/symbol.go:203 EscapeAllInternalSymbolNames
@@ -1602,16 +1599,15 @@ pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is in
-// `crate::core`, with `antecedents: Vec<FlowNodeId>` in place of Go `FlowList`)
+// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is
+// `core::FlowNodeId`, with a list in place of Go `FlowList`)
 // ---------------------------------------------------------------------------
 
 /// Go `ast.FlowSwitchClauseData` (synthetic AST node for
 /// `FlowFlags::SWITCH_CLAUSE`).
 /// PORT: Go wraps this in a synthetic `*Node` of `KindUnknown` stored in
-/// `FlowNode.Node`. `core::FlowNode.node` is a handle into parsed files and
-/// cannot hold a synthetic node, so this is a plain value. The owner of the
-/// flow node storage decides where it lives.
+/// `FlowNode.Node`. Here it is a plain value, which
+/// `FlowNodeId::as_flow_switch_clause_data` makes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FlowSwitchClauseData {
     pub switch_statement: Node,
@@ -1644,25 +1640,11 @@ impl FlowSwitchClauseData {
 
 /// Go `ast.FlowReduceLabelData` (synthetic AST node for
 /// `FlowFlags::REDUCE_LABEL`).
-/// PORT: plain value, like `FlowSwitchClauseData`. Go `*FlowList` becomes
-/// `Vec<FlowNodeId>` in the same order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// PORT: plain value, like `FlowSwitchClauseData`.
+#[derive(Clone, Copy)]
 pub struct FlowReduceLabelData {
-    pub target: FlowNodeId,           // Target label
-    pub antecedents: Vec<FlowNodeId>, // Temporary antecedent list
-}
-
-// Go: ast/flow.go:81 NewFlowReduceLabelData
-// PORT: returns the data value instead of a synthetic `*Node` (see the struct).
-#[must_use]
-pub fn new_flow_reduce_label_data(
-    target: FlowNodeId,
-    antecedents: Vec<FlowNodeId>,
-) -> FlowReduceLabelData {
-    FlowReduceLabelData {
-        target,
-        antecedents,
-    }
+    pub target: FlowNodeId,            // Target label
+    pub antecedents: Span<FlowNodeId>, // Temporary antecedent list
 }
 
 // ---------------------------------------------------------------------------

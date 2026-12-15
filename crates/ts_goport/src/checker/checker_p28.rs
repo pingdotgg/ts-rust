@@ -5,69 +5,45 @@
 use crate::checker::relater_p3::TemplateLiteralEnds;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
-use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
-use std::borrow::Cow;
-use std::hash::{BuildHasher, Hasher};
+use std::hash::Hasher;
 
 impl Checker {
     // Go: checker/checker.go:25626 newUniqueESSymbolType
     pub fn new_unique_es_symbol_type(&mut self, symbol: SymbolId, name: &str) -> TypeId {
-        let name = name.to_string();
-        let t = self.new_type_with(TypeFlags::UNIQUE_ES_SYMBOL, ObjectFlags::NONE, move || {
-            TypeData::UniqueESSymbol(UniqueESSymbolType { name })
-        });
-        self.ty_mut(t).symbol = symbol;
+        let t = self.new_type(
+            TypeFlags::UNIQUE_ES_SYMBOL,
+            ObjectFlags::NONE,
+            TypeKind::UniqueESSymbol,
+        );
+        t.set_name(name.into());
+        t.set_symbol(symbol);
         t
     }
 
     // Go: checker/checker.go:25634 newObjectType
     pub fn new_object_type(&mut self, object_flags: ObjectFlags, symbol: SymbolId) -> TypeId {
-        // PERF: the boxed kinds are allocated here, before `new_type_with`,
-        // so its closure makes no call and the `Type` (with the large inline
-        // `TypeReference` or `ObjectType`) is written straight into its arena
-        // slot. An allocation in the closure kept a 192-byte `memcpy`.
-        // `Kind` keeps the Go test order.
-        enum Kind {
-            Interface(Box<InterfaceType>),
-            Tuple(Box<TupleType>),
-            Reference,
-            Mapped(Box<MappedType>),
-            ReverseMapped(Box<ReverseMappedType>),
-            EvolvingArray(Box<EvolvingArrayType>),
-            InstantiationExpression(Box<InstantiationExpressionType>),
-            Anonymous,
-        }
         let kind = if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE) {
-            Kind::Interface(Box::default())
+            TypeKind::Interface
         } else if object_flags.intersects(ObjectFlags::TUPLE) {
-            Kind::Tuple(Box::default())
+            TypeKind::Tuple
         } else if object_flags.intersects(ObjectFlags::REFERENCE) {
-            Kind::Reference
+            TypeKind::TypeReference
         } else if object_flags.intersects(ObjectFlags::MAPPED) {
-            Kind::Mapped(Box::default())
+            TypeKind::Mapped
         } else if object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
-            Kind::ReverseMapped(Box::default())
+            TypeKind::ReverseMapped
         } else if object_flags.intersects(ObjectFlags::EVOLVING_ARRAY) {
-            Kind::EvolvingArray(Box::default())
+            TypeKind::EvolvingArray
         } else if object_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE) {
-            Kind::InstantiationExpression(Box::default())
+            TypeKind::InstantiationExpression
         } else if object_flags.intersects(ObjectFlags::ANONYMOUS) {
-            Kind::Anonymous
+            TypeKind::Object
         } else {
             panic!("Unhandled case in newObjectType")
         };
-        let t = self.new_type_with(TypeFlags::OBJECT, object_flags, move || match kind {
-            Kind::Interface(d) => TypeData::Interface(d),
-            Kind::Tuple(d) => TypeData::Tuple(d),
-            Kind::Reference => TypeData::TypeReference(TypeReference::default()),
-            Kind::Mapped(d) => TypeData::Mapped(d),
-            Kind::ReverseMapped(d) => TypeData::ReverseMapped(d),
-            Kind::EvolvingArray(d) => TypeData::EvolvingArray(d),
-            Kind::InstantiationExpression(d) => TypeData::InstantiationExpression(d),
-            Kind::Anonymous => TypeData::Object(ObjectType::default()),
-        });
-        self.ty_mut(t).symbol = symbol;
+        let t = self.new_type(TypeFlags::OBJECT, object_flags, kind);
+        t.set_symbol(symbol);
         t
     }
 
@@ -115,31 +91,18 @@ impl Checker {
         type_arguments: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let id = self.get_type_list_key(type_arguments);
-        if let Some(instantiations) = &self.ty(target).as_interface_type().instantiations {
-            if let Some(&t) = instantiations.get(&id) {
-                return t;
-            }
+        let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
+        if let Some(&t) = self.instantiations.get(&id) {
+            return t;
         }
         let propagating = self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE);
-        let target_symbol = self.ty(target).symbol;
         let t = self.new_object_type(
             ObjectFlags::REFERENCE | object_flags | propagating,
-            target_symbol,
+            target.symbol(),
         );
-        {
-            let d = self.ty_mut(t).as_type_reference_mut();
-            d.object.target = target;
-            d.resolved_type_arguments = type_arguments.into();
-        }
-        // PORT: Go writes into the interface's instantiations map, which
-        // panics when the map is nil. The same happens here.
-        self.ty_mut(target)
-            .as_interface_type_mut()
-            .instantiations
-            .as_mut()
-            .expect("assignment to entry in nil map")
-            .insert(id, t);
+        t.set_target(target);
+        t.set_resolved_type_arguments(self.list(type_arguments));
+        self.instantiations.insert(id, t);
         t
     }
 
@@ -149,52 +112,31 @@ impl Checker {
         target: TypeId,
         node: Node,
         mapper: MapperId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let mut alias = alias;
-        if alias.is_none() {
+        if alias.is_nil() {
             alias = self.get_alias_for_type_node(node);
-            if let Some(a) = &alias {
-                if mapper.is_some() {
-                    // PORT: Go mutates the freshly created alias in place. The
-                    // `Rc` is not shared yet, so a rebuilt alias is equivalent.
-                    let symbol = a.symbol;
-                    let type_arguments = a.type_arguments.clone();
-                    let instantiated = self.instantiate_types(&type_arguments, mapper);
-                    alias = Some(Rc::new(TypeAlias {
-                        symbol,
-                        type_arguments: instantiated,
-                    }));
-                }
+            if alias.is_some() && mapper.is_some() {
+                // PORT: Go mutates the freshly created alias in place.
+                let type_arguments = self.instantiate_types(&alias.type_arguments(), mapper);
+                alias = TypeAliasId::new(&self.heap, alias.symbol(), self.list(&type_arguments));
             }
         }
-        let target_symbol = self.ty(target).symbol;
-        let t = self.new_object_type(ObjectFlags::REFERENCE, target_symbol);
-        self.ty_mut(t).alias = alias;
-        let d = self.ty_mut(t).as_type_reference_mut();
-        d.object.target = target;
-        d.object.mapper = mapper;
-        d.node = node;
+        let t = self.new_object_type(ObjectFlags::REFERENCE, target.symbol());
+        t.set_alias(alias);
+        t.set_target(target);
+        t.set_mapper(mapper);
+        t.set_node(node);
         t
     }
 
     // Go: checker/checker.go:25717 cloneTypeReference
     pub fn clone_type_reference(&mut self, source: TypeId) -> TypeId {
-        let source_symbol = self.ty(source).symbol;
-        let t = self.new_object_type(ObjectFlags::REFERENCE, source_symbol);
-        let source_object_flags = self.ty(source).object_flags;
-        let source_target = self.ty(source).as_type_reference().object.target;
-        let source_args = self
-            .ty(source)
-            .as_type_reference()
-            .resolved_type_arguments
-            .clone();
-        self.ty_mut(t).object_flags =
-            source_object_flags.without(ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::WEAK_BITS);
-        self.ty_mut(t).as_type_reference_mut().object.target = source_target;
-        self.ty_mut(t)
-            .as_type_reference_mut()
-            .resolved_type_arguments = source_args;
+        let t = self.new_object_type(ObjectFlags::REFERENCE, source.symbol());
+        t.set_object_flags(source.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));
+        t.set_target(source.target());
+        t.set_resolved_type_arguments(source.resolved_type_arguments());
         t
     }
 
@@ -208,13 +150,11 @@ impl Checker {
         index_infos: &[IndexInfoId],
     ) {
         let signatures = if construct_signatures.is_empty() {
-            call_signatures.into()
+            self.list(call_signatures)
         } else if call_signatures.is_empty() {
-            construct_signatures.into()
+            self.list(construct_signatures)
         } else {
-            let mut signatures = call_signatures.to_vec();
-            signatures.extend_from_slice(construct_signatures);
-            signatures.into()
+            self.list(&[call_signatures, construct_signatures].concat())
         };
         self.set_structured_type_members_ex(
             t,
@@ -222,7 +162,7 @@ impl Checker {
             SymbolTable::NIL,
             signatures,
             call_signatures.len(),
-            index_infos.into(),
+            self.list(index_infos),
         );
     }
 
@@ -241,13 +181,13 @@ impl Checker {
         t: TypeId,
         members: SymbolTable,
         declared: SymbolTable,
-        signatures: SharedList<SignatureId>,
+        signatures: List<SignatureId>,
         call_signature_count: usize,
-        index_infos: SharedList<IndexInfoId>,
+        index_infos: List<IndexInfoId>,
     ) {
-        self.ty_mut(t).object_flags |= ObjectFlags::MEMBERS_RESOLVED;
-        self.ty_mut(t).as_structured_type_mut().members = members;
-        let t_symbol = self.ty(t).symbol;
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        t.as_structured_type().set_members(members);
+        let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size
         // allocation), so it is stored without a copy.
         let properties = if declared.is_some() {
@@ -255,22 +195,22 @@ impl Checker {
         } else {
             self.get_named_members(members, t_symbol)
         };
-        let ty = self.ty_mut(t);
-        let data = ty.as_structured_type_mut();
-        data.properties = properties;
-        data.set_signatures(signatures, call_signature_count as i32, index_infos);
+        t.set_properties(properties);
+        t.set_signatures(signatures, call_signature_count as i32, index_infos);
         // memberflags1: after the last write. `get_named_members` above can
         // resolve aliases and run relations, and a weak bit stored then saw
         // the old properties.
-        ty.clear_weak_bits();
+        t.clear_weak_bits();
     }
 
     // Go: checker/checker.go:25756 newTypeParameter
     pub fn new_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
-        let t = self.new_type_with(TypeFlags::TYPE_PARAMETER, ObjectFlags::NONE, || {
-            TypeData::TypeParameter(TypeParameter::default())
-        });
-        self.ty_mut(t).symbol = symbol;
+        let t = self.new_type(
+            TypeFlags::TYPE_PARAMETER,
+            ObjectFlags::NONE,
+            TypeKind::TypeParameter,
+        );
+        t.set_symbol(symbol);
         t
     }
 
@@ -286,54 +226,46 @@ impl Checker {
     ) -> ObjectFlags {
         let mut result = ObjectFlags::NONE;
         for &t in types {
-            let ty = self.ty(t);
-            if !ty.flags.intersects(exclude_kinds) {
-                result |= ty.object_flags;
+            if !t.flags().intersects(exclude_kinds) {
+                result |= t.object_flags();
             }
         }
         result & ObjectFlags::PROPAGATING_FLAGS
     }
 
     /// The member mask of a new union or intersection with these members
-    /// (`Type::member_mask`). Not in Go (memberflags1). It reads only flags
+    /// (`TypeId::member_mask`). Not in Go (memberflags1). It reads only flags
     /// and masks of types that exist, so it makes no type and reports
     /// nothing.
-    fn member_mask_of(&self, types: &[TypeId]) -> TypeFlags {
+    fn member_mask_of(types: &[TypeId]) -> TypeFlags {
         let mut mask = TypeFlags::NONE;
         for &m in types {
-            let ty = self.ty(m);
-            mask |= ty.flags;
-            if let Some(nested) = ty.member_mask() {
-                mask |= nested;
+            mask |= m.flags();
+            if m.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+                mask |= m.member_mask();
             }
         }
         mask
     }
 
-    // PERF: the data is made in its arena or heap slot (`new_with`) and
-    // `types` is written there, so the 216-byte `UnionType` is not copied.
-    // The `new_type_with` closure only moves the `ArenaBox` and makes no call.
     // Go: checker/checker.go:25776 newUnionType
     pub fn new_union_type(&mut self, object_flags: ObjectFlags, types: &[TypeId]) -> TypeId {
-        let mask = self.member_mask_of(types);
-        let types = SharedList::from(types);
-        let mut data = ArenaBox::new_with(UnionType::default);
-        data.union_or_intersection.types = types;
-        self.new_type_with(TypeFlags::UNION, object_flags, move || {
-            TypeData::Union(data, mask)
-        })
+        let t = self.new_type(TypeFlags::UNION, object_flags, TypeKind::Union);
+        t.set_types(self.list(types));
+        t.set_member_mask(Self::member_mask_of(types));
+        t
     }
 
-    // PERF: built in place, as in `new_union_type`.
     // Go: checker/checker.go:25782 newIntersectionType
     pub fn new_intersection_type(&mut self, object_flags: ObjectFlags, types: &[TypeId]) -> TypeId {
-        let mask = self.member_mask_of(types);
-        let types = SharedList::from(types);
-        let mut data = ArenaBox::new_with(IntersectionType::default);
-        data.union_or_intersection.types = types;
-        self.new_type_with(TypeFlags::INTERSECTION, object_flags, move || {
-            TypeData::Intersection(data, mask)
-        })
+        let t = self.new_type(
+            TypeFlags::INTERSECTION,
+            object_flags,
+            TypeKind::Intersection,
+        );
+        t.set_types(self.list(types));
+        t.set_member_mask(Self::member_mask_of(types));
+        t
     }
 
     // Go: checker/checker.go:25788 newIndexedAccessType
@@ -343,212 +275,140 @@ impl Checker {
         index_type: TypeId,
         access_flags: AccessFlags,
     ) -> TypeId {
-        self.new_type_with(TypeFlags::INDEXED_ACCESS, ObjectFlags::NONE, || {
-            let mut data = IndexedAccessType::default();
-            data.object_type = object_type;
-            data.index_type = index_type;
-            data.access_flags = access_flags;
-            TypeData::IndexedAccess(data)
-        })
+        let t = self.new_type(
+            TypeFlags::INDEXED_ACCESS,
+            ObjectFlags::NONE,
+            TypeKind::IndexedAccess,
+        );
+        t.set_object_type(object_type);
+        t.set_index_type(index_type);
+        t.set_access_flags(access_flags);
+        t
     }
 
     // Go: checker/checker.go:25796 newIndexType
     pub fn new_index_type(&mut self, target: TypeId, index_flags: IndexFlags) -> TypeId {
-        self.new_type_with(TypeFlags::INDEX, ObjectFlags::NONE, || {
-            let mut data = IndexType::default();
-            data.target = target;
-            data.index_flags = index_flags;
-            TypeData::Index(data)
-        })
+        let t = self.new_type(TypeFlags::INDEX, ObjectFlags::NONE, TypeKind::Index);
+        t.set_target(target);
+        t.set_index_flags(index_flags);
+        t
     }
 
     // Go: checker/checker.go:25803 newTemplateLiteralType
-    pub fn new_template_literal_type(&mut self, texts: &[String], types: &[TypeId]) -> TypeId {
-        // PERF: the lists are made first, so the `new_type_with` closure
-        // makes no call.
-        let texts: Rc<[String]> = texts.into();
-        let types = SharedList::from(types);
-        let go_plain = !texts
-            .iter()
-            .any(|text| crate::scanner_util::contains_go_string_marker(text));
-        self.new_type_with(TypeFlags::TEMPLATE_LITERAL, ObjectFlags::NONE, move || {
-            TypeData::TemplateLiteral(TemplateLiteralType {
-                constrained: ConstrainedType::default(),
-                texts,
-                types,
-                go_plain,
-            })
-        })
+    pub fn new_template_literal_type(&mut self, texts: &[Name], types: &[TypeId]) -> TypeId {
+        let t = self.new_type(
+            TypeFlags::TEMPLATE_LITERAL,
+            ObjectFlags::NONE,
+            TypeKind::TemplateLiteral,
+        );
+        t.set_texts(self.list(texts));
+        t.set_types(self.list(types));
+        t.set_go_plain(
+            !texts
+                .iter()
+                .any(|text| crate::scanner_util::contains_go_string_marker(text)),
+        );
+        t
     }
 
     // Go: checker/checker.go:25810 newStringMappingType
     pub fn new_string_mapping_type(&mut self, symbol: SymbolId, target: TypeId) -> TypeId {
-        let t = self.new_type_with(TypeFlags::STRING_MAPPING, ObjectFlags::NONE, || {
-            let mut data = StringMappingType::default();
-            data.target = target;
-            TypeData::StringMapping(data)
-        });
-        self.ty_mut(t).symbol = symbol;
+        let t = self.new_type(
+            TypeFlags::STRING_MAPPING,
+            ObjectFlags::NONE,
+            TypeKind::StringMapping,
+        );
+        t.set_symbol(symbol);
+        t.set_target(target);
         t
     }
 
     // Go: checker/checker.go:25818 newConditionalType
     pub fn new_conditional_type(
         &mut self,
-        root: Rc<RefCell<ConditionalRoot>>,
+        root: ConditionalRootId,
         mapper: MapperId,
         combined_mapper: MapperId,
     ) -> TypeId {
-        let (root_check_type, root_extends_type) = {
-            let r = root.borrow();
-            (r.check_type, r.extends_type)
-        };
-        let check_type = self.instantiate_type(root_check_type, mapper);
-        let extends_type = self.instantiate_type(root_extends_type, mapper);
-        // PERF: every field is written here. `ConditionalType::default()`
-        // made a default `root` (an `Rc` allocation) only to drop it, and the
-        // data was copied into the slot.
-        self.new_type_with(TypeFlags::CONDITIONAL, ObjectFlags::NONE, move || {
-            TypeData::Conditional(ConditionalType {
-                constrained: ConstrainedType::default(),
-                root,
-                check_type,
-                extends_type,
-                resolved_true_type: TypeId::NIL,
-                resolved_false_type: TypeId::NIL,
-                resolved_inferred_true_type: TypeId::NIL,
-                resolved_default_constraint: TypeId::NIL,
-                resolved_constraint_of_distributive: TypeId::NIL,
-                mapper,
-                combined_mapper,
-            })
-        })
+        let check_type = self.instantiate_type(root.check_type(), mapper);
+        let extends_type = self.instantiate_type(root.extends_type(), mapper);
+        let t = self.new_type(
+            TypeFlags::CONDITIONAL,
+            ObjectFlags::NONE,
+            TypeKind::Conditional,
+        );
+        t.set_root(root);
+        t.set_check_type(check_type);
+        t.set_extends_type(extends_type);
+        t.set_mapper(mapper);
+        t.set_combined_mapper(combined_mapper);
+        t
     }
 
     // Go: checker/checker.go:25828 newSubstitutionType
     pub fn new_substitution_type(&mut self, base_type: TypeId, constraint: TypeId) -> TypeId {
-        self.new_type_with(TypeFlags::SUBSTITUTION, ObjectFlags::NONE, || {
-            let mut data = SubstitutionType::default();
-            data.base_type = base_type;
-            data.constraint = constraint;
-            TypeData::Substitution(data)
-        })
+        let t = self.new_type(
+            TypeFlags::SUBSTITUTION,
+            ObjectFlags::NONE,
+            TypeKind::Substitution,
+        );
+        t.set_base_type(base_type);
+        t.set_constraint(constraint);
+        t
     }
 
     // Go: checker/checker.go:25835 newSignature
-    // PORT: Go allocates from `signatureArena` and numbers signatures with
-    // `SignatureCount`. Here the arena index is the id; both counters stay equal
-    // because the arena has a dummy entry at index 0.
+    // PORT: the type parameters and the parameters are lists, so a list that
+    // Go shares between signatures is the same `List` here (Go `core.Same`).
     pub fn new_signature(
         &mut self,
         flags: SignatureFlags,
         declaration: Node,
-        type_parameters: &[TypeId],
+        type_parameters: List<TypeId>,
         this_parameter: SymbolId,
-        parameters: &[SymbolId],
-        resolved_return_type: TypeId,
-        resolved_type_predicate: TypePredicateId,
-        min_argument_count: i32,
-    ) -> SignatureId {
-        self.new_signature_owned(
-            flags,
-            declaration,
-            type_parameters.to_vec(),
-            this_parameter,
-            parameters.to_vec(),
-            resolved_return_type,
-            resolved_type_predicate,
-            min_argument_count,
-        )
-    }
-
-    /// `new_signature` for a caller that owns the lists, so the signature
-    /// takes them without a copy.
-    pub fn new_signature_owned(
-        &mut self,
-        flags: SignatureFlags,
-        declaration: Node,
-        type_parameters: Vec<TypeId>,
-        this_parameter: SymbolId,
-        parameters: Vec<SymbolId>,
+        parameters: List<SymbolId>,
         resolved_return_type: TypeId,
         resolved_type_predicate: TypePredicateId,
         min_argument_count: i32,
     ) -> SignatureId {
         self.signature_count += 1;
-        let id = SignatureId(u32::try_from(self.signatures.len()).expect("signature overflow"));
-        debug_assert_eq!(id.0, self.signature_count);
-        self.signatures.push(Signature {
-            id,
-            flags,
-            declaration,
-            type_parameters,
-            parameters,
-            this_parameter,
-            resolved_return_type,
-            resolved_type_predicate,
-            min_argument_count,
-            resolved_min_argument_count: -1,
-            ..Signature::default()
-        });
-        id
+        let sig = SignatureId::alloc(&self.heap);
+        sig.set_id(self.signature_count);
+        sig.set_flags(flags);
+        sig.set_declaration(declaration);
+        sig.set_type_parameters(type_parameters);
+        sig.set_parameters(parameters);
+        sig.set_this_parameter(this_parameter);
+        sig.set_resolved_return_type(resolved_return_type);
+        sig.set_resolved_type_predicate(resolved_type_predicate);
+        sig.set_min_argument_count(min_argument_count);
+        sig.set_resolved_min_argument_count(-1);
+        sig
     }
 
-    // PORT: helpers for Go slice identity of signature type parameter lists
-    // (`Signature::type_parameters_origin`). A new origin stands for a newly
-    // allocated Go slice.
-    pub fn new_type_parameters_origin(&mut self) -> u32 {
-        self.type_parameters_origin_count += 1;
-        self.type_parameters_origin_count
-    }
-
-    // Returns the origin of the type parameter list of `sig`, giving the
-    // list one first when Go is about to share its slice with another
-    // signature. Empty lists need none (`core.Same` compares lengths first),
-    // but an empty list that already has one (a non-nil empty Go slice, see
-    // `class_type_parameters_origin`) keeps it.
-    pub fn share_type_parameters_origin(&mut self, sig: SignatureId) -> u32 {
-        let s = self.sig(sig);
-        if s.type_parameters.is_empty() || s.type_parameters_origin != 0 {
-            return s.type_parameters_origin;
+    /// Go `classType.AsInterfaceType().LocalTypeParameters()` as one list for
+    /// each class: Go gives a slice of `allTypeParameters`, which is the same
+    /// slice for each call (`core.Same`). Go returns nil only when
+    /// `allTypeParameters` is empty. A class always holds its this-type
+    /// there, so a non-generic class gets an empty list that is not nil (read
+    /// by the language service `getPossibleGenericSignatures`).
+    pub fn class_local_type_parameters(&mut self, class_type: TypeId) -> List<TypeId> {
+        if class_type.all_type_parameters().is_empty() {
+            return List::NIL;
         }
-        let origin = self.new_type_parameters_origin();
-        self.sig_mut(sig).type_parameters_origin = origin;
-        origin
-    }
-
-    // Origin of the Go slice `classType.AsInterfaceType().LocalTypeParameters()`.
-    // Go returns nil only when `allTypeParameters` is empty. A class always
-    // holds its this-type there, so a non-generic class gets a non-nil empty
-    // slice, and the origin marks it as non-nil (read by the language
-    // service `getPossibleGenericSignatures`, `TypeParameters() != nil`).
-    pub fn class_type_parameters_origin(&mut self, class_type: TypeId) -> u32 {
-        if self
-            .ty(class_type)
-            .as_interface_type()
-            .all_type_parameters
-            .is_empty()
-        {
-            return 0;
+        if let Some(list) = self.class_local_type_parameters.get(class_type) {
+            return list;
         }
-        if let Some(&origin) = self.class_type_parameters_origins.get(&class_type) {
-            return origin;
-        }
-        let origin = self.new_type_parameters_origin();
-        self.class_type_parameters_origins
-            .insert(class_type, origin);
-        origin
+        let list = self.list_non_nil(&class_type.local_type_parameters());
+        self.class_local_type_parameters.insert(class_type, list);
+        list
     }
 
     // Go `core.Same(source.typeParameters, target.typeParameters)`: same
     // length, and either empty or the same backing slice.
     pub fn same_signature_type_parameters(&self, source: SignatureId, target: SignatureId) -> bool {
-        let (s, t) = (self.sig(source), self.sig(target));
-        s.type_parameters.len() == t.type_parameters.len()
-            && (s.type_parameters.is_empty()
-                || source == target
-                || s.type_parameters_origin != 0
-                    && s.type_parameters_origin == t.type_parameters_origin)
+        let (s, t) = (source.type_parameters(), target.type_parameters());
+        s.same(t) || s.is_empty() && t.is_empty()
     }
 
     // Go: checker/checker.go:25851 newIndexInfo
@@ -560,93 +420,77 @@ impl Checker {
         declaration: Node,
         components: &[Node],
     ) -> IndexInfoId {
-        let id = IndexInfoId(u32::try_from(self.index_infos.len()).expect("index info overflow"));
-        self.index_infos.push(IndexInfo {
-            key_type,
-            value_type,
-            is_readonly,
-            declaration,
-            components: components.to_vec(),
-            ..IndexInfo::default()
-        });
-        id
+        let info = IndexInfoId::alloc(&self.heap);
+        info.set_key_type(key_type);
+        info.set_value_type(value_type);
+        info.set_is_readonly(is_readonly);
+        info.set_declaration(declaration);
+        info.set_components(self.list(components));
+        info
     }
 
     // Go: checker/checker.go:25861 getRegularTypeOfLiteralType
     pub fn get_regular_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            return self.ty(t).as_literal_type().regular_type;
+            return t.as_literal_type().regular_type();
         }
         if flags.intersects(TypeFlags::UNION) {
-            if self.ty(t).as_union_type().regular_type.is_nil() {
+            if t.as_union_type().regular_type().is_nil() {
                 let regular = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                     c.get_regular_type_of_literal_type(t)
                 });
-                self.ty_mut(t).as_union_type_mut().regular_type = regular;
+                t.as_union_type().set_regular_type(regular);
             }
-            return self.ty(t).as_union_type().regular_type;
+            return t.as_union_type().regular_type();
         }
         t
     }
 
     // Go: checker/checker.go:25875 getFreshTypeOfLiteralType
     pub fn get_fresh_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            if self.ty(t).as_literal_type().fresh_type.is_nil() {
-                let value = self.ty(t).as_literal_type().value.clone();
+            if t.as_literal_type().fresh_type().is_nil() {
+                let value = t.as_literal_type().literal_value();
                 let f = self.new_literal_type(flags, value, t);
-                let symbol = self.ty(t).symbol;
-                self.ty_mut(f).symbol = symbol;
-                self.ty_mut(f).as_literal_type_mut().fresh_type = f;
-                self.ty_mut(t).as_literal_type_mut().fresh_type = f;
+                f.set_symbol(t.symbol());
+                f.as_literal_type().set_fresh_type(f);
+                t.as_literal_type().set_fresh_type(f);
             }
-            return self.ty(t).as_literal_type().fresh_type;
+            return t.as_literal_type().fresh_type();
         }
         t
     }
 
     // Go: checker/checker.go:25889 isFreshLiteralType
     pub fn is_fresh_literal_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::FRESHABLE) && ty.as_literal_type().fresh_type == t
+        t.flags().intersects(TypeFlags::FRESHABLE) && t.as_literal_type().fresh_type() == t
     }
 
     // Go: checker/checker.go:25893 getStringLiteralType
-    pub fn get_string_literal_type(&mut self, value: &str) -> TypeId {
-        self.get_string_literal_type_cow(Cow::Borrowed(value))
-    }
-
-    /// `get_string_literal_type` for an owned value: a new type keeps
-    /// `value` without a copy. `get_template_literal_type` moves its joined
-    /// text in, as Go `sb.String()` gives the text without a copy.
-    pub fn get_string_literal_type_owned(&mut self, value: String) -> TypeId {
-        self.get_string_literal_type_cow(Cow::Owned(value))
-    }
-
-    // Go: checker/checker.go:25893 getStringLiteralType
-    // PORT: perf (tcsplit1). In Go the map key and the type share one
-    // string. Here `string_literal_types` keys on the FxHash of the value and
-    // a lookup compares the value of each type in the bucket, so the value
-    // is stored once, in the type. Types are made at the same calls as Go.
-    fn get_string_literal_type_cow(&mut self, value: Cow<'_, str>) -> TypeId {
-        let hash = FxBuildHasher.hash_one(&*value);
-        if let Some(bucket) = self.string_literal_types.get(&hash) {
-            for &t in bucket {
-                if self.get_string_literal_value_ref(t) == value {
-                    return t;
-                }
-            }
+    pub fn get_string_literal_type(&mut self, value: impl Into<Name>) -> TypeId {
+        let value = value.into();
+        // PORT: the map has no key for the empty name, so its type is only in
+        // `empty_string_type`.
+        let known = if value.is_empty() {
+            Some(self.empty_string_type).filter(|t| t.is_some())
+        } else {
+            self.string_literal_types.get(value)
+        };
+        if let Some(t) = known {
+            return t;
         }
-        let mut value = value.into_owned();
-        value.shrink_to_fit();
         let t = self.new_literal_type(
             TypeFlags::STRING_LITERAL,
             Some(LiteralValue::String(value)),
             TypeId::NIL,
         );
-        self.string_literal_types.entry(hash).or_default().push(t);
+        if value.is_empty() {
+            self.empty_string_type = t;
+        } else {
+            self.string_literal_types.insert(value, t);
+        }
         t
     }
 
@@ -715,46 +559,50 @@ impl Checker {
     // PORT: borrowing form of `getStringLiteralValue`. Callers that only read
     // the value use it to skip the `String` clone.
     // Go: checker/checker.go:25934 getStringLiteralValue
-    pub fn get_string_literal_value_ref(&self, t: TypeId) -> &str {
-        match self.ty(t).as_literal_type().value.as_ref() {
-            Some(LiteralValue::String(s)) => s,
-            _ => panic!("interface conversion: interface {{}} is not string"),
-        }
+    pub fn get_string_literal_value_ref(&self, t: TypeId) -> &'static str {
+        let literal = t.as_literal_type();
+        assert!(
+            literal.literal_kind() == LiteralKind::String,
+            "interface conversion: interface {{}} is not string"
+        );
+        literal.literal_text().as_str()
     }
 
     // PORT: perf, no Go function. True when the string literal type `t` has
     // a value with no `scanner_util::GO_STRING_MARKER`, so the value is its own
     // Go bytes and needs no `go_string_bytes`. Computed once per type.
     pub fn string_literal_go_plain(&self, t: TypeId) -> bool {
-        let literal = self.ty(t).as_literal_type();
-        *literal
-            .go_plain
-            .get_or_init(|| match literal.value.as_ref() {
-                Some(LiteralValue::String(s)) => !crate::scanner_util::contains_go_string_marker(s),
-                _ => false,
-            })
+        let literal = t.as_literal_type();
+        if !literal.go_plain_known() {
+            literal.set_go_plain_known(true);
+            literal.set_go_plain(
+                literal.literal_kind() == LiteralKind::String
+                    && !crate::scanner_util::contains_go_string_marker(&literal.literal_text()),
+            );
+        }
+        literal.go_plain()
     }
 
     // Go: checker/checker.go:25938 getNumberLiteralValue
     pub fn get_number_literal_value(&self, t: TypeId) -> Number {
-        match self.ty(t).as_literal_type().value.as_ref() {
-            Some(LiteralValue::Number(n)) => *n,
+        match t.as_literal_type().literal_value() {
+            Some(LiteralValue::Number(n)) => n,
             _ => panic!("interface conversion: interface {{}} is not jsnum.Number"),
         }
     }
 
     // Go: checker/checker.go:25942 getBigIntLiteralValue
     pub fn get_big_int_literal_value(&self, t: TypeId) -> PseudoBigInt {
-        match self.ty(t).as_literal_type().value.as_ref() {
-            Some(LiteralValue::PseudoBigInt(v)) => v.clone(),
+        match t.as_literal_type().literal_value() {
+            Some(LiteralValue::PseudoBigInt(v)) => v,
             _ => panic!("interface conversion: interface {{}} is not jsnum.PseudoBigInt"),
         }
     }
 
     // Go: checker/checker.go:25946 getBooleanLiteralValue
     pub fn get_boolean_literal_value(&self, t: TypeId) -> bool {
-        match self.ty(t).as_literal_type().value.as_ref() {
-            Some(LiteralValue::Bool(b)) => *b,
+        match t.as_literal_type().literal_value() {
+            Some(LiteralValue::Bool(b)) => b,
             _ => panic!("interface conversion: interface {{}} is not bool"),
         }
     }
@@ -783,7 +631,7 @@ impl Checker {
                         .unwrap_or_default();
                     if t.is_nil() {
                         t = self.new_literal_type(flags, Some(value.clone()), TypeId::NIL);
-                        self.ty_mut(t).symbol = symbol;
+                        t.set_symbol(symbol);
                         self.enum_nan_literal_types.insert(enum_symbol, t);
                     }
                     return t;
@@ -802,7 +650,7 @@ impl Checker {
             .unwrap_or_default();
         if t.is_nil() {
             t = self.new_literal_type(flags, Some(value), TypeId::NIL);
-            self.ty_mut(t).symbol = symbol;
+            t.set_symbol(symbol);
             self.enum_literal_types.insert(key, t);
         }
         t
@@ -810,30 +658,26 @@ impl Checker {
 
     // Go: checker/checker.go:25981 isLiteralType
     pub fn is_literal_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::BOOLEAN) {
+        if t.flags().intersects(TypeFlags::BOOLEAN) {
             return true;
         }
-        if ty.flags.intersects(TypeFlags::UNION) {
-            if ty.flags.intersects(TypeFlags::ENUM_LITERAL) {
+        if t.flags().intersects(TypeFlags::UNION) {
+            if t.flags().intersects(TypeFlags::ENUM_LITERAL) {
                 return true;
             }
-            return ty.types().iter().all(|&u| self.is_unit_type(u));
+            return t.types().iter().all(|&u| self.is_unit_type(u));
         }
         self.is_unit_type(t)
     }
 
     // Go: checker/checker.go:25994 isNeitherUnitTypeNorNever
     pub fn is_neither_unit_type_nor_never(&self, t: TypeId) -> bool {
-        !self
-            .ty(t)
-            .flags
-            .intersects(TypeFlags::UNIT | TypeFlags::NEVER)
+        !t.flags().intersects(TypeFlags::UNIT | TypeFlags::NEVER)
     }
 
     // Go: checker/checker.go:25998 isUnitType
     pub fn is_unit_type(&self, t: TypeId) -> bool {
-        self.ty(t).flags.intersects(TypeFlags::UNIT)
+        t.flags().intersects(TypeFlags::UNIT)
     }
 
     // Go: checker/checker.go:26002 isUnitLikeType
@@ -841,28 +685,18 @@ impl Checker {
         // Intersections that reduce to 'never' (e.g. 'T & null' where 'T extends {}') are not unit types.
         let t = self.get_base_constraint_or_type(t);
         // Scan intersections such that tagged literal types are considered unit types.
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return self
-                .ty(t)
-                .as_intersection_type()
-                .union_or_intersection
-                .types
-                .iter()
-                .any(|&u| self.is_unit_type(u));
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t.types().iter().any(|&u| self.is_unit_type(u));
         }
         self.is_unit_type(t)
     }
 
     // Go: checker/checker.go:26012 extractUnitType
     pub fn extract_unit_type(&self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            let u = self
-                .ty(t)
-                .as_intersection_type()
-                .union_or_intersection
-                .types
-                .iter()
-                .copied()
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let u = t
+                .types()
+                .into_iter()
                 .find(|&u| self.is_unit_type(u))
                 .unwrap_or_default();
             if u.is_some() {
@@ -874,7 +708,7 @@ impl Checker {
 
     // Go: checker/checker.go:26022 getBaseTypeOfLiteralType
     pub fn get_base_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::ENUM_LIKE) {
             return self.get_base_type_of_enum_like_type(t);
         } else if flags.intersects(
@@ -897,7 +731,7 @@ impl Checker {
     // of returning their enum base type (which depends on the types of other literals in the enum).
     // Go: checker/checker.go:26042 getBaseTypeOfLiteralTypeForComparison
     pub fn get_base_type_of_literal_type_for_comparison(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(
             TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING,
         ) {
@@ -918,10 +752,10 @@ impl Checker {
 
     // Go: checker/checker.go:26058 getBaseTypeOfEnumLikeType
     pub fn get_base_type_of_enum_like_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
-        let symbol = self.ty(t).symbol;
+        let flags = t.flags();
+        let symbol = t.symbol();
         if flags.intersects(TypeFlags::ENUM_LIKE)
-            && self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER)
+            && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER)
         {
             let parent = self.get_parent_of_symbol(symbol);
             return self.get_declared_type_of_symbol(parent);
@@ -947,7 +781,7 @@ impl Checker {
 
     // Go: checker/checker.go:26075 getWidenedLiteralType
     pub fn get_widened_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::ENUM_LIKE) && self.is_fresh_literal_type(t) {
             return self.get_base_type_of_enum_like_type(t);
         } else if flags.intersects(TypeFlags::STRING_LITERAL) && self.is_fresh_literal_type(t) {
@@ -968,7 +802,7 @@ impl Checker {
 
     // Go: checker/checker.go:26093 getWidenedUniqueESSymbolType
     pub fn get_widened_unique_es_symbol_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return self.es_symbol_type;
         } else if flags.intersects(TypeFlags::UNION) {
@@ -1000,12 +834,12 @@ impl Checker {
         contextual_type: TypeId,
     ) -> bool {
         if contextual_type.is_some() {
-            let contextual_flags = self.ty(contextual_type).flags;
+            let contextual_flags = contextual_type.flags();
             if contextual_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                return (0..self.ty(contextual_type).types().len()).any(|i| {
-                    let t = self.type_at(contextual_type, i);
-                    self.is_literal_of_contextual_type(candidate_type, t)
-                });
+                return contextual_type
+                    .types()
+                    .into_iter()
+                    .any(|t| self.is_literal_of_contextual_type(candidate_type, t));
             }
             if contextual_flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {
                 // If the contextual type is a type variable constrained to a primitive type, consider
@@ -1050,10 +884,10 @@ impl Checker {
         &mut self,
         t: TypeId,
         f: &mut dyn FnMut(&mut Checker, TypeId) -> TypeId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) && alias.is_some() {
-            let mapped = self.map_constituents(t, f);
+        if t.flags().intersects(TypeFlags::UNION) && alias.is_some() {
+            let mapped: Vec<TypeId> = t.types().into_iter().map(|u| f(self, u)).collect();
             return self.get_union_type_ex(&mapped, UnionReduction::LITERAL, alias, TypeId::NIL);
         }
         self.map_type(t, f)
@@ -1075,34 +909,31 @@ impl Checker {
         f: &mut dyn FnMut(&mut Checker, TypeId) -> TypeId,
         no_reductions: bool,
     ) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::NEVER) {
             return t;
         }
         if !flags.intersects(TypeFlags::UNION) {
             return f(self, t);
         }
-        let origin = self.ty(t).as_union_type().origin;
-        let owner = if origin.is_some() && self.ty(origin).flags.intersects(TypeFlags::UNION) {
-            origin
+        let origin = t.as_union_type().origin();
+        let types = if origin.is_some() && origin.flags().intersects(TypeFlags::UNION) {
+            origin.types()
         } else {
-            t
+            t.types()
         };
-        // PORT: the constituents are read in place (`type_at`). Until the
-        // first changed element every mapped type equals its non-nil source,
-        // so the mapped list is built only from the first change, and a
-        // mapping that changes nothing costs no copy (Go `changed` is
-        // `mapped_types.is_some()`). The list is a stack `TypeSet`, as Go's
-        // `getTemporaryTypeSet` (`inline [16]`); it holds at most `count`.
+        // PORT: until the first changed element every mapped type equals its
+        // non-nil source, so the mapped list is built only from the first
+        // change, and a mapping that changes nothing costs no copy (Go
+        // `changed` is `mapped_types.is_some()`). The list is a stack
+        // `TypeSet`, as Go's `getTemporaryTypeSet` (`inline [16]`).
         // PERF (typeset1): the prefix is copied with an iterator, as
         // `extend_from_slice` on a `SmallVec` costs a memmove and a memcpy
         // call. Go keeps spilled sets on a free list; a port of that list
         // measured slower than these stack sets, so the port has none.
-        let count = self.ty(owner).types().len();
         let mut mapped_types: Option<TypeSet> = None;
-        for i in 0..count {
-            let s = self.type_at(owner, i);
-            let mapped = if self.ty(s).flags.intersects(TypeFlags::UNION) {
+        for (i, s) in types.into_iter().enumerate() {
+            let mapped = if s.flags().intersects(TypeFlags::UNION) {
                 self.map_type_ex(s, f, no_reductions)
             } else {
                 f(self, s)
@@ -1112,8 +943,8 @@ impl Checker {
                     list.push(mapped);
                 }
             } else if mapped != s {
-                let mut list = TypeSet::with_capacity(count);
-                list.extend(self.ty(owner).types()[..i].iter().copied());
+                let mut list = TypeSet::with_capacity(types.len());
+                list.extend(types[..i].iter().copied());
                 if mapped.is_some() {
                     list.push(mapped);
                 }
@@ -1132,8 +963,8 @@ impl Checker {
             return self.get_union_type_ex(
                 &mapped_types,
                 reduction,
-                None,        /*alias*/
-                TypeId::NIL, /*origin*/
+                TypeAliasId::NIL, /*alias*/
+                TypeId::NIL,      /*origin*/
             );
         }
         t
@@ -1147,7 +978,7 @@ impl Checker {
         union_reduction: UnionReduction,
     ) -> TypeId {
         if is_union {
-            return self.get_union_type_ex(types, union_reduction, None, TypeId::NIL);
+            return self.get_union_type_ex(types, union_reduction, TypeAliasId::NIL, TypeId::NIL);
         }
         self.get_intersection_type(types)
     }
@@ -1157,8 +988,8 @@ impl Checker {
         self.get_union_type_ex(
             types,
             UnionReduction::LITERAL,
-            None,        /*alias*/
-            TypeId::NIL, /*origin*/
+            TypeAliasId::NIL, /*alias*/
+            TypeId::NIL,      /*origin*/
         )
     }
 
@@ -1174,7 +1005,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         if types.is_empty() {
@@ -1186,19 +1017,18 @@ impl Checker {
         // We optimize for the common case of unioning a union type with some other type (such as `undefined`).
         if types.len() == 2
             && origin.is_nil()
-            && (self.ty(types[0]).flags.intersects(TypeFlags::UNION)
-                || self.ty(types[1]).flags.intersects(TypeFlags::UNION))
+            && (types[0].flags().intersects(TypeFlags::UNION)
+                || types[1].flags().intersects(TypeFlags::UNION))
         {
-            let mut id1 = self.ty(types[0]).id;
-            let mut id2 = self.ty(types[1]).id;
-            if id1 > id2 {
+            let (mut id1, mut id2) = (types[0], types[1]);
+            if id1.id() > id2.id() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {
                 id1,
                 id2,
                 r: union_reduction,
-                a: self.get_alias_key(alias.as_deref()),
+                a: get_alias_key(alias),
             };
             let mut t = self
                 .union_of_union_types
@@ -1230,11 +1060,11 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let call = UnionCall {
             reduction: union_reduction,
-            alias: alias.as_deref(),
+            alias,
             types,
         };
         let hash = call.hash();
@@ -1242,7 +1072,7 @@ impl Checker {
             return t;
         }
         let mark = self.union_calls.mark;
-        let t = self.get_union_type_worker(types, union_reduction, alias.clone(), TypeId::NIL);
+        let t = self.get_union_type_worker(types, union_reduction, alias, TypeId::NIL);
         if self.union_calls.mark == mark && t != self.error_type {
             self.union_calls.put(hash, &call, t);
         }
@@ -1254,7 +1084,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         let mut origin = origin;
@@ -1343,7 +1173,7 @@ impl Checker {
                 let mut in_named = false;
                 for (i, &u) in named_unions.iter().enumerate() {
                     if named_keys[i].is_empty() {
-                        named_keys[i] = self.union_sort_keys(self.ty(u).types());
+                        named_keys[i] = self.union_sort_keys(&u.types());
                     }
                     if self.search_keyed_types(&named_keys[i], key, t).1 {
                         in_named = true;
@@ -1354,14 +1184,14 @@ impl Checker {
                     reduced_types.push(t);
                 }
             }
-            if alias.is_none() && named_unions.len() == 1 && reduced_types.is_empty() {
+            if alias.is_nil() && named_unions.len() == 1 && reduced_types.is_empty() {
                 return named_unions[0];
             }
             // We create a denormalized origin type only when the union was created from one or more named unions
             // (unions with alias symbols or origins) and when there is no overlap between those named unions.
             let mut named_types_count = 0;
             for &u in &named_unions {
-                named_types_count += self.ty(u).types().len();
+                named_types_count += u.types().len();
             }
             if named_types_count + reduced_types.len() == type_set.len() {
                 for &t in &named_unions {
@@ -1390,7 +1220,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         precomputed_object_flags: ObjectFlags,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         if types.is_empty() {
@@ -1399,24 +1229,18 @@ impl Checker {
         if types.len() == 1 {
             return types[0];
         }
-        let key = self.get_union_key(types, origin, alias.as_deref());
+        let key = get_union_key(types, origin, alias);
         let mut t = self.union_types.get(&key).copied().unwrap_or_default();
         if t.is_nil() {
             let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
             t = self.new_union_type(precomputed_object_flags | propagating, types);
-            self.ty_mut(t).as_union_type_mut().origin = origin;
-            self.ty_mut(t).alias = alias;
+            t.as_union_type().set_origin(origin);
+            t.set_alias(alias);
             if types.len() == 2
-                && self
-                    .ty(types[0])
-                    .flags
-                    .intersects(TypeFlags::BOOLEAN_LITERAL)
-                && self
-                    .ty(types[1])
-                    .flags
-                    .intersects(TypeFlags::BOOLEAN_LITERAL)
+                && types[0].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
+                && types[1].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
             {
-                self.ty_mut(t).flags |= TypeFlags::BOOLEAN;
+                t.set_flags(t.flags() | TypeFlags::BOOLEAN);
             }
             self.union_types.insert(key, t);
         }
@@ -1436,8 +1260,8 @@ impl Checker {
         let mut includes = TypeFlags::NONE;
         // PORT: Go closure `addType`; it reads the checker and grows `types` and `includes`.
         fn add_type(c: &Checker, types: &mut TypeSet, includes: &mut TypeFlags, t: TypeId) {
-            let flags = c.ty(t).flags;
-            let object_flags = c.ty(t).object_flags;
+            let flags = t.flags();
+            let object_flags = t.object_flags();
             // We ignore 'never' types in unions
             if flags.intersects(TypeFlags::NEVER) {
                 return;
@@ -1468,13 +1292,11 @@ impl Checker {
         let mut last_type = TypeId::NIL;
         for &t in source_types {
             if t != last_type {
-                if self.ty(t).flags.intersects(TypeFlags::UNION) {
-                    let ty = self.ty(t);
-                    let u = ty.as_union_type();
-                    if ty.alias.is_some() || u.origin.is_some() {
+                if t.flags().intersects(TypeFlags::UNION) {
+                    if t.alias().is_some() || t.as_union_type().origin().is_some() {
                         includes |= TypeFlags::UNION;
                     }
-                    for &s in u.union_or_intersection.types.iter() {
+                    for s in t.types() {
                         add_type(self, &mut types, &mut includes, s);
                     }
                 } else {
@@ -1496,17 +1318,16 @@ impl Checker {
     pub fn add_named_unions(&self, named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
         let mut named_unions = named_unions;
         for &t in types {
-            let ty = self.ty(t);
-            if ty.flags.intersects(TypeFlags::UNION) {
-                let origin = ty.as_union_type().origin;
+            if t.flags().intersects(TypeFlags::UNION) {
+                let origin = t.as_union_type().origin();
                 let origin_is_union =
-                    origin.is_some() && self.ty(origin).flags.intersects(TypeFlags::UNION);
-                if ty.alias.is_some() || origin.is_some() && !origin_is_union {
+                    origin.is_some() && origin.flags().intersects(TypeFlags::UNION);
+                if t.alias().is_some() || origin.is_some() && !origin_is_union {
                     if !named_unions.contains(&t) {
                         named_unions.push(t);
                     }
                 } else if origin.is_some() && origin_is_union {
-                    named_unions = self.add_named_unions(named_unions, self.ty(origin).types());
+                    named_unions = self.add_named_unions(named_unions, &origin.types());
                 }
             }
         }
@@ -1525,7 +1346,7 @@ impl Checker {
         while i > 0 {
             i -= 1;
             let t = types[i];
-            let flags = self.ty(t).flags;
+            let flags = t.flags();
             let remove = flags.intersects(
                 TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING,
             ) && includes.intersects(TypeFlags::STRING)
@@ -1539,7 +1360,7 @@ impl Checker {
                     && flags.intersects(TypeFlags::UNDEFINED)
                     && includes.intersects(TypeFlags::VOID)
                 || self.is_fresh_literal_type(t)
-                    && self.contains_type(types, self.ty(t).as_literal_type().regular_type);
+                    && self.contains_type(types, t.as_literal_type().regular_type());
             if remove {
                 types.remove(i);
             }
@@ -1569,7 +1390,7 @@ impl Checker {
             while i > 0 {
                 i -= 1;
                 let t = types[i];
-                if !self.ty(t).flags.intersects(TypeFlags::STRING_LITERAL) {
+                if !t.flags().intersects(TypeFlags::STRING_LITERAL) {
                     continue;
                 }
                 candidates.clear();
@@ -1589,23 +1410,18 @@ impl Checker {
         t: TypeId,
         template: TypeId,
     ) -> bool {
-        if self
-            .ty(template)
-            .flags
-            .intersects(TypeFlags::TEMPLATE_LITERAL)
-        {
+        if template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
             // PERF (chkmid1): most pairs fail the start and end text test,
-            // so it runs before the template and the comparer are cloned.
-            if self.ty(t).flags.intersects(TypeFlags::STRING_LITERAL)
+            // so it runs before the inference.
+            if t.flags().intersects(TypeFlags::STRING_LITERAL)
                 && self.string_literal_misses_template_literal_ends(t, template)
             {
                 return false;
             }
-            let template_literal = self.ty(template).as_template_literal_type().clone();
             let comparer = self.compare_types_assignable.clone();
             return self.is_type_matched_by_template_literal_type(
                 t,
-                &template_literal,
+                template,
                 &mut |c: &mut Checker, s: TypeId, t: TypeId, r: bool| comparer(c, s, t, r),
             );
         }
@@ -1672,23 +1488,13 @@ impl Checker {
     // IsConstrainedTypeVariable it returns (types[index], types[1-index]),
     // where index is 0 when types[0] is a type variable and 1 otherwise.
     fn constrained_type_variable_parts_p28(&self, t: TypeId) -> Option<(TypeId, TypeId)> {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::INTERSECTION)
-            && ty
-                .object_flags
+        if t.flags().intersects(TypeFlags::INTERSECTION)
+            && t.object_flags()
                 .intersects(ObjectFlags::IS_CONSTRAINED_TYPE_VARIABLE)
         {
-            let members = &ty.as_intersection_type().union_or_intersection.types;
-            let index = if !self
-                .ty(members[0])
-                .flags
-                .intersects(TypeFlags::TYPE_VARIABLE)
-            {
-                1
-            } else {
-                0
-            };
-            return Some((members[index], members[1 - index]));
+            let types = t.types();
+            let index = usize::from(!types[0].flags().intersects(TypeFlags::TYPE_VARIABLE));
+            return Some((types[index], types[1 - index]));
         }
         None
     }
@@ -1701,7 +1507,7 @@ impl Checker {
         if types.len() < 2 {
             return true;
         }
-        let key = self.get_type_list_key(types);
+        let key = get_type_list_key(types);
         if let Some(cached) = self.subtype_reduction_cache.get(&key) {
             types.clear();
             types.extend_from_slice(cached);
@@ -1713,8 +1519,7 @@ impl Checker {
         let mut has_empty_object = false;
         if has_object_types {
             for &t in types.iter() {
-                if self.ty(t).flags.intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
-                {
+                if t.flags().intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t) {
                     self.resolve_structured_type_members(t);
                     if self.is_empty_resolved_type(t) {
                         has_empty_object = true;
@@ -1729,7 +1534,7 @@ impl Checker {
         while i > 0 {
             i -= 1;
             let source = types[i];
-            let source_flags = self.ty(source).flags;
+            let source_flags = source.flags();
             if has_empty_object || source_flags.intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
                 // A type parameter with a union constraint may be a subtype of some union, but not a subtype of the
                 // individual constituents of that union. For example, `T extends A | B` is a subtype of `A | B`, but not
@@ -1737,7 +1542,7 @@ impl Checker {
                 // type parameter is a subtype of a union of all the other types.
                 if source_flags.intersects(TypeFlags::TYPE_PARAMETER) {
                     let base = self.get_base_constraint_or_type(source);
-                    if self.ty(base).flags.intersects(TypeFlags::UNION) {
+                    if base.flags().intersects(TypeFlags::UNION) {
                         let never = self.never_type;
                         let others: Vec<TypeId> = types
                             .iter()
@@ -1801,13 +1606,13 @@ impl Checker {
                         }
                         count += 1;
                         if key_property.is_some()
-                            && self.ty(target).flags.intersects(
+                            && target.flags().intersects(
                                 TypeFlags::OBJECT
                                     | TypeFlags::INTERSECTION
                                     | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
                             )
                         {
-                            let name = self.sym(key_property).name.clone();
+                            let name = key_property.name();
                             let t = self.get_type_of_property_of_type(target, &name);
                             if t.is_some()
                                 && self.is_unit_type(t)
@@ -1818,7 +1623,7 @@ impl Checker {
                         }
                         if (source == self.empty_object_type
                             || source == self.unknown_empty_object_type)
-                            && self.ty(target).symbol.is_some()
+                            && target.symbol().is_some()
                             && self.is_empty_anonymous_object_type(target)
                         {
                             continue;
@@ -1826,12 +1631,12 @@ impl Checker {
                         let relation = self.strict_subtype_relation.clone();
                         if self.is_type_related_to(source, target, &relation)
                             && (!self
-                                .ty(self.get_target_type(source))
-                                .object_flags
+                                .get_target_type(source)
+                                .object_flags()
                                 .intersects(ObjectFlags::CLASS)
                                 || !self
-                                    .ty(self.get_target_type(target))
-                                    .object_flags
+                                    .get_target_type(target)
+                                    .object_flags()
                                     .intersects(ObjectFlags::CLASS)
                                 || self.is_type_derived_from(source, target))
                         {
@@ -1850,7 +1655,7 @@ impl Checker {
 /// One call of `Checker::get_union_type_kept`, the key of `UnionCalls`.
 struct UnionCall<'a> {
     reduction: UnionReduction,
-    alias: Option<&'a TypeAlias>,
+    alias: TypeAliasId,
     /// The types as the caller passed them (not flattened, sorted or
     /// deduplicated).
     types: &'a [TypeId],
@@ -1858,28 +1663,16 @@ struct UnionCall<'a> {
 
 impl UnionCall<'_> {
     #[inline]
-    fn alias_symbol(&self) -> Option<SymbolId> {
-        self.alias.map(|alias| alias.symbol)
-    }
-
-    #[inline]
-    fn alias_type_arguments(&self) -> &[TypeId] {
-        self.alias.map_or(&[], |alias| &alias.type_arguments)
-    }
-
-    #[inline]
     fn hash(&self) -> u64 {
         let mut h = rustc_hash::FxHasher::default();
         h.write_u32(self.reduction.0 as u32);
-        // u32::MAX for no alias only spreads the hash; `UnionCalls::get`
-        // compares the alias exactly.
-        h.write_u32(self.alias.map_or(u32::MAX, |alias| alias.symbol.0));
-        for t in self.alias_type_arguments() {
-            h.write_u32(t.0);
+        h.write_u32(self.alias.symbol().bits());
+        for t in self.alias.type_arguments() {
+            h.write_u32(t.bits());
         }
         h.write_usize(self.types.len());
         for t in self.types {
-            h.write_u32(t.0);
+            h.write_u32(t.bits());
         }
         h.finish()
     }
@@ -1895,7 +1688,7 @@ struct KeptUnionCall {
     /// 0 in an empty slot: a kept call has at least 2 types.
     types: u32,
     alias_type_arguments: u32,
-    alias: Option<SymbolId>,
+    alias: SymbolId,
     reduction: i32,
     answer: TypeId,
 }
@@ -1972,21 +1765,21 @@ impl UnionCalls {
     #[inline]
     fn get(&self, hash: u64, call: &UnionCall<'_>) -> Option<TypeId> {
         let kept = &self.slots[self.slot(hash)];
-        let args = call.alias_type_arguments();
+        let args = call.alias.type_arguments();
         if kept.hash != hash
             || kept.types as usize != call.types.len()
             || kept.alias_type_arguments as usize != args.len()
             || kept.reduction != call.reduction.0
-            || kept.alias != call.alias_symbol()
+            || kept.alias != call.alias.symbol()
         {
             return None;
         }
         let (types, rest) = self.types[kept.start as usize..].split_at(call.types.len());
-        (types == call.types && &rest[..args.len()] == args).then_some(kept.answer)
+        (types == call.types && rest[..args.len()] == *args).then_some(kept.answer)
     }
 
     fn put(&mut self, hash: u64, call: &UnionCall<'_>, answer: TypeId) {
-        let args = call.alias_type_arguments();
+        let args = call.alias.type_arguments();
         let len = call.types.len() + args.len();
         if len > Self::MOST_TYPES / 4 {
             return;
@@ -2007,12 +1800,12 @@ impl UnionCalls {
             start: self.types.len() as u32,
             types: call.types.len() as u32,
             alias_type_arguments: args.len() as u32,
-            alias: call.alias_symbol(),
+            alias: call.alias.symbol(),
             reduction: call.reduction.0,
             answer,
         };
         self.types.extend_from_slice(call.types);
-        self.types.extend_from_slice(args);
+        self.types.extend_from_slice(&args);
     }
 
     #[cold]

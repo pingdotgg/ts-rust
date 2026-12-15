@@ -16,10 +16,10 @@ impl TypeParser<'_> {
 
         // Go `Cached(&tp.links.TypeAtLocation, node, ..)`.
         if let Some(cached) = self.links().type_at_location.try_get(node) {
-            return TypeId(cached.get());
+            return TypeId::of(cached.get());
         }
         let t = self.get_type_at_location_uncached(node);
-        *self.links().type_at_location.get(node) = CachedId::new(t.0);
+        *self.links().type_at_location.get(node) = CachedId::new(t.bits());
         t
     }
 

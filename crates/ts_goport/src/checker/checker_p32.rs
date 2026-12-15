@@ -26,7 +26,7 @@ impl Checker {
         signature: SignatureId,
         fallback_type: TypeId,
     ) -> TypeId {
-        if !self.sig(signature).parameters.is_empty() {
+        if !signature.parameters().is_empty() {
             return self.get_type_at_position(signature, 0);
         }
         fallback_type
@@ -35,7 +35,7 @@ impl Checker {
     // Go: checker/checker.go:29636 getMappedTypeModifiers
     // PORT: Go package function; it reads type data, so it is a `Checker` method.
     pub fn get_mapped_type_modifiers(&self, t: TypeId) -> MappedTypeModifiers {
-        let declaration = self.ty(t).as_mapped_type().declaration();
+        let declaration = t.as_mapped_type().declaration();
         let mut modifiers = MappedTypeModifiers::default();
         let readonly_token = declaration.readonly_token();
         if readonly_token.is_some() {
@@ -77,7 +77,7 @@ impl Checker {
     // modify optionality, recursively consult the optionality of the type being mapped over to see if it strips or adds optionality.
     // For intersections, return -1 or 1 when all constituents strip or add optionality, otherwise return 0.
     pub fn get_combined_mapped_type_optionality(&mut self, t: TypeId) -> i32 {
-        if self.ty(t).object_flags.intersects(ObjectFlags::MAPPED) {
+        if t.object_flags().intersects(ObjectFlags::MAPPED) {
             let optionality = self.get_mapped_type_optionality(t);
             if optionality != 0 {
                 return optionality;
@@ -85,8 +85,8 @@ impl Checker {
             let modifiers_type = self.get_modifiers_type_from_mapped_type(t);
             return self.get_combined_mapped_type_optionality(modifiers_type);
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            let types = self.ty(t).types_list();
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = t.types();
             let optionality = self.get_combined_mapped_type_optionality(types[0]);
             for &t in &types[1..] {
                 if self.get_combined_mapped_type_optionality(t) != optionality {
@@ -100,7 +100,7 @@ impl Checker {
 
     // Go: checker/checker.go:29684 isPartialMappedType
     pub fn is_partial_mapped_type(&self, t: TypeId) -> bool {
-        self.ty(t).object_flags.intersects(ObjectFlags::MAPPED)
+        t.object_flags().intersects(ObjectFlags::MAPPED)
             && self
                 .get_mapped_type_modifiers(t)
                 .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL)
@@ -176,7 +176,7 @@ impl Checker {
 
     // Go: checker/checker.go:29738 getDefinitelyFalsyPartOfType
     pub fn get_definitely_falsy_part_of_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::STRING) {
             return self.empty_string_type;
         }
@@ -207,9 +207,9 @@ impl Checker {
 
     // Go: checker/checker.go:29756 getConstraintDeclaration
     pub fn get_constraint_declaration(&self, t: TypeId) -> Node {
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         if symbol.is_some() {
-            for &d in &self.sym(symbol).declarations {
+            for d in symbol.declarations() {
                 if is_type_parameter_declaration(d) {
                     let constraint = d.constraint();
                     if constraint.is_some() {
@@ -222,27 +222,23 @@ impl Checker {
     }
 
     // Go: checker/checker.go:29777 getTemplateLiteralType
-    pub fn get_template_literal_type(&mut self, texts: &[String], types: &[TypeId]) -> TypeId {
+    pub fn get_template_literal_type<T: AsRef<str>>(
+        &mut self,
+        texts: &[T],
+        types: &[TypeId],
+    ) -> TypeId {
         let union_index = types
             .iter()
-            .position(|&t| {
-                self.ty(t)
-                    .flags
-                    .intersects(TypeFlags::NEVER | TypeFlags::UNION)
-            })
-            .map_or(-1, |i| i as i32);
-        if union_index >= 0 {
+            .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
+        if let Some(union_index) = union_index {
             if !self.check_cross_product_union(types) {
                 return self.error_type;
             }
-            let union_index = union_index as usize;
-            let texts_owned = texts.to_vec();
-            let types_owned = types.to_vec();
             return self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
                 // Go: core.ReplaceElement(types, unionIndex, t)
-                let mut replaced = types_owned.clone();
+                let mut replaced = types.to_vec();
                 replaced[union_index] = t;
-                c.get_template_literal_type(&texts_owned, &replaced)
+                c.get_template_literal_type(texts, &replaced)
             });
         }
         if types.contains(&self.wildcard_type) {
@@ -251,7 +247,7 @@ impl Checker {
         // PERF: Go keeps `sb` and a `newTexts` slice of strings. Here all new
         // texts sit back to back in `buf`, and text `k` ends at `ends[k]`.
         // `sb` is the tail of `buf` after the last end. Literal values are
-        // written straight into `buf`, and owned texts are made only for a
+        // written straight into `buf`, and texts are interned only for a
         // new type. The texts, the key and the created type are the same.
         let mut new_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut ends: SmallVec<[usize; 5]> = SmallVec::new();
@@ -269,30 +265,27 @@ impl Checker {
                 | TypeFlags::VOID.bits()
                 | TypeFlags::NON_PRIMITIVE.bits(),
         );
-        let mut capacity: usize = texts.iter().map(String::len).sum();
+        let mut capacity: usize = texts.iter().map(|text| text.as_ref().len()).sum();
         for &t in types {
-            let ty = self.ty(t);
-            if ty.flags.intersects(STRING_SPAN) {
-                capacity = texts[0].len();
+            if t.flags().intersects(STRING_SPAN) {
+                capacity = texts[0].as_ref().len();
                 break;
             }
-            if ty.flags.intersects(TypeFlags::STRING_LITERAL)
-                && let Some(LiteralValue::String(s)) = &ty.as_literal_type().value
-            {
-                capacity += s.len();
+            if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+                capacity += self.get_string_literal_value_ref(t).len();
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
-        buf.push_str(&texts[0]);
+        buf.push_str(texts[0].as_ref());
         let mut text_length = 0usize; // combined length of the segments already moved into newTexts
         let mut too_large = false;
         // PORT: Go uses a recursive closure `addSpans` that captures `sb`,
         // `newTypes`, `newTexts`, `textLength` and `tooLarge`. Here the
         // captured state is passed explicitly. `text_length` is in Go bytes.
         #[allow(clippy::too_many_arguments)]
-        fn add_spans(
+        fn add_spans<T: AsRef<str>>(
             c: &mut Checker,
-            texts: &[String],
+            texts: &[T],
             types: &[TypeId],
             buf: &mut String,
             ends: &mut SmallVec<[usize; 5]>,
@@ -301,20 +294,17 @@ impl Checker {
             too_large: &mut bool,
         ) -> bool {
             for (i, &t) in types.iter().enumerate() {
-                let flags = c.ty(t).flags;
+                let flags = t.flags();
                 if flags.intersects(TypeFlags::LITERAL | TypeFlags::NULL | TypeFlags::UNDEFINED) {
                     c.get_template_string_for_type(t, buf);
-                    buf.push_str(&texts[i + 1]);
+                    buf.push_str(texts[i + 1].as_ref());
                 } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                    let (inner_texts, inner_types) = {
-                        let tl = c.ty(t).as_template_literal_type();
-                        (tl.texts.clone(), tl.types.clone())
-                    };
-                    buf.push_str(&inner_texts[0]);
+                    let inner_texts = t.as_template_literal_type().texts();
+                    buf.push_str(inner_texts[0].as_str());
                     if !add_spans(
                         c,
                         &inner_texts,
-                        &inner_types,
+                        &t.types(),
                         buf,
                         ends,
                         new_types,
@@ -323,7 +313,7 @@ impl Checker {
                     ) {
                         return false;
                     }
-                    buf.push_str(&texts[i + 1]);
+                    buf.push_str(texts[i + 1].as_ref());
                 } else if c.is_generic_index_type(t) || c.is_pattern_literal_placeholder_type(t) {
                     new_types.push(t);
                     // Go: `textLength += sb.Len()`, the Go bytes of the segment
@@ -331,7 +321,7 @@ impl Checker {
                     let sb_start = ends.last().copied().unwrap_or(0);
                     *text_length += go_len(&buf[sb_start..]);
                     end_template_text(buf, ends);
-                    buf.push_str(&texts[i + 1]);
+                    buf.push_str(texts[i + 1].as_ref());
                 } else {
                     return false;
                 }
@@ -375,20 +365,19 @@ impl Checker {
         if new_types.is_empty() {
             // PERF (tcsplit1): without a marker, `go_value` and
             // `combine_surrogate_pairs_cow` return `buf` as is, so one scan
-            // is enough and `buf` moves into the type.
+            // is enough.
             if !crate::scanner_util::contains_go_string_marker(&buf) {
-                return self.get_string_literal_type_owned(buf);
+                return self.get_string_literal_type(buf);
             }
             let value = go_value(&buf);
-            let s = combine_surrogate_pairs_cow(&value);
-            return self.get_string_literal_type(&s);
+            return self.get_string_literal_type(combine_surrogate_pairs_cow(&value));
         }
         end_template_text(&mut buf, &mut ends);
         // Every new text is empty exactly when `buf` is.
         if buf.is_empty() {
             if new_types
                 .iter()
-                .all(|&t| self.ty(t).flags.intersects(TypeFlags::STRING))
+                .all(|&t| t.flags().intersects(TypeFlags::STRING))
             {
                 return self.string_type;
             }
@@ -405,10 +394,10 @@ impl Checker {
             .unwrap_or_default();
         if t.is_nil() {
             let mut start = 0;
-            let new_texts: Vec<String> = ends
+            let new_texts: Vec<Name> = ends
                 .iter()
                 .map(|&end| {
-                    let text = buf[start..end].to_string();
+                    let text = Name::from(&buf[start..end]);
                     start = end;
                     text
                 })
@@ -425,7 +414,7 @@ impl Checker {
     // `get_template_literal_type` writes straight into its buffer. A string
     // literal is copied as is, which is what `any_to_string` returns for it.
     pub fn get_template_string_for_type(&self, t: TypeId, out: &mut String) {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(
             TypeFlags::STRING_LITERAL
                 | TypeFlags::NUMBER_LITERAL
@@ -433,43 +422,42 @@ impl Checker {
                 | TypeFlags::BIG_INT_LITERAL,
         ) {
             // PORT: Go `evaluator.AnyToString(value)`; literal types of these kinds always carry a value.
-            let value = self
-                .ty(t)
+            let value = t
                 .as_literal_type()
-                .value
-                .as_ref()
+                .literal_value()
                 .expect("literal type without value");
             match value {
-                LiteralValue::String(s) => out.push_str(s),
-                _ => out.push_str(&any_to_string(value)),
+                LiteralValue::String(s) => out.push_str(s.as_str()),
+                _ => out.push_str(&any_to_string(&value)),
             }
             return;
         }
         if flags.intersects(TypeFlags::NULLABLE) {
-            out.push_str(&self.ty(t).as_intrinsic_type().intrinsic_name);
+            out.push_str(t.as_intrinsic_type().name().as_str());
         }
     }
 
     // Go: checker/checker.go:29866 getStringMappingType
     pub fn get_string_mapping_type(&mut self, symbol: SymbolId, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNION | TypeFlags::NEVER) {
             return self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.get_string_mapping_type(symbol, t)
             });
         }
         if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value(t);
-            let mapped = self.apply_string_mapping(symbol, &value);
-            return self.get_string_literal_type(&mapped);
+            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value_ref(t));
+            return self.get_string_literal_type(mapped);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-            let texts = self.ty(t).as_template_literal_type().texts.clone();
-            let types = self.ty(t).as_template_literal_type().types.clone();
-            let (new_texts, new_types) = self.apply_template_string_mapping(symbol, &texts, &types);
+            let (new_texts, new_types) = self.apply_template_string_mapping(
+                symbol,
+                &t.as_template_literal_type().texts(),
+                &t.types(),
+            );
             return self.get_template_literal_type(&new_texts, &new_types);
         }
-        if flags.intersects(TypeFlags::STRING_MAPPING) && symbol == self.ty(t).symbol {
+        if flags.intersects(TypeFlags::STRING_MAPPING) && symbol == t.symbol() {
             return t;
         }
         if flags.intersects(TypeFlags::ANY | TypeFlags::STRING | TypeFlags::STRING_MAPPING)
@@ -478,7 +466,7 @@ impl Checker {
             return self.get_string_mapping_type_for_generic_type(symbol, t);
         }
         if self.is_pattern_literal_placeholder_type(t) {
-            let template = self.get_template_literal_type(&[String::new(), String::new()], &[t]);
+            let template = self.get_template_literal_type(&["", ""], &[t]);
             return self.get_string_mapping_type_for_generic_type(symbol, template);
         }
         t
@@ -488,7 +476,7 @@ impl Checker {
     // PORT: Go package function; it reads the symbol name, so it is a `Checker` method.
     pub fn apply_string_mapping(&self, symbol: SymbolId, str: &str) -> String {
         let kind = INTRINSIC_TYPE_KINDS
-            .get(self.sym(symbol).name.as_str())
+            .get(symbol.name().as_str())
             .copied()
             .unwrap_or(IntrinsicTypeKind::UNKNOWN);
         match kind {
@@ -512,39 +500,34 @@ impl Checker {
     pub fn apply_template_string_mapping(
         &mut self,
         symbol: SymbolId,
-        texts: &[String],
+        texts: &[Name],
         types: &[TypeId],
     ) -> (Vec<String>, Vec<TypeId>) {
+        let mut new_texts: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
+        let mut new_types = types.to_vec();
         let kind = INTRINSIC_TYPE_KINDS
-            .get(self.sym(symbol).name.as_str())
+            .get(symbol.name().as_str())
             .copied()
             .unwrap_or(IntrinsicTypeKind::UNKNOWN);
         match kind {
             IntrinsicTypeKind::UPPERCASE | IntrinsicTypeKind::LOWERCASE => {
-                let new_texts: Vec<String> = texts
-                    .iter()
-                    .map(|t| self.apply_string_mapping(symbol, t))
-                    .collect();
-                let mut new_types = Vec::with_capacity(types.len());
-                for &t in types {
-                    new_types.push(self.get_string_mapping_type(symbol, t));
+                for text in &mut new_texts {
+                    *text = self.apply_string_mapping(symbol, text);
                 }
-                (new_texts, new_types)
+                for t in &mut new_types {
+                    *t = self.get_string_mapping_type(symbol, *t);
+                }
             }
             IntrinsicTypeKind::CAPITALIZE | IntrinsicTypeKind::UNCAPITALIZE => {
-                if !texts[0].is_empty() {
-                    let mut new_texts = texts.to_vec();
-                    let first = self.apply_string_mapping(symbol, &new_texts[0]);
-                    new_texts[0] = first;
-                    return (new_texts, types.to_vec());
+                if !new_texts[0].is_empty() {
+                    new_texts[0] = self.apply_string_mapping(symbol, &new_texts[0]);
+                } else {
+                    new_types[0] = self.get_string_mapping_type(symbol, new_types[0]);
                 }
-                let mut new_types = types.to_vec();
-                let first = self.get_string_mapping_type(symbol, new_types[0]);
-                new_types[0] = first;
-                (texts.to_vec(), new_types)
             }
-            _ => (texts.to_vec(), types.to_vec()),
+            _ => {}
         }
+        (new_texts, new_types)
     }
 
     // Go: checker/checker.go:29919 getStringMappingTypeForGenericType
@@ -575,9 +558,9 @@ impl Checker {
     pub fn substitute_indexed_mapped_type(&mut self, object_type: TypeId, index: TypeId) -> TypeId {
         let type_parameter = self.get_type_parameter_from_mapped_type(object_type);
         let mapper = self.new_simple_type_mapper(type_parameter, index);
-        let object_mapper = self.ty(object_type).as_object_type().mapper;
+        let object_mapper = object_type.as_object_type().mapper();
         let template_mapper = self.combine_type_mappers(object_mapper, mapper);
-        let mut target = self.ty(object_type).as_object_type().target;
+        let mut target = object_type.as_object_type().target();
         if target.is_nil() {
             target = object_type;
         }
@@ -612,7 +595,7 @@ impl Checker {
         }
         let props = self.get_properties_of_type(object_type);
         for p in props {
-            if self.sym(p).flags.intersects(SymbolFlags::OPTIONAL) {
+            if p.flags().intersects(SymbolFlags::OPTIONAL) {
                 let literal = self.get_literal_type_from_property(
                     p,
                     TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
@@ -641,9 +624,9 @@ impl Checker {
         }
         let index_info = self.get_applicable_index_info_for_name(t, name.text());
         if index_info.is_some() {
-            let value_type = self.index_info(index_info).value_type;
             return self.add_optionality_ex(
-                value_type, true, /*isProperty*/
+                index_info.value_type(),
+                true, /*isProperty*/
                 true, /*isOptional*/
             );
         }
@@ -969,7 +952,7 @@ impl Checker {
         while i < arg_count {
             let arg = args[i as usize];
             let t;
-            let mut info = TupleElementInfo::default();
+            let flags;
             if is_spread_argument(arg) {
                 let spread_type;
                 if is_synthetic_expression(arg) {
@@ -979,7 +962,7 @@ impl Checker {
                 }
                 if self.is_array_like_type(spread_type) {
                     t = spread_type;
-                    info.flags = ElementFlags::VARIADIC;
+                    flags = ElementFlags::VARIADIC;
                 } else {
                     let undefined_type = self.undefined_type;
                     if is_spread_element(arg) {
@@ -997,7 +980,7 @@ impl Checker {
                             arg,
                         );
                     }
-                    info.flags = ElementFlags::REST;
+                    flags = ElementFlags::REST;
                 }
             } else {
                 let contextual_type;
@@ -1017,7 +1000,7 @@ impl Checker {
                         index_type,
                         AccessFlags::CONTEXTUAL,
                         Node::NIL,
-                        None,
+                        TypeAliasId::NIL,
                     );
                 }
                 let arg_type = self.check_expression_with_contextual_type(
@@ -1039,13 +1022,19 @@ impl Checker {
                 } else {
                     t = self.get_widened_literal_type(arg_type);
                 }
-                info.flags = ElementFlags::REQUIRED;
+                flags = ElementFlags::REQUIRED;
             }
-            if is_synthetic_expression(arg) && arg.tuple_name_source().is_some() {
-                info.labeled_declaration = arg.tuple_name_source();
-            }
+            let labeled_declaration = if is_synthetic_expression(arg) {
+                arg.tuple_name_source()
+            } else {
+                Node::NIL
+            };
             types.push(t);
-            infos.push(info);
+            infos.push(TupleElementInfo::new(
+                &self.heap,
+                flags,
+                labeled_declaration,
+            ));
             i += 1;
         }
         let readonly = in_const_context
@@ -1057,12 +1046,12 @@ impl Checker {
 
     // Go: checker/checker.go:30214 getMutableArrayOrTupleType
     pub fn get_mutable_array_or_tuple_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if t.flags().intersects(TypeFlags::UNION) {
             return self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.get_mutable_array_or_tuple_type(t)
             });
         }
-        if self.ty(t).flags.intersects(TypeFlags::ANY) {
+        if t.flags().intersects(TypeFlags::ANY) {
             return t;
         }
         let base = self.get_base_constraint_or_type(t);
@@ -1071,19 +1060,19 @@ impl Checker {
         }
         if self.is_tuple_type(t) {
             let element_types = self.get_element_types(t);
-            let element_infos = self.target_tuple_type(t).element_infos().to_vec();
             return self.create_tuple_type_ex(
                 &element_types,
-                &element_infos,
+                &t.target_tuple_type().element_infos(),
                 false, /*readonly*/
             );
         }
         self.create_tuple_type_ex(
             &[t],
-            &[TupleElementInfo {
-                flags: ElementFlags::VARIADIC,
-                labeled_declaration: Node::NIL,
-            }],
+            &[TupleElementInfo::new(
+                &self.heap,
+                ElementFlags::VARIADIC,
+                Node::NIL,
+            )],
             false,
         )
     }
@@ -1147,10 +1136,10 @@ impl Checker {
             let parent_type = self.get_contextual_type(declaration.parent(), context_flags);
             if parent_type.is_some() && {
                 let class_symbol = self.get_symbol_of_declaration(declaration.parent());
-                self.ty(parent_type).symbol != class_symbol
+                parent_type.symbol() != class_symbol
             } {
                 let symbol = self.get_symbol_of_declaration(declaration);
-                let name = self.sym(symbol).name.clone();
+                let name = symbol.name();
                 return self.get_type_of_property_of_contextual_type(parent_type, &name);
             }
         }
@@ -1170,11 +1159,7 @@ impl Checker {
                 let function_flags = get_function_flags(fn_);
                 if function_flags.intersects(FunctionFlags::GENERATOR) {
                     let is_async_generator = function_flags.intersects(FunctionFlags::ASYNC);
-                    if self
-                        .ty(contextual_return_type)
-                        .flags
-                        .intersects(TypeFlags::UNION)
-                    {
+                    if contextual_return_type.flags().intersects(TypeFlags::UNION) {
                         contextual_return_type = self.filter_type(
                             contextual_return_type,
                             &mut |c: &mut Checker, t: TypeId| {
@@ -1257,7 +1242,7 @@ impl Checker {
             let function_flags = get_function_flags(function_decl);
             if function_flags.intersects(FunctionFlags::GENERATOR) {
                 return self.filter_type(return_type, &mut |c: &mut Checker, t: TypeId| {
-                    c.ty(t).flags.intersects(
+                    t.flags().intersects(
                         TypeFlags::ANY_OR_UNKNOWN
                             | TypeFlags::VOID
                             | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
@@ -1270,7 +1255,7 @@ impl Checker {
             }
             if function_flags.intersects(FunctionFlags::ASYNC) {
                 return self.filter_type(return_type, &mut |c: &mut Checker, t: TypeId| {
-                    c.ty(t).flags.intersects(
+                    t.flags().intersects(
                         TypeFlags::ANY_OR_UNKNOWN
                             | TypeFlags::VOID
                             | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
@@ -1358,12 +1343,7 @@ impl Checker {
             if contextual_return_type.is_some() {
                 let is_async_generator = function_flags.intersects(FunctionFlags::ASYNC);
                 let is_yield_star = node.asterisk_token().is_some();
-                if !is_yield_star
-                    && self
-                        .ty(contextual_return_type)
-                        .flags
-                        .intersects(TypeFlags::UNION)
-                {
+                if !is_yield_star && contextual_return_type.flags().intersects(TypeFlags::UNION) {
                     contextual_return_type = self.filter_type(
                         contextual_return_type,
                         &mut |c: &mut Checker, t: TypeId| {
@@ -1478,17 +1458,16 @@ impl Checker {
         if is_jsx_opening_like_element(call_target) && arg_index == 0 {
             return self.get_effective_first_argument_for_jsx_signature(signature, call_target);
         }
-        let rest_index = self.sig(signature).parameters.len() as i32 - 1;
+        let rest_index = signature.parameters().len() as i32 - 1;
         if self.signature_has_rest_parameter(signature) && arg_index >= rest_index {
-            let rest_param = self.sig(signature).parameters[rest_index as usize];
-            let rest_type = self.get_type_of_symbol(rest_param);
+            let rest_type = self.get_type_of_symbol(signature.parameters()[rest_index as usize]);
             let index_type = self.get_number_literal_type(Number((arg_index - rest_index) as f64));
             return self.get_indexed_access_type_ex(
                 rest_type,
                 index_type,
                 AccessFlags::CONTEXTUAL,
                 Node::NIL,
-                None,
+                TypeAliasId::NIL,
             );
         }
         self.get_type_at_position(signature, arg_index)
@@ -1526,7 +1505,7 @@ impl Checker {
                     let target = get_leftmost_expression(binary.left(), false);
                     if !(is_identifier(target) && {
                         let s = self.get_resolved_symbol(target);
-                        self.sym(s).flags.intersects(SymbolFlags::MODULE_EXPORTS)
+                        s.flags().intersects(SymbolFlags::MODULE_EXPORTS)
                     }) {
                         return self.get_contextual_type_for_assignment_expression(binary);
                     }
@@ -1572,11 +1551,7 @@ impl Checker {
                 SyntaxKind::Identifier => {
                     let resolved = self.get_resolved_symbol(expr);
                     let symbol = self.get_export_symbol_of_value_symbol_if_exported(resolved);
-                    if self
-                        .sym(symbol)
-                        .flags
-                        .intersects(SymbolFlags::MODULE_EXPORTS)
-                    {
+                    if symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
                         // No contextual type for an expression of the form 'module.exports = expr'.
                         return TypeId::NIL;
                     }
@@ -1585,7 +1560,7 @@ impl Checker {
                         // 'F.id = expr' or 'F[xxx] = expr'. If 'F' is declared as a variable with a type annotation, we can obtain a
                         // contextual type from the annotated type without triggering a circularity. Otherwise, the assignment
                         // declaration has no contextual type.
-                        let value_declaration = self.sym(symbol).value_declaration;
+                        let value_declaration = symbol.value_declaration();
                         if value_declaration.is_some() && is_variable_declaration(value_declaration)
                         {
                             let type_node = value_declaration.type_();
@@ -1623,7 +1598,7 @@ impl Checker {
                     if is_property_access_expression(left) {
                         let name = left.name();
                         if is_private_identifier(name) {
-                            let this_symbol = self.ty(this_type).symbol;
+                            let this_symbol = this_type.symbol();
                             if this_symbol.is_some() {
                                 let private_name =
                                     self.private_identifier_symbol_name(this_symbol, name.text());
@@ -1640,7 +1615,7 @@ impl Checker {
                         }
                     }
                     if symbol.is_some() {
-                        let d = self.sym(symbol).value_declaration;
+                        let d = symbol.value_declaration();
                         if d.is_some()
                             && (is_property_declaration(d) || is_property_signature_declaration(d))
                             && d.type_().is_nil()
@@ -1652,7 +1627,7 @@ impl Checker {
                     }
                     let binary_symbol = binary.symbol();
                     if binary_symbol.is_some() {
-                        let value_declaration = self.sym(binary_symbol).value_declaration;
+                        let value_declaration = binary_symbol.value_declaration();
                         if value_declaration.is_some() && value_declaration.type_().is_nil() {
                             // We have an assignment declaration 'this.xxx = expr' with no (synthetic) type annotation
                             let this_container = self.get_this_container(expr, false, false);

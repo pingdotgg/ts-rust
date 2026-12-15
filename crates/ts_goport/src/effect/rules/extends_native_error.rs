@@ -89,13 +89,7 @@ fn check_extends_native_error(
 
         let expr_symbol = tp.get_symbol_at_location(expr);
         let mut resolved_symbol = expr_symbol;
-        if resolved_symbol.is_some()
-            && tp
-                .checker
-                .sym(resolved_symbol)
-                .flags
-                .intersects(SymbolFlags::ALIAS)
-        {
+        if resolved_symbol.is_some() && resolved_symbol.flags().intersects(SymbolFlags::ALIAS) {
             resolved_symbol = tp.checker.get_aliased_symbol(resolved_symbol);
         }
 
@@ -110,9 +104,7 @@ fn check_extends_native_error(
                     let instance_type = tp
                         .checker
                         .get_return_type_of_signature_exported(construct_signatures[0]);
-                    if instance_type.is_some()
-                        && tp.checker.ty(instance_type).symbol == error_symbol
-                    {
+                    if instance_type.is_some() && instance_type.symbol() == error_symbol {
                         is_native_error = true;
                     }
                 }

@@ -9,31 +9,22 @@ use crate::api::prelude::*;
 // `session_p2.rs`.
 //
 // PORT notes for both files:
-// - Go `*ast.Symbol`, `*checker.Type` and `*checker.Signature` carry their
-//   data. A Rust `SymbolId`, `TypeId` or `SignatureId` is an index into the
-//   arenas of one checker, so a registry entry keeps the checker that made
-//   the handle: `(Rc<RefCell<Checker>>, handle)`. Reads borrow that checker.
+// - Go's garbage collector keeps each object that a registry holds. Here
+//   the checker owns the memory of its types, signatures and symbols, so
+//   `SnapshotData` keeps the checkers (`keep_checker`). The version of a
+//   source file owns its binder symbols. The snapshot keeps the versions of
+//   its programs, and a source file lease keeps the version of its file.
 // - Handlers call a checker method in its own statement
-//   (`setup.checker.borrow_mut().x(..)`), so no borrow is held when a
-//   `new_*_response` borrows the checker again to read the result.
-// - A handle from the registry is used with the setup checker only through
-//   `checker_symbol`, `checker_type` and `checker_signature`. Go can hand a
-//   pointer of one checker to another checker. For a symbol, the setup
-//   checker first catches up to the binder lineage, so it has every binder
-//   symbol of a live file version under the same index, then uses the same
-//   symbol, or a shadow of a symbol that the other checker made: a copy in
-//   the setup checker's arena with the same id and no links
-//   (`import_symbol`). A type or signature of another checker calls
-//   `unported!`.
+//   (`setup.checker.borrow_mut().x(..)`), so no borrow is held when
+//   `new_type_response` borrows the checker again.
 // - Go `defer setup.done()`: `CheckerSetup::done` is a `Release` guard. It
 //   releases the checker when `setup` drops at the end of the handler.
-// - Current program: node handles (`node_handle_from`, `resolve_node_handle`)
-//   and the source file encoder read lazy JSDoc through `prog()`. So every
-//   handler that reads a program keeps it current for its whole body.
-//   `setup_checker` does it through `done`. The handlers with no checker
-//   call `ls_program::enter` after `get_program`. The `resolve*PropertyOf*`
-//   helpers have no project, so they enter the program of the checker that
-//   owns the handle.
+// - Current program: a checker, the language service and the emitter read
+//   the program through `prog()`. So every handler that reads a program
+//   keeps it current for its whole body. `setup_checker` does it through
+//   `done`. The handlers with no checker call `ls_program::enter` after
+//   `get_program`. The `resolve*PropertyOf*` helpers with no checker read
+//   only objects and node handles, which need no program.
 // - Go mutexes (`snapshotsMu`, the registry mutexes) are dropped: the
 //   session runs on the dispatch thread (PORTING "Threads").
 // - The profile handlers run `crate::pprof`, which writes profiles with no
@@ -71,14 +62,7 @@ static SOURCE_FILE_SYMBOL_INDEX_KEY: std::sync::LazyLock<
 
 // Go: api/session.go:55 getSourceFileSymbolIndex (ts#64518, ts#64691)
 // The binder symbols that a source file owns, by handle.
-// PORT: `symbols` is an arena that holds the binder symbols of `file` (a
-// checker of a program that has the file, or a binder lineage copy). The
-// binder gives each lineage symbol the same index in every such arena, so
-// one index per file serves them all.
-pub fn get_source_file_symbol_index(
-    symbols: &SymbolArena,
-    source_file: Node,
-) -> Rc<FxHashMap<SymbolID, SymbolId>> {
+pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID, SymbolId>> {
     crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
         &*SOURCE_FILE_SYMBOL_INDEX_KEY,
@@ -89,32 +73,26 @@ pub fn get_source_file_symbol_index(
             let mut work: Vec<SymbolId> = Vec::new();
             let mut add_symbols = |work: &mut Vec<SymbolId>| {
                 while let Some(symbol) = work.pop() {
-                    if symbol.is_nil()
-                        || symbols.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT)
-                    {
+                    if symbol.is_nil() || symbol.flags().intersects(SymbolFlags::TRANSIENT) {
                         continue;
                     }
-                    go_assert!(get_source_file_of_symbol(symbols, symbol) == file);
-                    let id = symbol_handle(symbols, symbol);
+                    go_assert!(get_source_file_of_symbol(symbol) == file);
+                    let id = symbol_handle(symbol);
                     if let Some(&existing) = index.get(&id) {
-                        go_assert!(symbols.id_slot(existing) == symbols.id_slot(symbol));
+                        go_assert!(existing == symbol);
                         continue;
                     }
                     index.insert(id, symbol);
-                    let sym = symbols.sym(symbol);
-                    let (parent, export_symbol, members, exports) =
-                        (sym.parent, sym.export_symbol, sym.members, sym.exports);
                     // Go visits the parent, the export symbol, then the
                     // members and exports; the stack pops them in that order.
-                    let mut children: Vec<SymbolId> = Vec::new();
-                    for table in [members, exports] {
-                        if !table.is_nil() {
-                            children.extend(symbols.values(table));
-                        }
-                    }
+                    let children: Vec<SymbolId> = symbol
+                        .members()
+                        .values()
+                        .chain(symbol.exports().values())
+                        .collect();
                     work.extend(children.into_iter().rev());
-                    work.push(export_symbol);
-                    work.push(parent);
+                    work.push(symbol.export_symbol());
+                    work.push(symbol.parent());
                 }
             };
             for &node in encoder::get_node_index_table(file).nodes.iter() {
@@ -125,20 +103,15 @@ pub fn get_source_file_symbol_index(
                 add_symbols(&mut work);
                 work.push(node.local_symbol());
                 add_symbols(&mut work);
-                let locals = node.locals();
-                if !locals.is_nil() {
-                    for symbol in symbols.values(locals) {
-                        work.push(symbol);
-                        add_symbols(&mut work);
-                    }
-                }
-            }
-            let bind = crate::ast::file_bind_data(file);
-            if !bind.global_exports.is_nil() {
-                for symbol in symbols.values(bind.global_exports) {
+                for symbol in node.locals().values() {
                     work.push(symbol);
                     add_symbols(&mut work);
                 }
+            }
+            let bind = crate::ast::file_bind_data(file);
+            for symbol in bind.global_exports.values() {
+                work.push(symbol);
+                add_symbols(&mut work);
             }
             for module in bind.pattern_ambient_modules.iter() {
                 work.push(module.symbol);
@@ -154,11 +127,13 @@ pub fn get_source_file_symbol_index(
 // and symbol/type registries scoped to this snapshot.
 // Multiple clients may hold references to the same snapshot via ref counting;
 // the registries are cleaned up when refCount reaches zero.
-// PORT: registry values keep the checker that owns the handle (file header).
 pub struct SnapshotData {
     // ts#64518
     pub handle: SnapshotID,
     pub snapshot: Rc<project::Snapshot>,
+    /// PORT: not in Go. The checkers that made the types, signatures and
+    /// symbols in the registries (file header).
+    pub checkers: RefCell<Vec<Rc<RefCell<Checker>>>>,
     // ts#64115: the request file system the snapshot was made with (Go nil
     // is `None`).
     pub file_system: Option<Rc<dyn vfs::Fs>>,
@@ -172,7 +147,7 @@ pub struct SnapshotData {
     // *ast.Symbol pointer always has the same unique ID across all projects in the
     // snapshot. Symbols are registered snapshot-wide to ensure identity semantics:
     // querying the same symbol from two different projects returns the same handle.
-    pub symbol_registry: RefCell<FxHashMap<SymbolID, (Rc<RefCell<Checker>>, SymbolId)>>,
+    pub symbol_registry: RefCell<FxHashMap<SymbolID, SymbolId>>,
 
     // symbolCanonicalProjects records, for each registered symbol, the project it was
     // first observed in. Because symbols are shared snapshot-wide (binder symbols are
@@ -191,12 +166,21 @@ pub struct SnapshotData {
 // can appear in multiple projects. Separate maps per project prevent collisions
 // and allow clean teardown when a project is removed.
 pub struct ProjectRegistryData {
-    pub type_registry: RefCell<FxHashMap<TypeID, (Rc<RefCell<Checker>>, TypeId)>>,
+    pub type_registry: RefCell<FxHashMap<TypeID, TypeId>>,
 
-    pub signature_registry: RefCell<FxHashMap<SignatureID, (Rc<RefCell<Checker>>, SignatureId)>>,
+    pub signature_registry: RefCell<FxHashMap<SignatureID, SignatureId>>,
 }
 
 impl SnapshotData {
+    /// Keeps `checker`, and with it the memory of its objects, as long as
+    /// the registries.
+    pub fn keep_checker(&self, checker: &Rc<RefCell<Checker>>) {
+        let mut checkers = self.checkers.borrow_mut();
+        if !checkers.iter().any(|kept| Rc::ptr_eq(kept, checker)) {
+            checkers.push(checker.clone());
+        }
+    }
+
     // Go: api/session.go:100 getProgram
     // getProgram looks up a program from a project handle within this snapshot.
     pub fn get_program(
@@ -268,10 +252,8 @@ impl SnapshotData {
     // newSymbolResponse classifies a symbol's ownership before exposing its identity to a client.
     // Only snapshot-owned symbols are registered in the snapshot; file-owned symbols are resolved
     // through their source file.
-    // PORT: `checker` owns `symbol`; its arena holds the symbol data.
     pub fn new_symbol_response(
         &self,
-        checker: &Rc<RefCell<Checker>>,
         symbol: SymbolId,
         canonical_project: &project::ID,
     ) -> Option<SymbolResponse> {
@@ -279,10 +261,10 @@ impl SnapshotData {
             return None;
         }
         // ts#64518
-        if symbol_owner_file(&checker.borrow().symbols, symbol).is_some() {
-            return Some(new_file_symbol_response(&checker.borrow().symbols, symbol));
+        if symbol_owner_file(symbol).is_some() {
+            return Some(new_file_symbol_response(symbol));
         }
-        let (id, project) = self.register_symbol(checker, symbol, canonical_project);
+        let (id, project) = self.register_symbol(symbol, canonical_project);
         let reference = SymbolReference {
             id,
             kind: SymbolOwnerKind::SNAPSHOT,
@@ -290,12 +272,7 @@ impl SnapshotData {
             project,
             file: None,
         };
-        Some(build_symbol_response(
-            &checker.borrow().symbols,
-            symbol,
-            reference,
-            Node::NIL,
-        ))
+        Some(build_symbol_response(symbol, reference, Node::NIL))
     }
 
     // Go: api/session.go:202 registerSymbol
@@ -306,7 +283,6 @@ impl SnapshotData {
     // resolution) have a default context. Callers must supply a non-empty project.
     pub fn register_symbol(
         &self,
-        checker: &Rc<RefCell<Checker>>,
         symbol: SymbolId,
         canonical_project: &project::ID,
     ) -> (SymbolID, project::ID) {
@@ -316,22 +292,10 @@ impl SnapshotData {
         if canonical_project.0.is_empty() {
             panic!("registerSymbol requires a non-empty canonical project");
         }
-        let (id, slot) = {
-            let c = checker.borrow();
-            (symbol_handle(&c.symbols, symbol), c.symbols.id_slot(symbol))
-        };
+        let id = symbol_handle(symbol);
         let mut registry = self.symbol_registry.borrow_mut();
-        if let Some(existing) = registry.get(&id) {
-            // PORT: Go compares `*ast.Symbol` pointers. The id slot stands
-            // for the Go symbol (`SymbolArena::id_slot`): a binder symbol has
-            // one slot in every checker that has it, and a shadow has the
-            // slot of its origin (`import_symbol`).
-            let same = existing.0.borrow().symbols.id_slot(existing.1) == slot;
-            if !same {
-                panic!("duplicate symbol");
-            }
-        } else {
-            registry.insert(id, (checker.clone(), symbol));
+        if *registry.entry(id).or_insert(symbol) != symbol {
+            panic!("duplicate symbol");
         }
         let project = self
             .symbol_canonical_projects
@@ -353,23 +317,13 @@ impl SnapshotData {
         if t.is_nil() {
             return None;
         }
-        let id = self.register_type(project_id, checker, t);
+        let id = self.register_type(project_id, t);
         let mut resp = new_type_response(&checker.borrow(), t, id);
         // ts#64518
-        {
-            let c = checker.borrow();
-            resp.symbol = new_symbol_reference(&c.symbols, c.ty(t).symbol());
-            if let Some(alias) = c.ty(t).alias() {
-                resp.alias_symbol = new_symbol_reference(&c.symbols, alias.symbol());
-            }
-        }
+        resp.symbol = new_symbol_reference(t.symbol());
+        resp.alias_symbol = new_symbol_reference(t.alias().symbol());
         // ts#64397
-        let is_mapped = checker
-            .borrow()
-            .ty(t)
-            .object_flags()
-            .intersects(ObjectFlags::MAPPED);
-        if is_mapped {
+        if t.object_flags().intersects(ObjectFlags::MAPPED) {
             // Go `mapped.ResolveComponents(c, t)` (checker/types.go).
             {
                 let mut c = checker.borrow_mut();
@@ -378,41 +332,17 @@ impl SnapshotData {
                 c.get_name_type_from_mapped_type(t);
                 c.get_template_type_from_mapped_type(t);
             }
-            let (type_parameter, constraint_type, name_type, template_type) = {
-                let c = checker.borrow();
-                let mapped = c.ty(t).as_mapped_type();
-                (
-                    mapped.type_parameter,
-                    mapped.constraint_type,
-                    mapped.name_type,
-                    mapped.template_type,
-                )
-            };
-            resp.type_parameter = self.register_type(project_id, checker, type_parameter);
-            resp.constraint_type = self.register_type(project_id, checker, constraint_type);
-            resp.name_type = self.register_type(project_id, checker, name_type);
-            resp.template_type = self.register_type(project_id, checker, template_type);
+            let mapped = t.as_mapped_type();
+            resp.type_parameter = self.register_type(project_id, mapped.type_parameter());
+            resp.constraint_type = self.register_type(project_id, mapped.constraint_type());
+            resp.name_type = self.register_type(project_id, mapped.name_type());
+            resp.template_type = self.register_type(project_id, mapped.template_type());
         }
         // ts#64109
-        // PORT: the labeled declarations are copied out of the checker arena
-        // before the node handles are built.
-        let labeled_declarations: Option<Vec<Node>> = {
-            let c = checker.borrow();
-            if c.is_tuple_type_target(t) {
-                Some(
-                    c.ty(t)
-                        .as_tuple_type()
-                        .element_infos()
-                        .iter()
-                        .map(|info| info.labeled_declaration())
-                        .collect(),
-                )
-            } else {
-                None
-            }
-        };
-        if let Some(element_infos) = labeled_declarations {
-            for (i, &declaration) in element_infos.iter().enumerate() {
+        if checker.borrow().is_tuple_type_target(t) {
+            let element_infos = t.as_tuple_type().element_infos();
+            for (i, info) in element_infos.into_iter().enumerate() {
+                let declaration = info.labeled_declaration();
                 if declaration.is_some() {
                     if resp.labeled_element_declarations.is_empty() {
                         resp.labeled_element_declarations =
@@ -426,39 +356,21 @@ impl SnapshotData {
     }
 
     // Go: api/session.go:256 registerType
-    pub fn register_type(
-        &self,
-        project_id: &project::ID,
-        checker: &Rc<RefCell<Checker>>,
-        t: TypeId,
-    ) -> TypeID {
+    pub fn register_type(&self, project_id: &project::ID, t: TypeId) -> TypeID {
         if t.is_nil() {
             return TypeID(0);
         }
         let id = type_handle(t);
         let reg = self.get_or_create_project_registry(project_id);
-        let mut registry = reg.type_registry.borrow_mut();
-        let existing = registry.get(&id);
-
-        if let Some(existing) = existing {
-            // PORT: Go compares `*checker.Type` pointers: same checker and
-            // same arena index.
-            if !(Rc::ptr_eq(&existing.0, checker) && existing.1 == t) {
-                panic!("duplicate type");
-            }
-            return id;
+        if *reg.type_registry.borrow_mut().entry(id).or_insert(t) != t {
+            panic!("duplicate type");
         }
-        registry.insert(id, (checker.clone(), t));
         id
     }
 
     // Go: api/session.go:157 resolveSymbolHandle
     // resolveSymbolHandle resolves a symbol handle within the snapshot's registry.
-    // PORT: returns the checker that owns the symbol with it (file header).
-    pub fn resolve_symbol_handle(
-        &self,
-        handle: SymbolID,
-    ) -> Result<(Rc<RefCell<Checker>>, SymbolId), GoError> {
+    pub fn resolve_symbol_handle(&self, handle: SymbolID) -> Result<SymbolId, GoError> {
         if handle.0 == 0 {
             return Err(errors::errorf(
                 format!("{}: empty symbol handle", *ERR_CLIENT_ERROR),
@@ -466,7 +378,7 @@ impl SnapshotData {
             ));
         }
 
-        let symbol = self.symbol_registry.borrow().get(&handle).cloned();
+        let symbol = self.symbol_registry.borrow().get(&handle).copied();
 
         let Some(symbol) = symbol else {
             return Err(errors::errorf(
@@ -483,12 +395,11 @@ impl SnapshotData {
 
     // Go: api/session.go:174 resolveTypeHandle
     // resolveTypeHandle resolves a type handle within the project's registry.
-    // PORT: returns the checker that owns the type with it (file header).
     pub fn resolve_type_handle(
         &self,
         project_id: &project::ID,
         handle: TypeID,
-    ) -> Result<(Rc<RefCell<Checker>>, TypeId), GoError> {
+    ) -> Result<TypeId, GoError> {
         if handle.0 == 0 {
             return Err(errors::errorf(
                 format!("{}: empty type handle", *ERR_CLIENT_ERROR),
@@ -517,7 +428,7 @@ impl SnapshotData {
             ));
         };
 
-        let t = reg.type_registry.borrow().get(&handle).cloned();
+        let t = reg.type_registry.borrow().get(&handle).copied();
 
         let Some(t) = t else {
             return Err(errors::errorf(
@@ -534,12 +445,11 @@ impl SnapshotData {
 
     // Go: api/session.go:191 resolveSignatureHandle
     // resolveSignatureHandle resolves a signature handle within the project's registry.
-    // PORT: returns the checker that owns the signature with it (file header).
     pub fn resolve_signature_handle(
         &self,
         project_id: &project::ID,
         handle: SignatureID,
-    ) -> Result<(Rc<RefCell<Checker>>, SignatureId), GoError> {
+    ) -> Result<SignatureId, GoError> {
         if handle.0 == 0 {
             return Err(errors::errorf(
                 format!("{}: empty signature handle", *ERR_CLIENT_ERROR),
@@ -568,7 +478,7 @@ impl SnapshotData {
             ));
         };
 
-        let sig = reg.signature_registry.borrow().get(&handle).cloned();
+        let sig = reg.signature_registry.borrow().get(&handle).copied();
 
         let Some(sig) = sig else {
             return Err(errors::errorf(
@@ -588,72 +498,55 @@ impl SnapshotData {
     pub fn new_signature_response(
         &self,
         project_id: &project::ID,
-        checker: &Rc<RefCell<Checker>>,
         sig: SignatureId,
     ) -> Option<SignatureResponse> {
         if sig.is_nil() {
             return None;
         }
-        let c = checker.borrow();
-        let s = c.sig(sig);
         let mut resp = SignatureResponse {
-            id: self.register_signature(project_id, checker, sig),
-            flags: s.flags().0,
+            id: self.register_signature(project_id, sig),
+            flags: sig.flags().0,
             ..Default::default()
         };
 
-        if s.declaration().is_some() {
-            resp.declaration = self.node_handle_from(s.declaration());
+        if sig.declaration().is_some() {
+            resp.declaration = self.node_handle_from(sig.declaration());
         }
 
-        if !s.type_parameters().is_empty() {
-            resp.type_parameters = type_handles(s.type_parameters());
+        if !sig.type_parameters().is_empty() {
+            resp.type_parameters = type_handles(&sig.type_parameters());
         }
 
         // ts#64518
-        if !s.parameters().is_empty() {
-            resp.parameters = s
+        if !sig.parameters().is_empty() {
+            resp.parameters = sig
                 .parameters()
-                .iter()
-                .filter_map(|&parameter| new_symbol_reference(&c.symbols, parameter))
+                .into_iter()
+                .filter_map(new_symbol_reference)
                 .collect();
         }
 
-        if s.this_parameter().is_some() {
-            resp.this_parameter = new_symbol_reference(&c.symbols, s.this_parameter());
+        if sig.this_parameter().is_some() {
+            resp.this_parameter = new_symbol_reference(sig.this_parameter());
         }
 
-        if s.target().is_some() {
-            resp.target = signature_handle(s.target());
+        if sig.target().is_some() {
+            resp.target = signature_handle(sig.target());
         }
 
         Some(resp)
     }
 
     // Go: api/session.go:382 registerSignature
-    pub fn register_signature(
-        &self,
-        project_id: &project::ID,
-        checker: &Rc<RefCell<Checker>>,
-        sig: SignatureId,
-    ) -> SignatureID {
+    pub fn register_signature(&self, project_id: &project::ID, sig: SignatureId) -> SignatureID {
         if sig.is_nil() {
             return SignatureID(0);
         }
         let id = signature_handle(sig);
         let reg = self.get_or_create_project_registry(project_id);
-        let mut registry = reg.signature_registry.borrow_mut();
-        let existing = registry.get(&id);
-
-        if let Some(existing) = existing {
-            // PORT: Go compares `*checker.Signature` pointers: same checker
-            // and same arena index.
-            if !(Rc::ptr_eq(&existing.0, checker) && existing.1 == sig) {
-                panic!("duplicate signature");
-            }
-            return id;
+        if *reg.signature_registry.borrow_mut().entry(id).or_insert(sig) != sig {
+            panic!("duplicate signature");
         }
-        registry.insert(id, (checker.clone(), sig));
         id
     }
 }
@@ -665,9 +558,8 @@ pub fn resolve_symbol_reference_for_checker(
     sd: &SnapshotData,
     snapshot: SnapshotID,
     program: &compiler::NewProgram,
-    checker: &Rc<RefCell<Checker>>,
     reference: &SymbolReference,
-) -> Result<(Rc<RefCell<Checker>>, SymbolId), GoError> {
+) -> Result<SymbolId, GoError> {
     let client_error = |text: String| {
         Err(errors::errorf(
             format!("{}: {text}", *ERR_CLIENT_ERROR),
@@ -695,19 +587,16 @@ pub fn resolve_symbol_reference_for_checker(
         else {
             return client_error("source file is not part of the requested program".to_string());
         };
-        let symbol = {
-            let c = checker.borrow();
-            get_source_file_symbol_index(&c.symbols, source_file.root)
-                .get(&reference.id)
-                .copied()
-        };
+        let symbol = get_source_file_symbol_index(source_file.root)
+            .get(&reference.id)
+            .copied();
         let Some(symbol) = symbol else {
             return client_error(format!(
                 "symbol handle {} not found in source file",
                 reference.id.0
             ));
         };
-        Ok((checker.clone(), symbol))
+        Ok(symbol)
     } else {
         client_error(format!(
             "invalid symbol reference kind {}",
@@ -739,12 +628,11 @@ pub fn program_base_directory(program: &compiler::NewProgram) -> String {
 // symbolOwnerFile returns the source file that owns a symbol's client identity, or nil when the
 // symbol is owned by its snapshot. Content-mapped outputs live in a cache that cannot yet be
 // addressed by file key, so their binder symbols remain snapshot-owned.
-// PORT: `symbols` is the arena that holds `symbol`; nil is `Node::NIL`.
-pub fn symbol_owner_file(symbols: &SymbolArena, symbol: SymbolId) -> Option<Node> {
-    if symbols.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT) {
+pub fn symbol_owner_file(symbol: SymbolId) -> Option<Node> {
+    if symbol.flags().intersects(SymbolFlags::TRANSIENT) {
         return None;
     }
-    let file = get_source_file_of_symbol(symbols, symbol);
+    let file = get_source_file_of_symbol(symbol);
     if crate::ast::source_file_is_content_mapped(file) {
         return None;
     }
@@ -752,8 +640,8 @@ pub fn symbol_owner_file(symbols: &SymbolArena, symbol: SymbolId) -> Option<Node
 }
 
 // Go: api/session.go:241 newFileSymbolResponse (ts#64518)
-pub fn new_file_symbol_response(symbols: &SymbolArena, symbol: SymbolId) -> SymbolResponse {
-    file_symbol_response(symbols, symbol, new_source_file_descriptor)
+pub fn new_file_symbol_response(symbol: SymbolId) -> SymbolResponse {
+    file_symbol_response(symbol, new_source_file_descriptor)
 }
 
 /// `new_file_symbol_response` of a symbol of the file that a lease holds.
@@ -761,11 +649,10 @@ pub fn new_file_symbol_response(symbols: &SymbolArena, symbol: SymbolId) -> Symb
 /// can be in no program (`createSourceFile`), so the descriptor comes from
 /// the lease's parse record, as in `handle_get_cached_source_file`.
 pub fn new_leased_file_symbol_response(
-    symbols: &SymbolArena,
     symbol: SymbolId,
     parsed: &crate::frontend::parser::ParsedSourceFile,
 ) -> SymbolResponse {
-    file_symbol_response(symbols, symbol, |file| {
+    file_symbol_response(symbol, |file| {
         go_assert!(
             file == parsed.root,
             "File-owned symbol belongs to another source file"
@@ -775,64 +662,59 @@ pub fn new_leased_file_symbol_response(
 }
 
 fn file_symbol_response(
-    symbols: &SymbolArena,
     symbol: SymbolId,
     descriptor_of: impl FnOnce(Node) -> SourceFileDescriptor,
 ) -> SymbolResponse {
-    let file = symbol_owner_file(symbols, symbol);
+    let file = symbol_owner_file(symbol);
     go_assert!(file.is_some(), "Expected a file-owned symbol");
     let file = file.unwrap_or(Node::NIL);
     let descriptor = descriptor_of(file);
     let reference = SymbolReference {
-        id: symbol_handle(symbols, symbol),
+        id: symbol_handle(symbol),
         kind: SymbolOwnerKind::FILE,
         file: Some(descriptor),
         ..Default::default()
     };
-    build_symbol_response(symbols, symbol, reference, file)
+    build_symbol_response(symbol, reference, file)
 }
 
 // Go: api/session.go:248 buildSymbolResponse (ts#64518, ts#64691)
 // PORT: Go nil `owner` is `Node::NIL`.
 pub fn build_symbol_response(
-    symbols: &SymbolArena,
     symbol: SymbolId,
     reference: SymbolReference,
     owner: Node,
 ) -> SymbolResponse {
-    let sym = symbols.sym(symbol);
+    let (parent, export_symbol) = (symbol.parent(), symbol.export_symbol());
     let mut resp = SymbolResponse {
         reference,
         // PORT: Go `ast.EscapeSymbolName(symbol.Name)`. A private name
         // first gets the Go class id (`go_symbol_name`).
-        name: escape_symbol_name(&go_symbol_name(symbols, symbol)),
-        flags: sym.flags.0,
-        check_flags: sym.check_flags.0,
-        parent: new_symbol_reference(symbols, sym.parent),
-        export_symbol: new_symbol_reference(symbols, sym.export_symbol),
+        name: escape_symbol_name(&go_symbol_name(symbol)),
+        flags: symbol.flags().0,
+        check_flags: symbol.check_flags().0,
+        parent: new_symbol_reference(parent),
+        export_symbol: new_symbol_reference(export_symbol),
         ..Default::default()
     };
     if owner.is_some() {
         // A client resolves a file-owned symbol's relationships through its own source file.
         go_assert!(
-            sym.parent.is_nil() || symbol_owner_file(symbols, sym.parent) == Some(owner),
+            parent.is_nil() || symbol_owner_file(parent) == Some(owner),
             "File-owned symbol parent belongs to another owner"
         );
         go_assert!(
-            sym.export_symbol.is_nil()
-                || symbol_owner_file(symbols, sym.export_symbol) == Some(owner),
+            export_symbol.is_nil() || symbol_owner_file(export_symbol) == Some(owner),
             "File-owned export symbol belongs to another owner"
         );
     }
-    if !sym.declarations.is_empty() {
-        resp.declarations = sym
-            .declarations
-            .iter()
-            .map(|&decl| symbol_node_handle_from(decl, owner))
-            .collect();
-    }
-    if sym.value_declaration.is_some() {
-        resp.value_declaration = symbol_node_handle_from(sym.value_declaration, owner);
+    resp.declarations = symbol
+        .declarations()
+        .into_iter()
+        .map(|decl| symbol_node_handle_from(decl, owner))
+        .collect();
+    if symbol.value_declaration().is_some() {
+        resp.value_declaration = symbol_node_handle_from(symbol.value_declaration(), owner);
     }
     resp
 }
@@ -840,18 +722,15 @@ pub fn build_symbol_response(
 // Go: api/session.go:279 newSymbolReference (ts#64518)
 // newSymbolReference creates a compact reference to a symbol without registering it. Clients resolve
 // it from their caches or fetch the full response through the corresponding property method.
-pub fn new_symbol_reference(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> Option<CompactSymbolReference> {
+pub fn new_symbol_reference(symbol: SymbolId) -> Option<CompactSymbolReference> {
     if symbol.is_nil() {
         return None;
     }
     let mut reference = CompactSymbolReference {
-        id: symbol_handle(symbols, symbol),
+        id: symbol_handle(symbol),
         file: String::new(),
     };
-    if let Some(file) = symbol_owner_file(symbols, symbol) {
+    if let Some(file) = symbol_owner_file(symbol) {
         reference.file = source_file_node_id(file).to_string();
     }
     Some(reference)
@@ -980,131 +859,6 @@ impl SourceFileDescriptor {
             self.script_kind,
         ))
     }
-}
-
-/// PORT: Go hands a `*ast.Symbol` of any checker to `setup.checker`. A Rust
-/// symbol handle indexes the arena of `owner`. This returns the symbol of
-/// `checker`'s arena that is the same Go symbol. Go's checker reads the
-/// declarations, `node.Symbol()` and `node.Locals()` of any bound file. So
-/// `checker` first catches up to the binder lineage
-/// (`program::catch_up_checker`): then it holds every binder symbol and
-/// table of a live file version under the index that `owner` has, also a
-/// version bound after `checker` was made. A symbol that `owner` made
-/// (`is_own_index`) becomes a shadow (`import_symbol`).
-pub fn checker_symbol(
-    checker: &Rc<RefCell<Checker>>,
-    owner: &Rc<RefCell<Checker>>,
-    symbol: SymbolId,
-) -> SymbolId {
-    if symbol.is_nil() || Rc::ptr_eq(checker, owner) {
-        return symbol;
-    }
-    let owner = owner.borrow();
-    let mut checker = checker.borrow_mut();
-    crate::program::catch_up_checker(&mut checker.symbols);
-    import_symbol(&owner.symbols, &mut checker.symbols, symbol)
-}
-
-/// The symbol of arena `to` that is Go symbol `symbol` of arena `from`: the
-/// same symbol when `to` has it (a binder symbol, which `to` has after it
-/// caught up), else a shadow in `to` (`SymbolArena::push_shadow`): a copy
-/// with the same id. The checker of `to` has no links for a shadow, as a Go
-/// checker has none for the symbol of another checker, so it computes the
-/// type from the declarations or dereferences nil (an instantiated symbol
-/// has no target). The symbol and table fields of a shadow point into `to`
-/// in the same way. Nodes and names are global and stay.
-// PORT: Go shares the object, so a later write to its fields is seen by
-// both checkers. Checkers write those fields almost only while they make or
-// merge the symbol. A work list, not recursion: parents and members form
-// cycles and long chains.
-fn import_symbol(from: &SymbolArena, to: &mut SymbolArena, symbol: SymbolId) -> SymbolId {
-    let mut work = Vec::new();
-    let result = shadow_of(from, to, symbol, &mut work);
-    while let Some((shadow, origin)) = work.pop() {
-        let s = from.sym(origin);
-        let (parent, export_symbol, members, exports) =
-            (s.parent, s.export_symbol, s.members, s.exports);
-        let parent = shadow_of(from, to, parent, &mut work);
-        let export_symbol = shadow_of(from, to, export_symbol, &mut work);
-        let members = import_table(from, to, members, &mut work);
-        let exports = import_table(from, to, exports, &mut work);
-        let s = to.sym_mut(shadow);
-        s.parent = parent;
-        s.export_symbol = export_symbol;
-        s.members = members;
-        s.exports = exports;
-    }
-    result
-}
-
-/// `symbol` of `from` in `to`: the same symbol, or its shadow. A new shadow
-/// still holds the symbol and table fields of `from`, so it goes on `work`
-/// with its origin, and `import_symbol` maps them.
-fn shadow_of(
-    from: &SymbolArena,
-    to: &mut SymbolArena,
-    symbol: SymbolId,
-    work: &mut Vec<(SymbolId, SymbolId)>,
-) -> SymbolId {
-    if symbol.is_nil() {
-        return symbol;
-    }
-    let origin = from.id_slot(symbol);
-    if let Some(found) = to.symbol_at_slot(origin) {
-        return found;
-    }
-    let shadow = to.push_shadow(from.sym(symbol).clone(), origin);
-    work.push((shadow, symbol));
-    shadow
-}
-
-/// `table` of `from` in `to`: the same table for a binder lineage table,
-/// which `to` has after it caught up, else a new table in `to` with the same
-/// entries in the same order, each symbol in `to` (`shadow_of`).
-fn import_table(
-    from: &SymbolArena,
-    to: &mut SymbolArena,
-    table: SymbolTable,
-    work: &mut Vec<(SymbolId, SymbolId)>,
-) -> SymbolTable {
-    if table.is_nil() || !is_own_index(table.0) {
-        return table;
-    }
-    let entries: Vec<_> = from
-        .iter_names(table)
-        .map(|(name, symbol)| (name, shadow_of(from, to, symbol, work)))
-        .collect();
-    to.push_table_from_entries(entries.into_iter())
-}
-
-/// PORT: as `checker_symbol`, for a type. Every type belongs to one checker.
-/// Go can mix types of two checkers (a canceled persistent checker, a second
-/// project); the port can not. A copy, as for a symbol, does not give Go's
-/// answers: Go's checkers write lazy results (resolved members, return
-/// types) into the shared type and read each other's results, and they
-/// number types each from 1, so ids collide (`duplicate type`). Only one
-/// object heap for all checkers would match that.
-pub fn checker_type(
-    checker: &Rc<RefCell<Checker>>,
-    owner: &Rc<RefCell<Checker>>,
-    t: TypeId,
-) -> TypeId {
-    if !Rc::ptr_eq(checker, owner) {
-        unported!("api: type of another checker");
-    }
-    t
-}
-
-/// PORT: as `checker_type`, for a signature, for the same reason.
-pub fn checker_signature(
-    checker: &Rc<RefCell<Checker>>,
-    owner: &Rc<RefCell<Checker>>,
-    sig: SignatureId,
-) -> SignatureId {
-    if !Rc::ptr_eq(checker, owner) {
-        unported!("api: signature of another checker");
-    }
-    sig
 }
 
 // Go: api/session.go:407 Session
@@ -1352,14 +1106,12 @@ impl CheckerSetup {
 
     // Go: api/session.go:600 checkerSetup.newSymbolResponse
     pub fn new_symbol_response(&self, sym: SymbolId) -> Option<SymbolResponse> {
-        self.sd
-            .new_symbol_response(&self.checker, sym, &self.project_id)
+        self.sd.new_symbol_response(sym, &self.project_id)
     }
 
     // Go: api/session.go:604 checkerSetup.newSignatureResponse
     pub fn new_signature_response(&self, sig: SignatureId) -> Option<SignatureResponse> {
-        self.sd
-            .new_signature_response(&self.project_id, &self.checker, sig)
+        self.sd.new_signature_response(&self.project_id, sig)
     }
 
     // Go: api/session.go checkerSetup.newIndexInfoResponse (ts#64264)
@@ -1369,65 +1121,38 @@ impl CheckerSetup {
         if info.is_nil() {
             return None;
         }
-        let (key_type, value_type, is_readonly, declaration) = {
-            let c = self.checker.borrow();
-            let info = c.index_info(info);
-            (
-                info.key_type(),
-                info.value_type(),
-                info.is_readonly(),
-                info.declaration(),
-            )
-        };
         let mut result = IndexInfoResponse {
             key_type: self
                 .sd
-                .new_type_response(&self.project_id, &self.checker, key_type)
+                .new_type_response(&self.project_id, &self.checker, info.key_type())
                 .expect("invalid memory address or nil pointer dereference"),
             value_type: self
                 .sd
-                .new_type_response(&self.project_id, &self.checker, value_type)
+                .new_type_response(&self.project_id, &self.checker, info.value_type())
                 .expect("invalid memory address or nil pointer dereference"),
-            is_readonly,
+            is_readonly: info.is_readonly(),
             ..Default::default()
         };
-        if declaration.is_some() {
-            result.declaration = self.sd.node_handle_from(declaration);
+        if info.declaration().is_some() {
+            result.declaration = self.sd.node_handle_from(info.declaration());
         }
         Some(result)
     }
 
     // Go: api/session.go:623 checkerSetup.resolveTypeHandle
-    pub fn resolve_type_handle(
-        &self,
-        id: TypeID,
-    ) -> Result<(Rc<RefCell<Checker>>, TypeId), GoError> {
+    pub fn resolve_type_handle(&self, id: TypeID) -> Result<TypeId, GoError> {
         self.sd.resolve_type_handle(&self.project_id, id)
     }
 
     // Go: api/session.go:777 checkerSetup.resolveSymbolHandle
     // ts#64518: a snapshot reference must name this checker's snapshot; a
     // file reference must name a source file of this program.
-    // PORT: a file-owned symbol is returned with the setup checker, whose
-    // arena holds the binder symbols of its program's files.
-    pub fn resolve_symbol_handle(
-        &self,
-        reference: &SymbolReference,
-    ) -> Result<(Rc<RefCell<Checker>>, SymbolId), GoError> {
-        resolve_symbol_reference_for_checker(
-            &self.sd,
-            self.snapshot,
-            &self.program,
-            &self.checker,
-            reference,
-        )
+    pub fn resolve_symbol_handle(&self, reference: &SymbolReference) -> Result<SymbolId, GoError> {
+        resolve_symbol_reference_for_checker(&self.sd, self.snapshot, &self.program, reference)
     }
 
     // Go: api/session.go:631 checkerSetup.resolveSignatureHandle
-    pub fn resolve_signature_handle(
-        &self,
-        id: SignatureID,
-    ) -> Result<(Rc<RefCell<Checker>>, SignatureId), GoError> {
+    pub fn resolve_signature_handle(&self, id: SignatureID) -> Result<SignatureId, GoError> {
         self.sd.resolve_signature_handle(&self.project_id, id)
     }
 
@@ -1472,6 +1197,54 @@ impl CheckerSetup {
 /// typed result is `Some`.
 pub fn to_any<T: AnyValue>(v: T) -> Option<Box<dyn AnyValue>> {
     Some(Box::new(v))
+}
+
+/// Go's cast of a type to the struct of `kind`. The client names the type, so
+/// it can have any kind. The casts of `TypeId` check only in debug builds.
+fn cast_type(t: TypeId, kind: TypeKind) -> TypeId {
+    if t.kind() != kind {
+        crate::core::go_panic(format!(
+            "interface conversion: checker.TypeData is *checker.{}, not *checker.{}",
+            t.kind().go_struct_name(),
+            kind.go_struct_name()
+        ));
+    }
+    t
+}
+
+/// Go `t.AsInterfaceType()` for a field read. Go's cast of a type of another
+/// kind is nil, and the read panics.
+fn cast_interface_type(t: TypeId) -> TypeId {
+    if !t.kind().is_interface() {
+        crate::core::go_nil_dereference();
+    }
+    t
+}
+
+// Go: checker/types.go:943 Type.Target
+// PORT: `TypeId::target` reads the field and does not check the flags.
+fn target_of_type(t: TypeId) -> TypeId {
+    if !t.flags().intersects(
+        TypeFlags::OBJECT
+            | TypeFlags::TYPE_PARAMETER
+            | TypeFlags::INDEX
+            | TypeFlags::STRING_MAPPING,
+    ) {
+        panic!("Unhandled case in Type.Target");
+    }
+    t.target()
+}
+
+// Go: checker/types.go:971 Type.Types
+// PORT: `TypeId::types` reads the field and does not check the flags.
+fn types_of_type(t: TypeId) -> List<TypeId> {
+    if !t
+        .flags()
+        .intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL)
+    {
+        panic!("Unhandled case in Type.Types");
+    }
+    t.types()
 }
 
 /// PORT: Go `parsed.(*T)`. `unmarshallerFor[T]` always returns a `*T`, so the
@@ -1588,6 +1361,7 @@ impl Session {
             &program,
             &core_context::with_checker_lifetime(ctx, CheckerLifetime::API),
         );
+        sd.keep_checker(&c);
         Ok(CheckerSetup {
             sd,
             snapshot,
@@ -3087,6 +2861,7 @@ impl Session {
             let sd = Rc::new(SnapshotData {
                 handle,
                 snapshot,
+                checkers: RefCell::new(Vec::new()),
                 file_system,
                 ref_count: Cell::new(1),
                 open_projects: open_state.open_projects.clone(),
@@ -4582,8 +4357,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let t = setup
             .checker
@@ -4606,8 +4380,7 @@ impl Session {
         let mut results: Vec<Option<TypeResponse>> =
             (0..params.symbols.len()).map(|_| None).collect();
         for (i, symbol_reference) in params.symbols.iter().enumerate() {
-            let (owner, symbol) = setup.resolve_symbol_handle(symbol_reference)?;
-            let symbol = checker_symbol(&setup.checker, &owner, symbol);
+            let symbol = setup.resolve_symbol_handle(symbol_reference)?;
             // resolveSymbolHandle errors on an unresolvable handle and GetTypeOfSymbol
             // never returns nil, so every element resolves to a type (error type at worst).
             let t = setup
@@ -4631,8 +4404,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let t = setup
             .checker
@@ -4652,8 +4424,7 @@ impl Session {
     ) -> Result<Option<TypeResponse>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, symbol) = setup.resolve_symbol_handle(&params.symbol)?;
-        let symbol = checker_symbol(&setup.checker, &owner, symbol);
+        let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
         let t = setup
             .checker
@@ -4734,8 +4505,7 @@ impl Session {
     ) -> Result<Vec<Option<SignatureResponse>>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
-        let (owner, t) = setup.resolve_type_handle(params.type_)?;
-        let t = checker_type(&setup.checker, &owner, t);
+        let t = setup.resolve_type_handle(params.type_)?;
 
         let sigs = setup
             .checker
@@ -4915,9 +4685,7 @@ impl Session {
         _ctx: &Context,
         params: &GetSymbolPropertyParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        self.resolve_symbol_property_of_symbol(params, &|symbols: &SymbolArena, sym: SymbolId| {
-            symbols.sym(sym).parent
-        })
+        self.resolve_symbol_property_of_symbol(params, SymbolId::parent)
     }
 
     // Go: api/session.go:3078 handleGetMembersOfSymbol (ts#64691)
@@ -4926,11 +4694,7 @@ impl Session {
         ctx: &Context,
         params: &GetSymbolPropertyParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        self.resolve_symbol_table_property_of_symbol(
-            ctx,
-            params,
-            &|symbols: &SymbolArena, symbol: SymbolId| symbols.sym(symbol).members,
-        )
+        self.resolve_symbol_table_property_of_symbol(ctx, params, SymbolId::members)
     }
 
     // Go: api/session.go:3085 handleGetExportsOfSymbol (ts#64691)
@@ -4939,11 +4703,7 @@ impl Session {
         ctx: &Context,
         params: &GetSymbolPropertyParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        self.resolve_symbol_table_property_of_symbol(
-            ctx,
-            params,
-            &|symbols: &SymbolArena, symbol: SymbolId| symbols.sym(symbol).exports,
-        )
+        self.resolve_symbol_table_property_of_symbol(ctx, params, SymbolId::exports)
     }
 
     // Go: api/session.go:3092 handleGetExportSymbolOfSymbol (ts#64691)
@@ -4952,9 +4712,7 @@ impl Session {
         _ctx: &Context,
         params: &GetSymbolPropertyParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        self.resolve_symbol_property_of_symbol(params, &|symbols: &SymbolArena, sym: SymbolId| {
-            symbols.sym(sym).export_symbol
-        })
+        self.resolve_symbol_property_of_symbol(params, SymbolId::export_symbol)
     }
 
     // Go: api/session.go:2714 handleGetSymbolOfType
@@ -4963,7 +4721,7 @@ impl Session {
         _ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        self.resolve_symbol_property_of_type(params, &|c: &Checker, t: TypeId| c.ty(t).symbol())
+        self.resolve_symbol_property_of_type(params, TypeId::symbol)
     }
 
     // Go: api/session.go:2718 handleGetTargetOfType
@@ -4972,7 +4730,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| c.ty(t).target())
+        self.resolve_type_property_of_type(ctx, params, target_of_type)
     }
 
     // Go: api/session.go:2723 handleGetFreshTypeOfType
@@ -4981,8 +4739,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_literal_type().fresh_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Literal).fresh_type()
         })
     }
 
@@ -4992,8 +4750,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_literal_type().regular_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Literal).regular_type()
         })
     }
 
@@ -5003,9 +4761,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).types().to_vec()
-        })
+        self.resolve_type_array_property_of_type(ctx, params, |t| types_of_type(t).all())
     }
 
     // Go: api/session.go:2738 handleGetTypeParametersOfType
@@ -5014,8 +4770,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_interface_type().type_parameters().to_vec()
+        self.resolve_type_array_property_of_type(ctx, params, |t| {
+            cast_interface_type(t).type_parameters()
         })
     }
 
@@ -5025,8 +4781,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_interface_type().outer_type_parameters().to_vec()
+        self.resolve_type_array_property_of_type(ctx, params, |t| {
+            cast_interface_type(t).outer_type_parameters()
         })
     }
 
@@ -5036,21 +4792,18 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_interface_type().local_type_parameters().to_vec()
+        self.resolve_type_array_property_of_type(ctx, params, |t| {
+            cast_interface_type(t).local_type_parameters()
         })
     }
 
     // Go: api/session.go handleGetThisTypeOfType (ts#64264)
-    // PORT: Go `t.AsInterfaceType().ThisType()` returns this field.
     pub fn handle_get_this_type_of_type(
         &self,
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_interface_type().this_type
-        })
+        self.resolve_type_property_of_type(ctx, params, |t| cast_interface_type(t).this_type())
     }
 
     // Go: api/session.go:2758 handleGetAliasTypeArgumentsOfType
@@ -5059,12 +4812,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            let Some(alias) = c.ty(t).alias() else {
-                return Vec::new();
-            };
-            alias.type_arguments().to_vec()
-        })
+        self.resolve_type_array_property_of_type(ctx, params, |t| t.alias().type_arguments().all())
     }
 
     // Go: api/session.go:2768 handleGetAliasSymbolOfType
@@ -5073,12 +4821,7 @@ impl Session {
         _ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        self.resolve_symbol_property_of_type(params, &|c: &Checker, t: TypeId| {
-            let Some(alias) = c.ty(t).alias() else {
-                return SymbolId::NIL;
-            };
-            alias.symbol()
-        })
+        self.resolve_symbol_property_of_type(params, |t| t.alias().symbol())
     }
 
     // Go: api/session.go:2777 handleGetObjectTypeOfType
@@ -5087,8 +4830,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_indexed_access_type().object_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::IndexedAccess).object_type()
         })
     }
 
@@ -5098,8 +4841,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_indexed_access_type().index_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::IndexedAccess).index_type()
         })
     }
 
@@ -5109,8 +4852,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_conditional_type().check_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Conditional).check_type()
         })
     }
 
@@ -5120,8 +4863,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_conditional_type().extends_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Conditional).extends_type()
         })
     }
 
@@ -5131,8 +4874,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_substitution_type().base_type()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Substitution).base_type()
         })
     }
 
@@ -5144,20 +4887,19 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_substitution_type().subst_constraint()
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Substitution).constraint()
         })
     }
 
     // Go: api/session.go handleGetTypeParameterOfMappedType (ts#64397)
-    // PORT: Go `t.AsMappedType().TypeParameter()` returns this field.
     pub fn handle_get_type_parameter_of_mapped_type(
         &self,
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_mapped_type().type_parameter
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Mapped).type_parameter()
         })
     }
 
@@ -5167,8 +4909,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_mapped_type().constraint_type
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Mapped).constraint_type()
         })
     }
 
@@ -5178,8 +4920,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_mapped_type().name_type
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Mapped).name_type()
         })
     }
 
@@ -5189,8 +4931,8 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        self.resolve_type_property_of_type(ctx, params, &|c: &Checker, t: TypeId| {
-            c.ty(t).as_mapped_type().template_type
+        self.resolve_type_property_of_type(ctx, params, |t| {
+            cast_type(t, TypeKind::Mapped).template_type()
         })
     }
 
@@ -5200,11 +4942,7 @@ impl Session {
         ctx: &Context,
         params: &GetSignaturePropertyParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        self.resolve_type_array_property_of_signature(
-            ctx,
-            params,
-            &|c: &Checker, sig: SignatureId| c.sig(sig).type_parameters().to_vec(),
-        )
+        self.resolve_type_array_property_of_signature(ctx, params, SignatureId::type_parameters)
     }
 
     // Go: api/session.go:2826 handleGetParametersOfSignature
@@ -5213,9 +4951,7 @@ impl Session {
         _ctx: &Context,
         params: &GetSignaturePropertyParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        self.resolve_symbol_array_property_of_signature(params, &|c: &Checker, sig: SignatureId| {
-            c.sig(sig).parameters().to_vec()
-        })
+        self.resolve_symbol_array_property_of_signature(params, SignatureId::parameters)
     }
 
     // Go: api/session.go:2831 handleGetThisParameterOfSignature
@@ -5224,9 +4960,7 @@ impl Session {
         _ctx: &Context,
         params: &GetSignaturePropertyParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        self.resolve_symbol_property_of_signature(params, &|c: &Checker, sig: SignatureId| {
-            c.sig(sig).this_parameter()
-        })
+        self.resolve_symbol_property_of_signature(params, SignatureId::this_parameter)
     }
 
     // Go: api/session.go:2836 handleGetTargetOfSignature
@@ -5235,9 +4969,7 @@ impl Session {
         _ctx: &Context,
         params: &GetSignaturePropertyParams,
     ) -> Result<Option<SignatureResponse>, GoError> {
-        self.resolve_signature_property_of_signature(params, &|c: &Checker, sig: SignatureId| {
-            c.sig(sig).target()
-        })
+        self.resolve_signature_property_of_signature(params, SignatureId::target)
     }
 
     // Go: api/session.go:2840 handleGetImportAdderEdits (tsgo#3881, tsgo#4712)
@@ -5247,9 +4979,7 @@ impl Session {
     // `Release` guard `_deref_prepared`. It is declared before the checker
     // lease, so the lease (`defer done()`) ends first, as in Go. Go passes
     // `ch` to `NewImportAdder`; the port's adder takes the checker in
-    // `AddImportFromExportedSymbol` (import_adder.rs header). A symbol handle
-    // indexes the arena of the checker that made it, so `checker_symbol` maps
-    // it into `ch` (file header).
+    // `AddImportFromExportedSymbol` (import_adder.rs header).
     pub fn handle_get_import_adder_edits(
         &self,
         ctx: &Context,
@@ -5377,14 +5107,12 @@ impl Session {
                             vec![ERR_CLIENT_ERROR.clone()],
                         ));
                     };
-                    let (owner, symbol) = resolve_symbol_reference_for_checker(
+                    let symbol = resolve_symbol_reference_for_checker(
                         &sd,
                         params.snapshot,
                         &program,
-                        &ch,
                         action_symbol,
                     )?;
-                    let symbol = checker_symbol(&ch, &owner, symbol);
                     let mut is_valid_type_only_use_site = true;
                     if let Some(value) = action.is_valid_type_only_use_site {
                         is_valid_type_only_use_site = value;

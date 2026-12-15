@@ -110,8 +110,8 @@ fn visit(
             && parent.expression() == callee
         {
             let signature = ctx.tp.checker.get_resolved_signature_exported(parent);
-            if signature.is_some() && ctx.tp.checker.sig(signature).declaration().is_some() {
-                selected_declaration = ctx.tp.checker.sig(signature).declaration();
+            if signature.is_some() && signature.declaration().is_some() {
+                selected_declaration = signature.declaration();
                 stability = read_signature(ctx, signature);
                 if stability.stability.is_empty() {
                     // A signature with no own tag still carries the selected
@@ -126,8 +126,8 @@ fn visit(
         let symbol = ctx.tp.checker.get_symbol_at_location_exported(node);
         let resolved_symbol = ctx.tp.reference_symbol_at_node(node);
         let use_symbol = selected_declaration.is_nil()
-            || !symbol_has_declaration(ctx.tp.checker, symbol, selected_declaration)
-                && !symbol_has_declaration(ctx.tp.checker, resolved_symbol, selected_declaration);
+            || !symbol_has_declaration(symbol, selected_declaration)
+                && !symbol_has_declaration(resolved_symbol, selected_declaration);
         if stability.stability.is_empty() && use_symbol {
             stability = read_symbol(ctx, symbol);
         }
@@ -160,11 +160,11 @@ fn visit(
 }
 
 // Go: rules/stability_api_usage.go symbolHasDeclaration
-fn symbol_has_declaration(c: &Checker, symbol: SymbolId, declaration: Node) -> bool {
+fn symbol_has_declaration(symbol: SymbolId, declaration: Node) -> bool {
     if symbol.is_nil() || declaration.is_nil() {
         return false;
     }
-    c.sym(symbol).declarations.contains(&declaration)
+    symbol.declarations().contains(&declaration)
 }
 
 // Go: rules/stability_api_usage.go stabilitySymbolIsModuleExport
@@ -178,7 +178,7 @@ pub fn stability_symbol_is_module_export(
     if symbol.is_nil() || module_symbol.is_nil() {
         return false;
     }
-    let name = c.sym(symbol).name.clone();
+    let name = symbol.name();
     c.try_get_member_in_module_exports_and_properties(&name, module_symbol) == symbol
 }
 
@@ -197,8 +197,8 @@ pub fn stability_owning_export_symbol(
     while node.is_some() {
         let mut symbol = c.get_symbol_of_declaration(node);
         if symbol.is_some() {
-            if c.sym(symbol).export_symbol.is_some() {
-                symbol = c.sym(symbol).export_symbol;
+            if symbol.export_symbol().is_some() {
+                symbol = symbol.export_symbol();
             }
             if stability_symbol_is_module_export(c, symbol, module_symbol) {
                 return symbol;
@@ -281,8 +281,8 @@ impl StabilityApiAllowlist {
         let c = &mut *ctx.tp.checker;
         let module_symbol = c.get_symbol_of_declaration(sf);
         let mut symbol = c.get_symbol_of_declaration(declaration);
-        if symbol.is_some() && c.sym(symbol).export_symbol.is_some() {
-            symbol = c.sym(symbol).export_symbol;
+        if symbol.is_some() && symbol.export_symbol().is_some() {
+            symbol = symbol.export_symbol();
         }
         // A selected overload (for example a call signature of a dual export)
         // carries its own `__call` symbol rather than the export's, so it is not
@@ -297,7 +297,7 @@ impl StabilityApiAllowlist {
         let mut allowed = false;
         let mut name = module_name.clone();
         if module_symbol.is_some() && symbol.is_some() {
-            let symbol_name = c.sym(symbol).name.clone();
+            let symbol_name = symbol.name();
             let exported =
                 c.try_get_member_in_module_exports_and_properties(&symbol_name, module_symbol);
             if exported == symbol {
@@ -389,13 +389,12 @@ fn trim_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {
 pub fn resolve_stability_alias(c: &mut Checker, symbol: SymbolId) -> SymbolId {
     let mut symbol = symbol;
     let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-    while symbol.is_some() && c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+    while symbol.is_some() && symbol.flags().intersects(SymbolFlags::ALIAS) {
         if !seen.insert(symbol) {
             return SymbolId::NIL;
         }
-        if !c
-            .sym(symbol)
-            .declarations
+        if !symbol
+            .declarations()
             .iter()
             .any(|&declaration| is_alias_symbol_declaration(declaration))
         {

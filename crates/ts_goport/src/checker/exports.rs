@@ -9,9 +9,8 @@ use crate::prelude::*;
 // `checker-api-tools/names_exports_services.tsv` column 5.
 // PORT: Go package-level functions in this file (`IsTypeUsableAsPropertyName`,
 // `GetPropertyNameFromType`, `GetDeclarationModifierFlagsFromSymbol`,
-// `IsTupleType`) read type or symbol data, so they are Checker methods.
-// PORT: a Go `[]*T` result is a `Vec<T>`. Where the twin returns a
-// `SharedList`, the wrapper copies it into a `Vec`.
+// `IsTupleType`) are Checker methods here.
+// PORT: a Go `[]*T` result is a `Vec<T>` or a `List<T>`.
 
 impl Checker {
     // Go: checker/exports.go:8 GetStringType
@@ -111,7 +110,7 @@ impl Checker {
 
     // Go: checker/exports.go:84 GetNameTypeOfSymbol
     pub fn get_name_type_of_symbol(&self, symbol: SymbolId) -> TypeId {
-        if let Some(links) = self.value_symbol_links.try_get_by_id(&self.symbols, symbol) {
+        if let Some(links) = self.value_symbol_links.try_get_by_id(symbol) {
             return links.name_type;
         }
         TypeId::NIL
@@ -335,10 +334,9 @@ impl Checker {
     }
 
     // Go: checker/exports.go:235 IsTupleTypeTarget
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_tuple_type_target(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && self.ty(t).target() == t
+        self.is_tuple_type(t) && t.target() == t
     }
 
     // Go: checker/exports.go:239 IsArrayType
@@ -460,7 +458,7 @@ impl Checker {
     }
 
     // Go: checker/exports.go:316 GetBaseTypes
-    pub fn get_base_types_exported(&mut self, t: TypeId) -> Vec<TypeId> {
+    pub fn get_base_types_exported(&mut self, t: TypeId) -> List<TypeId> {
         self.get_base_types(t)
     }
 
@@ -563,7 +561,7 @@ impl Checker {
         types: &[TypeId],
         union_reduction: UnionReduction,
     ) -> TypeId {
-        self.get_union_type_ex(types, union_reduction, None, TypeId::NIL)
+        self.get_union_type_ex(types, union_reduction, TypeAliasId::NIL, TypeId::NIL)
     }
 
     // Go: checker/exports.go:386 RequiresAddingImplicitUndefined
@@ -596,10 +594,8 @@ impl Checker {
     }
 
     // Go: checker/exports.go:410 IsDistributedTypeParameter
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_distributed_type_parameter(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed
+        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
     }
 }

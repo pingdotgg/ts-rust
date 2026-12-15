@@ -259,7 +259,7 @@ fn parse_leaked_requirements(
 
     let mut should_exclude = |tp: &mut TypeParser<'_>, t: TypeId| -> bool {
         // Exclude never
-        if tp.checker.ty(t).flags.intersects(TypeFlags::NEVER) {
+        if t.flags().intersects(TypeFlags::NEVER) {
             return true;
         }
         // Exclude Scope types
@@ -352,21 +352,20 @@ fn parse_leaked_requirements(
 // hasLeakableServiceAnnotation checks if a type's declarations contain the
 // @effect-leakable-service JSDoc annotation.
 fn has_leakable_service_annotation(c: &mut Checker, t: TypeId) -> bool {
-    let mut sym = c.ty(t).symbol;
+    let mut sym = t.symbol();
     if sym.is_nil() {
         return false;
     }
 
     // Resolve aliases
-    if c.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
+    if sym.flags().intersects(SymbolFlags::ALIAS) {
         let resolved = c.get_aliased_symbol(sym);
         if resolved.is_some() {
             sym = resolved;
         }
     }
 
-    let declarations: Vec<Node> = c.sym(sym).declarations.iter().copied().collect();
-    for decl in declarations {
+    for decl in sym.declarations() {
         if decl.is_nil() {
             continue;
         }

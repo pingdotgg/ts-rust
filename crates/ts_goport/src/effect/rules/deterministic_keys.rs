@@ -265,18 +265,12 @@ fn match_custom_pattern(
                         continue;
                     }
 
-                    let params = c.sig(sig).parameters.clone();
+                    let params = sig.parameters();
                     if i >= params.len() {
                         continue;
                     }
 
-                    let param = params[i];
-                    let declarations: Vec<Node> = c.sym(param).declarations.to_vec();
-                    if declarations.is_empty() {
-                        continue;
-                    }
-
-                    for decl in declarations {
+                    for decl in params[i].declarations() {
                         let param_sf = get_source_file_of_node(decl);
                         if param_sf.is_nil() {
                             continue;

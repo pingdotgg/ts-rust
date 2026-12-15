@@ -193,11 +193,7 @@ fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<D
             continue;
         };
 
-        let message_subject = format!(
-            "Service '{}' member '{}'",
-            service_name,
-            ctx.tp.checker.sym(member).name
-        );
+        let message_subject = format!("Service '{}' member '{}'", service_name, member.name());
         let sf = ctx.source_file;
         diags.push(ctx.new_diagnostic(
             sf,
@@ -226,10 +222,10 @@ fn lazy_effect_like_type_name(tp: &mut TypeParser<'_>, t: TypeId) -> Option<&'st
     }
 
     let sig = call_signatures[0];
-    if !tp.checker.sig(sig).type_parameters().is_empty() {
+    if !sig.type_parameters().is_empty() {
         return None;
     }
-    if !tp.checker.sig(sig).parameters().is_empty() {
+    if !sig.parameters().is_empty() {
         return None;
     }
 

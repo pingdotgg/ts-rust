@@ -1,11 +1,7 @@
 //! Port of Go `ls/utilities.go`.
 //!
 //! PORT: Go package-private helpers here are called from other files of
-//! package `ls`, so they are `pub`. Helpers that read symbol data and have no
-//! checker parameter in Go take `symbols: &SymbolArena` first (the arena that
-//! holds the symbol, normally `&checker.symbols`), as the ast rule in
-//! PORTING.md does. Go `func(*ast.Symbol) *ast.Symbol` callbacks that run
-//! while a checker is borrowed take the checker as their first argument.
+//! package `ls`, so they are `pub`.
 
 use crate::ls::prelude::*;
 
@@ -86,23 +82,18 @@ pub fn is_module_specifier_like(node: Node) -> bool {
 }
 
 // Go: ls/utilities.go:62 getNonModuleSymbolOfMergedModuleSymbol
-pub fn get_non_module_symbol_of_merged_module_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> SymbolId {
-    let s = symbols.sym(symbol);
-    if s.declarations.is_empty()
-        || !s
-            .flags
+pub fn get_non_module_symbol_of_merged_module_symbol(symbol: SymbolId) -> SymbolId {
+    if symbol.declarations().is_empty()
+        || !symbol
+            .flags()
             .intersects(SymbolFlags::MODULE | SymbolFlags::TRANSIENT)
     {
         return SymbolId::NIL;
     }
 
-    if let Some(decl) = s
-        .declarations
-        .iter()
-        .copied()
+    if let Some(decl) = symbol
+        .declarations()
+        .into_iter()
         .find(|&d| !is_source_file(d) && !is_module_declaration(d))
     {
         return decl.symbol();
@@ -548,8 +539,8 @@ pub fn is_right_side_of_property_access(node: Node) -> bool {
 }
 
 // Go: ls/utilities.go:388 isStaticSymbol
-pub fn is_static_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let value_declaration = symbols.sym(symbol).value_declaration;
+pub fn is_static_symbol(symbol: SymbolId) -> bool {
+    let value_declaration = symbol.value_declaration();
     if value_declaration.is_nil() {
         return false;
     }
@@ -1195,7 +1186,6 @@ pub fn get_meaning_from_declaration(node: Node) -> SemanticMeaning {
 
 // Go: ls/utilities.go:881 getIntersectingMeaningFromDeclarations
 pub fn get_intersecting_meaning_from_declarations(
-    symbols: &SymbolArena,
     node: Node,
     symbol: SymbolId,
     default_meaning: SemanticMeaning,
@@ -1205,7 +1195,7 @@ pub fn get_intersecting_meaning_from_declarations(
     }
 
     let mut meaning = get_meaning_from_location(node);
-    let declarations = &symbols.sym(symbol).declarations;
+    let declarations = symbol.declarations();
     if declarations.is_empty() {
         return meaning;
     }
@@ -1214,7 +1204,7 @@ pub fn get_intersecting_meaning_from_declarations(
 
     // !!! TODO check if the port is correct and the for loop is needed
     let iteration = |mut m: SemanticMeaning| -> SemanticMeaning {
-        for &declaration in declarations.iter() {
+        for declaration in declarations {
             let declaration_meaning = get_meaning_from_declaration(declaration);
 
             if declaration_meaning.intersects(m) {
@@ -1273,13 +1263,12 @@ pub fn get_parent_symbols_of_property_access(
     if lhs_type.is_nil() {
         return Vec::new();
     }
-    let possible_symbols: Vec<TypeId> = if ch
-        .ty(lhs_type)
-        .flags
+    let possible_symbols: Vec<TypeId> = if lhs_type
+        .flags()
         .intersects(TypeFlags::UNION_OR_INTERSECTION)
     {
-        ch.ty(lhs_type).types().to_vec()
-    } else if ch.ty(lhs_type).symbol != ch.sym(symbol).parent {
+        lhs_type.types().to_vec()
+    } else if lhs_type.symbol() != symbol.parent() {
         vec![lhs_type]
     } else {
         Vec::new()
@@ -1287,11 +1276,10 @@ pub fn get_parent_symbols_of_property_access(
     possible_symbols
         .into_iter()
         .filter_map(|t| {
-            let t_symbol = ch.ty(t).symbol;
+            let t_symbol = t.symbol();
             if t_symbol.is_some()
-                && ch
-                    .sym(t_symbol)
-                    .flags
+                && t_symbol
+                    .flags()
                     .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
             {
                 return Some(t_symbol);
@@ -1309,51 +1297,47 @@ pub fn get_parent_symbols_of_property_access(
 //
 //	The value of previousIterationSymbol is undefined when the function is first called.
 //
-// PORT: `cb` gets the checker as its first argument, because this function
-// holds it (PORTING.md func params). The Go `recur` closure is the inner fn.
+// PORT: The Go `recur` closure is the inner fn.
 pub fn get_property_symbols_from_base_types(
     symbol: SymbolId,
     property_name: &str,
     checker: &mut Checker,
-    cb: &mut dyn FnMut(&mut Checker, SymbolId) -> SymbolId,
+    cb: &mut dyn FnMut(SymbolId) -> SymbolId,
 ) -> SymbolId {
     fn recur(
         symbol: SymbolId,
         property_name: &str,
         checker: &mut Checker,
-        cb: &mut dyn FnMut(&mut Checker, SymbolId) -> SymbolId,
+        cb: &mut dyn FnMut(SymbolId) -> SymbolId,
         seen: &mut FxHashSet<SymbolId>,
     ) -> SymbolId {
         // Use `addToSeen` to ensure we don't infinitely recurse in this situation:
         //      interface C extends C {
         //          /*findRef*/propName: string;
         //      }
-        if !checker
-            .sym(symbol)
-            .flags
+        if !symbol
+            .flags()
             .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
             || !seen.insert(symbol)
         {
             return SymbolId::NIL;
         }
-        let declarations: Vec<Node> = checker.sym(symbol).declarations.to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             for type_reference in get_all_super_type_nodes(declaration) {
                 let property_type = checker.get_type_at_location(type_reference);
-                if property_type.is_some() && checker.ty(property_type).symbol.is_some() {
+                if property_type.is_some() && property_type.symbol().is_some() {
                     // Visit the typeReference as well to see if it directly or indirectly uses that property
                     let property_symbol =
                         checker.get_property_of_type_exported(property_type, property_name);
                     if property_symbol.is_some() {
                         for root_symbol in checker.get_root_symbols(property_symbol) {
-                            let result = cb(checker, root_symbol);
+                            let result = cb(root_symbol);
                             if result.is_some() {
                                 return result;
                             }
                         }
                     }
-                    let property_type_symbol = checker.ty(property_type).symbol;
-                    let result = recur(property_type_symbol, property_name, checker, cb, seen);
+                    let result = recur(property_type.symbol(), property_name, checker, cb, seen);
                     if result.is_some() {
                         return result;
                     }
@@ -1384,8 +1368,7 @@ pub fn get_property_symbol_of_object_binding_pattern_without_property_name(
     symbol: SymbolId,
     checker: &mut Checker,
 ) -> SymbolId {
-    let binding_element =
-        get_declaration_of_kind(&checker.symbols, symbol, SyntaxKind::BindingElement);
+    let binding_element = get_declaration_of_kind(symbol, SyntaxKind::BindingElement);
     if binding_element.is_some() && is_object_binding_element_without_property_name(binding_element)
     {
         return get_property_symbol_from_binding_element(checker, binding_element);
@@ -1410,7 +1393,7 @@ pub fn get_target_label(reference_node: Node, label_name: &str) -> Node {
 
 // Go: ls/utilities.go:1022 skipConstraint
 pub fn skip_constraint(t: TypeId, type_checker: &mut Checker) -> TypeId {
-    if type_checker.ty(t).is_type_parameter() {
+    if t.is_type_parameter() {
         let c = type_checker.get_base_constraint_of_type_exported(t);
         if c.is_some() {
             return c;
@@ -1453,7 +1436,7 @@ impl CaseClauseTracker for CaseClauseTrackerState {
     fn add_value(&mut self, value: &TrackerAddValue) {
         match value {
             LiteralValue::String(v) => {
-                self.existing_strings.insert(v.clone());
+                self.existing_strings.insert(v.to_string());
             }
             LiteralValue::Number(v) => {
                 self.existing_numbers.insert(NumberKey::from(*v));
@@ -1469,7 +1452,7 @@ impl CaseClauseTracker for CaseClauseTrackerState {
     // Go: ls/utilities.go:1060 hasValue
     fn has_value(&self, value: &TrackerHasValue) -> bool {
         match value {
-            LiteralValue::String(v) => self.existing_strings.contains(v),
+            LiteralValue::String(v) => self.existing_strings.contains(v.as_str()),
             LiteralValue::Number(v) => {
                 // PORT: Go float `==` never matches NaN (see the struct).
                 !v.is_nan() && self.existing_numbers.contains(&NumberKey::from(*v))
@@ -1518,7 +1501,7 @@ pub fn new_case_clause_tracker(
             } else {
                 let symbol = type_checker.get_symbol_at_location_exported(clause.expression());
                 if symbol.is_some() {
-                    let value_declaration = type_checker.sym(symbol).value_declaration;
+                    let value_declaration = symbol.value_declaration();
                     if value_declaration.is_some() && is_enum_member(value_declaration) {
                         let enum_value = type_checker.get_constant_value(value_declaration);
                         if let Some(enum_value) = enum_value {
@@ -1562,18 +1545,10 @@ pub fn get_possible_generic_signatures(
     } else {
         c.get_signatures_of_type_exported(type_at_location, SignatureKind::CALL)
     };
-    // PORT: Go `s.TypeParameters() != nil`. A signature stores nil and a
-    // non-nil empty slice both as an empty `Vec`. `type_parameters_origin`
-    // is the Go slice identity, so an empty list with a nonzero origin is a
-    // non-nil empty slice (a non-generic class's `LocalTypeParameters()`).
-    // This needs `Checker::class_type_parameters_origin` to give an empty
-    // class list an origin; while it returns 0 the class case reads as nil.
     signatures
         .into_iter()
         .filter(|&s| {
-            let sig = c.sig(s);
-            (!sig.type_parameters().is_empty() || sig.type_parameters_origin != 0)
-                && sig.type_parameters().len() as i32 >= type_argument_count
+            !s.type_parameters().is_nil() && s.type_parameters().len() as i32 >= type_argument_count
         })
         .collect()
 }

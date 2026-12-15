@@ -211,7 +211,7 @@ impl ApiStabilityAnalysis {
         tp: &mut TypeParser<'_>,
         symbol: SymbolId,
     ) -> bool {
-        if symbol.is_nil() || tp.checker.sym(symbol).declarations.is_empty() {
+        if symbol.is_nil() || symbol.declarations().is_empty() {
             return false;
         }
         let mut subst = ApiStabilitySubstitution::default();
@@ -235,9 +235,8 @@ impl ApiStabilityAnalysis {
         if self.safety_budget_exhausted() {
             return false;
         }
-        let declarations = tp.checker.sym(symbol).declarations.to_vec();
         let mut s = self.new_safety_scan();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -307,9 +306,8 @@ impl ApiStabilityAnalysis {
         if self.safety_budget_exhausted() {
             return false;
         }
-        let declarations = tp.checker.sym(member).declarations.to_vec();
         let mut s = self.new_safety_scan();
-        for declaration in declarations {
+        for declaration in member.declarations() {
             if declaration.is_nil() || !api_stability_has_function_like_data(declaration) {
                 continue;
             }
@@ -368,9 +366,9 @@ impl ApiStabilityAnalysis {
         if symbol.is_nil() {
             return false;
         }
-        let flags = tp.checker.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::ALIAS) {
-            if has_alias_declaration(tp.checker, symbol) {
+            if has_alias_declaration(symbol) {
                 let target = api_stability_immediate_aliased_symbol(tp.checker, symbol);
                 if target.is_some() && target != symbol {
                     return self.declared_type_resolution_is_safe(tp, target);
@@ -392,7 +390,7 @@ impl ApiStabilityAnalysis {
         if self.safety_budget_exhausted() {
             return false;
         }
-        let declaration = api_stability_type_alias_declaration(tp.checker, symbol);
+        let declaration = api_stability_type_alias_declaration(symbol);
         if declaration.is_nil() {
             return false;
         }
@@ -429,9 +427,9 @@ impl ApiStabilityAnalysis {
         if signature.is_nil() {
             return false;
         }
-        let node = signature_return_type_node(tp.checker, signature);
+        let node = signature_return_type_node(signature);
         if node.is_nil() {
-            let declaration = tp.checker.sig(signature).declaration();
+            let declaration = signature.declaration();
             if declaration.is_nil() {
                 return false;
             }
@@ -496,7 +494,7 @@ impl ApiStabilityAnalysis {
         if declaration.is_nil() {
             return false;
         }
-        let symbol = tp.checker.ty(declaration).symbol();
+        let symbol = declaration.symbol();
         if symbol.is_nil() {
             return false;
         }
@@ -535,7 +533,7 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return false;
         }
-        if !tp.checker.ty(t).flags().intersects(TypeFlags::OBJECT) {
+        if !t.flags().intersects(TypeFlags::OBJECT) {
             return true;
         }
         let key = ApiStabilitySafetyVerdictKey {
@@ -791,12 +789,12 @@ impl ApiStabilitySafetyScan<'_> {
             return Unknown;
         }
         let arguments = node.type_argument_list();
-        let flags = tp.checker.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::TYPE_PARAMETER) {
             return self.type_parameter_reference(tp, symbol, subst, bindings, project);
         }
         if flags.intersects(SymbolFlags::ALIAS) {
-            if has_alias_declaration(tp.checker, symbol) {
+            if has_alias_declaration(symbol) {
                 let target = api_stability_immediate_aliased_symbol(tp.checker, symbol);
                 if target.is_some() && target != symbol {
                     return self
@@ -836,7 +834,7 @@ impl ApiStabilitySafetyScan<'_> {
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
         project: bool,
     ) -> ApiStabilitySafety {
-        let flags = tp.checker.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::TYPE_ALIAS) {
             return self.alias_application(tp, symbol, arguments, subst, bindings, project);
         }
@@ -879,7 +877,7 @@ impl ApiStabilitySafetyScan<'_> {
         subst: &ApiStabilitySubstitution,
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
     ) -> ApiStabilitySafety {
-        let defaults = safety_type_parameter_defaults(tp.checker, symbol);
+        let defaults = safety_type_parameter_defaults(symbol);
         let params = tp
             .checker
             .get_local_type_parameters_of_class_or_interface_or_type_alias_exported(symbol);
@@ -947,7 +945,7 @@ impl ApiStabilitySafetyScan<'_> {
         if parameter.is_nil() {
             return Unknown;
         }
-        let (argument, ok) = safety_binding_lookup(tp.checker, bindings, parameter);
+        let (argument, ok) = safety_binding_lookup(bindings, parameter);
         if ok {
             if argument.empty() {
                 return Unknown;
@@ -994,23 +992,21 @@ impl ApiStabilitySafetyScan<'_> {
 // Go: typeparser/api_stability_safety.go safetyBindingLookup
 /// safetyBindingLookup finds the binding of a declared type parameter in a
 /// binding chain.
-// PORT: Go reads `parameter.Symbol()` without a checker; here it takes `c`.
 pub fn safety_binding_lookup(
-    c: &Checker,
     bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
     parameter: TypeId,
 ) -> (ApiStabilitySafetyArg, bool) {
     if parameter.is_nil() {
         return (ApiStabilitySafetyArg::default(), false);
     }
-    let symbol = c.ty(parameter).symbol();
+    let symbol = parameter.symbol();
     let mut frame = bindings;
     while let Some(current) = frame {
         for (index, &candidate) in current.params.iter().enumerate() {
             if index >= current.args.len() {
                 continue;
             }
-            if candidate == parameter || symbol.is_some() && c.ty(candidate).symbol() == symbol {
+            if candidate == parameter || symbol.is_some() && candidate.symbol() == symbol {
                 return (current.args[index].clone(), true);
             }
         }
@@ -1036,7 +1032,7 @@ impl ApiStabilitySafetyScan<'_> {
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
         project: bool,
     ) -> ApiStabilitySafety {
-        let declaration = api_stability_type_alias_declaration(tp.checker, symbol);
+        let declaration = api_stability_type_alias_declaration(symbol);
         if declaration.is_nil() {
             return Unknown;
         }
@@ -1072,7 +1068,7 @@ impl ApiStabilitySafetyScan<'_> {
         // evaluates when it creates the application.
         let mut defaults = Vec::new();
         if !params.is_empty() {
-            let default_nodes = safety_type_parameter_defaults(tp.checker, symbol);
+            let default_nodes = safety_type_parameter_defaults(symbol);
             for (index, arg) in args.iter_mut().enumerate() {
                 if !arg.empty() {
                     continue;
@@ -1138,7 +1134,7 @@ impl ApiStabilitySafetyScan<'_> {
             return Unknown;
         }
         let t = non_distributed_parameter(tp.checker, t);
-        let flags = tp.checker.ty(t).flags();
+        let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             let (parameter, replaced) = self.mapped_parameter_value(tp, t, subst, bindings);
             if replaced {
@@ -1154,8 +1150,7 @@ impl ApiStabilitySafetyScan<'_> {
         }
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             let mut verdict = Safe;
-            let members = tp.checker.ty(t).types().to_vec();
-            for member in members {
+            for member in t.types() {
                 verdict = combine_safety(
                     verdict,
                     self.type_value(tp, member, subst, bindings, project),
@@ -1167,8 +1162,8 @@ impl ApiStabilitySafetyScan<'_> {
             return self.conditional_value(tp, t, subst, bindings, project);
         }
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let indexed = tp.checker.ty(t).as_indexed_access_type();
-            let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+            let indexed = t.as_indexed_access_type();
+            let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
             let verdict = self.type_value(tp, object_type, subst, bindings, true);
             return combine_safety(
                 verdict,
@@ -1176,25 +1171,24 @@ impl ApiStabilitySafetyScan<'_> {
             );
         }
         if flags.intersects(TypeFlags::INDEX) {
-            let target = tp.checker.ty(t).as_index_type().target;
+            let target = t.as_index_type().target();
             return self.type_value(tp, target, subst, bindings, true);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let mut verdict = Safe;
-            let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
-            for part in parts {
+            for part in t.as_template_literal_type().types() {
                 verdict =
                     combine_safety(verdict, self.type_value(tp, part, subst, bindings, project));
             }
             return verdict;
         }
         if flags.intersects(TypeFlags::STRING_MAPPING) {
-            let target = tp.checker.ty(t).as_string_mapping_type().target;
+            let target = t.as_string_mapping_type().target();
             return self.type_value(tp, target, subst, bindings, project);
         }
         if flags.intersects(TypeFlags::SUBSTITUTION) {
-            let substitution = tp.checker.ty(t).as_substitution_type();
-            let (base_type, constraint) = (substitution.base_type, substitution.constraint);
+            let substitution = t.as_substitution_type();
+            let (base_type, constraint) = (substitution.base_type(), substitution.constraint());
             let verdict = self.type_value(tp, base_type, subst, bindings, project);
             return combine_safety(
                 verdict,
@@ -1218,7 +1212,7 @@ impl ApiStabilitySafetyScan<'_> {
         subst: &ApiStabilitySubstitution,
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
     ) -> (TypeId, bool) {
-        let (argument, ok) = safety_binding_lookup(tp.checker, bindings, t);
+        let (argument, ok) = safety_binding_lookup(bindings, t);
         if ok {
             return (self.materialize_argument(tp, &argument), true);
         }
@@ -1241,12 +1235,7 @@ impl ApiStabilitySafetyScan<'_> {
         argument: &ApiStabilitySafetyArg,
     ) -> TypeId {
         if argument.t.is_some() {
-            if !tp
-                .checker
-                .ty(argument.t)
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-            {
+            if !argument.t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 return argument.t;
             }
             if self
@@ -1295,13 +1284,7 @@ impl ApiStabilitySafetyScan<'_> {
             let symbol = self
                 .a
                 .symbol_at_type_name_node(tp, argument.node.type_name());
-            if symbol.is_some()
-                && tp
-                    .checker
-                    .sym(symbol)
-                    .flags
-                    .intersects(SymbolFlags::TYPE_PARAMETER)
-            {
+            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                 self.a.note_materializing_symbol_read(
                     ApiStabilityMaterializationReadKind::DeclaredType,
                     symbol,
@@ -1401,7 +1384,7 @@ impl ApiStabilitySafetyScan<'_> {
         if self.relation_operands {
             return Unknown;
         }
-        let annotation = type_parameter_annotation_node(tp.checker, t, true);
+        let annotation = type_parameter_annotation_node(t, true);
         if annotation.is_nil() {
             return Safe;
         }
@@ -1418,7 +1401,7 @@ impl ApiStabilitySafetyScan<'_> {
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
         project: bool,
     ) -> ApiStabilitySafety {
-        let flags = tp.checker.ty(t).object_flags();
+        let flags = t.object_flags();
         if flags.intersects(ObjectFlags::REVERSE_MAPPED | ObjectFlags::EVOLVING_ARRAY) {
             return Safe;
         }
@@ -1426,7 +1409,7 @@ impl ApiStabilitySafetyScan<'_> {
             return self.mapped_value(tp, t, subst, bindings, project);
         }
         if flags.intersects(ObjectFlags::REFERENCE) {
-            let target = tp.checker.ty(t).target();
+            let target = t.target();
             if target.is_some() && target != t {
                 let arguments = checker_integration::get_resolved_type_arguments(tp.checker, t);
                 let mut verdict = Safe;
@@ -1450,7 +1433,7 @@ impl ApiStabilitySafetyScan<'_> {
                         ),
                     );
                 }
-                let target_symbol = tp.checker.ty(target).symbol();
+                let target_symbol = target.symbol();
                 return combine_safety(
                     verdict,
                     self.declaration_members(
@@ -1464,7 +1447,7 @@ impl ApiStabilitySafetyScan<'_> {
                 );
             }
         }
-        let symbol = tp.checker.ty(t).symbol();
+        let symbol = t.symbol();
         if symbol.is_nil() {
             return Safe;
         }
@@ -1508,8 +1491,8 @@ impl ApiStabilitySafetyScan<'_> {
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
         project: bool,
     ) -> ApiStabilitySafety {
-        let conditional = tp.checker.ty(t).as_conditional_type();
-        let (check, extends) = (conditional.check_type, conditional.extends_type);
+        let conditional = t.as_conditional_type();
+        let (check, extends) = (conditional.check_type(), conditional.extends_type());
         let check_safe = self.type_value(tp, check, subst, bindings, project);
         let extends_safe = self.type_value(tp, extends, subst, bindings, project);
         if check_safe != Safe || extends_safe != Safe {
@@ -1676,7 +1659,7 @@ impl ApiStabilitySafetyScan<'_> {
             // `any extends X ? A : B` evaluates to `A | B`.
             return BranchSelection::TRUE | BranchSelection::FALSE;
         }
-        if tp.checker.ty(check).flags().intersects(TypeFlags::NEVER) {
+        if check.flags().intersects(TypeFlags::NEVER) {
             // `never` is assignable to every target, and a distributive check over
             // `never` evaluates no branch at all. Scanning only the true branch is
             // sound for both outcomes and never authorizes the false branch.
@@ -1720,13 +1703,8 @@ impl ApiStabilitySafetyScan<'_> {
         if !operands_safe {
             return BranchSelection::UNKNOWN;
         }
-        let check_members = if tp.checker.ty(check).flags().intersects(TypeFlags::UNION) {
-            tp.checker.ty(check).types().to_vec()
-        } else {
-            vec![check]
-        };
         let mut selection = BranchSelection::NONE;
-        for member in check_members {
+        for member in check.distributed() {
             if tp.checker.is_type_assignable_to(member, extends) {
                 selection |= BranchSelection::TRUE;
             } else {
@@ -1791,7 +1769,7 @@ impl ApiStabilitySafetyScan<'_> {
         let original = t;
         let result = 'body: {
             let t = non_distributed_parameter(tp.checker, t);
-            let flags = tp.checker.ty(t).flags();
+            let flags = t.flags();
             if flags.intersects(TypeFlags::TYPE_PARAMETER) {
                 let (parameter, replaced) = self.mapped_parameter_value(tp, t, subst, bindings);
                 if replaced {
@@ -1807,18 +1785,13 @@ impl ApiStabilitySafetyScan<'_> {
                 break 'body true;
             }
             if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                let members = tp.checker.ty(t).types().to_vec();
-                for member in members {
+                for member in t.types() {
                     if self.contains_unbound_parameter(tp, member, subst, bindings, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::OBJECT)
-                && tp
-                    .checker
-                    .ty(t)
-                    .object_flags()
-                    .intersects(ObjectFlags::REFERENCE)
+                && t.object_flags().intersects(ObjectFlags::REFERENCE)
             {
                 for argument in checker_integration::get_resolved_type_arguments(tp.checker, t) {
                     if self.contains_unbound_parameter(tp, argument, subst, bindings, active) {
@@ -1826,13 +1799,13 @@ impl ApiStabilitySafetyScan<'_> {
                     }
                 }
             } else if flags.intersects(TypeFlags::CONDITIONAL) {
-                let conditional = tp.checker.ty(t).as_conditional_type();
-                let (check, extends) = (conditional.check_type, conditional.extends_type);
+                let conditional = t.as_conditional_type();
+                let (check, extends) = (conditional.check_type(), conditional.extends_type());
                 break 'body self.contains_unbound_parameter(tp, check, subst, bindings, active)
                     || self.contains_unbound_parameter(tp, extends, subst, bindings, active);
             } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let indexed = tp.checker.ty(t).as_indexed_access_type();
-                let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+                let indexed = t.as_indexed_access_type();
+                let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
                 break 'body self.contains_unbound_parameter(
                     tp,
                     object_type,
@@ -1842,11 +1815,10 @@ impl ApiStabilitySafetyScan<'_> {
                 ) || self
                     .contains_unbound_parameter(tp, index_type, subst, bindings, active);
             } else if flags.intersects(TypeFlags::INDEX) {
-                let target = tp.checker.ty(t).as_index_type().target;
+                let target = t.as_index_type().target();
                 break 'body self.contains_unbound_parameter(tp, target, subst, bindings, active);
             } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
-                for part in parts {
+                for part in t.as_template_literal_type().types() {
                     if self.contains_unbound_parameter(tp, part, subst, bindings, active) {
                         break 'body true;
                     }
@@ -1886,20 +1858,19 @@ impl ApiStabilitySafetyScan<'_> {
         let original = t;
         let result = 'body: {
             let t = non_distributed_parameter(tp.checker, t);
-            let flags = tp.checker.ty(t).flags();
+            let flags = t.flags();
             if flags.intersects(TypeFlags::TYPE_PARAMETER) {
                 let (_, replaced) = self.mapped_parameter_value(tp, t, subst, bindings);
                 break 'body replaced;
             }
             if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                let members = tp.checker.ty(t).types().to_vec();
-                for member in members {
+                for member in t.types() {
                     if self.contains_replaced_parameter(tp, member, subst, bindings, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::OBJECT) {
-                let object_flags = tp.checker.ty(t).object_flags();
+                let object_flags = t.object_flags();
                 if object_flags.intersects(ObjectFlags::REFERENCE) {
                     for argument in checker_integration::get_resolved_type_arguments(tp.checker, t)
                     {
@@ -1920,17 +1891,17 @@ impl ApiStabilitySafetyScan<'_> {
                 // of them is instantiated before the relation compares the operand,
                 // which the represented structure does not show, so the operand is
                 // refused.
-                let symbol = tp.checker.ty(t).symbol();
+                let symbol = t.symbol();
                 break 'body self
                     .raw_declarations_mention_replaced_parameter(tp, symbol, subst, bindings);
             } else if flags.intersects(TypeFlags::CONDITIONAL) {
-                let conditional = tp.checker.ty(t).as_conditional_type();
-                let (check, extends) = (conditional.check_type, conditional.extends_type);
+                let conditional = t.as_conditional_type();
+                let (check, extends) = (conditional.check_type(), conditional.extends_type());
                 break 'body self.contains_replaced_parameter(tp, check, subst, bindings, active)
                     || self.contains_replaced_parameter(tp, extends, subst, bindings, active);
             } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let indexed = tp.checker.ty(t).as_indexed_access_type();
-                let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+                let indexed = t.as_indexed_access_type();
+                let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
                 break 'body self.contains_replaced_parameter(
                     tp,
                     object_type,
@@ -1940,18 +1911,17 @@ impl ApiStabilitySafetyScan<'_> {
                 ) || self
                     .contains_replaced_parameter(tp, index_type, subst, bindings, active);
             } else if flags.intersects(TypeFlags::INDEX) {
-                let target = tp.checker.ty(t).as_index_type().target;
+                let target = t.as_index_type().target();
                 break 'body self.contains_replaced_parameter(tp, target, subst, bindings, active);
             } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
-                for part in parts {
+                for part in t.as_template_literal_type().types() {
                     if self.contains_replaced_parameter(tp, part, subst, bindings, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-                let substitution = tp.checker.ty(t).as_substitution_type();
-                let (base_type, constraint) = (substitution.base_type, substitution.constraint);
+                let substitution = t.as_substitution_type();
+                let (base_type, constraint) = (substitution.base_type(), substitution.constraint());
                 break 'body self
                     .contains_replaced_parameter(tp, base_type, subst, bindings, active)
                     || self.contains_replaced_parameter(tp, constraint, subst, bindings, active);
@@ -2009,13 +1979,7 @@ impl ApiStabilitySafetyScan<'_> {
                 SyntaxKind::InferType => break 'body false,
                 SyntaxKind::TypeReference => {
                     let symbol = self.a.symbol_at_type_name_node(tp, node.type_name());
-                    if symbol.is_some()
-                        && tp
-                            .checker
-                            .sym(symbol)
-                            .flags
-                            .intersects(SymbolFlags::TYPE_PARAMETER)
-                    {
+                    if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                         self.a.note_materializing_symbol_read(
                             ApiStabilityMaterializationReadKind::DeclaredType,
                             symbol,
@@ -2415,12 +2379,11 @@ impl ApiStabilitySafetyScan<'_> {
         subst: &ApiStabilitySubstitution,
         bindings: Option<&Rc<ApiStabilitySafetyBinding>>,
     ) -> bool {
-        if symbol.is_nil() || tp.checker.sym(symbol).declarations.is_empty() {
+        if symbol.is_nil() || symbol.declarations().is_empty() {
             return true;
         }
         let mut visiting = FxHashMap::default();
-        let declarations = tp.checker.sym(symbol).declarations.to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -2577,13 +2540,7 @@ impl ApiStabilitySafetyScan<'_> {
                 SyntaxKind::InferType => break 'body false,
                 SyntaxKind::TypeReference => {
                     let symbol = self.a.symbol_at_type_name_node(tp, node.type_name());
-                    if symbol.is_some()
-                        && tp
-                            .checker
-                            .sym(symbol)
-                            .flags
-                            .intersects(SymbolFlags::TYPE_PARAMETER)
-                    {
+                    if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                         self.a.note_materializing_symbol_read(
                             ApiStabilityMaterializationReadKind::DeclaredType,
                             symbol,
@@ -3073,8 +3030,7 @@ impl ApiStabilityAnalysis {
         if symbol.is_nil() {
             return false;
         }
-        let c = &*tp.checker;
-        for &declaration in &c.sym(symbol).declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -3093,8 +3049,7 @@ impl ApiStabilityAnalysis {
                     continue;
                 }
                 let member_symbol = member.symbol();
-                if member_symbol.is_some()
-                    && c.sym(member_symbol).name == INTERNAL_SYMBOL_NAME_COMPUTED
+                if member_symbol.is_some() && member_symbol.name() == INTERNAL_SYMBOL_NAME_COMPUTED
                 {
                     return true;
                 }
@@ -3164,7 +3119,7 @@ impl ApiStabilitySafetyScan<'_> {
         if target.is_nil() {
             return Unknown;
         }
-        let symbol = tp.checker.ty(target).symbol();
+        let symbol = target.symbol();
         if symbol.is_nil() {
             return Unknown;
         }
@@ -3226,8 +3181,7 @@ impl ApiStabilitySafetyScan<'_> {
         self.active_declarations.insert(symbol, true);
 
         let mut verdict = Safe;
-        let declarations = tp.checker.sym(symbol).declarations.to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -3292,8 +3246,7 @@ impl ApiStabilitySafetyScan<'_> {
             return Safe;
         }
         let mut verdict = Safe;
-        let declarations = tp.checker.sym(symbol).declarations.to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -3390,25 +3343,24 @@ impl ApiStabilitySafetyScan<'_> {
             return Unknown;
         }
         let t = non_distributed_parameter(tp.checker, t);
-        let flags = tp.checker.ty(t).flags();
+        let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             return self.constraint_safety(tp, t, subst, bindings, true);
         }
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             let mut verdict = Safe;
-            let members = tp.checker.ty(t).types().to_vec();
-            for member in members {
+            for member in t.types() {
                 verdict = combine_safety(verdict, self.member_table(tp, member, subst, bindings));
             }
             return verdict;
         }
         if flags.intersects(TypeFlags::OBJECT) {
-            let object_flags = tp.checker.ty(t).object_flags();
+            let object_flags = t.object_flags();
             if object_flags.intersects(ObjectFlags::MAPPED) {
                 return self.mapped_value(tp, t, subst, bindings, false);
             }
             if object_flags.intersects(ObjectFlags::REFERENCE) {
-                let target = tp.checker.ty(t).target();
+                let target = t.target();
                 if target.is_some() && target != t {
                     let mut verdict = Safe;
                     for argument in checker_integration::get_resolved_type_arguments(tp.checker, t)
@@ -3418,14 +3370,14 @@ impl ApiStabilitySafetyScan<'_> {
                             self.type_value(tp, argument, subst, bindings, false),
                         );
                     }
-                    let target_symbol = tp.checker.ty(target).symbol();
+                    let target_symbol = target.symbol();
                     return combine_safety(
                         verdict,
                         self.declaration_structure(tp, target_symbol, subst, bindings, false),
                     );
                 }
             }
-            let symbol = tp.checker.ty(t).symbol();
+            let symbol = t.symbol();
             if symbol.is_some() {
                 return self.declaration_structure(tp, symbol, subst, bindings, false);
             }
@@ -3457,8 +3409,7 @@ impl ApiStabilitySafetyScan<'_> {
         if materialized.is_some() {
             return self.type_value(tp, materialized, subst, bindings, project);
         }
-        let declarations = tp.checker.sym(symbol).declarations.to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if declaration.is_nil() {
                 continue;
             }
@@ -3490,7 +3441,7 @@ impl ApiStabilitySafetyScan<'_> {
 /// nonDistributedParameter normalizes a distributed conditional's cloned check
 /// parameter back to its declared binder.
 pub fn non_distributed_parameter(c: &Checker, t: TypeId) -> TypeId {
-    if t.is_nil() || !c.ty(t).flags().intersects(TypeFlags::TYPE_PARAMETER) {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         return t;
     }
     let normalized = checker_integration::get_non_distributed_type_parameter(c, t);
@@ -3504,12 +3455,11 @@ pub fn non_distributed_parameter(c: &Checker, t: TypeId) -> TypeId {
 /// safetyTypeParameterDefaults returns the declared default annotations of a
 /// symbol's type parameters, aligned with the symbol's local type parameter
 /// order.
-// PORT: Go reads `symbol.Declarations` without a checker; here it takes `c`.
-pub fn safety_type_parameter_defaults(c: &Checker, symbol: SymbolId) -> Vec<Node> {
+pub fn safety_type_parameter_defaults(symbol: SymbolId) -> Vec<Node> {
     if symbol.is_nil() {
         return Vec::new();
     }
-    for &declaration in &c.sym(symbol).declarations {
+    for &declaration in &symbol.declarations() {
         if declaration.is_nil() {
             continue;
         }

@@ -111,23 +111,18 @@ impl Checker {
     // Go: checker/relater.go:2830 getTypeOfPropertyInTypes
     // PERF (jsxname1): `name` is the property symbol's `Name`, so the
     // lookups compare name ids.
-    pub fn get_type_of_property_in_types(&mut self, types: &[TypeId], name: &Name) -> TypeId {
+    pub fn get_type_of_property_in_types(&mut self, types: &[TypeId], name: Name) -> TypeId {
         let mut prop_types: Vec<TypeId> = Vec::new();
         for &t in types {
-            let prop_type = self.get_type_of_property_in_type(t, name);
-            prop_types.push(prop_type);
+            prop_types.push(self.get_type_of_property_in_type(t, name));
         }
         self.get_union_type(&prop_types)
     }
 
     // Go: checker/relater.go:2838 getTypeOfPropertyInType
-    pub fn get_type_of_property_in_type(&mut self, t: TypeId, name: &Name) -> TypeId {
+    pub fn get_type_of_property_in_type(&mut self, t: TypeId, name: Name) -> TypeId {
         let t = self.get_apparent_type(t);
-        let prop = if self
-            .ty(t)
-            .flags
-            .intersects(TypeFlags::UNION_OR_INTERSECTION)
-        {
+        let prop = if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
             self.get_property_of_union_or_intersection_type_key(t, TableKey::Name(name), false)
         } else {
             self.get_property_of_object_type_key(t, TableKey::Name(name))
@@ -135,33 +130,33 @@ impl Checker {
         if prop.is_some() {
             return self.get_type_of_symbol(prop);
         }
-        let index_info = self.get_applicable_index_info_for_name(t, name);
+        let index_info = self.get_applicable_index_info_for_name(t, &name);
         if index_info.is_some() {
-            return self.index_info(index_info).value_type;
+            return index_info.value_type();
         }
         self.undefined_type
     }
 
     // Go: checker/relater.go:2856 shouldCheckAsExcessProperty
     pub fn should_check_as_excess_property(&self, prop: SymbolId, container: SymbolId) -> bool {
-        let prop_decl = self.sym(prop).value_declaration;
-        let container_decl = self.sym(container).value_declaration;
+        let prop_decl = prop.value_declaration();
+        let container_decl = container.value_declaration();
         prop_decl.is_some() && container_decl.is_some() && prop_decl.parent() == container_decl
     }
 
     // Go: checker/relater.go:2860 isIgnoredJsxProperty
     pub fn is_ignored_jsx_property(&self, source: TypeId, source_prop: SymbolId) -> bool {
-        self.ty(source)
-            .object_flags
+        source
+            .object_flags()
             .intersects(ObjectFlags::JSX_ATTRIBUTES)
-            && is_hyphenated_jsx_name(&self.sym(source_prop).name)
+            && is_hyphenated_jsx_name(&source_prop.name())
     }
 
     // Go: checker/relater.go:2864 isTypeSubsetOf
     pub fn is_type_subset_of(&mut self, source: TypeId, target: TypeId) -> bool {
         source == target
-            || self.ty(source).flags.intersects(TypeFlags::NEVER)
-            || self.ty(target).flags.intersects(TypeFlags::UNION)
+            || source.flags().intersects(TypeFlags::NEVER)
+            || target.flags().intersects(TypeFlags::UNION)
                 && self.is_type_subset_of_union(source, target)
     }
 
@@ -179,33 +174,32 @@ impl Checker {
     // Go's only caller is `isTypeSubsetOf` (from flow.go and relater.go:2754);
     // `removeSubtypes` (checker.go:26534) does not call it.
     pub fn is_type_subset_of_union(&mut self, source: TypeId, target: TypeId) -> bool {
-        if self.ty(source).flags.intersects(TypeFlags::UNION) {
-            let n = self.ty(source).types().len();
-            let m = self.ty(target).types().len();
+        if source.flags().intersects(TypeFlags::UNION) {
+            let (sources, targets) = (source.types(), target.types());
+            let (n, m) = (sources.len(), targets.len());
             // About the number of comparisons (n searches of log2(m) steps).
             let work = n * (usize::BITS - m.leading_zeros()) as usize;
             let keep = work >= UNION_SUBSET_MEMO_MIN;
             if keep && let Some(&answer) = self.union_subset_answers.get(&(source, target)) {
                 return answer;
             }
-            let (sources, targets) = (self.ty(source).types(), self.ty(target).types());
             // The entries cost about one comparison per type.
             let answer = if work >= 4 * (n + m) {
-                self.contains_types_by_entries(targets, sources)
+                self.contains_types_by_entries(&targets, &sources)
             } else {
-                sources.iter().all(|&t| self.contains_type(targets, t))
+                sources.iter().all(|&t| self.contains_type(&targets, t))
             };
             if keep {
                 self.union_subset_answers.insert((source, target), answer);
             }
             return answer;
         }
-        if self.ty(source).flags.intersects(TypeFlags::ENUM_LIKE)
+        if source.flags().intersects(TypeFlags::ENUM_LIKE)
             && self.get_base_type_of_enum_like_type(source) == target
         {
             return true;
         }
-        self.contains_type(self.ty(target).types(), source)
+        self.contains_type(&target.types(), source)
     }
 
     // Go: checker/relater.go:2883 unionOrIntersectionRelatedTo
@@ -221,35 +215,32 @@ impl Checker {
         // Note that these checks are specifically ordered to produce correct results. In particular,
         // we need to deconstruct unions before intersections (because unions are always at the top),
         // and we need to handle "each" relations before "some" relations for the same kind of type.
-        if self.ty(source).flags.intersects(TypeFlags::UNION) {
-            if self.ty(target).flags.intersects(TypeFlags::UNION) {
+        if source.flags().intersects(TypeFlags::UNION) {
+            if target.flags().intersects(TypeFlags::UNION) {
                 // Intersections of union types are normalized into unions of intersection types, and such normalized
                 // unions can get very large and expensive to relate. The following fast path checks if the source union
                 // originated in an intersection. If so, and if that intersection contains the target type, then we know
                 // the result to be true (for any two types A and B, A & B is related to both A and B).
-                let source_origin = self.ty(source).as_union_type().origin;
+                let source_origin = source.as_union_type().origin();
                 if source_origin.is_some()
-                    && self
-                        .ty(source_origin)
-                        .flags
-                        .intersects(TypeFlags::INTERSECTION)
-                    && self.ty(target).alias.is_some()
-                    && self.ty(source_origin).types().contains(&target)
+                    && source_origin.flags().intersects(TypeFlags::INTERSECTION)
+                    && target.alias().is_some()
+                    && source_origin.types().contains(&target)
                 {
                     return Ternary::TRUE;
                 }
                 // Similarly, in unions of unions the we preserve the original list of unions. This original list is often
                 // much shorter than the normalized result, so we scan it in the following fast path.
-                let target_origin = self.ty(target).as_union_type().origin;
+                let target_origin = target.as_union_type().origin();
                 if target_origin.is_some()
-                    && self.ty(target_origin).flags.intersects(TypeFlags::UNION)
-                    && self.ty(source).alias.is_some()
-                    && self.ty(target_origin).types().contains(&source)
+                    && target_origin.flags().intersects(TypeFlags::UNION)
+                    && source.alias().is_some()
+                    && target_origin.types().contains(&source)
                 {
                     return Ternary::TRUE;
                 }
             }
-            let source_is_primitive = self.ty(source).flags.intersects(TypeFlags::PRIMITIVE);
+            let source_is_primitive = source.flags().intersects(TypeFlags::PRIMITIVE);
             if relation_is(r, RelationKind::Comparable) {
                 return self.some_type_related_to_type(
                     r,
@@ -267,11 +258,11 @@ impl Checker {
                 intersection_state,
             );
         }
-        if self.ty(target).flags.intersects(TypeFlags::UNION) {
+        if target.flags().intersects(TypeFlags::UNION) {
             let regular_source = self.get_regular_type_of_object_literal(source);
             let report = report_errors
-                && !self.ty(source).flags.intersects(TypeFlags::PRIMITIVE)
-                && !self.ty(target).flags.intersects(TypeFlags::PRIMITIVE);
+                && !source.flags().intersects(TypeFlags::PRIMITIVE)
+                && !target.flags().intersects(TypeFlags::PRIMITIVE);
             return self.type_related_to_some_type(
                 r,
                 regular_source,
@@ -280,7 +271,7 @@ impl Checker {
                 intersection_state,
             );
         }
-        if self.ty(target).flags.intersects(TypeFlags::INTERSECTION) {
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
             return self.type_related_to_each_type(
                 r,
                 source,
@@ -295,15 +286,15 @@ impl Checker {
         // parameter 'T extends 1 | 2', the intersection 'T & 1' should be reduced to '1' such that it doesn't
         // appear to be comparable to '2'.
         if relation_is(r, RelationKind::Comparable)
-            && self.ty(target).flags.intersects(TypeFlags::PRIMITIVE)
+            && target.flags().intersects(TypeFlags::PRIMITIVE)
         {
             // PORT: Go `core.SameMap` returns the original slice when no element
             // changes, and `core.Same` then compares slice identity. Element-wise
             // equality with the original list gives the same answer.
-            let source_types = self.ty(source).types_list();
+            let source_types = source.types();
             let mut constraints: Vec<TypeId> = Vec::with_capacity(source_types.len());
-            for &t in &source_types {
-                if self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+            for t in source_types {
+                if t.flags().intersects(TypeFlags::INSTANTIABLE) {
                     let constraint = self.get_base_constraint_of_type(t);
                     if constraint.is_some() {
                         constraints.push(constraint);
@@ -316,10 +307,10 @@ impl Checker {
             }
             if constraints[..] != source_types[..] {
                 source = self.get_intersection_type(&constraints);
-                if self.ty(source).flags.intersects(TypeFlags::NEVER) {
+                if source.flags().intersects(TypeFlags::NEVER) {
                     return Ternary::FALSE;
                 }
-                if !self.ty(source).flags.intersects(TypeFlags::INTERSECTION) {
+                if !source.flags().intersects(TypeFlags::INTERSECTION) {
                     let result = self.is_related_to(
                         r,
                         source,
@@ -362,20 +353,18 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if self.ty(source).flags.intersects(TypeFlags::UNION)
-            && self.contains_type(self.ty(source).types(), target)
+        let source_types = source.types();
+        if source.flags().intersects(TypeFlags::UNION) && self.contains_type(&source_types, target)
         {
             return Ternary::TRUE;
         }
-        let n = self.ty(source).types().len();
-        for i in 0..n {
-            let t = self.type_at(source, i);
+        for (i, t) in source_types.into_iter().enumerate() {
             let related = self.is_related_to_ex(
                 r,
                 t,
                 target,
                 RecursionFlags::SOURCE,
-                report_errors && i == n - 1,
+                report_errors && i == source_types.len() - 1,
                 None, /*headMessage*/
                 intersection_state,
             );
@@ -396,23 +385,18 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
-        // PORT: both constituent lists are read in place (`type_at`); they
-        // never change once the types exist.
-        let source_count = self.ty(source).types().len();
+        let source_types = source.types();
         // We strip `undefined` from the target if the `source` trivially doesn't contain it for our correspondence-checking fastpath
         // since `undefined` is frequently added by optionality and would otherwise spoil a potentially useful correspondence
         let stripped_target = self.get_undefined_stripped_target_if_needed(r, source, target);
-        let stripped_is_union = self.ty(stripped_target).flags.intersects(TypeFlags::UNION);
-        let stripped_count = if stripped_is_union {
-            self.ty(stripped_target).types().len()
-        } else {
-            0
-        };
-        for i in 0..source_count {
-            let source_type = self.type_at(source, i);
-            if stripped_is_union
-                && source_count >= stripped_count
-                && source_count % stripped_count == 0
+        let mut stripped_types: List<TypeId> = List::NIL;
+        if stripped_target.flags().intersects(TypeFlags::UNION) {
+            stripped_types = stripped_target.types();
+        }
+        for (i, source_type) in source_types.into_iter().enumerate() {
+            if stripped_target.flags().intersects(TypeFlags::UNION)
+                && source_types.len() >= stripped_types.len()
+                && source_types.len() % stripped_types.len() == 0
             {
                 // many unions are mappings of one another; in such cases, simply comparing members at the same index can shortcut the comparison
                 // such unions will have identical lengths, and their corresponding elements will match up. Another common scenario is where a large
@@ -422,7 +406,7 @@ impl Checker {
                 let related = self.is_related_to_ex(
                     r,
                     source_type,
-                    self.type_at(stripped_target, i % stripped_count),
+                    stripped_types[i % stripped_types.len()],
                     RecursionFlags::BOTH,
                     false, /*reportErrors*/
                     None,  /*headMessage*/
@@ -457,16 +441,10 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> TypeId {
-        if self.ty(source).flags.intersects(TypeFlags::UNION)
-            && self.ty(target).flags.intersects(TypeFlags::UNION)
-            && !self
-                .ty(self.ty(source).types()[0])
-                .flags
-                .intersects(TypeFlags::UNDEFINED)
-            && self
-                .ty(self.ty(target).types()[0])
-                .flags
-                .intersects(TypeFlags::UNDEFINED)
+        if source.flags().intersects(TypeFlags::UNION)
+            && target.flags().intersects(TypeFlags::UNION)
+            && !source.types()[0].flags().intersects(TypeFlags::UNDEFINED)
+            && target.types()[0].flags().intersects(TypeFlags::UNDEFINED)
         {
             return self.extract_types_of_kind(target, !TypeFlags::UNDEFINED);
         }
@@ -482,15 +460,15 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if self.ty(target).flags.intersects(TypeFlags::UNION) {
-            if self.contains_type(self.ty(target).types(), source) {
+        let target_types = target.types();
+        if target.flags().intersects(TypeFlags::UNION) {
+            if self.contains_type(&target_types, source) {
                 return Ternary::TRUE;
             }
-            let source_flags = self.ty(source).flags;
+            let source_flags = source.flags();
             if !relation_is(r, RelationKind::Comparable)
-                && self
-                    .ty(target)
-                    .object_flags
+                && target
+                    .object_flags()
                     .intersects(ObjectFlags::PRIMITIVE_UNION)
                 && !source_flags.intersects(TypeFlags::ENUM_LITERAL)
                 && (source_flags.intersects(
@@ -507,13 +485,11 @@ impl Checker {
                 // numeric enum literals with the same value. Similarly, we exclude enum literal types because
                 // identically named enum types are related (see isEnumTypeRelatedTo). We exclude the comparable
                 // relation in entirety because it needs to be checked in both directions.
-                let alternate_form = {
-                    let literal = self.ty(source).as_literal_type();
-                    if source == literal.regular_type {
-                        literal.fresh_type
-                    } else {
-                        literal.regular_type
-                    }
+                let literal = source.as_literal_type();
+                let alternate_form = if source == literal.regular_type() {
+                    literal.fresh_type()
+                } else {
+                    literal.regular_type()
                 };
                 let primitive = if source_flags.intersects(TypeFlags::STRING_LITERAL) {
                     self.string_type
@@ -524,9 +500,8 @@ impl Checker {
                 } else {
                     TypeId::NIL
                 };
-                let target_types = self.ty(target).types();
-                if primitive.is_some() && self.contains_type(target_types, primitive)
-                    || alternate_form.is_some() && self.contains_type(target_types, alternate_form)
+                if primitive.is_some() && self.contains_type(&target_types, primitive)
+                    || alternate_form.is_some() && self.contains_type(&target_types, alternate_form)
                 {
                     return Ternary::TRUE;
                 }
@@ -548,8 +523,7 @@ impl Checker {
                 }
             }
         }
-        for i in 0..self.ty(target).types().len() {
-            let t = self.type_at(target, i);
+        for t in target_types {
             let related = self.is_related_to_ex(
                 r,
                 source,
@@ -595,8 +569,7 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
-        for i in 0..self.ty(target).types().len() {
-            let target_type = self.type_at(target, i);
+        for target_type in target.types() {
             let related = self.is_related_to_ex(
                 r,
                 source,
@@ -622,8 +595,7 @@ impl Checker {
         target: TypeId,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
-        for i in 0..self.ty(source).types().len() {
-            let source_type = self.type_at(source, i);
+        for source_type in source.types() {
             let related = self.type_related_to_some_type(
                 r,
                 source_type,
@@ -930,21 +902,20 @@ impl Checker {
             // needs to have its constraint hoisted into an intersection with said type parameter, this way
             // the type param can be compared with itself in the target (with the influence of its constraint to match other parts)
             // For example, if `T extends 1 | 2` and `U extends 2 | 3` and we compare `T & U` to `T & U & (1 | 2 | 3)`
-            let source_flags = self.ty(source).flags;
-            let target_flags = self.ty(target).flags;
+            let source_flags = source.flags();
+            let target_flags = target.flags();
             if result == Ternary::FALSE
                 && (source_flags.intersects(TypeFlags::INTERSECTION)
                     || source_flags.intersects(TypeFlags::TYPE_PARAMETER)
                         && target_flags.intersects(TypeFlags::UNION))
             {
-                let source_types: SharedList<TypeId> =
-                    if source_flags.intersects(TypeFlags::INTERSECTION) {
-                        self.ty(source).types_list()
-                    } else {
-                        vec![source].into()
-                    };
+                let source_types: &[TypeId] = if source_flags.intersects(TypeFlags::INTERSECTION) {
+                    &source.types()
+                } else {
+                    &[source]
+                };
                 let constraint = self.get_effective_constraint_of_intersection(
-                    &source_types,
+                    source_types,
                     target_flags.intersects(TypeFlags::UNION),
                 );
                 if constraint.is_some()
@@ -988,10 +959,7 @@ impl Checker {
                 );
                 if result != Ternary::FALSE
                     && self.is_object_literal_type(source)
-                    && self
-                        .ty(source)
-                        .object_flags
-                        .intersects(ObjectFlags::FRESH_LITERAL)
+                    && source.object_flags().intersects(ObjectFlags::FRESH_LITERAL)
                 {
                     result &= self.index_signatures_related_to(
                         r,
@@ -1038,18 +1006,14 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> bool {
-        if !self.ty(source).flags.intersects(TypeFlags::INTERSECTION) {
+        if !source.flags().intersects(TypeFlags::INTERSECTION) {
             return false;
         }
         let apparent = self.get_apparent_type(source);
-        self.ty(apparent)
-            .flags
-            .intersects(TypeFlags::STRUCTURED_TYPE)
-            && !self.ty(source).types().iter().any(|&t| {
+        apparent.flags().intersects(TypeFlags::STRUCTURED_TYPE)
+            && !source.types().iter().any(|&t| {
                 t == target
-                    || self
-                        .ty(t)
-                        .object_flags
+                    || t.object_flags()
                         .intersects(ObjectFlags::NON_INFERRABLE_TYPE)
             })
     }
@@ -1070,8 +1034,8 @@ impl Checker {
         let save_error_state = self.get_error_state(r);
         // PORT: the Go closure `relateVariances` is the free fn `relate_variances`.
         let is_identity = relation_is(r, RelationKind::Identity);
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if is_identity {
             // We've already checked that source.flags and target.flags are identical
             if source_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
@@ -1081,36 +1045,30 @@ impl Checker {
                 }
                 return result;
             } else if source_flags.intersects(TypeFlags::INDEX) {
-                let s = self.ty(source).target();
-                let t = self.ty(target).target();
                 return self.is_related_to(
                     r,
-                    s,
-                    t,
+                    source.target(),
+                    target.target(),
                     RecursionFlags::BOTH,
                     false, /*reportErrors*/
                 );
             } else if source_flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let (s_obj, s_idx) = {
-                    let d = self.ty(source).as_indexed_access_type();
-                    (d.object_type, d.index_type)
-                };
-                let (t_obj, t_idx) = {
-                    let d = self.ty(target).as_indexed_access_type();
-                    (d.object_type, d.index_type)
-                };
+                let (s, t) = (
+                    source.as_indexed_access_type(),
+                    target.as_indexed_access_type(),
+                );
                 result = self.is_related_to(
                     r,
-                    s_obj,
-                    t_obj,
+                    s.object_type(),
+                    t.object_type(),
                     RecursionFlags::BOTH,
                     false, /*reportErrors*/
                 );
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         r,
-                        s_idx,
-                        t_idx,
+                        s.index_type(),
+                        t.index_type(),
                         RecursionFlags::BOTH,
                         false, /*reportErrors*/
                     );
@@ -1119,35 +1077,20 @@ impl Checker {
                     }
                 }
             } else if source_flags.intersects(TypeFlags::CONDITIONAL) {
-                let (s_dist, s_check, s_extends) = {
-                    let d = self.ty(source).as_conditional_type();
-                    (
-                        d.root.borrow().is_distributive,
-                        d.check_type,
-                        d.extends_type,
-                    )
-                };
-                let (t_dist, t_check, t_extends) = {
-                    let d = self.ty(target).as_conditional_type();
-                    (
-                        d.root.borrow().is_distributive,
-                        d.check_type,
-                        d.extends_type,
-                    )
-                };
-                if s_dist == t_dist {
+                let (s, t) = (source.as_conditional_type(), target.as_conditional_type());
+                if s.root().is_distributive() == t.root().is_distributive() {
                     result = self.is_related_to(
                         r,
-                        s_check,
-                        t_check,
+                        s.check_type(),
+                        t.check_type(),
                         RecursionFlags::BOTH,
                         false, /*reportErrors*/
                     );
                     if result != Ternary::FALSE {
                         result &= self.is_related_to(
                             r,
-                            s_extends,
-                            t_extends,
+                            s.extends_type(),
+                            t.extends_type(),
                             RecursionFlags::BOTH,
                             false, /*reportErrors*/
                         );
@@ -1179,26 +1122,19 @@ impl Checker {
                     }
                 }
             } else if source_flags.intersects(TypeFlags::SUBSTITUTION) {
-                let (s_base, s_constraint) = {
-                    let d = self.ty(source).as_substitution_type();
-                    (d.base_type, d.constraint)
-                };
-                let (t_base, t_constraint) = {
-                    let d = self.ty(target).as_substitution_type();
-                    (d.base_type, d.constraint)
-                };
+                let (s, t) = (source.as_substitution_type(), target.as_substitution_type());
                 result = self.is_related_to(
                     r,
-                    s_base,
-                    t_base,
+                    s.base_type(),
+                    t.base_type(),
                     RecursionFlags::BOTH,
                     false, /*reportErrors*/
                 );
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         r,
-                        s_constraint,
-                        t_constraint,
+                        s.constraint(),
+                        t.constraint(),
                         RecursionFlags::BOTH,
                         false, /*reportErrors*/
                     );
@@ -1207,18 +1143,14 @@ impl Checker {
                     }
                 }
             } else if source_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let (s_texts, s_types) = {
-                    let d = self.ty(source).as_template_literal_type();
-                    (d.texts.clone(), d.types.clone())
-                };
-                let (t_texts, t_types) = {
-                    let d = self.ty(target).as_template_literal_type();
-                    (d.texts.clone(), d.types.clone())
-                };
-                if s_texts == t_texts {
+                let (s, t) = (
+                    source.as_template_literal_type(),
+                    target.as_template_literal_type(),
+                );
+                if *s.texts() == *t.texts() {
                     result = Ternary::TRUE;
-                    for (i, &source_type) in s_types.iter().enumerate() {
-                        let target_type = t_types[i];
+                    for (i, source_type) in s.types().into_iter().enumerate() {
+                        let target_type = t.types()[i];
                         result &= self.is_related_to(
                             r,
                             source_type,
@@ -1233,13 +1165,11 @@ impl Checker {
                     return result;
                 }
             } else if source_flags.intersects(TypeFlags::STRING_MAPPING) {
-                if self.ty(source).symbol == self.ty(target).symbol {
-                    let s = self.ty(source).as_string_mapping_type().target;
-                    let t = self.ty(target).as_string_mapping_type().target;
+                if source.symbol() == target.symbol() {
                     return self.is_related_to(
                         r,
-                        s,
-                        t,
+                        source.as_string_mapping_type().target(),
+                        target.as_string_mapping_type().target(),
                         RecursionFlags::BOTH,
                         false, /*reportErrors*/
                     );
@@ -1280,57 +1210,60 @@ impl Checker {
         // We limit alias variance probing to only object and conditional types since their alias behavior
         // is more predictable than other, interned types, which may or may not have an alias depending on
         // the order in which things were checked.
-        let source_alias = self.ty(source).alias.clone();
-        let target_alias = self.ty(target).alias.clone();
-        if let (Some(sa), Some(ta)) = (&source_alias, &target_alias) {
-            if source_flags.intersects(TypeFlags::OBJECT | TypeFlags::CONDITIONAL)
-                && !sa.type_arguments.is_empty()
-                && sa.symbol == ta.symbol
-                && !(self.is_marker_type(source) || self.is_marker_type(target))
-            {
-                let variances = self.get_alias_variances(sa.symbol);
-                if variances.is_empty() {
-                    return Ternary::UNKNOWN;
-                }
-                let params = self.type_alias_links.get(sa.symbol).type_parameters.clone();
-                let min_params = self.get_min_type_argument_count(&params);
-                let node_is_in_js_file = is_in_js_file(self.sym(sa.symbol).value_declaration);
-                let source_types = self.fill_missing_type_arguments(
-                    &sa.type_arguments,
-                    &params,
-                    min_params,
-                    node_is_in_js_file,
-                );
-                let target_types = self.fill_missing_type_arguments(
-                    &ta.type_arguments,
-                    &params,
-                    min_params,
-                    node_is_in_js_file,
-                );
-                let (variance_result, ok) = relate_variances(
-                    self,
-                    r,
-                    &source_types,
-                    &target_types,
-                    &variances,
-                    intersection_state,
-                    report_errors,
-                    &save_error_state,
-                    &mut result,
-                    &mut variance_check_failed,
-                    &mut original_error_chain,
-                );
-                if ok {
-                    return variance_result;
-                }
+        let source_alias = source.alias();
+        let target_alias = target.alias();
+        if source_flags.intersects(TypeFlags::OBJECT | TypeFlags::CONDITIONAL)
+            && source_alias.is_some()
+            && !source_alias.type_arguments().is_empty()
+            && target_alias.is_some()
+            && source_alias.symbol() == target_alias.symbol()
+            && !(self.is_marker_type(source) || self.is_marker_type(target))
+        {
+            let variances = self.get_alias_variances(source_alias.symbol());
+            if variances.is_empty() {
+                return Ternary::UNKNOWN;
+            }
+            let params = self
+                .type_alias_links
+                .get(source_alias.symbol())
+                .type_parameters;
+            let min_params = self.get_min_type_argument_count(&params);
+            let node_is_in_js_file = is_in_js_file(source_alias.symbol().value_declaration());
+            let source_types = self.fill_missing_type_arguments(
+                &source_alias.type_arguments(),
+                &params,
+                min_params,
+                node_is_in_js_file,
+            );
+            let target_types = self.fill_missing_type_arguments(
+                &target_alias.type_arguments(),
+                &params,
+                min_params,
+                node_is_in_js_file,
+            );
+            let (variance_result, ok) = relate_variances(
+                self,
+                r,
+                &source_types,
+                &target_types,
+                &variances,
+                intersection_state,
+                report_errors,
+                &save_error_state,
+                &mut result,
+                &mut variance_check_failed,
+                &mut original_error_chain,
+            );
+            if ok {
+                return variance_result;
             }
         }
         // For a generic type T and a type U that is assignable to T, [...U] is assignable to T, U is assignable to readonly [...T],
         // and U is assignable to [...T] when U is constrained to a mutable array or tuple type.
         if self.is_single_element_generic_tuple_type(source)
-            && !self.target_tuple_type(source).readonly
+            && !source.target_tuple_type().readonly()
         {
-            let first = self.type_arguments_of(source)[0];
+            let first = self.get_type_arguments(source)[0];
             result = self.is_related_to(
                 r,
                 first,
@@ -1343,13 +1276,13 @@ impl Checker {
             }
         }
         if self.is_single_element_generic_tuple_type(target) && {
-            let readonly = self.target_tuple_type(target).readonly;
+            let readonly = target.target_tuple_type().readonly();
             readonly || {
                 let base = self.get_base_constraint_or_type(source);
                 self.is_mutable_array_or_tuple(base)
             }
         } {
-            let first = self.type_arguments_of(target)[0];
+            let first = self.get_type_arguments(target)[0];
             result = self.is_related_to(
                 r,
                 source,
@@ -1363,13 +1296,8 @@ impl Checker {
         }
         if target_flags.intersects(TypeFlags::TYPE_PARAMETER) {
             // A source type { [P in Q]: X } is related to a target type T if keyof T is related to Q and X is related to T[Q].
-            if self.ty(source).object_flags.intersects(ObjectFlags::MAPPED)
-                && self
-                    .ty(source)
-                    .as_mapped_type()
-                    .declaration()
-                    .name_type()
-                    .is_nil()
+            if source.object_flags().intersects(ObjectFlags::MAPPED)
+                && source.as_mapped_type().declaration().name_type().is_nil()
                 && {
                     let index_type = self.get_index_type(target);
                     let constraint_type = self.get_constraint_type_from_mapped_type(source);
@@ -1403,8 +1331,8 @@ impl Checker {
                 // unless one extends the other. (Remember: comparability is mostly bidirectional!)
                 let constraint = self.get_constraint_of_type_parameter(source);
                 if constraint.is_some()
-                    && self.some_type(constraint, &mut |c: &mut Checker, t: TypeId| {
-                        c.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER)
+                    && self.some_type(constraint, &mut |_c: &mut Checker, t: TypeId| {
+                        t.flags().intersects(TypeFlags::TYPE_PARAMETER)
                     })
                 {
                     return self.is_related_to(
@@ -1421,18 +1349,25 @@ impl Checker {
             if source_flags.intersects(TypeFlags::INDEXED_ACCESS) {
                 // Relate components directly before falling back to constraint relationships
                 // A type S[K] is related to a type T[J] if S is related to T and K is related to J.
-                let (s_obj, s_idx) = {
-                    let d = self.ty(source).as_indexed_access_type();
-                    (d.object_type, d.index_type)
-                };
-                let (t_obj, t_idx) = {
-                    let d = self.ty(target).as_indexed_access_type();
-                    (d.object_type, d.index_type)
-                };
-                result = self.is_related_to(r, s_obj, t_obj, RecursionFlags::BOTH, report_errors);
+                let (s, t) = (
+                    source.as_indexed_access_type(),
+                    target.as_indexed_access_type(),
+                );
+                result = self.is_related_to(
+                    r,
+                    s.object_type(),
+                    t.object_type(),
+                    RecursionFlags::BOTH,
+                    report_errors,
+                );
                 if result != Ternary::FALSE {
-                    result &=
-                        self.is_related_to(r, s_idx, t_idx, RecursionFlags::BOTH, report_errors);
+                    result &= self.is_related_to(
+                        r,
+                        s.index_type(),
+                        t.index_type(),
+                        RecursionFlags::BOTH,
+                        report_errors,
+                    );
                 }
                 if result != Ternary::FALSE {
                     return result;
@@ -1445,10 +1380,8 @@ impl Checker {
             // constraint of T[K] for writing.
             if relation_is(r, RelationKind::Assignable) || relation_is(r, RelationKind::Comparable)
             {
-                let (object_type, index_type) = {
-                    let d = self.ty(target).as_indexed_access_type();
-                    (d.object_type, d.index_type)
-                };
+                let object_type = target.as_indexed_access_type().object_type();
+                let index_type = target.as_indexed_access_type().index_type();
                 let base_object_type = self.get_base_constraint_or_type(object_type);
                 let base_index_type = self.get_base_constraint_or_type(index_type);
                 if !self.is_generic_object_type(base_object_type)
@@ -1465,7 +1398,7 @@ impl Checker {
                         base_index_type,
                         access_flags,
                         Node::NIL,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     if constraint.is_some() {
                         if report_errors && original_error_chain.is_some() {
@@ -1501,17 +1434,13 @@ impl Checker {
                 original_error_chain = None;
             }
         } else if target_flags.intersects(TypeFlags::INDEX) {
-            let (target_type, target_index_flags) = {
-                let d = self.ty(target).as_index_type();
-                (d.target, d.index_flags)
-            };
+            let target_type = target.as_index_type().target();
             // A keyof S is related to a keyof T if T is related to S.
             if source_flags.intersects(TypeFlags::INDEX) {
-                let s_target = self.ty(source).as_index_type().target;
                 result = self.is_related_to(
                     r,
                     target_type,
-                    s_target,
+                    source.as_index_type().target(),
                     RecursionFlags::BOTH,
                     false, /*reportErrors*/
                 );
@@ -1544,7 +1473,7 @@ impl Checker {
                     // related to other types.
                     let index_type = self.get_index_type_ex(
                         constraint,
-                        target_index_flags | IndexFlags::NO_REDUCIBLE_CHECK,
+                        target.as_index_type().index_flags() | IndexFlags::NO_REDUCIBLE_CHECK,
                     );
                     if self.is_related_to(
                         r,
@@ -1603,28 +1532,24 @@ impl Checker {
             if nested {
                 return Ternary::MAYBE;
             }
-            let (c_root, c_check_type, c_extends_type) = {
-                let c = self.ty(target).as_conditional_type();
-                (c.root.clone(), c.check_type, c.extends_type)
-            };
+            let c = target.as_conditional_type();
             // We check for a relationship to a conditional type target only when the conditional type has no
             // 'infer' positions, is not distributive or is distributive but doesn't reference the check type
             // parameter in either of the result types, and the source isn't an instantiation of the same
             // conditional type (as happens when computing variance).
-            // PORT: Go `inferTypeParameters == nil`; an empty Vec stands for nil.
-            let no_infer = c_root.borrow().infer_type_parameters.is_empty();
-            if no_infer
-                && !self.is_distribution_dependent(&c_root)
+            // PORT: Go `inferTypeParameters == nil`; an empty list stands for nil.
+            if c.root().infer_type_parameters().is_empty()
+                && !self.is_distribution_dependent(c.root())
                 && !(source_flags.intersects(TypeFlags::CONDITIONAL)
-                    && Rc::ptr_eq(&self.ty(source).as_conditional_type().root, &c_root))
+                    && source.as_conditional_type().root() == c.root())
             {
                 // Check if the conditional is always true or always false but still deferred for distribution purposes.
-                let permissive_check = self.get_permissive_instantiation(c_check_type);
-                let permissive_extends = self.get_permissive_instantiation(c_extends_type);
+                let permissive_check = self.get_permissive_instantiation(c.check_type());
+                let permissive_extends = self.get_permissive_instantiation(c.extends_type());
                 let skip_true = !self.is_type_assignable_to(permissive_check, permissive_extends);
                 let skip_false = !skip_true && {
-                    let restrictive_check = self.get_restrictive_instantiation(c_check_type);
-                    let restrictive_extends = self.get_restrictive_instantiation(c_extends_type);
+                    let restrictive_check = self.get_restrictive_instantiation(c.check_type());
+                    let restrictive_extends = self.get_restrictive_instantiation(c.extends_type());
                     self.is_type_assignable_to(restrictive_check, restrictive_extends)
                 };
                 // TODO: Find a nice way to include potential conditional type breakdowns in error output, if they seem good (they usually don't)
@@ -1665,11 +1590,7 @@ impl Checker {
         } else if target_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             if source_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
                 if relation_is(r, RelationKind::Comparable) {
-                    let unrelated = self.template_literal_types_definitely_unrelated(
-                        self.ty(source).as_template_literal_type(),
-                        self.ty(target).as_template_literal_type(),
-                    );
-                    if unrelated {
+                    if self.template_literal_types_definitely_unrelated(source, target) {
                         return Ternary::FALSE;
                     }
                     return Ternary::TRUE;
@@ -1679,21 +1600,18 @@ impl Checker {
                 let report_unreliable_mapper = self.report_unreliable_mapper;
                 self.instantiate_type(source, report_unreliable_mapper);
             }
-            // PORT: the target data is cloned so the checker is not borrowed during the call.
             // PERF (perffu1): most pairs fail Go's first test, which makes no
-            // type, so the clone comes after it.
-            if !self.template_literal_match_fails_early(source, target) {
-                let target_template = self.ty(target).as_template_literal_type().clone();
-                let rr = r.clone();
-                if self.is_type_matched_by_template_literal_type(
+            // type, so it comes first.
+            if !self.template_literal_match_fails_early(source, target)
+                && self.is_type_matched_by_template_literal_type(
                     source,
-                    &target_template,
+                    target,
                     &mut |c: &mut Checker, s: TypeId, t: TypeId, report_errors: bool| {
-                        c.is_related_to_worker(&rr, s, t, report_errors)
+                        c.is_related_to_worker(r, s, t, report_errors)
                     },
-                ) {
-                    return Ternary::TRUE;
-                }
+                )
+            {
+                return Ternary::TRUE;
             }
         } else if target_flags.intersects(TypeFlags::STRING_MAPPING) {
             if !source_flags.intersects(TypeFlags::STRING_MAPPING) {
@@ -1703,32 +1621,19 @@ impl Checker {
             }
         } else if self.is_generic_mapped_type(target) && !relation_is(r, RelationKind::Identity) {
             // Check if source type `S` is related to target type `{ [P in Q]: T }` or `{ [P in Q as R]: T}`.
-            let keys_remapped = self
-                .ty(target)
-                .as_mapped_type()
-                .declaration()
-                .name_type()
-                .is_some();
+            let keys_remapped = target.as_mapped_type().declaration().name_type().is_some();
             let template_type = self.get_template_type_from_mapped_type(target);
             let modifiers = self.get_mapped_type_modifiers(target);
             if !modifiers.intersects(MappedTypeModifiers::EXCLUDE_OPTIONAL) {
                 // If the mapped type has shape `{ [P in Q]: T[P] }`,
                 // source `S` is related to target if `T` = `S`, i.e. `S` is related to `{ [P in Q]: S[P] }`.
                 if !keys_remapped
-                    && self
-                        .ty(template_type)
-                        .flags
-                        .intersects(TypeFlags::INDEXED_ACCESS)
+                    && template_type.flags().intersects(TypeFlags::INDEXED_ACCESS)
+                    && template_type.as_indexed_access_type().object_type() == source
+                    && template_type.as_indexed_access_type().index_type()
+                        == self.get_type_parameter_from_mapped_type(target)
                 {
-                    let (tt_obj, tt_idx) = {
-                        let d = self.ty(template_type).as_indexed_access_type();
-                        (d.object_type, d.index_type)
-                    };
-                    if tt_obj == source
-                        && tt_idx == self.get_type_parameter_from_mapped_type(target)
-                    {
-                        return Ternary::TRUE;
-                    }
+                    return Ternary::TRUE;
                 }
                 if !self.is_generic_mapped_type(source) {
                     // If target has shape `{ [P in Q as R]: T}`, then its keys have type `R`.
@@ -1753,9 +1658,8 @@ impl Checker {
                     // A source type `S` is related to a target type `{ [P in Q]?: T }` if some constituent `Q'` of `Q` is related to `keyof S` and `S[Q']` is related to `T`.
                     // A source type `S` is related to a target type `{ [P in Q as R]?: T }` if some constituent `R'` of `R` is related to `keyof S` and `S[R']` is related to `T`.
                     if include_optional
-                        && !self
-                            .ty(filtered_by_applicability)
-                            .flags
+                        && !filtered_by_applicability
+                            .flags()
                             .intersects(TypeFlags::NEVER)
                         || !include_optional
                             && self.is_related_to(
@@ -1772,29 +1676,17 @@ impl Checker {
                         // to avoid creating the (potentially very large) number of new intermediate types made by manufacturing `S[P]`.
                         let non_null_component =
                             self.extract_types_of_kind(template_type, !TypeFlags::NULLABLE);
-                        let non_null_indexed = {
-                            let nn = self.ty(non_null_component);
-                            if nn.flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                                let d = nn.as_indexed_access_type();
-                                Some((d.object_type, d.index_type))
-                            } else {
-                                None
-                            }
-                        };
-                        let fast_path_object = match non_null_indexed {
-                            Some((nn_obj, nn_idx))
-                                if !keys_remapped && nn_idx == type_parameter =>
-                            {
-                                nn_obj
-                            }
-                            _ => TypeId::NIL,
-                        };
-                        if fast_path_object.is_some() {
-                            let nn_obj = fast_path_object;
+                        if !keys_remapped
+                            && non_null_component
+                                .flags()
+                                .intersects(TypeFlags::INDEXED_ACCESS)
+                            && non_null_component.as_indexed_access_type().index_type()
+                                == type_parameter
+                        {
                             result = self.is_related_to(
                                 r,
                                 source,
-                                nn_obj,
+                                non_null_component.as_indexed_access_type().object_type(),
                                 RecursionFlags::TARGET,
                                 report_errors,
                             );
@@ -1885,13 +1777,13 @@ impl Checker {
                 if self.is_mapped_type_generic_indexed_access(source) {
                     // For an indexed access type { [P in K]: E}[X], above we have already explored an instantiation of E with X
                     // substituted for P. We also want to explore type { [P in K]: E }[C], where C is the constraint of X.
-                    let (s_obj, s_idx) = {
-                        let d = self.ty(source).as_indexed_access_type();
-                        (d.object_type, d.index_type)
-                    };
-                    let index_constraint = self.get_constraint_of_type(s_idx);
+                    let index_constraint =
+                        self.get_constraint_of_type(source.as_indexed_access_type().index_type());
                     if index_constraint.is_some() {
-                        let indexed = self.get_indexed_access_type(s_obj, index_constraint);
+                        let indexed = self.get_indexed_access_type(
+                            source.as_indexed_access_type().object_type(),
+                            index_constraint,
+                        );
                         result = self.is_related_to(
                             r,
                             indexed,
@@ -1906,15 +1798,10 @@ impl Checker {
                 }
             }
         } else if source_flags.intersects(TypeFlags::INDEX) {
-            let (s_target, s_index_flags) = {
-                let d = self.ty(source).as_index_type();
-                (d.target, d.index_flags)
-            };
-            let is_deferred_mapped_index = self.should_defer_index_type(s_target, s_index_flags)
-                && self
-                    .ty(s_target)
-                    .object_flags
-                    .intersects(ObjectFlags::MAPPED);
+            let mapped_type = source.as_index_type().target();
+            let is_deferred_mapped_index = self
+                .should_defer_index_type(mapped_type, source.as_index_type().index_flags())
+                && mapped_type.object_flags().intersects(ObjectFlags::MAPPED);
             let string_number_symbol_type = self.string_number_symbol_type;
             result = self.is_related_to(
                 r,
@@ -1927,7 +1814,6 @@ impl Checker {
                 return result;
             }
             if is_deferred_mapped_index {
-                let mapped_type = s_target;
                 let name_type = self.get_name_type_from_mapped_type(mapped_type);
                 // Unlike on the target side, on the source side we do *not* include the generic part of the `nameType`, since that comes from a
                 // (potentially anonymous) mapped type local type parameter, so that'd never assign outside the mapped type body, but we still want to
@@ -1972,18 +1858,11 @@ impl Checker {
                 // Two conditional types 'T1 extends U1 ? X1 : Y1' and 'T2 extends U2 ? X2 : Y2' are related if
                 // one of T1 and T2 is related to the other, U1 and U2 are identical types, X1 is related to X2,
                 // and Y1 is related to Y2.
-                let (source_params, mut source_extends, s_check) = {
-                    let d = self.ty(source).as_conditional_type();
-                    (
-                        d.root.borrow().infer_type_parameters.clone(),
-                        d.extends_type,
-                        d.check_type,
-                    )
-                };
-                let (t_extends, t_check) = {
-                    let d = self.ty(target).as_conditional_type();
-                    (d.extends_type, d.check_type)
-                };
+                let source_params = source.as_conditional_type().root().infer_type_parameters();
+                let mut source_extends = source.as_conditional_type().extends_type();
+                let target_extends = target.as_conditional_type().extends_type();
+                let source_check = source.as_conditional_type().check_type();
+                let target_check = target.as_conditional_type().check_type();
                 let mut mapper = MapperId::NIL;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
@@ -2005,7 +1884,7 @@ impl Checker {
                     );
                     self.infer_types(
                         ctx,
-                        t_extends,
+                        target_extends,
                         source_extends,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
@@ -2014,11 +1893,21 @@ impl Checker {
                     source_extends = self.instantiate_type(source_extends, ctx_mapper);
                     mapper = ctx_mapper;
                 }
-                if self.is_type_identical_to(source_extends, t_extends)
-                    && (self.is_related_to(r, s_check, t_check, RecursionFlags::BOTH, false)
-                        != Ternary::FALSE
-                        || self.is_related_to(r, t_check, s_check, RecursionFlags::BOTH, false)
-                            != Ternary::FALSE)
+                if self.is_type_identical_to(source_extends, target_extends)
+                    && (self.is_related_to(
+                        r,
+                        source_check,
+                        target_check,
+                        RecursionFlags::BOTH,
+                        false,
+                    ) != Ternary::FALSE
+                        || self.is_related_to(
+                            r,
+                            target_check,
+                            source_check,
+                            RecursionFlags::BOTH,
+                            false,
+                        ) != Ternary::FALSE)
                 {
                     let s_true = self.get_true_type_from_conditional_type(source);
                     let s_true = self.instantiate_type(s_true, mapper);
@@ -2097,12 +1986,16 @@ impl Checker {
             }
         } else if source_flags.intersects(TypeFlags::STRING_MAPPING) {
             if target_flags.intersects(TypeFlags::STRING_MAPPING) {
-                if self.ty(source).symbol != self.ty(target).symbol {
+                if source.symbol() != target.symbol() {
                     return Ternary::FALSE;
                 }
-                let s = self.ty(source).as_string_mapping_type().target;
-                let t = self.ty(target).as_string_mapping_type().target;
-                result = self.is_related_to(r, s, t, RecursionFlags::BOTH, report_errors);
+                result = self.is_related_to(
+                    r,
+                    source.as_string_mapping_type().target(),
+                    target.as_string_mapping_type().target(),
+                    RecursionFlags::BOTH,
+                    report_errors,
+                );
                 if result != Ternary::FALSE {
                     return result;
                 }
@@ -2146,12 +2039,12 @@ impl Checker {
                 return Ternary::FALSE;
             }
             // PORT: `source` may have changed above, so its flags are read again.
-            let source_flags = self.ty(source).flags;
-            let source_object_flags = self.ty(source).object_flags;
-            let target_object_flags = self.ty(target).object_flags;
+            let source_flags = source.flags();
+            let source_object_flags = source.object_flags();
+            let target_object_flags = target.object_flags();
             if source_object_flags.intersects(ObjectFlags::REFERENCE)
                 && target_object_flags.intersects(ObjectFlags::REFERENCE)
-                && self.ty(source).target() == self.ty(target).target()
+                && source.target() == target.target()
                 && !self.is_tuple_type(source)
                 && !self.is_marker_type(source)
                 && !self.is_marker_type(target)
@@ -2164,8 +2057,7 @@ impl Checker {
                 // We have type references to the same generic type, and the type references are not marker
                 // type references (which are intended by be compared structurally). Obtain the variance
                 // information for the type parameters and relate the type arguments accordingly.
-                let source_target = self.ty(source).target();
-                let variances = self.get_variances(source_target);
+                let variances = self.get_variances(source.target());
                 // We return Ternary.Maybe for a recursive invocation of getVariances (signaled by emptyArray). This
                 // effectively means we measure variance only from type parameter occurrences that aren't nested in
                 // recursive instantiations of the generic type.
@@ -2305,11 +2197,7 @@ impl Checker {
                     target,
                     TypeFlags::OBJECT | TypeFlags::INTERSECTION | TypeFlags::SUBSTITUTION,
                 );
-                if self
-                    .ty(object_only_target)
-                    .flags
-                    .intersects(TypeFlags::UNION)
-                {
+                if object_only_target.flags().intersects(TypeFlags::UNION) {
                     let result =
                         self.type_related_to_discriminated_type(r, source, object_only_target);
                     if result != Ternary::FALSE {
@@ -2357,7 +2245,7 @@ mod union_subset_tests {
             let unions: Vec<TypeId> = types
                 .iter()
                 .copied()
-                .filter(|&t| c.ty(t).flags.intersects(TypeFlags::UNION))
+                .filter(|&t| t.flags().intersects(TypeFlags::UNION))
                 .collect();
             let [big, half, other, few, obj, huge, most] = unions[..] else {
                 panic!("{} unions", unions.len());
@@ -2365,12 +2253,11 @@ mod union_subset_tests {
             for round in 0..2 {
                 for &s in &unions {
                     for &t in &unions {
-                        let targets = c.ty(t).types();
-                        let go = c
-                            .ty(s)
+                        let targets = t.types();
+                        let go = s
                             .types()
                             .iter()
-                            .all(|&m| c.search_union_types(targets, m).1);
+                            .all(|&m| c.search_union_types(&targets, m).1);
                         assert_eq!(c.is_type_subset_of_union(s, t), go, "round {round}");
                     }
                 }
