@@ -31,7 +31,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
   --probe TSC --switches NAME,NAME=VALUE,..
                   finds the cause of each difference: a build of our tsc in which an environment variable turns one
                   suspect part off. The signature is then the first switch without the difference, and only 3 programs
-                  of it are cut down, so a known cause does not hide the others
+                  of it are cut down, so a known cause does not hide the others. NAME+ keeps the kind of difference in
+                  the signature. A switch with FAST in its name is only for the fast modes
 
 Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
 --fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
@@ -2030,7 +2031,7 @@ PRETTY = re.compile(r"^(?:(.+?):(\d+):(\d+) - )?(error|warning|message) TS(\d+):
 STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
-PRIVATE = re.compile(rb"#\d+@#")  # the id of the class in the inner name of a private member: another number in ours (known)
+PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
 GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
@@ -2081,13 +2082,13 @@ class Lab:
         a.cpu, a.rss = use.ru_utime + use.ru_stime, use.ru_maxrss // 1024
         self.runs[which] += 1
         self.cpu[which] += a.cpu
-        read = lambda fd: PRIVATE.sub(b"#n@#", os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
+        read = lambda fd: PRIVATE.sub(b"n", os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
         out = self.dir / "out"
         if out.is_dir():
             for d, _, names in os.walk(out):
                 for n in names:
-                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"#n@#", Path(d, n).read_bytes())
+                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"n", Path(d, n).read_bytes())
             shutil.rmtree(out)
         a.state = "ok"
         if late:
@@ -2105,15 +2106,16 @@ class Lab:
             env = {"GOPORT_FAST_SPLIT": f"random:{seed}", **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
 
-    def causes(self, program, mode, seed, go, keys, all_=False):
+    def causes(self, program, mode, seed, go, keys, all_=False, times=None):
         """The switches of the probe binary that make the difference go away (the first one, or `all_`)."""
-        found, times = [], 3 if mode in ("fast", "split") else 1
+        found, times = [], times or (3 if mode in ("fast", "split") else 1)
+        limit = min(60, max(5, 40 * go.wall)) if any(k.startswith("hang") for k in keys) else None
         for switch in self.switches if "probe" in self.bins else ():
-            name, _, value = switch.partition("=")
-            if name.startswith(("FAST_", "GOPORT_FAST")) and mode not in ("fast", "split"):
+            name, _, value = switch.rstrip("+").partition("=")
+            if "FAST" in name and mode not in ("fast", "split"):
                 continue
             for _ in range(times):
-                our = self.ask("probe", program, mode, seed, env={name: value or "1"})
+                our = self.ask("probe", program, mode, seed, limit, {name: value or "1"})
                 if keys & {short(k) for k, _, _ in compare(go, our)}:
                     break
             else:
@@ -2274,13 +2276,14 @@ def parser_errors(go):
 
 
 class Reducer:
-    def __init__(self, lab, program, mode, seed, keys, with_main, go, seconds=150):
+    def __init__(self, lab, program, mode, seed, keys, with_main, go, seconds=150, tries=1):
         self.lab, self.program, self.mode, self.seed = lab, program, mode, seed
         self.broken = bool(parser_errors(go))  # a program without syntax errors stays so
         self.keys = {short(k) for k in keys}
         self.with_main = with_main  # main gives Go's answer, and it must stay so
         self.end, self.tests = time.time() + seconds, 0
-        self.limit = 20 if any(k.startswith("hang") for k in keys) else 60
+        self.hang = any(k.startswith("hang") for k in keys)
+        self.tries = tries  # more than one for a difference that comes and goes
 
     def spend(self):
         return time.time() < self.end and self.tests < 1500
@@ -2290,9 +2293,13 @@ class Reducer:
         mode = mode or self.mode
         self.tests += 1
         self.lab.write(program)
-        our = self.lab.ask("ours", program, mode, self.seed, self.limit)
         go = self.lab.ask("go", program, mode, self.seed, 10)
-        if go.state != "ok" or not self.broken and parser_errors(go) or not {short(k) for k, _, _ in compare(go, our)} & self.keys:
+        if go.state != "ok":
+            return False
+        limit = min(20, max(3, 30 * go.wall)) if self.hang else 60
+        if not self.broken and parser_errors(go) or not any(
+                {short(k) for k, _, _ in compare(go, self.lab.ask("ours", program, mode, self.seed, limit))} & self.keys
+                for _ in range(self.tries)):
             return False
         if self.with_main:
             main = self.lab.ask("main", program, mode, self.seed, 10)
@@ -2496,7 +2503,7 @@ class Fuzz:
             r = rng.random()
             if r < 0.65:
                 args = ["--extendedDiagnostics"]
-            elif r < 0.75:
+            elif r < 0.8:
                 args = ["--generateTrace", "out/trace"]
         if rng.random() < 0.15:
             args = [*args, "--pretty"]
@@ -2635,6 +2642,8 @@ class Fuzz:
         self.part += 1
         seed = rng.randrange(1 << 30)
         lab, st = self.lab, self.stats
+        if {"incremental", "composite"} & set(program.options):  # known: ours prints the counts of new checkers then
+            program.args = [a for a in program.args if a != "--extendedDiagnostics"]
         lab.write(program)
         go = lab.ask("go", program, mode)
         st["programs"] += 1
@@ -2670,14 +2679,15 @@ class Fuzz:
         st, lab = self.stats, self.lab
         st["raw differences"] += 1
         # Go again: what changes between two runs of Go is not a difference of ours.
-        moving = set()
-        # The counts and the trace of a program without a check pass (after a syntax error) can depend on which checker
-        # emits first: up to 40 runs, until Go gives our answer.
-        soft = all(k.startswith(("count", "trace", "exit")) or k.startswith("file") and ".trace" in short(k) for k, _, _ in found)
-        for n in range(40 if soft and mode != "single" else 4):
+        moving, cause = set(), ""
+        for n in range(60):
             again = lab.ask("go", program, mode)
             moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == "ok" else {short(k) for k, _, _ in found}
             if n >= 3 and moving >= {short(k) for k, _, _ in found}:
+                break
+            if n == 3 and our.state == "ok":
+                cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
+            if n >= 3 and (cause or our.state != "ok"):
                 break
         if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
             found = left
@@ -2705,8 +2715,9 @@ class Fuzz:
             else:
                 found = [f for f in found if short(f[0]) not in old]
         st[state] += 1
-        cause = ""
-        if state in ("new", "old") and found[0][0] not in ("crash", "hang"):
+        if state == "ours-unstable":
+            cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}, times=12))
+        elif our.state != "ok":
             cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
         self.save(program, mode, seed, found, state, go, cause)
 
@@ -2715,17 +2726,20 @@ class Fuzz:
         rank = lambda f: (f[0].startswith(("count", "exit", "trace")), f[0].startswith("count"), f[0].endswith(".map"))
         found = sorted(found, key=rank)
         key = found[0][0]
-        sig = f"{state} [{cause}]" if cause else f"{state} {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
+        sig = f"{state} [{cause.rstrip('+')}]" if cause else state
+        if not cause or cause.endswith("+"):
+            sig += f" {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
         count = self.count(sig)
         id_ = f"{self.args.seed}-{self.block}-{self.part}"
         rec = {"id": id_, "state": state, "sig": sig, "cause": cause, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
                "kind": self.kind, "seed": seed, "detail": found[0][2][:1500], "n": count}
         if count <= 40:
             (self.out / "raw" / f"{id_}.ts").write_bytes(encode(program.text(mode, f"split={seed}")))
-        limit = 3 if cause or state == "old" else 8
+        limit = 3 if cause or state != "new" else 8
         other_line = key != short(key) and not parser_errors(go) and count <= 200 and not cause and self.count(f"{state} {key}") == 1
-        if state in ("new", "old") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
-            r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go)
+        if state in ("new", "old", "ours-unstable") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
+            r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go,
+                        tries=8 if state == "ours-unstable" else 1)
             small = r.run({f for k, f, _ in found if k == key})
             self.lab.write(small)
             go, our = self.lab.ask("go", small, r.mode), self.lab.ask("ours", small, r.mode, seed)
