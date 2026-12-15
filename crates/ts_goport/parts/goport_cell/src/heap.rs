@@ -123,11 +123,13 @@ mod region {
         16 << 30
     };
 
-    /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
+    /// Linux: 1.5 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
     /// 32-bit displacement holds it, so it costs no instruction on x86-64.
+    /// The start must be free: `rr` has a page at 1.75 GiB, and valgrind has
+    /// its code at 1.375 GiB.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub const BASE: usize = 7 << 28;
+    pub const BASE: usize = 3 << 29;
     /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
     /// mapped files at a random place in the first TiB, and images near 128
     /// TiB. Without a bit that a handle also has, the compiler takes more
@@ -595,8 +597,9 @@ impl Region {
             };
             let first = ((at - region::base()) / PAGE) as u32;
             if first != self.mapped {
-                // Go on after it.
-                give_pages(self.next, self.mapped - self.next);
+                // Go on after it. The pages before it keep their `TAIL`.
+                let left = self.mapped - self.next;
+                give_pages(self.next, left.saturating_sub(TAIL));
                 self.next = first;
             }
             self.mapped = first + n;
@@ -782,6 +785,13 @@ pub mod raw {
     pub fn or32(h: u32, offset: usize, bits: u32) {
         debug_assert!(h > EMPTY, "write to a nil object");
         at32(h, offset).fetch_or(bits, Ordering::Release);
+    }
+
+    /// Clears `bits` in a word of `or32`.
+    #[inline(always)]
+    pub fn clear32(h: u32, offset: usize, bits: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).fetch_and(!bits, Ordering::Release);
     }
 
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
@@ -1396,11 +1406,15 @@ mod region_tests {
         assert_eq!(region::map(at, RUN as usize * PAGE, false), Some(at));
         raw::store64(other * PAGE_UNITS, 0, 7);
         let heap = Bump::new();
-        // Each list takes 2 MiB of the region.
+        // Each list takes 2 MiB of the region, or pages that another test
+        // gave back.
         let items: Vec<u32> = (0..300_000).collect();
-        let lists: Vec<_> = (0..64).map(|_| List::new(&heap, &items)).collect();
+        let mut lists = Vec::new();
+        while REGION.with(|region| region.next) <= other + RUN {
+            assert!(lists.len() < 1024, "the region does not go on");
+            lists.push(List::new(&heap, &items));
+        }
         assert!(lists.iter().all(|list| **list == *items));
-        assert!(REGION.with(|region| region.next) > other + RUN);
         assert_eq!(raw::load64(other * PAGE_UNITS, 0), 7);
         assert_eq!(raw::load64(other * PAGE_UNITS, 8), 0);
     }

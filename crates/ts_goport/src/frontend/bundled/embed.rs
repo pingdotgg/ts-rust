@@ -14,7 +14,7 @@
 
 use crate::frontend::prelude::*;
 #[cfg(not(target_family = "wasm"))]
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 use std::time::SystemTime;
 
 // Go: embed.go:14 embedded
@@ -246,7 +246,8 @@ fn embedded_contents(rest: &str) -> Option<&'static str> {
 /// them all.
 #[cfg(target_family = "wasm")]
 fn lib_texts() -> &'static [&'static str] {
-    static TEXTS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    static TEXTS: goport_cell::once::OnceLock<Vec<&'static str>> =
+        goport_cell::once::OnceLock::new();
     TEXTS.get_or_init(|| {
         let pack = crate::unlzma::unlzma(include_bytes!(concat!(env!("OUT_DIR"), "/libs.lzma")));
         let mut texts: &str = super::blanks::put_blanks(&pack, COMMENTS).leak();

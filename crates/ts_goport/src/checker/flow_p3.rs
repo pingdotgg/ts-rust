@@ -1011,6 +1011,8 @@ impl Checker {
     // Go: checker/flow.go:2513 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
         self.note_flow_effect();
+        // A later lookup can give another answer, so no memo keeps this one.
+        lazy::touch();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
@@ -1043,11 +1045,10 @@ impl Checker {
                     }
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    // A lookup that still runs can come here again and give another
-                    // answer, which counts.
-                    if reachable && self.effects_lookups == 0 && !self.flow_bit.is_empty() {
-                        flow.set_flags(flow.flags() | self.flow_bit);
-                    } else {
+                    // This lookup can start another one for the same node, with
+                    // another answer. As in Go, the last answer counts.
+                    flow.set_reachable(self.flow_bit, reachable);
+                    if !reachable || self.flow_bit.is_empty() {
                         self.flow_node_reachable.insert(flow, reachable);
                     }
                     return reachable;

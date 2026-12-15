@@ -1132,6 +1132,8 @@ impl Checker {
             .intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED))
         {
             node_links.set_flags(node_links.flags() | NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            // The values can be seen one by one.
+            self.infer_memo.open();
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1149,6 +1151,7 @@ impl Checker {
                 }
                 previous = member;
             }
+            self.infer_memo.close();
         }
     }
 

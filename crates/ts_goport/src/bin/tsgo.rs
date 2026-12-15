@@ -152,7 +152,8 @@ fn main() -> MainResult {
 /// memory. With 4 KiB pages that unmap takes about 50 ms for effect (1.3 GB);
 /// with huge pages it takes about 4 ms, less than a second process costs
 /// (about 1 ms on query check). So by default the worker runs only when
-/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false).
+/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false), and
+/// when something reaps the worker (`orphans_are_reaped`).
 /// `GOPORT_LAUNCH=0` never starts a worker and `GOPORT_LAUNCH=1` always
 /// does. None when this process runs the work: it is a worker, no worker is
 /// wanted, `--lsp`, `--api` or watch mode (`long_running`: they end on
@@ -171,7 +172,7 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let wanted = match std::env::var_os("GOPORT_LAUNCH") {
         Some(v) if v == "0" => false,
         Some(v) if v == "1" => true,
-        _ => !huge_pages,
+        _ => !huge_pages && ts_goport::alloc::orphans_are_reaped(),
     };
     if !wanted || worker().is_some() || long_running() {
         return None;
@@ -218,12 +219,12 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let pid = rustix::process::Pid::from_child(&worker);
     let _ = std::thread::Builder::new()
         .name("worker-exit".to_string())
-        .spawn(move || {
+        .spawn(ts_goport::core::thread_main(move || {
             use rustix::process::{WaitId, WaitIdOptions, waitid};
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
             while let Err(rustix::io::Errno::INTR) = waitid(WaitId::Pid(pid), options) {}
             drop(write);
-        });
+        }));
     let mut code = [0; 4];
     if std::fs::File::from(read).read_exact(&mut code).is_ok() {
         return Some(i32::from_le_bytes(code));
@@ -277,7 +278,7 @@ fn long_running() -> bool {
 #[cfg(target_os = "linux")]
 fn worker() -> Option<Worker> {
     use rustix::process::{Signal, getpid, getppid, kill_process, set_parent_process_death_signal};
-    static WORKER: std::sync::OnceLock<Option<Worker>> = std::sync::OnceLock::new();
+    static WORKER: goport_cell::once::OnceLock<Option<Worker>> = goport_cell::once::OnceLock::new();
     *WORKER.get_or_init(|| {
         let arg0 = std::env::args_os().next()?;
         let rest = arg0
@@ -362,7 +363,7 @@ fn hup_ignored() -> bool {
 /// later calls use its result. All false without the file.
 #[cfg(target_os = "linux")]
 fn own_status() -> OwnStatus {
-    static STATUS: std::sync::OnceLock<OwnStatus> = std::sync::OnceLock::new();
+    static STATUS: goport_cell::once::OnceLock<OwnStatus> = goport_cell::once::OnceLock::new();
     *STATUS.get_or_init(|| {
         let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
             return OwnStatus::default();
@@ -419,12 +420,12 @@ struct OwnStatus {
 /// launcher that went on without this thread would drop them (dropping
 /// `signals` removes their actions, not their handlers).
 #[cfg(target_os = "linux")]
-fn forward_signals() -> Option<ts_goport::gostd::chan::Sender<rustix::process::Pid>> {
+fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid>> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
     let mut signals =
         signal_hook::iterator::Signals::new([SIGINT, SIGTERM].into_iter().chain(thrown)).ok()?;
-    let (send, receive) = ts_goport::gostd::chan::channel();
+    let (send, receive) = goport_cell::channel::channel();
     ts_goport::core::GoThread::new()
         .name("forward-signals".to_string())
         .spawn(move || {
@@ -556,16 +557,18 @@ fn restore_default_actions() {
 /// (`NOTIFY_DEFAULT`) and of the signals that Go throws (`THROWN_DEFAULT`),
 /// set only by `restore_default_actions`.
 #[cfg(target_os = "linux")]
-static NOTIFY_DEFAULT: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
-    std::sync::OnceLock::new();
+static NOTIFY_DEFAULT: goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    goport_cell::once::OnceLock::new();
 #[cfg(target_os = "linux")]
-static THROWN_DEFAULT: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
-    std::sync::OnceLock::new();
+static THROWN_DEFAULT: goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    goport_cell::once::OnceLock::new();
 
 /// Ends the default actions of `restore_default_actions` that `flag` sets,
 /// once the run has set its own handlers for those signals.
 #[cfg(target_os = "linux")]
-fn end_default_actions(flag: &std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+fn end_default_actions(
+    flag: &goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) {
     if let Some(flag) = flag.get() {
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
     }
@@ -695,7 +698,7 @@ fn drop_go_signals() {
 /// limit goes up to one below the hard limit
 /// (`gostd::rlimit::raise_open_file_limit`), and fd 1 is checked for
 /// `O_NONBLOCK`, as Go `os.NewFile` does at start (`stdio::init`).
-/// Not Go: `set_data_limit_to_commit_limit`.
+/// Not Go: `set_data_limit_to_commit_limit` and `fit_stacks_to_memory`.
 /// Returns the thrown signals and SIGHUP, for which the main thread waits
 /// on a pipe (`wait_go_signals`). Go throws in the signal handler, with no
 /// thread. None when they cannot be registered.
@@ -707,6 +710,13 @@ fn go_runtime_start() -> Option<GoSignals> {
     #[cfg(target_os = "linux")]
     {
         set_data_limit_to_commit_limit();
+        fit_stacks_to_memory();
+        if ts_goport::gostd::stack::memory_limit().is_some() {
+            // `tsc -b` checks some programs at the same time, and the threads
+            // of their emit pools take most of the limit. Without a pool, the
+            // checkers write the files.
+            ts_goport::program::set_emit_threads(Some(0));
+        }
         drop_go_signals();
         let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
         let hup = (!hup_ignored()).then_some(signal_hook::consts::SIGHUP);
@@ -745,6 +755,35 @@ fn set_data_limit_to_commit_limit() {
     {
         let current = Some(bytes);
         let _ = setrlimit(Resource::Data, Rlimit { current, ..limit });
+    }
+}
+
+/// Linux refuses one mapping that is larger than all memory of the machine
+/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
+/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
+/// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
+/// 15,000 calls in each other. The data limit tells `gostd::stack`, which
+/// reads it once, so the old limit then comes back.
+/// PORT: not in Go (`set_data_limit_to_commit_limit`).
+#[cfg(target_os = "linux")]
+fn fit_stacks_to_memory() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let mut size = 2 << 30;
+    if ts_goport::alloc::can_map(size) {
+        return;
+    }
+    while size > 64 << 20 && !ts_goport::alloc::can_map(size) {
+        size /= 2;
+    }
+    let old = getrlimit(Resource::Data);
+    // A stack gets 1/64 of the limit.
+    let limit = size as u64 * 8;
+    if old.current.is_none_or(|old| limit < old) {
+        let current = Some(limit);
+        let maximum = old.maximum;
+        let _ = setrlimit(Resource::Data, Rlimit { current, maximum });
+        ts_goport::gostd::stack::max_stack_size();
+        let _ = setrlimit(Resource::Data, old);
     }
 }
 

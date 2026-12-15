@@ -2,6 +2,7 @@
 //! the inlay hint filter. Option `inlays` (default false).
 
 use crate::astnav;
+use crate::effect::etscore::Switch;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::TypeParser;
 use crate::ls::{lsconv, lsutil};
@@ -26,7 +27,7 @@ pub fn after_inlay_hints(
     let Some(effect_config) = enabled_options(c.compiler_options) else {
         return hints;
     };
-    if !effect_config.inlays {
+    if !effect_config.is_on(Switch::Inlays) {
         return hints;
     }
 
@@ -117,12 +118,18 @@ fn should_omit_hint(
 /// the generator function and body for the first match.
 fn match_effect_gen_call(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node) {
     if let Some(result) = tp.effect_gen_call(node) {
-        return (result.generator_function, result.body);
+        return (
+            result.generator_function(),
+            result.generator_function().body(),
+        );
     }
     if let Some(result) = tp.effect_fn_call(node)
-        && result.is_generator()
+        && result.generator_function().is_some()
     {
-        return (result.generator_function(), result.body());
+        return (
+            result.generator_function(),
+            result.generator_function().body(),
+        );
     }
     (Node::NIL, Node::NIL)
 }

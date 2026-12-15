@@ -722,8 +722,11 @@ impl Checker {
             || symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
                 && self.get_members_of_symbol(symbol).is_empty();
-        // The answer can be another one after the members are resolved.
-        self.infer_memo.unsettled += u32::from(!resolved && !empty);
+        if !resolved && !empty {
+            // The answer can be another one after the members are resolved.
+            lazy::touch();
+            self.managed_memo.note_other();
+        }
         empty
     }
 
@@ -1390,11 +1393,11 @@ impl Checker {
             self.link_type(node, circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 let error_type = self.error_type;
-                self.link_type(node, error_type);
+                lazy::settle(|| self.link_type(node, error_type));
                 return error_type;
             }
-            let resolved_type = self.check_expression(expression);
-            self.link_type(node, resolved_type);
+            let resolved_type = self.show_partly(|c| c.check_expression(expression));
+            lazy::settle(|| self.link_type(node, resolved_type));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)

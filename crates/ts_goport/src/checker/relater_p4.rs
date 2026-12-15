@@ -857,6 +857,9 @@ impl Checker {
                 );
                 rb.relation_count -= 1;
             }
+        } else if rb.maybe_keys.len() > maybe_start + 1 {
+            // The relation gets no result for the pairs above the first one.
+            self.managed_memo.note_other();
         }
         // PORT: perf. The set deletes happen here, in one step when the
         // stack becomes small (see `Relater::truncate_maybe_keys`).

@@ -620,7 +620,8 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let target_props = self.lazy_properties_of_type(target);
+        let seen = lazy::changes();
+        let mut target_props = self.lazy_properties_of_type(target);
         let mut pairs = smallvec::SmallVec::new();
         let unmatched_property = self.pair_properties(
             source,
@@ -663,6 +664,16 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
+        // Go reads the list again here, and looks up each property of `source`
+        // again below. They are others only when a table was replaced since
+        // the walk: the compare of a property can resolve base types.
+        if lazy::changes() != seen {
+            target_props = self.lazy_properties_of_type(target);
+            let properties = target_props.declared().enumerate();
+            pairs = properties
+                .map(|(i, property)| (i as u32, property, SymbolId::NIL))
+                .collect();
+        }
         let mut next = 0;
         for &(i, declared, mut source_prop) in &pairs {
             let name = declared.name();
@@ -672,7 +683,7 @@ impl Checker {
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                if source_prop.is_nil() {
+                if source_prop.is_nil() || lazy::changes() != seen {
                     source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 }
                 if source_prop.is_nil() {
@@ -1798,12 +1809,12 @@ impl Checker {
     // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
     // The memo gives Go's text and hides no effect of a print:
     // - It is filled only by a print that made no type, symbol, signature or
-    //   instantiation and saw no circular resolution and no depth limit
-    //   (`mark`). So each lazy field that the print reads has its value, and
-    //   a repeat makes nothing either.
+    //   instantiation, and read only lazy fields that have their value
+    //   (`Checker::touches`). So a repeat makes nothing either.
     // - It ends with the run of `r`. A resolution that is not complete at the
     //   first print started before the run, so it is in the same state at the
-    //   repeat. `mark` also moves when a field gets a new value.
+    //   repeat.
+    // - No value was replaced since then (`lazy::changes`).
     fn relation_text(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1812,22 +1823,23 @@ impl Checker {
     ) -> [String; 2] {
         let state = |c: &Checker| {
             (
-                c.const_type_variable_memo.mark,
+                c.touches(),
                 c.type_count,
                 c.symbol_count,
                 c.signature_count,
                 c.total_instantiation_count,
             )
         };
-        let before = state(self);
-        if let Some((mark, text)) = r.borrow().texts.get(&key)
-            && *mark == before.0
+        let changes = lazy::changes();
+        if let Some((kept, text)) = r.borrow().texts.get(&key)
+            && *kept == changes
         {
             return text.clone();
         }
+        let before = state(self);
         let text = print(self);
         if state(self) == before {
-            r.borrow_mut().texts.insert(key, (before.0, text.clone()));
+            r.borrow_mut().texts.insert(key, (changes, text.clone()));
         }
         text
     }

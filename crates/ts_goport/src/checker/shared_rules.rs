@@ -131,7 +131,7 @@ impl InferencePriority {
 }
 
 /// An entry of `Checker::instantiations`.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Instantiation {
     pub result: TypeId,
     /// How many instantiations were nested in its evaluation, counted as if
@@ -235,7 +235,7 @@ impl Checker {
     pub fn known_instantiation(&mut self, known: Instantiation) -> TypeId {
         if known.depth > 0 {
             // A kept answer (`Checker::effects`) would not count it again.
-            self.infer_memo.unsettled += 1;
+            lazy::touch();
             let depth = self.instantiation_stack.len() + usize::from(known.depth);
             self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
             if depth > 100 {
@@ -251,6 +251,8 @@ impl Checker {
     #[inline(never)]
     pub fn reach_limit(&mut self) {
         self.limit_decides |= self.shared_rules.limits;
+        // Each file that reads the result gets the sign.
+        lazy::touch();
     }
 
     /// The first file that asked for a value, or made an object, decides a
@@ -259,6 +261,8 @@ impl Checker {
     #[inline(never)]
     pub fn first_decides(&mut self) {
         self.first_file_decides |= self.shared_rules.creators;
+        // As in `reach_limit`.
+        lazy::touch();
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the

@@ -42,17 +42,7 @@ impl Checker {
         {
             return t;
         }
-        if is_property {
-            return self.get_union_type(&[t, missing_or_undefined]);
-        }
-        // PERF: `check_identifier` asks for this at most references to a variable.
-        let key = (t.bits(), 0);
-        if let Some(optional_type) = self.settled_optional_types.get(key) {
-            return optional_type;
-        }
-        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
-        self.settled_optional_types.put(key, optional_type);
-        optional_type
+        self.get_union_type(&[t, missing_or_undefined])
     }
 
     // Go: checker/checker.go:19086 getNullableType
@@ -253,8 +243,7 @@ impl Checker {
                 return -1;
             }
             if resolution.target == target && resolution.property_name == property_name {
-                // constvar1: `ConstTypeVariableMemo`.
-                self.const_type_variable_memo.mark += 1;
+                lazy::touch();
                 return i;
             }
             i -= 1;
@@ -385,7 +374,7 @@ impl Checker {
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
-            let mut checked: FxHashSet<Name> = FxHashSet::default();
+            let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
@@ -407,11 +396,11 @@ impl Checker {
                 for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
                     // PERF: most names of an intersection are in the table of
                     // one constituent. That property is the property of the
-                    // intersection, and a later lookup finds it again. So the
-                    // property cache gets it only when a table can still
-                    // change, or when a lookup with the `Object` and
-                    // `Function` members would find more
-                    // (`get_type_of_property_in_type`).
+                    // intersection. Go keeps it in the property caches. Here
+                    // they get it only when a later lookup could give another
+                    // answer: a table can still change, or the name can be a
+                    // member of `Object` or `Function`, which a lookup without
+                    // `skip_object_function_property_augment` adds.
                     if has_tables
                         && !types
                             .into_iter()
@@ -423,7 +412,7 @@ impl Checker {
                             .is_nil()
                     {
                         let prop = self.property_at(current_props, k, declared);
-                        if self.infer_memo.partial != 0
+                        if self.shows_part()
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
                             })
@@ -432,7 +421,7 @@ impl Checker {
                                 .set(&self.heap, prop_name, prop);
                         }
                         props.push(prop);
-                    } else if checked.insert(prop_name) {
+                    } else if checked.insert(prop_name, ()).is_none() {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
@@ -1057,9 +1046,16 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        // An open anonymous type is that of a function whose signature gets
+        // more from the context. It has members.
+        if object_flags.intersects(ObjectFlags::ANONYMOUS) && self.infer_memo.read(t.bits()) {
+            return;
+        }
         self.members_in_progress += 1;
-        // The members can be seen before all of them are there.
-        self.infer_memo.partial += 1;
+        let shows_part = object_flags.intersects(SHOWS_PART);
+        if shows_part {
+            self.infer_memo.open();
+        }
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -1082,7 +1078,9 @@ impl Checker {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
-        self.infer_memo.partial -= 1;
+        if shows_part {
+            self.infer_memo.close();
+        }
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1200,7 +1198,7 @@ impl Checker {
             call_signatures.len() as i32,
             index_infos,
         );
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        set_members_resolved(t);
         t.clear_weak_bits();
         self.augment_members_set(t);
     }
@@ -1264,8 +1262,7 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
-            // The base types can be seen one by one.
-            self.infer_memo.partial += 1;
+            self.members_in_progress += 1;
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1294,11 +1291,16 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
+            if data.base_types_resolved()
+                || t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
+            {
+                lazy::change();
+            }
             t.set_object_flags(t.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
-            self.infer_memo.partial -= 1;
+            self.members_in_progress -= 1;
         }
         data.resolved_base_types()
     }
@@ -1927,6 +1929,20 @@ pub const AUGMENT_FUNCTION: usize = 0;
 pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
+
+/// Go sets the members of these types before all of them are there.
+const SHOWS_PART: ObjectFlags = ObjectFlags::ANONYMOUS.union(ObjectFlags::MAPPED);
+
+/// Notes that `t` has its members. Go sets the members of another type than
+/// `SHOWS_PART` again only when their computation asked for them.
+#[inline]
+pub(crate) fn set_members_resolved(t: TypeId) {
+    let flags = t.object_flags();
+    if flags.intersects(ObjectFlags::MEMBERS_RESOLVED) && !flags.intersects(SHOWS_PART) {
+        lazy::change();
+    }
+    t.set_object_flags(flags | ObjectFlags::MEMBERS_RESOLVED);
+}
 
 /// An object type with a complete member table that is its own apparent
 /// type. For it, a lookup in that table is all that `get_property_of_type`

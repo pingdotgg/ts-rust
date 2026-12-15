@@ -1491,9 +1491,11 @@ impl Checker {
         if types.len() >= 3
             && types[0].flags().intersects(TypeFlags::UNDEFINED)
             && types[1].flags().intersects(TypeFlags::NULL)
-            && types
-                .into_iter()
-                .any(|t| self.is_empty_anonymous_object_type(t))
+            && self.show_partly(|c| {
+                types
+                    .into_iter()
+                    .any(|t| c.is_empty_anonymous_object_type(t))
+            })
         {
             t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
         }
@@ -1676,11 +1678,12 @@ impl Checker {
             }
         }
         self.cached_types.insert(key, t);
-        let mut result = self.get_simplified_indexed_access_type_worker(t, writing);
+        let mut result =
+            self.show_partly(|c| c.get_simplified_indexed_access_type_worker(t, writing));
         if result != t {
             // If the simplification is a union type that includes t, remove t from the type.
-            result = self.remove_type(result, t);
-            self.cached_types.insert(key, result);
+            result = self.show_partly(|c| c.remove_type(result, t));
+            lazy::settle(|| self.cached_types.insert(key, result));
         }
         result
     }

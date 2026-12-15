@@ -81,41 +81,6 @@ impl Checker {
         t
     }
 
-    /// `check_expression` of the expression of a call or a `new`.
-    // PERF: Go checks this expression for the quick type of a variable, and
-    // again for the call. The second check gives the same type when the first
-    // had no effect (see `effects`) and read no contextual type (an enclosing
-    // function can have another one now), and when nothing that runs now can
-    // change the answer: a flow loop or a binding pattern.
-    pub fn check_callee(&mut self, node: Node) -> TypeId {
-        if !self.flow_loop_stack.is_empty()
-            || !self.contextual_binding_patterns.is_empty()
-            || self.flow_analysis_disabled
-            || self.tracer.is_some()
-        {
-            return self.check_expression(node);
-        }
-        let key = (node.bits(), 0);
-        if let Some((t, has_flow)) = self.settled_callees.get(key)
-            // `get_type_of_expression` has to see a flow analysis of this check.
-            && !(has_flow && self.flow_count_reader == self.flow_invocation_count)
-        {
-            self.instantiation_count = 0;
-            self.flow_invocation_count += i32::from(has_flow);
-            return t;
-        }
-        let (effects, flow) = (self.effects(), self.flow_invocation_count);
-        let contextual_type_reads = self.contextual_type_reads;
-        let t = self.check_expression(node);
-        let flow = self.flow_invocation_count - flow;
-        if self.effects() == effects + flow as u64
-            && self.contextual_type_reads == contextual_type_reads
-        {
-            self.settled_callees.put(key, (t, flow != 0));
-        }
-        t
-    }
-
     // Go: checker/checker.go:7771 checkConstEnumAccess
     pub fn check_const_enum_access(&mut self, node: Node, t: TypeId) {
         // enum object type for const enums are only permitted in:
@@ -1573,8 +1538,6 @@ impl Checker {
             return cached;
         }
         let save_resolution_start = self.resolution_start;
-        // The answer can be another one after the resolution that runs now.
-        self.infer_memo.unsettled += u32::from(cached.is_some());
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
             // handle "inverted" situations where, for example, an API client asks for the type of a symbol

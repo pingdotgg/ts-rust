@@ -262,7 +262,7 @@ impl Checker {
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
     ) {
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        crate::checker::checker_p21::set_members_resolved(t);
         t.as_structured_type().set_members(members);
         let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size
@@ -1316,7 +1316,7 @@ impl Checker {
     // PORT: Go returns `iter.Seq[*Type]` over the map values; this returns
     // them as a `Vec` (map order, like Go).
     pub fn union_types(&self) -> Vec<TypeId> {
-        self.union_types.values().copied().collect()
+        self.union_types.values().collect()
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
