@@ -332,6 +332,10 @@ impl Checker {
             let is_related = self.is_type_assignable_to(permissive_check, permissive_extends);
             debug_assert!(!is_related);
         }
+        if !tags.root.infer_type_parameters().is_empty() {
+            // `get_inferred_type`
+            self.clear_active_mapper_caches();
+        }
         // Nothing that keeps an answer (`Checker::effects`) counts this again.
         lazy::touch();
         self.deepest_instantiation = self.deepest_instantiation.max(depth);
