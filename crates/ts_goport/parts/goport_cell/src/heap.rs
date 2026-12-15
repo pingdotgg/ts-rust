@@ -5,7 +5,7 @@
 //! is a constant, so a field read of a handle is one machine instruction on
 //! x86-64 (`mov eax, [h*8 + BASE + offset]`): no registry, no chunk table and
 //! no bounds check. Handles are half the size of a pointer. On wasm32 a
-//! handle is the address itself, and a field read is one `i32.load`.
+//! handle is the address less 8, and a field read is one `i32.load`.
 //!
 //! Why the field functions are safe to call with any handle:
 //! - the whole region is mapped readable and writable (or, where the system
@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 /// Each object starts at a multiple of this many bytes.
 pub const ALIGN: usize = 8;
 /// log2 of the bytes of one handle unit: `ALIGN`, so that 32 bits reach 32
-/// GiB. On a 32-bit target a handle is the address itself.
+/// GiB. On a 32-bit target a handle counts bytes.
 #[cfg(target_pointer_width = "64")]
 const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
@@ -69,6 +69,13 @@ pub const fn after(h: u32, bytes: usize) -> u32 {
 #[inline(always)]
 fn address(h: u32) -> usize {
     region::base() + ((h as usize) << UNIT_SHIFT)
+}
+
+/// The handle of an address.
+#[cfg(not(target_pointer_width = "64"))]
+#[inline(always)]
+pub(crate) fn handle(p: *const u8) -> u32 {
+    (p.expose_provenance() - region::base()) as u32
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
@@ -115,8 +122,9 @@ mod region {
 }
 
 // wasm32, other 32-bit targets and Miri: the region is a set of blocks of
-// the global allocator. Handles stay `address / 8` from a base of 0 (Miri:
-// from the start of one block).
+// the global allocator. The base is 8 (Miri: the start of one block). It must
+// not be 0: nil would be a null pointer, and LLVM removes code that reads one
+// (`List::NIL.all()`).
 #[cfg(any(not(target_pointer_width = "64"), miri))]
 mod region {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -135,7 +143,7 @@ mod region {
     #[cfg(not(miri))]
     #[inline(always)]
     pub fn base() -> usize {
-        0
+        super::ALIGN
     }
 
     pub fn reserve() {
@@ -330,8 +338,8 @@ fn fail(message: &str) -> ! {
 // ── Region setup ──────────────────────────────────────────────────────
 
 /// Maps the region and its nil page. It runs before `main` (`INIT`), so a
-/// nil handle can be read at any time. A 32-bit target needs no start: the
-/// address 0 is memory that nothing uses.
+/// nil handle can be read at any time. A 32-bit target needs no start: nil is
+/// at the end of the stack, which nothing uses.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     region::reserve();
@@ -428,7 +436,7 @@ fn take_pages(n: u32) -> u32 {
         if p.is_null() {
             fail("out of memory");
         }
-        return (p.expose_provenance() >> UNIT_SHIFT) as u32;
+        return handle(p);
     }
     #[cfg(target_pointer_width = "64")]
     {
@@ -590,7 +598,9 @@ pub mod raw {
 
 // ── Bump allocation ───────────────────────────────────────────────────
 
-/// The start of a chunk: the handle of the chunk before it, and its pages.
+/// The start of a chunk: the handle of the chunk before it, and its pages. On
+/// a 32-bit target, `h / PAGE_UNITS` is the page of an object, but not of this
+/// head (its handle is 8 less than a page address).
 const HEAD: u32 = units(8);
 
 /// The memory of an owner that allocates no more (`Bump::freeze`). Threads
@@ -666,7 +676,7 @@ impl Bump {
         let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
         let chunk = take_pages(pages);
         if self.owner != 0 {
-            set_owner(chunk / PAGE_UNITS, pages, self.owner);
+            set_owner((chunk + HEAD) / PAGE_UNITS, pages, self.owner);
         }
         raw::store32(chunk, 0, self.chunks.get());
         raw::store32(chunk, 4, pages);
@@ -738,7 +748,7 @@ impl Drop for Pages {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
             let at = address(chunk);
             if self.owner != 0 {
-                set_owner(chunk / PAGE_UNITS, pages, 0);
+                set_owner((chunk + HEAD) / PAGE_UNITS, pages, 0);
             }
             region::release(at, pages as usize * PAGE);
             #[cfg(not(target_pointer_width = "64"))]
