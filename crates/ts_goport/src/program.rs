@@ -396,9 +396,10 @@ const MAX_EMIT_THREADS: usize = 32;
 /// checkers: +1.6% wall, +30 MiB). When the process may run on
 /// `WIDE_CORES` CPUs or more and they hold SMT siblings (fewer physical
 /// cores than CPUs), the pool gets the physical cores that the checkers do
-/// not use. `GOPORT_EMIT_THREADS` sets the count at any core count (same
-/// maximum); 0 turns the pool off, so every emit runs on the checker
-/// threads. `set_emit_threads` goes before it.
+/// not use. The programs that `tsc -b` compiles at the same time share these
+/// threads (`share_emit_threads`). `GOPORT_EMIT_THREADS` sets the count at any
+/// core count (same maximum); 0 turns the pool off, so every emit runs on the
+/// checker threads. `set_emit_threads` goes before it.
 // PERF (perf11 effecttail E9, dbook, effect emit, perf10 release tsgo, 30
 // paired rounds): at 32 threads (16 cores) a pool of 12 took 0.95% and
 // 1.25% less wall time than 32 (-7 to -9 ms, peak RSS -29 MiB); the 32
@@ -410,7 +411,7 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
+    let set = match SET_EMIT_THREADS.load(Ordering::Relaxed) {
         usize::MAX => crate::read_once!(Option<usize>, {
             crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
@@ -422,24 +423,36 @@ fn emit_thread_count() -> usize {
         if cores <= checkers {
             return 0;
         }
+        let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
         if cores >= WIDE_CORES
             && let Some(physical) = physical_core_count()
             && physical < cores
         {
-            return physical.saturating_sub(checkers);
+            return physical.saturating_sub(checkers).div_ceil(programs);
         }
-        cores
+        cores.div_ceil(programs)
     })
     .min(MAX_EMIT_THREADS)
 }
 
 /// What `set_emit_threads` set. `usize::MAX`: nothing.
-static TEST_EMIT_THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SET_EMIT_THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-/// For tests: sets the thread count of the emit pools that this process
-/// makes from now on, as `GOPORT_EMIT_THREADS` does. `None`: the default.
+/// Sets the thread count of the emit pools that this process makes from now
+/// on, as `GOPORT_EMIT_THREADS` does. `None`: the default. tsgo sets 0 under
+/// a memory limit, and tests set it.
 pub fn set_emit_threads(count: Option<usize>) {
-    TEST_EMIT_THREADS.store(count.unwrap_or(usize::MAX), Ordering::Relaxed);
+    SET_EMIT_THREADS.store(count.unwrap_or(usize::MAX), Ordering::Relaxed);
+}
+
+/// The programs that share the threads of `emit_thread_count`.
+static EMIT_PROGRAMS: AtomicUsize = AtomicUsize::new(1);
+
+/// The emit pools that this process makes from now on share the default
+/// thread count with the pools of `programs` programs in total. So `tsc -b`
+/// needs about as many threads as `tsc -p`, also under a process limit.
+pub fn share_emit_threads(programs: usize) {
+    EMIT_PROGRAMS.store(programs.max(1), Ordering::Relaxed);
 }
 
 /// Makes the emit pool of the current program with `count` threads.
@@ -1105,11 +1118,18 @@ pub fn bind_all() {
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
+        // PERF: a file of `bind_after_parse` is not read again, unless it has
+        // a class for `give_private_name_class_ids`.
+        let mut done: FxHashSet<Node> = FxHashSet::default();
         if !cfg!(target_family = "wasm") {
             for file in std::mem::take(&mut *bound_after_parse()) {
+                if !file.has_private_names() {
+                    done.insert(file.root());
+                }
                 file.install();
             }
         }
+        files.retain(|file| !done.contains(file));
         let new_files = files.clone();
         files.retain(|&file| !source_file_is_bound(file));
         // wasm has one thread.
@@ -1155,7 +1175,8 @@ fn give_private_name_class_ids(files: &[Node]) {
         for class in file
             .file_bind
             .get()
-            .map_or(&[][..], |bind| &bind.private_name_classes)
+            .into_iter()
+            .flat_map(|bind| &bind.private_name_classes)
         {
             crate::ast::get_symbol_id(class.symbol());
         }
@@ -1358,11 +1379,11 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
     Some(cpus)
 }
 
-/// The most threads that parse (the loading thread included) and that bind
-/// a program.
+/// The most workers that parse the files of a program, and the most threads
+/// that bind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadBudget {
-    /// The parse threads of a load on enough cores.
+    /// The parse workers of a load on enough cores.
     parse: usize,
     /// When the process may run on `WIDE_CORES` physical cores
     /// (`wide_cores`), a large load (`note_program_load`) parses and binds
@@ -1397,9 +1418,10 @@ impl ThreadBudget {
     // -2.4 to -2.7 ms, peak RSS -1.5 MiB. 15 workers and 16 bind threads
     // were slower there than 7 and 8 (-1.6 against -2.6 ms).
     // PERF (load): since then the loading thread only joins the files that
-    // the workers loaded (`FilesParser`), so 11 workers parse. On 16 cores
-    // this is 3 ms faster than 7 for packages/server of tRPC, and as fast
-    // for its smaller packages.
+    // the workers loaded (`FilesParser`), so there is one worker per core
+    // beside it, up to 12. With 2 cores tsc checks packages/server of tRPC in
+    // 168 ms with 2 workers and in 199 ms with 1. On 16 cores 11 or 12 workers
+    // are 3 ms faster than 7 there, and as fast for its smaller packages.
     // PERF (progstart1): the physical cores are read at the first large
     // load (`limit`), not here at process start: on 16 CPUs or more that
     // is one sysfs file per core, which `tsgo --version` and small projects
@@ -1409,8 +1431,7 @@ impl ThreadBudget {
         widen: true,
     };
 
-    /// The threads that load a program, the loading thread included: one
-    /// per core, up to the limit.
+    /// The workers that parse a program: one per core, up to the limit.
     pub fn threads(self, large: bool) -> usize {
         self.limit(large, self.parse)
     }
@@ -1546,6 +1567,16 @@ impl BindThreads {
     }
 }
 
+/// Binds `files` on the bind threads alone. The result joins them.
+#[cfg(test)]
+pub(crate) fn test_bind_on_threads(files: &[Node]) -> impl FnOnce() + use<> {
+    let mut threads = BindThreads::start(files);
+    while threads.threads.iter().any(|thread| !thread.is_finished()) {
+        std::thread::yield_now();
+    }
+    move || threads.finish()
+}
+
 /// True for the load of a one-program `tsc` process: a file is bound right
 /// after its parse (`bind_after_parse`).
 static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);
@@ -1628,6 +1659,10 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
         || crate::tracing::get().is_some()
         || early_bind_is_off()
     {
+        return;
+    }
+    // PERF: mostly no file is left. `bind_all` starts the threads when one is.
+    if bound_after_parse().len() >= program_files.len() {
         return;
     }
     let options = &prog().options;
@@ -3281,6 +3316,14 @@ fn collect_checker_diagnostics_from_files(
 // Go: compiler/program.go:772 GetSyntacticDiagnostics
 pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     let options = &prog().options;
+    // PERF: mostly no file has one. This test reads less of each file.
+    if source_file.is_nil()
+        && !prog()
+            .source_files()
+            .any(|file| has_syntactic_diagnostics(&file, options))
+    {
+        return Vec::new();
+    }
     collect_diagnostics(source_file, &mut |file| {
         let info = source_file_info(file);
         let mut diags: Vec<Diagnostic> = info
@@ -4193,10 +4236,12 @@ pub fn instantiation_count() -> i32 {
 // Go nil `files` is `None` (#4699). `is_compiler_program` is the Go type
 // assertion `program.(*Program)`: true for a plain program, false for an
 // incremental one.
+// PERF: Go passes `GetBindDiagnostics` and drops its list, so a caller passes
+// the bind here.
 pub fn get_diagnostics_of_any_program(
     files: Option<&[Node]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
-    get_bind_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
+    bind_source_files: &mut dyn FnMut(),
     get_semantic_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
     get_global_diagnostics: &mut dyn FnMut() -> Vec<Diagnostic>,
     get_declaration_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
@@ -4242,7 +4287,7 @@ pub fn get_diagnostics_of_any_program(
         all_diagnostics.extend(get_program_diagnostics());
 
         // Do binding early so we can track the time.
-        append_diagnostics_for_all_files(files, &mut Vec::new(), get_bind_diagnostics);
+        bind_source_files();
 
         if options.list_files_only.is_false_or_unknown() {
             all_diagnostics.extend(get_global_diagnostics());

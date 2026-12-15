@@ -1532,10 +1532,9 @@ mod tests {
     use crate::frontend::scanner::scanner_p1::new_scanner;
 
     /// `Scanner::scan` with a `NameCache` gives what it gives without one
-    /// (kind, positions, flags and token value). Names of 1 to 40 bytes (keywords too),
-    /// each byte kind before each kind of stop, at offsets that put the name
-    /// across the 16-byte window, with the scan end at, after and before the
-    /// name's end.
+    /// (kind, positions, flags and token value). Names of 1 to 40 bytes
+    /// (keywords too), each byte kind before each kind of stop, at offsets
+    /// that put the name across the 16-byte window.
     #[test]
     fn ascii_identifier_fast_path_matches_scan_identifier() {
         let mut names: Vec<String> = ["as", "if", "of", "type", "async", "constructor", "x"]
