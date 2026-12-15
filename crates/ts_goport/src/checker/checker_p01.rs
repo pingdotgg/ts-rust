@@ -1288,6 +1288,13 @@ pub struct Checker {
     /// Rule `known`: the conditional types that have no distributive
     /// constraint only because of `restrictive_in_file`.
     pub unconstrained_in_file: Vec<TypeId>,
+    /// The results with `RelationComparisonResult::READS_ORDER`.
+    pub relations_of_file: Vec<(RelationKind, RelationKey)>,
+    /// `u32::MAX` with the rule `nesting`, else 0. Go counts a type of a stack
+    /// when it is newer than the one before it (relater.go:783). The hot loops
+    /// count also a type with this number or less, and `Checker::nesting`
+    /// decides.
+    pub counted_number: u32,
     /// The number of types that this call of `get_spread_type` or
     /// `get_rest_type` has made (`MadeFrom::place`).
     pub(crate) made_types: u32,
@@ -1713,6 +1720,8 @@ impl Checker {
             restrictive_in_file: FxHashSet::default(),
             constraints_of_file: FxHashMap::default(),
             unconstrained_in_file: Vec::new(),
+            relations_of_file: Vec::new(),
+            counted_number: 0,
             made_types: 0,
             free_property_counts: Vec::new(),
             heap: Bump::new(),
@@ -2217,6 +2226,9 @@ impl Checker {
         c.initialize_iteration_resolvers();
         c.initialize_checker();
         c.start_type_count = c.type_count;
+        if c.shared_rules.nesting {
+            c.counted_number = u32::MAX;
+        }
         c
     }
 }

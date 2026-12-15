@@ -810,6 +810,9 @@ impl Checker {
         if d.resolved_constraint_of_distributive() != self.no_constraint_type {
             return d.resolved_constraint_of_distributive();
         }
+        if self.shared_rules.known && self.is_restrictive_instantiation(t) {
+            self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+        }
         TypeId::NIL
     }
 

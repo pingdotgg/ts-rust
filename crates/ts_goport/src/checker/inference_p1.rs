@@ -362,8 +362,8 @@ struct StackEntry {
 pub struct InferenceStack {
     /// The entry types, in their own list for the scan.
     pub types: Vec<TypeId>,
-    /// `Checker::file_start`.
-    pub file_start: u32,
+    /// `Checker::counted_number`.
+    pub counted_number: u32,
     entries: Vec<StackEntry>,
     top: FlatMap<RecursionKey, u32>,
     /// Entries whose id is `RecursionKey::NONE` (several or unknown ids).
@@ -418,7 +418,7 @@ impl InferenceStack {
                 entry.prev = prev;
                 let id = t.number();
                 let is_newer = id >= self.types[prev as usize].number();
-                entry.steps = prev_entry.steps + u32::from(is_newer || id <= self.file_start);
+                entry.steps = prev_entry.steps + u32::from(is_newer || id <= self.counted_number);
             }
         }
         self.types.push(t);
@@ -600,8 +600,8 @@ impl Checker {
             s.priority = priority;
             s.inference_priority = InferencePriority::MAX_VALUE;
             s.contravariant = contravariant;
-            s.source_stack.file_start = self.file_start;
-            s.target_stack.file_start = self.file_start;
+            s.source_stack.counted_number = self.counted_number;
+            s.target_stack.counted_number = self.counted_number;
             self.infer_from_types_memo(s, original_source, original_target);
         }
         self.put_inference_state(n);
@@ -1284,7 +1284,7 @@ impl Checker {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
                 let id = t.number();
-                if id >= last_type_id || id <= stack.file_start {
+                if id >= last_type_id || id <= stack.counted_number {
                     count += 1;
                     if count >= max_depth {
                         return true;

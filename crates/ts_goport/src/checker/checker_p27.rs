@@ -569,14 +569,14 @@ impl Checker {
         let cached = self.cached_types.get(&key).copied().unwrap_or_default();
         if cached.is_some() {
             if self.shared_rules.known {
-                self.restrictive_in_file.insert(cached);
+                self.ask_restrictive_form(t, cached);
             }
             return cached;
         }
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
         if self.shared_rules.known {
-            self.restrictive_in_file.insert(result);
+            self.ask_restrictive_form(t, result);
         }
         self.cached_types.insert(key, result);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance

@@ -624,6 +624,9 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.relation_of(kind).borrow().get(id);
             if related != RelationComparisonResult::NONE {
+                if related.intersects(RelationComparisonResult::READS_ORDER) {
+                    self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
@@ -2082,7 +2085,7 @@ impl Checker {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
                         let id = t.number();
-                        if id >= last_type_id || id <= self.file_start {
+                        if id >= last_type_id || id <= self.counted_number {
                             count += 1;
                             if count >= max_depth {
                                 return true;
@@ -2295,7 +2298,7 @@ impl Checker {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
                     let id = t.number();
-                    if id >= last_type_id || id <= self.file_start {
+                    if id >= last_type_id || id <= self.counted_number {
                         count += 1;
                         if count >= max_depth {
                             return true;
