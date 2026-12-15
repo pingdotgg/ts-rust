@@ -950,7 +950,7 @@ impl Checker {
         let target_arguments = target.alias().type_arguments();
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
-        let params = self.find_type_alias_links(symbol).type_parameters();
+        let params = self.get(self.find_type_alias_links(symbol).type_parameters());
         let node_is_in_js_file = is_in_js_file(symbol.value_declaration());
         // PERF: when no argument is missing and the alias is not in a
         // JS file, Go fillMissingTypeArguments returns its input and
@@ -1321,7 +1321,7 @@ impl Checker {
                 .object_flags()
                 .contains(ObjectFlags::INSTANTIATED_MAPPED)
             {
-                let modifiers = target.as_mapped_type().modifiers_type();
+                let modifiers = self.get(target.as_mapped_type().modifiers_type());
                 if modifiers.is_nil() {
                     return false;
                 }

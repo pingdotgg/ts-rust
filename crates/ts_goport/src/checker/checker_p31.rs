@@ -65,19 +65,22 @@ impl Checker {
 
     // Go: checker/checker.go:28621 getSimplifiedConditionalType
     pub fn get_simplified_conditional_type(&mut self, t: TypeId, writing: bool) -> TypeId {
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: if writing {
                 CachedTypeKind::SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING
             } else {
                 CachedTypeKind::SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING
             },
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let result = self.get_simplified_conditional_type_worker(t, writing);
-        self.cached_types.insert(key, result);
+        self.set(slot, result);
+        self.end(frame);
         result
     }
 
@@ -214,16 +217,33 @@ impl Checker {
         {
             return TypeId::NIL;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::EQUIVALENT_BASE_TYPE,
             type_id: t,
-        };
-        if t.object_flags()
-            .intersects(ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED)
-        {
-            return self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        // PORT: Go has a flag for a type whose base is computed or in work.
+        // Here the base of a type without one is the type itself.
+        let mut base = self.get(slot);
+        if base.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(slot, t);
+            base = self.compute_single_base_for_non_augmenting_subtype(t, target);
+            if base.is_nil() {
+                base = t;
+            }
+            self.set(slot, base);
+            self.end(frame);
         }
-        t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
+        if base == t { TypeId::NIL } else { base }
+    }
+
+    /// The part of Go `getSingleBaseForNonAugmentingSubtype` that runs once
+    /// for each reference `t` to the class or interface `target`.
+    fn compute_single_base_for_non_augmenting_subtype(
+        &mut self,
+        t: TypeId,
+        target: TypeId,
+    ) -> TypeId {
         if target.object_flags().intersects(ObjectFlags::CLASS) {
             let base_type_node = self.get_base_type_node_of_class(target);
             // A base type expression may circularly reference the class itself (e.g. as an argument to function call), so we only
@@ -259,14 +279,14 @@ impl Checker {
                 false,
             );
         }
-        self.cached_types.insert(key, instantiated_base);
         instantiated_base
     }
 
     // Go: checker/checker.go:28752 getModifiersTypeFromMappedType
     pub fn get_modifiers_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if t.as_mapped_type().modifiers_type().is_nil() {
-            let modifiers_type: TypeId;
+        let mut modifiers_type = self.get(t.as_mapped_type().modifiers_type());
+        if modifiers_type.is_nil() {
+            let frame = self.begin();
             if self.is_mapped_type_with_keyof_constraint_declaration(t) {
                 // If the constraint declaration is a 'keyof T' node, the modifiers type is T. We check
                 // AST nodes here because, when T is a non-generic type, the logic below eagerly resolves
@@ -296,9 +316,10 @@ impl Checker {
                     modifiers_type = self.unknown_type;
                 }
             }
-            t.as_mapped_type().set_modifiers_type(modifiers_type);
+            self.set(t.as_mapped_type().modifiers_type(), modifiers_type);
+            self.end(frame);
         }
-        t.as_mapped_type().modifiers_type()
+        modifiers_type
     }
 
     // Go: checker/checker.go:28780 extractTypesOfKind
@@ -315,15 +336,15 @@ impl Checker {
         {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::REGULAR_OBJECT_LITERAL,
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
         }
+        let frame = self.begin();
         let resolved = self.resolve_structured_type_members(t);
         let members = self.transform_type_of_members(t, &mut |c: &mut Checker, pt: TypeId| {
             c.get_regular_type_of_object_literal(pt)
@@ -339,7 +360,8 @@ impl Checker {
         regular.set_object_flags(
             regular.object_flags() | resolved.object_flags().without(ObjectFlags::FRESH_LITERAL),
         );
-        self.cached_types.insert(key, regular);
+        self.set(slot, regular);
+        self.end(frame);
         regular
     }
 
@@ -1422,20 +1444,31 @@ impl Checker {
         if self.is_type_any(t) {
             return TypeId::NIL;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::PROMISED_TYPE_OF_PROMISE,
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
-            if cached.is_some() {
-                return cached;
-            }
+        });
+        let mut promised_type = self.get(slot);
+        if promised_type.is_nil() {
+            let frame = self.begin();
+            promised_type =
+                self.compute_promised_type_of_promise(t, error_node, this_type_for_error_out);
+            self.set(slot, promised_type);
+            self.end(frame);
         }
+        promised_type
+    }
+
+    /// The part of Go `getPromisedTypeOfPromiseEx` after the cache.
+    fn compute_promised_type_of_promise(
+        &mut self,
+        t: TypeId,
+        error_node: Node,
+        this_type_for_error_out: Option<&mut TypeId>,
+    ) -> TypeId {
         let global_promise_type = self.get_global_promise_type();
         if self.is_reference_to_type(t, global_promise_type) {
-            let result = self.get_type_arguments(t)[0];
-            self.cached_types.insert(key, result);
-            return result;
+            return self.get_type_arguments(t)[0];
         }
         // primitives with a `{ then() }` won't be unwrapped/adopted.
         let base = self.get_base_constraint_or_type(t);
@@ -1513,13 +1546,11 @@ impl Checker {
         for signature in onfulfilled_parameter_signatures {
             value_types.push(self.get_type_of_first_parameter_of_signature(signature));
         }
-        let result = self.get_union_type_ex(
+        self.get_union_type_ex(
             &value_types,
             UnionReduction::SUBTYPE,
             TypeAliasId::NIL,
             TypeId::NIL,
-        );
-        self.cached_types.insert(key, result);
-        result
+        )
     }
 }

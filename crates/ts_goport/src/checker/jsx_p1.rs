@@ -1333,7 +1333,7 @@ impl Checker {
                         attribute_symbol.set_value_declaration(member.value_declaration());
                     }
                     let links = self.value_symbol_links(attribute_symbol);
-                    links.set_resolved_type(expr_type);
+                    links.resolved_type().init(expr_type);
                     links.set_target(member);
                     attributes_table.set(&self.heap, attribute_symbol.name(), attribute_symbol);
                     if all_attributes_table.is_some() {
@@ -1504,7 +1504,7 @@ impl Checker {
                     let union = self.get_union_type(&child_types);
                     resolved_type = self.create_array_type(union);
                 }
-                children_links.set_resolved_type(resolved_type);
+                children_links.resolved_type().init(resolved_type);
                 // Fake up a property declaration for the children
                 let children_name = self.factory.new_identifier(jsx_children_property_name);
                 let value_declaration = self.factory.new_property_signature_declaration(

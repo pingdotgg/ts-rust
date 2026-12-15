@@ -1392,9 +1392,12 @@ impl Checker {
                     let contextual_return_type =
                         self.get_return_type_of_signature(contextual_signature);
                     if self.could_contain_type_variables(contextual_return_type) {
-                        if let Some(&cached) = self.context_free_types.get(&node) {
+                        let slot = ContextFreeType(node);
+                        let cached = self.get(slot);
+                        if cached.is_some() {
                             return cached;
                         }
+                        let frame = self.begin();
                         let return_type = self.get_return_type_from_body(node, check_mode);
                         let return_only_signature = self.new_signature(
                             SignatureFlags::IS_NON_INFERRABLE,
@@ -1416,7 +1419,8 @@ impl Checker {
                         return_only_type.set_object_flags(
                             return_only_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE,
                         );
-                        self.context_free_types.insert(node, return_only_type);
+                        self.set(slot, return_only_type);
+                        self.end(frame);
                         return return_only_type;
                     }
                 }
@@ -1452,102 +1456,109 @@ impl Checker {
         check_mode: CheckMode,
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
-        if !self
-            .find_node_links(node)
-            .flags()
-            .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-        {
-            let contextual_signature = self.get_contextual_signature(node);
-            // If a type check is started at a function expression that is an argument of a function call, obtaining the
-            // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
-            // already assigned contextual types.
-            if !self
-                .find_node_links(node)
-                .flags()
-                .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-            {
-                self.add_node_check_flags(node, NodeCheckFlags::CONTEXT_CHECKED);
-                let symbol = self.get_symbol_of_declaration(node);
-                let symbol_type = self.get_type_of_symbol(symbol);
-                let signature = self
-                    .get_signatures_of_type(symbol_type, SignatureKind::CALL)
-                    .first()
-                    .copied()
-                    .unwrap_or(SignatureId::NIL);
-                if signature.is_nil() {
-                    return;
-                }
-                if self.is_context_sensitive(node) {
-                    if contextual_signature.is_some() {
-                        let inference_context = self.get_inference_context(node);
-                        let mut instantiated_contextual_signature = SignatureId::NIL;
-                        if check_mode.intersects(CheckMode::INFERENTIAL) {
-                            self.infer_from_annotated_parameters_and_return(
-                                signature,
-                                contextual_signature,
-                                inference_context,
-                            );
-                            let rest_type = self.get_effective_rest_type(contextual_signature);
-                            if rest_type.is_some()
-                                && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                            {
-                                let non_fixing_mapper =
-                                    self.inference_context(inference_context).non_fixing_mapper;
-                                instantiated_contextual_signature = self
-                                    .instantiate_signature(contextual_signature, non_fixing_mapper);
-                            }
-                        }
-                        if instantiated_contextual_signature.is_nil() {
-                            if inference_context.is_some() {
-                                let mapper = self.inference_context(inference_context).mapper;
-                                instantiated_contextual_signature =
-                                    self.instantiate_signature(contextual_signature, mapper);
-                            } else {
-                                instantiated_contextual_signature = contextual_signature;
-                            }
-                        }
-                        self.assign_contextual_parameter_types(
-                            signature,
-                            instantiated_contextual_signature,
-                        );
-                    } else {
-                        // Force resolution of all parameter types such that the absence of a contextual type is consistently reflected.
-                        self.assign_non_contextual_parameter_types(signature);
-                    }
-                } else if contextual_signature.is_some()
-                    && node.type_parameter_list().is_nil()
-                    && contextual_signature.parameters().len() > node.parameters().len()
-                {
-                    // PORT: Go `node.TypeParameters() == nil` is nil exactly when the list is nil.
-                    let inference_context = self.get_inference_context(node);
-                    if check_mode.intersects(CheckMode::INFERENTIAL) {
-                        self.infer_from_annotated_parameters_and_return(
-                            signature,
-                            contextual_signature,
-                            inference_context,
-                        );
-                    }
-                }
-                if contextual_signature.is_some()
-                    && self.get_return_type_from_annotation(node).is_nil()
-                    && signature.resolved_return_type().is_nil()
-                {
-                    // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
-                    // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
-                    let return_type = self.get_return_type_from_body(
-                        node,
-                        check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
+        if self.get(ContextChecked(node)) != 0 {
+            return;
+        }
+        let frame = self.begin();
+        let contextual_signature = self.get_contextual_signature(node);
+        // If a type check is started at a function expression that is an argument of a function call, obtaining the
+        // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
+        // already assigned contextual types.
+        if self.get(ContextChecked(node)) == 0 {
+            self.set_unfinished(ContextChecked(node), 1);
+            self.assign_contextual_types(node, contextual_signature, check_mode);
+            self.set(ContextChecked(node), 1);
+        }
+        self.end(frame);
+    }
+
+    /// The part of Go `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`
+    /// that runs once for each function.
+    fn assign_contextual_types(
+        &mut self,
+        node: Node,
+        contextual_signature: SignatureId,
+        check_mode: CheckMode,
+    ) {
+        let symbol = self.get_symbol_of_declaration(node);
+        let symbol_type = self.get_type_of_symbol(symbol);
+        let signature = self
+            .get_signatures_of_type(symbol_type, SignatureKind::CALL)
+            .first()
+            .copied()
+            .unwrap_or(SignatureId::NIL);
+        if signature.is_nil() {
+            return;
+        }
+        if self.is_context_sensitive(node) {
+            if contextual_signature.is_some() {
+                let inference_context = self.get_inference_context(node);
+                let mut instantiated_contextual_signature = SignatureId::NIL;
+                if check_mode.intersects(CheckMode::INFERENTIAL) {
+                    self.infer_from_annotated_parameters_and_return(
+                        signature,
+                        contextual_signature,
+                        inference_context,
                     );
-                    if signature.resolved_return_type().is_nil() {
-                        signature.set_resolved_return_type(return_type);
+                    let rest_type = self.get_effective_rest_type(contextual_signature);
+                    if rest_type.is_some()
+                        && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                    {
+                        let non_fixing_mapper =
+                            self.inference_context(inference_context).non_fixing_mapper;
+                        instantiated_contextual_signature =
+                            self.instantiate_signature(contextual_signature, non_fixing_mapper);
                     }
                 }
-                if self.is_foreign_file_node(node) {
-                    self.add_node_check_flags(node, NodeCheckFlags::SIGNATURE_DEFERRED);
-                } else {
-                    self.check_signature_declaration(node);
+                if instantiated_contextual_signature.is_nil() {
+                    if inference_context.is_some() {
+                        let mapper = self.inference_context(inference_context).mapper;
+                        instantiated_contextual_signature =
+                            self.instantiate_signature(contextual_signature, mapper);
+                    } else {
+                        instantiated_contextual_signature = contextual_signature;
+                    }
                 }
+                self.assign_contextual_parameter_types(
+                    signature,
+                    instantiated_contextual_signature,
+                );
+            } else {
+                // Force resolution of all parameter types such that the absence of a contextual type is consistently reflected.
+                self.assign_non_contextual_parameter_types(signature);
             }
+        } else if contextual_signature.is_some()
+            && node.type_parameter_list().is_nil()
+            && contextual_signature.parameters().len() > node.parameters().len()
+        {
+            // PORT: Go `node.TypeParameters() == nil` is nil exactly when the list is nil.
+            let inference_context = self.get_inference_context(node);
+            if check_mode.intersects(CheckMode::INFERENTIAL) {
+                self.infer_from_annotated_parameters_and_return(
+                    signature,
+                    contextual_signature,
+                    inference_context,
+                );
+            }
+        }
+        if contextual_signature.is_some()
+            && self.get_return_type_from_annotation(node).is_nil()
+            && self.get(signature.resolved_return_type()).is_nil()
+        {
+            // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
+            // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
+            let return_type = self.get_return_type_from_body(
+                node,
+                check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
+            );
+            if self.get(signature.resolved_return_type()).is_nil() {
+                self.set(signature.resolved_return_type(), return_type);
+            }
+        }
+        if self.is_foreign_file_node(node) {
+            self.add_node_check_flags(node, NodeCheckFlags::SIGNATURE_DEFERRED);
+        } else {
+            self.check_signature_declaration(node);
         }
     }
 

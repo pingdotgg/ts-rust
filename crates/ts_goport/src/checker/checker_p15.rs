@@ -297,7 +297,7 @@ impl Checker {
                 prop.set_declarations(member.declarations());
                 prop.set_parent(member.parent());
                 prop.set_value_declaration(member.value_declaration());
-                links.set_resolved_type(t);
+                links.resolved_type().init(t);
                 links.set_target(member);
                 member = prop;
                 if all_properties_table.is_some() {
@@ -684,7 +684,7 @@ impl Checker {
                     let right_type_without_undefined =
                         self.remove_missing_or_undefined_type(right_type);
                     if left_type_without_undefined == right_type_without_undefined {
-                        links.set_resolved_type(left_type);
+                        links.resolved_type().init(left_type);
                     } else {
                         let union = self.get_union_type_ex(
                             &[left_type, right_type_without_undefined],
@@ -692,7 +692,7 @@ impl Checker {
                             TypeAliasId::NIL,
                             TypeId::NIL,
                         );
-                        links.set_resolved_type(union);
+                        links.resolved_type().init(union);
                     }
                     let spread_links = self.spread_links(result);
                     spread_links.set_left_spread(left_prop);
@@ -879,14 +879,14 @@ impl Checker {
                 let result = self.new_symbol_ex(flags, prop.name(), check_flags);
                 let links = self.new_value_symbol_links(result);
                 if is_setonly_accessor {
-                    links.set_resolved_type(self.undefined_type);
+                    links.resolved_type().init(self.undefined_type);
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
                     let resolved = self.add_optionality_ex(
                         prop_type, true, /*isProperty*/
                         true, /*isOptional*/
                     );
-                    links.set_resolved_type(resolved);
+                    links.resolved_type().init(resolved);
                 }
                 result.set_declarations(prop.declarations());
                 let name_type = self.value_symbol_links(prop).name_type();
@@ -940,10 +940,10 @@ impl Checker {
         let links = self.new_value_symbol_links(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
-            links.set_resolved_type(undefined_type);
+            links.resolved_type().init(undefined_type);
         } else {
             let prop_type = self.get_type_of_symbol(prop);
-            links.set_resolved_type(prop_type);
+            links.resolved_type().init(prop_type);
         }
         result.set_declarations(prop.declarations());
         let name_type = self.value_symbol_links(prop).name_type();

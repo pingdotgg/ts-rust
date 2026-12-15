@@ -321,18 +321,21 @@ impl Checker {
         }
         // If the declaration itself is type-only, mark it and return. No need to check what it resolves to.
         let source_symbol = self.get_symbol_of_declaration(alias_declaration);
-        let links = self.alias_symbol_links(source_symbol);
-        if links.type_only_declaration().is_nil()
-            && is_type_only_import_or_export_declaration(alias_declaration)
-        {
-            links.set_type_only_declaration(alias_declaration);
+        let type_only_declaration = self
+            .alias_symbol_links(source_symbol)
+            .type_only_declaration();
+        if self.get(type_only_declaration).is_some() {
             return true;
         }
-        if links.type_only_declaration().is_nil() && export_star_declaration.is_some() {
-            links.set_type_only_declaration(export_star_declaration);
+        if is_type_only_import_or_export_declaration(alias_declaration) {
+            self.set(type_only_declaration, alias_declaration);
             return true;
         }
-        links.type_only_declaration().is_some()
+        if export_star_declaration.is_some() {
+            self.set(type_only_declaration, export_star_declaration);
+            return true;
+        }
+        false
     }
 
     // Go: checker/checker.go:15400 resolveExternalModuleName
@@ -1496,21 +1499,22 @@ impl Checker {
             import_attributes_type,
         );
         if has_default_only && t.is_some() && !self.is_error_type(t) {
-            let key = CachedTypeKey {
+            let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::DEFAULT_ONLY_TYPE,
                 type_id: t,
-            };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            });
+            let cached = self.get(slot);
+            if cached.is_some() {
+                return cached;
             }
+            let frame = self.begin();
             let result = self.create_default_property_wrapper_for_module(
                 symbol,
                 original_symbol,
                 SymbolId::NIL,
             );
-            self.cached_types.insert(key, result);
+            self.set(slot, result);
+            self.end(frame);
             return result;
         }
         TypeId::NIL
@@ -1525,21 +1529,22 @@ impl Checker {
         module_specifier: Node,
     ) -> TypeId {
         if t.is_some() && !self.is_error_type(t) {
-            let key = CachedTypeKey {
+            let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::SYNTHETIC_TYPE,
                 type_id: t,
-            };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            });
+            let cached = self.get(slot);
+            if cached.is_some() {
+                return cached;
             }
+            let frame = self.begin();
             let file = original_symbol
                 .declarations()
                 .iter()
                 .copied()
                 .find(|d| is_source_file(*d))
                 .unwrap_or_default();
+            // The first importer decides, as in Go.
             let has_synthetic_default = self.can_have_synthetic_default(
                 file,
                 original_symbol,
@@ -1557,7 +1562,8 @@ impl Checker {
                     anonymous_symbol,
                 );
                 self.value_symbol_links(anonymous_symbol)
-                    .set_resolved_type(default_containing_object);
+                    .resolved_type()
+                    .init(default_containing_object);
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
                         t,
@@ -1572,7 +1578,8 @@ impl Checker {
             } else {
                 synthetic_type = t;
             }
-            self.cached_types.insert(key, synthetic_type);
+            self.set(slot, synthetic_type);
+            self.end(frame);
             return synthetic_type;
         }
         t
@@ -1634,7 +1641,8 @@ impl Checker {
             .set_name_type(&self.heap, name_type);
         let alias_target = self.resolve_symbol(symbol);
         self.alias_symbol_links(new_symbol)
-            .set_alias_target(alias_target);
+            .alias_target()
+            .init(alias_target);
         member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
             anonymous_symbol =
@@ -1665,7 +1673,8 @@ impl Checker {
         let resolved_type =
             self.new_anonymous_type(result, members, &[], &[], &module_type.index_infos());
         self.value_symbol_links(result)
-            .set_resolved_type(resolved_type);
+            .resolved_type()
+            .init(resolved_type);
         result
     }
 

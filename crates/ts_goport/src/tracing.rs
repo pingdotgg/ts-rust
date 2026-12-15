@@ -1258,13 +1258,13 @@ fn build_type_descriptor(
         let data = t.as_conditional_type();
         desc.conditional_check_type = opt_id(data.check_type());
         desc.conditional_extends_type = opt_id(data.extends_type());
-        desc.conditional_true_type = Some(if data.resolved_true_type().is_some() {
-            i64::from(data.resolved_true_type().id())
+        desc.conditional_true_type = Some(if checker.get(data.resolved_true_type()).is_some() {
+            i64::from(checker.get(data.resolved_true_type()).id())
         } else {
             -1
         });
-        desc.conditional_false_type = Some(if data.resolved_false_type().is_some() {
-            i64::from(data.resolved_false_type().id())
+        desc.conditional_false_type = Some(if checker.get(data.resolved_false_type()).is_some() {
+            i64::from(checker.get(data.resolved_false_type()).id())
         } else {
             -1
         });
@@ -1285,7 +1285,7 @@ fn build_type_descriptor(
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REFERENCE) {
         let data = t.as_type_reference();
         desc.instantiated_type = opt_id(data.target());
-        desc.type_arguments = map_type_ids(&data.resolved_type_arguments());
+        desc.type_arguments = map_type_ids(&checker.get(data.resolved_type_arguments()));
         reference_node = data.node();
     }
     if reference_node.is_some() {

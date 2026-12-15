@@ -33,6 +33,8 @@ impl Checker {
 // Go: checker/flow.go:35 SharedFlow
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SharedFlow {
+    /// The oldest unfinished state that the type depends on.
+    pub low: Time,
     pub flow: FlowNodeId,
     pub flow_type: FlowType,
 }
@@ -100,6 +102,7 @@ impl Checker {
         mut flow_node: FlowNodeId,
     ) -> TypeId {
         if self.flow_analysis_disabled {
+            self.never_final();
             return self.error_type;
         }
         let explicit_flow_node = flow_node.is_some();
@@ -204,6 +207,7 @@ impl Checker {
                 );
             }
             self.flow_analysis_disabled = true;
+            self.never_final();
             let reference = f.reference;
             self.report_flow_control_error(reference);
             return FlowType {
@@ -229,6 +233,7 @@ impl Checker {
                 let start = f.shared_flow_start as usize;
                 for i in start..self.shared_flows.len() {
                     if self.shared_flows[i].flow == flow {
+                        self.depends_on(self.shared_flows[i].low);
                         f.depth -= 1;
                         return self.shared_flows[i].flow_type;
                     }
@@ -306,6 +311,7 @@ impl Checker {
             if shared_flow.is_some() {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
+                    low: self.low(),
                     flow: shared_flow,
                     flow_type: t,
                 });
@@ -1456,17 +1462,19 @@ impl Checker {
         if !t.flags().intersects(TypeFlags::UNION) {
             return self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
         }
-        let key = NarrowedTypeKey {
+        let slot = NarrowedType(NarrowedTypeKey {
             t,
             candidate,
             assume_true,
             check_derived,
-        };
-        if let Some(narrowed_type) = self.narrowed_types.get(&key) {
-            return *narrowed_type;
+        });
+        let mut narrowed_type = self.get(slot);
+        if narrowed_type.is_nil() {
+            let frame = self.begin();
+            narrowed_type = self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
+            self.set(slot, narrowed_type);
+            self.end(frame);
         }
-        let narrowed_type = self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
-        self.narrowed_types.insert(key, narrowed_type);
         narrowed_type
     }
 

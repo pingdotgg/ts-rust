@@ -628,6 +628,7 @@ impl Checker {
         if overflow {
             // Note that stack depth overflows can cause _any_ relation involving structured types to become false, so it is
             // important to have well-defined behavior even in cases that shouldn't normally occur.
+            self.never_final();
             return Ternary::FALSE;
         }
         let is_identity = kind == RelationKind::Identity;
@@ -638,7 +639,8 @@ impl Checker {
             is_identity,
             false, /*ignoreConstraints*/
         );
-        let entry = self.relation_of(kind).borrow().get(id);
+        let slot = Related(kind, id);
+        let entry = self.get(slot);
         if entry != RelationComparisonResult::NONE {
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
@@ -646,6 +648,7 @@ impl Checker {
             {
                 // We are elaborating errors and the cached result is a failure not due to a comparison overflow,
                 // so we will do the comparison again to generate an error message.
+                self.forget_private(slot);
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -670,12 +673,14 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if rb.relation_count <= 0 {
                 rb.overflow = true;
+                self.never_final();
                 return Ternary::FALSE;
             }
             // If source and target are already being compared, consider them related with assumptions
             // PORT: perf. A linear scan while the stack is small (see
-            // `Relater::maybe_keys_contain`).
-            if rb.maybe_keys_contain(&id) {
+            // `Relater::maybe_key_time`).
+            if let Some(time) = rb.maybe_key_time(&id) {
+                self.depends_on(time);
                 return Ternary::MAYBE;
             }
         }
@@ -690,10 +695,12 @@ impl Checker {
                 is_identity,
                 true, /*ignoreConstraints*/
             );
-            if r.borrow().maybe_keys_contain(&broadest_equivalent_id) {
+            if let Some(time) = r.borrow().maybe_key_time(&broadest_equivalent_id) {
+                self.depends_on(time);
                 return Ternary::MAYBE;
             }
         }
+        let frame = self.begin();
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
@@ -705,10 +712,12 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
+                self.depends_on(rb.maybe_keys[0].1);
+                self.end(frame);
                 return Ternary::MAYBE;
             }
             let maybe_start = rb.maybe_keys.len() as i32;
-            rb.push_maybe_key(id);
+            rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
@@ -762,6 +771,7 @@ impl Checker {
                     ],
                 );
             }
+            self.depends_on(r.borrow().maybe_keys[0].1);
             Ternary::MAYBE
         } else {
             _trace = self.tracer.map(|tr| {
@@ -806,15 +816,14 @@ impl Checker {
         } else {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            let mut rb = r.borrow_mut();
-            self.relation_of(rb.kind).borrow_mut().set(
-                id,
+            self.set(
+                slot,
                 RelationComparisonResult::FAILED | propagating_variance_flags,
             );
-            rb.relation_count -= 1;
-            drop(rb);
+            r.borrow_mut().relation_count -= 1;
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
+        self.end(frame);
         result
     }
 
@@ -831,10 +840,9 @@ impl Checker {
         let rb = &mut *guard;
         let maybe_start = maybe_start as usize;
         if mark_all_as_succeeded {
-            let mut relation = self.relation_of(rb.kind).borrow_mut();
-            for &key in &rb.maybe_keys[maybe_start..] {
-                relation.set(
-                    key,
+            for &(key, _) in &rb.maybe_keys[maybe_start..] {
+                self.set(
+                    Related(rb.kind, key),
                     RelationComparisonResult::SUCCEEDED | propagating_variance_flags,
                 );
                 rb.relation_count -= 1;
@@ -1219,9 +1227,8 @@ impl Checker {
             if variances.is_empty() {
                 return Ternary::UNKNOWN;
             }
-            let params = self
-                .find_type_alias_links(source_alias.symbol())
-                .type_parameters();
+            let links = self.find_type_alias_links(source_alias.symbol());
+            let params = self.get(links.type_parameters());
             let min_params = self.get_min_type_argument_count(&params);
             let node_is_in_js_file = is_in_js_file(source_alias.symbol().value_declaration());
             let source_types = self.fill_missing_type_arguments(
@@ -1525,6 +1532,7 @@ impl Checker {
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
             };
             if nested {
+                self.depends_on(r.borrow().maybe_keys[0].1);
                 return Ternary::MAYBE;
             }
             let c = target.as_conditional_type();
@@ -1847,6 +1855,7 @@ impl Checker {
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
             };
             if nested {
+                self.depends_on(r.borrow().maybe_keys[0].1);
                 return Ternary::MAYBE;
             }
             if target_flags.intersects(TypeFlags::CONDITIONAL) {

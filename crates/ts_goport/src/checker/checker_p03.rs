@@ -88,7 +88,7 @@ impl Checker {
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
         if symbol.flags().intersects(SymbolFlags::ALIAS) {
             self.resolve_alias(symbol);
-            return self.find_alias_symbol_links(symbol).type_only_declaration();
+            return self.get(self.find_alias_symbol_links(symbol).type_only_declaration());
         }
         Node::NIL
     }
@@ -104,7 +104,7 @@ impl Checker {
         while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
             let type_only_declaration =
-                self.find_alias_symbol_links(symbol).type_only_declaration();
+                self.get(self.find_alias_symbol_links(symbol).type_only_declaration());
             if type_only_declaration.is_some() {
                 return type_only_declaration;
             }
@@ -120,15 +120,16 @@ impl Checker {
             "Should only get Alias here."
         );
         let links = self.alias_symbol_links(symbol);
-        if links.immediate_target().is_nil() {
+        let mut target = self.get(links.immediate_target());
+        if target.is_nil() {
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
-            let target = self.get_target_of_alias_declaration(node);
-            links.set_immediate_target(target);
+            target = self.get_target_of_alias_declaration(node);
+            self.set(links.immediate_target(), target);
         }
-        links.immediate_target()
+        target
     }
 
     // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo
@@ -201,6 +202,7 @@ impl Checker {
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
         let save_checking_file = std::mem::replace(&mut self.checking_file, source_file);
+        let statement = self.begin_statement();
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
@@ -266,6 +268,7 @@ impl Checker {
         if self.is_canceled() {
             self.was_canceled = true;
         }
+        self.end_statement(statement);
         self.checking_file = save_checking_file;
         self.ctx = None;
     }
@@ -302,7 +305,9 @@ impl Checker {
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
             self.instantiation_count = 0;
+            let statement = self.begin_statement();
             self.check_source_element_worker(node);
+            self.end_statement(statement);
             self.current_node = save_current_node;
             self.within_unreachable_code = save_within_unreachable_code;
         }
@@ -645,6 +650,7 @@ impl Checker {
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
+        let statement = self.begin_statement();
         match node.kind() {
             SyntaxKind::CallExpression
             | SyntaxKind::NewExpression
@@ -694,6 +700,7 @@ impl Checker {
             kind if is_type_node_kind(kind) => self.check_source_element_worker(node),
             _ => {}
         }
+        self.end_statement(statement);
         self.current_node = save_current_node;
     }
 

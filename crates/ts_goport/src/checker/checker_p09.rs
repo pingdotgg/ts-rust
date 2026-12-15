@@ -813,7 +813,7 @@ impl Checker {
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
                         || c.is_generic_mapped_type(t)
-                            && t.as_mapped_type().name_type().is_nil()
+                            && c.get(t.as_mapped_type().mapped_name_type()).is_nil()
                             && {
                                 let target = t.as_mapped_type().target();
                                 let base = if target.is_some() { target } else { t };
@@ -952,11 +952,12 @@ impl Checker {
         if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return t;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::ARRAY_LITERAL_TYPE,
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);
@@ -965,7 +966,7 @@ impl Checker {
                 | ObjectFlags::ARRAY_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
         );
-        self.cached_types.insert(key, literal_type);
+        self.set(slot, literal_type);
         literal_type
     }
 }
@@ -1516,6 +1517,10 @@ impl Checker {
         {
             return cached;
         }
+        let slot = NodeSignature(node);
+        let frame = self.begin();
+        // This computation depends on an outer one for the same node.
+        let cached = self.get(slot);
         let save_resolution_start = self.resolution_start;
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
@@ -1526,8 +1531,7 @@ impl Checker {
             // the contextual type circularity.
             self.resolution_start = self.type_resolutions.len() as i32;
         }
-        let resolving_signature = self.resolving_signature;
-        self.link_signature(node, resolving_signature);
+        self.set_unfinished(slot, self.resolving_signature);
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
@@ -1538,7 +1542,7 @@ impl Checker {
             // since resolving such signature leads to resolving the potential outer signature, its arguments and thus the very same signature
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
-            let links_resolved = self.linked_signature(node);
+            let links_resolved = self.get(slot);
             if links_resolved != self.resolving_signature {
                 result = links_resolved;
             }
@@ -1546,10 +1550,17 @@ impl Checker {
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
             if self.flow_loop_stack.is_empty() {
-                self.link_signature(node, result);
+                self.set(slot, result);
+            } else if cached.is_nil() {
+                self.set(slot, cached);
             } else {
-                self.link_signature(node, cached);
+                self.set_unfinished(slot, cached);
             }
+        }
+        self.end(frame);
+        if result == self.resolving_signature {
+            // Go keeps the mark until the outer call resolves this one again.
+            self.set_unfinished(slot, result);
         }
         result
     }

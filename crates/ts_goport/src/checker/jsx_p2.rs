@@ -178,7 +178,7 @@ impl Checker {
         let declared_managed_type = self.get_declared_type_of_symbol(managed_sym);
         // fetches interface type, or initializes symbol links type parameters
         if managed_sym.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let params = self.find_type_alias_links(managed_sym).type_parameters();
+            let params = self.get(self.find_type_alias_links(managed_sym).type_parameters());
             if params.len() >= type_arguments.len() {
                 let args = self.fill_missing_type_arguments(
                     type_arguments,
@@ -409,7 +409,8 @@ impl Checker {
         // declaration := factory.createFunctionTypeNode(nil, []ParameterDeclaration{factory.createParameterDeclaration(nil, nil /*dotDotDotToken*/, "props", nil /*questionToken*/, c.nodeBuilder.typeToTypeNode(result, node))}, ifElse(returnNode != nil, factory.createTypeReferenceNode(returnNode, nil /*typeArguments*/), factory.createKeywordTypeNode(ast.KindAnyKeyword)))
         let parameter_symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "props");
         self.value_symbol_links(parameter_symbol)
-            .set_resolved_type(result);
+            .resolved_type()
+            .init(result);
         let parameters = self.list(&[parameter_symbol]);
         let signature = self.new_signature(
             SignatureFlags::NONE,

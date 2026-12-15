@@ -796,8 +796,8 @@ impl Checker {
                 if r1.node().is_nil() && r2.node().is_nil() {
                     // Non-deferred type references with the same target are sorted by their type argument lists.
                     let c = self.compare_type_lists(
-                        &r1.resolved_type_arguments(),
-                        &r2.resolved_type_arguments(),
+                        &self.get(r1.resolved_type_arguments()),
+                        &self.get(r2.resolved_type_arguments()),
                     );
                     if c != 0 {
                         return c;

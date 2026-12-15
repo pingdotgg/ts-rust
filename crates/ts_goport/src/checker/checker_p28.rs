@@ -92,9 +92,13 @@ impl Checker {
         type_arguments: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
-        if let Some(&t) = self.instantiations.get(&id) {
-            return t;
+        let slot = Instantiation(instantiation_key(
+            target.bits(),
+            get_type_list_key(type_arguments),
+        ));
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
         }
         let propagating = self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE);
         let t = self.new_object_type(
@@ -102,8 +106,8 @@ impl Checker {
             target.symbol(),
         );
         t.set_target(target);
-        t.set_resolved_type_arguments(self.list(type_arguments));
-        self.instantiations.insert(id, t);
+        t.resolved_type_arguments().init(self.list(type_arguments));
+        self.set(slot, t);
         t
     }
 
@@ -136,12 +140,42 @@ impl Checker {
         let t = self.new_object_type(ObjectFlags::REFERENCE, source.symbol());
         t.set_object_flags(source.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));
         t.set_target(source.target());
-        t.set_resolved_type_arguments(source.resolved_type_arguments());
+        t.resolved_type_arguments()
+            .init(self.get(source.resolved_type_arguments()));
         t
     }
 
     // Go: checker/checker.go:25725 setStructuredTypeMembers
+    /// For a new type: its members are final.
     pub fn set_structured_type_members(
+        &mut self,
+        t: TypeId,
+        members: SymbolTable,
+        call_signatures: &[SignatureId],
+        construct_signatures: &[SignatureId],
+        index_infos: &[IndexInfoId],
+    ) {
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        self.write_type_members(
+            t,
+            members,
+            call_signatures,
+            construct_signatures,
+            index_infos,
+        );
+    }
+
+    /// Go `setStructuredTypeMembers(t, members, nil, nil, nil)` at the start
+    /// of a resolve: the code that `resolve_structured_type_members` runs then
+    /// finds `members` when it asks for the members of `t`.
+    pub(crate) fn start_type_members(&mut self, t: TypeId, members: SymbolTable) {
+        self.set_unfinished(Members(t), t);
+        self.write_type_members(t, members, &[], &[], &[]);
+    }
+
+    /// Go `setStructuredTypeMembers`, for `resolve_structured_type_members`:
+    /// it says that the members are complete.
+    pub(crate) fn write_type_members(
         &mut self,
         t: TypeId,
         members: SymbolTable,
@@ -156,7 +190,7 @@ impl Checker {
         } else {
             self.list(&[call_signatures, construct_signatures].concat())
         };
-        self.set_structured_type_members_ex(
+        self.write_type_members_ex(
             t,
             members,
             signatures,
@@ -165,7 +199,7 @@ impl Checker {
         );
     }
 
-    /// `set_structured_type_members` with the final lists: `signatures` is
+    /// `write_type_members` with the final lists: `signatures` is
     /// the call signatures and then the construct signatures, and the first
     /// `call_signature_count` of them are the call signatures. The lists are
     /// stored without a copy.
@@ -173,7 +207,7 @@ impl Checker {
     /// PERF: `resolve_object_type_members` passes the declared lists of a
     /// type without instantiation, so the type shares them, as Go shares
     /// its slices.
-    pub(crate) fn set_structured_type_members_ex(
+    pub(crate) fn write_type_members_ex(
         &mut self,
         t: TypeId,
         members: SymbolTable,
@@ -181,7 +215,6 @@ impl Checker {
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
     ) {
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
         t.as_structured_type().set_members(members);
         let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size
@@ -380,8 +413,8 @@ impl Checker {
         sig.set_type_parameters(type_parameters);
         sig.set_parameters(parameters);
         sig.set_this_parameter(this_parameter);
-        sig.set_resolved_return_type(resolved_return_type);
-        sig.set_resolved_type_predicate(resolved_type_predicate);
+        sig.resolved_return_type().init(resolved_return_type);
+        sig.resolved_type_predicate().init(resolved_type_predicate);
         sig.set_min_argument_count(min_argument_count);
         sig.set_resolved_min_argument_count(-1);
         sig
@@ -748,17 +781,20 @@ impl Checker {
 
     // Go: checker/checker.go:26065 getBaseTypeOfLiteralTypeUnion
     pub fn get_base_type_of_literal_type_union(&mut self, t: TypeId) -> TypeId {
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::LITERAL_UNION_BASE_TYPE,
             type_id: t,
-        };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        });
+        let cached = self.get(slot);
+        if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let result = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.get_base_type_of_literal_type(t)
         });
-        self.cached_types.insert(key, result);
+        self.set(slot, result);
+        self.end(frame);
         result
     }
 
@@ -1486,12 +1522,25 @@ impl Checker {
         if types.len() < 2 {
             return true;
         }
-        let key = get_type_list_key(types);
-        if let Some(cached) = self.subtype_reduction_cache.get(&key) {
+        let slot = SubtypeReduction(get_type_list_key(types));
+        let cached = self.get(slot);
+        if cached.is_some() {
             types.clear();
-            types.extend_from_slice(cached);
+            types.extend_from_slice(&cached);
             return true;
         }
+        let frame = self.begin();
+        let done = self.remove_subtypes_worker(types, has_object_types);
+        if done {
+            let reduced = self.list(types);
+            self.set(slot, reduced);
+        }
+        self.end(frame);
+        done
+    }
+
+    /// The part of Go `removeSubtypes` after the read of the cache.
+    fn remove_subtypes_worker(&mut self, types: &mut TypeSet, has_object_types: bool) -> bool {
         // We assume that redundant primitive types have already been removed from the types array and that there
         // are no any and unknown types in the array. Thus, the only possible supertypes for primitive types are empty
         // object types, and if none of those are present we can exclude primitive types from the subtype check.
@@ -1578,6 +1627,7 @@ impl Checker {
                                         vec![("estimatedCount", estimated_count.into())],
                                     );
                                 }
+                                self.never_final();
                                 let node = self.current_node;
                                 self.error(node, diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
                                 return false;
@@ -1626,7 +1676,6 @@ impl Checker {
                 }
             }
         }
-        self.subtype_reduction_cache.insert(key, types.to_vec());
         true
     }
 }

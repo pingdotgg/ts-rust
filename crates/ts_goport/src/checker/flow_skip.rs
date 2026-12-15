@@ -2129,7 +2129,7 @@ impl Checker {
             diagnostics: self.diagnostics.count,
             suggestions: self.suggestion_diagnostics.count,
             union_of_unions: self.union_of_union_types.len(),
-            flow_loop_cache: self.flow_loop_cache.len(),
+            flow_loop_cache: self.frames.flow_loop_types(),
             last_flow_node: self.last_flow_node,
             flow_node_reachable: self.flow_node_reachable.len(),
             flow_analysis_disabled: self.flow_analysis_disabled,

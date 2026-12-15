@@ -213,38 +213,59 @@ impl Checker {
                 return prop;
             }
         }
+        // The same places in the private list. A text that is no `Name` yet
+        // has no value there.
+        let slot = |name, without_augment| UnionProperty {
+            t,
+            name,
+            without_augment,
+        };
+        if let Some(key) = key.filter(|_| self.has_frames()) {
+            let mut prop = self.get_private(slot(key, skip_object_function_property_augment));
+            if prop.is_nil() && !skip_object_function_property_augment {
+                prop = self.get_private(slot(key, true));
+                if prop.check_flags().intersects(CheckFlags::PARTIAL) {
+                    prop = SymbolId::NIL;
+                }
+            }
+            if prop.is_some() {
+                return prop;
+            }
+        }
         let slots = not_augmented.slots();
+        let frame = self.begin();
         let prop = self.create_union_or_intersection_property(
             t,
             name,
             skip_object_function_property_augment,
         );
-        if prop.is_some() {
-            let name = table_key_name(name);
-            let cache = self.property_cache_table(t, skip_object_function_property_augment);
-            if skip_object_function_property_augment && cache.slots() != slots {
-                // Go at the pin keeps the property of a nested lookup of the
-                // same name for augmented lookups, also when `prop` replaces
-                // it here.
-                let nested = cache.get(name);
-                if nested.is_some()
-                    && nested != prop
-                    && !nested.check_flags().intersects(CheckFlags::PARTIAL)
-                    && u.property_cache().get(name).is_nil()
-                {
-                    self.property_cache_table(t, false)
-                        .set(&self.heap, name, nested);
-                }
-            }
-            cache.set(&self.heap, name, prop);
+        if prop.is_nil() {
+            self.end(frame);
+            return prop;
         }
-        prop
+        let name = table_key_name(name);
+        if skip_object_function_property_augment
+            && (self.has_frames() || self.property_cache_table(t, true).slots() != slots)
+        {
+            // Go at the pin keeps the property of a nested lookup of the
+            // same name for augmented lookups, also when `prop` replaces
+            // it here.
+            let nested = self.get(slot(name, true));
+            if nested.is_some()
+                && nested != prop
+                && !nested.check_flags().intersects(CheckFlags::PARTIAL)
+                && self.get(slot(name, false)).is_nil()
+            {
+                self.set(slot(name, false), nested);
+            }
+        }
+        self.finish(frame, slot(name, skip_object_function_property_augment), prop)
     }
 
     /// Go `ast.GetSymbolTable(&t.AsUnionOrIntersectionType().propertyCache)`,
     /// or of `propertyCacheWithoutFunctionPropertyAugment` when
     /// `without_augment`: the table, made when it is nil.
-    fn property_cache_table(&self, t: TypeId, without_augment: bool) -> SymbolTable {
+    pub(super) fn property_cache_table(&self, t: TypeId, without_augment: bool) -> SymbolTable {
         let u = t.as_union_or_intersection_type();
         let table = if without_augment {
             u.property_cache_without_function_property_augment()
@@ -422,7 +443,7 @@ impl Checker {
             let mut single_prop_mapper = MapperId::NIL;
             if single_prop.flags().intersects(SymbolFlags::TRANSIENT) {
                 let links = self.value_symbol_links(single_prop);
-                single_prop_type = links.resolved_type();
+                single_prop_type = self.get(links.resolved_type());
                 single_prop_mapper = links.mapper();
             }
             let clone = self.create_symbol_with_type(single_prop, single_prop_type);
@@ -442,7 +463,7 @@ impl Checker {
             let links = self.value_symbol_links(clone);
             links.set_containing_type(&self.heap, containing_type);
             links.set_mapper(single_prop_mapper);
-            links.set_write_type(&self.heap, write_type);
+            links.new_write_type(&self.heap).init(write_type);
             return clone;
         }
         // PORT: Go reads the flags of each property in the loop above, and
@@ -608,14 +629,14 @@ impl Checker {
         } else {
             self.get_intersection_type(&prop_types)
         };
-        links.set_resolved_type(resolved_type);
+        links.resolved_type().init(resolved_type);
         if let Some(write_types) = write_types {
             let write_type = if is_union {
                 self.get_union_type(&write_types)
             } else {
                 self.get_intersection_type(&write_types)
             };
-            links.set_write_type(&self.heap, write_type);
+            links.new_write_type(&self.heap).init(write_type);
         }
         result
     }
@@ -676,7 +697,7 @@ impl Checker {
         symbol.set_value_declaration(source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
         let links = self.new_value_symbol_links(symbol);
-        links.set_resolved_type(t);
+        links.resolved_type().init(t);
         links.set_target(source);
         let source_name_type = self.value_symbol_links(source).name_type();
         links.set_name_type(&self.heap, source_name_type);
@@ -735,8 +756,7 @@ impl Checker {
         if object_flags.intersects(ObjectFlags::MAPPED) {
             // PERF: the cached apparent type of a mapped type returns here,
             // without the call that would read it.
-            let cached = t.as_mapped_type().resolved_apparent_type();
-            if cached.is_some() {
+            if let Some(cached) = t.as_mapped_type().resolved_apparent_type().ready() {
                 return cached;
             }
             return self.get_apparent_type_of_mapped_type(t);
@@ -775,11 +795,15 @@ impl Checker {
 
     // Go: checker/checker.go:22226 getApparentTypeOfMappedType
     pub fn get_apparent_type_of_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if t.as_mapped_type().resolved_apparent_type().is_nil() {
-            let resolved = self.get_resolved_apparent_type_of_mapped_type(t);
-            t.as_mapped_type().set_resolved_apparent_type(resolved);
+        let slot = t.as_mapped_type().resolved_apparent_type();
+        let mut resolved = self.get(slot);
+        if resolved.is_nil() {
+            let frame = self.begin();
+            resolved = self.get_resolved_apparent_type_of_mapped_type(t);
+            self.set(slot, resolved);
+            self.end(frame);
         }
-        t.as_mapped_type().resolved_apparent_type()
+        resolved
     }
 
     // Go: checker/checker.go:22234 getResolvedApparentTypeOfMappedType
@@ -824,26 +848,31 @@ impl Checker {
         this_argument: TypeId,
     ) -> TypeId {
         if t == this_argument {
-            if t.as_intersection_type().resolved_apparent_type().is_nil() {
-                let resolved = self.get_type_with_this_argument(
+            let slot = t.as_intersection_type().resolved_apparent_type();
+            let mut resolved = self.get(slot);
+            if resolved.is_nil() {
+                let frame = self.begin();
+                resolved = self.get_type_with_this_argument(
                     t,
                     this_argument,
                     true, /*needApparentType*/
                 );
-                t.as_intersection_type()
-                    .set_resolved_apparent_type(resolved);
+                self.set(slot, resolved);
+                self.end(frame);
             }
-            return t.as_intersection_type().resolved_apparent_type();
+            return resolved;
         }
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::APPARENT_TYPE,
             type_id: this_argument,
-        };
-        let mut result = self.cached_types.get(&key).copied().unwrap_or_default();
+        });
+        let mut result = self.get(slot);
         if result.is_nil() {
+            let frame = self.begin();
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
-            self.cached_types.insert(key, result);
+            self.set(slot, result);
+            self.end(frame);
         }
         result
     }
@@ -866,9 +895,8 @@ impl Checker {
             {
                 return t;
             }
-            let reduced_type = t.as_union_type().resolved_reduced_type();
-            if reduced_type.is_some() {
-                return reduced_type;
+            if let Some(reduced) = t.as_union_type().resolved_reduced_type().ready() {
+                return reduced;
             }
         } else if !t.flags().intersects(TypeFlags::INTERSECTION)
             || t.object_flags()
@@ -888,34 +916,32 @@ impl Checker {
             if t.object_flags()
                 .intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
             {
-                let reduced_type = t.as_union_type().resolved_reduced_type();
+                let reduced_type = self.get(t.as_union_type().resolved_reduced_type());
                 if reduced_type.is_some() {
                     return reduced_type;
                 }
+                let frame = self.begin();
                 let reduced_type = self.get_reduced_union_type(t);
-                t.as_union_type().set_resolved_reduced_type(reduced_type);
-                return reduced_type;
+                return self.finish(
+                    frame,
+                    t.as_union_type().resolved_reduced_type(),
+                    reduced_type,
+                );
             }
         } else if flags.intersects(TypeFlags::INTERSECTION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
-            {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
+            let mut reduced = self.get(ReducedIntersection(t));
+            if reduced.is_nil() {
+                let frame = self.begin();
+                self.set_unfinished(ReducedIntersection(t), t);
                 // The flag can be seen before the answer.
                 self.infer_memo.partial += 1;
-                if !self.is_mapping_of_same_object_type(&t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
-                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
-                }
+                let is_never = !self.is_mapping_of_same_object_type(&t.types())
+                    && self.some_property_reduces_to_never(t);
                 self.infer_memo.partial -= 1;
+                reduced = if is_never { self.never_type } else { t };
+                reduced = self.finish(frame, ReducedIntersection(t), reduced);
             }
-            if t.object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
-            {
-                return self.never_type;
-            }
+            return reduced;
         }
         t
     }
@@ -1132,7 +1158,7 @@ impl Checker {
         };
         let reduced = self.get_union_type(&reduced_types);
         if reduced.flags().intersects(TypeFlags::UNION) {
-            reduced.as_union_type().set_resolved_reduced_type(reduced);
+            self.set(reduced.as_union_type().resolved_reduced_type(), reduced);
         }
         reduced
     }
@@ -1161,8 +1187,7 @@ impl Checker {
         // it with no effect (`get_apparent_type`). So it returns without the
         // calls (property lookups in the constituents of large unions).
         if t.flags().intersects(TypeFlags::OBJECT) {
-            let cached = t.as_mapped_type().resolved_apparent_type();
-            if cached.is_some() {
+            if let Some(cached) = t.as_mapped_type().resolved_apparent_type().ready() {
                 return self.get_reduced_type(cached);
             }
         }
@@ -1178,14 +1203,12 @@ impl Checker {
                     | ObjectFlags::IS_NEVER_INTERSECTION
                     | ObjectFlags::MAPPED))
                 == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+            && let Some(cached) = t.as_intersection_type().resolved_apparent_type().ready()
         {
-            let cached = t.as_intersection_type().resolved_apparent_type();
             if cached == t {
                 return t;
             }
-            if cached.is_some() {
-                return self.get_reduced_type(cached);
-            }
+            return self.get_reduced_type(cached);
         }
         // Since getApparentType may return a non-reduced union or intersection type, we need to perform
         // type reduction both before and after obtaining the apparent type. For example, given a type parameter
@@ -1204,8 +1227,7 @@ impl Checker {
         t: TypeId,
     ) -> Option<Diagnostic> {
         if t.flags().intersects(TypeFlags::INTERSECTION)
-            && t.object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
+            && self.get(ReducedIntersection(t)) == self.never_type
         {
             let never_prop = self
                 .get_properties_of_union_or_intersection_type(t)
@@ -1307,7 +1329,7 @@ impl Checker {
     // `getTypeFromArrayOrTupleTypeNode`), so nothing runs between the push
     // and the pop, and the push finds no cycle.
     pub fn get_type_arguments(&mut self, t: TypeId) -> List<TypeId> {
-        let type_arguments = t.as_type_reference().resolved_type_arguments();
+        let type_arguments = self.get(t.as_type_reference().resolved_type_arguments());
         if type_arguments.is_nil() {
             return self.resolve_type_arguments(t);
         }
@@ -1320,12 +1342,15 @@ impl Checker {
     /// stored.
     fn resolve_type_arguments(&mut self, t: TypeId) -> List<TypeId> {
         let d = t.as_type_reference();
+        let slot = d.resolved_type_arguments();
         let target = d.target().as_interface_type();
         let type_parameter_count = target.type_parameters().len();
+        let frame = self.begin();
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
             TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS,
         ) {
+            self.end(frame);
             return List::build(&self.heap, type_parameter_count, |_| self.error_type);
         }
         let mut type_arguments: Vec<TypeId> = Vec::new();
@@ -1351,21 +1376,18 @@ impl Checker {
             }
         }
         if self.pop_type_resolution() {
-            if d.resolved_type_arguments().is_nil() {
+            if self.get(slot).is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
                 // constvar1: the instantiation can write the list first.
-                let old = d.resolved_type_arguments();
+                let old = self.get(slot);
                 let changed = old.is_some() && old[..] != resolved[..];
                 self.const_type_variable_memo.overwrite(changed);
-                d.set_resolved_type_arguments(self.list_non_nil(&resolved));
+                self.set(slot, self.list_non_nil(&resolved));
             }
         } else {
-            if d.resolved_type_arguments().is_nil() {
-                d.set_resolved_type_arguments(List::build(
-                    &self.heap,
-                    type_parameter_count,
-                    |_| self.error_type,
-                ));
+            if self.get(slot).is_nil() {
+                let errors = List::build(&self.heap, type_parameter_count, |_| self.error_type);
+                self.set(slot, errors);
             }
             let error_node = if node.is_some() {
                 node
@@ -1388,7 +1410,8 @@ impl Checker {
                 );
             }
         }
-        d.resolved_type_arguments()
+        self.end(frame);
+        self.get(slot)
     }
 
     // Go: checker/checker.go:22430 getEffectiveTypeArguments
@@ -1510,18 +1533,21 @@ impl Checker {
     // Go: checker/checker.go:22504 getResolvedTypeParameterDefault
     pub fn get_resolved_type_parameter_default(&mut self, t: TypeId) -> TypeId {
         let d = t.as_type_parameter();
-        if d.resolved_default_type().is_nil() {
+        let slot = d.resolved_default_type();
+        let default_type = self.get(slot);
+        if default_type.is_nil() {
+            let frame = self.begin();
             if d.target().is_some() {
                 let target_default = self.get_resolved_type_parameter_default(d.target());
-                if target_default.is_some() {
-                    let instantiated = self.instantiate_type(target_default, d.mapper());
-                    d.set_resolved_default_type(instantiated);
+                let instantiated = if target_default.is_some() {
+                    self.instantiate_type(target_default, d.mapper())
                 } else {
-                    d.set_resolved_default_type(self.no_constraint_type);
-                }
+                    self.no_constraint_type
+                };
+                self.set(slot, instantiated);
             } else {
                 // To block recursion, set the initial value to the resolvingDefaultType.
-                d.set_resolved_default_type(self.resolving_default_type);
+                self.set_unfinished(slot, self.resolving_default_type);
                 let mut default_type = self.no_constraint_type;
                 let default_declaration = t
                     .symbol()
@@ -1533,16 +1559,17 @@ impl Checker {
                 if let Some(default_declaration) = default_declaration {
                     default_type = self.get_type_from_type_node(default_declaration);
                 }
-                if d.resolved_default_type() == self.resolving_default_type {
+                if self.get(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    d.set_resolved_default_type(default_type);
+                    self.set(slot, default_type);
                 }
             }
-        } else if d.resolved_default_type() == self.resolving_default_type {
+            self.end(frame);
+        } else if default_type == self.resolving_default_type {
             // If we are called recursively for this type parameter, mark the default as circular.
-            d.set_resolved_default_type(self.circular_constraint_type);
+            self.set(slot, self.circular_constraint_type);
         }
-        d.resolved_default_type()
+        self.get(slot)
     }
 
     // Go: checker/checker.go:22541 getDefaultOrUnknownFromTypeParameter
@@ -1771,6 +1798,9 @@ impl Checker {
                 Some(key) => cache.aliased.get(key),
             };
             if let Some(&cached_type) = cached {
+                if cache.low != FINAL {
+                    self.depends_on(cache.low);
+                }
                 // The cache ends with the mapper: a later call counts.
                 self.infer_memo.unsettled += 1;
                 return cached_type;
@@ -1791,7 +1821,11 @@ impl Checker {
         match cache_key {
             None => self.pop_active_mapper(),
             Some((cache_index, alias_key)) => {
+                let low = self.low();
                 let cache = &mut self.active_type_mappers_caches[cache_index];
+                if low != FINAL {
+                    cache.low = cache.low.min(low);
+                }
                 match alias_key {
                     None => cache.insert_plain(t, result),
                     Some(key) => {
@@ -1816,6 +1850,7 @@ impl Checker {
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
         // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
         self.const_type_variable_memo.mark += 1;
+        self.never_final();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,
@@ -1891,7 +1926,7 @@ impl Checker {
         self.active_mappers.push(mapper);
         if last_index >= self.active_type_mappers_caches.len() {
             self.active_type_mappers_caches
-                .push(ActiveMapperCache::default());
+                .push(ActiveMapperCache::new());
         }
     }
 
@@ -1910,6 +1945,7 @@ impl Checker {
         // Clear the map, but leave it in the list for later reuse.
         let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
         // The same rule on `plain`, when it has keys that were not recorded.
+        cache.low = FINAL;
         cache.clear_plain(true);
         drop_or_clear(&mut cache.aliased);
     }
@@ -1935,6 +1971,7 @@ impl Checker {
                 .all(ActiveMapperCache::is_empty)
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
+            cache.low = FINAL;
             cache.clear_plain(false);
             if !cache.aliased.is_empty() {
                 cache.aliased.clear();
@@ -2041,7 +2078,7 @@ impl Checker {
                 if object_flags.intersects(ObjectFlags::REFERENCE)
                     && t.as_type_reference().node().is_nil()
                 {
-                    let type_arguments = t.as_type_reference().resolved_type_arguments();
+                    let type_arguments = self.get(t.as_type_reference().resolved_type_arguments());
                     // PORT: Go `core.Same` on the `instantiateTypes` result
                     // is "no element changed" (`None`) here.
                     let Some(new_type_arguments) =
@@ -2263,9 +2300,9 @@ type I<T, U> = T & U;
             let (e, i) = (types[0], types[1]);
             let nil = || {
                 [
-                    e.as_type_reference().resolved_type_arguments().is_nil(),
-                    i.as_union_or_intersection_type()
-                        .resolved_properties()
+                    self.get(e.as_type_reference().resolved_type_arguments())
+                        .is_nil(),
+                    self.get(i.as_union_or_intersection_type().resolved_properties())
                         .is_nil(),
                 ]
             };

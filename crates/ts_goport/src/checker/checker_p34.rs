@@ -63,8 +63,12 @@ impl Checker {
 
     // Go: checker/checker.go:31520 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
-        self.contextual_infos
-            .push(ContextualInfo { node, t, is_cache });
+        self.contextual_infos.push(ContextualInfo {
+            time: self.now(),
+            node,
+            t,
+            is_cache,
+        });
     }
 
     // Go: checker/checker.go:31524 popContextualType
@@ -76,6 +80,7 @@ impl Checker {
     pub fn find_contextual_node(&self, node: Node, include_caches: bool) -> i32 {
         for (i, info) in self.contextual_infos.iter().enumerate() {
             if node == info.node && (include_caches || !info.is_cache) {
+                self.depends_on(info.time);
                 return i as i32;
             }
         }
@@ -188,8 +193,11 @@ impl Checker {
 
     // Go: checker/checker.go:31599 pushInferenceContext
     pub fn push_inference_context(&mut self, node: Node, context: InferenceContextId) {
-        self.inference_context_infos
-            .push(InferenceContextInfo { node, context });
+        self.inference_context_infos.push(InferenceContextInfo {
+            time: self.now(),
+            node,
+            context,
+        });
     }
 
     // Go: checker/checker.go:31603 popInferenceContext
@@ -202,6 +210,7 @@ impl Checker {
         // Go: `slices.Backward` (ts#63902).
         for v in self.inference_context_infos.iter().rev() {
             if is_node_descendant_of(node, v.node) {
+                self.depends_on(v.time);
                 return v.context;
             }
         }
@@ -720,18 +729,32 @@ impl Checker {
             return t;
         }
         // If we've already cached an awaited type, return a possible `Awaited<T>` for it.
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::AWAITED_TYPE,
             type_id: t,
-        };
-        if let Some(&awaited_type) = self.cached_types.get(&key) {
-            if awaited_type.is_some() {
-                return awaited_type;
-            }
+        });
+        let mut awaited_type = self.get(slot);
+        if awaited_type.is_nil() {
+            let frame = self.begin();
+            awaited_type =
+                self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
+            self.set(slot, awaited_type);
+            self.end(frame);
         }
+        awaited_type
+    }
+
+    /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
+    fn compute_awaited_type_no_alias(
+        &mut self,
+        t: TypeId,
+        error_node: Node,
+        diagnostic_message: Option<&'static Message>,
+        args: Vec<String>,
+    ) -> TypeId {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::UNION) {
-            if self.awaited_type_stack.contains(&t) {
+            if self.is_awaited_type_on_stack(t) {
                 if error_node.is_some() {
                     self.error(
                         error_node,
@@ -741,17 +764,15 @@ impl Checker {
                 }
                 return TypeId::NIL;
             }
-            self.awaited_type_stack.push(t);
+            self.awaited_type_stack.push((t, self.now()));
             let mapped = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.get_awaited_type_no_alias_ex(t, error_node, diagnostic_message, args.clone())
             });
             self.awaited_type_stack.pop();
-            self.cached_types.insert(key, mapped);
             return mapped;
         }
         // If `type` is generic and should be wrapped in `Awaited<T>`, return it.
         if self.is_awaited_type_needed(t) {
-            self.cached_types.insert(key, t);
             return t;
         }
         let mut this_type_for_error = TypeId::NIL;
@@ -761,7 +782,7 @@ impl Checker {
             Some(&mut this_type_for_error),
         );
         if promised_type.is_some() {
-            if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
+            if t == promised_type || self.is_awaited_type_on_stack(promised_type) {
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this
@@ -806,7 +827,7 @@ impl Checker {
             }
             // Keep track of the type we're about to unwrap to avoid bad recursive promise types.
             // See the comments above for more information.
-            self.awaited_type_stack.push(t);
+            self.awaited_type_stack.push((t, self.now()));
             let awaited_type = self.get_awaited_type_no_alias_ex(
                 promised_type,
                 error_node,
@@ -814,10 +835,6 @@ impl Checker {
                 args,
             );
             self.awaited_type_stack.pop();
-            if awaited_type.is_nil() {
-                return TypeId::NIL;
-            }
-            self.cached_types.insert(key, awaited_type);
             return awaited_type;
         }
         // The type was not a promise, so it could not be unwrapped any further.
@@ -856,8 +873,16 @@ impl Checker {
             }
             return TypeId::NIL;
         }
-        self.cached_types.insert(key, t);
         t
+    }
+
+    /// Go `slices.Contains(c.awaitedTypeStack, t)`.
+    fn is_awaited_type_on_stack(&self, t: TypeId) -> bool {
+        let entry = self.awaited_type_stack.iter().find(|entry| entry.0 == t);
+        if let Some(&(_, time)) = entry {
+            self.depends_on(time);
+        }
+        entry.is_some()
     }
 
     // Go: checker/checker.go:32028 isAwaitedTypeInstantiation

@@ -433,6 +433,7 @@ impl Checker {
             let inference = &self.inference_context(n).inferences[i];
             if t == inference.type_parameter {
                 let fix = fixing && !inference.is_fixed;
+                self.depends_on(self.inference_context(n).time);
                 // The inferred type can change until the inference is fixed.
                 self.infer_memo.unsettled += 1;
                 if fix {

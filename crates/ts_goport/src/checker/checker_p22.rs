@@ -150,10 +150,11 @@ impl Checker {
     // Go: checker/checker.go:20048 resolveDeclaredMembers
     pub fn resolve_declared_members(&mut self, t: TypeId) -> TypeId {
         let d = t.as_interface_type();
-        if !d.declared_members_resolved() {
+        if self.get(DeclaredMembers(t)).is_nil() {
+            let frame = self.begin();
             let symbol = t.symbol();
             let members = self.get_members_of_symbol(symbol);
-            d.set_declared_members_resolved(true);
+            self.set_unfinished(DeclaredMembers(t), t);
             d.set_declared_members(members);
             let call_signatures =
                 self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
@@ -163,6 +164,8 @@ impl Checker {
             d.set_declared_construct_signatures(self.list(&construct_signatures));
             let index_infos = self.get_index_infos_of_symbol(symbol);
             d.set_declared_index_infos(self.list(&index_infos));
+            self.set(DeclaredMembers(t), t);
+            self.end(frame);
         }
         d
     }
@@ -477,6 +480,7 @@ impl Checker {
             // (ast.go:200).
             crate::core::go_nil_dereference_at(0x18);
         }
+        let frame = self.begin();
         let mut parameters: Vec<SymbolId> = Vec::new();
         let mut flags = SignatureFlags::NONE;
         let mut this_parameter = SymbolId::NIL;
@@ -592,6 +596,7 @@ impl Checker {
             min_argument_count,
         );
         self.link_signature(declaration, sig);
+        self.end(frame);
         sig
     }
 
@@ -709,13 +714,16 @@ pub fn is_late_bindable_ast(node: Node) -> bool {
 impl Checker {
     // Go: checker/checker.go:20437 getReturnTypeOfSignature
     pub fn get_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
-        if sig.resolved_return_type().is_some() {
-            return sig.resolved_return_type();
+        let resolved = self.get(sig.resolved_return_type());
+        if resolved.is_some() {
+            return resolved;
         }
+        let frame = self.begin();
         if !self.push_type_resolution(
             TypeSystemEntity::Signature(sig),
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
         ) {
+            self.end(frame);
             return self.error_type;
         }
         let target = sig.target();
@@ -781,10 +789,14 @@ impl Checker {
             }
             t = self.any_type;
         }
-        if sig.resolved_return_type().is_nil() {
-            sig.set_resolved_return_type(t);
+        let resolved = self.get(sig.resolved_return_type());
+        if resolved.is_some() {
+            t = resolved;
+        } else {
+            self.set(sig.resolved_return_type(), t);
         }
-        sig.resolved_return_type()
+        self.end(frame);
+        t
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature

@@ -1187,6 +1187,7 @@ impl Checker {
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
+            let frame = self.begin();
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,
@@ -1198,7 +1199,7 @@ impl Checker {
                 let member_links = self.value_symbol_links(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
-                member_links.set_resolved_type(resolved_type);
+                member_links.resolved_type().init(resolved_type);
                 members.set(&self.heap, member.name(), member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1207,6 +1208,7 @@ impl Checker {
             );
             linked = t;
             self.link_type(node, linked);
+            self.end(frame);
         }
         linked
     }

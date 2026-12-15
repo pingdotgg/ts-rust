@@ -173,13 +173,10 @@ impl Checker {
                 }
             }
         }
-        let key = get_intersection_key(&type_set, flags, alias);
-        let mut result = self
-            .intersection_types
-            .get(&key)
-            .copied()
-            .unwrap_or(TypeId::NIL);
+        let slot = Intersection(get_intersection_key(&type_set, flags, alias));
+        let mut result = self.get(slot);
         if result.is_nil() {
+            let frame = self.begin();
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
                 let every_union_with_undefined =
@@ -282,7 +279,8 @@ impl Checker {
                 result = self.new_intersection_type(object_flags | propagating, &type_set);
                 result.set_alias(alias);
             }
-            self.intersection_types.insert(key, result);
+            self.set(slot, result);
+            self.end(frame);
         }
         result
     }
@@ -714,7 +712,7 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
-        let resolved = object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED);
+        let resolved = self.get(Members(t)).is_some();
         let empty = resolved && self.is_empty_resolved_type(t)
             || symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
@@ -1067,6 +1065,7 @@ impl Checker {
     pub fn check_cross_product_union(&mut self, types: &[TypeId]) -> bool {
         let size = self.get_cross_product_union_size(types);
         if size >= 100_000 {
+            self.never_final();
             if let Some(tr) = self.tracer {
                 tr.instant(
                     crate::tracing::Phase::CheckTypes,
@@ -1308,16 +1307,17 @@ pub fn is_invalid_computed_property_name(node: Node) -> bool {
 impl Checker {
     // Go: checker/checker.go:27407 checkComputedPropertyName
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
-        let expression = node.expression();
-        if self.linked_type(node).is_nil() {
-            let circular_constraint_type = self.circular_constraint_type;
-            self.link_type(node, circular_constraint_type);
+        let mut resolved_type = self.linked_type(node);
+        if resolved_type.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
-                let error_type = self.error_type;
-                self.link_type(node, error_type);
-                return error_type;
+                resolved_type = self.error_type;
+                self.link_type(node, resolved_type);
+                self.end(frame);
+                return resolved_type;
             }
-            let resolved_type = self.check_expression(expression);
+            resolved_type = self.check_expression(node.expression());
             self.link_type(node, resolved_type);
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
@@ -1336,8 +1336,9 @@ impl Checker {
                     args![],
                 );
             }
+            self.end(frame);
         }
-        self.linked_type(node)
+        resolved_type
     }
 
     // Go: checker/checker.go:27427 isNoInferType
@@ -1395,21 +1396,20 @@ impl Checker {
         t: TypeId,
         index_flags: IndexFlags,
     ) -> TypeId {
-        let key = CachedTypeKey {
+        let slot = CachedType(CachedTypeKey {
             kind: if index_flags.intersects(IndexFlags::STRINGS_ONLY) {
                 CachedTypeKind::STRING_INDEX_TYPE
             } else {
                 CachedTypeKind::INDEX_TYPE
             },
             type_id: t,
-        };
-        if let Some(&index_type) = self.cached_types.get(&key) {
-            if index_type.is_some() {
-                return index_type;
-            }
+        });
+        let index_type = self.get(slot);
+        if index_type.is_some() {
+            return index_type;
         }
         let index_type = self.new_index_type(t, index_flags & IndexFlags::STRINGS_ONLY);
-        self.cached_types.insert(key, index_type);
+        self.set(slot, index_type);
         index_type
     }
 

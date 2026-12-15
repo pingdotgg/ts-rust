@@ -173,6 +173,13 @@ pub fn shares_files() -> bool {
     !cfg!(target_family = "wasm") && enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
 }
 
+/// True when each lazy fact of a checker goes through a frame
+/// (`checker/frames.rs`): fast mode with `GOPORT_STORE=1`, until it is a part
+/// of fast mode.
+pub fn store() -> bool {
+    enabled() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
+}
+
 /// Turns fast mode off for the checkers that this process makes from now on.
 /// A part of fast mode that can change a diagnostic must ask `enabled` when
 /// the checker is made, not once for the process.

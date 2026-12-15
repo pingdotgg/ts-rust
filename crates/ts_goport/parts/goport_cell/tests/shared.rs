@@ -304,7 +304,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
         if i % 4 == 3 {
             table.get(i)
         } else {
-            fact(i).get()
+            fact(i).published()
         }
     };
     // The number of a value says its group and its fact.

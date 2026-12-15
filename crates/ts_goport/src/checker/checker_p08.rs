@@ -1306,8 +1306,9 @@ impl Checker {
             return quick_type;
         }
         // If a type has been cached for the node, return it.
-        if let Some(&cached_type) = self.flow_type_cache.get(&node) {
+        if let Some(&(cached_type, low)) = self.flow_type_cache.get(&node) {
             if cached_type.is_some() {
+                self.depends_on(low);
                 return cached_type;
             }
         }
@@ -1316,7 +1317,7 @@ impl Checker {
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
-            self.flow_type_cache.insert(node, t);
+            self.flow_type_cache.insert(node, (t, self.low()));
         }
         t
     }
@@ -1582,19 +1583,22 @@ impl Checker {
         if check_mode != CheckMode::NORMAL {
             return self.check_expression_ex(node, check_mode);
         }
-        if self.linked_type(node).is_nil() {
+        let mut t = self.linked_type(node);
+        if t.is_nil() {
+            let frame = self.begin();
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
             // PORT: Go nil-assigns the stack and cache; `mem::take` leaves them empty.
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
-            let t = self.check_expression_ex(node, check_mode);
+            t = self.check_expression_ex(node, check_mode);
             self.link_type(node, t);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
+            self.end(frame);
         }
-        self.linked_type(node)
+        t
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned
@@ -1604,16 +1608,18 @@ impl Checker {
     // It sets the contextual type of the node to any before calling getTypeOfExpression.
     // Go: checker/checker.go:7740 getContextFreeTypeOfExpression
     pub fn get_context_free_type_of_expression(&mut self, node: Node) -> TypeId {
-        if let Some(&cached) = self.context_free_types.get(&node) {
-            if cached.is_some() {
-                return cached;
-            }
+        let slot = ContextFreeType(node);
+        let cached = self.get(slot);
+        if cached.is_some() {
+            return cached;
         }
+        let frame = self.begin();
         let any_type = self.any_type;
         self.push_contextual_type(node, any_type, false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SKIP_CONTEXT_SENSITIVE);
-        self.context_free_types.insert(node, t);
+        self.set(slot, t);
         self.pop_contextual_type();
+        self.end(frame);
         t
     }
 }

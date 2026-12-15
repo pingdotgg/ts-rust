@@ -21,6 +21,7 @@
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
+use goport_cell::fact::Fact;
 use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -127,28 +128,12 @@ fn find_or_add<T: LinkRecord>(heap: &Bump, links: ValueSymbolLinks) -> T {
 impl MembersAndExportsLinks {
     /// Go `links[kind]`.
     #[must_use]
-    pub fn table(self, kind: MembersOrExportsResolutionKind) -> SymbolTable {
+    pub fn table(self, kind: MembersOrExportsResolutionKind) -> Fact<SymbolTable> {
         if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
             self.exports()
         } else {
             self.members()
         }
-    }
-
-    pub fn set_table(self, kind: MembersOrExportsResolutionKind, table: SymbolTable) {
-        if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
-            self.set_exports(table);
-        } else {
-            self.set_members(table);
-        }
-    }
-}
-
-impl ModuleSymbolLinks {
-    /// Go `links.typeOnlyExportStarMap[name]`.
-    #[must_use]
-    pub fn type_only_export_star(self, name: &str) -> Node {
-        self.type_only_export_star_map().get_str(name).declaration()
     }
 }
 
@@ -163,8 +148,14 @@ impl ValueSymbolLinks {
     // Go: checker/types.go:196 getWriteType
     #[inline]
     #[must_use]
-    pub fn write_type(self) -> TypeId {
+    pub fn write_type(self) -> Fact<TypeId> {
         find::<ValueSymbolExtra>(self.extra()).write_type()
+    }
+
+    /// `write_type` for a writer.
+    #[must_use]
+    pub fn new_write_type(self, heap: &Bump) -> Fact<TypeId> {
+        find_or_add::<ValueSymbolExtra>(heap, self).write_type()
     }
 
     // Go: checker/types.go:210 getContainingType
@@ -178,13 +169,6 @@ impl ValueSymbolLinks {
     pub fn set_name_type(self, heap: &Bump, t: TypeId) {
         if let Some(extra) = self.extra_for(heap, t) {
             extra.set_name_type(t);
-        }
-    }
-
-    // Go: checker/types.go:217 setWriteType
-    pub fn set_write_type(self, heap: &Bump, t: TypeId) {
-        if let Some(extra) = self.extra_for(heap, t) {
-            extra.set_write_type(t);
         }
     }
 
@@ -240,9 +224,9 @@ pub struct Links {
     /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
     node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
-    node_types: IndexTable,
+    pub(super) node_types: IndexTable,
     /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
-    node_signatures: IndexTable,
+    pub(super) node_signatures: IndexTable,
     /// The `LinkChain` of each node.
     node_records: IndexTable,
     /// Links with data that Rust owns. A record of the symbol or node has
@@ -570,28 +554,6 @@ impl Checker {
         self.links
             .node_symbols
             .set(&self.heap, node.id(), symbol.bits());
-    }
-
-    /// Go `typeNodeLinks.Get(node).resolvedType`.
-    #[inline]
-    pub fn linked_type(&self, node: Node) -> TypeId {
-        TypeId::of(self.links.node_types.get(node.known_id()))
-    }
-
-    pub fn link_type(&mut self, node: Node, t: TypeId) {
-        self.links.node_types.set(&self.heap, node.id(), t.bits());
-    }
-
-    /// Go `signatureLinks.Get(node).resolvedSignature`.
-    #[inline]
-    pub fn linked_signature(&self, node: Node) -> SignatureId {
-        SignatureId::of(self.links.node_signatures.get(node.known_id()))
-    }
-
-    pub fn link_signature(&mut self, node: Node, signature: SignatureId) {
-        self.links
-            .node_signatures
-            .set(&self.heap, node.id(), signature.bits());
     }
 
     #[inline]

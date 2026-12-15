@@ -811,7 +811,8 @@ impl Checker {
                     let setter_param =
                         self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "arg");
                     self.value_symbol_links(setter_param)
-                        .set_resolved_type(write_type);
+                        .resolved_type()
+                        .init(write_type);
                     let fake_setter_signature = self.new_signature(
                         SignatureFlags::NONE,
                         Node::NIL,

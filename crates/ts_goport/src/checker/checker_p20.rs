@@ -321,7 +321,7 @@ impl Checker {
         report_errors: bool,
     ) -> TypeId {
         if include_pattern_in_type {
-            self.contextual_binding_patterns.push(pattern);
+            self.contextual_binding_patterns.push((pattern, self.now()));
         }
         let result = if is_object_binding_pattern(pattern) {
             self.get_type_from_object_binding_pattern(
@@ -385,7 +385,7 @@ impl Checker {
             let links = self.value_symbol_links(symbol);
             let resolved_type =
                 self.get_type_from_binding_element(e, include_pattern_in_type, report_errors);
-            links.set_resolved_type(resolved_type);
+            links.resolved_type().init(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos: Vec<IndexInfoId> = if string_index_info.is_some() {
@@ -1027,17 +1027,17 @@ impl Checker {
         context: Option<Rc<RefCell<WideningContext>>>,
     ) -> TypeId {
         if t.object_flags().intersects(ObjectFlags::REQUIRES_WIDENING) {
-            let key = CachedTypeKey {
+            let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::WIDENED,
                 type_id: t,
-            };
+            });
             if context.is_none() {
-                if let Some(&cached) = self.cached_types.get(&key) {
-                    if cached.is_some() {
-                        return cached;
-                    }
+                let cached = self.get(slot);
+                if cached.is_some() {
+                    return cached;
                 }
             }
+            let frame = self.begin();
             let mut result = TypeId::NIL;
             let flags = t.flags();
             if flags.intersects(TypeFlags::ANY | TypeFlags::NULLABLE) {
@@ -1099,8 +1099,9 @@ impl Checker {
                 result = self.create_type_reference(t.target(), &widened_arguments);
             }
             if result.is_some() && context.is_none() {
-                self.cached_types.insert(key, result);
+                self.set(slot, result);
             }
+            self.end(frame);
             return if result.is_some() { result } else { t };
         }
         t
@@ -1282,21 +1283,26 @@ impl Checker {
     // Go: checker/checker.go:18939 getTypeOfEnumMember
     pub fn get_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
-            let t = self.get_declared_type_of_enum_member(symbol);
-            links.set_resolved_type(t);
+        let mut t = self.get(links.resolved_type());
+        if t.is_nil() {
+            let frame = self.begin();
+            t = self.get_declared_type_of_enum_member(symbol);
+            self.set(links.resolved_type(), t);
+            self.end(frame);
         }
-        links.resolved_type()
+        t
     }
 
     // Go: checker/checker.go:18947 getTypeOfAccessors
     pub fn get_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
+        if self.get(links.resolved_type()).is_nil() {
+            let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
             ) {
+                self.end(frame);
                 return self.error_type;
             }
             let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
@@ -1389,21 +1395,24 @@ impl Checker {
                 }
                 t = self.any_type;
             }
-            if links.resolved_type().is_nil() {
-                links.set_resolved_type(t);
+            if self.get(links.resolved_type()).is_nil() {
+                self.set(links.resolved_type(), t);
             }
+            self.end(frame);
         }
-        links.resolved_type()
+        self.get(links.resolved_type())
     }
 
     // Go: checker/checker.go:19002 getWriteTypeOfAccessors
     pub fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.write_type().is_nil() {
+        if self.get(links.write_type()).is_nil() {
+            let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::WRITE_TYPE,
             ) {
+                self.end(frame);
                 return self.error_type;
             }
             let mut setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
@@ -1429,26 +1438,27 @@ impl Checker {
                 write_type = self.any_type;
             }
             // Absent an explicit setter type annotation we use the read type of the accessor.
-            if links.write_type().is_nil() {
-                if write_type.is_some() {
-                    links.set_write_type(&self.heap, write_type);
-                } else {
-                    let read_type = self.get_type_of_accessors(symbol);
-                    links.set_write_type(&self.heap, read_type);
+            if self.get(links.write_type()).is_nil() {
+                if write_type.is_nil() {
+                    write_type = self.get_type_of_accessors(symbol);
                 }
+                self.set(links.new_write_type(&self.heap), write_type);
             }
+            self.end(frame);
         }
-        links.write_type()
+        self.get(links.write_type())
     }
 
     // Go: checker/checker.go:19034 getTypeOfAlias
     pub fn get_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if links.resolved_type().is_nil() {
+        if self.get(links.resolved_type()).is_nil() {
+            let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
             ) {
+                self.end(frame);
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
@@ -1459,16 +1469,15 @@ impl Checker {
             // type symbol, call getDeclaredTypeOfSymbol.
             // This check is important because without it, a call to getTypeOfSymbol could end
             // up recursively calling getTypeOfAlias, causing a stack overflow.
-            if links.resolved_type().is_nil() {
+            if self.get(links.resolved_type()).is_nil() {
                 if self
                     .get_symbol_flags(target_symbol)
                     .intersects(SymbolFlags::VALUE)
                 {
                     let t = self.get_type_of_symbol(target_symbol);
-                    links.set_resolved_type(t);
+                    self.set(links.resolved_type(), t);
                 } else {
-                    let error_type = self.error_type;
-                    links.set_resolved_type(error_type);
+                    self.set(links.resolved_type(), self.error_type);
                 }
             }
             if !self.pop_type_resolution() {
@@ -1477,13 +1486,12 @@ impl Checker {
                 } else {
                     symbol
                 });
-                if links.resolved_type().is_nil() {
-                    let error_type = self.error_type;
-                    links.set_resolved_type(error_type);
+                if self.get(links.resolved_type()).is_nil() {
+                    self.set(links.resolved_type(), self.error_type);
                 }
-                return links.resolved_type();
             }
+            self.end(frame);
         }
-        links.resolved_type()
+        self.get(links.resolved_type())
     }
 }
