@@ -954,7 +954,7 @@ impl Checker {
                 || self.is_of_this_file(t)
                 || self.constraints_of_file.contains_key(&t)
             {
-                if deepest >= TESTED_LEVEL && self.constraints_of_file.contains_key(&t) {
+                if deepest >= TESTED_LEVEL {
                     self.reliability_flags |= RelationComparisonResult::READS_ORDER;
                 }
                 chain.deepest = chain.deepest.max(deepest);
@@ -1030,6 +1030,10 @@ impl Checker {
                 self.reliability_flags |= RelationComparisonResult::READS_ORDER;
                 self.constraints_of_file
                     .insert(t, (known, t.base_constraint_depth()));
+            } else if self.shared_rules.depth && depth > 0 && !self.is_of_this_file(t) {
+                // It stays, but this file must know that it made the value.
+                self.constraints_of_file
+                    .insert(t, (constraint, depth as u8));
             }
             t.set_resolved_base_constraint(constraint);
             t.set_base_constraint_depth(depth as u8);

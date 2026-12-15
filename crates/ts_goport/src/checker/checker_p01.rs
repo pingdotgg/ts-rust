@@ -1282,8 +1282,9 @@ pub struct Checker {
     /// Rule `known`: the types that this file asked for by
     /// getRestrictiveInstantiation.
     pub restrictive_in_file: FxHashSet<TypeId>,
-    /// Rule `depth`: the types with a base constraint that is only for the
-    /// check of this file, and what they had before.
+    /// Rule `depth`: the types whose base constraint this file computed, and
+    /// what they have after its check. A value that a cut can have decided is
+    /// only for this file.
     pub constraints_of_file: FxHashMap<TypeId, (TypeId, u8)>,
     /// Rule `known`: the conditional types that have no distributive
     /// constraint only because of `restrictive_in_file`.
