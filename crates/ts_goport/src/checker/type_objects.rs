@@ -186,7 +186,7 @@ kind_fields! {
     /// (`has_key_property`).
     key_property_name, set_key_property_name: Name = 80;
     /// PERF: no Go field. What the members add to `includes` in Go
-    /// `addTypesToUnion` (`member_includes_of_union`), or none before it is
+    /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
     /// known.
     member_includes, set_member_includes: TypeFlags = 84;
 

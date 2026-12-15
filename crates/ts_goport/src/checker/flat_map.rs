@@ -1,6 +1,7 @@
 //! PORT: perf. Not in Go. A small open-addressing hash map for hot checker
 //! caches: `Relation::plain_wide` and `Relation::generic`,
-//! `ActiveMapperCache::plain`, `InstantiationMap` and `InferenceStack::top`.
+//! `ActiveMapperCache::plain`, `InstantiationMap`, `InferenceStack::top` and
+//! `Checker::string_literal_types`.
 //! `InferenceState::visited` has its own map of this kind
 //! (`InferenceVisitedMap`).
 //!

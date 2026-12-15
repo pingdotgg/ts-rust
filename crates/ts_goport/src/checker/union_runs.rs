@@ -17,9 +17,10 @@
 //!   checker stops to merge (`TypeOrder::not_transitive`).
 //! - Two types that are equal in the steps before such a place have only
 //!   such types between them in the sorted list. All neighbors in the list
-//!   were compared: by this merge, or by the sort that made their run. So if
-//!   no compare gave up, no pair of the list reaches such a place. Then the
-//!   order is a strict total order, and there is one sorted list.
+//!   were compared: by this merge, or by the sort that made their run (a
+//!   filter only takes types out of a run). So if no compare gave up, no pair
+//!   of the list reaches such a place. Then the order is a strict total
+//!   order, and there is one sorted list.
 
 use crate::checker::utilities_p1::get_sort_order_flags;
 use crate::prelude::*;

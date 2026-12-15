@@ -147,7 +147,18 @@ when the condition no longer holds.
   can reach the symbol of a type that already exists, the callers of `mergeSymbol`, and what
   `CompareTypes`, `compareSymbolsWorker` and the worker read. If such a write is found, or the
   worker gets a new effect (a counter, a cache write, a new type), drop the memo or move
-  `UnionCalls::mark` at that step.
+  `UnionCalls::mark` at that step. A repeat of the worker makes at most one type, the origin type
+  for named unions (checker.go, `getUnionTypeWorker`, `origin = c.newUnionType(...)`): a hit gives it
+  its id only. `get_template_literal_type` (`checker/checker_p32.rs`) keeps the result for a union
+  operand on the same condition (no `mark` and no `origins` moved).
+- The run merge of unions (`checker/union_runs.rs`) gives the list of Go's
+  `slices.SortStableFunc(types, CompareTypes)`, and `find_type`, `contains_types`
+  (`checker/checker_p29.rs`) and `types_not_in_named_unions` (`checker/checker_p28.rs`) find types by
+  handle in it. That is exact only while `CompareTypes` is a strict total order on types that do not
+  tie at one of the two places that the file names, and has no effect but the symbol ids of
+  `compareSymbolsWorker`. Check: each change of `CompareTypes`, `compareSymbolsWorker`,
+  `compareNodes`, `compareTypeMappers` and `compareTypeLists` (utilities.go). A new step that is not
+  transitive must set `TypeOrder::not_transitive`, and a new effect must set `needs_id`.
 
 ## Pins in microsoft/TypeScript
 
