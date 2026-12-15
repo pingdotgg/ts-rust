@@ -183,12 +183,12 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
 
     // Go: project/autoimport.go:99 GetPackageJson
     // GetPackageJson implements autoimport.RegistryCloneHost.
-    fn get_package_json(&self, file_name: &str) -> Option<Rc<packagejson::InfoCacheEntry>> {
+    fn get_package_json(&self, file_name: &str) -> Option<Arc<packagejson::InfoCacheEntry>> {
         // !!! ref-counted shared cache
         let fh = self.fs.get_file(file_name);
         let package_directory = tspath::get_directory_path(file_name);
         let Some(fh) = fh else {
-            return Some(Rc::new(packagejson::InfoCacheEntry {
+            return Some(Arc::new(packagejson::InfoCacheEntry {
                 directory_exists: self.fs.directory_exists(&package_directory),
                 package_directory,
                 contents: None,
@@ -197,20 +197,20 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
         let fields = match packagejson::parse(fh.content().as_bytes()) {
             Ok(fields) => fields,
             Err(_) => {
-                return Some(Rc::new(packagejson::InfoCacheEntry {
+                return Some(Arc::new(packagejson::InfoCacheEntry {
                     directory_exists: true,
                     package_directory: tspath::get_directory_path(file_name),
-                    contents: Some(Rc::new(packagejson::PackageJson {
+                    contents: Some(Arc::new(packagejson::PackageJson {
                         parseable: false,
                         ..Default::default()
                     })),
                 }));
             }
         };
-        Some(Rc::new(packagejson::InfoCacheEntry {
+        Some(Arc::new(packagejson::InfoCacheEntry {
             directory_exists: true,
             package_directory: tspath::get_directory_path(file_name),
-            contents: Some(Rc::new(packagejson::PackageJson {
+            contents: Some(Arc::new(packagejson::PackageJson {
                 fields,
                 parseable: true,
                 ..Default::default()

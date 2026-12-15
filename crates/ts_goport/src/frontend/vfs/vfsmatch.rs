@@ -984,7 +984,8 @@ struct Directory {
     path: String,
     /// How many levels the walk still visits, with this one.
     depth: i32,
-    /// `None`: `Realpath` gives it.
+    /// `None`: `Realpath` gives it. The threads of `SharedWalk` do not make
+    /// it: it is "" for them.
     real_path: Option<String>,
     /// PERF: the states of the two matchers for `path`, so the parts of a
     /// path are not matched again for each directory below it.
@@ -1013,15 +1014,20 @@ impl GlobMatchers {
         vec![Vec::new(); self.files.includes.len().max(1)]
     }
 
+    fn directory(&self, path: String, depth: i32, real_path: Option<String>) -> Directory {
+        Directory {
+            file_states: self.files.states(&path),
+            directory_states: self.directories.states(&path),
+            path,
+            depth,
+            real_path,
+        }
+    }
+
     /// The base paths as a stack: the first one is on top.
     fn roots(&self, paths: &[String], depth: i32, real_path: Option<&str>) -> Vec<Directory> {
-        let root = |path: &String| Directory {
-            path: path.clone(),
-            depth,
-            real_path: real_path.map(str::to_string),
-            file_states: self.files.states(path),
-            directory_states: self.directories.states(path),
-        };
+        let root =
+            |path: &String| self.directory(path.clone(), depth, real_path.map(str::to_string));
         paths.iter().rev().map(root).collect()
     }
 
@@ -1054,7 +1060,7 @@ impl GlobMatchers {
                 self.files.matches_file_parts(&prefix, file)
             };
             if let Some(idx) = matched {
-                results[idx].push([&*prefix, file].concat());
+                results[idx].push(resolve_directory(&directory.path, file));
             }
         }
 
@@ -1075,29 +1081,32 @@ impl GlobMatchers {
             if !matched {
                 continue;
             }
-            // Non-symlink directory: compute realpath incrementally. If
-            // Symlinks is nil, the FS doesn't track symlinks.
+            let path = resolve_directory(&directory.path, dir);
+            // False for a name with a backslash, and for a volume ("c:"):
+            // `path` can then be any directory, also one above this one.
+            let is_child = path.strip_prefix(&*prefix) == Some(dir.as_str());
+            // If Symlinks is nil, the FS doesn't track symlinks.
             let is_symlink = entries
                 .symlinks
                 .as_ref()
                 .is_none_or(|symlinks| symlinks.contains(dir));
-            let real_path = directory
-                .real_path
-                .as_ref()
-                .filter(|_| !is_symlink)
-                .map(|real_path| {
-                    if real_path.is_empty() {
-                        String::new()
-                    } else {
-                        combine_paths(real_path, &[dir])
-                    }
-                });
-            stack.push(Directory {
-                path: [&*prefix, dir].concat(),
-                depth: directory.depth - 1,
-                real_path,
-                file_states: self.files.step(&directory.file_states, dir).collect(),
-                directory_states,
+            let real_path = directory.real_path.as_deref().filter(|_| !is_symlink);
+            let real_path = real_path.and_then(|real_path| match real_path {
+                "" => is_child.then(String::new),
+                // Non-symlink directory: compute realpath incrementally.
+                _ => Some(resolve_directory(real_path, dir)),
+            });
+            let depth = directory.depth - 1;
+            stack.push(if is_child {
+                Directory {
+                    path,
+                    depth,
+                    real_path,
+                    file_states: self.files.step(&directory.file_states, dir).collect(),
+                    directory_states,
+                }
+            } else {
+                self.directory(path, depth, real_path)
             });
         }
     }
@@ -1108,7 +1117,9 @@ impl GlobMatchers {
 /// the end of its part off.
 ///
 /// Go visits a directory only once. The threads do not know what the others
-/// visited: when a directory can have two names, one thread does the walk.
+/// visited, so one thread does the walk when a link or an odd name can lead to
+/// a directory again (`Directory::real_path` is `None`), and when two paths
+/// are equal at the end.
 // PERF: VS Code has 2,700 directories: 9 ms of system calls.
 struct SharedWalk {
     matchers: GlobMatchers,
@@ -1119,7 +1130,7 @@ struct SharedWalk {
     /// How many threads there can be, and how many have started.
     threads: usize,
     started: AtomicUsize,
-    /// There is a link to a directory, or a thread panicked.
+    /// One thread has to do the walk, or a thread panicked.
     stopped: AtomicBool,
 }
 
@@ -1477,7 +1488,7 @@ mod tests {
     // The walk with threads gives the files of the walk on one thread, in
     // the same order: with enough directories for all threads, with two
     // lists of files, and where Go comes to one directory two times, below
-    // two base paths or through a link.
+    // two base paths, through a link, or from a name with a backslash.
     #[cfg(unix)]
     #[test]
     fn threads_give_the_files_of_one_thread() {
@@ -1526,6 +1537,18 @@ mod tests {
         check(&["**/*", "../q/**/*"], directories * 3);
         link("p/a5", "p/a4/a5");
         check(&["**/*"], directories * 3);
+
+        // Go: a backslash is a separator and "c:" is a root. So these names
+        // lead to "/", to two directories that the walk visits anyway, and to
+        // "c:/" in the current directory, and "n.ts" is not listed.
+        for name in ["\\", "a2\\b5", "a2\\", "a9/c:"] {
+            let odd = dir.join("p").join(name);
+            std::fs::create_dir_all(&odd).unwrap();
+            std::fs::write(odd.join("n.ts"), "").unwrap();
+        }
+        check(&["**/*"], directories * 3);
+        // More components than a state mask has bits.
+        check(&["**/*", &format!("c{}", "/x".repeat(64))], directories * 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
