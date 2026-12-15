@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ts_goport::api::proto::new_diagnostic_response;
-use ts_goport::execute::execute_tsc::{GoTsc, TscCompilationHooks, command_line};
+use ts_goport::execute::execute_tsc::{GoTsc, TscCompilationHooks, command_line, is_build_flag};
 use ts_goport::execute::tsc::{DiagnosticReporter, System, new_os_system};
 use ts_goport::frontend::json::json_marshal;
 use ts_goport::frontend::tspath::normalize_path;
@@ -30,6 +30,10 @@ use ts_goport::gostd::context;
 use ts_goport::scanner_util::go_string_from_utf8;
 
 pub mod host;
+
+#[cfg(not(test))]
+#[global_allocator]
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 /// Report the diagnostics as JSON in the reply, not as text on stdout.
 pub const FLAG_DIAGNOSTICS_JSON: u32 = 1;
@@ -65,12 +69,7 @@ impl TscCompilationHooks for WasmTsc {
 /// `execute_tsc::command_line`. Build mode reports through its own
 /// reporters, which `diagnostic_reporter` does not reach.
 fn is_build(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.to_lowercase().as_str(),
-            "-b" | "--b" | "-build" | "--build"
-        )
-    })
+    args.first().is_some_and(|arg| is_build_flag(arg))
 }
 
 /// Runs one request (see the crate comment) and returns the exit status and

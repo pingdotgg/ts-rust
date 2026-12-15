@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/schema_literal_non_finite.go SchemaLiteralNonFinite
 pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
     name: "schemaLiteralNonFinite",
-    group: "correctness",
-    description: "Reports statically known non-finite numbers passed to Schema literal constructors",
     default_severity: Severity::Error,
-    supported_effect: &["v4"],
     codes: &[377106],
     run: run_schema_literal_non_finite,
 };

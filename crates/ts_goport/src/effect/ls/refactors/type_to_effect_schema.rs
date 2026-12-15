@@ -10,9 +10,6 @@ use crate::prelude::*;
 
 // Go: refactors/type_to_effect_schema.go:12 TypeToEffectSchema
 pub static TYPE_TO_EFFECT_SCHEMA: Refactor = Refactor {
-    name: "typeToEffectSchema",
-    description: "Generate Effect.Schema from type",
-    kind: "rewrite.effect.typeToEffectSchema",
     run: run_type_to_effect_schema,
 };
 

@@ -90,7 +90,7 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_rename,
-            Some(start_search::<RenameSearch>),
+            Some(on_search_thread::<RenameSearch>),
             combine_rename_response,
             true,  /*isRename*/
             false, /*implementations*/

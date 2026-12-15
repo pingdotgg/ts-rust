@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// by Effect.flatten in piping flows.
 pub static EFFECT_MAP_FLATTEN: Rule = Rule {
     name: "effectMapFlatten",
-    group: "style",
-    description: "Suggests using Effect.flatMap instead of Effect.map followed by Effect.flatten in piping flows",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377086],
     run: run_effect_map_flatten,
 };

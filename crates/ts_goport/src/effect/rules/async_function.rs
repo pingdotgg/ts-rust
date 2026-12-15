@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/async_function.go AsyncFunction
 pub static ASYNC_FUNCTION: Rule = Rule {
     name: "asyncFunction",
-    group: "effectNative",
-    description: "Warns when declaring async functions and suggests using Effect values and Effect.gen for async control flow",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377081],
     run: run_async_function,
 };

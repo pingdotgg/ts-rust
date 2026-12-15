@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// construction with new for Schema classes.
 pub static NEW_SCHEMA_CLASS: Rule = Rule {
     name: "newSchemaClass",
-    group: "style",
-    description: "Suggests using Schema make instead of new for Schema classes",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377094],
     run: run_new_schema_class,
 };

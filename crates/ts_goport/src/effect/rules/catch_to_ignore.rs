@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/catch_to_ignore.go CatchToIgnore
 pub static CATCH_TO_IGNORE: Rule = Rule {
     name: "catchToIgnore",
-    group: "style",
-    description: "Suggests using Effect.ignore or Effect.ignoreCause instead of Effect.catch/catchCause returning Effect.void",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377099],
     run: run_catch_to_ignore,
 };

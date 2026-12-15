@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Schema.RequestClass, and Model.Class declarations.
 pub static CLASS_SELF_MISMATCH: Rule = Rule {
     name: "classSelfMismatch",
-    group: "correctness",
-    description: "Ensures Self type parameter matches the class name in Context/Service/Tag/Schema classes",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377046],
     run: run_class_self_mismatch,
 };

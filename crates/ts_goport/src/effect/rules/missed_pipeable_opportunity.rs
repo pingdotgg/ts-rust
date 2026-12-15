@@ -9,10 +9,7 @@ use crate::prelude::*;
 // MissedPipeableOpportunity detects nested function call chains that can be converted to .pipe() style.
 pub static MISSED_PIPEABLE_OPPORTUNITY: Rule = Rule {
     name: "missedPipeableOpportunity",
-    group: "style",
-    description: "Suggests using .pipe() for nested function calls",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377050],
     run: run_missed_pipeable_opportunity,
 };

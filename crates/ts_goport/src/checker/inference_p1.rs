@@ -939,7 +939,7 @@ impl Checker {
         let target_arguments = target.alias().type_arguments();
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
-        let params = self.type_alias_links.get(symbol).type_parameters;
+        let params = self.find_type_alias_links(symbol).type_parameters();
         let node_is_in_js_file = is_in_js_file(symbol.value_declaration());
         // PERF: when no argument is missing and the alias is not in a
         // JS file, Go fillMissingTypeArguments returns its input and
@@ -1371,10 +1371,10 @@ impl Checker {
             // when inferring from string[] | string[][] to T[] | T[][], the inference of string we make from
             // relating string[][] to T[][] is of higher quality than the inference of string[] we make relating
             // string[][] to T[].
-            // PORT: Go `slices.SortFunc` is `gostd::slices::sort_func_hot` (Go
-            // pdqsort; a hot site), so the comparisons, and the type arguments
-            // that `get_type_depth` resolves, come in Go's order.
-            crate::gostd::slices::sort_func_hot(
+            // PORT: Go `slices.SortFunc` is `gostd::slices::sort_func` (Go
+            // pdqsort), so the comparisons, and the type arguments that
+            // `get_type_depth` resolves, come in Go's order.
+            crate::gostd::slices::sort_func(
                 &mut matched_targets[..],
                 |&t1: &TypeId, &t2: &TypeId| self.compare_types_and_depth(t1, t2),
             );

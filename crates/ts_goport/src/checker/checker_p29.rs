@@ -726,7 +726,7 @@ impl Checker {
     // reads its `StructuredType`. Callers resolve members first as Go does.
     pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
         t != self.any_function_type
-            && t.properties().is_empty()
+            && !t.has_properties()
             && t.signatures().is_empty()
             && t.index_infos().is_empty()
     }
@@ -952,7 +952,7 @@ impl Checker {
             return self.filter_type(t, &mut |_c: &mut Checker, t: TypeId| t != target_type);
         }
         let types = t.types();
-        if let (i, true) = self.search_union_types(&types, target_type) {
+        if let Some(i) = self.find_type(&types, target_type) {
             if types.len() == 2 {
                 return types[1 - i];
             }
@@ -976,7 +976,43 @@ impl Checker {
 
     // Go: checker/checker.go:27221 containsType
     pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
-        self.search_union_types(types, t).1
+        self.find_type(types, t).is_some()
+    }
+
+    /// The place of `t` in the member list of a union: Go's binary search
+    /// with `CompareTypes`.
+    // PERF: a type that is in the list is found by its handle. Go's search
+    // has no effect then: when the list was sorted, `compareSymbolsWorker`
+    // gave ids to all symbols that the search can meet (see `union_runs`).
+    // For a type that is not in the list, Go's search can give a symbol an
+    // id, so it runs. A literal or intrinsic type has no symbol to compare.
+    // In a long list the search is the faster way.
+    pub(crate) fn find_type(&self, types: &[TypeId], t: TypeId) -> Option<usize> {
+        if types.len() <= 1024 && !self.type_order.not_transitive.get() {
+            let place = place_of_type(types, t);
+            if place.is_some()
+                || t.flags()
+                    .intersects(TypeFlags::INTRINSIC | TypeFlags::LITERAL)
+                    && !t.flags().intersects(TypeFlags::ENUM_LITERAL)
+                    && t.alias().is_nil()
+            {
+                return place;
+            }
+        }
+        let (i, found) = self.search_union_types(types, t);
+        found.then_some(i)
+    }
+
+    /// Go `containsType(targets, t)` for each `t` of `sources` in order, up
+    /// to the first that is not found. Both are member lists of unions.
+    // PERF: the lists have one order, so this walks them together.
+    pub(crate) fn contains_types(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
+        let mut rest = targets.iter();
+        let in_order = !self.type_order.not_transitive.get()
+            // A search is about 256 steps.
+            && sources.len() * 256 >= targets.len();
+        let mut sources = sources.iter();
+        sources.all(|&t| in_order && rest.any(|&x| x == t) || self.contains_type(targets, t))
     }
 
     // Go: checker/checker.go:27226 insertType
@@ -1009,6 +1045,16 @@ impl Checker {
         // a reference to an unresolved symbol. We want those to behave like the errorType.
         t == self.error_type || t.flags().intersects(TypeFlags::ANY) && t.alias().is_some()
     }
+}
+
+/// `types.iter().position(|&x| x == t)`.
+// PERF: blocks without a branch inside, which the compiler makes SIMD code of.
+fn place_of_type(types: &[TypeId], t: TypeId) -> Option<usize> {
+    let has = |block: &[TypeId; 16]| block.iter().fold(false, |has, &x| has | (x == t));
+    let blocks = types.as_chunks().0;
+    let start = 16 * blocks.iter().position(has).unwrap_or(blocks.len());
+    let place = types[start..].iter().position(|&x| x == t)?;
+    Some(start + place)
 }
 
 impl Checker {
@@ -1186,7 +1232,7 @@ impl Checker {
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);
-            let mut t = self.value_symbol_links.get_by_id(late_bound).name_type;
+            let mut t = self.value_symbol_links(late_bound).name_type();
             if t.is_nil() {
                 // PERF: An id compare, with no text read.
                 if prop.name().is_default_symbol_name() {
@@ -1256,20 +1302,18 @@ pub fn is_invalid_computed_property_name(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/checker.go:27407 checkComputedPropertyName
-    // PORT: Go holds a pointer to the links; here each access reads
-    // `self.type_node_links.get(node)` again.
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let expression = node.expression();
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let circular_constraint_type = self.circular_constraint_type;
-            self.type_node_links.get(node).resolved_type = circular_constraint_type;
+            self.link_type(node, circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
             let resolved_type = self.check_expression(expression);
-            self.type_node_links.get(node).resolved_type = resolved_type;
+            self.link_type(node, resolved_type);
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)
@@ -1288,7 +1332,7 @@ impl Checker {
                 );
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:27427 isNoInferType

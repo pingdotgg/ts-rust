@@ -729,12 +729,12 @@ child_test! {
 // it without the package.
 #[test]
 fn project_types_have_go_package_names() {
-    use ts_goport::frontend::json_ext::go_type_name;
+    use ts_goport::frontend::json_shape::{Json, Shaped, go_type};
     assert_eq!(
-        go_type_name::<project::SyntheticProjectID>(),
+        go_type(&<project::SyntheticProjectID as Shaped<Json>>::SHAPE),
         "project.SyntheticProjectID"
     );
-    assert_eq!(go_type_name::<project::ID>(), "project.ID");
+    assert_eq!(go_type(&<project::ID as Shaped<Json>>::SHAPE), "project.ID");
 }
 
 const B_TS: &str = "/home/projects/p/b.ts";

@@ -10,10 +10,7 @@ use crate::prelude::*;
 // instead of wrapping with Effect.fail.
 pub static UNNECESSARY_FAIL_YIELDABLE_ERROR: Rule = Rule {
     name: "unnecessaryFailYieldableError",
-    group: "style",
-    description: "Suggests yielding yieldable errors directly instead of wrapping with Effect.fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377019],
     run: run_unnecessary_fail_yieldable_error,
 };

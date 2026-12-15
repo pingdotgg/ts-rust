@@ -28,4 +28,6 @@ pub use goport_util::frontend::core_nodemodules;
 pub mod core_textchange;
 pub use goport_util::frontend::core_workgroup;
 pub use goport_util::frontend::json_ext;
+pub use goport_util::frontend::json_map;
+pub use goport_util::frontend::json_shape;
 pub use goport_util::frontend::stringutil_ls;

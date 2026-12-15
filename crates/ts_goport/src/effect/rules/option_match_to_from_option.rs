@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// Effect.fail.
 pub static OPTION_MATCH_TO_FROM_OPTION: Rule = Rule {
     name: "optionMatchToFromOption",
-    group: "style",
-    description: "Suggests Effect.fromOption when Option.match or an Option tag conditional only converts Some to Effect.succeed and None to Effect.fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377118],
     run: run_option_match_to_from_option,
 };

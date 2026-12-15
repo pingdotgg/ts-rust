@@ -127,7 +127,7 @@ The Go internals are at `~/.explore/repos/microsoft__TypeScript@673a5f17d713/tsc
   `cached!(self, foo, key, { .. })` (the macro is in `mod.rs`; the closure
   body becomes a block that can use `self`). The large node caches
   (`TypeAtLocation`, `ReferenceSymbol`, `ParseEffectFnOpportunity`, the
-  effect context stores) use node link pages instead of hash maps, and
+  effect context stores) use `LinkStore` instead of hash maps, and
   their call sites spell out the cache; the `EffectLinks` doc says why.
 - Go struct results: a Go `*T` result -> `Option<Rc<T>>`. A Go `[]*T` ->
   `Vec<Rc<T>>`; a Go `[]T` -> `Vec<T>`. Every Go type and field is `pub`.
@@ -201,7 +201,7 @@ of the same names. `checker_integration.rs` is the Effect-owned Go shim
   dependencies, and the port sorts them the same way with Go byte order
   (`scanner_util::compare_go_strings`).
 - `materialized_value_symbol_links` (the only `value_symbol_links` read) reads
-  with `try_get_by_id`, which gives the symbol its id, as Go
+  with a method that gives the symbol its id, as Go
   `materializedValueSymbolLinks` does with `ast.GetSymbolId`
   (`_tools/gen_shims/providers/typescript/checker/integration.go:340`). The
   other link reads of the shim (`typeNodeLinks`, `declaredTypeLinks`,

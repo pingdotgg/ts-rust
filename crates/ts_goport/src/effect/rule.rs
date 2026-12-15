@@ -9,12 +9,11 @@ use crate::gostd::Context;
 use crate::prelude::*;
 
 /// Go `rule.Rule`.
+// PORT: no field for Go `Group`, `Description` and `SupportedEffect`: only
+// the docs of the Go project read them.
 pub struct Rule {
     pub name: &'static str,
-    pub group: &'static str,
-    pub description: &'static str,
     pub default_severity: Severity,
-    pub supported_effect: &'static [&'static str],
     /// The codes of the messages the rule reports.
     pub codes: &'static [i32],
     pub run: fn(&mut RuleContext<'_, '_>) -> Vec<Diagnostic>,

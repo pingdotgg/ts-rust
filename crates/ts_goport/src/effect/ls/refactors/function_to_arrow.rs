@@ -12,9 +12,6 @@ use crate::prelude::*;
 
 // Go: refactors/function_to_arrow.go:12 FunctionToArrow
 pub static FUNCTION_TO_ARROW: Refactor = Refactor {
-    name: "functionToArrow",
-    description: "Convert to arrow",
-    kind: "rewrite.effect.functionToArrow",
     run: run_function_to_arrow,
 };
 

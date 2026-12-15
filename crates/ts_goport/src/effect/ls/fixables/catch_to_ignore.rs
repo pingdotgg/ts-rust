@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/catch_to_ignore.go:12 CatchToIgnoreFix
 pub static CATCH_TO_IGNORE_FIX: Fixable = Fixable {
-    name: "catchToIgnore",
-    description: "Replace Effect.catch/catchCause + Effect.void with Effect.ignore/ignoreCause",
-    // Go: tsdiag.Effect_1_expresses_ignored_failure_more_directly_than_Effect_0_returning_Effect_void_effect_catchToIgnore
     error_codes: &[377099],
     fix_ids: &["catchToIgnore_fix"],
     run: run_catch_to_ignore_fix,

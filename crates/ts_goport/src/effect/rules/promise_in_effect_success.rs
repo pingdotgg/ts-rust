@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     name: "promiseInEffectSuccess",
-    group: "correctness",
-    description: "Detects Promise types in Effect success channels where they are not awaited",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377108],
     run: run_promise_in_effect_success,
 };

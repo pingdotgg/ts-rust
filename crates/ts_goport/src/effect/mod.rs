@@ -81,7 +81,7 @@ impl Checker {
     /// The relation errors collected while checking `sf`. Checks the file
     /// first when it is not checked yet.
     pub fn get_relation_errors(&mut self, sf: Node) -> Vec<RelationError> {
-        if !self.source_file_links.get(sf).type_checked {
+        if !self.source_file_links(sf).type_checked {
             // Go passes `c.ctx`, which can be nil; the file is checked either way.
             let ctx = self
                 .ctx

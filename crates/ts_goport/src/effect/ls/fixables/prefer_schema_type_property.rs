@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/prefer_schema_type_property.go:11 PreferSchemaTypePropertyFix
 pub static PREFER_SCHEMA_TYPE_PROPERTY_FIX: Fixable = Fixable {
-    name: "preferSchemaTypeProperty",
-    description: "Replace with typeof X.Type",
-    // Go: tsdiag.Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_preferSchemaTypeProperty
     error_codes: &[377104],
     fix_ids: &["preferSchemaTypeProperty_fix"],
     run: run_prefer_schema_type_property_fix,

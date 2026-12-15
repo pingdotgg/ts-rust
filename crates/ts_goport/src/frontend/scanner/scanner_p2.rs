@@ -1555,7 +1555,7 @@ mod tests {
             names.push(keyword.to_string());
             names.push(format!("{keyword}s"));
             names.push(keyword[..last].to_string());
-            names.push(keyword.to_uppercase());
+            names.push(keyword.to_ascii_uppercase());
             names.push(format!("{}z", &keyword[..last]));
             names.push(format!("{keyword:a<12}"));
         }

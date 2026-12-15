@@ -13,8 +13,6 @@ use crate::ls::prelude::*;
 /// when the cursor is in the extends clause of a class declaration.
 /// This is a V3-only completion.
 pub static RPC_MAKE_CLASSES: Completion = Completion {
-    name: "rpcMakeClasses",
-    description: "Provides @effect/rpc Rpc.make completions in extends clauses",
     run: run_rpc_make_classes,
 };
 

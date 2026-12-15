@@ -328,17 +328,11 @@ pub fn same_symbol_reference(c: &mut Checker, left: SymbolId, right: SymbolId) -
 }
 
 // Go: typeparser/data_first_signature.go isLikelySelfParameter
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`.
 pub fn is_likely_self_parameter(sym: SymbolId) -> bool {
     if sym.is_nil() {
         return false;
     }
-    let name: String = sym
-        .name()
-        .as_str()
-        .chars()
-        .map(crate::gostd::unicode::to_lower)
-        .collect();
+    let name = crate::gostd::strings::to_lower(sym.name().as_str());
     name == "self" || name.starts_with("self") || name == "this"
 }
 

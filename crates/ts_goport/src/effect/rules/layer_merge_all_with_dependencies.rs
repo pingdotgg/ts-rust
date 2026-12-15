@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// creates layers in parallel, these dependencies will not be satisfied.
 pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES: Rule = Rule {
     name: "layerMergeAllWithDependencies",
-    group: "antipattern",
-    description: "Detects interdependencies in Layer.mergeAll calls where one layer provides a service that another layer requires",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377035],
     run: run_layer_merge_all_with_dependencies,
 };

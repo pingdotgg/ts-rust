@@ -24,9 +24,6 @@ use crate::scanner_util::{get_text_of_node, get_token_pos_of_node, skip_trivia};
 
 // Go: fixables/effect_fn_opportunity.go:21 EffectFnOpportunityFix
 pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
-    name: "effectFnOpportunity",
-    description: "Convert to Effect.fn",
-    // Go: tsdiag.This_expression_can_be_rewritten_in_the_reusable_function_form_0_effect_effectFnOpportunity
     error_codes: &[377047],
     fix_ids: &[
         "effectFnOpportunity_toEffectFnWithSpan",

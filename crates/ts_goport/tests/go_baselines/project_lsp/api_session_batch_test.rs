@@ -35,7 +35,7 @@ fn batch_request(method: &str, params: &str) -> BatchRequest {
 fn result_string(response: &BatchResponse) -> Option<&str> {
     response
         .result
-        .as_deref()
+        .as_ref()
         .and_then(|result| result.downcast_ref::<String>())
         .map(String::as_str)
 }
@@ -129,7 +129,9 @@ child_test! {
 fn batch_response_encodes_empty_result() {
     let response = BatchResponse {
         method: api::Method::GET_SIGNATURES_OF_TYPE,
-        result: Some(Box::new(Vec::<LspAny>::new())),
+        result: Some(ts_goport::frontend::json_ext::AnyValue::new(
+            Vec::<LspAny>::new(),
+        )),
         ..Default::default()
     };
     let encoded = json_marshal(&response, &[]).unwrap_or_else(|err| panic!("marshal: {err:?}"));

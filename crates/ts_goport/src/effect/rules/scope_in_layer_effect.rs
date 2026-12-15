@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// Scope is detected in the layer's requirements.
 pub static SCOPE_IN_LAYER_EFFECT: Rule = Rule {
     name: "scopeInLayerEffect",
-    group: "antipattern",
-    description: "Suggests using Layer.scoped instead of Layer.effect when Scope is in requirements",
     default_severity: Severity::Warning,
-    supported_effect: &["v3"],
     codes: &[377031],
     run: run_scope_in_layer_effect,
 };

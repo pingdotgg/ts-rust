@@ -1,9 +1,9 @@
 //! Port of Go `sourcemap/decoder.go`, plus the Go JSON v2 default decoding
 //! of `RawSourceMap` (Go decodes it by reflection).
 
-use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, UnmarshalerFrom};
 use crate::gostd::GoError;
 use crate::sourcemap::generator::{NameIndex, RawSourceMap, SourceIndex};
+use goport_util::json_struct;
 
 // Go: sourcemap/decoder.go:10 Mapping
 // PORT: Go `int` and `core.UTF16Offset` (also `int`) fields are `i32`, like
@@ -311,61 +311,14 @@ fn base64_format_decode(ch: u8) -> i64 {
 
 // Go JSON v2 default struct decoding of `RawSourceMap` (Go
 // `json.Unmarshal(contents, &RawSourceMap{})` in source_mapper.go).
-// PORT: Go decodes the struct by reflection. The v2 default rules: `null`
-// sets the zero value; an object sets fields by exact (case-sensitive) name
-// and skips unknown names; any duplicate member name is an error (the
-// decoder's name check covers known and unknown names, as Go's `seenIdxs`
-// and namespace checks do); any other kind is an error. Every error is
-// fatal. Field values use the default arshalers: `version` is an integer
-// (`i32`, integer syntax and range checked; a value outside `i32` is an
-// error, which callers treat like Go's `Version != 3`), `sources` and
-// `names` are string slices (`null` gives an empty slice), and
-// `sourcesContent` is `[]*string` (`null` gives `None`).
-impl UnmarshalerFrom for RawSourceMap {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let tok = dec.read_token()?;
-        match tok {
-            JsonToken::Null => {
-                *self = RawSourceMap::default();
-                Ok(())
-            }
-            JsonToken::BeginObject => {
-                while dec.peek_kind() != b'}' {
-                    // Process the object member name.
-                    let JsonToken::String(name) = dec.read_token()? else {
-                        return Err(JsonError {
-                            message: "object member name must be a string".to_string(),
-                        });
-                    };
-                    // Process the object member value.
-                    match name.as_str() {
-                        "version" => self.version.unmarshal_json_from(dec)?,
-                        "file" => self.file.unmarshal_json_from(dec)?,
-                        "sourceRoot" => self.source_root.unmarshal_json_from(dec)?,
-                        "sources" => self.sources.unmarshal_json_from(dec)?,
-                        "names" => self.names.unmarshal_json_from(dec)?,
-                        "mappings" => self.mappings.unmarshal_json_from(dec)?,
-                        "sourcesContent" => self.sources_content.unmarshal_json_from(dec)?,
-                        // Skip unknown value since we have no place to store it.
-                        _ => dec.skip_value()?,
-                    }
-                }
-                dec.read_token()?;
-                Ok(())
-            }
-            _ => {
-                // Go `newUnmarshalErrorAfterWithSkipping`.
-                if tok == JsonToken::BeginArray {
-                    while dec.peek_kind() != b']' {
-                        dec.skip_value()?;
-                    }
-                    dec.read_token()?;
-                }
-                Err(JsonError {
-                    message: "cannot unmarshal JSON value into Go sourcemap.RawSourceMap"
-                        .to_string(),
-                })
-            }
-        }
-    }
-}
+// PORT: a version outside `i32` is an error, which callers treat like Go's
+// `Version != 3`.
+json_struct!("sourcemap" RawSourceMap {
+    version: "version" plain,
+    file: "file" plain,
+    source_root: "sourceRoot" plain,
+    sources: "sources" plain,
+    names: "names" plain,
+    mappings: "mappings" plain,
+    sources_content: "sourcesContent" plain,
+});

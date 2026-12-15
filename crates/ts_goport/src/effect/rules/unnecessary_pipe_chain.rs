@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// be simplified to a single pipe call.
 pub static UNNECESSARY_PIPE_CHAIN: Rule = Rule {
     name: "unnecessaryPipeChain",
-    group: "style",
-    description: "Simplifies chained pipe calls into a single pipe call",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377015],
     run: run_unnecessary_pipe_chain,
 };

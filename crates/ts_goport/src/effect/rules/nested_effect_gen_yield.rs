@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/nested_effect_gen_yield.go NestedEffectGenYield
 pub static NESTED_EFFECT_GEN_YIELD: Rule = Rule {
     name: "nestedEffectGenYield",
-    group: "style",
-    description: "Warns when yielding a nested bare Effect.gen inside an existing Effect generator context",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377083],
     run: run_nested_effect_gen_yield,
 };

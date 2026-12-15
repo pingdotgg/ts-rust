@@ -1,9 +1,9 @@
 //! Fast mode (`fast_mode.rs`, not in Go) from the command line. Without
-//! `--fast` and `GOPORT_FAST=1`, tsgo keeps Go's 4 checkers and Go's eager
-//! member tables. `--fast` and `GOPORT_FAST=1` change both, and `--fast`
-//! gives the same output on every run. Each test runs `tsgo` in a new
-//! scratch dir with no fast-mode variable set, except the ones that the
-//! test sets. A passing test deletes its dir.
+//! `--fast` and `GOPORT_FAST=1`, tsgo keeps Go's 4 checkers. `--fast` and
+//! `GOPORT_FAST=1` change the count, and `--fast` gives the same output on
+//! every run. Each test runs `tsgo` in a new scratch dir with no fast-mode
+//! variable set, except the ones that the test sets. A passing test deletes
+//! its dir.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -13,12 +13,10 @@ use std::process::{Command, Output};
 /// The variables that turn fast mode or one of its parts on or off.
 const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
-    "GOPORT_FAST_ARENAS",
     "GOPORT_FAST_NEVER_ORDER",
     "GOPORT_FAST_SPLIT",
     "GOPORT_FAST_SPLIT_DEP",
     "GOPORT_FAST_STEAL",
-    "GOPORT_LAZY_MEMBERS",
 ];
 
 /// Writes `files` to a new scratch dir and returns it.
@@ -54,7 +52,8 @@ fn stdout(output: &Output) -> String {
 }
 
 /// A class with 8 members, of which the program reads 1 from an instance.
-/// Lazy members make only that one, so `Symbols` goes down.
+/// `Symbols` counts all 8, as in Go: the 7 others are not made
+/// (`checker/member_layout.rs`), but they count.
 const BOX_TS: &str = "export class Box<T> {
   a!: T; b!: T; c!: T; d!: T; e!: T; f!: T; g!: T; h!: T;
 }
@@ -89,11 +88,8 @@ fn checkers_and_symbols(dir: &Path, trace: &str, output: &Output) -> (usize, u64
     (checkers, symbols)
 }
 
-/// The fast parts that change `Symbols`, set off.
-const PARTS_OFF: &[(&str, &str)] = &[
-    ("GOPORT_LAZY_MEMBERS", "0"),
-    ("GOPORT_FAST_NEVER_ORDER", "0"),
-];
+/// The fast part that can change `Symbols`, set off.
+const PARTS_OFF: &[(&str, &str)] = &[("GOPORT_FAST_NEVER_ORDER", "0")];
 
 /// 200 one-line files and `BOX_TS`: 201 source files, so fast mode starts
 /// up to 7 checkers (one per 32 files).
@@ -118,8 +114,8 @@ fn project_201() -> Vec<(String, String)> {
 /// `Symbols` count as with the fast parts set off. `--fast` and
 /// `GOPORT_FAST=1` start one checker per core, up to 16 and at most one per
 /// 32 source files (7), but never fewer than 4. At 4 checkers, `--fast`
-/// makes fewer symbols (lazy members). Each checker makes its own symbols,
-/// so only runs with the same count compare `Symbols`.
+/// gives the same `Symbols`. Each checker makes its own symbols, so only
+/// runs with the same count compare `Symbols`.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
@@ -138,16 +134,17 @@ fn fast_mode_is_off_by_default() {
     // At most 16 and 7 (201 files / 32), at least 4.
     assert_eq!(fast.0, cores.clamp(4, 7));
     assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), fast);
-    let (checkers, lazy_symbols) = run("flag-4", &["--fast", "--checkers", "4"], &[]);
-    assert_eq!(checkers, 4);
-    assert!(lazy_symbols < symbols, "{lazy_symbols} < {symbols}");
+    assert_eq!(
+        run("flag-4", &["--fast", "--checkers", "4"], &[]),
+        (4, symbols)
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `tsc -b` keeps Go's 4 checkers in fast mode (it can check several
 /// projects at once), in the tsc bin and in `goport_build`. A build writes
-/// no trace, so the test reads `Symbols` with the fast parts that change it
-/// set off: each checker makes its own symbols, so the count shows in it.
+/// no trace, so the test reads `Symbols` with the fast part that can change
+/// it set off: each checker makes its own symbols, so the count shows in it.
 /// Outside a build, fast mode starts up to 7 checkers on this project.
 #[test]
 fn build_keeps_four_checkers() {

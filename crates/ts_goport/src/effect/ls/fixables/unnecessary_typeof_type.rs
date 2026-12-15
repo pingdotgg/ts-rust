@@ -6,9 +6,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/unnecessary_typeof_type.go:11 UnnecessaryTypeofTypeFix
 pub static UNNECESSARY_TYPEOF_TYPE_FIX: Fixable = Fixable {
-    name: "unnecessaryTypeofType",
-    description: "Replace with the matching named type",
-    // Go: tsdiag.This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType
     error_codes: &[377090],
     fix_ids: &["unnecessaryTypeofType_fix"],
     run: run_unnecessary_typeof_type_fix,

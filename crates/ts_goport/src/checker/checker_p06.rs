@@ -214,14 +214,9 @@ impl Checker {
     pub fn check_class_or_interface_for_duplicate_index_signatures(&mut self, node: Node) {
         // Only check the type once
         let symbol = self.get_symbol_of_declaration(node);
-        if !self
-            .declared_type_links
-            .get(symbol)
-            .index_signatures_checked
-        {
-            self.declared_type_links
-                .get(symbol)
-                .index_signatures_checked = true;
+        let links = self.declared_type_links(symbol);
+        if !links.index_signatures_checked() {
+            links.set_index_signatures_checked(true);
             self.check_type_for_duplicate_index_signatures(node);
         }
     }
@@ -411,8 +406,9 @@ impl Checker {
         // Check once per checker, but report on the first interface declaration,
         // independently of which declaration is checked first.
         // (ts#64566, Go N' checker.go:5110)
-        if !self.declared_type_links.get(symbol).interface_checked {
-            self.declared_type_links.get(symbol).interface_checked = true;
+        let links = self.declared_type_links(symbol);
+        if !links.interface_checked() {
+            links.set_interface_checked(true);
             let first_interface_declaration =
                 get_declaration_of_kind(symbol, SyntaxKind::InterfaceDeclaration);
             let t = self.get_declared_type_of_symbol(symbol);
@@ -544,8 +540,9 @@ impl Checker {
         //
         // Only perform this check once per symbol
         let enum_symbol = self.get_symbol_of_declaration(node);
-        if !self.declared_type_links.get(enum_symbol).enum_checked {
-            self.declared_type_links.get(enum_symbol).enum_checked = true;
+        let enum_links = self.declared_type_links(enum_symbol);
+        if !enum_links.enum_checked() {
+            enum_links.set_enum_checked(true);
             let declarations = enum_symbol.declarations();
             if declarations.len() > 1 {
                 // ts#64566 (Go N' checker.go:5202): the const test of the first enum declaration.
@@ -1188,7 +1185,8 @@ impl Checker {
 
     // Go: checker/checker.go:5597 checkImportAttributesExpression
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,
@@ -1197,19 +1195,20 @@ impl Checker {
             for attribute in import_attributes_list_p06(node) {
                 let member = self.new_symbol(SymbolFlags::PROPERTY, attribute.name().text());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(member);
+                let member_links = self.value_symbol_links(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
-                self.value_symbol_links.get_by_id(member).resolved_type = resolved_type;
+                member_links.set_resolved_type(resolved_type);
                 members.set(&self.heap, member.name(), member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
             t.set_object_flags(
                 t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE,
             );
-            self.type_node_links.get(node).resolved_type = t;
+            linked = t;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:5614 getImportAttributesTypeForModuleSpecifier
@@ -1720,7 +1719,8 @@ impl Checker {
     // Go: checker/checker.go:5876 checkExternalModuleExports
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
-        if !self.module_symbol_links.get(module_symbol).exports_checked {
+        let links = self.module_symbol_links(module_symbol);
+        if !links.exports_checked() {
             let export_equals_symbol = module_symbol
                 .exports()
                 .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
@@ -1787,7 +1787,7 @@ impl Checker {
                     }
                 }
             }
-            self.module_symbol_links.get(module_symbol).exports_checked = true;
+            links.set_exports_checked(true);
         }
     }
 }

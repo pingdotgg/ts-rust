@@ -225,12 +225,8 @@ impl Checker {
 
     // Go: checker/checker.go:10632 assignParameterType
     pub fn assign_parameter_type(&mut self, parameter: SymbolId, contextual_type: TypeId) {
-        if self
-            .value_symbol_links
-            .get_by_id(parameter)
-            .resolved_type
-            .is_some()
-        {
+        let links = self.value_symbol_links(parameter);
+        if links.resolved_type().is_some() {
             return;
         }
         let declaration = parameter.value_declaration();
@@ -249,15 +245,15 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        self.value_symbol_links.get_by_id(parameter).resolved_type = resolved_type;
+        links.set_resolved_type(resolved_type);
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if self.value_symbol_links.get_by_id(parameter).resolved_type == self.unknown_type {
+            if links.resolved_type() == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                self.value_symbol_links.get_by_id(parameter).resolved_type = binding_pattern_type;
+                links.set_resolved_type(binding_pattern_type);
             }
-            let resolved_type = self.value_symbol_links.get_by_id(parameter).resolved_type;
+            let resolved_type = links.resolved_type();
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -276,7 +272,7 @@ impl Checker {
                 );
                 if is_identifier(name) {
                     let symbol = self.get_symbol_of_declaration(element);
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+                    self.value_symbol_links(symbol).set_resolved_type(t);
                 } else {
                     self.assign_binding_element_types(name, t);
                 }
@@ -380,8 +376,10 @@ impl Checker {
             {
                 let mut lexical_scope = get_enclosing_block_scope_container(node);
                 while lexical_scope.is_some() {
-                    self.node_links.get(lexical_scope).flags |=
-                        NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS;
+                    self.add_node_check_flags(
+                        lexical_scope,
+                        NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS,
+                    );
                     lexical_scope = get_enclosing_block_scope_container(lexical_scope);
                 }
             }
@@ -408,9 +406,8 @@ impl Checker {
     pub fn check_weak_map_set_collision(&mut self, node: Node) {
         let enclosing_block_scope = get_enclosing_block_scope_container(node);
         if self
-            .node_links
-            .get(enclosing_block_scope)
-            .flags
+            .find_node_links(enclosing_block_scope)
+            .flags()
             .intersects(NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS)
         {
             let name = node.name();
@@ -480,9 +477,8 @@ impl Checker {
             // ClassExpression names don't contribute to their containers, but do matter for any of their block-scoped members.
             for member in node.members().iter() {
                 if self
-                    .node_links
-                    .get(member)
-                    .flags
+                    .find_node_links(member)
+                    .flags()
                     .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
                 {
                     has_collision = true;
@@ -492,9 +488,8 @@ impl Checker {
         } else if is_function_expression(node) {
             // FunctionExpression names don't contribute to their containers, but do matter for their contents
             if self
-                .node_links
-                .get(node)
-                .flags
+                .find_node_links(node)
+                .flags()
                 .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
             {
                 has_collision = true;
@@ -503,9 +498,8 @@ impl Checker {
             let container = get_enclosing_block_scope_container(node);
             if container.is_some()
                 && self
-                    .node_links
-                    .get(container)
-                    .flags
+                    .find_node_links(container)
+                    .flags()
                     .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
             {
                 has_collision = true;
@@ -750,9 +744,10 @@ impl Checker {
                     ObjectFlags::ANONYMOUS | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
                     symbol,
                 );
+                let members = self.get_members(t);
                 self.set_structured_type_members(
                     result,
-                    t.members(),
+                    members,
                     &call_signatures,
                     &construct_signatures,
                     &t.index_infos(),

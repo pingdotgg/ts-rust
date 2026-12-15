@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static TIMEOUT_CATCH_TAG_TO_TIMEOUT_OR_ELSE: Rule = Rule {
     name: "timeoutCatchTagToTimeoutOrElse",
-    group: "style",
-    description: "Suggests dedicated timeout combinators instead of catching TimeoutError immediately after Effect.timeout",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377127],
     run: run_timeout_catch_tag_to_timeout_or_else,
 };

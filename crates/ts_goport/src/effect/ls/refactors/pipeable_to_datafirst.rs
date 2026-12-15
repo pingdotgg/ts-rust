@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: refactors/pipeable_to_datafirst.go:13 PipeableToDatafirst
 pub static PIPEABLE_TO_DATAFIRST: Refactor = Refactor {
-    name: "pipeableToDatafirst",
-    description: "Rewrite to datafirst",
-    kind: "rewrite.effect.pipeableToDatafirst",
     run: run_pipeable_to_datafirst,
 };
 

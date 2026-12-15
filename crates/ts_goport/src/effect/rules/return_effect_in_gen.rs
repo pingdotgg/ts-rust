@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/return_effect_in_gen.go ReturnEffectInGen
 pub static RETURN_EFFECT_IN_GEN: Rule = Rule {
     name: "returnEffectInGen",
-    group: "antipattern",
-    description: "Warns when returning an Effect in a generator causes nested Effect<Effect<...>>",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377014],
     run: run_return_effect_in_gen,
 };

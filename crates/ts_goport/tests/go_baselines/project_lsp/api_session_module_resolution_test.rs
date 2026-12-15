@@ -44,7 +44,7 @@ impl ipc::Conn for FailingModuleResolutionConn {
         &self,
         ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         self.calls.set(self.calls.get() + 1);
         self.contexts.borrow_mut().push(ctx.clone());
@@ -56,7 +56,7 @@ impl ipc::Conn for FailingModuleResolutionConn {
         &self,
         _ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         Ok(())
     }
@@ -297,7 +297,7 @@ impl ipc::Conn for FixedResponseConn {
         &self,
         _ctx: &Context,
         method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         let response = self
             .responses
@@ -311,7 +311,7 @@ impl ipc::Conn for FixedResponseConn {
         &self,
         _ctx: &Context,
         _method: &str,
-        _params: Option<Box<dyn AnyValue>>,
+        _params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         Ok(())
     }

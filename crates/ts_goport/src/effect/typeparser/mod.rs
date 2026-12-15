@@ -147,13 +147,12 @@ pub struct TypeParser<'c> {
 /// Go `EffectLinks`: the per-checker caches. A present key with a `None`
 /// value is a cached Go nil, as `LinkStore.TryGet` gives.
 ///
-/// PORT: the caches keep Go's keys and entries, but the large node caches
-/// use node link pages (`LinkStore`, Go `core.PagedLinkStore`) with small
-/// slots: rules ask about most nodes of a file. On the effect project these
-/// caches held about 110 MB in hash maps (effcache1).
+/// PORT: the caches keep Go's keys and entries. The large node caches are
+/// `LinkStore`s, as rules ask about most nodes of a file. On the effect
+/// project these caches held about 110 MB in hash maps (effcache1).
 #[derive(Default)]
 pub struct EffectLinks {
-    pub type_at_location: LinkStore<Node, CachedId>,
+    pub type_at_location: LinkStore<TypeId>,
     pub effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
     pub stream_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
     pub strict_effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
@@ -170,7 +169,7 @@ pub struct EffectLinks {
     pub promise_type: FxHashMap<TypeId, TypeId>,
     pub is_global_error_type: FxHashMap<TypeId, bool>,
     pub is_yieldable_error_type: FxHashMap<TypeId, bool>,
-    pub reference_symbol: LinkStore<Node, CachedId>,
+    pub reference_symbol: LinkStore<SymbolId>,
     pub module_export_reference: FxHashMap<ModuleExportReferenceCacheKey, bool>,
     pub pipeable_signature_shape: FxHashMap<PipeableSignatureShapeCacheKey, bool>,
     // API-stability caches. Declared lookups persist per checker: the declared
@@ -212,8 +211,8 @@ pub struct EffectLinks {
     pub parse_effect_fn_opportunity: NodeOptCache<EffectFnOpportunityResult>,
     pub parse_pipe_call: FxHashMap<Node, Option<Rc<ParsedPipeCallResult>>>,
     pub execution_flow: FxHashMap<Node, Option<Rc<ExecutionFlow>>>,
-    pub effect_context_flags: LinkStore<Node, EffectContextFlags>,
-    pub effect_yield_generator_function: LinkStore<Node, CachedNode>,
+    pub effect_context_flags: LinkStore<EffectContextFlags>,
+    pub effect_yield_generator_function: LinkStore<Node>,
 
     pub discover_packages_computed: bool,
     pub discover_packages_value: Vec<DiscoveredPackage>,
@@ -226,53 +225,11 @@ pub struct EffectLinks {
     pub piping_flows_without_effect_fn: FxHashMap<Node, Rc<Vec<Rc<PipingFlow>>>>,
 }
 
-/// A cached `TypeId` or `SymbolId` in a node link page. Go caches nil
-/// too, so the slot keeps the handle plus one: `Option<CachedId>` is 4
-/// bytes, a page of 64 nodes 256 bytes. The default is nil.
-#[derive(Clone, Copy)]
-pub struct CachedId(std::num::NonZeroU32);
-
-impl CachedId {
-    #[must_use]
-    pub fn new(handle: u32) -> Self {
-        Self(std::num::NonZeroU32::new(handle.wrapping_add(1)).expect("handle below u32::MAX"))
-    }
-
-    #[must_use]
-    pub fn get(self) -> u32 {
-        self.0.get() - 1
-    }
-}
-
-impl Default for CachedId {
-    fn default() -> Self {
-        Self::new(0)
-    }
-}
-
-/// A cached `Node` in a node link page, kept as a `CachedId`. The default is
-/// nil.
-#[derive(Clone, Copy, Default)]
-pub struct CachedNode(CachedId);
-
-impl CachedNode {
-    #[must_use]
-    pub fn new(node: Node) -> Self {
-        Self(CachedId::new(node.bits()))
-    }
-
-    #[must_use]
-    pub fn get(self) -> Node {
-        Node::of(self.0.get())
-    }
-}
-
 /// Go `core.LinkStore[*ast.Node, *T]` for a cache that rules fill for
 /// nearly every node of a file and that is nil for most of them
-/// (`ParseEffectFnOpportunity`). Node link pages mark the cached nodes (one
-/// byte each), and a map holds the results that are not nil.
+/// (`ParseEffectFnOpportunity`): a map holds the results that are not nil.
 pub struct NodeOptCache<T> {
-    cached: LinkStore<Node, ()>,
+    cached: LinkStore<()>,
     values: FxHashMap<Node, Rc<T>>,
 }
 
@@ -354,7 +311,7 @@ fn new_links(links: &mut Option<Box<EffectLinks>>) -> &mut EffectLinks {
     links.insert(Box::default())
 }
 
-// PORT: no Go counterpart. The small cache slots of `EffectLinks` keep Go's
+// PORT: no Go counterpart. The node caches of `EffectLinks` keep Go's
 // `Cached` meaning: a nil result is cached, and an absent key is not.
 #[cfg(test)]
 mod tests {
@@ -365,16 +322,11 @@ mod tests {
         let f = NodeFactory::new();
         let nodes = [f.new_identifier("a"), f.new_identifier("b")];
 
-        assert_eq!(CachedId::default().get(), 0);
-        assert_eq!(CachedId::new(7).get(), 7);
-        assert_eq!(CachedNode::default().get(), Node::NIL);
-        assert_eq!(CachedNode::new(nodes[0]).get(), nodes[0]);
-
-        let mut ids: LinkStore<Node, CachedId> = LinkStore::default();
+        let mut types: LinkStore<TypeId> = LinkStore::default();
         for node in nodes {
-            assert!(ids.try_get(node).is_none());
-            *ids.get(node) = CachedId::new(TypeId::NIL.bits());
-            assert_eq!(ids.try_get(node).map(|id| id.get()), Some(0));
+            assert!(types.try_get(node).is_none());
+            *types.get(node) = TypeId::NIL;
+            assert_eq!(types.try_get(node), Some(&TypeId::NIL));
         }
 
         let mut opt: NodeOptCache<u32> = NodeOptCache::default();

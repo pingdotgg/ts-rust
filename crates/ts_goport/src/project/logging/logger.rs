@@ -6,6 +6,7 @@
 //! `logf` take the message as `&str`. The nil forms are `Option` (see
 //! `project/dirty/interfaces.rs`, decision 5).
 
+use crate::gostd::local_time::local_clock;
 use crate::project::logging::prelude::*;
 use std::cell::Cell;
 use std::io::Write;
@@ -140,30 +141,20 @@ pub fn format_time(t: SystemTime) -> String {
 }
 
 /// Go `t.Format("15:04:05.000")` of a Go `time.Now()`, which is in
-/// `time.Local` (the local time zone, from `TZ` or `/etc/localtime`).
-pub fn format_clock_millis(t: SystemTime) -> String {
-    format_clock_millis_in(t, crate::execute::tsc::diagnostics::local_location())
-}
-
-/// Go `t.In(zone).Format("15:04:05.000")`: two-digit hour, minute and
-/// second, then milliseconds, truncated (not rounded).
+/// `time.Local` (the local time zone, from `TZ` or `/etc/localtime`):
+/// two-digit hour, minute and second, then milliseconds, truncated (not
+/// rounded).
 // Go (go1.27.1, the pin N oracle toolchain): time/format.go:667
 // (Time).appendFormat, the stdHour (:747), stdZeroMinute (:765),
 // stdZeroSecond (:769) and stdFracSecond0 (:831) cases.
-// PORT: jiff converts the time to the zone's civil time (Go
-// `Time.locabs`). A time outside the jiff range (years -9999 to 9999) is
-// not ported.
-fn format_clock_millis_in(t: SystemTime, zone: &jiff::tz::TimeZone) -> String {
-    let Ok(timestamp) = jiff::Timestamp::try_from(t) else {
-        unported!("Time.Format of a time outside years -9999 to 9999");
-    };
-    let datetime = zone.to_datetime(timestamp);
+pub fn format_clock_millis(t: SystemTime) -> String {
+    let clock = local_clock(t);
     format!(
         "{:02}:{:02}:{:02}.{:03}",
-        datetime.hour(),
-        datetime.minute(),
-        datetime.second(),
-        datetime.subsec_nanosecond() / 1_000_000
+        clock.hour,
+        clock.minute,
+        clock.second,
+        clock.nanosecond / 1_000_000
     )
 }
 

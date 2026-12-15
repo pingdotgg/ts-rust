@@ -12,10 +12,7 @@ use crate::prelude::*;
 /// thunk form which is V3-only.
 pub static PREFER_SCHEMA_OVER_JSON: Rule = Rule {
     name: "preferSchemaOverJson",
-    group: "effectNative",
-    description: "Suggests using Effect Schema for JSON operations instead of JSON.parse/JSON.stringify",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377026],
     run: run_prefer_schema_over_json,
 };

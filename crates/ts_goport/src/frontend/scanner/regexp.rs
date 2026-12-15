@@ -81,7 +81,7 @@ impl<'a> Scanner<'a> {
                     diag::This_regular_expression_flag_is_only_available_when_targeting_0_or_later,
                     pos,
                     size,
-                    args![available_from.string().to_lowercase()],
+                    args![available_from.string().to_ascii_lowercase()],
                 );
             }
         }
@@ -410,7 +410,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                                         diag::Regular_expression_pattern_modifiers_are_only_available_when_targeting_0_or_later,
                                         flags_start,
                                         len,
-                                        args![ScriptTarget::ES2025.string().to_lowercase()],
+                                        args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                                     );
                                 }
                                 self.scan_expected_char(':' as i32);
@@ -779,7 +779,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                     diag::Duplicate_named_capturing_groups_are_only_available_when_targeting_0_or_later,
                     token_start,
                     len,
-                    args![ScriptTarget::ES2025.string().to_lowercase()],
+                    args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                 );
             }
             let name = self.scanner.token_value().to_string();
@@ -1482,9 +1482,12 @@ impl<'a, 't> RegExpParser<'a, 't> {
                             } else {
                                 self.may_contain_strings = true;
                             }
-                        } else if !GENERAL_CATEGORY_VALUES
+                        } else if !PROPERTY_NAMES
+                            .general_category
                             .contains(&property_name_or_value.as_str())
-                            && !BINARY_UNICODE_PROPERTIES.contains(&property_name_or_value.as_str())
+                            && !PROPERTY_NAMES
+                                .binary
+                                .contains(&property_name_or_value.as_str())
                         {
                             self.error(
                                 diag::Unknown_Unicode_property_name_or_value,
@@ -1560,9 +1563,10 @@ impl<'a, 't> RegExpParser<'a, 't> {
     fn get_spelling_suggestion_for_unicode_property_name_or_value(&self, name: &str) -> String {
         get_spelling_suggestion_for_strings(
             name,
-            GENERAL_CATEGORY_VALUES
+            PROPERTY_NAMES
+                .general_category
                 .iter()
-                .chain(BINARY_UNICODE_PROPERTIES.iter())
+                .chain(&PROPERTY_NAMES.binary)
                 .chain(BINARY_UNICODE_PROPERTIES_OF_STRINGS.iter())
                 .map(|v| v.to_string()),
         )

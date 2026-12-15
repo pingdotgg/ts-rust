@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules.AbortControllerInEffect
 pub static ABORT_CONTROLLER_IN_EFFECT: Rule = Rule {
     name: "abortControllerInEffect",
-    group: "effectNative",
-    description: "Warns when manually constructing AbortController inside Effect generators instead of using Effect.abortSignal",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377111],
     run: run_abort_controller_in_effect,
 };

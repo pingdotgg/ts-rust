@@ -213,13 +213,12 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: node ${{ github.workspace }}/scripts/wasm/test-runner.mjs
       # clippy for wasm32, where the wasm-gated code lives (the lint job builds the host target only):
-      # ts_wasm with its wasm-only tests and allocator, and the crates that it builds, without their
-      # default features, as ts_wasm builds them. ts_goport's tests/ are native only (they run tsgo),
-      # so ts_goport takes its lib, bins and examples, then its unit tests (--profile test). The
+      # ts_wasm with its wasm-only tests and allocator, and the crates that it builds. ts_goport's
+      # tests/ are native only (they run tsgo), so ts_goport takes its lib, bins and examples, then its unit tests (--profile test). The
       # goport crates allow clippy::all and pedantic at their roots, so for them this step checks
       # rustc warnings and the workspace lints; full clippy applies to ts_wasm.
       - name: clippy wasm32
         run: |
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_wasm -p goport_core -p goport_util -p goport_lsproto --all-targets -- -D warnings
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_goport --lib --bins --examples -- -D warnings
-          cargo clippy --locked --target wasm32-wasip1 --no-default-features -p ts_goport --lib --profile test -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_wasm -p goport_core -p goport_util -p goport_lsproto --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_goport --lib --bins --examples -- -D warnings
+          cargo clippy --locked --target wasm32-wasip1 -p ts_goport --lib --profile test -- -D warnings

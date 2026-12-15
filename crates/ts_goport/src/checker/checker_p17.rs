@@ -17,6 +17,7 @@
 //! `Option<&ResolvedModule>`.
 
 use crate::diagnostics::Message;
+use crate::frontend::core_nodemodules::is_node_core_module;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -320,18 +321,18 @@ impl Checker {
         }
         // If the declaration itself is type-only, mark it and return. No need to check what it resolves to.
         let source_symbol = self.get_symbol_of_declaration(alias_declaration);
-        let links = self.alias_symbol_links.get(source_symbol);
-        if links.type_only_declaration.is_nil()
+        let links = self.alias_symbol_links(source_symbol);
+        if links.type_only_declaration().is_nil()
             && is_type_only_import_or_export_declaration(alias_declaration)
         {
-            links.type_only_declaration = alias_declaration;
+            links.set_type_only_declaration(alias_declaration);
             return true;
         }
-        if links.type_only_declaration.is_nil() && export_star_declaration.is_some() {
-            links.type_only_declaration = export_star_declaration;
+        if links.type_only_declaration().is_nil() && export_star_declaration.is_some() {
+            links.set_type_only_declaration(export_star_declaration);
             return true;
         }
-        links.type_only_declaration.is_some()
+        links.type_only_declaration().is_some()
     }
 
     // Go: checker/checker.go:15400 resolveExternalModuleName
@@ -364,7 +365,7 @@ impl Checker {
         module_name: Node,
     ) -> Option<&'static Message> {
         if is_string_literal(module_name) {
-            if core_p17::is_node_core_module(module_name.text()) {
+            if is_node_core_module(module_name.text()) {
                 if self.compiler_options.uses_wildcard_types() {
                     return Some(diag::Cannot_find_name_0_Do_you_need_to_install_type_definitions_for_node_Try_npm_i_save_dev_types_Slashnode);
                 }
@@ -1537,9 +1538,8 @@ impl Checker {
                     original_symbol,
                     anonymous_symbol,
                 );
-                self.value_symbol_links
-                    .get_by_id(anonymous_symbol)
-                    .resolved_type = default_containing_object;
+                self.value_symbol_links(anonymous_symbol)
+                    .set_resolved_type(default_containing_object);
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
                         t,
@@ -1612,9 +1612,11 @@ impl Checker {
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
         new_symbol.set_parent(original_symbol);
         let name_type = self.get_string_literal_type("default");
-        self.value_symbol_links.get_by_id(new_symbol).name_type = name_type;
+        self.value_symbol_links(new_symbol)
+            .set_name_type(&self.heap, name_type);
         let alias_target = self.resolve_symbol(symbol);
-        self.alias_symbol_links.get(new_symbol).alias_target = alias_target;
+        self.alias_symbol_links(new_symbol)
+            .set_alias_target(alias_target);
         member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
             anonymous_symbol =
@@ -1637,18 +1639,15 @@ impl Checker {
         result.set_members(symbol.members().copy(&self.heap));
         result.set_exports(symbol.exports().copy(&self.heap));
         result.set_parent(symbol.parent());
-        let links = self.export_type_links.get(result);
-        links.target = symbol;
-        links.originating_import = reference_parent;
+        let links = self.export_type_links(result);
+        links.set_target(symbol);
+        links.set_originating_import(reference_parent);
         self.resolve_structured_type_members(module_type);
-        let resolved_type = self.new_anonymous_type(
-            result,
-            module_type.members(),
-            &[],
-            &[],
-            &module_type.index_infos(),
-        );
-        self.value_symbol_links.get_by_id(result).resolved_type = resolved_type;
+        let members = self.get_members(module_type);
+        let resolved_type =
+            self.new_anonymous_type(result, members, &[], &[], &module_type.index_infos());
+        self.value_symbol_links(result)
+            .set_resolved_type(resolved_type);
         result
     }
 
@@ -2016,86 +2015,6 @@ pub(crate) mod tspath_p17 {
 /// Private copies of Go `core` helpers used by this unit.
 mod core_p17 {
     use crate::prelude::*;
-
-    // Go: core/nodemodules.go UnprefixedNodeCoreModules
-    const UNPREFIXED_NODE_CORE_MODULES: [&str; 54] = [
-        "assert",
-        "assert/strict",
-        "async_hooks",
-        "buffer",
-        "child_process",
-        "cluster",
-        "console",
-        "constants",
-        "crypto",
-        "dgram",
-        "diagnostics_channel",
-        "dns",
-        "dns/promises",
-        "domain",
-        "events",
-        "fs",
-        "fs/promises",
-        "http",
-        "http2",
-        "https",
-        "inspector",
-        "inspector/promises",
-        "module",
-        "net",
-        "os",
-        "path",
-        "path/posix",
-        "path/win32",
-        "perf_hooks",
-        "process",
-        "punycode",
-        "querystring",
-        "readline",
-        "readline/promises",
-        "repl",
-        "stream",
-        "stream/consumers",
-        "stream/promises",
-        "stream/web",
-        "string_decoder",
-        "sys",
-        "timers",
-        "timers/promises",
-        "tls",
-        "trace_events",
-        "tty",
-        "url",
-        "util",
-        "util/types",
-        "v8",
-        "vm",
-        "wasi",
-        "worker_threads",
-        "zlib",
-    ];
-
-    // Go: core/nodemodules.go ExclusivelyPrefixedNodeCoreModules
-    const EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES: [&str; 5] = [
-        "node:quic",
-        "node:sea",
-        "node:sqlite",
-        "node:test",
-        "node:test/reporters",
-    ];
-
-    // Go: core/nodemodules.go NodeCoreModules
-    // PORT: Go builds a map once (each unprefixed name plus its "node:" form,
-    // plus the exclusively prefixed names). This checks membership directly.
-    // Most names are relative paths, and no module name starts with a dot.
-    pub fn is_node_core_module(name: &str) -> bool {
-        if name.starts_with('.') {
-            return false;
-        }
-        let unprefixed = name.strip_prefix("node:").unwrap_or(name);
-        UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
-            || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)
-    }
 
     // Go: core/pattern.go FindBestPatternMatch
     // PORT: `ast.PatternAmbientModule.Pattern` is stored as a prefix and a

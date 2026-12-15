@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// contextually typed by the helper's internal any[] fallback.
 pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
     name: "effectFnImplicitAny",
-    group: "correctness",
-    description: "Mirrors noImplicitAny for unannotated Effect.fn, Effect.fnUntraced, and Effect.fnUntracedEager callback parameters when no outer contextual function type exists. Requires TS's noImplicitAny: true",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377062],
     run: run_effect_fn_implicit_any,
 };

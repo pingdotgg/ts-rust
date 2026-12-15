@@ -120,8 +120,8 @@ impl TypeParser<'_> {
         }
 
         // Go `Cached(&tp.links.ReferenceSymbol, node, ..)`.
-        if let Some(cached) = self.links().reference_symbol.try_get(node) {
-            return SymbolId::of(cached.get());
+        if let Some(&cached) = self.links().reference_symbol.try_get(node) {
+            return cached;
         }
         let mut sym = self.get_symbol_at_location(node);
         if sym.is_nil() && node.kind() == SyntaxKind::PropertyAccessExpression {
@@ -134,7 +134,7 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             sym = self.resolve_constant_alias_symbol(sym);
         }
-        *self.links().reference_symbol.get(node) = CachedId::new(sym.bits());
+        *self.links().reference_symbol.get(node) = sym;
         sym
     }
 
@@ -304,9 +304,6 @@ fn package_name_is(
     pkg.is_some_and(|pkg| {
         let name = &pkg.fields.name;
         name.valid
-            && crate::frontend::vfs::vfsmatch::equal_fold(
-                name.value.as_bytes(),
-                package_name.as_bytes(),
-            )
+            && crate::gostd::strings::equal_fold(name.value.as_bytes(), package_name.as_bytes())
     })
 }

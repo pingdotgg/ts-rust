@@ -14,8 +14,6 @@ use crate::ls::prelude::*;
 /// when the cursor is in the extends clause of a class declaration.
 /// This is a V3-only completion.
 pub static EFFECT_SELF_IN_CLASSES: Completion = Completion {
-    name: "effectSelfInClasses",
-    description: "Provides Effect.Service/Effect.Tag completions in extends clauses",
     run: run_effect_self_in_classes,
 };
 

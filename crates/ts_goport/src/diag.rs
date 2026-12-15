@@ -3,7 +3,7 @@
 //! Go `diagnostics.Name` messages. Use them as `diag::Name`.
 #![allow(non_upper_case_globals)]
 
-use crate::diagnostics::{CATALOG, Category, Message};
+use crate::diagnostics::{CATALOG, Message};
 
 pub static Unterminated_string_literal: &Message = &CATALOG[0];
 pub static Identifier_expected: &Message = &CATALOG[1];
@@ -2760,30 +2760,9 @@ pub static Remove_Unused_Imports: &Message = &CATALOG[2226];
 pub static Sort_Imports: &Message = &CATALOG[2227];
 pub static JSDoc_comment: &Message = &CATALOG[2228];
 
-// PORT: messages that Go removed at the pin. Rust code in lanes that have not ported
-// the removing change yet still uses them. Remove each one from the --removed file
-// with its last Rust user.
-pub static X_0_is_not_a_valid_meta_property_for_keyword_import_Did_you_mean_meta_or_defer:
-    &Message = &Message::new(
-    18_061,
-    Category::Error,
-    "_0_is_not_a_valid_meta_property_for_keyword_import_Did_you_mean_meta_or_defer_18061",
-    "'{0}' is not a valid meta-property for keyword 'import'. Did you mean 'meta' or 'defer'?",
-    false,
-    false,
-    false,
-);
-
 // Go: diagnostics/diagnostics.go keyToMessage
 /// PORT: Go builds a lazy map from `allMessages`. `CATALOG` holds the same messages.
-/// The removed messages above match first: unported code still reports them, and a
-/// serialized diagnostic must read back (Go at the previous pin knew their keys).
 #[must_use]
 pub fn key_to_message(key: &str) -> Option<&'static Message> {
-    match key {
-        "_0_is_not_a_valid_meta_property_for_keyword_import_Did_you_mean_meta_or_defer_18061" => {
-            Some(X_0_is_not_a_valid_meta_property_for_keyword_import_Did_you_mean_meta_or_defer)
-        }
-        _ => crate::diagnostics::message_by_key(key),
-    }
+    crate::diagnostics::message_by_key(key)
 }

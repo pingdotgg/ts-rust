@@ -7,8 +7,8 @@
 
 use super::{Category, Message};
 
-pub static EFFECT_CATALOG: &[Message] = &[
-    Message::new(
+pub static EFFECT_CATALOG: [Message; 137] = [
+    Message::catalog(
         377000,
         Category::Warning,
         "effect_diagnostics_directive_has_no_effect_377000",
@@ -17,7 +17,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377001,
         Category::Error,
         "This_Effect_value_is_neither_yielded_nor_used_in_an_assignment_effect_floatingEffect_377001",
@@ -26,7 +26,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377003,
         Category::Error,
         "Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError_377003",
@@ -35,7 +35,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377004,
         Category::Error,
         "This_Effect_requires_a_service_that_is_missing_from_the_expected_Effect_context_Colon_0_effect_missi_377004",
@@ -44,7 +44,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377006,
         Category::Error,
         "This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_f_377006",
@@ -53,7 +53,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377007,
         Category::Error,
         "Inside_this_Effect_generator_effect_missingStarInYieldEffectGen_377007",
@@ -62,7 +62,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377008,
         Category::Error,
         "This_uses_yield_for_an_Effect_value_yield_Asterisk_is_the_Effect_aware_form_in_this_context_effect_m_377008",
@@ -71,7 +71,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377009,
         Category::Suggestion,
         "The_previous_Effect_does_not_fail_so_this_error_handling_branch_will_never_run_effect_catchUnfailabl_377009",
@@ -80,7 +80,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377010,
         Category::Suggestion,
         "Effect_mapError_expresses_the_same_error_type_transformation_more_directly_than_Effect_0_followed_by_377010",
@@ -89,7 +89,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377011,
         Category::Warning,
         "_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_g_377011",
@@ -98,7 +98,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377012,
         Category::Suggestion,
         "This_Effect_generator_contains_try_Slashcatch_in_this_context_error_handling_is_expressed_with_Effec_377012",
@@ -107,7 +107,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377013,
         Category::Suggestion,
         "This_pipe_call_contains_no_arguments_effect_unnecessaryPipe_377013",
@@ -116,7 +116,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377014,
         Category::Suggestion,
         "This_generator_returns_an_Effect_able_value_directly_which_produces_a_nested_Effect_Effect_If_the_in_377014",
@@ -125,7 +125,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377015,
         Category::Suggestion,
         "This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unne_377015",
@@ -134,7 +134,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377016,
         Category::Suggestion,
         "Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect__377016",
@@ -143,7 +143,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377017,
         Category::Suggestion,
         "This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen_377017",
@@ -152,7 +152,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377018,
         Category::Suggestion,
         "This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_direct_377018",
@@ -161,7 +161,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377019,
         Category::Suggestion,
         "This_yield_Asterisk_Effect_fail_passes_a_yieldable_error_value_yield_Asterisk_represents_that_value__377019",
@@ -170,7 +170,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377020,
         Category::Warning,
         "There_is_a_nested_0_in_the_void_success_channel_beware_that_this_could_lead_to_nested_Effect_Effect__377020",
@@ -179,7 +179,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377021,
         Category::Warning,
         "The_catch_callback_in_0_returns_unknown_so_the_Effect_error_type_stays_untyped_A_specific_typed_erro_377021",
@@ -188,7 +188,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377022,
         Category::Warning,
         "The_catch_callback_in_0_returns_the_global_Error_type_Untagged_errors_merge_together_in_the_Effect_e_377022",
@@ -197,7 +197,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377023,
         Category::Warning,
         "Global_Error_loses_type_safety_as_untagged_errors_merge_together_in_the_Effect_failure_channel_Consi_377023",
@@ -206,7 +206,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377024,
         Category::Suggestion,
         "_0_is_called_inside_an_existing_Effect_context_Here_the_inner_Effect_can_be_used_directly_effect_run_377024",
@@ -215,7 +215,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377025,
         Category::Suggestion,
         "_0_is_called_inside_an_Effect_with_a_separate_runtime_invocation_In_this_context_run_child_Effects_w_377025",
@@ -224,7 +224,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377026,
         Category::Suggestion,
         "This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson_377026",
@@ -233,7 +233,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377027,
         Category::Warning,
         "The_adapter_of_Effect_gen_is_not_required_anymore_it_is_now_just_an_alias_of_pipe_effect_effectGenUs_377027",
@@ -242,7 +242,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377028,
         Category::Warning,
         "Importing_from_barrel_module_0_is_not_allowed_effect_importFromBarrel_377028",
@@ -251,7 +251,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377029,
         Category::Warning,
         "Unexpected_0_type_in_condition_expected_strictly_a_boolean_instead_effect_strictBooleanExpressions_377029",
@@ -260,7 +260,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377030,
         Category::Warning,
         "_0_effect_anyUnknownInErrorContext_377030",
@@ -269,7 +269,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377031,
         Category::Warning,
         "This_layer_construction_leaves_Scope_in_the_requirement_set_The_scoped_API_removes_Scope_from_the_re_377031",
@@ -278,7 +278,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377032,
         Category::Warning,
         "Effect_provide_with_a_Layer_should_only_be_used_at_application_entry_points_If_this_is_an_entry_poin_377032",
@@ -287,7 +287,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377033,
         Category::Warning,
         "This_expression_chains_multiple_Effect_provide_calls_Providing_Layers_in_multiple_calls_in_a_chain_c_377033",
@@ -296,7 +296,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377034,
         Category::Error,
         "Missing_0_in_the_expected_Layer_context_effect_missingLayerContext_377034",
@@ -305,7 +305,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377035,
         Category::Warning,
         "This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_merge_377035",
@@ -314,7 +314,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377036,
         Category::Suggestion,
         "This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_patte_377036",
@@ -323,7 +323,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377037,
         Category::Suggestion,
         "_0_is_used_inside_an_Effect_generator_Schema_1_preserves_the_typed_Effect_error_channel_for_this_ope_377037",
@@ -332,7 +332,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377038,
         Category::Suggestion,
         "This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema__377038",
@@ -341,7 +341,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377039,
         Category::Suggestion,
         "Service_0_is_required_but_not_provided_by_dependencies_effect_missingEffectServiceDependency_377039",
@@ -350,7 +350,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377040,
         Category::Suggestion,
         "Services_0_are_required_but_not_provided_by_dependencies_effect_missingEffectServiceDependency_377040",
@@ -359,7 +359,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377041,
         Category::Suggestion,
         "Methods_of_this_Service_require_0_from_every_caller_The_requirement_becomes_part_of_the_public_servi_377041",
@@ -368,7 +368,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377042,
         Category::Warning,
         "This_code_uses_instanceof_with_an_Effect_Schema_type_Schema_is_is_the_schema_aware_runtime_check_for_377042",
@@ -377,7 +377,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377043,
         Category::Warning,
         "Effect_Services_with_type_parameters_are_not_supported_because_they_cannot_be_properly_discriminated_377043",
@@ -386,7 +386,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377044,
         Category::Error,
         "This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_deco_377044",
@@ -395,7 +395,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377045,
         Category::Suggestion,
         "Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier_377045",
@@ -404,7 +404,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377046,
         Category::Error,
         "The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch_377046",
@@ -413,7 +413,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377047,
         Category::Suggestion,
         "This_expression_can_be_rewritten_in_the_reusable_function_form_0_effect_effectFnOpportunity_377047",
@@ -422,7 +422,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377048,
         Category::Error,
         "Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_service_377048",
@@ -431,7 +431,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377049,
         Category::Error,
         "This_key_does_not_match_the_deterministic_key_for_this_declaration_The_expected_key_is_0_effect_dete_377049",
@@ -440,7 +440,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377050,
         Category::Suggestion,
         "This_nested_call_structure_has_a_pipeable_form_0_pipe_represents_the_same_call_sequence_in_pipe_styl_377050",
@@ -449,7 +449,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377051,
         Category::Warning,
         "Multiple_versions_of_package_0_were_detected_Colon_1_Package_duplication_can_change_runtime_identity_377051",
@@ -458,7 +458,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377052,
         Category::Warning,
         "This_project_targets_Effect_v4_but_this_code_uses_the_Effect_v3_API_0_The_referenced_API_belongs_to__377052",
@@ -467,7 +467,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377053,
         Category::Warning,
         "This_project_targets_Effect_v4_but_this_code_uses_Effect_v3_APIs_The_referenced_API_belongs_to_the_v_377053",
@@ -476,7 +476,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377054,
         Category::Warning,
         "The_error_channel_contains_an_Effect_0_Putting_Effect_computations_in_the_failure_channel_is_not_int_377054",
@@ -485,7 +485,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377055,
         Category::Warning,
         "This_class_extends_the_native_Error_type_directly_Untagged_native_errors_lose_distinction_in_the_Eff_377055",
@@ -494,7 +494,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377056,
         Category::Warning,
         "Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shap_377056",
@@ -503,7 +503,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377057,
         Category::Warning,
         "This_module_reference_uses_the_2_module_the_corresponding_Effect_API_is_0_from_1_effect_nodeBuiltinI_377057",
@@ -512,7 +512,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377058,
         Category::Error,
         "This_Effect_able_0_value_is_neither_yielded_nor_assigned_to_a_variable_effect_floatingEffect_377058",
@@ -521,7 +521,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377059,
         Category::Error,
         "Adjusting_this_layer_composition_could_provide_the_missing_service_effect_missingEffectContext_377059",
@@ -530,7 +530,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377060,
         Category::Error,
         "This_layer_provides_the_missing_service_0_effect_missingEffectContext_377060",
@@ -539,7 +539,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377061,
         Category::Warning,
         "This_code_uses_the_global_fetch_function_HTTP_requests_are_represented_through_HttpClient_from_0_eff_377061",
@@ -548,7 +548,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377062,
         Category::Error,
         "Parameter_0_implicitly_has_type_any_in_Effect_fn_Effect_fnUntraced_or_Effect_fnUntracedEager_No_para_377062",
@@ -557,7 +557,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377063,
         Category::Warning,
         "This_Effect_code_calls_the_global_fetch_function_HTTP_requests_in_Effect_code_are_represented_throug_377063",
@@ -566,7 +566,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377064,
         Category::Warning,
         "This_code_uses_console_1_the_corresponding_Effect_logging_API_is_0_effect_globalConsole_377064",
@@ -575,7 +575,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377065,
         Category::Warning,
         "This_Effect_code_uses_console_1_logging_in_Effect_code_is_represented_through_0_effect_globalConsole_377065",
@@ -584,7 +584,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377066,
         Category::Warning,
         "This_code_uses_Date_now_time_access_is_represented_through_Clock_from_Effect_effect_globalDate_377066",
@@ -593,7 +593,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377067,
         Category::Warning,
         "This_Effect_code_uses_Date_now_time_access_in_Effect_code_is_represented_through_Clock_from_Effect_e_377067",
@@ -602,7 +602,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377068,
         Category::Warning,
         "This_code_constructs_new_Date_date_values_are_represented_through_DateTime_from_Effect_effect_global_377068",
@@ -611,7 +611,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377069,
         Category::Warning,
         "This_Effect_code_constructs_new_Date_date_values_in_Effect_code_are_represented_through_DateTime_fro_377069",
@@ -620,7 +620,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377070,
         Category::Warning,
         "This_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_global_377070",
@@ -629,7 +629,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377071,
         Category::Warning,
         "This_Effect_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_377071",
@@ -638,7 +638,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377072,
         Category::Warning,
         "This_code_uses_1_the_corresponding_Effect_timer_API_is_0_from_Effect_effect_globalTimers_377072",
@@ -647,7 +647,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377073,
         Category::Warning,
         "This_Effect_code_uses_1_the_corresponding_timer_API_in_this_context_is_0_from_Effect_effect_globalTi_377073",
@@ -656,7 +656,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377074,
         Category::Suggestion,
         "_0_is_called_inside_an_Effect_with_a_separate_services_invocation_In_this_context_child_Effects_run__377074",
@@ -665,7 +665,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377075,
         Category::Warning,
         "This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAsser_377075",
@@ -674,7 +674,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377076,
         Category::Warning,
         "This_code_reads_from_process_env_environment_configuration_is_represented_through_Config_from_Effect_377076",
@@ -683,7 +683,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377077,
         Category::Warning,
         "This_Effect_code_reads_from_process_env_environment_configuration_in_Effect_code_is_represented_thro_377077",
@@ -692,7 +692,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377078,
         Category::Warning,
         "This_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUID_377078",
@@ -701,7 +701,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377079,
         Category::Warning,
         "This_Effect_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomU_377079",
@@ -710,7 +710,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377080,
         Category::Warning,
         "This_code_constructs_new_Promise_prefer_Effect_APIs_such_as_Effect_async_Effect_promise_or_Effect_tr_377080",
@@ -719,7 +719,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377081,
         Category::Warning,
         "This_code_declares_an_async_function_consider_representing_this_async_control_flow_with_Effect_value_377081",
@@ -728,7 +728,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377082,
         Category::Warning,
         "This_Effect_sync_thunk_returns_a_Promise_Use_Effect_promise_or_Effect_tryPromise_to_represent_async__377082",
@@ -737,7 +737,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377083,
         Category::Warning,
         "This_yield_Asterisk_is_applied_to_a_nested_Effect_gen_that_can_be_inlined_in_the_parent_Effect_gener_377083",
@@ -746,7 +746,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377084,
         Category::Warning,
         "This_arrow_function_block_only_returns_an_expression_and_can_use_a_concise_body_effect_unnecessaryAr_377084",
@@ -755,7 +755,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377085,
         Category::Warning,
         "This_uses_the_Effect_do_emulation_Effect_gen_or_Effect_fn_achieve_the_same_result_with_native_JS_sco_377085",
@@ -764,7 +764,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377086,
         Category::Warning,
         "Effect_map_Effect_flatten_is_the_same_as_Effect_flatMap_that_expresses_the_same_steps_more_directly__377086",
@@ -773,7 +773,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377087,
         Category::Warning,
         "The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion_377087",
@@ -782,7 +782,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377088,
         Category::Suggestion,
         "This_generator_applies_the_same_inline_Effect_mapError_to_every_yielded_effect_Keep_that_Effect_mapE_377088",
@@ -791,7 +791,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377089,
         Category::Suggestion,
         "This_repeated_Effect_mapError_site_participates_in_the_hoistable_generator_wide_mapping_effect_redun_377089",
@@ -800,7 +800,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377090,
         Category::Suggestion,
         "This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType_377090",
@@ -809,7 +809,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377091,
         Category::Suggestion,
         "_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_in_377091",
@@ -818,7 +818,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377092,
         Category::Suggestion,
         "These_0_consecutive_catchTag_transformations_can_be_collapsed_into_a_single_catchTags_call_effect_mu_377092",
@@ -827,7 +827,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377093,
         Category::Suggestion,
         "This_catchTag_transformation_is_part_of_a_consecutive_chain_that_can_be_collapsed_into_catchTags_eff_377093",
@@ -836,7 +836,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377094,
         Category::Suggestion,
         "This_Schema_class_is_constructed_with_new_0_make_can_be_used_to_construct_the_Schema_class_instance__377094",
@@ -845,7 +845,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377095,
         Category::Suggestion,
         "Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succ_377095",
@@ -854,7 +854,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377096,
         Category::Suggestion,
         "This_generator_applies_Effect_orDie_to_every_yielded_effect_Hoist_it_once_to_the_generator_result_Co_377096",
@@ -863,7 +863,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377097,
         Category::Suggestion,
         "This_repeated_Effect_orDie_site_participates_in_the_hoistable_generator_wide_orDie_effect_redundantO_377097",
@@ -872,7 +872,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377098,
         Category::Suggestion,
         "This_Schema_number_API_accepts_NaN_Infinity_and_Infinity_Use_0_for_finite_domain_numbers_If_non_fini_377098",
@@ -881,7 +881,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377099,
         Category::Suggestion,
         "Effect_1_expresses_ignored_failure_more_directly_than_Effect_0_returning_Effect_void_effect_catchToI_377099",
@@ -890,7 +890,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377100,
         Category::Suggestion,
         "Effect_map_expresses_this_success_value_transformation_more_directly_than_Effect_flatMap_followed_by_377100",
@@ -899,7 +899,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377101,
         Category::Warning,
         "Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeable_377101",
@@ -908,7 +908,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377102,
         Category::Error,
         "Classes_extending_Schema_Opaque_must_not_declare_instance_members_effect_schemaOpaqueInstanceMember_377102",
@@ -917,7 +917,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377103,
         Category::Suggestion,
         "Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed_377103",
@@ -926,7 +926,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377104,
         Category::Error,
         "Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_p_377104",
@@ -935,7 +935,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377105,
         Category::Error,
         "This_Vitest_callback_returns_an_Effect_that_Vitest_does_not_run_Use_an_Effect_aware_test_API_or_run__377105",
@@ -944,7 +944,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377106,
         Category::Error,
         "Schema_literal_values_must_be_finite_numbers_0_throws_during_schema_construction_Use_a_finite_litera_377106",
@@ -953,7 +953,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377107,
         Category::Suggestion,
         "Chained_Effect_catch_fallbacks_that_ignore_the_error_can_be_written_with_Effect_firstSuccessOf_Wrap__377107",
@@ -962,7 +962,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377108,
         Category::Warning,
         "The_Effect_success_channel_contains_a_Promise_that_is_not_awaited_Use_Effect_promise_or_Effect_tryPr_377108",
@@ -971,7 +971,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377109,
         Category::Suggestion,
         "_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsaf_377109",
@@ -980,7 +980,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377110,
         Category::Suggestion,
         "Branching_on_0_reason_tag_inside_Effect_1_hand_rolls_reason_dispatch_use_Effect_catchReason_or_Effec_377110",
@@ -989,7 +989,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377111,
         Category::Suggestion,
         "AbortController_is_manually_constructed_inside_Effect_code_Use_Effect_abortSignal_for_Effect_managed_377111",
@@ -998,7 +998,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377112,
         Category::Suggestion,
         "This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_ch_377112",
@@ -1007,7 +1007,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377113,
         Category::Suggestion,
         "Effect_forEach_expresses_this_effectful_array_mapping_more_directly_than_Effect_all_over_Array_map_e_377113",
@@ -1016,7 +1016,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377114,
         Category::Suggestion,
         "Effect_asSome_expresses_wrapping_the_success_value_in_Option_some_directly_effect_mapSomeToAsSome_377114",
@@ -1025,7 +1025,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377115,
         Category::Suggestion,
         "Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_377115",
@@ -1034,7 +1034,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377116,
         Category::Suggestion,
         "Effect_2_expresses_selective_recovery_more_directly_than_Effect_0_with_a_conditional_Effect_1_passth_377116",
@@ -1043,7 +1043,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377117,
         Category::Suggestion,
         "Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone_377117",
@@ -1052,7 +1052,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377118,
         Category::Suggestion,
         "Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_O_377118",
@@ -1061,7 +1061,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377119,
         Category::Suggestion,
         "Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_ac_377119",
@@ -1070,7 +1070,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377120,
         Category::Suggestion,
         "Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Ef_377120",
@@ -1079,7 +1079,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377121,
         Category::Suggestion,
         "This_Effect_first_completion_race_has_exactly_one_sleep_or_delay_based_timer_arm_Effect_timeoutOrEls_377121",
@@ -1088,7 +1088,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377122,
         Category::Suggestion,
         "Branching_on_0_tag_inside_Effect_1_hand_rolls_tagged_error_dispatch_use_Effect_catchTag_or_Effect_ca_377122",
@@ -1097,7 +1097,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377123,
         Category::Suggestion,
         "Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfEx_377123",
@@ -1106,7 +1106,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377124,
         Category::Suggestion,
         "Effect_0_provides_this_inline_single_service_layer_directly_effect_provideLayerSucceedToProvideServi_377124",
@@ -1115,7 +1115,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377125,
         Category::Suggestion,
         "Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers__377125",
@@ -1124,7 +1124,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377126,
         Category::Suggestion,
         "Effect_mapBoth_expresses_these_failure_and_success_transformations_more_directly_than_Effect_matchEf_377126",
@@ -1133,7 +1133,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377127,
         Category::Suggestion,
         "Use_Effect_0_to_handle_this_timeout_directly_effect_timeoutCatchTagToTimeoutOrElse_377127",
@@ -1142,7 +1142,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377128,
         Category::Warning,
         "This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_Schema_is_provided_direc_377128",
@@ -1151,7 +1151,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377129,
         Category::Warning,
         "This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_pattern_matching_is_prov_377129",
@@ -1160,7 +1160,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377130,
         Category::Suggestion,
         "_0_executes_synchronously_Use_Schema_1_to_compose_this_operation_through_Effect_without_throwing_eff_377130",
@@ -1169,7 +1169,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377131,
         Category::Suggestion,
         "Effect_catchTag_expresses_tagged_error_recovery_more_directly_than_Effect_catchIf_with_a_tag_equalit_377131",
@@ -1178,7 +1178,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377132,
         Category::Suggestion,
         "Effect_andThen_expresses_this_sequencing_more_directly_than_Effect_flatMap_with_a_zero_parameter_cal_377132",
@@ -1187,7 +1187,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377133,
         Category::Suggestion,
         "Use_Effect_tapError_to_observe_the_error_and_preserve_the_original_failure_without_having_to_re_fail_377133",
@@ -1196,7 +1196,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377134,
         Category::Warning,
         "Unknown_Effect_diagnostic_rule_0_in_diagnosticSeverity_effect_unknownRuleName_377134",
@@ -1205,7 +1205,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377135,
         Category::Warning,
         "_0_is_an_experimental_API_effect_experimentalApiUsage_377135",
@@ -1214,7 +1214,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377136,
         Category::Warning,
         "_0_is_an_unstable_API_Breaking_changes_may_happen_between_versions_effect_unstableApiUsage_377136",
@@ -1223,7 +1223,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377137,
         Category::Warning,
         "_0_exposes_1_an_2_API_effect_apiStabilityLeak_377137",
@@ -1232,7 +1232,7 @@ pub static EFFECT_CATALOG: &[Message] = &[
         false,
         false,
     ),
-    Message::new(
+    Message::catalog(
         377138,
         Category::Message,
         "_0_is_declared_1_here_effect_apiStabilityLeak_377138",

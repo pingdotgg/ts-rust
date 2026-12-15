@@ -16,6 +16,7 @@ use crate::ls::prelude::*;
 
 use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::scanner::scanner_p1::{RUNE_ERROR, rune_to_char, utf8_decode_rune_in_string};
+use crate::gostd::strings;
 use crate::scanner_util::go_byte_offset;
 use crate::spanmap::Feature;
 use std::sync::LazyLock;
@@ -2029,7 +2030,7 @@ impl GetCompletionDataState<'_> {
             if !(self.previous_token == self.context_token
                 && self.import_statement_completion.is_some())
             {
-                lower_case_token_text = strings_to_lower(self.previous_token.text());
+                lower_case_token_text = strings::to_lower(self.previous_token.text());
             }
         }
 
@@ -2627,14 +2628,4 @@ impl GetCompletionDataState<'_> {
         }
         Ok(result == GlobalsSearch::SUCCESS)
     }
-}
-
-/// Go `strings.ToLower`: `unicode.ToLower` on each rune.
-// PORT: not `str::to_lowercase`, which maps a final sigma to U+03C2 and
-// U+0130 to two runes. Go maps each rune on its own; the first char of
-// `char::to_lowercase` is that one-rune mapping.
-fn strings_to_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| c.to_lowercase().next().unwrap_or(c))
-        .collect()
 }

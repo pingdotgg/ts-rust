@@ -13,10 +13,7 @@ use crate::prelude::*;
 // Go: rules/missing_effect_service_dependency.go MissingEffectServiceDependency
 pub static MISSING_EFFECT_SERVICE_DEPENDENCY: Rule = Rule {
     name: "missingEffectServiceDependency",
-    group: "style",
-    description: "Checks that Effect.Service dependencies satisfy all required layer inputs",
     default_severity: Severity::Off,
-    supported_effect: &["v3"],
     codes: &[377039, 377040],
     run: run_missing_effect_service_dependency,
 };

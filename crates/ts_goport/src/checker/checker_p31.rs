@@ -615,15 +615,24 @@ impl Checker {
 }
 
 // Go: checker/checker.go:28976 isExportOrExportExpression
+// PERF: the name of an export has only names in it, so the walk stops at the
+// first other parent. Go walks to the source file.
 pub fn is_export_or_export_expression(location: Node) -> bool {
-    find_ancestor(location, |n| {
+    let mut n = location;
+    loop {
         let parent = n.parent();
-        if is_any_export_assignment(parent) {
-            return parent.expression() == n && is_entity_name_expression(n);
+        match parent.kind() {
+            // `is_any_export_assignment(parent)`.
+            SyntaxKind::ExportAssignment => {
+                return parent.expression() == n && is_entity_name_expression(n);
+            }
+            SyntaxKind::ExportSpecifier => {
+                return parent.name() == n || parent.property_name() == n;
+            }
+            SyntaxKind::PropertyAccessExpression => n = parent,
+            _ => return false,
         }
-        is_export_specifier(parent) && (parent.name() == n || parent.property_name() == n)
-    })
-    .is_some()
+    }
 }
 
 // Go: checker/checker.go:28991 shouldMarkIdentifierAliasReferenced
@@ -672,7 +681,7 @@ impl Checker {
         }
         // With a type of `left` and its resolved symbol, all this can do is to mark that symbol,
         // and only an alias can be marked.
-        let resolved = self.symbol_node_links.get(left).resolved_symbol;
+        let resolved = self.linked_symbol(left);
         if parent_type.is_some()
             && resolved.is_some()
             && !is_non_local_alias(resolved, SymbolFlags::VALUE)
@@ -942,8 +951,7 @@ impl Checker {
             return;
         }
         let requested = self
-            .source_file_links
-            .get(source_file)
+            .source_file_links(source_file)
             .requested_external_emit_helpers;
         if !requested.contains(helpers) {
             let unchecked_helpers = helpers.without(requested);
@@ -995,8 +1003,7 @@ impl Checker {
                 helper = ExternalEmitHelpers(helper.0 << 1);
             }
         }
-        self.source_file_links
-            .get(source_file)
+        self.source_file_links(source_file)
             .requested_external_emit_helpers |= helpers;
     }
 
@@ -1051,8 +1058,7 @@ impl Checker {
     // Go: checker/checker.go:29297 resolveHelpersModule
     pub fn resolve_helpers_module(&mut self, file: Node, error_node: Node) -> SymbolId {
         if self
-            .source_file_links
-            .get(file)
+            .source_file_links(file)
             .external_helpers_module
             .is_nil()
         {
@@ -1068,9 +1074,9 @@ impl Checker {
             if helpers_module.is_nil() {
                 helpers_module = self.unknown_symbol;
             }
-            self.source_file_links.get(file).external_helpers_module = helpers_module;
+            self.source_file_links(file).external_helpers_module = helpers_module;
         }
-        self.source_file_links.get(file).external_helpers_module
+        self.source_file_links(file).external_helpers_module
     }
 
     // Go: checker/checker.go:29310 markDecoratorAliasReferenced
@@ -1247,7 +1253,7 @@ impl Checker {
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
                 // PERF: A marked alias needs no test: they have no effect, and one walks to the root.
-                if !self.alias_symbol_links.get(symbol).referenced
+                if !self.find_alias_symbol_links(symbol).referenced()
                     && (self.compiler_options.get_isolated_modules()
                         || self.compiler_options.should_preserve_const_enums()
                             && is_export_or_export_expression(location)
@@ -1268,8 +1274,9 @@ impl Checker {
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
-        if !self.alias_symbol_links.get(symbol).referenced {
-            self.alias_symbol_links.get(symbol).referenced = true;
+        let links = self.alias_symbol_links(symbol);
+        if !links.referenced() {
+            links.set_referenced(true);
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in markAliasSymbolAsReferenced");

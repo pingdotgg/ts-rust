@@ -4093,7 +4093,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             let queue: Queue = Arc::default();
             let answer = {
                 let (server, write) = (server.clone(), write.clone());
-                move |msg: &Message, result: Option<Box<dyn AnyValue>>| {
+                move |msg: &Message, result: Option<AnyValue>| {
                     let _write = write.lock().unwrap();
                     let _ = ipc::new_jsonrpc_protocol(server.clone())
                         .write_response(msg.id.as_ref(), result);
@@ -4142,13 +4142,13 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     match msg.method.as_str() {
                         "initialize" => answer(
                             &msg,
-                            Some(Box::new(InitializeResult {
+                            Some(AnyValue::new(InitializeResult {
                                 position_encoding: PositionEncoding::UTF8,
                                 diagnostic_source: "fake".to_string(),
                             })),
                         ),
                         "openProject" => {
-                            answer(&msg, Some(Box::new(OpenProjectResult::default())));
+                            answer(&msg, Some(AnyValue::new(OpenProjectResult::default())));
                         }
                         "closeProject" => answer(&msg, None),
                         "transform" => {
@@ -4192,7 +4192,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             }
         }
 
-        fn transform(params: &TransformParams) -> Box<dyn AnyValue> {
+        fn transform(params: &TransformParams) -> AnyValue {
             // `@badmap`: the verbatim mapping ends one byte before the
             // virtual text, so its two lengths differ. The decode of the
             // answer takes it, and `SpanMap::validate` fails it.
@@ -4219,7 +4219,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     },
                 });
             }
-            Box::new(result)
+            AnyValue::new(result)
         }
     }
 

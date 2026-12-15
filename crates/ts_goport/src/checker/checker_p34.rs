@@ -519,32 +519,11 @@ impl Checker {
         if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
         }
-        // PERF: a resolved type reads its members below; the rest is out of
-        // line (with the switch on, the Go body of #64475).
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.is_function_object_type_of_unresolved(t);
-        }
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a type whose members are not resolved.
-    #[inline(never)]
-    fn is_function_object_type_of_unresolved(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            return self.is_function_object_type_lazy(t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a resolved type.
-    #[inline]
-    fn is_function_object_type_of_resolved(&mut self, t: TypeId) -> bool {
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        let resolved = t.as_structured_type();
+        let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
-            || resolved.members().get(BIND).is_some()
+            || self.get_member(t, BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)
     }
 
@@ -1263,7 +1242,7 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    return t.as_object_type().members().get("meta");
+                    return self.get_member(t, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;

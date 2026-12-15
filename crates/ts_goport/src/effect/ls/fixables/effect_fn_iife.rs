@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/effect_fn_iife.go:12 EffectFnIifeFix
 pub static EFFECT_FN_IIFE_FIX: Fixable = Fixable {
-    name: "effectFnIife",
-    description: "Convert Effect.fn IIFE to Effect.gen",
-    // Go: tsdiag.X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife
     error_codes: &[377011],
     fix_ids: &["effectFnIife_toEffectGen"],
     run: run_effect_fn_iife_fix,

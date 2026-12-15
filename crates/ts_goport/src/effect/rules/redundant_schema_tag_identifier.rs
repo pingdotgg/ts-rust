@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static REDUNDANT_SCHEMA_TAG_IDENTIFIER: Rule = Rule {
     name: "redundantSchemaTagIdentifier",
-    group: "style",
-    description: "Suggests removing redundant identifier argument when it equals the tag value in Schema.TaggedClass/TaggedError/TaggedRequest",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377045],
     run: run_redundant_schema_tag_identifier,
 };

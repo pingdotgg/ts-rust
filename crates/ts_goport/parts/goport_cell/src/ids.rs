@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The numbers that a thread takes at a time. The ids that one thread gives
-/// are near each other, so a page of a side table holds what one thread uses.
-const BLOCK: u32 = 64;
+/// are near each other: a page of an `IndexTable` (64 ids) holds what one
+/// thread uses, and so does a cache line of its directory (16 pages).
+const BLOCK: u32 = 1024;
 
 /// A counter of ids for one kind of object. An id is given on first use and
 /// is never used again. 0 is an object without an id.
@@ -25,17 +26,28 @@ impl Default for Ids {
 impl Ids {
     #[must_use]
     pub const fn new() -> Self {
-        Self(AtomicU32::new(1))
+        // The first block starts at `BLOCK`: 0 is no id.
+        Self(AtomicU32::new(BLOCK))
     }
 
     /// The id of object `h`, which the word at `offset` holds. When it has
     /// none, it gets the next id of `block`.
+    ///
+    /// # Panics
+    ///
+    /// When all 4 G ids are used: two objects with one id would mix their
+    /// data.
     #[cold]
     #[inline(never)]
     pub fn give(&self, block: &IdBlock, h: u32, offset: usize) -> u32 {
         let (mut next, mut left) = block.get();
         if left == 0 {
             next = self.0.fetch_add(BLOCK, Ordering::Relaxed);
+            if next == 0 {
+                // The next call must stop here too.
+                self.0.store(0, Ordering::Relaxed);
+                panic!("all ids are used");
+            }
             left = BLOCK;
         }
         let id = raw::publish32(h, offset, next);
@@ -72,6 +84,6 @@ mod tests {
         first.sort_unstable();
         first.dedup();
         assert_eq!(first.len(), objects.len());
-        assert!(first[0] > 0 && first[199] <= 5 * BLOCK);
+        assert!(first[0] >= BLOCK && first[199] < 3 * BLOCK);
     }
 }

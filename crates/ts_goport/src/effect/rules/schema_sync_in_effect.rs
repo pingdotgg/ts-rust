@@ -38,10 +38,7 @@ pub static SYNC_TO_EFFECT_METHOD_V4: [(ExportMember, &str); 4] = [
 // Go: rules/schema_sync_in_effect.go SchemaSyncInEffect
 pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     name: "schemaSyncInEffect",
-    group: "antipattern",
-    description: "Suggests using Effect-based Schema methods instead of sync methods inside Effect generators",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377037],
     run: run_schema_sync_in_effect,
 };

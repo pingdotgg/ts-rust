@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/effect_in_failure.go EffectInFailure
 pub static EFFECT_IN_FAILURE: Rule = Rule {
     name: "effectInFailure",
-    group: "antipattern",
-    description: "Warns when an Effect is used inside an Effect failure channel",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377054],
     run: run_effect_in_failure,
 };

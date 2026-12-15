@@ -39,10 +39,7 @@ static GLOBAL_TIMER_ALTERNATIVES: &[(&str, GlobalTimerAlternative)] = &[
 // Go: rules/global_timers.go GlobalTimers
 pub static GLOBAL_TIMERS: Rule = Rule {
     name: "globalTimers",
-    group: "effectNative",
-    description: "Warns when using setTimeout/setInterval outside Effect generators instead of Effect.sleep/Schedule",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377072],
     run: run_global_timers_rule,
 };
@@ -54,10 +51,7 @@ fn run_global_timers_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // Go: rules/global_timers.go GlobalTimersInEffect
 pub static GLOBAL_TIMERS_IN_EFFECT: Rule = Rule {
     name: "globalTimersInEffect",
-    group: "effectNative",
-    description: "Warns when using setTimeout/setInterval inside Effect generators instead of Effect.sleep/Schedule",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377073],
     run: run_global_timers_in_effect,
 };

@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: refactors/toggle_type_annotation.go:13 ToggleTypeAnnotation
 pub static TOGGLE_TYPE_ANNOTATION: Refactor = Refactor {
-    name: "toggleTypeAnnotation",
-    description: "Toggle type annotation",
-    kind: "rewrite.effect.toggleTypeAnnotation",
     run: run_toggle_type_annotation,
 };
 

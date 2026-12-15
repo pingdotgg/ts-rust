@@ -15,8 +15,9 @@
 //!   share their data on copy, so `Rc` keeps that.
 
 use crate::diagnostics::Message;
-use crate::frontend::json_ext::unmarshal_struct_fields;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::prelude::*;
+use goport_util::json_struct;
 use std::cell::OnceCell;
 use std::sync::LazyLock;
 
@@ -147,43 +148,36 @@ impl JSONValue {
 }
 
 // Go: jsonvalue.go:88 UnmarshalJSONFrom
-impl UnmarshalerFrom for JSONValue {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.unmarshal_json_value_from::<JSONValue>(dec)
-    }
-}
+impl Custom<Json> for JSONValue {
+    const NAME: &'static str = "packagejson.JSONValue";
 
-/// Element types of `unmarshalJSONValueFrom[T]`.
-/// PORT: stands in for storing `[]T` and `*OrderedMap[string, T]` in `any`.
-pub trait JsonValueElement: UnmarshalerFrom + Default + Sized {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny;
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny;
-}
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
 
-impl JsonValueElement for JSONValue {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny {
-        JsonAny::Array(Rc::new(elements))
-    }
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny {
-        JsonAny::Object(Rc::new(object))
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        self.unmarshal_json_value_from(dec, false)
     }
 }
-
-impl JsonValueElement for ExportsOrImports {
-    fn wrap_array(elements: Vec<Self>) -> JsonAny {
-        JsonAny::ExportsArray(Rc::new(elements))
-    }
-    fn wrap_object(object: IndexMap<String, Self>) -> JsonAny {
-        JsonAny::ExportsObject(Rc::new(object))
-    }
-}
+goport_cell::shape_custom!(Json, JSONValue);
 
 impl JSONValue {
     // Go: jsonvalue.go:92 (*JSONValue).unmarshalJSONValueFrom (ts#63902)
-    fn unmarshal_json_value_from<T: JsonValueElement>(
+    // PORT: Go has a type parameter for the elements: `ExportsOrImports` when
+    // `exports` is set, else `JSONValue`.
+    fn unmarshal_json_value_from(
         &mut self,
         dec: &mut JsonDecoder<'_>,
+        exports: bool,
     ) -> Result<(), JsonError> {
+        fn read<T: UnmarshalerFrom + Default>(
+            dec: &mut JsonDecoder<'_>,
+            wrap: fn(Rc<T>) -> JsonAny,
+        ) -> Result<JsonAny, JsonError> {
+            let mut v = T::default();
+            json_unmarshal_decode(dec, &mut v)?;
+            Ok(wrap(Rc::new(v)))
+        }
         let v = self;
         match dec.peek_kind() {
             b'n' => {
@@ -191,29 +185,26 @@ impl JSONValue {
                 dec.read_token()?;
                 v.value = JsonAny::Nil;
                 v.type_ = JSONValueType::NULL;
-                return Ok(());
             }
             b'"' => {
                 v.type_ = JSONValueType::STRING;
                 unmarshal_any(dec, &mut v.value)?;
             }
             b'[' => {
-                dec.read_token()?;
-                let mut elements: Vec<T> = Vec::new();
-                while dec.peek_kind() != b']' {
-                    let mut element = T::default();
-                    json_unmarshal_decode(dec, &mut element)?;
-                    elements.push(element);
-                }
-                dec.read_token()?;
+                let value = match exports {
+                    true => read(dec, JsonAny::ExportsArray),
+                    false => read(dec, JsonAny::Array),
+                };
+                v.value = value?;
                 v.type_ = JSONValueType::ARRAY;
-                v.value = T::wrap_array(elements);
             }
             b'{' => {
-                let mut object: IndexMap<String, T> = IndexMap::new();
-                json_unmarshal_decode(dec, &mut object)?;
+                let value = match exports {
+                    true => read(dec, JsonAny::ExportsObject),
+                    false => read(dec, JsonAny::Object),
+                };
+                v.value = value?;
                 v.type_ = JSONValueType::OBJECT;
-                v.value = T::wrap_object(object);
             }
             b't' | b'f' => {
                 // json.True.Kind(), json.False.Kind()
@@ -393,13 +384,20 @@ impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> Expected<T> {
 
 // PORT: JSON v2 calls a v1 `UnmarshalJSON` method with the raw bytes of the
 // next value.
-impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> UnmarshalerFrom for Expected<T> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+impl<T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone> Custom<Json> for Expected<T> {
+    const NAME: &'static str = "packagejson.Expected";
+
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data);
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, {T: UnmarshalerFrom + ExpectedJsonKind + Default + Clone} Expected<T>);
 
 // Go: expected.go:73 ExpectedOf
 #[must_use]
@@ -443,12 +441,18 @@ impl std::ops::Deref for ExportsOrImports {
 }
 
 // Go: exportsorimports.go:25 UnmarshalJSONFrom
-impl UnmarshalerFrom for ExportsOrImports {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.json_value
-            .unmarshal_json_value_from::<ExportsOrImports>(dec)
+impl Custom<Json> for ExportsOrImports {
+    const NAME: &'static str = "packagejson.ExportsOrImports";
+
+    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
+        unreachable!("package.json is only read")
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        self.json_value.unmarshal_json_value_from(dec, true)
     }
 }
+goport_cell::shape_custom!(Json, ExportsOrImports);
 
 impl ExportsOrImports {
     // Go: exportsorimports.go:29 AsObject
@@ -684,27 +688,12 @@ pub struct ContentMapperFields {
 
 // PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags `exec`,
 // `compilerOptions`, `dynamicConfig`, `outputExtensions`).
-impl UnmarshalerFrom for ContentMapperFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.ContentMapperFields", |name, dec| {
-                match name {
-                    "exec" => json_unmarshal_decode(dec, &mut self.exec)?,
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    "dynamicConfig" => json_unmarshal_decode(dec, &mut self.dynamic_config)?,
-                    "outputExtensions" => {
-                        json_unmarshal_decode(dec, &mut self.output_extensions)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ContentMapperFields::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("packagejson" ContentMapperFields {
+    exec: "exec" plain,
+    compiler_options: "compilerOptions" plain,
+    dynamic_config: "dynamicConfig" plain,
+    output_extensions: "outputExtensions" plain,
+});
 
 // Go `reflect.Struct` falls to the "unknown" default.
 impl ExpectedJsonKind for ContentMapperFields {
@@ -719,22 +708,9 @@ struct TypeScriptFields {
 
 // PORT: the JSON v2 struct arshaler for `typeScriptFields` (tag
 // `contentMapper`).
-impl UnmarshalerFrom for TypeScriptFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.typeScriptFields", |name, dec| {
-                if name != "contentMapper" {
-                    return Ok(false);
-                }
-                json_unmarshal_decode(dec, &mut self.content_mapper)?;
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TypeScriptFields::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("packagejson" TypeScriptFields {
+    content_mapper: "contentMapper" plain,
+});
 
 // Go `reflect.Struct` falls to the "unknown" default.
 impl ExpectedJsonKind for TypeScriptFields {
@@ -758,100 +734,37 @@ impl Fields {
     pub fn get_runtime_dependency_names(&self) -> FxHashSet<String> {
         self.dependency_fields.get_runtime_dependency_names()
     }
-
-    /// Decodes the member `name` of the embedded field groups; false for a
-    /// name that is not one of their `json:"..."` tags.
-    fn unmarshal_member(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> Result<bool, JsonError> {
-        match name {
-            "name" => json_unmarshal_decode(dec, &mut self.header_fields.name)?,
-            "version" => json_unmarshal_decode(dec, &mut self.header_fields.version)?,
-            "type" => json_unmarshal_decode(dec, &mut self.header_fields.type_)?,
-            "tsconfig" => json_unmarshal_decode(dec, &mut self.path_fields.ts_config)?,
-            "main" => json_unmarshal_decode(dec, &mut self.path_fields.main)?,
-            "types" => json_unmarshal_decode(dec, &mut self.path_fields.types)?,
-            "typings" => json_unmarshal_decode(dec, &mut self.path_fields.typings)?,
-            "typesVersions" => json_unmarshal_decode(dec, &mut self.path_fields.types_versions)?,
-            "imports" => json_unmarshal_decode(dec, &mut self.path_fields.imports)?,
-            "exports" => json_unmarshal_decode(dec, &mut self.path_fields.exports)?,
-            "dependencies" => json_unmarshal_decode(dec, &mut self.dependency_fields.dependencies)?,
-            "devDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.dev_dependencies)?
-            }
-            "peerDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.peer_dependencies)?
-            }
-            "optionalDependencies" => {
-                json_unmarshal_decode(dec, &mut self.dependency_fields.optional_dependencies)?
-            }
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
 }
 
-/// The JSON v2 struct arshaler loop shared by `Fields` and the `parse`
-/// target: null sets the zero value, names match case-sensitively, unknown
-/// members are skipped (`member` returns false), and duplicate names are
-/// errors unless `AllowDuplicateNames` is set (then the field is decoded
-/// again into the same value).
-fn unmarshal_fields_object<T: Default>(
-    target: &mut T,
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-    member: impl Fn(&mut T, &str, &mut JsonDecoder<'_>) -> Result<bool, JsonError>,
-) -> Result<(), JsonError> {
-    match dec.peek_kind() {
-        b'n' => {
-            dec.read_token()?;
-            *target = T::default();
-            Ok(())
-        }
-        b'{' => {
-            dec.read_token()?;
-            dec.disable_namespace();
-            let mut seen: Option<FxHashSet<String>> = if dec.options.allow_duplicate_names {
-                None
-            } else {
-                Some(FxHashSet::default())
-            };
-            while dec.peek_kind() != b'}' {
-                let JsonToken::String(name) = dec.read_token()? else {
-                    unreachable!("the decoder only reads strings as object names")
-                };
-                if let Some(seen) = &mut seen
-                    && !seen.insert(name.clone())
-                {
-                    return Err(JsonError {
-                        message: format!("duplicate object member name {name:?}"),
-                    });
-                }
-                if !member(target, &name, dec)? {
-                    dec.skip_value()?;
-                }
-            }
-            dec.read_token()?;
-            Ok(())
-        }
-        _ => {
-            dec.skip_value()?;
-            Err(JsonError {
-                message: format!("cannot unmarshal JSON value into Go {go_type}"),
-            })
-        }
-    }
-}
+// Go v2 default struct arshalers. `Fields` embeds its first three fields.
+json_struct!("packagejson" Fields {
+    header_fields: "" inline,
+    path_fields: "" inline,
+    dependency_fields: "" inline,
+} skip { content_mapper });
 
-// PORT: the JSON v2 struct arshaler for `Fields` with its `json:"..."` tags.
-// `ContentMapper` is `json:"-"`, so "contentMapper" is an unknown member.
-impl UnmarshalerFrom for Fields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_fields_object(self, dec, "packagejson.Fields", Fields::unmarshal_member)
-    }
-}
+json_struct!("packagejson" HeaderFields {
+    name: "name" plain,
+    version: "version" plain,
+    type_: "type" plain,
+});
+
+json_struct!("packagejson" PathFields {
+    ts_config: "tsconfig" plain,
+    main: "main" plain,
+    types: "types" plain,
+    typings: "typings" plain,
+    types_versions: "typesVersions" plain,
+    imports: "imports" plain,
+    exports: "exports" plain,
+});
+
+json_struct!("packagejson" DependencyFields {
+    dependencies: "dependencies" plain,
+    dev_dependencies: "devDependencies" plain,
+    peer_dependencies: "peerDependencies" plain,
+    optional_dependencies: "optionalDependencies" plain,
+});
 
 // Go: packagejson.go:128 Parse
 // PORT: Go returns `(Fields{}, err)` on error. The `Result` carries the same
@@ -876,17 +789,10 @@ struct ParsedFields {
     type_script: Expected<TypeScriptFields>,
 }
 
-impl UnmarshalerFrom for ParsedFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_fields_object(self, dec, "struct", |this, name, dec| {
-            if name == "typescript" {
-                json_unmarshal_decode(dec, &mut this.type_script)?;
-                return Ok(true);
-            }
-            this.fields.unmarshal_member(name, dec)
-        })
-    }
-}
+json_struct!(struct ParsedFields {
+    fields: "" inline,
+    type_script: "typescript" plain,
+});
 
 // ---------------------------------------------------------------------------
 // cache.go
@@ -1358,34 +1264,5 @@ mod info_cache_tests {
             true
         });
         assert_eq!(entries, 3);
-    }
-}
-
-// PORT: Go decodes `packagejson.DependencyFields` by reflection with the
-// JSON v2 default struct rules (PORTING "JSON"). Only this file decodes that
-// struct on its own (project/ata/discovertypings.rs). The impl is here, with the
-// type: project is in the upper crate (orphan rule). The four fields
-// are `packagejson.Expected`, which never fails.
-impl UnmarshalerFrom for DependencyFields {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "packagejson.DependencyFields", |name, dec| {
-                match name {
-                    "dependencies" => json_unmarshal_decode(dec, &mut self.dependencies)?,
-                    "devDependencies" => json_unmarshal_decode(dec, &mut self.dev_dependencies)?,
-                    "peerDependencies" => {
-                        json_unmarshal_decode(dec, &mut self.peer_dependencies)?;
-                    }
-                    "optionalDependencies" => {
-                        json_unmarshal_decode(dec, &mut self.optional_dependencies)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = DependencyFields::default();
-        }
-        Ok(())
     }
 }

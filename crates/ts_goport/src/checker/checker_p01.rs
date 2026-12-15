@@ -826,6 +826,15 @@ impl FlatKey for TypeId {
     }
 }
 
+/// `Checker::string_literal_types`. The empty name is the empty-slot marker.
+impl FlatKey for Name {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        let x = u64::from(self.id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^ (x >> 32)
+    }
+}
+
 // Checker
 
 // Go: checker/checker.go:588 Checker
@@ -836,7 +845,7 @@ impl FlatKey for TypeId {
 // - `regExpScanner` (Go scanner) and `mu` are out of scope (scanner object,
 //   concurrency) and are not fields. The nil-able Go `ctx` is
 //   `Option<Context>`. `tracer` is the last field (see `crate::tracing`).
-//   `emitResolverLinks` (ts#64649) is `emit_resolver_links`. The
+//   `emitResolverLinks` (ts#64649) is in `links`. The
 //   `emit_resolver` field is not in Go N' (ts#64649 removed `emitResolver`
 //   and `emitResolverOnce`): it keeps the resolver of `get_emit_resolver`,
 //   which the declarations symbol tracker and declaration diagnostics use
@@ -902,13 +911,11 @@ pub struct Checker {
     pub exact_optional_property_types: bool,
     pub can_collect_symbol_alias_accessibility_data: bool,
     pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
-    // ts#64649, Go N' checker.go:893
-    pub emit_resolver_links: crate::checker::emit_resolver_p1::EmitResolverLinks,
     pub was_canceled: bool,
     pub array_variances: List<VarianceFlags>,
     pub globals: SymbolTable,
     pub evaluate: Evaluator,
-    pub string_literal_types: HMap<Name, TypeId>,
+    pub string_literal_types: FlatMap<Name, TypeId>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -960,6 +967,8 @@ pub struct Checker {
     pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
+    /// PERF (not in Go): see `union_runs`.
+    pub(crate) type_order: crate::checker::union_runs::TypeOrder,
     pub intersection_types: CacheKeyMap<TypeId>,
     pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
@@ -968,50 +977,12 @@ pub struct Checker {
     // Go N' checker.go:673 mergedExportsChecked (ts#64566)
     pub merged_exports_checked: FxHashSet<SymbolId>,
     pub factory: NodeFactory,
-    // Link stores. Sparse pages where few keys of a page have a
-    // record (2% to 30% on VS Code). Dense pages for `value_symbol_links`
-    // (80% to 98%), for the symbols made in runs (`mapped_symbol_links`,
-    // `reverse_mapped_symbol_links`: up to 63% and 40%), and for small
-    // stores with hot reads (`alias_symbol_links`, `variance_links`), as a
-    // sparse read or new record costs a few more instructions.
-    pub node_links: SparseLinkStore<Node, NodeLinks>,
-    pub signature_links: SparseLinkStore<Node, SignatureLinks>,
-    pub symbol_node_links: NodeLinkStore<SymbolNodeLinks>,
-    pub type_node_links: SparseLinkStore<Node, TypeNodeLinks>,
-    pub enum_member_links: SparseLinkStore<Node, Box<EnumMemberLinks>>,
-    pub assertion_links: SparseLinkStore<Node, AssertionLinks>,
-    pub array_literal_links: SparseLinkStore<Node, ArrayLiteralLinks>,
-    pub switch_statement_links: SparseLinkStore<Node, Box<SwitchStatementLinks>>,
-    pub jsx_element_links: SparseLinkStore<Node, Box<JsxElementLinks>>,
-    pub computed_name_links: SparseLinkStore<Node, Box<ComputedNameNodeLinks>>,
-    pub symbol_reference_links: SparseLinkStore<SymbolId, SymbolReferenceLinks>,
-    pub value_symbol_links: ValueSymbolLinkStore,
-    pub mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>,
-    pub deferred_symbol_links: SparseLinkStore<SymbolId, Box<DeferredSymbolLinks>>,
-    pub alias_symbol_links: LinkStore<SymbolId, Box<AliasSymbolLinks>>,
-    pub module_symbol_links: SparseLinkStore<SymbolId, Box<ModuleSymbolLinks>>,
-    pub late_bound_links: SparseLinkStore<SymbolId, LateBoundLinks>,
-    pub export_type_links: SparseLinkStore<SymbolId, Box<ExportTypeLinks>>,
-    pub members_and_exports_links: SparseLinkStore<SymbolId, MembersAndExportsLinks>,
-    pub type_alias_links: SparseLinkStore<SymbolId, Box<TypeAliasLinks>>,
-    pub declared_type_links: SparseLinkStore<SymbolId, DeclaredTypeLinks>,
-    pub spread_links: SparseLinkStore<SymbolId, SpreadLinks>,
-    pub variance_links: LinkStore<SymbolId, Box<VarianceLinks>>,
-    /// Go `ReverseMappedSymbolLinks` (exported field name).
-    pub reverse_mapped_symbol_links: LinkStore<SymbolId, ReverseMappedSymbolLinks>,
-    pub marked_assignment_symbol_links: SparseLinkStore<SymbolId, MarkedAssignmentSymbolLinks>,
-    pub symbol_container_links: SparseLinkStore<SymbolId, Box<ContainingSymbolLinks>>,
+    /// All link stores of Go (`links.rs`).
+    pub links: crate::checker::links::Links,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
-    pub source_file_links: SparseLinkStore<Node, Box<SourceFileLinks>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
-    /// Go `lazyMemberTables` (microsoft/TypeScript#64475, not in the pin;
-    /// lazy_members.rs). Empty unless `lazy_members` is on.
-    pub(crate) lazy_member_tables: crate::checker::lazy_members::LazyMemberTables,
-    /// `GOPORT_LAZY_MEMBERS=1` or fast mode (lazy_members.rs). Not in Go. Set
-    /// once at creation; off, no lazy member table is made.
-    pub lazy_members: bool,
     pub context_free_types: FxHashMap<Node, TypeId>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
@@ -1238,9 +1209,8 @@ pub struct Checker {
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
-    /// PERF: not in Go. See `get_named_members_of_instantiation`.
-    pub(crate) named_members_orders:
-        FxHashMap<(SymbolTable, SymbolId), Option<crate::checker::checker_p24::NamedMembersOrder>>,
+    /// Go `memberLayoutCache` (ts#64915).
+    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
     /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
@@ -1388,12 +1358,11 @@ impl Checker {
                 .verbatim_module_syntax
                 .is_false_or_unknown(),
             emit_resolver: None,
-            emit_resolver_links: Default::default(),
             was_canceled: false,
             array_variances: List::NIL,
             globals: SymbolTable::NIL,
             evaluate: nil_evaluator(),
-            string_literal_types: HMap::new(),
+            string_literal_types: FlatMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),
@@ -1437,6 +1406,7 @@ impl Checker {
             union_types: FxHashMap::default(),
             union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
+            type_order: Default::default(),
             intersection_types: CacheKeyMap::default(),
             properties_types: FxHashMap::default(),
             diagnostics: DiagnosticsCollection::default(),
@@ -1445,37 +1415,9 @@ impl Checker {
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
-            node_links: LinkStore::default(),
-            signature_links: LinkStore::default(),
-            symbol_node_links: LinkStore::default(),
-            type_node_links: LinkStore::default(),
-            enum_member_links: LinkStore::default(),
-            assertion_links: LinkStore::default(),
-            array_literal_links: LinkStore::default(),
-            switch_statement_links: LinkStore::default(),
-            jsx_element_links: LinkStore::default(),
-            computed_name_links: LinkStore::default(),
-            symbol_reference_links: LinkStore::default(),
-            value_symbol_links: ValueSymbolLinkStore::default(),
-            mapped_symbol_links: LinkStore::default(),
-            deferred_symbol_links: LinkStore::default(),
-            alias_symbol_links: LinkStore::default(),
-            module_symbol_links: LinkStore::default(),
-            late_bound_links: LinkStore::default(),
-            export_type_links: LinkStore::default(),
-            members_and_exports_links: LinkStore::default(),
-            type_alias_links: LinkStore::default(),
-            declared_type_links: LinkStore::default(),
-            spread_links: LinkStore::default(),
-            variance_links: LinkStore::default(),
-            reverse_mapped_symbol_links: LinkStore::default(),
-            marked_assignment_symbol_links: LinkStore::default(),
-            symbol_container_links: LinkStore::default(),
+            links: Default::default(),
             external_module_containers: None,
-            source_file_links: LinkStore::default(),
             pattern_for_type: FxHashMap::default(),
-            lazy_member_tables: Default::default(),
-            lazy_members: crate::checker::lazy_members::lazy_members_from_env(),
             context_free_types: FxHashMap::default(),
             any_type: TypeId::NIL,
             auto_type: TypeId::NIL,
@@ -1679,7 +1621,7 @@ impl Checker {
             deferred_diagnostic_callbacks: Vec::new(),
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            named_members_orders: FxHashMap::default(),
+            member_layouts: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),

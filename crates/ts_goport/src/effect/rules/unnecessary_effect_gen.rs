@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// UnnecessaryEffectGen suggests removing Effect.gen when it contains only a single return statement.
 pub static UNNECESSARY_EFFECT_GEN: Rule = Rule {
     name: "unnecessaryEffectGen",
-    group: "style",
-    description: "Suggests removing Effect.gen when it contains only a single return statement",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377017],
     run: run_unnecessary_effect_gen,
 };

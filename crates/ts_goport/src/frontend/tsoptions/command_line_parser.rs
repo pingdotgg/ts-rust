@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 
 // This file ports tsoptions/commandlineparser.go.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -524,7 +525,10 @@ pub fn parse_list_type_option(
         | CommandLineOptionKind::NUMBER => {
             // do nothing: only string and enum/object types currently allowed as list entries
             // 				!!! we don't actually have number list options, so I didn't implement number list parsing
-            panic!("List of {} is not yet supported.", elements_opt.kind.0);
+            panic!(
+                "List of {} is not yet supported.",
+                elements_opt.kind.as_str()
+            );
         }
         _ => {
             let mut result: Vec<CompilerOptionsValue> = Vec::new();
@@ -568,7 +572,7 @@ pub fn convert_json_option_of_enum_type(
     if value.is_empty() {
         return (CompilerOptionsValue::Nil, Vec::new());
     }
-    let key = super::decls::strings_to_lower(value);
+    let key = strings::to_lower(value);
     let Some(type_map) = opt.enum_map() else {
         return (CompilerOptionsValue::Nil, Vec::new());
     };

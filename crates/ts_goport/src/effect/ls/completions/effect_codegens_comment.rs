@@ -11,8 +11,6 @@ use crate::ls::prelude::*;
 /// effectCodegensComment provides completions for @effect-codegens directives
 /// when typing @ inside a comment.
 pub static EFFECT_CODEGENS_COMMENT: Completion = Completion {
-    name: "effectCodegensComment",
-    description: "Provides @effect-codegens completion inside comments",
     run: run_effect_codegens_comment,
 };
 

@@ -1003,9 +1003,9 @@ impl Checker {
         if symbol.declarations().len() == 1 {
             return;
         }
-        let links = self.declared_type_links.get(symbol);
-        if !links.type_parameters_checked {
-            links.type_parameters_checked = true;
+        let links = self.declared_type_links(symbol);
+        if !links.type_parameters_checked() {
+            links.set_type_parameters_checked(true);
             let declarations = self.get_class_or_interface_declarations_of_symbol(symbol);
             if declarations.len() <= 1 {
                 return;
@@ -1168,8 +1168,8 @@ impl Checker {
             if !t.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
-                result.set_members(t.members());
-                result.set_properties(t.properties());
+                result.set_members(self.get_members(t));
+                result.set_properties(self.get_properties(t));
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {

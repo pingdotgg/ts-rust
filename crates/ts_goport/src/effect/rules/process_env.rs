@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PROCESS_ENV: Rule = Rule {
     name: "processEnv",
-    group: "effectNative",
-    description: "Warns when reading process.env outside Effect generators instead of using Effect Config",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377076],
     run: run_process_env_rule,
 };
@@ -22,10 +19,7 @@ fn run_process_env_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
 pub static PROCESS_ENV_IN_EFFECT: Rule = Rule {
     name: "processEnvInEffect",
-    group: "effectNative",
-    description: "Warns when reading process.env inside Effect generators instead of using Effect Config",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377077],
     run: run_process_env_in_effect,
 };

@@ -186,8 +186,10 @@ mod region {
 // Miri: the region is one block of the global allocator.
 #[cfg(all(target_pointer_width = "64", miri))]
 mod region {
+    #[cfg(miri)]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(miri)]
     static BLOCK: AtomicUsize = AtomicUsize::new(0);
     pub const PAGES: u32 = 4096;
 
@@ -200,6 +202,7 @@ mod region {
         BLOCK.load(Ordering::Relaxed)
     }
 
+    #[cfg(miri)]
     pub fn reserve() {
         let layout = std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
             .expect("layout");
@@ -638,7 +641,31 @@ fn region_pages(n: u32) -> u32 {
         fail("out of memory: the compiler heap is full");
     }
     region::commit(page_address(page), n as usize * PAGE);
+    let steps = page.div_ceil(STEP)..(page + n).div_ceil(STEP);
+    if !steps.is_empty() {
+        ask_huge_pages(steps);
+    }
     page
+}
+
+/// The region asks for huge pages in steps of this many pages (32 MiB).
+#[cfg(target_pointer_width = "64")]
+const STEP: u32 = 16 * RUN;
+
+#[cfg(target_pointer_width = "64")]
+fn ask_huge_pages(steps: std::ops::Range<u32>) {
+    let first = page_address(steps.start * STEP);
+    crate::thp::grow(
+        std::ptr::with_exposed_provenance_mut(first),
+        steps.len() * STEP as usize * PAGE,
+    );
+}
+
+/// `thp::start` made its choice: asks for the part that is in use already.
+#[cfg(target_os = "linux")]
+pub(crate) fn started() {
+    #[cfg(target_pointer_width = "64")]
+    ask_huge_pages(0..NEXT_PAGE.load(Ordering::Relaxed).div_ceil(STEP));
 }
 
 /// `n` pages of zeros. Returns the handle of the first unit.

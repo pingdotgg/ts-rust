@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/flat_map_ignored_param_to_and_then.go:11 FlatMapIgnoredParamToAndThenFix
 pub static FLAT_MAP_IGNORED_PARAM_TO_AND_THEN_FIX: Fixable = Fixable {
-    name: "flatMapIgnoredParamToAndThen",
-    description: "Replace Effect.flatMap with Effect.andThen",
-    // Go: tsdiag.Effect_andThen_expresses_this_sequencing_more_directly_than_Effect_flatMap_with_a_zero_parameter_callback_effect_flatMapIgnoredParamToAndThen
     error_codes: &[377132],
     fix_ids: &["flatMapIgnoredParamToAndThen_fix"],
     run: run_flat_map_ignored_param_to_and_then_fix,

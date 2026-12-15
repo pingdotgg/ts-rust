@@ -1661,7 +1661,7 @@ impl FileMaps {
             walk(&mut sink);
             return sink.maps;
         }
-        let (send, receive) = std::sync::mpsc::channel::<Vec<FileMapEntry>>();
+        let (send, receive) = crate::gostd::chan::channel::<Vec<FileMapEntry>>();
         std::thread::scope(|scope| {
             let Some(maps) = crate::program::helper_thread(scope, "goport-collect", move || {
                 let mut maps = FileMaps::default();
@@ -1691,7 +1691,7 @@ impl FileMaps {
 struct FileMapSink {
     maps: FileMaps,
     batch: Vec<FileMapEntry>,
-    send: Option<std::sync::mpsc::Sender<Vec<FileMapEntry>>>,
+    send: Option<crate::gostd::chan::Sender<Vec<FileMapEntry>>>,
 }
 
 impl FileMapSink {
@@ -1827,13 +1827,13 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 
 /// Number of parse workers next to the loading thread at the start of a
 /// load: the parse threads of a program that is not large
-/// (`ThreadBudget::parse_threads`), less the loading thread.
+/// (`ThreadBudget::threads`), less the loading thread.
 /// `GOPORT_PARSE_THREADS` sets it (0 turns prefetch off).
 pub(crate) fn prefetch_worker_count() -> usize {
     if let Some(count) = parse_threads_from_env() {
         return count;
     }
-    ThreadBudget::current().parse_threads(false) - 1
+    ThreadBudget::current().threads(false) - 1
 }
 
 /// The workers for content-mapped jobs (`PrefetchPool::add_mapped_workers`):
@@ -1847,16 +1847,14 @@ fn mapped_worker_count() -> usize {
 }
 
 /// The parse workers that `FilesParser::parse` adds for a large program
-/// (`note_program_load`), up to `ThreadBudget::parse_large` parse threads.
+/// (`note_program_load`), up to `ThreadBudget::threads` parse threads.
 /// None when `GOPORT_PARSE_THREADS` sets the count.
 fn extra_worker_count(large: bool) -> usize {
     if parse_threads_from_env().is_some() {
         return 0;
     }
     let budget = ThreadBudget::current();
-    budget
-        .parse_threads(large)
-        .saturating_sub(budget.parse_threads(false))
+    budget.threads(large).saturating_sub(budget.threads(false))
 }
 
 /// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.
@@ -2930,7 +2928,8 @@ const EARLY_CLAIMS: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl PrefetchStats {
     /// Prints the counts to stderr. The sizes are read here, so only a
-    /// debug run pays for them.
+    /// debug run pays for them. The numbers are integers, so that the float
+    /// formatter of std (14 KB) is not in the binary.
     fn print(&self) {
         let size = |name: &String| {
             crate::frontend::bundled::bundled_text(name).map_or_else(
@@ -2949,7 +2948,7 @@ impl PrefetchStats {
         stable_sort_by(&mut own, |a, b| b.0.cmp(&a.0));
         let bytes: u64 = own.iter().map(|(size, _)| size).sum();
         eprintln!(
-            "goport prefetch: loader parsed {} files ({} KB): claimed {}, not queued {}, unusable {}; took {} worker parses; untaken {} ({} KB); waited {} times ({:.1} ms); largest: {}",
+            "goport prefetch: loader parsed {} files ({} KB): claimed {}, not queued {}, unusable {}; took {} worker parses; untaken {} ({} KB); waited {} times ({} us); largest: {}",
             own.len(),
             bytes / 1024,
             self.claimed.len(),
@@ -2959,7 +2958,7 @@ impl PrefetchStats {
             self.untaken,
             self.untaken_bytes / 1024,
             self.waited,
-            self.wait.as_secs_f64() * 1e3,
+            self.wait.as_micros(),
             own.iter()
                 .take(5)
                 .map(|(size, name)| format!("{name} {} KB", size / 1024))
@@ -2994,12 +2993,12 @@ impl PrefetchStats {
         for (side, label) in [(0, "under"), (1, "other")] {
             let count: usize = ages[side].iter().sum();
             eprintln!(
-                "goport prefetch: claims {label} {count}: age <0.1ms {} <1ms {} <10ms {} >=10ms {}; worker stack mean {:.0}",
+                "goport prefetch: claims {label} {count}: age <0.1ms {} <1ms {} <10ms {} >=10ms {}; worker stack mean {}",
                 ages[side][0],
                 ages[side][1],
                 ages[side][2],
                 ages[side][3],
-                pending[side] as f64 / count.max(1) as f64,
+                pending[side] / count.max(1),
             );
         }
         if let (Some(started), Some(loader)) = (self.started, self.loader_started) {
@@ -3010,8 +3009,8 @@ impl PrefetchStats {
                 .collect();
             stable_sort_by(&mut early, |a, b| b.0.cmp(&a.0));
             eprintln!(
-                "goport prefetch: pool started {:.1} ms before the loader with {} root jobs; {} claims in the first {} ms ({} KB): {}",
-                loader.duration_since(started).as_secs_f64() * 1e3,
+                "goport prefetch: pool started {} us before the loader with {} root jobs; {} claims in the first {} ms ({} KB): {}",
+                loader.duration_since(started).as_micros(),
                 self.early_roots,
                 early.len(),
                 EARLY_CLAIMS.as_millis(),
@@ -3020,22 +3019,20 @@ impl PrefetchStats {
                     .iter()
                     .take(5)
                     .map(|(size, at, name)| format!(
-                        "{name} {} KB at {:.1} ms",
+                        "{name} {} KB at {} us",
                         size / 1024,
-                        at.as_secs_f64() * 1e3
+                        at.as_micros()
                     ))
                     .collect::<Vec<_>>()
                     .join(", "),
             );
         }
         if let Some(started) = self.started {
-            let wall = started.elapsed();
             eprintln!(
-                "goport prefetch: {} workers busy {:.1} ms of {:.1} ms ({:.0}%)",
+                "goport prefetch: {} workers busy {} us of {} us",
                 self.workers,
-                self.busy.as_secs_f64() * 1e3,
-                wall.as_secs_f64() * 1e3,
-                100.0 * self.busy.as_secs_f64() / (wall.as_secs_f64() * self.workers.max(1) as f64),
+                self.busy.as_micros(),
+                started.elapsed().as_micros(),
             );
         }
     }

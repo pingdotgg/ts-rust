@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// context where the failure channel (E type parameter) contains the global Error type.
 pub static GLOBAL_ERROR_IN_EFFECT_FAILURE: Rule = Rule {
     name: "globalErrorInEffectFailure",
-    group: "antipattern",
-    description: "Warns when the global Error type is used in an Effect failure channel",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377023],
     run: run_global_error_in_effect_failure,
 };
