@@ -15,12 +15,8 @@ pub struct Codegen {
 // Go: codegens/codegens.go:9 All
 /// All is the list of all codegens.
 pub static ALL: &[Codegen] = &[
-    Codegen {
-        name: "accessors",
-    },
-    Codegen {
-        name: "annotate",
-    },
+    Codegen { name: "accessors" },
+    Codegen { name: "annotate" },
     Codegen {
         name: "typeToSchema",
     },
