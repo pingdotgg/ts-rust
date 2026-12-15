@@ -52,6 +52,7 @@
 //! turns the look off) set the tuning values for A/B runs.
 
 use crate::prelude::*;
+use goport_cell::map::HMap;
 use smallvec::SmallVec;
 use std::cell::Cell;
 use std::hash::Hasher;
@@ -994,8 +995,9 @@ struct ClassState {
 }
 
 struct FileIndex {
-    flows: &'static [FlowNodeId],
-    file: u32,
+    flows: Vec<FlowNodeId>,
+    /// The place of each flow node in `flows`.
+    numbers: HMap<FlowNodeId, u32>,
     parent: Vec<u32>,
     root_kind: Vec<u8>,
     nest: Vec<u32>,
@@ -1034,55 +1036,80 @@ impl Class {
 
 const CLASSES: usize = KINDS * 6;
 
-/// The flow nodes of `file` in the order in which the binder made them, or
-/// `None` when the file version can be freed or is not bound.
-fn static_flow_nodes(file: u32) -> Option<&'static [FlowNodeId]> {
-    Some(&static_go_file(file as usize)?.file_bind.get()?.flow_nodes)
+/// The number of flow nodes of `file`, or `None` when the file version can be
+/// freed or is not bound.
+fn static_flow_count(file: u32) -> Option<u32> {
+    Some(static_go_file(file as usize)?.file_bind.get()?.flow_count)
+}
+
+/// The flow nodes that the nodes of `file` name, and all their antecedents.
+fn flow_nodes_of(file: u32) -> (Vec<FlowNodeId>, HMap<FlowNodeId, u32>) {
+    fn add(flow: FlowNodeId, flows: &mut Vec<FlowNodeId>, numbers: &mut HMap<FlowNodeId, u32>) {
+        if flow.is_some() && !numbers.contains(flow) {
+            numbers.insert(flow, flows.len() as u32);
+            flows.push(flow);
+        }
+    }
+    let (mut flows, mut numbers) = (Vec::new(), HMap::new());
+    let source = static_go_file(file as usize).expect("a counted file is static");
+    let mut nodes = vec![source.root];
+    while let Some(node) = nodes.pop() {
+        for flow in [
+            node.flow_node(),
+            node.fallthrough_flow_node(),
+            node.end_flow_node(),
+            node.return_flow_node(),
+        ] {
+            add(flow, &mut flows, &mut numbers);
+        }
+        node.for_each_child(|child| {
+            nodes.push(child);
+            false
+        });
+    }
+    let mut i = 0;
+    while i < flows.len() {
+        let flow = flows[i];
+        i += 1;
+        add(flow.antecedent(), &mut flows, &mut numbers);
+        for antecedent in flow.antecedents() {
+            add(antecedent, &mut flows, &mut numbers);
+        }
+    }
+    (flows, numbers)
 }
 
 /// Static next pointer of a flow node: the node Go's walk visits after it
 /// when the node is inert (pi in go-model.md 2.2), and whether that step
 /// nests. A root has kind `ROOT_*`.
-fn next_of(flows: &[FlowNodeId], file: u32, flow: FlowNodeId) -> Result<(u32, u32), u8> {
+fn next_of(flow: FlowNodeId) -> Result<(FlowNodeId, u32), u8> {
     let flags = flow.flags();
-    let local = |id: FlowNodeId| -> Result<u32, u8> {
-        if id.is_nil() || id.file() != Some(file) || id.index() as usize >= flows.len() {
-            Err(ROOT_BLOCKED)
-        } else {
-            Ok(id.index())
-        }
-    };
     if flags.intersects(FlowFlags::ASSIGNMENT | FlowFlags::CALL) {
-        Ok((local(flow.antecedent())?, 0))
+        Ok((flow.antecedent(), 0))
     } else if flags.intersects(FlowFlags::CONDITION | FlowFlags::SWITCH_CLAUSE) {
-        Ok((local(flow.antecedent())?, 1))
+        Ok((flow.antecedent(), 1))
     } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
         match flow.antecedents().len() {
             0 => Err(ROOT_BLOCKED),
-            1 => Ok((local(flow.antecedents()[0])?, 0)),
+            1 => Ok((flow.antecedents()[0], 0)),
             _ => {
-                let first = local(flow.antecedents()[0])?;
-                let first_flow = flows[first as usize];
+                let first = flow.antecedents()[0];
                 // The first empty switch clause is the bypass (flow.go:1260).
-                let bypass = first_flow.flags().intersects(FlowFlags::SWITCH_CLAUSE)
-                    && first_flow.as_flow_switch_clause_data().is_empty();
-                if bypass {
-                    Ok((local(flow.antecedents()[1])?, 1))
-                } else {
-                    Ok((first, 1))
-                }
+                let bypass = first.flags().intersects(FlowFlags::SWITCH_CLAUSE)
+                    && first.as_flow_switch_clause_data().is_empty();
+                Ok((flow.antecedents()[usize::from(bypass)], 1))
             }
         }
     } else if flags.intersects(FlowFlags::LOOP_LABEL) {
         // A loop label with 2+ antecedents writes `flowLoopCache`
         // (flow.go:1325): not in v1.
         if flow.antecedents().len() == 1 {
-            Ok((local(flow.antecedents()[0])?, 0))
+            Ok((flow.antecedents()[0], 0))
         } else {
             Err(ROOT_BLOCKED)
         }
     } else if flags.intersects(FlowFlags::ARRAY_MUTATION) {
-        Ok((local(flow.antecedent())?, 0))
+        Ok((flow.antecedent(), 0))
     } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
         Err(ROOT_BLOCKED)
     } else if flags.intersects(FlowFlags::START) {
@@ -1099,7 +1126,8 @@ fn is_candidate(flags: FlowFlags) -> bool {
 }
 
 impl FileIndex {
-    fn build(file: u32, flows: &'static [FlowNodeId], strict: bool) -> FileIndex {
+    fn build(file: u32, strict: bool) -> FileIndex {
+        let (flows, numbers) = flow_nodes_of(file);
         let n = flows.len();
         let mut parent = vec![NONE; n];
         let mut root_kind = vec![0u8; n];
@@ -1107,9 +1135,9 @@ impl FileIndex {
         let mut cand_of = vec![NONE; n];
         let mut cands: Vec<Cand> = Vec::new();
         for (i, &flow) in flows.iter().enumerate() {
-            match next_of(flows, file, flow) {
-                Ok((p, nest)) => {
-                    parent[i] = p;
+            match next_of(flow) {
+                Ok((next, nest)) => {
+                    parent[i] = numbers.at(next);
                     nest_self[i] = nest;
                     if is_candidate(flow.flags()) {
                         cand_of[i] = cands.len() as u32;
@@ -1267,7 +1295,7 @@ impl FileIndex {
         chain_sites.sort_unstable_by_key(|s| (s.0, s.1));
         FileIndex {
             flows,
-            file,
+            numbers,
             parent,
             root_kind,
             nest,
@@ -1605,7 +1633,7 @@ impl Checker {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     // Only a static file (the CLI case) is indexed: its flow
                     // nodes live for the process.
-                    if static_flow_nodes(file).is_none() {
+                    if static_flow_count(file).is_none() {
                         entry.insert(FileState::Unsupported);
                         return Err(Refusal::File);
                     }
@@ -1644,16 +1672,11 @@ impl Checker {
                 let weight = hot.gap;
                 hot.gap = hot.gap.saturating_mul(2).min(sample_every);
                 hot.countdown = hot.gap;
-                let flows = static_flow_nodes(file).expect("a counted file is static");
-                let u = flow.index() as usize;
-                let n = flows.len() as u64;
+                let n = static_flow_count(file).expect("a counted file is static");
+                let n = u64::from(n);
                 let confirm_steps = u64::from(self.flow_skip.confirm_steps);
                 let check = confirm_steps > 0 && hot.measured * 2 >= u64::from(build_steps) * n;
-                let (steps, passed) = if u < flows.len() {
-                    self.flow_skip_sample(reference, declared_type, flows, file, u, check)
-                } else {
-                    (0, false)
-                };
+                let (steps, passed) = self.flow_skip_sample(reference, declared_type, flow, check);
                 let near_gap = self.flow_skip.near_gap;
                 let hot = &mut self.flow_skip.hot;
                 let steps = u64::from(steps) * u64::from(weight);
@@ -1669,16 +1692,16 @@ impl Checker {
                     return Err(Refusal::Counting);
                 }
             }
-            let flows = static_flow_nodes(file).expect("a counted file is static");
             let start = std::time::Instant::now();
-            let index = FileIndex::build(file, flows, self.strict_null_checks);
+            let index = FileIndex::build(file, self.strict_null_checks);
+            let nodes = index.flows.len() as u64;
             self.flow_skip
                 .files
                 .insert(file, FileState::Built(Box::new(index)));
             self.flow_skip.hot_file = None;
             let stats = &mut self.flow_skip.stats;
             stats.built += 1;
-            stats.built_nodes += flows.len() as u64;
+            stats.built_nodes += nodes;
             stats.build_ns += start.elapsed().as_nanos() as u64;
         }
         let mut files = std::mem::take(&mut self.flow_skip.files);
@@ -1686,9 +1709,6 @@ impl Checker {
             unreachable!("the file index was built above");
         };
         let result = self.flow_skip_check(index, reference, declared_type, flow_container, flow);
-        if result.is_ok() {
-            self.flow_skip.stats.skipped_steps += u64::from(index.steps[flow.index() as usize]);
-        }
         self.flow_skip.files = files;
         result
     }
@@ -1710,9 +1730,7 @@ impl Checker {
         &self,
         reference: Node,
         declared_type: TypeId,
-        flows: &[FlowNodeId],
-        file: u32,
-        u: usize,
+        mut flow: FlowNodeId,
         check: bool,
     ) -> (u32, bool) {
         let mut root = reference;
@@ -1730,10 +1748,8 @@ impl Checker {
             ""
         };
         let mut passed = check;
-        let mut x = u;
         let mut steps = 1;
         while steps < DRY_CAP {
-            let flow = flows[x];
             if passed {
                 if flow.flags().intersects(FlowFlags::ASSIGNMENT) {
                     passed = root.is_empty() || assigned_name(flow.node()) != root;
@@ -1744,8 +1760,8 @@ impl Checker {
                     passed = signature.is_nil() || signature == self.unknown_signature;
                 }
             }
-            match next_of(flows, file, flow) {
-                Ok((p, _)) => x = p as usize,
+            match next_of(flow) {
+                Ok((next, _)) => flow = next,
                 Err(_) => break,
             }
             steps += 1;
@@ -1772,8 +1788,11 @@ impl Checker {
         flow_container: Node,
         flow: FlowNodeId,
     ) -> Result<u32, Refusal> {
-        let u = flow.index() as usize;
-        if u >= index.flows.len() || index.tin[u] == NONE {
+        let Some(u) = index.numbers.get(flow) else {
+            return Err(Refusal::Unreached);
+        };
+        let u = u as usize;
+        if index.tin[u] == NONE {
             return Err(Refusal::Unreached);
         }
         if index.steps[u] < self.flow_skip.min_steps {
@@ -1834,14 +1853,10 @@ impl Checker {
                     if !crosses {
                         break;
                     }
-                    let outer = container.flow_node();
-                    if outer.is_nil()
-                        || outer.file() != Some(index.file)
-                        || outer.index() as usize >= index.flows.len()
-                    {
+                    let Some(outer) = index.numbers.get(container.flow_node()) else {
                         return Err(Refusal::Cross);
-                    }
-                    seg = outer.index() as usize;
+                    };
+                    seg = outer as usize;
                 }
                 _ => return Err(Refusal::Root),
             }
@@ -1901,6 +1916,7 @@ impl Checker {
                 s = find(&mut index.class_state(class).next, parent);
             }
         }
+        self.flow_skip.stats.skipped_steps += u64::from(index.steps[u]);
         Ok(total_nest)
     }
 
@@ -2164,7 +2180,7 @@ impl Checker {
             return Vec::new();
         };
         let mut path = Vec::new();
-        let mut x = flow.index() as usize;
+        let mut x = index.numbers.at(flow) as usize;
         loop {
             path.push(index.flows[x]);
             if index.root_kind[x] == 0 {
@@ -2180,7 +2196,7 @@ impl Checker {
                     && kind != SyntaxKind::ElementAccessExpression
                     && !(kind == SyntaxKind::ThisKeyword && !is_arrow_function(container))
                 {
-                    x = container.flow_node().index() as usize;
+                    x = index.numbers.at(container.flow_node()) as usize;
                     continue;
                 }
             }

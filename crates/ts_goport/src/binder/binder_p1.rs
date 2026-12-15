@@ -8,6 +8,7 @@ use super::*;
 use crate::frontend::module::try_parse_pattern;
 use crate::frontend::tspath::remove_file_extension;
 use crate::prelude::*;
+use std::cell::Cell;
 
 // Go: binder/binder.go:44 ExpandoAssignmentInfo
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,6 +51,10 @@ pub struct Binder<'a> {
     pub(super) not_const_enum_only_modules: FxHashSet<SymbolId>,
     /// The memory of the symbols, tables and flow nodes of `file`.
     pub(super) heap: Bump,
+    /// `FileBindData::flow_count`.
+    flow_count: Cell<u32>,
+    /// The labels that `finish_flow_label` gave back.
+    free_labels: Vec<FlowNodeId>,
     pub(super) expando_assignments: Vec<ExpandoAssignmentInfo>,
     /// The binder fields of Go `ast.SourceFile`.
     pub(super) file_bind: FileBindData,
@@ -64,35 +69,6 @@ pub struct ActiveLabel {
     pub(super) continue_target: FlowNodeId,
     pub(super) name: Name,
     pub(super) referenced: bool,
-}
-
-impl FlowNodeId {
-    /// Go `flow.Node.AsFlowSwitchClauseData()`.
-    pub fn as_flow_switch_clause_data(self) -> FlowSwitchClauseData {
-        assert!(
-            self.flags().intersects(FlowFlags::SWITCH_CLAUSE),
-            "not a switch clause flow node"
-        );
-        let clauses = self.antecedents();
-        FlowSwitchClauseData {
-            switch_statement: self.node(),
-            clause_start: clauses[0].bits() as i32,
-            clause_end: clauses[1].bits() as i32,
-        }
-    }
-
-    /// Go `flow.Node.AsFlowReduceLabelData()`.
-    pub fn as_flow_reduce_label_data(self) -> FlowReduceLabelData {
-        assert!(
-            self.flags().intersects(FlowFlags::REDUCE_LABEL),
-            "not a reduce label flow node"
-        );
-        let data = self.antecedents();
-        FlowReduceLabelData {
-            target: data[0],
-            antecedents: data.span(1, data.len()),
-        }
-    }
 }
 
 // Go: binder/binder.go:95 BindSourceFile
@@ -166,6 +142,7 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
     b.bind_deferred_expando_assignments();
     bound.data = FileBindData {
         heap: b.heap.freeze(),
+        flow_count: b.flow_count.get(),
         ..b.file_bind
     };
     bound
@@ -199,6 +176,8 @@ impl<'a> Binder<'a> {
             not_const_enum_only_modules: FxHashSet::default(),
             // `FlowNodeId::file` reads the owner.
             heap: Bump::with_owner(source.root.file_index() as u32 + 1),
+            flow_count: Cell::new(0),
+            free_labels: Vec::new(),
             expando_assignments: Vec::new(),
             file_bind: FileBindData::default(),
             binary_frames: Vec::new(),
@@ -884,57 +863,48 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:454 newFlowNode
-    pub(super) fn new_flow_node(&mut self, flags: FlowFlags) -> FlowNodeId {
-        let flow = FlowNodeId::alloc(&self.heap);
-        flow.set_flags(flags);
-        flow.set_index(self.file_bind.flow_nodes.len() as u32);
-        self.file_bind.flow_nodes.push(flow);
-        flow
+    pub(super) fn new_flow_node(&self, flags: FlowFlags) -> FlowNodeId {
+        self.flow_count.set(self.flow_count.get() + 1);
+        FlowNodeId::new(&self.heap, flags)
     }
 
     // Go: binder/binder.go:460 newFlowNodeEx
-    pub(super) fn new_flow_node_ex(
-        &mut self,
-        flags: FlowFlags,
-        node: Node,
-        antecedent: FlowNodeId,
-    ) -> FlowNodeId {
-        let result = self.new_flow_node(flags);
-        result.set_node(node);
-        result.set_antecedent(antecedent);
-        result
+    fn new_flow_node_ex(&self, flags: FlowFlags, node: Node, antecedent: FlowNodeId) -> FlowNodeId {
+        self.flow_count.set(self.flow_count.get() + 1);
+        FlowNodeId::new_ex(&self.heap, flags, node, antecedent)
     }
 
     // Go: binder/binder.go:467 createLoopLabel
-    pub(super) fn create_loop_label(&mut self) -> FlowNodeId {
+    pub(super) fn create_loop_label(&self) -> FlowNodeId {
         self.new_flow_node(FlowFlags::LOOP_LABEL)
     }
 
     // Go: binder/binder.go:471 createBranchLabel
     pub(super) fn create_branch_label(&mut self) -> FlowNodeId {
-        self.new_flow_node(FlowFlags::BRANCH_LABEL)
+        match self.free_labels.pop() {
+            Some(label) => label,
+            None => self.new_flow_node(FlowFlags::BRANCH_LABEL),
+        }
     }
 
     // Go: binder/binder.go:475 createReduceLabel
-    //
-    // PORT: the Go `FlowReduceLabelData` node is stored in the flow node's
-    // `antecedents` as `[target, antecedents...]`; see `FlowReduceLabelData`.
     pub(super) fn create_reduce_label(
-        &mut self,
+        &self,
         target: FlowNodeId,
         antecedents: List<FlowNodeId>,
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
-        let result = self.new_flow_node_ex(FlowFlags::REDUCE_LABEL, Node::NIL, antecedent);
-        result.set_antecedents(List::build(&self.heap, antecedents.len() + 1, |i| {
-            if i == 0 { target } else { antecedents[i - 1] }
-        }));
-        result
+        self.flow_count.set(self.flow_count.get() + 1);
+        let data = FlowReduceLabelData {
+            target,
+            antecedents,
+        };
+        FlowNodeId::new_reduce_label(&self.heap, data, antecedent)
     }
 
     // Go: binder/binder.go:479 createFlowCondition
     pub(super) fn create_flow_condition(
-        &mut self,
+        &self,
         flags: FlowFlags,
         antecedent: FlowNodeId,
         expression: Node,
@@ -981,27 +951,21 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:509 createFlowSwitchClause
-    //
-    // PORT: the Go `FlowSwitchClauseData` node is stored as `node` =
-    // switch statement and `antecedents` = `[clause_start, clause_end]`
-    // (raw values); see `FlowSwitchClauseData`.
     pub(super) fn create_flow_switch_clause(
-        &mut self,
+        &self,
         antecedent: FlowNodeId,
         switch_statement: Node,
         clause_start: i32,
         clause_end: i32,
     ) -> FlowNodeId {
         set_flow_node_referenced(antecedent);
-        let result = self.new_flow_node_ex(FlowFlags::SWITCH_CLAUSE, switch_statement, antecedent);
-        result.set_antecedents(List::new(
-            &self.heap,
-            &[
-                FlowNodeId::of(clause_start as u32),
-                FlowNodeId::of(clause_end as u32),
-            ],
-        ));
-        result
+        self.flow_count.set(self.flow_count.get() + 1);
+        let data = FlowSwitchClauseData {
+            switch_statement,
+            clause_start,
+            clause_end,
+        };
+        FlowNodeId::new_switch_clause(&self.heap, data, antecedent)
     }
 
     // Go: binder/binder.go:514 createFlowCall
@@ -1027,7 +991,7 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:547 addAntecedent
-    pub(super) fn add_antecedent(&mut self, label: FlowNodeId, antecedent: FlowNodeId) {
+    pub(super) fn add_antecedent(&self, label: FlowNodeId, antecedent: FlowNodeId) {
         if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
             return;
         }
@@ -1041,12 +1005,19 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:567 finishFlowLabel
+    //
+    // PORT: a label with fewer than two antecedents is not in the flow graph.
+    // The next `create_branch_label` uses it and its list again.
     pub(super) fn finish_flow_label(&mut self, label: FlowNodeId) -> FlowNodeId {
-        match *label.antecedents() {
+        let antecedents = label.antecedents();
+        let flow = match *antecedents {
             [] => self.unreachable_flow,
             [antecedent] => antecedent,
-            _ => label,
-        }
+            _ => return label,
+        };
+        antecedents.clear();
+        self.free_labels.push(label);
+        flow
     }
 }
 

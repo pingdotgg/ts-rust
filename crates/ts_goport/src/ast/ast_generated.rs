@@ -561,7 +561,8 @@ pub(super) static TYPES: [u8; CLASSES] = [
 ];
 
 /// The fields of Go. A node without the field gives nil, or zero. A setter
-/// of a field that the node does not have panics.
+/// of a field that the node does not have panics, but `set_modifiers` does
+/// nothing, as in Go.
 impl Node {
     #[inline]
     pub fn argument(self) -> Node {
@@ -1103,6 +1104,9 @@ impl Node {
         self.set_row(&LOCALS, value);
     }
     pub fn set_modifiers(self, value: ModifierList) {
+        if MODIFIERS[self.class()] == 0 && !self.is_nil() {
+            return;
+        }
         self.set_row(&MODIFIERS, value);
     }
     pub fn set_next_container(self, value: Node) {

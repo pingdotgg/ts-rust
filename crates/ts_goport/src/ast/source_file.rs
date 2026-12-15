@@ -74,7 +74,7 @@ pub struct SourceFileInfo {
     pub text: FileText,
     /// The line starts of `text`, made by the first reader. The factory
     /// SourceFiles of a file share it (Go computes it for each of them).
-    line_map: Arc<OnceLock<Vec<i32>>>,
+    pub(crate) line_map: Arc<OnceLock<Vec<i32>>>,
 
     // Fields set by parser
     pub diagnostics: Vec<Diagnostic>,

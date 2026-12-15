@@ -467,15 +467,16 @@ impl<T: Scalar> List<T> {
     /// writes in place when there is room.
     ///
     /// Only for a list that every `push` made and that nothing else holds:
-    /// its room is the next power of two of its length, and a copy of the
-    /// handle would see the new element.
+    /// its room is 1, 3, 7, 15, ..., and a copy of the handle would see the
+    /// new element.
     #[must_use]
     pub fn push(self, heap: &Bump, item: T) -> Self {
         let n = self.len();
         let mut list = self;
-        if n.is_power_of_two() || n == 0 {
+        // An empty list of `push` (`clear`) has room.
+        if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
             list = Self(
-                heap.alloc_bytes(Self::FIRST + (n * 2).max(1) * T::SIZE),
+                heap.alloc_bytes(Self::FIRST + (n * 2 + 1) * T::SIZE),
                 PhantomData,
             );
             for (i, &old) in self.iter().enumerate() {
@@ -485,6 +486,14 @@ impl<T: Scalar> List<T> {
         T::store(list.0, Self::FIRST + n * T::SIZE, item);
         raw::store32(list.0, 0, n as u32 + 1);
         list
+    }
+
+    /// Go `s = s[:0]` for a list that `push` made and that nothing else
+    /// holds: the next `push` uses its room.
+    pub fn clear(self) {
+        if self.len() > 0 {
+            raw::store32(self.0, 0, 0);
+        }
     }
 
     /// Go `s[:]`.

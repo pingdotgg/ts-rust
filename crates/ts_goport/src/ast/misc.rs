@@ -1607,55 +1607,6 @@ pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is
-// `core::FlowNodeId`, with a list in place of Go `FlowList`)
-// ---------------------------------------------------------------------------
-
-/// Go `ast.FlowSwitchClauseData` (synthetic AST node for
-/// `FlowFlags::SWITCH_CLAUSE`).
-/// PORT: Go wraps this in a synthetic `*Node` of `KindUnknown` stored in
-/// `FlowNode.Node`. Here it is a plain value, which
-/// `FlowNodeId::as_flow_switch_clause_data` makes.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct FlowSwitchClauseData {
-    pub switch_statement: Node,
-    pub clause_start: i32, // Start index of case/default clause range
-    pub clause_end: i32,   // End index of case/default clause range
-}
-
-// Go: ast/flow.go:59 NewFlowSwitchClauseData
-// PORT: returns the data value instead of a synthetic `*Node` (see the struct).
-#[must_use]
-pub fn new_flow_switch_clause_data(
-    switch_statement: Node,
-    clause_start: i32,
-    clause_end: i32,
-) -> FlowSwitchClauseData {
-    FlowSwitchClauseData {
-        switch_statement,
-        clause_start,
-        clause_end,
-    }
-}
-
-impl FlowSwitchClauseData {
-    // Go: ast/flow.go:67 IsEmpty
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.clause_start == self.clause_end
-    }
-}
-
-/// Go `ast.FlowReduceLabelData` (synthetic AST node for
-/// `FlowFlags::REDUCE_LABEL`).
-/// PORT: plain value, like `FlowSwitchClauseData`.
-#[derive(Clone, Copy)]
-pub struct FlowReduceLabelData {
-    pub target: FlowNodeId,            // Target label
-    pub antecedents: Span<FlowNodeId>, // Temporary antecedent list
-}
-
-// ---------------------------------------------------------------------------
 // functionflags.go (FunctionFlags consts are in `crate::flags`)
 // ---------------------------------------------------------------------------
 

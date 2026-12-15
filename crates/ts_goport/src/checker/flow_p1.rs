@@ -320,10 +320,10 @@ impl Checker {
 pub fn get_branch_label_antecedents(
     flow: FlowNodeId,
     reduce_labels: &[FlowReduceLabelData],
-) -> Span<FlowNodeId> {
+) -> List<FlowNodeId> {
     match reduce_labels.iter().rfind(|data| data.target == flow) {
         Some(data) => data.antecedents,
-        None => flow.antecedents().all(),
+        None => flow.antecedents(),
     }
 }
 

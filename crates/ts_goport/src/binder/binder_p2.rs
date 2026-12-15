@@ -1163,12 +1163,7 @@ impl Binder<'_> {
                 && !is_logical_expression(node)
                 && !(is_optional_chain(node) && is_outermost_optional_chain(node))
         {
-            let flow =
-                self.create_flow_condition(FlowFlags::TRUE_CONDITION, self.current_flow, node);
-            self.add_antecedent(true_target, flow);
-            let flow =
-                self.create_flow_condition(FlowFlags::FALSE_CONDITION, self.current_flow, node);
-            self.add_antecedent(false_target, flow);
+            self.add_condition_antecedents(node, true_target, false_target);
         }
     }
 

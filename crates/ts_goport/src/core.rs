@@ -74,8 +74,8 @@ pub struct PatternAmbientModule {
 pub struct FileBindData {
     /// The memory of the symbols, tables and flow nodes of the file.
     pub heap: goport_cell::heap::Pages,
-    /// The flow nodes by `FlowNodeId::index`.
-    pub flow_nodes: Vec<FlowNodeId>,
+    /// Rust-only: the number of flow nodes (`checker/flow_skip.rs`).
+    pub flow_count: u32,
     pub bind_diagnostics: Vec<Diagnostic>,
     pub symbol_count: i32,
     // PORT: Go also keeps `ClassifiableNames` here. Nothing reads it, so the

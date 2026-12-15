@@ -451,7 +451,7 @@ impl Checker {
     pub fn get_type_at_flow_branch_label(
         &mut self,
         f: &mut FlowState,
-        antecedents: Span<FlowNodeId>,
+        antecedents: List<FlowNodeId>,
     ) -> FlowType {
         let antecedent_start = self.antecedent_types.len();
         let mut subtype_reduction = false;

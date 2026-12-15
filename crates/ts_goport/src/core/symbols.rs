@@ -1,8 +1,7 @@
-//! Names, symbols, symbol tables and flow nodes: the objects that the binder
-//! makes. They live in the object heap (`goport_cell::heap`), in the memory
+//! Names, symbols and symbol tables. They live in the object heap (`goport_cell::heap`), in the memory
 //! of their file or, for the symbols that a checker makes, of the checker.
 
-use super::{FlowFlags, Node};
+use super::Node;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
@@ -470,39 +469,5 @@ impl SymbolId {
     #[inline]
     pub fn add_flags(self, flags: SymbolFlags) {
         self.set_flags(self.flags() | flags);
-    }
-}
-
-// ── Flow node ─────────────────────────────────────────────────────────
-
-heap_struct! {
-    // Go: ast/flow.go:43 FlowNode
-    /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
-    /// checker in its own.
-    pub struct FlowNodeId: (16 + size_of::<Node>()) {
-        flags, set_flags: FlowFlags = 0;
-        antecedent, set_antecedent: FlowNodeId = 4;
-        /// PORT: Go has a linked list. Here a list in the same order. The
-        /// binder adds with `List::push`.
-        antecedents, set_antecedents: List<FlowNodeId> = 8;
-        /// Rust-only: the place in `FileBindData::flow_nodes`.
-        index, set_index: u32 = 12;
-        node, set_node: Node = 16;
-    }
-}
-
-impl FlowNodeId {
-    /// The file whose binder made this flow node. None for one that a
-    /// checker made.
-    #[inline]
-    #[must_use]
-    pub fn file(self) -> Option<u32> {
-        goport_cell::heap::owner(self.bits()).checked_sub(1)
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub const fn get(self) -> Option<Self> {
-        if self.is_nil() { None } else { Some(self) }
     }
 }

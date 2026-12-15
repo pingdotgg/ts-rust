@@ -57,8 +57,7 @@ impl Binder<'_> {
 
     // Go: binder/binder.go:1858 bindWhileStatement
     pub(super) fn bind_while_statement(&mut self, node: Node) {
-        let pre_while_label = self.create_loop_label();
-        self.set_continue_target(node, pre_while_label);
+        let pre_while_label = self.set_continue_target(node, self.create_loop_label());
         let pre_body_label = self.create_branch_label();
         let post_while_label = self.create_branch_label();
         self.add_antecedent(pre_while_label, self.current_flow);
@@ -99,8 +98,7 @@ impl Binder<'_> {
             self.bind(node.incrementor());
             return;
         }
-        let pre_loop_label = self.create_loop_label();
-        self.set_continue_target(node, pre_loop_label);
+        let pre_loop_label = self.set_continue_target(node, self.create_loop_label());
         let pre_body_label = self.create_branch_label();
         let pre_incrementor_label = self.create_branch_label();
         let post_loop_label = self.create_branch_label();
@@ -129,8 +127,7 @@ impl Binder<'_> {
             self.bind(node.statement());
             return;
         }
-        let pre_loop_label = self.create_loop_label();
-        self.set_continue_target(node, pre_loop_label);
+        let pre_loop_label = self.set_continue_target(node, self.create_loop_label());
         let post_loop_label = self.create_branch_label();
         self.add_antecedent(pre_loop_label, self.current_flow);
         self.current_flow = pre_loop_label;
@@ -285,8 +282,10 @@ impl Binder<'_> {
             let normal_exit_antecedents = normal_exit_label.antecedents();
             let exception_antecedents = exception_label.antecedents();
             let return_antecedents = return_label.antecedents();
-            let tail = self.combine_flow_lists(exception_antecedents, return_antecedents);
-            finally_label.set_antecedents(self.combine_flow_lists(normal_exit_antecedents, tail));
+            finally_label.set_antecedents(self.combine_flow_lists(
+                normal_exit_antecedents,
+                self.combine_flow_lists(exception_antecedents, return_antecedents),
+            ));
             self.current_flow = finally_label;
             self.bind(finally_block);
             if self.current_flow.flags().intersects(FlowFlags::UNREACHABLE) {
@@ -296,22 +295,26 @@ impl Binder<'_> {
                 // If we have an IIFE return target and return statements in the try or catch blocks, add a control
                 // flow that goes back through the finally block and back through only the return statements.
                 if self.current_return_target.is_some() && !return_antecedents.is_empty() {
-                    let reduce = self.create_reduce_label(
-                        finally_label,
-                        return_antecedents,
-                        self.current_flow,
+                    self.add_antecedent(
+                        self.current_return_target,
+                        self.create_reduce_label(
+                            finally_label,
+                            return_antecedents,
+                            self.current_flow,
+                        ),
                     );
-                    self.add_antecedent(self.current_return_target, reduce);
                 }
                 // If we have an outer exception target (i.e. a containing try-finally or try-catch-finally), add a
                 // control flow that goes back through the finally block and back through each possible exception source.
                 if self.current_exception_target.is_some() && !exception_antecedents.is_empty() {
-                    let reduce = self.create_reduce_label(
-                        finally_label,
-                        exception_antecedents,
-                        self.current_flow,
+                    self.add_antecedent(
+                        self.current_exception_target,
+                        self.create_reduce_label(
+                            finally_label,
+                            exception_antecedents,
+                            self.current_flow,
+                        ),
                     );
-                    self.add_antecedent(self.current_exception_target, reduce);
                 }
                 // If the end of the finally block is reachable, but the end of the try and catch blocks are not,
                 // convert the current flow to unreachable. For example, 'try { return 1; } finally { ... }' should
@@ -347,8 +350,10 @@ impl Binder<'_> {
             .iter()
             .any(|c| c.kind() == SyntaxKind::DefaultClause)
         {
-            let flow = self.create_flow_switch_clause(self.pre_switch_case_flow, node, 0, 0);
-            self.add_antecedent(post_switch_label, flow);
+            self.add_antecedent(
+                post_switch_label,
+                self.create_flow_switch_clause(self.pre_switch_case_flow, node, 0, 0),
+            );
         }
         self.current_break_target = save_break_target;
         self.pre_switch_case_flow = save_pre_switch_case_flow;
@@ -671,15 +676,19 @@ impl Binder<'_> {
     /// The two calls after the bind of a condition: `node` is true, `node` is
     /// false.
     pub(super) fn add_condition_antecedents(
-        &mut self,
+        &self,
         node: Node,
         true_target: FlowNodeId,
         false_target: FlowNodeId,
     ) {
-        let flow = self.create_flow_condition(FlowFlags::TRUE_CONDITION, self.current_flow, node);
-        self.add_antecedent(true_target, flow);
-        let flow = self.create_flow_condition(FlowFlags::FALSE_CONDITION, self.current_flow, node);
-        self.add_antecedent(false_target, flow);
+        self.add_antecedent(
+            true_target,
+            self.create_flow_condition(FlowFlags::TRUE_CONDITION, self.current_flow, node),
+        );
+        self.add_antecedent(
+            false_target,
+            self.create_flow_condition(FlowFlags::FALSE_CONDITION, self.current_flow, node),
+        );
     }
 
     // Go: binder/binder.go:2303 bindDeleteExpressionFlow

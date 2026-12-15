@@ -12,11 +12,7 @@ impl Checker {
         node: Node,
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
-        let flow = FlowNodeId::alloc(&self.heap);
-        flow.set_flags(flags);
-        flow.set_node(node);
-        flow.set_antecedent(antecedent);
-        flow
+        FlowNodeId::new_ex(&self.heap, flags, node, antecedent)
     }
 
     // Go: checker/emitresolver.go:383 isConstEnumOrConstEnumOnlyModule
