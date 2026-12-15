@@ -385,7 +385,9 @@ fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
 /// Facts of several words. The words are fields of the type, and the slot is
 /// the flag that says that they are complete. The value is the type itself.
 macro_rules! flag_slots {
-    ($($(#[$doc:meta])* $kind:ident: |$t:ident| $get:expr, |$set:pat_param| $write:expr;)*) => {$(
+    ($($(#[$doc:meta])*
+        $kind:ident: |$t:ident| $get:expr, |$set:pat_param, $shared:ident| $write:expr;
+    )*) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $kind(pub TypeId);
@@ -398,8 +400,8 @@ macro_rules! flag_slots {
                 $get.then_some($t)
             }
             #[inline(always)]
-            fn store(self, _: &mut Checker, value: TypeId) {
-                let ($t, $set) = (self.0, value.is_some());
+            fn store(self, c: &mut Checker, value: TypeId) {
+                let ($t, $set, $shared) = (self.0, value.is_some(), c.has_frames());
                 $write;
             }
             #[inline(always)]
@@ -459,7 +461,7 @@ impl Slot for Members {
 
 flag_slots! {
     /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode).
-    NotGeneric: |t| t.known_not_generic(), |known| t.set_known_not_generic(known);
+    NotGeneric: |t| t.known_not_generic(), |known, shared| t.put_known_not_generic(known, shared);
 }
 
 /// Go `ObjectFlagsIsNeverIntersection`: the never type, or the intersection
@@ -481,11 +483,11 @@ impl Slot for ReducedIntersection {
         }
     }
     fn store(self, c: &mut Checker, value: TypeId) {
-        let mut flags = self.0.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED;
+        let mut flags = ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED;
         if value == c.never_type {
             flags |= ObjectFlags::IS_NEVER_INTERSECTION;
         }
-        self.0.set_object_flags(flags);
+        self.0.add_object_flags(flags, c.has_frames());
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -575,8 +577,8 @@ impl Flagged for TypeId {
         self.object_flags()
     }
     #[inline(always)]
-    fn or_flags(self, _: &mut Checker, flags: ObjectFlags) {
-        self.set_object_flags(self.object_flags() | flags);
+    fn or_flags(self, c: &mut Checker, flags: ObjectFlags) {
+        self.add_object_flags(flags, c.has_frames());
     }
 }
 
@@ -587,8 +589,12 @@ impl Flagged for SymbolId {
         self.check_flags()
     }
     #[inline(always)]
-    fn or_flags(self, _: &mut Checker, flags: CheckFlags) {
-        self.set_check_flags(self.check_flags() | flags);
+    fn or_flags(self, c: &mut Checker, flags: CheckFlags) {
+        if c.has_frames() {
+            self.mark(flags);
+        } else {
+            self.set_check_flags(self.check_flags() | flags);
+        }
     }
 }
 

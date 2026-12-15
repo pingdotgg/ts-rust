@@ -332,21 +332,20 @@ impl Checker {
             {
                 self.weak_bits_off = true;
             }
-            target.set_flags(target.flags() | merged_flags);
+            // Each worker of a store binds late names for itself, and `target`
+            // can be a symbol of the start, which all have.
+            let shared = in_place && self.foreign_nodes.is_some();
+            if shared {
+                target.add_shared_declarations(&self.heap, merged_flags, source.declarations());
+            } else {
+                target.set_flags(target.flags() | merged_flags);
+            }
             if source.value_declaration().is_some() {
                 set_value_declaration(&self.heap, target, source.value_declaration());
             }
-            // Each worker of a store binds late names for itself, and `target`
-            // can be a symbol of the start, which all have.
-            let is_known = self.foreign_nodes.is_some()
-                && source
-                    .declarations()
-                    .iter()
-                    .all(|d| target.declarations().contains(d));
-            if !is_known {
-                target.set_declarations(
-                    self.concat_lists(target.declarations(), source.declarations()),
-                );
+            if !shared {
+                let all = self.concat_lists(target.declarations(), source.declarations());
+                target.set_declarations(all);
             }
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
@@ -648,7 +647,7 @@ impl Checker {
             // two, also in a store.
             Merged(source).store(self, target);
         }
-        source.mark_merged();
+        source.mark(CheckFlags::MAYBE_MERGED);
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

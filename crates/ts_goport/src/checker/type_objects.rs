@@ -291,7 +291,7 @@ heap_bits! {
     /// a mapped type, so this can be the bit of `contains_error`.
     is_restrictive, set_is_restrictive = 2;
     // Mapped
-    contains_error, set_contains_error = 2;
+    contains_error, set_contains_error, put_contains_error = 2;
     // Tuple
     readonly, set_readonly = 3;
     // 6 and 7: see `ResolvedMembers`.
@@ -344,6 +344,17 @@ heap_bits! {
 }
 
 impl TypeId {
+    /// Adds flags to a type that is complete. `shared`: other threads can add
+    /// other flags at this time.
+    #[inline]
+    pub(super) fn add_object_flags(self, flags: ObjectFlags, shared: bool) {
+        if shared {
+            raw::or32(self.bits(), OBJECT_FLAGS, flags.0);
+        } else {
+            self.set_object_flags(self.object_flags() | flags);
+        }
+    }
+
     /// The members when they are complete for all threads, else nil. With one
     /// checker also when it resolves them now, as Go
     /// `ObjectFlagsMembersResolved`.

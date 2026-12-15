@@ -1363,7 +1363,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
                 .check_flags()
                 .intersects(CheckFlags::SYNTHETIC_PROPERTY)
             {
-                member.set_check_flags(member.check_flags() | CheckFlags::ACCEPTS_UNDEFINED);
+                member.mark(CheckFlags::ACCEPTS_UNDEFINED);
             }
         }
     }

@@ -939,8 +939,9 @@ impl Checker {
         // PERF: in fast mode a checker takes the variances that another checker
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
-        // (see below).
+        // (see below). The checkers of a store have one slot.
         let shared = crate::fast_mode::enabled()
+            && !self.has_frames()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
         if shared

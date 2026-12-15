@@ -930,7 +930,8 @@ impl Checker {
                 crate::core::go_nil_dereference_at(0xc);
             }
             if !pushed {
-                mapped_type.as_mapped_type().set_contains_error(true);
+                let mapped_type = mapped_type.as_mapped_type();
+                mapped_type.put_contains_error(true, self.has_frames());
                 self.end(frame);
                 return self.error_type;
             }
