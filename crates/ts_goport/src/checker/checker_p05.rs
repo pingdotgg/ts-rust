@@ -1020,7 +1020,7 @@ impl Checker {
                     self.error(
                         declaration.name(),
                         diag::All_declarations_of_0_must_have_identical_type_parameters,
-                        args![name],
+                        args![&name],
                     );
                 }
             }
@@ -1167,6 +1167,8 @@ impl Checker {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
                 ResolvedMembers::of(result.bits()).share_members(resolved);
+                result.set_has_given_members(true);
+                self.keep_sources(result, t, TypeId::NIL, 0);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {

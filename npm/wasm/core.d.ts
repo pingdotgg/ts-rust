@@ -101,9 +101,10 @@ export class WasiExit extends Error {
 
 /**
  * Runs tsc once, in a new instance of `module`, on the calling thread. A
- * crash (a trap, or running out of stack or memory) throws, with the
- * stderr text so far in `error.stderr`. A NUL byte in `cwd`, `args` or
- * `env` throws a `TypeError`.
+ * panic (also when the memory is full) gives exit code 70 and a text on
+ * stderr. Any other crash (no more stack) throws, with the stderr text so
+ * far in `error.stderr`. A NUL byte in `cwd`, `args` or `env` throws a
+ * `TypeError`.
  */
 export function runTsc(
     module: WasmModule,

@@ -1,6 +1,6 @@
 use crate::frontend::prelude::*;
 use crate::gostd::strings;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // This file ports tsoptions/tsconfigparsing.go lines 1 to 900.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go

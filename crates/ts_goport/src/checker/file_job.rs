@@ -15,8 +15,8 @@
 //!   check later (`ForeignNodes`).
 
 use crate::prelude::*;
+use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
-use indexmap::map::Entry;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -35,6 +35,9 @@ pub struct FileJob {
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
+    /// Each list of statements is checked from its end
+    /// (`Pass::is_same_backwards`).
+    pub backwards: bool,
 }
 
 /// A check that runs once for each symbol or node.
@@ -135,10 +138,8 @@ impl Checker {
         self.union_calls = Default::default();
         self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
+        self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
-        self.settled_callees = Default::default();
-        self.settled_property_types = Default::default();
-        self.settled_optional_types = Default::default();
         self.popped_contextual_info = Default::default();
     }
 
@@ -163,7 +164,7 @@ impl Checker {
             Entry::Occupied(entry) => {
                 // An error of the check belongs to each fact that needs the
                 // check (`add_error`).
-                if *entry.get() != job.errors {
+                if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
                 false
@@ -225,7 +226,7 @@ impl Checker {
         let taken = std::mem::replace(&mut self.job.taken, nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken));
+        mine.extend(nodes.iter().skip(taken).copied());
         mine.len() > old
     }
 

@@ -82,6 +82,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(t);
         let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &index_infos);
+        self.keep_sources(result, t, TypeId::NIL, 0);
         result.set_object_flags(t.object_flags());
         result
     }
@@ -334,7 +335,7 @@ impl Checker {
                     )));
                 }
             }
-            self.add_diagnostic(err);
+            self.add_diagnostic_then_related(err);
             return self.error_type;
         }
         base_constructor_type
@@ -441,7 +442,7 @@ impl Checker {
 
     // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
     pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
-        self.get_resolved_base_constraint(t, &[]) != self.circular_constraint_type
+        self.get_resolved_base_constraint(t) != self.circular_constraint_type
     }
 
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
@@ -717,10 +718,6 @@ impl Checker {
             } else {
                 self.get_union_type(&[true_constraint, false_constraint])
             };
-            // constvar1: the computation can write the field first.
-            let old = self.get(d.resolved_default_constraint());
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != resolved);
             resolved = self.finish(frame, d.resolved_default_constraint(), resolved);
         }
         resolved
@@ -794,10 +791,6 @@ impl Checker {
         if constraint.is_nil() {
             let frame = self.begin();
             constraint = self.compute_constraint_of_distributive_conditional_type(t);
-            // constvar1: the instantiation can write the field first.
-            let old = self.get(slot);
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != constraint);
             constraint = self.finish(frame, slot, constraint);
         }
         if constraint == self.no_constraint_type {
@@ -892,10 +885,10 @@ impl Checker {
                 t.resolved_type_arguments()
                     .init(self.list(&type_parameters));
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-                let _ = self.set_final(Instantiation(key), t);
+                let _ = self.set_final(Instantiation(key, 0), t);
                 t.set_target(t);
             }
-            t = self.finish(frame, declared_type, t);
+            t = self.finish_final(frame, declared_type, t);
         }
         t
     }
@@ -1869,7 +1862,8 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        if is_identity && source.id() > target.id() {
+        // Go compares the ids. Any order does, if it is the same in each call.
+        if is_identity && source.bits() > target.bits() {
             std::mem::swap(&mut source, &mut target);
         }
         if self.is_type_reference_with_generic_arguments(source)
@@ -1882,10 +1876,17 @@ impl Checker {
                 ignore_constraints,
             );
         }
+        // PERF: `id()` of both, with one test. This function must stay small
+        // enough to be inlined.
+        let (source, target) = if self.shared_rules.heights {
+            (source.bits(), target.bits())
+        } else {
+            (source.number(), target.number())
+        };
         (
             RelationKey::Plain(PlainRelationKey {
-                source: source.id(),
-                target: target.id(),
+                source,
+                target,
                 intersection_state: intersection_state.0,
             }),
             false,

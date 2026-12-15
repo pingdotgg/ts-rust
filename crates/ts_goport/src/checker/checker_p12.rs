@@ -244,15 +244,19 @@ impl Checker {
         let is_optional = declaration.is_some()
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
-        let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        let mut resolved_type = self.set(links.resolved_type(), resolved_type);
-        if declaration.is_some() && !is_identifier(declaration.name()) {
+        let slot = links.resolved_type();
+        let has_pattern = declaration.is_some() && !is_identifier(declaration.name());
+        let mut resolved_type = self.add_optionality_ex(t, false, is_optional);
+        if has_pattern && resolved_type == self.unknown_type {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if resolved_type == self.unknown_type {
-                let binding_pattern_type =
-                    self.get_type_from_binding_pattern(declaration.name(), false, false);
-                resolved_type = self.set(links.resolved_type(), binding_pattern_type);
-            }
+            let frame = self.begin();
+            self.show_part(slot, resolved_type);
+            resolved_type = self.get_type_from_binding_pattern(declaration.name(), false, false);
+            resolved_type = self.settle_part(frame, slot, resolved_type);
+        } else {
+            resolved_type = self.set(slot, resolved_type);
+        }
+        if has_pattern {
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -753,6 +757,7 @@ impl Checker {
                     &resolved.index_infos(),
                 );
                 result.set_node(state.node);
+                result.set_has_given_members(true);
                 return result;
             }
         } else if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {

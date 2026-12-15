@@ -146,6 +146,10 @@ pub struct Frames<P> {
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
     heads: Vec<u32>,
+    /// True for each chain that is not empty.
+    // PERF: each read of a fact that is not computed looks here. It takes a
+    // quarter of the cache lines of `heads`.
+    filled: Vec<bool>,
 }
 
 fn mark(code: u64) -> usize {
@@ -168,6 +172,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             marks: [0; 256],
             privates: Vec::new(),
             heads: vec![0; CHAINS],
+            filled: vec![false; CHAINS],
         }
     }
 
@@ -296,15 +301,45 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.take(older, start, low)
     }
 
+    /// Ends the running computation when it depends on nothing but the place
+    /// with this code, which says "this is being computed", and nothing else
+    /// waits for its end. Its value is then final, and it is in no list.
+    // PERF: half of the private values are like that. A group takes longer.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    #[inline]
+    pub fn end_alone(&mut self, code: u64) -> bool {
+        let running = self.running.last().expect("a computation runs");
+        let is_alone = self.low.get() >= running.start
+            && self.privates.len() == running.older + 1
+            && (self.privates.last()).is_some_and(|made| made.code == code && made.unfinished);
+        if is_alone {
+            self.low.set(running.outer);
+            self.pop();
+            self.pop_private();
+        }
+        is_alone
+    }
+
+    /// Takes the newest private value out.
+    #[inline]
+    fn pop_private(&mut self) -> Private<P> {
+        let private = self.privates.pop().expect("there is one");
+        let chain = self.chain(private.code);
+        self.heads[chain] = private.next;
+        self.filled[chain] = private.next != 0;
+        private
+    }
+
     /// Takes the private values from `older` on out of the list. Those that
     /// depend on something before `start` stay there: a statement inside of the
     /// computation has left them, or the computation depends on it (`low`).
     fn take(&mut self, older: usize, start: Time, low: Time) -> Option<Group<P>> {
         let mut values = Vec::with_capacity(self.privates.len() - older);
         while self.privates.len() > older {
-            let private = self.privates.pop().expect("there is one");
-            let chain = self.chain(private.code);
-            self.heads[chain] = private.next;
+            let private = self.pop_private();
             // This value hides an older one of a computation that has ended.
             if let Some(at) = self.find(private.code).filter(|&at| at >= older) {
                 self.privates[at].value = 0;
@@ -456,7 +491,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn may_have(&self, code: u64) -> bool {
-        self.heads[self.chain(code)] != 0
+        self.filled[self.chain(code)]
     }
 
     /// True when the place with this code has a private value.
@@ -477,6 +512,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         let private = &self.privates[at];
         self.depends_on(private.low);
         private.value
+    }
+
+    /// The place of the private value of this code.
+    #[must_use]
+    pub fn place(&self, code: u64) -> Option<P> {
+        self.find(code).map(|at| self.privates[at].place)
     }
 
     /// The chain of the place with this code.
@@ -563,6 +604,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         let number = self.privates.len() as u32 + 1;
         let chain = self.chain(private.code);
         private.next = std::mem::replace(&mut self.heads[chain], number);
+        self.filled[chain] = true;
         self.privates.push(private);
     }
 
@@ -570,9 +612,11 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[cold]
     fn grow(&mut self) {
         self.heads = vec![0; self.heads.len() * 2];
+        self.filled = vec![false; self.heads.len()];
         for at in 0..self.privates.len() {
             let chain = self.chain(self.privates[at].code);
             self.privates[at].next = std::mem::replace(&mut self.heads[chain], at as u32 + 1);
+            self.filled[chain] = true;
         }
     }
 }

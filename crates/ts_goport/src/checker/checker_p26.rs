@@ -274,14 +274,12 @@ impl TupleNormalizer {
                 } else if c.is_tuple_type(t) {
                     let spread_types = c.get_element_types(t);
                     if spread_types.len() + self.types.len() >= 10_000 {
-                        c.never_final();
                         let message = if is_part_of_type_node(c.current_node) {
                             diag::Type_produces_a_tuple_type_that_is_too_large_to_represent
                         } else {
                             diag::Expression_produces_a_tuple_type_that_is_too_large_to_represent
                         };
-                        let current_node = c.current_node;
-                        c.error(current_node, message, vec![]);
+                        c.error_at_current_node(message, vec![]);
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
@@ -668,11 +666,12 @@ impl Checker {
                 }
             }
         }
-        let slot = Instantiation(instantiation_key(
+        let key = instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
-        ));
-        let mut instantiation = self.get(slot);
+        );
+        let slot = Instantiation(key, 0);
+        let mut instantiation = self.known_instantiation(key);
         if instantiation.is_nil() {
             #[cfg(debug_assertions)]
             self.note_call(
@@ -680,8 +679,7 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
-            // Again, because this computation depends on it: it can be a type
-            // that only this thread has.
+            // Again, because the value depends on it and the key does not say it.
             let t = self.get_declared_type_of_symbol(symbol);
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
@@ -692,7 +690,9 @@ impl Checker {
                 is_in_js_file(symbol.value_declaration()),
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
+            let outer = self.begin_instantiation();
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
+            let slot = self.end_instantiation(outer, key);
             instantiation = self.finish(frame, slot, instantiation);
         }
         instantiation
@@ -997,8 +997,7 @@ impl Checker {
 
     // Go: checker/checker.go:24401 getDeclaredTypeOfTypeParameter
     pub fn get_declared_type_of_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
-        // Final at once: the new type depends on nothing. So all threads have
-        // the same type parameters, also where other types are private.
+        // No frame: the new type depends on nothing.
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
         if t.is_nil() {
@@ -1037,7 +1036,7 @@ impl Checker {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
                     let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
-                    t = self.set(Instantiation(key), t);
+                    t = self.set(Instantiation(key, 0), t);
                     let type_parameters = self.list(&type_parameters);
                     let _ = self.set(links.type_parameters(), type_parameters);
                 }
@@ -1147,8 +1146,8 @@ impl Checker {
         let slot = EnumValues(node);
         if self.get(slot) == NodeCheckFlags::NONE {
             let frame = self.begin();
-            // A member can read the values of those before it.
-            self.set_unfinished(slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            // The values can be seen one by one.
+            self.show_part(slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1166,7 +1165,7 @@ impl Checker {
                 }
                 previous = member;
             }
-            let _ = self.finish(frame, slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            let _ = self.settle_part(frame, slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
         }
     }
 

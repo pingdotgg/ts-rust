@@ -2,7 +2,6 @@
 use crate::checker::recheck::Call;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
-use goport_cell::list::Word;
 use smallvec::SmallVec;
 
 // PORT: cross-file decisions for this range.
@@ -36,12 +35,10 @@ impl Checker {
         } else {
             target.instantiation_parameters().plain()
         };
-        let mut is_final = true;
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
-            is_final = self.get_final(slot).to_bits() == outer_type_parameters.to_bits();
-            if !is_reference && is_final {
+            if !is_reference && self.get_final(slot).is_some() {
                 let field = target.instantiation_parameters();
                 outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
             }
@@ -78,8 +75,15 @@ impl Checker {
                 t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
             ),
         );
-        let mut result = self.get(Instantiation(key));
+        let mut result = self.known_instantiation(key);
         if result.is_some() {
+            // Its mapper holds the `m` of its first creator (checker.go:22899).
+            if target
+                .object_flags()
+                .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+            {
+                self.first_decides();
+            }
             return result;
         }
         // Go adds the target as the instantiation with its own type
@@ -88,7 +92,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        let _ = self.set_final(Instantiation(own_key), target);
+        let _ = self.set_final(Instantiation(own_key, 0), target);
         if key == own_key {
             return target;
         }
@@ -103,35 +107,30 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        let outer = self.begin_instantiation();
         // PORT: Go sets the flags after the type is in its map. Other threads
         // must not find it without them: they would compute them in another way.
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
             #[cfg(debug_assertions)]
             self.note_call(
-                Instantiation(key),
+                Instantiation(key, 0),
                 Call::ObjectType(target, new_mapper, new_alias),
             );
-            let frame = self.begin_fact(Instantiation(key));
-            if !is_final {
-                // So this computation depends on the list, too.
-                let _ = self.outer_type_parameters_of_declaration(t, target);
-            }
+            let frame = self.begin_fact(Instantiation(key, 0));
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             self.carry_type_variable_flags(result, &type_arguments);
-            self.finish(frame, Instantiation(key), result)
+            let slot = self.end_instantiation(outer, key);
+            self.finish(frame, slot, result)
         } else {
-            // No frame: the new type depends on its key and the list only.
+            // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
             self.carry_type_variable_flags(result, &type_arguments);
-            if is_final {
-                self.set_final(Instantiation(key), result)
-            } else {
-                self.set(Instantiation(key), result)
-            }
+            let slot = self.end_instantiation(outer, key);
+            self.set(slot, result)
         }
     }
 
@@ -190,7 +189,6 @@ impl Checker {
         let slot = self.type_node_links(declaration).outer_type_parameters();
         let mut outer_type_parameters = self.get(slot);
         if outer_type_parameters.is_nil() {
-            let frame = self.begin();
             // The first time an anonymous type is instantiated we compute and store a list of the type
             // parameters that are in scope (and therefore potentially referenced). For type literals that
             // aren't the right hand side of a generic type alias declaration we optimize by reducing the
@@ -218,7 +216,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            outer_type_parameters = self.finish(frame, slot, outer_type_parameters);
+            outer_type_parameters = self.set_final(slot, outer_type_parameters);
         }
         (slot, outer_type_parameters)
     }
@@ -401,9 +399,10 @@ impl Checker {
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),
             );
-            let slot = Instantiation(key);
-            let mut result = self.get(slot);
+            let slot = Instantiation(key, 0);
+            let mut result = self.known_instantiation(key);
             if result.is_nil() {
+                let outer = self.begin_instantiation();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
                 #[cfg(debug_assertions)]
@@ -427,17 +426,9 @@ impl Checker {
                         .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
-                    let tag = if for_constraint {
-                        None
-                    } else {
-                        self.tag_of_extends_type(root, new_mapper)
-                    };
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                            if tag.is_some_and(|tag| c.has_other_tag(t, tag)) {
-                                return c.never_type;
-                            }
                             let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
                             c.get_conditional_type(
                                 root,
@@ -451,70 +442,12 @@ impl Checker {
                 } else {
                     result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
+                let slot = self.end_instantiation(outer, key);
                 result = self.finish(frame, slot, result);
             }
             return result;
         }
         t
-    }
-
-    /// For `T extends I<.., "a", ..> ? X : never` with an interface `I`: `I`,
-    /// the place of the literal, and the literal.
-    // PERF (fast mode only, not in Go): when `I` has a required property of
-    // that type parameter, a member `I<.., "b", ..>` of a union `T` is not
-    // assignable, whatever is inferred for the other arguments. So
-    // `get_conditional_type_instantiation_combined` takes `never` for it and
-    // makes no types (an RPC group of n members asks n * n such pairs). The
-    // default mode makes them, because Go counts them.
-    fn tag_of_extends_type(
-        &mut self,
-        root: ConditionalRootId,
-        mapper: MapperId,
-    ) -> Option<(TypeId, usize, TypeId)> {
-        let extends_type = root.extends_type();
-        let never = skip_type_parentheses(root.node().false_type()).kind();
-        if !crate::fast_mode::enabled()
-            || never != SyntaxKind::NeverKeyword
-            || !extends_type
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
-        {
-            return None;
-        }
-        let target = extends_type.target();
-        if !target
-            .object_flags()
-            .intersects(ObjectFlags::CLASS_OR_INTERFACE)
-        {
-            return None;
-        }
-        let arguments = self.get_type_arguments(extends_type);
-        for (i, tp) in target
-            .as_interface_type()
-            .type_parameters()
-            .into_iter()
-            .enumerate()
-        {
-            let tag = self.get_mapped_type(arguments[i], mapper);
-            if is_tag(tag)
-                && self.get_properties_of_type(target).into_iter().any(|p| {
-                    !p.flags().intersects(SymbolFlags::OPTIONAL) && self.get_type_of_symbol(p) == tp
-                })
-            {
-                return Some((target, i, self.get_regular_type_of_literal_type(tag)));
-            }
-        }
-        None
-    }
-
-    /// Whether `t` is a reference to the interface of `tag`
-    /// (`tag_of_extends_type`) with another literal.
-    fn has_other_tag(&mut self, t: TypeId, tag: (TypeId, usize, TypeId)) -> bool {
-        let (target, i, tag) = tag;
-        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target && {
-            let other = self.get_type_arguments(t)[i];
-            is_tag(other) && self.get_regular_type_of_literal_type(other) != tag
-        }
     }
 
     // Go: checker/checker.go:23044 cloneTypeParameter
@@ -775,12 +708,6 @@ impl Checker {
     }
 }
 
-/// Whether `t` can be a tag of `Checker::tag_of_extends_type`. An enum member
-/// cannot: `E.A` with the value "a" is assignable to "a".
-fn is_tag(t: TypeId) -> bool {
-    t.flags() & (TypeFlags::STRING_LITERAL | TypeFlags::ENUM_LITERAL) == TypeFlags::STRING_LITERAL
-}
-
 // Go: checker/checker.go:23186 getModifiedReadonlyState
 pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) -> bool {
     if modifiers.intersects(MappedTypeModifiers::INCLUDE_READONLY) {
@@ -799,8 +726,8 @@ impl Checker {
             let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
             type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            let slot = t.as_mapped_type().mapped_type_parameter();
-            type_parameter = self.set_final(slot, type_parameter);
+            type_parameter =
+                self.set_final(t.as_mapped_type().mapped_type_parameter(), type_parameter);
         }
         type_parameter
     }
@@ -820,10 +747,6 @@ impl Checker {
         } else {
             self.error_type
         };
-        // constvar1: the constraint can write the field first.
-        let old = self.get(slot);
-        self.const_type_variable_memo
-            .overwrite(old.is_some() && old != constraint_type);
         self.finish(frame, slot, constraint_type)
     }
 
@@ -1361,8 +1284,8 @@ impl Checker {
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
             tp.type_parameter_constraint().init(t);
-            let slot = t.as_type_parameter().distributed_type();
-            distributed_type = self.set_final(slot, distributed_type);
+            distributed_type =
+                self.set_final(t.as_type_parameter().distributed_type(), distributed_type);
         }
         distributed_type
     }

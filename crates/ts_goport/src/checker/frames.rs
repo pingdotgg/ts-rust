@@ -10,7 +10,8 @@
 //!
 //! The rules for all code:
 //! 1. A fact is read with `get` and written with `set`.
-//! 2. A read of unfinished state calls `depends_on`.
+//! 2. A read of unfinished state calls `depends_on`, or `sees_unfinished` when
+//!    a memo of exact mode can have its result.
 //! 3. A computation that stops at a limit calls `never_final`.
 //!
 //! `begin` and `end` go around the computation of a fact. They keep apart
@@ -20,7 +21,10 @@
 //! How it works, and what a lost group is: `goport_cell::frames`.
 //!
 //! With frames off (exact mode, `Frames::new`) the checker shares nothing.
-//! Each fact goes to its slot at once, as in Go.
+//! Each fact goes to its slot at once, as in Go. Then two counters
+//! (`goport_cell::lazy`) tell a memo whether it can keep a result. The slots
+//! move them, so the code that computes a fact is the same in both modes.
+//! What a memo asks: `Checker::touches`.
 //!
 //! With frames on, other threads see the slots. A final value goes out with a
 //! compare-and-swap. The first value wins, and `set` and `finish` give back
@@ -32,8 +36,9 @@ use crate::checker::checker_p01::{
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
+use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Instantiations, Table};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -44,9 +49,12 @@ use goport_cell::list::{List, Word};
 /// that the fact is not computed.
 pub trait Slot: Copy {
     type Value: Word;
+    /// A read of the slot without a value counts (`Checker::touches`).
+    const COUNTS_NIL: bool = false;
     /// The value that all threads see. A nil value is the same as none.
     fn load(self, c: &Checker) -> Option<Self::Value>;
-    /// Writes the value into a slot that no other thread sees.
+    /// Writes the value into a slot that no other thread sees. A write of a
+    /// value that Go keeps for later counts (`goport_cell::lazy`).
     fn store(self, c: &mut Checker, value: Self::Value);
 
     // For a slot that other threads see.
@@ -99,12 +107,14 @@ fn hash_code(kind: Kind, key: CacheHashKey) -> u64 {
 
 impl<T: Word> Slot for Fact<T> {
     type Value = T;
+    const COUNTS_NIL: bool = true;
     #[inline(always)]
     fn load(self, _: &Checker) -> Option<T> {
         self.ready()
     }
     #[inline(always)]
     fn store(self, _: &mut Checker, value: T) {
+        lazy::replaces(self.plain(), value);
         self.init(value);
     }
     #[inline(always)]
@@ -260,7 +270,7 @@ macro_rules! fact_maps {
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) {
-                    c.frames.maps.$map.put(&c.heap, self.0, value);
+                    c.frames.maps.$map.put_lazy(&c.heap, self.0, value);
                 }
                 fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
                     let fact = c.frames.maps.$map.fact(&c.heap, self.0)?;
@@ -287,17 +297,12 @@ macro_rules! fact_maps {
 }
 
 fact_maps! {
-    /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
-    /// `ConditionalRoot.instantiations` of each target, by
-    /// `instantiation_key`.
-    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>,
-        |key| hash_code(Kind::Instantiation, key);
     /// Go `cachedTypes`.
-    CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
+    CachedType(CachedTypeKey) -> TypeId, cached_types: FlatMap<CachedTypeKey, TypeId>,
         |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
     /// Go `cachedSignatures`.
     CachedSignature(CachedSignatureKey) -> SignatureId,
-        cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+        cached_signatures: FlatMap<CachedSignatureKey, SignatureId>,
         |key| fold_mul(key.key.lo, object_code(Kind::CachedSignature, key.sig.bits()));
     /// Go `intersectionTypes`.
     Intersection(CacheHashKey) -> TypeId, intersection_types: CacheKeyMap<TypeId>,
@@ -412,6 +417,12 @@ impl Slot for Members {
     #[inline(always)]
     fn store(self, _: &mut Checker, value: ResolvedMembers) {
         let flags = self.0.object_flags();
+        if flags.intersects(ObjectFlags::MEMBERS_RESOLVED)
+            && (value.is_nil() || !flags.intersects(SHOWS_PART))
+        {
+            // The computation of the members asked for them, or Go drops them.
+            lazy::change();
+        }
         self.0.set_object_flags(if value.is_some() {
             flags | ObjectFlags::MEMBERS_RESOLVED
         } else {
@@ -444,6 +455,50 @@ impl Slot for Members {
     #[inline(always)]
     fn code(self) -> u64 {
         object_code(Kind::Members, self.0.bits())
+    }
+}
+
+/// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
+/// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
+/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+#[derive(Clone, Copy, Debug)]
+pub struct Instantiation(pub CacheHashKey, pub u8);
+
+/// The place is the key alone: two evaluations can have two depths.
+impl PartialEq for Instantiation {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl Eq for Instantiation {}
+
+impl Slot for Instantiation {
+    type Value = TypeId;
+    #[inline(always)]
+    fn load(self, c: &Checker) -> Option<TypeId> {
+        Some(c.frames.instantiations.get(self.0)?.0)
+    }
+    #[inline(always)]
+    fn store(self, c: &mut Checker, value: TypeId) {
+        let _ = (c.frames.instantiations).insert(&c.heap, self.0, self.1, value);
+    }
+    fn write(self, c: &Checker, value: TypeId) -> Option<Write<'static>> {
+        let fact = (c.frames.instantiations).fact(&c.heap, self.0, self.1)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, c: &mut Checker, value: TypeId) {
+        (c.frames.instantiations).insert_own(self.0, self.1, value);
+    }
+    fn publish(self, c: &mut Checker, value: TypeId) -> TypeId {
+        (c.frames.instantiations).insert(&c.heap, self.0, self.1, value)
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::Instantiation(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        hash_code(Kind::Instantiation, self.0)
     }
 }
 
@@ -528,6 +583,7 @@ impl Slot for UnionProperty {
     }
     fn store(self, c: &mut Checker, value: SymbolId) {
         let cache = c.property_cache_table(self.t, self.without_augment);
+        lazy::replaces(cache.get(self.name), value);
         cache.set(&c.heap, self.name, value);
     }
     fn write(self, c: &Checker, value: SymbolId) -> Option<Write<'static>> {
@@ -639,6 +695,7 @@ macro_rules! bit_slots {
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $flags) {
                 debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
+                lazy::replaces(self.0.load_flags(c) & Self::BITS, value);
                 self.0.or_flags(c, value);
             }
             #[inline(always)]
@@ -675,20 +732,25 @@ bit_slots! {
 
 /// Facts of nodes with a table of their own.
 macro_rules! node_slots {
-    ($($(#[$doc:meta])* $kind:ident -> $value:ident, $table:ident;)*) => {$(
+    ($($(#[$doc:meta])* $kind:ident -> $value:ident, $table:ident,
+        COUNTS_NIL = $counts_nil:literal, |$c:ident, $old:ident, $new:ident| $count:expr;)*) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $kind(pub Node);
 
         impl Slot for $kind {
             type Value = $value;
+            const COUNTS_NIL: bool = $counts_nil;
             #[inline(always)]
             fn load(self, c: &Checker) -> Option<$value> {
                 c.links.$table.find(self.0.known_id()).ready()
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $value) {
-                c.links.$table.make(&c.heap, self.0.id()).init(value);
+                let entry = c.links.$table.make(&c.heap, self.0.id());
+                let ($c, $old, $new) = (&*c, entry.plain(), value);
+                $count;
+                entry.init(value);
             }
             fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
                 Some(c.links.$table.make(&c.heap, self.0.id()).with(value))
@@ -714,11 +776,21 @@ macro_rules! node_slots {
 
 node_slots! {
     /// Go `typeNodeLinks.Get(node).resolvedType`.
-    NodeType -> TypeId, node_types;
-    /// Go `signatureLinks.Get(node).resolvedSignature`.
-    NodeSignature -> SignatureId, node_signatures;
-    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`.
-    NodeSymbol -> SymbolId, node_symbols;
+    NodeType -> TypeId, node_types, COUNTS_NIL = true,
+        |_c, old, new| lazy::replaces(old, new);
+    /// Go `signatureLinks.Get(node).resolvedSignature`. The marker of a
+    /// resolution that runs now is no value (`linked_signature`).
+    NodeSignature -> SignatureId, node_signatures, COUNTS_NIL = true,
+        |c, old, new| if old == c.resolving_signature {
+            lazy::touch();
+        } else {
+            lazy::replaces(old, new);
+        };
+    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`. Who finds no symbol gets
+    /// it and links it, or reports an error. So a missing symbol does not
+    /// count. Each check of a name links one.
+    NodeSymbol -> SymbolId, node_symbols, COUNTS_NIL = false,
+        |_c, old, new| lazy::overwrites(old, new);
 }
 
 /// Go `relation.get(key)`: the result of a comparison.
@@ -759,6 +831,7 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
+    instantiations: Instantiations,
 }
 
 /// A computation between `begin` and `end`.
@@ -780,6 +853,7 @@ impl Frames {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
             maps: Maps::new(on),
+            instantiations: Instantiations::new(on),
         }
     }
 
@@ -788,6 +862,7 @@ impl Frames {
     pub(super) fn share(&self) -> Self {
         Self {
             maps: self.maps.share(),
+            instantiations: self.instantiations.share(),
             ..Self::new(self.values.is_on())
         }
     }
@@ -853,12 +928,119 @@ impl Checker {
 
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.low() != FINAL && value.to_bits() != 0 {
+            self.close_inference_contexts(self.frames.values.start());
+            if self.frames.values.end_alone(slot.code()) {
+                let known = self.publish_one(slot, value);
+                if known.to_bits() != value.to_bits() {
+                    self.lose_memos();
+                }
+                return known;
+            }
+        }
         let value = self.set_shared(slot, value);
         if self.end_shared(Some(slot.place())) {
             self.get(slot)
         } else {
             value
         }
+    }
+
+    /// As `finish`, for an object that must be the only one of its slot: two
+    /// declared types of one class are two types. So it goes out now, whatever
+    /// the computation has read.
+    pub(crate) fn finish_final<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        let winner = self.set_final(slot, value);
+        if winner.to_bits() == value.to_bits() {
+            self.end(frame);
+        } else {
+            std::mem::forget(frame);
+            // What has read `value` goes away with it.
+            if self.frames.values.end().is_some() {
+                self.lose_memos();
+            }
+        }
+        winner
+    }
+
+    /// As `finish`, for a slot that `set_unfinished` gave a value. No memo of
+    /// exact mode keeps what comes from that one: its readers call
+    /// `sees_unfinished`. So this write is no change for them.
+    #[inline]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn settle<S: Slot>(&mut self, frame: Frame, slot: S, value: S::Value) -> S::Value {
+        if self.has_frames() {
+            return self.finish(frame, slot, value);
+        }
+        lazy::settle(|| self.finish(frame, slot, value))
+    }
+
+    /// A value can be seen now that looks like the last one: a table without
+    /// its late members, a flag before its answer. In exact mode no memo keeps
+    /// anything until `close_part`. In a store the slot of the value tells it
+    /// (`set_unfinished`).
+    #[inline]
+    pub(crate) fn open_part(&mut self) {
+        if !self.has_frames() {
+            self.infer_memo.open();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn close_part(&mut self) {
+        if !self.has_frames() {
+            self.infer_memo.close();
+        }
+    }
+
+    /// `set_unfinished` and `open_part`.
+    #[inline]
+    pub(crate) fn show_part<S: Slot>(&mut self, slot: S, value: S::Value) {
+        self.set_unfinished(slot, value);
+        self.open_part();
+    }
+
+    /// The end of `show_part`, as `finish`.
+    #[inline]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn settle_part<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        self.close_part();
+        self.settle(frame, slot, value)
+    }
+
+    /// As `show_part`, for a computation that does much other work. In exact
+    /// mode only the work that reads `record` is not kept (`InferMemo::read`).
+    #[inline]
+    pub(crate) fn show_record<S: Slot>(&mut self, slot: S, value: S::Value, record: u32) {
+        self.set_unfinished(slot, value);
+        if !self.has_frames() {
+            self.infer_memo.open_record(record);
+        }
+    }
+
+    /// The end of `show_record`, as `finish`.
+    #[inline]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn settle_record<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        if !self.has_frames() {
+            self.infer_memo.close_record();
+        }
+        self.settle(frame, slot, value)
     }
 
     /// The computation ends, and its result is in no slot, or `get` reads it
@@ -1080,6 +1262,17 @@ impl Checker {
         self.frames.values.depends_on(time);
     }
 
+    /// As `depends_on`, for a read that the memos of exact mode must know too
+    /// (`touches`).
+    #[inline]
+    pub(crate) fn sees_unfinished(&self, time: Time) {
+        if self.has_frames() {
+            self.depends_on(time);
+        } else {
+            lazy::touch();
+        }
+    }
+
     /// True when other threads see the slots, so `depends_on` has an effect.
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
@@ -1098,6 +1291,21 @@ impl Checker {
     /// The value of a fact, or nil.
     #[inline(always)]
     pub fn get<S: Slot>(&self, slot: S) -> S::Value {
+        match slot.load(self) {
+            Some(value) if value.to_bits() != 0 => value,
+            _ => {
+                if S::COUNTS_NIL && !self.has_frames() {
+                    lazy::touch();
+                }
+                self.get_private(slot)
+            }
+        }
+    }
+
+    /// As `get`, for a fact that most objects never get: no value does not
+    /// count (`touches`).
+    #[inline]
+    pub(crate) fn get_optional<S: Slot>(&self, slot: S) -> S::Value {
         match slot.load(self) {
             Some(value) if value.to_bits() != 0 => value,
             _ => self.get_private(slot),
@@ -1120,6 +1328,23 @@ impl Checker {
         } else {
             0
         })
+    }
+
+    /// The type of an instantiation, or nil, and the depth of its evaluation.
+    #[inline]
+    pub(super) fn get_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
+        match self.frames.instantiations.get(key) {
+            Some(known) if known.0.is_some() => known,
+            _ => {
+                let slot = Instantiation(key, 0);
+                let t = self.get_private(slot);
+                let depth = match self.frames.values.place(slot.code()) {
+                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    _ => 0,
+                };
+                (t, depth)
+            }
+        }
     }
 
     /// Gives a fact its value, and gives back the value that the slot has
@@ -1156,8 +1381,8 @@ impl Checker {
     }
 
     /// As `set`, for a value that does not depend on what the running
-    /// computation has read: a new object that is made from the key of the
-    /// slot alone. It must hold no value that another slot has given.
+    /// computation has read, as a new object that is made from the key of the
+    /// slot alone.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
     pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
@@ -1242,7 +1467,12 @@ impl Checker {
     /// Go `signatureLinks.Get(node).resolvedSignature`.
     #[inline(always)]
     pub fn linked_signature(&self, node: Node) -> SignatureId {
-        self.get(NodeSignature(node))
+        let signature = self.get(NodeSignature(node));
+        if signature == self.resolving_signature {
+            // The marker of a resolution that runs now is no value.
+            lazy::touch();
+        }
+        signature
     }
 
     #[inline]

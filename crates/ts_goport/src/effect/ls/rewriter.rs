@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 
 use crate::ls::change::{self, LeadingTriviaOption, NodeOptions, TrailingTriviaOption};
 use crate::lsp::lsproto;

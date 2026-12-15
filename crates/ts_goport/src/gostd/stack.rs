@@ -14,7 +14,7 @@
 //! can then overflow the stack sooner than in Go, and the port stops with
 //! the Rust stack overflow message.
 
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 /// The stack size with no limit: the Go maximum (1e9 bytes), rounded up.
 const MAX_STACK_SIZE: usize = 1 << 30;

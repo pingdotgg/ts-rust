@@ -109,7 +109,6 @@ use crate::frontend::json::UnmarshalerFrom;
 use crate::frontend::json_ext::{self, AnyType, AnyValue};
 use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
-use crate::gostd::chan::{Receiver, SyncSender, sync_channel};
 use crate::gostd::context::{self, CancelCauseFunc, CancelFunc};
 use crate::gostd::errors;
 use crate::ipc;
@@ -118,6 +117,8 @@ use crate::lsp::lsproto::{ErrorCode, HasTextDocumentPosition, HasTextDocumentURI
 use crate::program::ls_program;
 use crate::project::logging::{self, Logger as _};
 use crate::project::{Snapshot, ata};
+use goport_cell::channel::{Receiver, SyncSender, sync_channel};
+use goport_cell::once::{LazyLock, OnceLock};
 use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -125,7 +126,7 @@ use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // PORT: Go mutexes do not poison.

@@ -206,7 +206,7 @@ pub struct MemberLayouts {
     named_members: Vec<NamedMembers>,
     answers: Vec<Answers>,
     origins: Vec<u32>,
-    places: FxHashMap<Name, u32>,
+    places: ClearMap<Name, u32>,
 }
 
 /// What all checkers of a store have together.
@@ -310,6 +310,20 @@ impl ResolvedMembers {
             }
         } else {
             list.into()
+        }
+    }
+
+    /// The properties as declared, also when all of them are made
+    /// (`make_all_members`).
+    #[must_use]
+    pub fn layout_properties(self) -> Properties {
+        let lazy = self.lazy_members();
+        if lazy.is_nil() {
+            return self.property_list().into();
+        }
+        Properties {
+            declared: lazy.layout().members().column(),
+            lazy,
         }
     }
 
@@ -753,17 +767,23 @@ impl Checker {
         if !bases.is_empty() {
             let mut places = std::mem::take(&mut self.member_layouts.places);
             places.clear();
-            places.extend(symbols.iter().map(|s| s.name()).zip(0..));
+            for (place, symbol) in (0..).zip(symbols.iter()) {
+                places.insert(symbol.name(), place);
+            }
             // Go `addInheritedMembers`.
             let mut add = |symbol: SymbolId, origin: u32| {
                 if self.is_static_private_identifier_property(symbol) {
                     return;
                 }
-                let place = *places.entry(symbol.name()).or_insert(symbols.len() as u32) as usize;
-                if place == symbols.len() {
+                let name = symbol.name();
+                let Some(place) = places.get(&name) else {
+                    places.insert(name, symbols.len() as u32);
                     symbols.push(symbol);
                     origins.push(origin);
-                } else if !symbols[place].flags().intersects(SymbolFlags::VALUE) {
+                    return;
+                };
+                let place = place as usize;
+                if !symbols[place].flags().intersects(SymbolFlags::VALUE) {
                     symbols[place] = symbol;
                     origins[place] = origin;
                 }

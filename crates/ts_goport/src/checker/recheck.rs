@@ -195,7 +195,7 @@ impl Checker {
         let kind = t.kind();
         if kind as u8 > TypeKind::UniqueESSymbol as u8 {
             test("base constraint", t.resolved_base_constraint(), |c, t| {
-                c.get_resolved_base_constraint(t, &[])
+                c.get_resolved_base_constraint(t)
             });
         }
         match kind {

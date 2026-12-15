@@ -49,16 +49,12 @@ impl std::hash::Hash for InferenceKey {
     }
 }
 
-// PORT: perf. The same words through an Fx mix, which is the hash that
-// `FxHashMap` computes for this key.
+// PORT: perf. Not `FxHasher`: on wasm32 only the low 15 bits of its hash are
+// good, so all keys of a larger table would go to one part of it.
 impl FlatKey for InferenceKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        use std::hash::Hasher;
-        let mut h = rustc_hash::FxHasher::default();
-        h.write_u64(self.ids_word());
-        h.write_u64(self.state_word());
-        h.finish()
+        mix(mix(self.ids_word()) ^ self.state_word())
     }
 }
 
@@ -70,6 +66,8 @@ impl FlatKey for InferenceKey {
 /// nothing is cleared between inferences.
 pub struct DefinitelyUnrelatedCache {
     slots: Box<[(u64, u64); Self::SLOTS]>,
+    /// The `lazy::changes` of the answers.
+    changes: u64,
 }
 
 impl DefinitelyUnrelatedCache {
@@ -101,155 +99,14 @@ impl Default for DefinitelyUnrelatedCache {
     fn default() -> Self {
         Self {
             slots: Box::new([(0, 0); Self::SLOTS]),
+            changes: lazy::changes(),
         }
     }
 }
 
-/// PORT: perf. Not in Go. `InferenceState::visited`, Go
-/// `map[InferenceKey]InferencePriority`. Open addressing with linear probing
-/// like `FlatMap`, but each slot keeps the generation that wrote it, and a
-/// slot of another generation is empty. So `clear` (Go `clear(n.visited)`,
-/// once per inference) starts a new generation and writes no slot. The
-/// pooled maps keep the slots of their largest inference: on T3 server a
-/// `FlatMap::clear` wrote 454 slots per inference for 5 keys on average.
-/// The map is never iterated, so its layout cannot change any output.
-pub struct InferenceVisitedMap {
-    /// Empty until the first insert; else a power of two.
-    slots: Box<[VisitedSlot]>,
-    /// Keys of the current generation.
-    used: usize,
-    /// Never 0: new slots have generation 0, so they are empty.
-    generation: u32,
-}
-
-#[derive(Clone, Copy, Default)]
-struct VisitedSlot {
-    key: InferenceKey,
-    value: InferencePriority,
-    generation: u32,
-}
-
-impl Default for InferenceVisitedMap {
-    fn default() -> Self {
-        Self {
-            slots: Box::default(),
-            used: 0,
-            generation: 1,
-        }
-    }
-}
-
-impl InferenceVisitedMap {
-    /// Slot count of the first allocation.
-    const MIN_SLOTS: usize = 8;
-
-    #[inline]
-    #[must_use]
-    pub fn get(&self, key: &InferenceKey) -> Option<InferencePriority> {
-        if self.used == 0 {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        loop {
-            let slot = &self.slots[i];
-            if slot.generation != self.generation {
-                return None;
-            }
-            if slot.key == *key {
-                return Some(slot.value);
-            }
-            i = (i + 1) & mask;
-        }
-    }
-
-    /// Inserts or overwrites. The table grows before it is half full.
-    #[inline]
-    pub fn insert(&mut self, key: InferenceKey, value: InferencePriority) {
-        let generation = self.generation;
-        if !self.slots.is_empty() {
-            let max_used = self.slots.len() / 2;
-            let mask = self.slots.len() - 1;
-            let mut i = (key.flat_hash() as usize) & mask;
-            loop {
-                let slot = &mut self.slots[i];
-                if slot.generation != generation {
-                    if self.used < max_used {
-                        *slot = VisitedSlot {
-                            key,
-                            value,
-                            generation,
-                        };
-                        self.used += 1;
-                        return;
-                    }
-                    break;
-                }
-                if slot.key == key {
-                    slot.value = value;
-                    return;
-                }
-                i = (i + 1) & mask;
-            }
-        }
-        // The key is absent and the table is empty or full to its load.
-        self.grow();
-        self.insert_absent(VisitedSlot {
-            key,
-            value,
-            generation,
-        });
-        self.used += 1;
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.used
-    }
-
-    /// Removes all keys: the slots of the old generation become empty.
-    #[inline]
-    pub fn clear(&mut self) {
-        if self.used == 0 {
-            return;
-        }
-        self.used = 0;
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            // After 2^32 - 1 clears, old slots would match a generation again.
-            self.slots.fill(VisitedSlot::default());
-            self.generation = 1;
-        }
-    }
-
-    /// Doubles the slot count and puts back the keys of this generation.
-    #[cold]
-    fn grow(&mut self) {
-        let len = (self.slots.len() * 2).max(Self::MIN_SLOTS);
-        let old = std::mem::replace(
-            &mut self.slots,
-            vec![VisitedSlot::default(); len].into_boxed_slice(),
-        );
-        for &slot in &*old {
-            if slot.generation == self.generation {
-                self.insert_absent(slot);
-            }
-        }
-    }
-
-    /// Writes a slot whose key is absent into the first empty slot of its
-    /// probe run. The caller keeps `used` and makes sure an empty slot exists.
-    #[inline]
-    fn insert_absent(&mut self, slot: VisitedSlot) {
-        let mask = self.slots.len() - 1;
-        let mut i = (slot.key.flat_hash() as usize) & mask;
-        while self.slots[i].generation == self.generation {
-            i = (i + 1) & mask;
-        }
-        self.slots[i] = slot;
-    }
-}
+/// `InferenceState::visited`, Go `map[InferenceKey]InferencePriority`. Go
+/// clears it once per inference.
+pub type InferenceVisitedMap = ClearMap<InferenceKey, InferencePriority>;
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
@@ -414,8 +271,9 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
+                // `invoke_once` has made the heights.
                 entry.steps =
-                    prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
+                    prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
             }
         }
         self.types.push(t);
@@ -720,8 +578,8 @@ impl Checker {
             target = self.get_actual_type_variable(target);
         }
         if target.flags().intersects(TypeFlags::TYPE_VARIABLE) {
-            // Skip inference if the source is "blocked", which is used by the language service to
             self.infer_memo.ask();
+            // Skip inference if the source is "blocked", which is used by the language service to
             // prevent inference on nodes currently being edited.
             if self.is_from_inference_blocked_source(source) {
                 return;
@@ -777,7 +635,7 @@ impl Checker {
                         };
                         if !candidates.contains(&candidate) {
                             inference.add_candidate(&self.inference_heap, candidate, contra);
-                            clear_cached_inferences(n.inferences);
+                            self.inference_changed(n);
                         }
                     }
                     if !n.priority.intersects(InferencePriority::RETURN_TYPE)
@@ -786,7 +644,7 @@ impl Checker {
                         && !self.is_type_parameter_at_top_level(n.original_target, target, 0)
                     {
                         inference.set_top_level(false);
-                        clear_cached_inferences(n.inferences);
+                        self.inference_changed(n);
                     }
                 }
                 {
@@ -1107,6 +965,11 @@ impl Checker {
             // PORT: perf. Each stack entry keeps its recursion ids, so the
             // deeply nested checks below compare ids instead of reading
             // every entry's type again (see `inference_stack_ids`).
+            if self.shared_rules.heights {
+                // The stacks compare the numbers of their types.
+                self.type_height(source);
+                self.type_height(target);
+            }
             let first = s.source_stack.set_ids.len();
             let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
             s.source_stack.push_ids(source, ids, first);
@@ -1116,13 +979,20 @@ impl Checker {
         }
         if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
             n.expanding_flags |= ExpandingFlags::SOURCE;
+        } else {
+            n.expanding_flags |= self.unsure_source(n.expanding_flags, &n.source_stack.types, 2);
         }
         if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
             n.expanding_flags |= ExpandingFlags::TARGET;
+        } else {
+            n.expanding_flags |= self.unsure_target(n.expanding_flags, &n.target_stack.types, 2);
         }
         let expanding_flags = n.expanding_flags;
-        if expanding_flags != ExpandingFlags::BOTH {
+        if !expanding_flags.contains(ExpandingFlags::BOTH) {
             self.infer_action(n, (key, action));
+            if expanding_flags.is_unsure() {
+                n.inference_priority = InferencePriority::UNSURE;
+            }
         } else {
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1137,6 +1007,15 @@ impl Checker {
             s.visited.insert(key, inference_priority);
             s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
         }
+    }
+
+    /// After a change of an inference of `n`. With other first creators, Go
+    /// would not infer here (`ExpandingFlags::is_unsure`).
+    fn inference_changed(&mut self, n: &InferenceState) {
+        if n.expanding_flags.is_unsure() {
+            self.first_decides();
+        }
+        clear_cached_inferences(n.inferences);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
@@ -1229,13 +1108,14 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                if t.id() >= last_type_id {
+                let id = t.number();
+                if id >= last_type_id {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last_type_id = t.id();
+                last_type_id = id;
             }
         }
         false
@@ -1509,6 +1389,7 @@ impl Checker {
             // so they live on the stack up to 16 and 8 entries.
             let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
             let mut inference_circularity = false;
+            let mut unsure = false;
             // First infer to types that are not naked type variables. For each source type we
             // track whether inferences were made from that particular type to some target with
             // equal priority (i.e. of equal quality) to what we would infer for a naked type
@@ -1528,6 +1409,7 @@ impl Checker {
                         }
                         inference_circularity = inference_circularity
                             || s.inference_priority == InferencePriority::CIRCULARITY;
+                        unsure |= s.inference_priority == InferencePriority::UNSURE;
                         s.inference_priority =
                             std::cmp::min(s.inference_priority, save_inference_priority);
                     }
@@ -1553,6 +1435,9 @@ impl Checker {
             // encountered above (meaning we explored the types fully), create a union of the source
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
+            if type_variable_count == 1 && unsure {
+                self.first_decides();
+            }
             if type_variable_count == 1 && !inference_circularity {
                 let mut unmatched: SmallVec<[TypeId; 8]> = SmallVec::new();
                 for (i, &s) in sources.iter().enumerate() {
@@ -1903,10 +1788,14 @@ impl Checker {
         // intersection properties that it reads were made and cached by the
         // first call, and the type resolutions under way are the same at
         // every call of one inference (a nested inference has its own
-        // state).
+        // state). It is not the same after a change of a value.
         let pair = (u64::from(source.bits()) << 32) | u64::from(target.bits());
         let generation = n.generation;
         let cache = n.definitely_unrelated.get_or_insert_with(Default::default);
+        if cache.changes != lazy::changes() {
+            cache.slots.fill((0, 0));
+            cache.changes = lazy::changes();
+        }
         let unrelated = match cache.get(pair, generation) {
             Some(unrelated) => unrelated,
             None => {
@@ -2486,7 +2375,7 @@ mod tests {
         (1..=count)
             .map(|id| {
                 let t = TypeId::alloc(heap);
-                t.set_id(id);
+                t.set_number(id);
                 t
             })
             .collect()
@@ -2637,13 +2526,13 @@ mod tests {
         let mut last = 0;
         for (&t, entry) in stack.types.iter().zip(&stack.entries) {
             if entry.id == probe {
-                if t.id() >= last {
+                if t.number() >= last {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last = t.id();
+                last = t.number();
             }
         }
         false
