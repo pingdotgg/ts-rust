@@ -1954,27 +1954,21 @@ impl Checker {
     // It is possible, though highly unlikely, for the deeply nested check to be true in a situation where a chain of
     // instantiations is not infinitely expanding. Effectively, we will generate a false positive when two types are
     // structurally equal to at least maxDepth levels, but unequal at some level beyond that.
-    // `OTHER_FIRST`: see `get_recursion_identity_from_target`.
-    pub fn is_deeply_nested_type<const OTHER_FIRST: bool>(
-        &mut self,
-        t: TypeId,
-        stack: &[TypeId],
-        max_depth: i32,
-    ) -> bool {
+    pub fn is_deeply_nested_type(&mut self, t: TypeId, stack: &[TypeId], max_depth: i32) -> bool {
         if stack.len() as i32 >= max_depth {
             let target = self.get_recursion_identity_target(t);
             if target.flags().intersects(TypeFlags::INTERSECTION) {
                 for t in target.types() {
-                    if self.is_deeply_nested_type::<OTHER_FIRST>(t, stack, max_depth) {
+                    if self.is_deeply_nested_type(t, stack, max_depth) {
                         return true;
                     }
                 }
             } else {
-                let identity = self.get_recursion_identity_from_target::<OTHER_FIRST>(target);
+                let identity = self.get_recursion_identity_from_target(target);
                 let mut count: i32 = 0;
                 let mut last_type_id = 0;
                 for &t in stack {
-                    if self.has_matching_recursion_identity::<OTHER_FIRST>(t, identity) {
+                    if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
                         let id = t.id();
@@ -2011,7 +2005,7 @@ impl Checker {
         {
             return RecursionKey::NONE;
         }
-        RecursionKey::new(Some(self.get_recursion_identity_from_target::<false>(t)))
+        RecursionKey::new(Some(self.get_recursion_identity_from_target(t)))
     }
 
     // PORT: perf. `is_deeply_nested_type` for the relater stacks, which keep
@@ -2055,7 +2049,7 @@ impl Checker {
                     }
                     return false;
                 }
-                let identity = self.get_recursion_identity_from_target::<false>(target);
+                let identity = self.get_recursion_identity_from_target(target);
                 // `NONE` when the identity has no key. Then no entry key
                 // matches it, and only the `NONE` entries can.
                 (identity, RecursionKey::new(Some(identity)))
@@ -2066,7 +2060,7 @@ impl Checker {
                 let matching = if entry_key != RecursionKey::NONE {
                     entry_key == key
                 } else {
-                    self.has_matching_recursion_identity::<false>(t, identity)
+                    self.has_matching_recursion_identity(t, identity)
                 };
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
@@ -2132,27 +2126,23 @@ impl Checker {
     // PORT: Go package functions `hasMatchingRecursionIdentity`,
     // `getRecursionIdentity` and `getRecursionIdentityTarget` reach the
     // checker through `t.checker`, so they are Checker methods here.
-    pub fn has_matching_recursion_identity<const OTHER_FIRST: bool>(
-        &mut self,
-        t: TypeId,
-        identity: RecursionId,
-    ) -> bool {
+    pub fn has_matching_recursion_identity(&mut self, t: TypeId, identity: RecursionId) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             for t in target.types() {
-                if self.has_matching_recursion_identity::<OTHER_FIRST>(t, identity) {
+                if self.has_matching_recursion_identity(t, identity) {
                     return true;
                 }
             }
             return false;
         }
-        self.get_recursion_identity_from_target::<OTHER_FIRST>(target) == identity
+        self.get_recursion_identity_from_target(target) == identity
     }
 
     // Go: checker/relater.go:810 getRecursionIdentity
     pub fn get_recursion_identity(&mut self, t: TypeId) -> RecursionId {
         let target = self.get_recursion_identity_target(t);
-        self.get_recursion_identity_from_target::<false>(target)
+        self.get_recursion_identity_from_target(target)
     }
 
     // Go: checker/relater.go:820 getRecursionIdentityTarget
@@ -2187,16 +2177,9 @@ impl Checker {
     // instantiations of that type have the same recursion identity. The default recursion identity is the object
     // identity of the type, meaning that every type is unique. Generally, types with constituents that could circularly
     // reference the type have a recursion identity that differs from the object identity.
-    // `OTHER_FIRST`: something else than a type node made each reference
-    // first, if it ever asked for it (`SharedRules::creators`).
-    pub fn get_recursion_identity_from_target<const OTHER_FIRST: bool>(
-        &self,
-        t: TypeId,
-    ) -> RecursionId {
+    pub fn get_recursion_identity_from_target(&self, t: TypeId) -> RecursionId {
         let flags = t.flags();
         let object_flags = t.object_flags();
-        let from_type_node = object_flags.intersects(ObjectFlags::FROM_TYPE_NODE)
-            && !(OTHER_FIRST && object_flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE));
         let symbol = t.symbol();
         // Object and array literals are known not to contain recursive references and don't need a recursion identity.
         if flags.intersects(TypeFlags::OBJECT) && !self.is_object_or_array_literal_type(t) {
@@ -2211,7 +2194,7 @@ impl Checker {
             if symbol.is_some()
                 && !(object_flags.intersects(ObjectFlags::ANONYMOUS)
                     && symbol.flags().intersects(SymbolFlags::CLASS))
-                && !from_type_node
+                && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE)
             {
                 // We track object types that have a symbol by that symbol (representing the origin of the type), but
                 // exclude the static sides of classes (since they share their symbols with the instance sides) and type
@@ -2219,7 +2202,7 @@ impl Checker {
                 // of generative recursion without first being instantiated).
                 return as_recursion_id(symbol);
             }
-            if self.is_tuple_type(t) && !from_type_node {
+            if self.is_tuple_type(t) && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE) {
                 return as_recursion_id(t.target());
             }
         }

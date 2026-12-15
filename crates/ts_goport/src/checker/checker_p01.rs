@@ -896,7 +896,8 @@ pub struct Checker {
     pub instantiation_count: u32,
     pub instantiation_stack: Vec<TypeId>,
     /// The greatest length of `instantiation_stack` in the instantiation that
-    /// is evaluated now, as if none was known (`SharedRules::limits`).
+    /// is evaluated now, as if none was known (`SharedRules::limits`). At
+    /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
@@ -1351,7 +1352,7 @@ impl Checker {
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
-            deepest_instantiation: 0,
+            deepest_instantiation: 100,
             conditional_constraint_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,

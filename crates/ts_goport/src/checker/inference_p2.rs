@@ -184,16 +184,18 @@ impl Checker {
         self.reverse_mapped_target_stack.push(target);
         let save_expanding_flags = self.reverse_expanding_flags;
         let source_stack = self.reverse_mapped_source_stack.clone();
-        if self.is_deeply_nested_type::<false>(source, &source_stack, 2) {
+        if self.is_deeply_nested_type(source, &source_stack, 2) {
             self.reverse_expanding_flags |= ExpandingFlags::SOURCE;
-        } else if self.creators_decide(source, &source_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::UNSURE_SOURCE;
+        } else {
+            let flags = self.reverse_expanding_flags;
+            self.reverse_expanding_flags = flags | self.unsure_source(flags, &source_stack, 2);
         }
         let target_stack = self.reverse_mapped_target_stack.clone();
-        if self.is_deeply_nested_type::<false>(target, &target_stack, 2) {
+        if self.is_deeply_nested_type(target, &target_stack, 2) {
             self.reverse_expanding_flags |= ExpandingFlags::TARGET;
-        } else if self.creators_decide(target, &target_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::UNSURE_TARGET;
+        } else {
+            let flags = self.reverse_expanding_flags;
+            self.reverse_expanding_flags = flags | self.unsure_target(flags, &target_stack, 2);
         }
         let mut t = TypeId::NIL;
         // The result stays in the cache, but the types around the first

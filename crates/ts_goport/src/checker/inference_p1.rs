@@ -1139,13 +1139,13 @@ impl Checker {
         }
         if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
             n.expanding_flags |= ExpandingFlags::SOURCE;
-        } else if self.creators_decide(source, &n.source_stack.types, 2) {
-            n.expanding_flags |= ExpandingFlags::UNSURE_SOURCE;
+        } else {
+            n.expanding_flags |= self.unsure_source(n.expanding_flags, &n.source_stack.types, 2);
         }
         if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
             n.expanding_flags |= ExpandingFlags::TARGET;
-        } else if self.creators_decide(target, &n.target_stack.types, 2) {
-            n.expanding_flags |= ExpandingFlags::UNSURE_TARGET;
+        } else {
+            n.expanding_flags |= self.unsure_target(n.expanding_flags, &n.target_stack.types, 2);
         }
         let expanding_flags = n.expanding_flags;
         if !expanding_flags.contains(ExpandingFlags::BOTH) {
@@ -1230,7 +1230,7 @@ impl Checker {
                 .iter()
                 .any(|&t| self.is_deeply_nested_inference_type(t, stack, max_depth));
         }
-        let identity = self.get_recursion_identity_from_target::<false>(target);
+        let identity = self.get_recursion_identity_from_target(target);
         let key = RecursionKey::new(Some(identity));
         self.inference_stack_scan_id(stack, identity, key, max_depth)
     }
@@ -1263,7 +1263,7 @@ impl Checker {
         for (i, &t) in stack.types.iter().enumerate() {
             let matching = match stack.entry_matches(i, key) {
                 Some(matching) => matching,
-                None => self.has_matching_recursion_identity::<false>(t, identity),
+                None => self.has_matching_recursion_identity(t, identity),
             };
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
@@ -1304,7 +1304,7 @@ impl Checker {
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::INDEXED_ACCESS)
         {
             // `t` is its own recursion identity target.
-            let key = RecursionKey::new(Some(self.get_recursion_identity_from_target::<false>(t)));
+            let key = RecursionKey::new(Some(self.get_recursion_identity_from_target(t)));
             return if key == RecursionKey::NONE {
                 StackIds::Unknown
             } else {
@@ -1356,9 +1356,7 @@ impl Checker {
             }
             break;
         }
-        let key = RecursionKey::new(Some(
-            self.get_recursion_identity_from_target::<false>(target),
-        ));
+        let key = RecursionKey::new(Some(self.get_recursion_identity_from_target(target)));
         if key == RecursionKey::NONE {
             return false;
         }

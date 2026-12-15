@@ -1529,8 +1529,11 @@ impl Checker {
             );
             if cached.is_some() {
                 // It follows the module kind of the first file that asked
-                // (checker.go:16057), and is `t` without a default.
-                if has_synthetic_default == (cached == t) {
+                // (checker.go:16057), and is `t` without a default. `any` is
+                // `t` in both cases.
+                if has_synthetic_default == (cached == t)
+                    && !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
+                {
                     self.first_decides();
                 }
                 return cached;

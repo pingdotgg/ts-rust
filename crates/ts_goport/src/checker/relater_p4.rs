@@ -723,8 +723,9 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
                     self.order_signs.nested_error |= report_errors;
-                } else if self.creators_decide(source, &rb.source_stack, 3) {
-                    rb.expanding_flags |= ExpandingFlags::UNSURE_SOURCE;
+                } else {
+                    rb.expanding_flags |=
+                        self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -739,8 +740,9 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
                     self.order_signs.nested_error |= report_errors;
-                } else if self.creators_decide(target, &rb.target_stack, 3) {
-                    rb.expanding_flags |= ExpandingFlags::UNSURE_TARGET;
+                } else {
+                    rb.expanding_flags |=
+                        self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)

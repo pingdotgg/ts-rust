@@ -1691,12 +1691,13 @@ impl Checker {
         {
             return t;
         }
-        if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
+        // PORT: Go tests for a depth of 100 here, which is the greatest
+        // `deepest_instantiation`.
+        if (self.instantiation_stack.len() >= self.deepest_instantiation
+            || self.instantiation_count >= 5_000_000)
+            && !self.instantiate_deeper()
+        {
             return self.instantiation_depth_limit(t);
-        }
-        if self.shared_rules.limits {
-            let depth = self.instantiation_stack.len() + 1;
-            self.deepest_instantiation = self.deepest_instantiation.max(depth);
         }
         let index = self.find_active_mapper(m);
         if index == -1 {

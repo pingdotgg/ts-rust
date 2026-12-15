@@ -42,6 +42,8 @@ impl ExpandingFlags {
     /// references had other first creators (`SharedRules::creators`).
     pub const UNSURE_SOURCE: ExpandingFlags = ExpandingFlags(4);
     pub const UNSURE_TARGET: ExpandingFlags = ExpandingFlags(8);
+    const ANY_SOURCE: ExpandingFlags = ExpandingFlags(1 | 4);
+    const ANY_TARGET: ExpandingFlags = ExpandingFlags(2 | 8);
 
     /// True when only the first creators decide if this is `BOTH`.
     #[inline]
@@ -72,23 +74,63 @@ impl From<TypeId> for Instantiation {
     }
 }
 
+/// The recursion identity of a type reference that something else than a type
+/// node made (relater.go:849 and 856): what it refers to.
+#[inline]
+fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
+    let flags = t.object_flags();
+    let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
+        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE);
+    if !flags.intersects(ObjectFlags::REFERENCE)
+        || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
+        || from_type_node
+    {
+        return None;
+    }
+    let symbol = t.symbol();
+    Some(if symbol.is_some() {
+        as_recursion_id(symbol)
+    } else {
+        as_recursion_id(t.target())
+    })
+}
+
 impl Checker {
     /// The start of an evaluation whose result is kept in `instantiations`.
     /// `end_instantiation` needs what it gives.
     #[inline]
     pub fn begin_instantiation(&mut self) -> usize {
+        if !self.shared_rules.limits {
+            return 100;
+        }
         let start = self.instantiation_stack.len();
         std::mem::replace(&mut self.deepest_instantiation, start)
+    }
+
+    /// The instantiation that starts is nested deeper than all others in the
+    /// evaluation that runs. False at a limit of Go (checker.go:22608).
+    #[cold]
+    #[inline(never)]
+    pub fn instantiate_deeper(&mut self) -> bool {
+        let depth = self.instantiation_stack.len();
+        if depth == 100 || self.instantiation_count >= 5_000_000 {
+            return false;
+        }
+        self.deepest_instantiation = depth + 1;
+        true
     }
 
     /// The end of the evaluation: `result` with the depth that it needed.
     #[inline]
     pub fn end_instantiation(&mut self, outer: usize, result: TypeId) -> Instantiation {
+        if !self.shared_rules.limits {
+            return result.into();
+        }
         let depth = self.deepest_instantiation - self.instantiation_stack.len();
         self.deepest_instantiation = self.deepest_instantiation.max(outer);
         Instantiation {
             result,
-            depth: depth.min(100) as u8,
+            depth: depth as u8,
         }
     }
 
@@ -98,20 +140,13 @@ impl Checker {
     #[inline]
     pub fn known_instantiation(&mut self, known: Instantiation) -> TypeId {
         if known.depth > 0 {
-            self.nest_instantiations(known.depth.into());
+            let depth = self.instantiation_stack.len() + usize::from(known.depth);
+            self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
+            if depth > 100 {
+                self.reach_limit();
+            }
         }
         known.result
-    }
-
-    /// `SharedRules::limits`: `levels` more instantiations are nested here.
-    #[cold]
-    #[inline(never)]
-    fn nest_instantiations(&mut self, levels: usize) {
-        let depth = self.instantiation_stack.len() + levels;
-        self.deepest_instantiation = self.deepest_instantiation.max(depth);
-        if depth > 100 {
-            self.reach_limit();
-        }
     }
 
     /// A limit decides a result here. A checker that knows more or less than
@@ -130,14 +165,84 @@ impl Checker {
         self.order_signs.decided |= self.shared_rules.creators;
     }
 
-    /// True when `is_deeply_nested_type` says no, but would say yes if no
-    /// type node had made the references in `stack` first. Go keeps only
-    /// what the first creator was (`FROM_TYPE_NODE`, relater.go:849 and 856).
+    /// After `is_deeply_nested_type` says no for the last source in `stack`.
+    /// `UNSURE_SOURCE` when it would say yes if no type node had made the
+    /// references first. Go keeps only what the first creator was
+    /// (`FROM_TYPE_NODE`, relater.go:849 and 856).
     #[inline(always)]
-    pub fn creators_decide(&mut self, t: TypeId, stack: &[TypeId], max_depth: i32) -> bool {
-        self.shared_rules.creators
-            && stack.len() as i32 >= max_depth
-            && self.is_deeply_nested_type::<true>(t, stack, max_depth)
+    pub fn unsure_source(
+        &mut self,
+        flags: ExpandingFlags,
+        stack: &[TypeId],
+        max_depth: usize,
+    ) -> ExpandingFlags {
+        if self.shared_rules.creators
+            && stack.len() >= max_depth
+            && !flags.intersects(ExpandingFlags::ANY_SOURCE)
+            && self.is_nested_with_other_creators(stack[stack.len() - 1], stack, max_depth)
+        {
+            return ExpandingFlags::UNSURE_SOURCE;
+        }
+        ExpandingFlags::NONE
+    }
+
+    /// `unsure_source` for the last target in `stack`.
+    #[inline(always)]
+    pub fn unsure_target(
+        &mut self,
+        flags: ExpandingFlags,
+        stack: &[TypeId],
+        max_depth: usize,
+    ) -> ExpandingFlags {
+        if self.shared_rules.creators
+            && stack.len() >= max_depth
+            && !flags.intersects(ExpandingFlags::ANY_TARGET)
+            && self.is_nested_with_other_creators(stack[stack.len() - 1], stack, max_depth)
+        {
+            return ExpandingFlags::UNSURE_TARGET;
+        }
+        ExpandingFlags::NONE
+    }
+
+    /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
+    /// type has the same recursion identity for each creator.
+    #[inline(never)]
+    fn is_nested_with_other_creators(
+        &mut self,
+        t: TypeId,
+        stack: &[TypeId],
+        max_depth: usize,
+    ) -> bool {
+        let target = self.get_recursion_identity_target(t);
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            return target
+                .types()
+                .into_iter()
+                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth));
+        }
+        let Some(origin) = origin_of_reference(target) else {
+            return false;
+        };
+        let mut count = 0;
+        let mut last_type_id = 0;
+        for &t in stack {
+            if self.has_origin(t, origin) {
+                count += usize::from(t.id() >= last_type_id);
+                last_type_id = t.id();
+            }
+        }
+        count >= max_depth
+    }
+
+    fn has_origin(&mut self, t: TypeId, origin: RecursionId) -> bool {
+        let target = self.get_recursion_identity_target(t);
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            return target
+                .types()
+                .into_iter()
+                .any(|t| self.has_origin(t, origin));
+        }
+        origin_of_reference(target) == Some(origin)
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is
