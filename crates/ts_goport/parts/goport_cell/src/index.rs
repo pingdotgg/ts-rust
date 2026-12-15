@@ -3,6 +3,7 @@
 use crate::fact::Fact;
 use crate::heap::{Bump, NIL, raw};
 use crate::list::Word;
+use crate::store_only::StoreOnly;
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,7 +42,7 @@ struct Directory {
     /// When other threads can have the table too.
     // PERF: `pages` and `len` are copies of the newest directory that this
     // thread knows, so a read is the same for a table of one thread.
-    shared: Option<Arc<Shared>>,
+    shared: StoreOnly<Arc<Shared>>,
 }
 
 /// What the threads that share a table have together.
@@ -82,7 +83,7 @@ impl<T: Word> IndexTable<T> {
         };
         Self {
             directory: Directory {
-                shared: Some(Arc::new(shared)),
+                shared: StoreOnly::new(true, || Arc::new(shared)),
                 ..Directory::default()
             },
             types: PhantomData,
@@ -147,7 +148,7 @@ impl Directory {
     #[cold]
     #[inline(never)]
     fn later_page(&self, number: u32) -> u32 {
-        if let Some(shared) = &self.shared {
+        if let Some(shared) = self.shared.get() {
             let newest = shared.newest.load(Ordering::Acquire);
             self.pages.set((newest >> 32) as u32);
             self.len.set(newest as u32);
@@ -174,7 +175,7 @@ impl Directory {
                 return page;
             }
         }
-        if let Some(shared) = &self.shared {
+        if let Some(shared) = self.shared.get() {
             return self.make_shared(shared, heap, number);
         }
         if number >= self.len.get() {

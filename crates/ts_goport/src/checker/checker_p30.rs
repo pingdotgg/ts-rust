@@ -1057,7 +1057,7 @@ impl Checker {
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
         }
-        self.end(frame);
+        self.end_known(frame, t.resolved_base_constraint());
         constraint
     }
 
@@ -1450,6 +1450,9 @@ impl Checker {
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
+        }
+        if self.leave_use(target, node_for_check_write_only) {
+            return;
         }
         self.add_reference_kinds(target, SymbolFlags::ALL);
     }

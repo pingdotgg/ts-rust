@@ -2676,8 +2676,11 @@ fn checker_count_of(
     size: impl FnOnce() -> crate::fast_mode::Size,
 ) -> usize {
     let mut checker_count: i64 = 4;
+    let store_threads = || crate::fast_mode::store_threads().filter(|_| crate::fast_mode::store());
     if single_threaded {
         checker_count = 1;
+    } else if let Some(threads) = store_threads() {
+        checker_count = threads as i64;
     } else if let Some(count) = checkers {
         checker_count = count;
     } else if crate::fast_mode::enabled() {
@@ -2741,6 +2744,8 @@ pub(crate) fn uses_store() -> bool {
         && options.no_emit.is_true()
         && !options.is_incremental()
         // These print or collect what each checker does.
+        && !options.diagnostics.is_true()
+        && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
         && crate::effect::rulerunner::enabled_options(options).is_none()
 }

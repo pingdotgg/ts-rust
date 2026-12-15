@@ -255,7 +255,7 @@ impl Checker {
             if resolved.is_some() && self.get(base_constructor_type).is_nil() {
                 return self.finish(frame, base_constructor_type, resolved);
             }
-            self.end(frame);
+            self.end_known(frame, base_constructor_type);
             if resolved.is_nil() {
                 return self.error_type;
             }
