@@ -72,6 +72,9 @@ goport_cell::heap_struct! {
     }
 }
 
+/// `signature` is behind the two mappers.
+const _: () = assert!(2 * MapperId::BYTES == 32);
+
 impl InferenceContextId {
     /// The bytes of a context with `count` inferences.
     pub(super) const fn bytes(count: usize) -> usize {
