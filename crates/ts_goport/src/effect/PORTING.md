@@ -1,13 +1,19 @@
 # Porting the Effect diagnostics
 
-`crates/ts_goport/src/effect` is a line-by-line port of Effect-TS/tsgo at
-the `@effect/tsgo@0.51.1` release commit
+`crates/ts_goport/src/effect` is a port of Effect-TS/tsgo at the
+`@effect/tsgo@0.51.1` release commit
 `47cb1ed7704aff44cacaa0f4d2ef24de990cba0e` (tag `@effect/tsgo@0.51.1`). The
 Go source is the clone `~/.explore/repos/Effect-TS__tsgo` (read-only, full
 history; its HEAD is not the tag, so read files with
 `git show 47cb1ed7:<path>` or from a checkout at the tag). Go package
-`internal/X` becomes `crate::effect::X`, and each Go file becomes one Rust
-file with the same base name (`effect_type.go` -> `effect_type.rs`).
+`internal/X` becomes `crate::effect::X`.
+
+The port gives the same diagnostics as Go: the same text, order and place,
+and the same quick fixes and refactors. It asks the checker for the same types
+in the same order where that can change an output. It does not copy the Go code
+line by line: what many Go files repeat is one table or one function here, as
+the sections below say. A file names its Go files at the top, and a function
+that has a Go function of another name has a `// Go:` comment.
 
 The main port contract is `crates/ts_goport/PORTING.md`. Read its "Names"
 and "Types" sections and follow them. This file adds the Effect rules.
@@ -17,17 +23,13 @@ and "Types" sections and follow them. This file adds the Effect rules.
 - Write only the files your task names. Do not edit `mod.rs` files, the
   checker, or another agent's files.
 - Do not run Cargo. Root builds and sends compile errors back.
-- Start every file with `use crate::prelude::*;` and
-  `use crate::effect::typeparser::*;` (rules also add
-  `use crate::effect::rule::*;`, `use crate::effect::etscore::*;` and
-  `use crate::effect::diag;`). Unused imports are allowed.
-- Run `rustfmt --edition 2024 <file>` on each file you wrote before you
-  finish.
-- Port every Go function and type in your files, in Go order, with the Go
-  logic intact. Keep Go comments that explain behavior. Do not simplify,
-  merge or improve. Skip `_test.go` files, and skip code that only
-  editor features use (quick fixes, refactors, completions, hover) unless a
-  diagnostic path calls it.
+- Rule files start with `use super::prelude::*;` (`rules/prelude.rs`), code
+  fixes and refactors with `use crate::effect::ls::prelude::*;`, and the type
+  parser with `use crate::effect::typeparser::*;` and `use crate::prelude::*;`.
+- Format with `cargo fmt --all`: a part of these files is compiled in the crate
+  `goport_core`, and `cargo fmt -p ts_goport` does not see them.
+- Port what a Go function does, not its lines. First look for a helper or a
+  table that has it already. Keep the order of the type queries.
 - If something cannot be ported, call `unported!("goName")` there. Never
   return a guessed value. List every `unported!` in your final answer.
 
@@ -114,65 +116,98 @@ The Go internals are at `~/.explore/repos/microsoft__TypeScript@673a5f17d713/tsc
 
 ## Type parser shape
 
-`effect/typeparser/mod.rs` defines `TypeParser<'c> { program, checker }` and
-`EffectLinks` (Go `EffectLinks`, one per checker). Read it first.
+`typeparser/mod.rs` defines `TypeParser<'c> { program, checker }`. Go
+`func (tp *TypeParser) FooBar(..)` is a method `foo_bar(&mut self, ..)`. A Go
+function that takes `tp` and maybe `c` takes only `tp` here: the checker is
+`tp.checker`.
 
-- Go `func (tp *TypeParser) FooBar(..) R` -> a method in an
-  `impl TypeParser<'_>` block in your file: `pub fn foo_bar(&mut self, ..) -> R`.
-  The checker is `self.checker`, the program `self.program`.
-- Go free functions that take `tp` (and maybe `c`) -> `pub fn foo(tp: &mut TypeParser<'_>, ..)`.
-  Drop the separate `c *checker.Checker` parameter: use `tp.checker`.
-  Go free functions that take only `c` -> `pub fn foo(c: &mut Checker, ..)`.
-- Go `Cached(&tp.links.Foo, key, func() V { .. })` ->
-  `cached!(self, foo, key, { .. })` (the macro is in `mod.rs`; the closure
-  body becomes a block that can use `self`). The large node caches
-  (`TypeAtLocation`, `ReferenceSymbol`, the effect context flags) use
-  `LinkStore` instead of hash maps, and their call sites spell out the
-  cache; the `EffectLinks` doc says why.
-- Go struct results: a Go `*T` result -> `Option<Rc<T>>`. A Go `[]*T` ->
-  `Vec<Rc<T>>`; a Go `[]T` -> `Vec<T>`. Every Go type and field is `pub`.
-  Go field names become snake case. Keep Go type names (an unexported Go
-  type `fooBar` becomes `pub struct FooBar`). The cache value types in
-  `EffectLinks` are fixed: define the types it names in the file that
-  defines them in Go, with exactly those names.
-- Go enums of `int` consts -> a Rust `enum` or `go_flags!` type with the Go
-  names, as the main contract describes.
+- **All results are plain data.** A result of the type parser is `Copy`: nodes,
+  types, symbols, `List`s and `&'static str`s in the heap of the checker. So no
+  rule has to clone or free one. `tp.text(..)`, `tp.concat(..)`, `tp.text_of(node)`
+  and `tp.type_text(t)` put a text there. Nil stands for Go nil.
+- **Nil is safe.** The kind of `Node::NIL` is `Unknown`, its getters give nil
+  or an empty list, and each question of the type parser says no for it. So test
+  the last thing that you need, not each step before it. `list.at(i)` gives nil
+  when the list is too short; `get(i)` and `[i]` panic.
+- **Kept answers** (`links.rs`). Go has one map for each `Cached` result. Here
+  one table maps a `LinkKey` (a `Topic`, what it is about, and one more thing) to
+  one number: `tp.kept(LinkKey::new(Topic::X, id, within), &mut |tp| ..)`, or
+  `tp.kept_some(..)` when there can be no answer. The answers for nearly each node
+  of a file (its type, its symbol, its Effect context) are in node tables.
+- **Modules** (`modules.rs`). A `Module` is known by what it exports. `tp.is_effect_api(node,
+  member!("map"))` asks if `node` is `Effect.map` by any name; `is_layer_api`,
+  `is_schema_api` and so on do the same for the other modules. `member!` makes a
+  static name that keeps its id.
+- **Types of Effect** (`effect_types.rs`). `EffectKind` lists what a type can be,
+  with one function `type_of_kind`. `tp.effect_type(t)` gives `Effect { a, e, r }`,
+  `tp.layer_type(t)`, `tp.stream_type(t)` and the others do the same.
+- **Classes** (`class_parent.rs`). `tp.class_parent(class, &CONTEXT_SERVICE)` finds
+  the parts of `class A extends Context.Service<A>()("A")`. A new maker is one
+  static `ClassMaker`.
+- **Flows** (`piping_flow.rs`). A `PipingFlow` is a start and `Step`s: one step is
+  one function that a value goes through, in `pipe(..)`, `x.pipe(..)`, a call, or
+  a call with the data first. `tp.step_calls(step, 1, member!("map"))` asks what a
+  step calls.
+- **Node lists** (`node_order.rs`). A file is walked once. `nodes_of` gives its
+  nodes of some kinds in the order of Go `ForEachChild`, `nodes_popped` in the
+  order of a Go walk with a stack. A walk of a small part of a file uses
+  `for_each_child`.
+- `syntax.rs` has the short questions on syntax that many rules ask, and
+  `helpers.rs` the texts and the safe forms of checker calls.
 
 ## Rules shape
 
-`effect/rule.rs` defines `Rule` and `RuleContext` (Go `rule.Context`; the
-Rust name avoids the Go `context.Context` port, `Context`). Read it first.
-Each Go rule file `internal/rules/foo_bar.go` defines `var FooBar = rule.Rule{..}`.
-Port it as `pub static FOO_BAR: Rule = Rule { .., run: run_foo_bar };` plus
-`fn run_foo_bar(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>` (the Go
-`Run` closure body). `Codes` becomes a `&[i32]` list of the literal message
-codes (see `crates/ts_goport/src/diagnostics/effect_catalog.rs`).
-`SupportedEffect` becomes `&["v3", "v4"]`. `DefaultSeverity:
-etscore.SeverityError` becomes `Severity::Error`.
+A Go rule file has a walk of its own. Here a `Rule` (`rule.rs`) is data: its name,
+its severity, its codes, the version of Effect that it is for (`only`) and a
+`Check`. The check says what the rule looks at, and has one function for one
+node, one step or one file:
 
-- Go `ctx.Checker` -> `ctx.tp.checker` (a `&mut Checker`), Go
-  `ctx.TypeParser` -> `ctx.tp`, `ctx.SourceFile` -> `ctx.source_file`,
-  `ctx.Options` -> `ctx.options`, `ctx.Program` -> `ctx.program`.
-- `ctx.NewDiagnostic(sf, loc, msg, related, args...)` ->
-  `ctx.new_diagnostic(sf, loc, diag::Msg, related_vec, vec![args..])`.
-- Go analysis helpers that rules export for quick fixes
-  (`AnalyzeFloatingEffect` and similar) stay `pub fn` with the type parser
-  as the first parameter: `pub fn analyze_floating_effect(tp: &mut TypeParser<'_>, sf: Node)`.
-  Drop Go's separate `c *checker.Checker` parameter; use `tp.checker`.
-- Skip code that only quick fixes use (`internal/fixables`), but keep any
-  helper the rule's own `Run` reaches.
-- PERF (effperf4): a walk of the whole file reads `tp.node_order(sf)`
-  (`typeparser/node_order.rs`), not `for_each_child`. The order holds the
-  file's nodes in Go `ForEachChild` pre-order, built once per file. Go's
-  recursive walk becomes a loop over `nodes()`, or `walk_preorder` with
-  `Walk::SkipChildren` where Go returns before `ForEachChild`. Go's stack
-  and queue walks keep their pushes and pops on node order indexes
-  (`children(i)`). Each rule still runs alone and visits the same nodes in
-  the same order, so its checker queries keep Go's order. Walks of a
-  subtree (a callback body, a heritage clause) keep `for_each_child`.
-  The type parser's own file walks (the effect context, piping flows,
-  expected and real types) keep `for_each_child`: the order saved less than
-  0.3 percent there.
+- `Nodes(kinds, f)`: each node of these kinds, in the order of Go `ForEachChild`.
+- `Popped(kinds, f)`: the same for a Go walk with a stack.
+- `Outermost(kinds, f)`: as `Popped`, but not inside a node for which `f` gave true.
+- `Steps(f)`: each step of the flows.
+- `Innermost { .. }`: from the inside to the outside; a find hides the nodes
+  around it.
+- `File(f)`: once for a file, for what does not fit.
+
+The runner has the loops. `rules::ALL` has the order of Go `rules.All`, and each
+rule runs alone on a file, one after the other: do not mix them, as the order of
+the type queries can change what the checker says.
+
+- `ctx.report_node(node, diag::X, &[..])` is Go `ctx.NewDiagnostic` at
+  `ctx.GetErrorRange(node)`; `report` takes a range, and `report_related` takes
+  related information too.
+- What a rule finds and its code fix needs is a function of its own
+  (`unsafe_constructor(tp, call)`), and both call it.
+- Rules that differ only in names are rows of one table with one body:
+  `globals.rs` (the globals and new promises), `module_imports.rs`,
+  `schema_sync.rs`, `effect_catch.rs`, `effect_in_failure.rs`,
+  `redundant_error_step.rs`. Rules that say "a step calls `X`, it could be `Y`" give
+  a `Renamed` or a `Replaced`, and their code fix is one line (`Fix::Rename`,
+  `Fix::Replace`).
+
+## Code fixes and refactors
+
+`ls/action.rs` has `Fixable` and `Refactor`, which are data as a `Rule` is: a
+`Fix` says what the fix looks at, as `Check` does. The function asks
+`ctx.touches(node)` last, after the questions on types: Go looks at all places of
+the file, and a type query can change the texts of later ones. `ctx.action(title,
+&mut |tracker| ..)` adds the edit. `ls/rewriter.rs` has the edits and the calls that
+many of them make (`access`, `call`).
+
+## Options
+
+`etscore.rs` has the options of the plugin. The texts of a config are interned, so
+the options hold `&'static str`.
+
+- `Switch` and `SWITCHES` are the options that are on or off, and `NameList` and
+  `NAME_LISTS` the ones that are a list of names. A new one is one line in each.
+- `OverrideOptions` are the options that the root and an override can both set,
+  with one reader and one writer. A file has a list of references to the ones that
+  count for it (`ResolvedEffectPluginOptions`); the last one that sets an option
+  wins. Nothing is copied for a file.
+- `DirectiveSet` (`directives.rs`) is the list of the comments of a file and which
+  ones had an effect.
 
 ## API stability rules (0.51.1)
 
@@ -188,17 +223,20 @@ surfaces, signatures and substitution, provenance, child boundaries, filters).
 of the same names. `checker_integration.rs` is the Effect-owned Go shim
 `shim/checker/integration.go` (cached-field peeks such as
 `GetResolvedMembersOfTypeIfMaterialized`); call it as
-`checker_integration::foo(c, ..)`.
+`known::foo(c, ..)`.
 
-- Go `apiStabilityAnalysis` keeps `tp`. Here a session lives across rule
-  calls that also use the type parser, so analysis methods take
-  `tp: &mut TypeParser<'_>`. The safety scan holds `a: &mut
-  ApiStabilityAnalysis` (Go `s.a`).
-- Go `*apiStabilityCarrier` is an interned index (`ApiStabilityCarrierId`, 0
-  is nil). Go `apiStabilitySubstitution` holds `Option<Rc<frame>>`.
-- Go map iteration order is random. Session and finding maps are
-  `FxIndexMap` (insertion order); Go sorts exports, member table keys and
-  dependencies, and the port sorts them the same way with Go byte order
+- The state of an analysis is `ApiStabilitySession` (Go `apiStabilityAnalysis`).
+  It lives across rule calls that also use the type parser, so its methods take
+  `tp: &mut TypeParser<'_>`. The safety scan is a part of it (Go `s.a`).
+- A `LinkTable` maps each question to one number, a tag is a number in
+  `EffectLinks::tags`, a surface is a range of such numbers, and a list of
+  substitutions is the number of its first `Frame` (0 is none; equal lists have
+  the same number). So a session has no owned parts.
+- One surface is open at a time (`ApiStabilitySession::open`): a Go collector
+  gets the surface to write to, here each collector adds to the open one.
+- Go map iteration order is random. The port visits tags and surfaces in the order
+  in which they were found; Go sorts exports, member table keys and dependencies,
+  and the port sorts them the same way with Go byte order
   (`scanner_util::compare_go_strings`).
 - `materialized_value_symbol_links` (the only `value_symbol_links` read) reads
   with a method that gives the symbol its id, as Go
@@ -208,15 +246,9 @@ of the same names. `checker_integration.rs` is the Effect-owned Go shim
   `typeAliasLinks`, `sourceFileLinks`, `aliasSymbolLinks`) are `core.LinkStore`
   maps in Go (TypeScript-Go `internal/checker/checker.go:678-702`), which give
   no ids. The port gives none there either, as Go.
-- A surface clones its findings map where Go copies a struct that shares
-  the map. Go never writes a shared map, so results are the same.
-- The allow lists (`allowedUnstableApis`, `allowedExperimentalApis`, root
-  and `overrides`, strict string arrays) are `Option<Vec<String>>`: Go
-  writes a root `[]` to build info, and its `cloneEffectOptions` (through
-  `extends`) drops it (`configraw.rs` maps `Some([])` to `None` there).
-- Go `omittedArgumentDefaults` fills one `args` slice that its binding frame
-  shares; the port makes one frame per default from the filled prefix. No
-  frame outlives its scan, so the views are the same.
+- The lists `allowedUnstableApis` and `allowedExperimentalApis` can be absent or
+  empty: Go writes a root `[]` to build info, and its `cloneEffectOptions`
+  (through `extends`) drops it (`configraw.rs`, `empty_to_nil`).
 - Dead Go branches are left out with a note: the `IndexSignature` case of
   `typeNodeMentionsReplacedParameter` and of `collectDeclarationProvenance`
   (an index signature has function-like data, so an earlier branch takes it).

@@ -130,7 +130,7 @@ impl Checker {
             };
             self.carry_type_variable_flags(result, &type_arguments);
             let slot = self.end_instantiation(outer, key);
-            self.set(slot, result)
+            self.set_final(slot, result)
         }
     }
 

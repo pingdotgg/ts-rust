@@ -955,13 +955,10 @@ impl Checker {
                 if reduced_type.is_some() {
                     return reduced_type;
                 }
-                let frame = self.begin();
+                let slot = t.as_union_type().resolved_reduced_type();
+                let frame = self.begin_fact(slot);
                 let reduced_type = self.get_reduced_union_type(t);
-                return self.finish(
-                    frame,
-                    t.as_union_type().resolved_reduced_type(),
-                    reduced_type,
-                );
+                return self.finish(frame, slot, reduced_type);
             }
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             let mut reduced = self.get(ReducedIntersection(t));
