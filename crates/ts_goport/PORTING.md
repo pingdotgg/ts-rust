@@ -218,269 +218,77 @@ new field that few values set goes in the box.
   `contra_candidates()` give Go's lists from either, and Go's nil lists
   while there is no candidate.
 
-## AST (owned by ast/node.rs, ast/fields.rs, ast/misc.rs, ast/utilities_*)
+## AST (owned by ast/)
 
-Go reads the AST without a context. So do we: `crate::core::prog()` returns
-the current `&'static GoProgram` of the thread (see Threads). `Node`
-methods reach the AST through it.
-- `node.Kind` -> `n.kind() -> SyntaxKind`; `node.Flags` -> `n.flags() -> NodeFlags`
-  (Go flags: parser flags plus binder-added flags); `node.Parent` ->
-  `n.parent() -> Node`; `node.Pos()`/`End()`/`Loc` -> `n.pos() -> i32`,
-  `n.end() -> i32`, `n.loc() -> TextRange` (Go `core.TextRange`, defined in
-  node.rs with `pos()`/`end()`/`len()`).
-- `ast.GetSourceFileOfNode(n)` -> `get_source_file_of_node(n) -> Node`.
-  File data: `n.go_file() -> FileRef<GoFile>` (any node);
-  `file.AsSourceFile().X` for Go SourceFile fields -> `source_file_info(file).x`
-  (parser/program fields, `program::SourceFileInfo`) or
-  `file_bind_data(file).x` (binder fields, `core::FileBindData`). Text:
-  `file.Text()` -> `source_file_text(file) -> &'static str`,
-  `file.FileName()` -> `source_file_file_name(file) -> &'static str`.
-- File data guards (lsshells M3b): a published file is static (never
-  freed) or a freeable file version (`ast/file_version.rs`), so the file
-  data accessors return a `FileRef<T>` guard, not a `&'static T`:
-  `ast::go_file`, `try_go_file`, `source_file_info`, `file_bind_data`,
-  `FlowNodeId::get_flow`, `source_file_diagnostics`,
-  `source_file_js_diagnostics`, `source_file_jsdoc_diagnostics`,
-  `source_file_bind_diagnostics`,
-  `source_file_ecma_line_map`, `get_ecma_line_starts`,
-  `source_file_get_name_table`, `source_file_get_position_map`,
-  `source_file_get_declaration_map`, `get_pragma_from_source_file`. It
-  derefs to the data; `as_static()` gives the `&'static` borrow of a static
-  file. A guard keeps its file version alive, so read the fields you need
-  and let it go; copy or clone to keep a value. Hot readers use a closure
-  (`ast::with_go_file(id, |g| ..)`, `with_published_store` in `ast/store.rs`),
-  which pins the version for the read only. A slice of a freeable file's
-  data is a handle that reads at each use (`NodeSlice::from_file_imports`,
-  `from_file_js_doc`). A read of a dead file version panics ("file version
-  N is released"); it never reads another file.
-- Binder data (Go fields set by the binder on nodes): `n.symbol()`,
-  `n.local_symbol()`, `n.locals()`, `n.flow_node_data().flow_node`... use
-  `n.bind() -> NodeBindData` (a copy) and its fields; Go `node.Symbol()` ->
-  `n.symbol()`, `node.Locals()` -> `n.locals()`, `node.LocalSymbol()` ->
-  `n.local_symbol()`, `node.FlowNodeData().FlowNode` -> `n.flow_node()`,
-  `EndFlowNode`/`ReturnFlowNode` -> `n.end_flow_node()`/`n.return_flow_node()`.
-  Flow data: `f.get_flow() -> FileRef<FlowNode>`.
-- Go field access through `As*()`: `node.AsBinaryExpression().OperatorToken`
-  -> `n.operator_token()`. One accessor per Go field name, generated in
-  `ast/fields.rs`, that works for every kind that has that field (panics on
-  other kinds). Return types: node field -> `Node`; `*NodeList` ->
-  `NodeList`; `*ModifierList` -> `ModifierList`; `string` -> `&'static str`;
-  `Kind` -> `SyntaxKind`; flags -> their flag type; bool -> bool.
-  Name clashes with Go `Node` methods of the same name (`Name()`, `Body()`,
-  `Type()`, `Expression()`, `Initializer()`, `Text()`, `Arguments()`,
-  `Parameters()`, `Members()`, `Statements()`, `TypeArguments()`,
-  `TypeParameters()`, `Elements()`, `Properties()`, `ModuleSpecifier()`,
-  `ImportClause()`, `Label()`, `QuestionToken()`, `PostfixToken()`, ...):
-  the Go method wins (in node.rs; returns nil instead of panicking on kinds
-  without it); fields.rs does not generate a clashing name. Go methods that
-  return `[]*Node` (`Arguments()`, `Parameters()`, `Members()`,
-  `Statements()`, `Elements()`, `Properties()`, `TypeArguments()`,
-  `TypeParameters()`, `ModifierNodes()`, ...) return `NodeSlice` (Copy;
-  `len()`, `is_empty()`, `get(i) -> Node`, `iter()`, `first()`, `last()`,
-  `to_vec()`; empty when nil). `NodeList` has `.nodes() -> NodeSlice`,
-  `pos()`, `end()`, `loc()`, `has_trailing_comma()`, `is_nil()`.
-  `ModifierList` has `.nodes()`, `.modifier_flags()`, `is_nil()`.
-- `NodeList`, `ModifierList` and `NodeSlice` are Copy handles defined in
-  `ast/node.rs`. Node data holds a list field as a 4-byte index into the
-  list table of its owner (`astdata::NodeList`, astshrink1); read it with
-  `list_of!` or `data_list`, not in place. A list of a static store points
-  at its `StaticList` (it lives for the process); the parser's list and the
-  same list read from node data are one list, like the Go pointer. A list
-  of synthetic data is an index into the thread's synthetic arena
-  (`SyntheticList`), so it is valid only on the thread that made it, like a
-  synthetic `Node`. A list of a store that owns its nodes (a freeable
-  parse, lsshells M3c) is a `StoreList` handle (file and list table entry),
-  read at each use; it is valid on any thread while its file version lives,
-  and its `list_ptr` address can repeat after the version is freed, so keep
-  that address only for keys of one request. Equality is Go pointer
-  equality.
-- Node factory (`c.factory.NewX`) is unported for now: `unported!("NewX")`.
-- Go `ast.IsX(node)` predicates -> `is_x(n)` free functions.
-- Node data reads are scoped, because a thread owns its synthetic nodes
-  and frees them when its program is released (`ast/synthetic.rs`). Read
-  a field with `by_data!`, `with_data!` or `with_ast_data(n, |d| ...)`,
-  and a list field with `list_of!` or `modifiers_of!` (`list_by_data!` in
-  `node.rs`). Nothing returns a reference into node data. Only the data of
-  a static parse is `&'static` (`static_ast_node`); a node that a freeable
-  parse owns (lsshells M3c) is read in a scope like a synthetic node
-  (`with_scoped_ast_node` holds it, `read_scoped_ast_node` reads a field;
-  the body of `with_data!` must not make or change nodes of the store of
-  the node). The binder, which binds parsed nodes only, loads the data
-  once with `parsed_node_data` for the `_in` reads (`data_accessor!`); it
-  gives `LoadedData`, `None` for an owned node, and then an `_in` read reads
-  the node again. `Node::bind()` returns the binder data by value, and the
-  text of a synthetic node or an owned node is interned (`Name`; an owned
-  node of a published file keeps it per thread in `JOINED_TEXT`).
-- Synthetic node owners (`ast/synthetic.rs`): on the language server
-  dispatch thread, each program version owns the synthetic nodes, lists
-  and data writes made while it is current, and its release frees them
-  (`open_synthetic_owner`, `free_synthetic_owner`). A freed handle panics
-  on read and is never given to another node. Code whose synthetic nodes
-  a cache keeps across program versions (token cache, lazy JSDoc, parses,
-  files published outside a program) opens `enter_base_synthetic_owner()`
-  so they belong to the thread. `GOPORT_SYNTHETIC_OWNERS=0` turns owners
-  off.
-- Print scopes (n1free): Go `getNodeBuilder` returns `release`
-  (`Factory.ReleaseArenas`), which the to-string entries of
-  `checker/printer.go` defer. Here those entries open a `PrintScope`
-  (`checker/printer_impl.rs`): the checker's to-string factory
-  (`NodeFactory::set_print_owned`) puts its nodes and lists in the print
-  owner of the thread, and the end of the outermost scope frees them in
-  place (a later read panics), with their emit records, idToSymbol
-  entries, fake scope records and the nil-key serialized types. A store
-  in the serialized type cache under an enclosing declaration pins the
-  call: its nodes go to the current owner. `GOPORT_N1=0` turns print
-  scopes off. Go N' also releases the arenas of the emitter's per-file
-  emit context (here `program_emit::SpareMemory`) and of the hover and
-  signature help display builders; the port keeps those nodes with their
-  thread or program version (PORT notes at each site).
-- Store columns and the other registry tables of a published file are read
-  through one file lookup, `file_block` in `ast/store.rs` (AST node records
-  step 3). Each published file id has one block (`FileBlock`: kinds,
-  records, kids and a `BlockFile` with the node column, facts, root,
-  foreign parents, links, and the store and `GoFile` of a static
-  publish), in a
-  static array for ids below 2^16 (`FILE_BLOCKS`, one cache line per
-  entry) and in chunks made on demand above (`HIGH_BLOCKS`, read in a cold
-  block that calls the empty `high_block_path`). So the first program, a
-  later program (`tsc -b`, watch, an edited file) and the node shell of a
-  freeable version read the same way: a hot node read is two dependent
-  loads, and has no call. The block of a freeable version is its node
-  shell (records and kids in a pooled block, step 4; kinds and foreign
-  parents leaked; no node column when its store owns its nodes; no link
-  column), so its header and child reads are block reads, and its node
-  data reads read the pinned version (`static_store_node`,
-  `with_scoped_store_node`). A read of the store or the `GoFile` of a
-  node shell reads the pinned version out of line
-  (`with_published_store`, `try_with_go_file`); `static_go_file` gives
-  `None` there. A new per-slot column goes into a record or kids word (the
-  kind column is the one exception, see "Node records"); a new per-file
-  table goes into `BlockFile`. Keep the fast paths free of
-  calls: a call there made `Node::parent` go out of line (AST node records
-  step 2b). A node shell has no link column, so `frozen_store_children`
-  gives `None` and the caller reads the node data.
-- Node records (AST node records plan steps 1 to 4 and astmem1 P3,
-  `ast/store.rs`).
-  Each store slot has one 24-byte `NodeRecord` (`flags`, `bind`, `loc`
-  and `up`), a `SyntaxKind` in the kind column (`FileStore::kinds`)
-  and one 16-byte `NodeKids` (the U4 and C2 child ids,
-  and a word with the U1 name of an identifier or the U1 (b) modifier
-  bits of any other slot). They replace the header, kind, name, modifier
-  bit, child and resolved columns. `up` of a node slot holds the parent
-  code (0 nil, slot + 1 for a parent in the store, the top bit and an
-  index into the store's foreign parent table for any other parent) and
-  the Go symbol; `up` of the nil slot or an alias slot holds its target.
-  `bind` is 32 bits: the low half of the flow node (always in the same
-  file), or with `BIND_EXTRA` (bit 31) the index + 1 of the node's
-  `NodeBindExtra` (flow node, local symbol, locals, next container, end
-  and return flow nodes) in `GoFile::node_bind`. About 6% of the slots
-  have extras (locals containers, exported declarations, function-like
-  nodes), so the flow read of every other node is one load. The record
-  flags are the parser flags, and after the bind also the binder-added
-  bits (`BINDER_ADDED_FLAGS`), so `parser_flags(mask)` stays exact for a
-  mask without them, and the parser flags of a published file are the
-  ones in its `GoFile`. The record bits (`SOURCE_FILE_ROOT`,
-  `TEXT_IS_KEYWORD`, `NO_NODE`) are bits 29 to 31 of `flags`: Go
-  `NodeFlags` ends at bit 28. `NodeRecord::flags` masks them, and a parse
-  flags write checks that no Go flag is in them (`checked_flags`). The
-  node column (`FileStore::nodes`, `BlockFile`) holds a `NodeData<'static>`
-  for each node slot, not a whole `astdata::Node` (astmem1 P1): the kind
-  is in the kind column and the header in the record, so no read needs
-  the rest. `NodeData<'a>` is a tag and a reference (16 bytes), as Go's
-  `nodeData` interface word; a static parse moves the data struct into the
-  AST arena (`alloc_store_slot`, astchunks2), as Go's typed arenas. Owned
-  versions and synthetic nodes keep the boxed form, `BoxedData` (same
-  tags and layout, so `BoxedData::view` is a copy). The node reads
-  (`static_ast_node`, `frozen_store_ast_node`) give `NodeData<'static>`.
-  The words are atomics that the reads load
-  with `Relaxed`. The parse writes them through `get_mut`; after the
-  publish only the bind writes a record (symbol, added flags, `bind`),
-  through a shared ref, before any other thread reads its binder fields.
-  It ORs its bits into `flags`, which `NodeRecord::header` reads, and
-  writes the high half of `up`, whose low half `header` reads; `header`
-  reads each word once, so it never mixes the halves of one word. A live
-  bind writes the records while it binds, as Go writes the node
-  (`binder::NodeBindRecords`, `ast::BindRecords`, bindonce2), and keeps the
-  other fields in extras entries that the install moves into the
-  `GoFile`. A bind into a file arena writes its arena's symbol ids, and
-  `BoundFile::remap` moves the records that got a symbol. A bind that is
-  not installed (a panic, or a parallel bind that is dropped) sets the
-  records back on drop (`BindRecords::reset`), so a serial bind of the
-  file finds them as the parse left them. A lib bind snapshot load hands
-  the compact form (`NodeBindParts`), which the lib bind blob keeps, and
-  its install writes the records (`bind_store_records`).
-  The kind is a plain `SyntaxKind` column, not a record word (step 4): a
-  pooled block takes another file's records through a shared ref, so a
-  record word must be an atomic, and safe Rust has no cheap `u16` to
-  `SyntaxKind`. An `AtomicU16` kind read through a 512-entry table cost
-  `goport -p` +1.3% to +2.1% instructions against step 7, and a
-  `transmute` of the atomic load (not allowed here) still +0.6% to
-  +1.1%; `SyntaxKind::try_from` is a 351-case switch until late in LLVM's
-  pipeline, so the inliner left it or `frozen_store_kind` out of line at
-  thousands of call sites (+3% to +7.6%). The column costs 2 bytes per
-  slot. A node shell has a plain column too, which it leaks
-  (`plain_kinds`): shells with equal kinds share one, and each file gets
-  one. A later version with new kinds gets one only while those of later
-  versions stay in 4 MiB (`LATER_KINDS_BUDGET`, edleak1); past that, its
-  kinds go in an atomic column of its pooled block
-  (`BlockFile::shell_kinds`), read through one cold call
-  (`FileBlock::kind`). Before the budget a long editor session leaked
-  about 0.4 columns per edit; with every shell pooled, a 400-edit
-  query-core session cost +4.2% instructions. A new per-slot field of the hot reads goes into a record or kids
-  word, not a new column. Debug builds check the records and kids against
-  the node data at freeze (`debug_check_kids`), and each parent write
-  against its stored form.
-- Pooled node blocks and the owner check (AST node records step 4,
-  `BlockPool` in `ast/store.rs`). The node shell of a freeable version
-  copies its records and kids into a pooled block (a leaked block of
-  records and kids, 40 bytes per slot, with room for about 1/8 more slots
-  and 64 more). The version gives the block back when it dies; it waits
-  in a quarantine until 2 more pin releases (`pin_epoch`: program
-  releases, and lease releases that free a parse, below), then a
-  later node shell of a size it fits (`len` to `2 * len + 64` slots) takes
-  it. In a language server with no lease release between the edits, the
-  version that dies in the release of edit N gives its block to the
-  version of edit N + 3. `bind` of the nil slot
-  holds the owner (the file id), written at the publish. A read that
-  finds another owner panics with "file version N is released", as a read
-  of a dead version's store does. With debug assertions every
-  `file_block` read checks it. A release build checks it
-  (`check_block_owner`) in the binder field reads (`frozen_owned_record`:
-  the symbol, the flags, the `bind` word with the flow node and the
-  extras index, `frozen_store_bind_and_file`, `frozen_store_any_symbol`)
-  and in the bind (`bind_records`, `bind_store_records`), the one writer
-  of a published record.
-  The check is one load of the nil slot record, a compare and a branch:
-  `goport -p` 0.0% to +0.2% instructions, the editor long sessions +0.06%
-  to +0.15% (ownercheck1, R147 reviewer option 2; the flags read is about
-  two thirds of it). The hot header and kids reads (kind, parent, loc, child ids,
-  name, modifier flags) are not checked in a release build (they are
-  about 6 instructions). So a stale read of those gives the values of
-  that node while its block waits, and the new owner's data after a
-  reuse, never undefined behavior. A plain kind column is never reused,
-  so a stale kind read gives the old kind. A node shell with no leaked
-  node column and no foreign parents takes the `BlockFile` of its pooled
-  block (edleak1 part 2), and each shell that takes the block sets its
-  facts and root (`node_shell`). So after a reuse a stale read of the
-  pooled kinds (past the budget), of the facts (`block_resolve_slot`,
-  `frozen_store_facts`) or of the root (`frozen_source_file_of_node`)
-  gives the new owner's value too. Reads of the version's store,
-  `GoFile`, extras, flow, node data and lists panic. Every holder of a node of a version
-  holds the version, so a correct reader never sees a reuse. No standing
-  run has debug assertions: the protected tests run `--release`
-  (`build-goport-tests.sh`), and the corpus, editor and oracle runs use
-  release bins. So those runs find a missed holder only through the
-  release checks (the binder field reads above and the reads that
-  panic). A debug test build (`cargo test` without `--release`) also
-  checks each header and kids read. This is the owner check that the R141
-  reviewer asked for before any step that reuses records: it replaces step
-  2's tripwire (`freeable_version_owns_its_lists_and_a_stale_read_panics`
-  reads the old values inside the quarantine), and
-  `edited_file_blocks_wait_two_releases_then_get_reused` and
-  `pooled_node_blocks_wait_two_releases_and_check_their_owner` check the
-  panic after a reuse, in both builds for the binder field reads. The
-  extras and flow nodes of a node shell stay in its `GoFile` (step 6
-  moves them into pooled blocks).
+Go reads the syntax tree with plain field reads. So do we. A `Node` is a
+4-byte handle of an object in the compiler heap (`goport_cell::heap`), and
+a field read is one load. It needs no context, no guard and no lock, and
+all threads can read all nodes. `ast/mod.rs` lists the modules. The comment
+at the top of each module has the details.
+
+- The object is a header (kind, flags, parent, pos, end, id) and one 4-byte
+  slot for each field of the kind. A parsed node and a node of a factory
+  have this one form. `tools/ts_ast_codegen` makes the layouts, the
+  accessors, and the `new_*` and `update_*` functions
+  (`ast/ast_generated.rs`). Do not edit that file by hand.
+- Names: `node.Kind` -> `n.kind()`, `node.Flags` -> `n.flags()`,
+  `node.Parent` -> `n.parent()`, `node.Pos()`, `End()`, `Loc` -> `n.pos()`,
+  `n.end()`, `n.loc()`. `node.AsBinaryExpression().OperatorToken` ->
+  `n.operator_token()`: one accessor for each Go field name, for all kinds
+  that have the field. `ast.IsX(node)` -> `is_x(n)`. When a Go `Node`
+  method and a field have the same name (`Name()`, `Body()`, `Type()`), the
+  accessor is the method.
+- Nil: `Node::NIL` is 0. A read of a nil node, or of a field that the kind
+  does not have, gives zero, nil or an empty list. Go panics there. When
+  Go's panic is expected output, test the kind first and call
+  `go_node_as_panic(n, "Block")`. A write of a field that the kind does not
+  have panics.
+- Lists: `NodeList`, `ModifierList` and `NodeSlice` are `Copy` handles too,
+  and deref to `[Node]`. A loop over a list borrows nothing, so do not copy
+  a list to a `Vec` for it. A nil list is not the same as an empty list
+  (`is_nil()`), as in Go. Two handles are equal when they are the same list
+  (Go pointer equality).
+- Text: `n.text()` gives a `&'static str`. The text of an identifier is an
+  interned `Name`. To compare it, use `n.text_is(&name)` or two
+  `n.text_name()`: this compares handles and reads no text.
+  `known!("prototype")` is the constant name of a text that is in
+  `known_names.in`.
+- Binder fields: `n.symbol()`, `n.local_symbol()`, `n.locals()`,
+  `n.next_container()`, `n.flow_node()`, `n.end_flow_node()`,
+  `n.return_flow_node()`. The binder writes them into the node
+  (`n.set_symbol(..)`), as in Go. A setter is for the parser, the binder
+  and the few places where Go writes a field of a finished node. Every
+  other change makes a new node (`update_*`).
+- Flow nodes (`ast/flow.rs`): `FlowNodeId` is a handle with `flags()`,
+  `node()`, `antecedent()` and `antecedents()`. A flow node has only the
+  words of its kind.
+- File data: `get_source_file_of_node(n)` gives the SourceFile node.
+  `source_file(file)` gives its data (Go `*ast.SourceFile`),
+  `source_file_info(file)` what the parser set, and `file_bind_data(file)`
+  what the binder set. They give a guard (`FileRef`) that keeps the file.
+  For a small read, `with_source_file(file, |f| ..)` is faster. A parsed
+  file has data only after `ParsedFile::register`. A diagnostic reads the
+  name of its file when it is made. So before the registration, make it with
+  a nil file, and give it the file later (`Diagnostic::set_file`).
+- Keys of maps: when the memory of a node is freed, a new node can get its
+  handle. So a map that can live longer than its nodes has `n.id()` as the
+  key. The process gives an id only once. `LinkStore<Node, _>` does this.
+- Order: handles and ids depend on the timing of the threads, so `Node` has
+  no `Ord`. A sort or a hash loop that reaches output uses positions, paths
+  or an index, never a handle or an id.
+- Memory: a parsed file owns its nodes, its binder data and its caches (see
+  "Program"). Every other node belongs to the memory that was current when
+  the factory made it: an emit, a to-string call of the checker, a scope, a
+  program version of the language server, or the thread (`ast/heaps.rs`).
+  **A table that lives longer than such a memory must not keep one of its
+  nodes.** A freed handle does not panic: it reads zeros or another node.
+- To-string calls: Go `getNodeBuilder` returns `release`, and its callers
+  defer it. Here the entries of `checker/printer_impl.rs` open a print scope
+  (`enter_print_scope`), and the end of the outermost scope frees the nodes
+  of the call. A call that puts one of its nodes in a cache, or returns one,
+  keeps them all with `pin_print_scope()`.
+- Walks: `n.for_each_child(|c| ..)` and `n.iter_children()` give the
+  children in Go's order. `NodeVisitor` (`ast/visitor.rs`) is Go's visitor.
 
 ## Program (owned by program.rs)
 
@@ -1337,11 +1145,11 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   iterates a set in random order). On T3 Code apps/web after a contracts
   change (327,661 references), the loading thread's own work in the change
   loop went from about 29 ms to about 16 ms.
-- Transformers return factory (synthetic) SourceFiles. `source_file_info`
-  and the printer's identifier set map one to the parsed file with the same
-  path (Go `copyFrom`). `get_ecma_line_starts` caches its line map by node,
-  because all synthetic nodes share one file index. Read fields that the
-  transforms set with `source_file_parser_fields`.
+- Transformers return factory SourceFiles. A SourceFile that a factory
+  makes from another one shares its `SourceFileInfo` (Go `copyFrom`), so
+  every `source_file_*` function works for both. A transform writes to the
+  fields with `update_source_file_info`. A read of a factory SourceFile
+  takes a global lock, so do not do it for each node.
 
 ## Release builds
 
@@ -1473,9 +1281,8 @@ Not tested:
 
 ## Style
 
-- No `unsafe`. No new dependencies beyond these: `bumpalo` (the AST arena
-  in `ast/store.rs`) and the optional `tikv-jemallocator` (feature
-  `jemalloc`). Lints are relaxed crate-wide; still write clean Rust.
+- No `unsafe` outside `parts/goport_cell` (the compiler heap). No new
+  dependencies. Lints are relaxed crate-wide; still write clean Rust.
 - Keep a `// Go: file.go:LINE funcName` comment above each ported function.
 - Use `#[allow]` sparingly; do not add crate attributes.
 
