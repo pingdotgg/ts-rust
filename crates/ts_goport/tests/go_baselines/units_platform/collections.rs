@@ -5,7 +5,7 @@
 //! those types with the operations the port uses:
 //! - `OrderedMap` is `IndexMap`: `Set` is `insert` (keeps the first
 //!   position), `Delete` is `shift_remove` (keeps the order), `Clone` is
-//!   `clone`, `UnmarshalJSONFrom` is `frontend/json_indexmap.rs`.
+//!   `clone`, `UnmarshalJSONFrom` is `frontend/json_map.rs`.
 //! - `OrderedSet` is `IndexSet` (`Delete` is `shift_remove`).
 //! - `SyncMap` is a `RefCell` map on one thread; a Go nil value is `None`.
 //! - Go `testing.AllocsPerRun(...) < 10` in the `WithSizeHint` tests: the

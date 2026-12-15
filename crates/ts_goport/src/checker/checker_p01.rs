@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::checker_p34::SettledAnswers;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -70,6 +71,11 @@ pub struct ContextualInfo {
     pub node: Node,
     pub t: TypeId,
     pub is_cache: bool,
+    /// PERF, not in Go: the answers of a cached entry that can be given
+    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    pub is_settled: bool,
+    pub is_const_context: Option<bool>,
+    pub apparent_type: TypeId,
 }
 
 // InferenceContextInfo
@@ -650,12 +656,6 @@ pub type GlobalSymbolFn = Rc<dyn Fn(&mut Checker) -> SymbolId>;
 pub type GlobalTypesFn = Rc<dyn Fn(&mut Checker) -> Vec<TypeId>>;
 /// Go `func(*Type) bool`.
 pub type TypeTestFn = Rc<dyn Fn(&mut Checker, TypeId) -> bool>;
-/// Go `func(*ast.Node) bool`.
-pub type NodeTestFn = Rc<dyn Fn(&mut Checker, Node) -> bool>;
-/// Go `func(location, name, meaning, nameNotFoundMessage, isUse, excludeGlobals) *ast.Symbol`.
-/// A nil Go message is `None` (see `NameNotFound`).
-pub type ResolveNameFn =
-    Rc<dyn Fn(&mut Checker, Node, Name, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
 /// Go `func(*ast.Symbol, *ast.Symbol) int`.
 pub type CompareSymbolsFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolId) -> i32>;
 /// Go `func([]*ast.Symbol, []*ast.Symbol) int`.
@@ -673,23 +673,6 @@ fn nil_global_symbol_fn() -> GlobalSymbolFn {
 
 fn nil_type_test_fn() -> TypeTestFn {
     Rc::new(|_: &mut Checker, _: TypeId| -> bool { panic!("call of nil func") })
-}
-
-fn nil_node_test_fn() -> NodeTestFn {
-    Rc::new(|_: &mut Checker, _: Node| -> bool { panic!("call of nil func") })
-}
-
-fn nil_resolve_name_fn() -> ResolveNameFn {
-    Rc::new(
-        |_: &mut Checker,
-         _: Node,
-         _: Name,
-         _: SymbolFlags,
-         _: Option<NameNotFound>,
-         _: bool,
-         _: bool|
-         -> SymbolId { panic!("call of nil func") },
-    )
 }
 
 fn nil_compare_symbols_fn() -> CompareSymbolsFn {
@@ -974,8 +957,6 @@ pub struct Checker {
     pub global_this_symbol: SymbolId,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
-    pub resolve_name: ResolveNameFn,
-    pub resolve_name_for_symbol_suggestion: ResolveNameFn,
     /// PORT: port-only memo of the spelling suggestion from the globals
     /// table, by name id and meaning (`get_suggestion_for_symbol_name_lookup`),
     /// with the `merge_version` from before its scan. Read and filled only
@@ -1125,13 +1106,32 @@ pub struct Checker {
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
+    /// The count at the start of the `get_type_of_expression` that runs now, or -1.
+    pub flow_count_reader: i32,
     pub flow_type_cache: FxHashMap<Node, TypeId>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
+    /// PORT: has no reachable flow node with the bit of this checker.
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
+    /// The bit of this checker in the flow nodes (`ast/flow.rs`).
+    pub(crate) flow_bit: FlowFlags,
+    /// The number of `get_effects_signature` calls that look for a signature.
+    pub(crate) effects_lookups: u32,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
+    /// PERF, not in Go: the type of a callee, and whether its check can start
+    /// a flow analysis (see `Checker::check_callee`).
+    pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
+    /// PERF, not in Go: the type of a property (type, name) of a contextual type.
+    pub(crate) settled_property_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the union of a type and `undefined`.
+    pub(crate) settled_optional_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the number of contextual types that were asked for.
+    pub(crate) contextual_type_reads: u64,
     pub contextual_infos: Vec<ContextualInfo>,
+    /// PERF, not in Go: the cached entry that the last change of
+    /// `contextual_infos` popped, or the zero value.
+    pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
     pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
@@ -1208,7 +1208,6 @@ pub struct Checker {
     // PORT: Go field `couldContainTypeVariables` is the `#[inline]` method
     // `Checker::could_contain_type_variables` (fnfields.rs), not a stored fn.
     pub is_string_index_signature_only_type: TypeTestFn,
-    pub mark_node_assignments: NodeTestFn,
     pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
@@ -1237,7 +1236,7 @@ pub struct Checker {
     pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
-    /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
+    /// The index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
@@ -1331,6 +1330,8 @@ impl Checker {
         let compiler_options = &program.options;
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
         let file_index_map = create_file_index_map(&files);
+        let links = crate::checker::links::Links::default();
+        let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
             program,
@@ -1431,8 +1432,6 @@ impl Checker {
             global_this_symbol: SymbolId::NIL,
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
-            resolve_name: nil_resolve_name_fn(),
-            resolve_name_for_symbol_suggestion: nil_resolve_name_fn(),
             global_spelling_suggestions: FxHashMap::default(),
             globals_complete: false,
             tuple_types: CacheKeyMap::default(),
@@ -1448,7 +1447,7 @@ impl Checker {
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
-            links: Default::default(),
+            links,
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
             context_free_types: FxHashMap::default(),
@@ -1561,13 +1560,21 @@ impl Checker {
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
+            flow_count_reader: -1,
             flow_type_cache: FxHashMap::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
+            flow_bit,
+            effects_lookups: 0,
             flow_node_post_super: FxHashMap::default(),
             renamed_binding_elements_in_types: Vec::new(),
+            settled_callees: Default::default(),
+            settled_property_types: Default::default(),
+            settled_optional_types: Default::default(),
+            contextual_type_reads: 0,
             contextual_infos: Vec::new(),
+            popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),
             awaited_type_stack: Vec::new(),
             reverse_mapped_source_stack: Vec::new(),
@@ -1637,7 +1644,6 @@ impl Checker {
             is_primitive_or_object_or_empty_type: nil_type_test_fn(),
             contains_missing_type: nil_type_test_fn(),
             is_string_index_signature_only_type: nil_type_test_fn(),
-            mark_node_assignments: nil_node_test_fn(),
             compare_types_assignable: nil_type_comparer(),
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
@@ -1710,50 +1716,6 @@ impl Checker {
         global_this_symbol.set_exports(globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
-        // PORT: Go stores the bound method `resolver.Resolve`. The resolver is
-        // moved into the closure, which forwards the checker.
-        let resolver = c.create_name_resolver();
-        c.resolve_name = Rc::new(
-            move |c: &mut Checker,
-                  location: Node,
-                  name: Name,
-                  meaning: SymbolFlags,
-                  name_not_found_message: Option<NameNotFound>,
-                  is_use: bool,
-                  exclude_globals: bool|
-                  -> SymbolId {
-                resolver.resolve(
-                    c,
-                    location,
-                    name,
-                    meaning,
-                    name_not_found_message,
-                    is_use,
-                    exclude_globals,
-                )
-            },
-        );
-        let suggestion_resolver = c.create_name_resolver_for_suggestion();
-        c.resolve_name_for_symbol_suggestion = Rc::new(
-            move |c: &mut Checker,
-                  location: Node,
-                  name: Name,
-                  meaning: SymbolFlags,
-                  name_not_found_message: Option<NameNotFound>,
-                  is_use: bool,
-                  exclude_globals: bool|
-                  -> SymbolId {
-                suggestion_resolver.resolve(
-                    c,
-                    location,
-                    name,
-                    meaning,
-                    name_not_found_message,
-                    is_use,
-                    exclude_globals,
-                )
-            },
-        );
         c.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
         c.auto_type =
             c.new_intrinsic_type_ex(TypeFlags::ANY, "any", ObjectFlags::NON_INFERRABLE_TYPE);

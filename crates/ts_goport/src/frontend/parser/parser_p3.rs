@@ -156,7 +156,7 @@ impl<'a> Parser<'a> {
         let result = self
             .factory
             .new_type_reference_node(type_name, type_arguments);
-        self.finish_node(result, pos)
+        self.finish_node_with_id(result, pos)
     }
 
     // Go: parser/parser.go:2950 parseEntityNameOfTypeReference

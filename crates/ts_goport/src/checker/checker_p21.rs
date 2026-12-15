@@ -42,7 +42,17 @@ impl Checker {
         {
             return t;
         }
-        self.get_union_type(&[t, missing_or_undefined])
+        if is_property {
+            return self.get_union_type(&[t, missing_or_undefined]);
+        }
+        // PERF: `check_identifier` asks for this at most references to a variable.
+        let key = (t.bits(), 0);
+        if let Some(optional_type) = self.settled_optional_types.get(key) {
+            return optional_type;
+        }
+        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
+        self.settled_optional_types.put(key, optional_type);
+        optional_type
     }
 
     // Go: checker/checker.go:19086 getNullableType
@@ -206,8 +216,6 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            // constvar1: `ConstTypeVariableMemo`.
-            self.const_type_variable_memo.mark += 1;
             for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
@@ -245,6 +253,8 @@ impl Checker {
                 return -1;
             }
             if resolution.target == target && resolution.property_name == property_name {
+                // constvar1: `ConstTypeVariableMemo`.
+                self.const_type_variable_memo.mark += 1;
                 return i;
             }
             i -= 1;
@@ -591,7 +601,7 @@ impl Checker {
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && self
                         .find_module_symbol_links(t_symbol)
-                        .type_only_export_star(name.text())
+                        .type_only_export_star(name)
                         .is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
@@ -901,8 +911,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
-    pub fn get_applicable_index_info_for_name(&mut self, t: TypeId, name: &str) -> IndexInfoId {
-        if is_late_bound_name(name) {
+    pub fn get_applicable_index_info_for_name(
+        &mut self,
+        t: TypeId,
+        name: TableKey<'_>,
+    ) -> IndexInfoId {
+        if is_late_bound_name(name.text()) {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);
         }
@@ -929,13 +943,16 @@ impl Checker {
         if ends.is_none() {
             return self.find_applicable_index_info_worker(index_infos, key_type, None);
         }
+        // `is_type_assignable_to` does the same with a fresh literal.
+        let key_type = if self.is_fresh_literal_type(key_type) {
+            key_type.as_literal_type().regular_type()
+        } else {
+            key_type
+        };
         let key = (index_infos.bits(), key_type);
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
-        // Fast mode does not keep the counts of `template_literal_rejects`,
-        // so it tests the text ends here.
-        let ends = ends.filter(|_| crate::fast_mode::enabled());
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
         if info.is_nil() || info.key_type() != self.unknown_type {
             self.applicable_index_infos.insert(key, info);
@@ -960,9 +977,11 @@ impl Checker {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
-                && self.is_applicable_index_type(key_type, info_key_type)
-            {
+                continue;
+            }
+            let is_rejected = ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.count_template_failure(key_type, info_key_type, RelationKind::Assignable);
+            if !is_rejected && self.is_applicable_index_type(key_type, info_key_type) {
                 applicable_infos.push(info);
             }
         }

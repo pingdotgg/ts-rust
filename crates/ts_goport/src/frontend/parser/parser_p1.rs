@@ -188,6 +188,8 @@ pub struct Parser<'a> {
     pub has_decorated_parameter: bool,
     /// `SourceFileInfo::has_enum_declaration`
     pub has_enum_declaration: bool,
+    /// `SourceFileInfo::export_statements`
+    pub export_statements: usize,
     /// `SourceFileInfo::has_arguments_identifier`
     pub has_arguments_identifier: bool,
 
@@ -240,6 +242,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
         has_enum_declaration: false,
+        export_statements: 0,
         has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
@@ -416,7 +419,8 @@ impl<'a> Parser<'a> {
         if let Some(first) = statements.nodes().first() {
             self.validate_json_value(first.expression());
         }
-        let info = self.finish_source_file(node, false);
+        let mut info = self.finish_source_file(node, false);
+        self.move_diagnostics(node, &mut info);
         (node, info)
     }
 
@@ -747,11 +751,24 @@ impl<'a> Parser<'a> {
             }
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
-        if is_in_js_file(node) {
-            info.js_diagnostics =
-                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
-        }
+        self.move_diagnostics(root, &mut info);
         (root, info)
+    }
+
+    /// The last step of a parse: gives `info` the vectors that a second
+    /// `finish_source_file` still needs. Go does it in `finishSourceFile`,
+    /// which shares the slices.
+    fn move_diagnostics(&mut self, root: Node, info: &mut SourceFileInfo) {
+        use std::mem::take;
+        let attach = |diagnostics: Vec<Diagnostic>| {
+            attach_file_to_diagnostics(diagnostics, root, &self.opts.file_name)
+        };
+        info.diagnostics = attach(self.diagnostics.diagnostics.take());
+        info.jsdoc_diagnostics = attach(take(&mut self.jsdoc_diagnostics));
+        if self.is_javascript() {
+            info.js_diagnostics = attach(take(&mut self.js_diagnostics));
+        }
+        info.reparsed_clones = take(&mut self.reparsed_clones);
     }
 
     // Go: parser.go:466 finishSourceFile
@@ -765,6 +782,7 @@ impl<'a> Parser<'a> {
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
             has_enum_declaration: self.has_enum_declaration,
+            export_statements: self.export_statements,
             has_arguments_identifier: self.has_arguments_identifier,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
@@ -775,17 +793,11 @@ impl<'a> Parser<'a> {
             ..SourceFileInfo::default()
         };
         self.process_pragmas_into_fields(&mut info);
-        let diagnostics = self.diagnostics.diagnostics.borrow().clone();
-        let file_name = &self.opts.file_name;
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
-        info.jsdoc_diagnostics =
-            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
             compare_node_positions(*a, *b)
         });
-        info.reparsed_clones = self.reparsed_clones.clone();
         set_external_module_indicator(root, &mut info, self.opts.external_module_indicator_options);
         info
     }
