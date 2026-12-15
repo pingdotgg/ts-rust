@@ -505,6 +505,15 @@ fn the_tables_match_std_on_one_thread() {
         assert_eq!(table.publish(index, 9), other);
         std.insert(index, other);
     }
+    let copy = table.copy();
+    table.set(1, 77);
+    for (&index, &value) in &std {
+        assert_eq!(copy.get(index), value);
+        assert_eq!(
+            copy.get(index + 64),
+            std.get(&(index + 64)).copied().unwrap_or(0)
+        );
+    }
 }
 
 /// `same` can use the set that calls it.

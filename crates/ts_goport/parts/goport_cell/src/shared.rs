@@ -51,14 +51,16 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::sync::{Mutex, PoisonError};
 
-/// log2 of the shards. A thread that needs a shard while another one makes
-/// its larger array waits, so an array must be a small part of the table.
-/// Miri runs few entries, so it has 2 shards, which grow more often.
-const SHARD_BITS: u32 = if cfg!(miri) { 1 } else { 4 };
+/// log2 of the shards. A thread that inserts into a shard waits while another
+/// thread makes its larger array, so an array must be a small part of the
+/// table. When 16 threads insert 3 million entries in 0.5 seconds, each one
+/// waits about 11 ms with 16 shards and 4 ms with 64. Miri runs few entries,
+/// so it has 2 shards, which grow more often.
+const SHARD_BITS: u32 = if cfg!(miri) { 1 } else { 6 };
 const SHARDS: usize = 1 << SHARD_BITS;
 
 /// The home slots of the first array of a shard.
-const FIRST_PRIVATE: u32 = 16;
+const FIRST_PRIVATE: u32 = 8;
 const FIRST_SHARED: u32 = if cfg!(miri) { 2 } else { 64 };
 
 /// A slot of `HandleSet` is `hash << 32 | handle`, and 0 when it is empty.
@@ -236,10 +238,10 @@ impl Shards {
     fn count<const WIDE: bool>(&self, s: usize, array: Array, at: u32) {
         let limit = (3 << 30) >> array.shift();
         let used = if self.shared {
-            // PERF: from 4096 home slots on, only the entries in each 16th
+            // PERF: from 1024 home slots on, only the entries in each 16th
             // slot count, for 16 each. So the threads do not wait for each
             // other at the counter.
-            let step = if limit < 3072 { 1 } else { 16 };
+            let step = if limit < 768 { 1 } else { 16 };
             let i = (at - array.slots()) / units(width::<WIDE>());
             if !i.is_multiple_of(step) {
                 return;

@@ -84,6 +84,25 @@ impl<T: Word> RecordTable<T> {
         self.pages.set(index, value.to_bits());
     }
 
+    /// A private table with the same entries.
+    #[must_use]
+    pub fn copy(&self) -> Self {
+        let copy = Self::private();
+        let pages = self.pages.directory.load(Relaxed) as u32;
+        for first in (0..pages).map(|place| place * PAGE_LEN) {
+            if self.pages.find(first) == NIL {
+                continue;
+            }
+            for index in first..=first + (PAGE_LEN - 1) {
+                let value = self.get(index);
+                if value.to_bits() != NIL {
+                    copy.set(index, value);
+                }
+            }
+        }
+        copy
+    }
+
     /// The entry of `index` as a fact, for `commit`.
     ///
     /// # Panics

@@ -414,6 +414,14 @@ fn threads(entries: &[u32]) {
             "HandleSet",
             mixed(n, &HandleSet::shared(), set_find, set_insert),
         );
+        // It does not read the object, as `HMap`.
+        let time = mixed(
+            n,
+            &HandleSet::<Thing>::shared(),
+            |t, k| t.find(k.handle, |_| true).bits(),
+            |t, k, thing| t.insert(k.handle, |_| true, thing).bits(),
+        );
+        show("HandleSet, key only", time);
         let time = mixed(
             n,
             &PairMap::<u32>::shared(),
@@ -530,33 +538,29 @@ fn memory(n: u32) {
 /// Keeps the functions of `uses` in the program.
 fn keep_uses() {
     let heap = Bump::new();
-    let thing = make(
-        &heap,
-        Key {
-            number: 1,
-            handle: 1,
-        },
-    );
-    let (set, pairs, table) = (
-        HandleSet::private(),
-        PairMap::private(),
-        RecordTable::private(),
-    );
+    let n = black_box(1);
+    let key = Key {
+        number: n,
+        handle: n,
+    };
+    let thing = make(&heap, key);
+    let (set, pairs) = (HandleSet::private(), PairMap::private());
+    let table = RecordTable::private();
     let (mut index, mut map, mut old) = (HashIndex::new(), HMap::new(), map::PairMap::new());
-    uses::handle_set_insert(&set, 1, thing);
-    uses::hash_index_add(&mut index, 1, thing);
-    uses::hmap_insert(&mut map, 1, thing);
-    uses::pair_map_insert(&pairs, 1, 1, 1);
-    uses::old_pair_map_insert(&mut old, 1, 1, 1);
-    uses::record_table_publish(&table, 1, thing);
+    uses::handle_set_insert(&set, n, thing);
+    uses::hash_index_add(&mut index, n, thing);
+    uses::hmap_insert(&mut map, n, thing);
+    uses::pair_map_insert(&pairs, n, n, n);
+    uses::old_pair_map_insert(&mut old, n, n, n);
+    uses::record_table_publish(&table, n, thing);
     black_box((
-        uses::handle_set_find(&set, 1),
-        uses::handle_set_key_find(&set, 1),
-        uses::hash_index_find(&index, 1),
-        uses::hmap_get(&map, 1),
-        uses::pair_map_get(&pairs, 1, 1),
-        uses::old_pair_map_get(&old, 1, 1),
-        uses::record_table_get(&table, 1),
+        uses::handle_set_find(&set, n),
+        uses::handle_set_key_find(&set, n),
+        uses::hash_index_find(&index, n),
+        uses::hmap_get(&map, n),
+        uses::pair_map_get(&pairs, n, n),
+        uses::old_pair_map_get(&old, n, n),
+        uses::record_table_get(&table, n),
     ));
 }
 
