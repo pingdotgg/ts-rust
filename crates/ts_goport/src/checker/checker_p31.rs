@@ -220,11 +220,15 @@ impl Checker {
             type_id: t,
         });
         // PORT: Go has a flag for a type whose base is computed or in work.
-        // Here the base of a type without one is the type itself.
+        // Here the base of a type without one is the type itself. Only the API
+        // reads the flag, and it never uses a store.
         let mut base = self.get(slot);
         if base.is_some() {
             self.infer_memo.read(t.bits());
         } else {
+            if !self.has_frames() {
+                t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
+            }
             let frame = self.begin();
             self.show_record(slot, t, t.bits());
             base = self.compute_single_base_for_non_augmenting_subtype(t, target);
