@@ -1416,9 +1416,8 @@ impl Checker {
                 } else {
                     ObjectFlags::NONE
                 };
-                t.set_object_flags(
-                    t.object_flags() | ObjectFlags::IS_UNIFORM_ENUM_COMPUTED | uniform,
-                );
+                let known = ObjectFlags::IS_UNIFORM_ENUM_COMPUTED | uniform;
+                t.add_object_flags(known, self.has_frames());
             }
             return t.object_flags().intersects(ObjectFlags::IS_UNIFORM_ENUM);
         }

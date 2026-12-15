@@ -848,7 +848,6 @@ impl Checker {
 
     // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
-        // No frame: what goes into the new type is the same for all callers.
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
         if t.is_nil() {
@@ -857,8 +856,9 @@ impl Checker {
             } else {
                 ObjectFlags::INTERFACE
             };
+            let frame = self.begin();
             t = self.new_object_type(kind, symbol);
-            t = self.set(declared_type, t);
+            self.set_unfinished(declared_type, t);
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -894,6 +894,7 @@ impl Checker {
                 let _ = self.set_final(Instantiation(key), t);
                 t.set_target(t);
             }
+            t = self.finish(frame, declared_type, t);
         }
         t
     }

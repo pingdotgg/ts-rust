@@ -522,6 +522,8 @@ impl IntoIterator for SymbolTable {
 /// The place of the links in a symbol (`SymbolId::links`).
 const LINKS: usize = 24;
 
+const CHECK_FLAGS: usize = 4;
+
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. Other checkers read a symbol that a binder made, so a
@@ -536,7 +538,7 @@ heap_struct! {
     ] {
         flags, set_flags: SymbolFlags = 0;
         /// Non-zero only in transient symbols created by Checker.
-        check_flags, set_check_flags: CheckFlags = 4;
+        check_flags, set_check_flags: CheckFlags = CHECK_FLAGS;
         name, set_name: Name = 8;
         declarations, store_declarations: List<Node> = 12;
         parent, set_parent: SymbolId = 16;
@@ -689,7 +691,17 @@ impl SymbolId {
     /// and mark the symbol at the same time. The mark never goes away.
     pub fn mark_merged(self) {
         if !self.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
-            goport_cell::heap::raw::or32(self.bits(), 4, CheckFlags::MAYBE_MERGED.0);
+            self.add_check_flags(CheckFlags::MAYBE_MERGED, true);
+        }
+    }
+
+    /// `shared`: other checkers can add flags at the same time.
+    #[inline]
+    pub fn add_check_flags(self, flags: CheckFlags, shared: bool) {
+        if shared {
+            goport_cell::heap::raw::or32(self.bits(), CHECK_FLAGS, flags.0);
+        } else {
+            self.set_check_flags(self.check_flags() | flags);
         }
     }
 }

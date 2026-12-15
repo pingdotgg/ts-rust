@@ -411,7 +411,7 @@ pub trait Discriminator {
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool;
     /// Called when index-th discriminator matched each object constituent
     /// that has the property.
-    fn set_matches_all(&mut self, _index: i32) {}
+    fn set_matches_all(&mut self, _c: &Checker, _index: i32) {}
 }
 
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
@@ -774,7 +774,7 @@ impl Checker {
                     && self.type_resolutions.is_empty()
                     && reads == self.unfinished_reads()
                 {
-                    discriminator.set_matches_all(n);
+                    discriminator.set_matches_all(self, n);
                 }
                 continue;
             }

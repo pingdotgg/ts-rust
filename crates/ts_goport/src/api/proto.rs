@@ -2864,8 +2864,8 @@ pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
         if flags.intersects(TypeFlags::LITERAL) {
             resp.value = literal_value_to_json(lit.literal_value().as_ref());
         }
-        if lit.fresh_type().is_some() {
-            resp.fresh_type = type_handle(lit.fresh_type());
+        if lit.fresh_type().plain().is_some() {
+            resp.fresh_type = type_handle(lit.fresh_type().plain());
         }
         if lit.regular_type().is_some() {
             resp.regular_type = type_handle(lit.regular_type());

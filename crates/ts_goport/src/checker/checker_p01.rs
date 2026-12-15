@@ -1277,8 +1277,9 @@ impl Checker {
         let (regular_false_type, false_type) = (c.regular_false_type, c.false_type);
         regular_false_type
             .as_literal_type()
-            .set_fresh_type(false_type);
-        false_type.as_literal_type().set_fresh_type(false_type);
+            .fresh_type()
+            .init(false_type);
+        false_type.as_literal_type().fresh_type().init(false_type);
         c.fixed.regular_true_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(true)),
@@ -1292,8 +1293,9 @@ impl Checker {
         let (regular_true_type, true_type) = (c.regular_true_type, c.true_type);
         regular_true_type
             .as_literal_type()
-            .set_fresh_type(true_type);
-        true_type.as_literal_type().set_fresh_type(true_type);
+            .fresh_type()
+            .init(true_type);
+        true_type.as_literal_type().fresh_type().init(true_type);
         c.fixed.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
         c.fixed.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
         c.fixed.void_type = c.new_intrinsic_type(TypeFlags::VOID, "void");

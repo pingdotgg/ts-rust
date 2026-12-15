@@ -535,13 +535,14 @@ impl Checker {
             return t.as_literal_type().regular_type();
         }
         if flags.intersects(TypeFlags::UNION) {
-            if t.as_union_type().regular_type().is_nil() {
-                let regular = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
+            let mut regular = t.as_union_type().regular_union_type().plain();
+            if regular.is_nil() {
+                regular = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                     c.get_regular_type_of_literal_type(t)
                 });
-                t.as_union_type().set_regular_type(regular);
+                regular = t.regular_union_type().put(regular, self.has_frames());
             }
-            return t.as_union_type().regular_type();
+            return regular;
         }
         t
     }
@@ -550,21 +551,22 @@ impl Checker {
     pub fn get_fresh_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            if t.as_literal_type().fresh_type().is_nil() {
+            let mut fresh = t.as_literal_type().fresh_type().plain();
+            if fresh.is_nil() {
                 let value = t.as_literal_type().literal_value();
-                let f = self.new_literal_type(flags, value, t);
-                f.set_symbol(t.symbol());
-                f.as_literal_type().set_fresh_type(f);
-                t.as_literal_type().set_fresh_type(f);
+                fresh = self.new_literal_type(flags, value, t);
+                fresh.set_symbol(t.symbol());
+                fresh.fresh_type().init(fresh);
+                fresh = t.fresh_type().put(fresh, self.has_frames());
             }
-            return t.as_literal_type().fresh_type();
+            return fresh;
         }
         t
     }
 
     // Go: checker/checker.go:25889 isFreshLiteralType
     pub fn is_fresh_literal_type(&self, t: TypeId) -> bool {
-        t.flags().intersects(TypeFlags::FRESHABLE) && t.as_literal_type().fresh_type() == t
+        t.flags().intersects(TypeFlags::FRESHABLE) && t.as_literal_type().fresh_type().plain() == t
     }
 
     // Go: checker/checker.go:25893 getStringLiteralType
