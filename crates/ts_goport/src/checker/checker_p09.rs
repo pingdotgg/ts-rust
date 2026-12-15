@@ -470,7 +470,10 @@ impl Checker {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            linked = self.link_symbol(node, resolved);
+            if resolved.is_some() {
+                // It reads only what the binder made.
+                linked = self.set_final(NodeSymbol(node), resolved);
+            }
         }
         linked
     }
