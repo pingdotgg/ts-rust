@@ -1117,16 +1117,25 @@ impl Checker {
     /// A computation reads the variances of `symbol` while they are open.
     ///
     /// Most facts that do so have the same value for each asker, so they go out
-    /// with the variances. But with a type resolution between the two, the
-    /// asker decides: when the variances are first, they have no value here.
-    /// When the resolution is first, it meets itself in the variances, and
-    /// that is an error (`classVarianceResolveCircularity2.ts`). So each file
-    /// has to find out itself.
-    fn sees_open_variances(&self, symbol: SymbolId) {
-        let mut entries = self.variance_stack.iter().rev();
-        if let Some(open) = entries.find(|entry| entry.symbol == symbol)
-            && let Some(resolution) = self.type_resolutions.last()
-            && resolution.time > open.time
+    /// with the variances. In two cases the asker decides, and then each file
+    /// has to find out itself:
+    /// - A type resolution began since. When it is first, it meets itself in
+    ///   the variances, and that is an error
+    ///   (`classVarianceResolveCircularity2.ts`).
+    /// - Go would start again from a smaller symbol, but it does so only for
+    ///   the first read. The later ones find the empty slice.
+    fn sees_open_variances(&mut self, symbol: SymbolId) {
+        let is_open = |entry: &VarianceStackEntry| entry.symbol == symbol;
+        let Some(open) = self.variance_stack.iter().rposition(is_open) else {
+            // The type has no type parameters.
+            return;
+        };
+        let since = self.variance_stack[open].time;
+        let resolution = self.type_resolutions.last();
+        if resolution.is_some_and(|resolution| resolution.time > since)
+            || open < self.variance_start
+            || (open + 1..self.variance_stack.len())
+                .any(|i| self.compare_symbols(self.variance_stack[i].symbol, symbol) < 0)
         {
             self.never_final();
         }
