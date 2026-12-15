@@ -35,6 +35,10 @@
 //! after that is final, and it runs again (`end_statement`). When a lost
 //! computation is around that place, the statement is good again.
 //!
+//! A computation can also change unfinished state that is older than itself,
+//! and the user cannot take that back. It says so with `changes_older`. When it
+//! is lost, the statement is lost, too: it makes that state again.
+//!
 //! # Caches
 //!
 //! A cache of the user can keep a value with the `low` of its computation
@@ -172,6 +176,9 @@ pub struct Frames<P> {
     /// `time` when a cache got its last value that is not final.
     cached: Cell<Time>,
     running: Vec<Running>,
+    /// See `changes_older`: when a change was, and when its state was made.
+    /// Both numbers grow. An older change of younger state says nothing more.
+    changes: Vec<(Time, Time)>,
     /// How many running computations have a code with this `place_mark`.
     // PERF: almost always there is none, and nothing looks at `running`.
     marks: [u16; MARKS],
@@ -214,6 +221,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
             running: Vec::new(),
+            changes: Vec::new(),
             marks: [0; MARKS],
             privates: Vec::new(),
             heads: vec![0; CHAINS],
@@ -269,6 +277,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         if time != FINAL {
             self.low.set(self.low.get().min(time));
             self.reads.set(self.reads.get() + 1);
+        }
+    }
+
+    /// The running computation changes unfinished state that was made at `time`,
+    /// as an inference in the context of a call around it. When it is lost,
+    /// the change stays. So the statement is lost then, too.
+    pub fn changes_older(&mut self, time: Time) {
+        if time < self.running.last().map_or(0, |running| running.start) {
+            while self.changes.pop_if(|&mut (_, made)| made >= time).is_some() {}
+            self.changes.push((self.time, time));
         }
     }
 
@@ -499,6 +517,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         if self.lost >= start {
             self.lost = FINAL;
         }
+        if self.has_changed_older(start) {
+            self.lose();
+        }
+    }
+
+    /// Since `start`, something has changed state that is older than that
+    /// (`changes_older`).
+    #[must_use]
+    pub fn has_changed_older(&self, start: Time) -> bool {
+        (self.changes.iter()).any(|&(time, made)| time >= start && made < start)
     }
 
     /// Drops all private values but the oldest `older` ones.
@@ -562,6 +590,9 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// its values stay private, so it cannot be lost.
     #[inline]
     pub fn begin_statement(&mut self, keep: bool) -> Statement {
+        if self.running.is_empty() {
+            self.changes.clear();
+        }
         let first_low = if keep { 0 } else { self.first_low };
         let statement = Statement {
             outer_lost: std::mem::replace(&mut self.lost, FINAL),
@@ -638,14 +669,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.mixed = statement.outer_mixed;
         let lost = std::mem::replace(&mut self.lost, statement.outer_lost) != FINAL;
         let older = running.older as usize;
-        if mixed < older && !self.running.is_empty() {
+        let is_lost = lost || mixed != NONE;
+        let changes_stay = is_lost && self.has_changed_older(running.start);
+        if (mixed < older || changes_stay) && !self.running.is_empty() {
             // The statement around this one runs again, and this one with it.
             self.drop_from(older);
-            self.mixed = self.mixed.min(mixed);
+            if mixed < older {
+                self.mixed = self.mixed.min(mixed);
+            }
             self.lose();
             return Ended::Final;
         }
-        if lost || mixed != NONE {
+        if is_lost {
             // Before `older`: a statement before this one has made it.
             self.drop_from(if mixed < older { 0 } else { older });
             return Ended::Lost;
@@ -673,7 +708,9 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    fn lose(&mut self) {
+    /// The running statement is lost: it has read values that do not fit
+    /// together, or an answer that another thread does not have.
+    pub fn lose(&mut self) {
         self.lost = self.lost.min(self.time);
         self.depends_on(0);
     }
