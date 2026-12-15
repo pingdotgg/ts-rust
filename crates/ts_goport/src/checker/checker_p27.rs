@@ -567,10 +567,16 @@ impl Checker {
         };
         let cached = self.cached_types.get(&key).copied().unwrap_or_default();
         if cached.is_some() {
+            if self.shared_rules.known {
+                self.restrictive_in_file.insert(cached);
+            }
             return cached;
         }
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
+        if self.shared_rules.known {
+            self.restrictive_in_file.insert(result);
+        }
         self.cached_types.insert(key, result);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance
         // which is redundant - we'll produce new type identities, but all type params have already been mapped.
@@ -1407,11 +1413,7 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        if !self.shared_rules.heights {
-            t.set_number(self.type_count);
-        } else if self.start_type_count == 0 {
-            t.set_number(TypeId::IS_HEIGHT | self.type_count);
-        }
+        t.set_number(self.type_count);
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED

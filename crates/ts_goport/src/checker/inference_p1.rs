@@ -219,6 +219,8 @@ struct StackEntry {
 pub struct InferenceStack {
     /// The entry types, in their own list for the scan.
     pub types: Vec<TypeId>,
+    /// `Checker::file_start`.
+    pub file_start: u32,
     entries: Vec<StackEntry>,
     top: FlatMap<RecursionKey, u32>,
     /// Entries whose id is `RecursionKey::NONE` (several or unknown ids).
@@ -271,9 +273,9 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
-                // `invoke_once` has made the heights.
-                entry.steps =
-                    prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
+                let id = t.number();
+                let is_newer = id >= self.types[prev as usize].number();
+                entry.steps = prev_entry.steps + u32::from(is_newer || id <= self.file_start);
             }
         }
         self.types.push(t);
@@ -455,6 +457,8 @@ impl Checker {
             s.priority = priority;
             s.inference_priority = InferencePriority::MAX_VALUE;
             s.contravariant = contravariant;
+            s.source_stack.file_start = self.file_start;
+            s.target_stack.file_start = self.file_start;
             self.infer_from_types_memo(s, original_source, original_target);
         }
         self.put_inference_state(n);
@@ -988,11 +992,6 @@ impl Checker {
             // PORT: perf. Each stack entry keeps its recursion ids, so the
             // deeply nested checks below compare ids instead of reading
             // every entry's type again (see `inference_stack_ids`).
-            if self.shared_rules.heights {
-                // The stacks compare the numbers of their types.
-                self.type_height(source);
-                self.type_height(target);
-            }
             let first = s.source_stack.set_ids.len();
             let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
             s.source_stack.push_ids(source, ids, first);
@@ -1000,23 +999,33 @@ impl Checker {
             let ids = self.inference_stack_ids(target, &mut s.target_stack.set_ids);
             s.target_stack.push_ids(target, ids, first);
         }
-        if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
-            n.expanding_flags |= ExpandingFlags::SOURCE;
-        } else {
-            n.expanding_flags |= self.unsure_source(n.expanding_flags, &n.source_stack.types, 2);
-        }
-        if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
-            n.expanding_flags |= ExpandingFlags::TARGET;
-        } else {
-            n.expanding_flags |= self.unsure_target(n.expanding_flags, &n.target_stack.types, 2);
-        }
+        let is_nested = self.is_deeply_nested_inference_top(&n.source_stack, 2);
+        n.expanding_flags |= self.nested(
+            n.expanding_flags,
+            ExpandingFlags::SOURCE,
+            &n.source_stack.types,
+            2,
+            is_nested,
+        );
+        let is_nested = self.is_deeply_nested_inference_top(&n.target_stack, 2);
+        n.expanding_flags |= self.nested(
+            n.expanding_flags,
+            ExpandingFlags::TARGET,
+            &n.target_stack.types,
+            2,
+            is_nested,
+        );
         let expanding_flags = n.expanding_flags;
         if !expanding_flags.contains(ExpandingFlags::BOTH) {
             self.infer_action(n, (key, action));
             if expanding_flags.is_unsure() {
-                n.inference_priority = InferencePriority::UNSURE;
+                n.inference_priority =
+                    std::cmp::min(n.inference_priority, InferencePriority::UNSURE);
             }
         } else {
+            if expanding_flags.intersects(ExpandingFlags::CUT) {
+                self.first_decides();
+            }
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
         {
@@ -1032,8 +1041,8 @@ impl Checker {
         }
     }
 
-    /// After a change of an inference of `ctx`. With other first creators, Go
-    /// would not infer here (`ExpandingFlags::is_unsure`).
+    /// After a change of an inference of `ctx`. With other files before this
+    /// one, Go would not infer here (`ExpandingFlags::is_unsure`).
     fn inference_changed(&mut self, n: &InferenceState, ctx: InferenceContextId) {
         if n.expanding_flags.is_unsure() {
             self.first_decides();
@@ -1132,7 +1141,7 @@ impl Checker {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
                 let id = t.number();
-                if id >= last_type_id {
+                if id >= last_type_id || id <= stack.file_start {
                     count += 1;
                     if count >= max_depth {
                         return true;
@@ -1458,7 +1467,7 @@ impl Checker {
             // encountered above (meaning we explored the types fully), create a union of the source
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
-            if type_variable_count == 1 && unsure {
+            if type_variable_count == 1 && unsure && !inference_circularity {
                 self.first_decides();
             }
             if type_variable_count == 1 && !inference_circularity {

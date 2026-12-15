@@ -5,13 +5,18 @@
 //! files while they check (`program/fast_check.rs`), so each run makes other
 //! types first, and other values are there already. Go has answers that
 //! depend on this: which of two types is newer, whether a value is computed
-//! yet, whether a limit is reached, where a cycle starts. Each rule replaces
-//! such an answer with one that depends only on the types. Where that is not
-//! possible, the checker leaves a sign (`Checker::limit_decides`,
+//! yet, whether a limit is reached, where a cycle starts.
+//!
+//! A checker answers as Go. What the check of the current file makes is the
+//! same in each run (`Checker::is_of_this_file`). Where a type or a value of
+//! another file decides, and the other answer would give another result, the
+//! checker leaves a sign (`Checker::limit_decides`,
 //! `Checker::first_file_decides`, `Checker::cycle_decides`), and `fast_check`
 //! lets a new checker check the file.
 //!
 //! A type store that checkers share needs the same rules.
+
+use smallvec::SmallVec;
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -50,30 +55,25 @@ rules! {
     /// first creator decides. Where such an attribute changes a result, that
     /// is a sign (`Checker::first_decides`).
     creators,
-    /// `IsEmptyAnonymousObjectType` does not ask if the members are resolved
-    /// (`Checker::has_no_members`).
-    empty,
-    /// `getConstraintOfDistributiveConditionalType` does not ask if the type
-    /// is marked as its own restrictive instantiation
-    /// (`Checker::has_restrictive_parameter`).
-    distributive,
-    /// `checkArrayLiteral` reads the `as` clause of a mapped type, not the
-    /// name type that is made from it when somebody asks.
-    as_clause,
-    /// `getTypeForBindingElementParent` reads the type of a parameter only
-    /// when contextual typing gives it.
-    binding,
-    /// `isDeeplyNestedType` compares heights, not creation numbers
-    /// (`Checker::type_height`). `TypeId::number` holds the height.
-    heights,
+    /// Go asks if a value is computed yet: the name type of a mapped type
+    /// (checker.go:8228), the restrictive form of a conditional type (17707),
+    /// the type of a parameter (18130), the members of a type (27078). Where
+    /// an answer that another file can have made changes the result, that is a
+    /// sign.
+    known,
+    /// `isDeeplyNestedType` reads the order of two types only when the check
+    /// of the current file made both. Where another order decides a result,
+    /// that is a sign (`Checker::nesting`).
+    nesting,
     /// `CompareTypes` ends with the parts that the constructors of the types
     /// got, not with their ids (`Checker::compare_type_structure`).
     type_order,
-    /// `compareSymbols` reads no symbol id, also not the id in the name of a
-    /// unique symbol (`Checker::compare_symbol_names`).
+    /// `compareSymbols` reads no symbol id. Where the id in the name of a
+    /// unique symbol of another file decides, that is a sign
+    /// (`Checker::compare_symbol_names`).
     symbol_order,
-    /// The value of a base constraint does not depend on the chain that first
-    /// reached its type (`Checker::base_constraint_in_chain`).
+    /// A file does not use a base constraint of another file where a cut could
+    /// decide it (`Checker::base_constraint_in_chain`).
     depth,
 }
 
@@ -112,14 +112,20 @@ impl ObjectFlags {
 }
 
 impl ExpandingFlags {
-    /// Not in Go. `SOURCE` or `TARGET` is not set, but would be if the type
-    /// references had other first creators (`SharedRules::creators`).
-    pub const UNSURE_SOURCE: ExpandingFlags = ExpandingFlags(4);
-    pub const UNSURE_TARGET: ExpandingFlags = ExpandingFlags(8);
-    const ANY_SOURCE: ExpandingFlags = ExpandingFlags(1 | 4);
-    const ANY_TARGET: ExpandingFlags = ExpandingFlags(2 | 8);
+    /// Not in Go. `SOURCE` or `TARGET` is not set, but would be if the types
+    /// had another order (`SharedRules::nesting`) or if the type references
+    /// had other first creators (`SharedRules::creators`).
+    fn unsure(self) -> ExpandingFlags {
+        ExpandingFlags(self.0 << 2)
+    }
 
-    /// True when only the first creators decide if this is `BOTH`.
+    /// Not in Go. `SOURCE` or `TARGET` is set only because it was unsure for
+    /// too many levels (`Checker::nesting`).
+    pub const CUT: ExpandingFlags = ExpandingFlags(16);
+
+    /// True when only the files that were checked before decide if this is
+    /// `BOTH`. The caller goes on, and a result that Go does not have with
+    /// `BOTH` is a sign.
     #[inline]
     #[must_use]
     pub fn is_unsure(self) -> bool {
@@ -128,9 +134,21 @@ impl ExpandingFlags {
 }
 
 impl InferencePriority {
-    /// Not in Go. `CIRCULARITY` or a greater priority: only the first
-    /// creators decide (`ExpandingFlags::is_unsure`).
-    pub const UNSURE: InferencePriority = InferencePriority(-2);
+    /// Not in Go. `CIRCULARITY` or a greater priority: only the files that
+    /// were checked before decide (`ExpandingFlags::is_unsure`). A circularity
+    /// that is sure is less, so it wins.
+    pub const UNSURE: InferencePriority = InferencePriority(-1);
+}
+
+/// How deep the types of a stack are nested (`Checker::nesting`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Nesting {
+    No,
+    /// The files that were checked before decide.
+    Unsure,
+    /// `Unsure` for so many levels that this ends here.
+    Cut,
+    Yes,
 }
 
 /// An entry of `Checker::instantiations`.
@@ -192,6 +210,45 @@ fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
     })
 }
 
+/// The generic type of `t` and the arguments that `t` has for it.
+fn instantiation_of(t: TypeId) -> Option<(u32, Vec<TypeId>)> {
+    let alias = t.alias();
+    if alias.is_some() && !alias.type_arguments().is_empty() {
+        return Some((alias.symbol().bits(), alias.type_arguments().to_vec()));
+    }
+    let mut arguments = Vec::new();
+    if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+        // The arguments of a deferred reference are lazy.
+        return t.as_type_reference().node().is_nil().then(|| {
+            arguments.extend(t.resolved_type_arguments());
+            (t.target().bits(), arguments)
+        });
+    }
+    let generic = if t.flags().intersects(TypeFlags::CONDITIONAL) {
+        t.as_conditional_type().root().bits()
+    } else if t.flags().intersects(TypeFlags::OBJECT) && t.target().is_some() {
+        t.target().bits()
+    } else {
+        return None;
+    };
+    t.mapper().append_targets(&mut arguments);
+    Some((generic, arguments))
+}
+
+/// Is `t` the type of a conditional type node? Its instantiations are made
+/// from it, so it is older than all of them.
+fn is_declared_conditional(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::CONDITIONAL) && t.mapper().is_nil()
+}
+
+/// Has the tuple `t` all elements of the tuple `old`, and more?
+fn has_more_elements(t: TypeId, old: TypeId) -> bool {
+    let (Some((_, new)), Some((_, old))) = (instantiation_of(t), instantiation_of(old)) else {
+        return false;
+    };
+    new.len() > old.len() && (new.starts_with(&old) || new.ends_with(&old))
+}
+
 impl Checker {
     /// The start of an evaluation whose result is kept in `instantiations`.
     /// `end_instantiation` needs what it gives.
@@ -248,6 +305,40 @@ impl Checker {
         known.result
     }
 
+    /// The check of a new file begins. A new checker would have no types of
+    /// other files, and no answer that depends on what they asked for.
+    pub fn start_file(&mut self) {
+        if (self.shared_rules.nesting || self.shared_rules.known || self.shared_rules.depth)
+            && self.has_checked_file
+        {
+            self.file_start = self.type_count;
+        }
+        self.has_checked_file = true;
+        self.restrictive_in_file.clear();
+        for t in std::mem::take(&mut self.unconstrained_in_file) {
+            t.as_conditional_type()
+                .set_resolved_constraint_of_distributive(TypeId::NIL);
+        }
+        for (t, (constraint, depth)) in std::mem::take(&mut self.constraints_of_file) {
+            t.set_resolved_base_constraint(constraint);
+            t.set_base_constraint_depth(depth);
+        }
+    }
+
+    /// Did the check of the current file make `t`? A check of only this file
+    /// makes the same type at the same step. So what is newer than `t`, or
+    /// computed for `t`, is so in each order of the files.
+    #[inline(always)]
+    pub fn is_of_this_file(&self, t: TypeId) -> bool {
+        t.number() > self.file_start
+    }
+
+    /// Can another file have made `t`?
+    #[inline(always)]
+    pub fn is_of_other_file(&self, t: TypeId) -> bool {
+        !self.is_of_this_file(t) && t.number() > self.start_type_count
+    }
+
     /// A limit decides a result here. A checker that knows more or less than
     /// this one can miss the limit, or reach it at another place.
     #[cold]
@@ -262,8 +353,9 @@ impl Checker {
     /// result here. In Go that is a file of the same checker.
     #[cold]
     #[inline(never)]
-    pub fn first_decides(&mut self) {
-        self.first_file_decides |= self.shared_rules.creators;
+    pub fn first_decides(&self) {
+        let decides = self.first_file_decides.get() || self.shared_rules.creators;
+        self.first_file_decides.set(decides);
         // As in `reach_limit`.
         lazy::touch();
     }
@@ -296,43 +388,180 @@ impl Checker {
         }
     }
 
-    /// After `is_deeply_nested_type` says no for the last source in `stack`.
-    /// `UNSURE_SOURCE` when it would say yes if no type node had made the
-    /// references first. Go keeps only what the first creator was
-    /// (`FROM_TYPE_NODE`, relater.go:849 and 856).
+    /// What the last type of `stack` adds to `flags`, for `side`: `SOURCE` or
+    /// `TARGET`. `is_nested` is what Go `isDeeplyNestedType` says when each
+    /// type of another file is newer than the one before it.
     #[inline(always)]
-    pub fn unsure_source(
+    pub fn nested(
         &mut self,
         flags: ExpandingFlags,
+        side: ExpandingFlags,
         stack: &[TypeId],
         max_depth: usize,
+        is_nested: bool,
     ) -> ExpandingFlags {
-        if self.shared_rules.creators
-            && stack.len() >= max_depth
-            && !flags.intersects(ExpandingFlags::ANY_SOURCE)
-            && self.is_nested_with_other_creators(stack[stack.len() - 1], stack, max_depth)
-        {
-            return ExpandingFlags::UNSURE_SOURCE;
+        if is_nested || self.shared_rules.creators {
+            return self.nested_in_each_order(flags, side, stack, max_depth, is_nested);
         }
         ExpandingFlags::NONE
     }
 
-    /// `unsure_source` for the last target in `stack`.
-    #[inline(always)]
-    pub fn unsure_target(
+    #[inline(never)]
+    fn nested_in_each_order(
         &mut self,
         flags: ExpandingFlags,
+        side: ExpandingFlags,
         stack: &[TypeId],
         max_depth: usize,
+        is_nested: bool,
     ) -> ExpandingFlags {
-        if self.shared_rules.creators
-            && stack.len() >= max_depth
-            && !flags.intersects(ExpandingFlags::ANY_TARGET)
-            && self.is_nested_with_other_creators(stack[stack.len() - 1], stack, max_depth)
-        {
-            return ExpandingFlags::UNSURE_TARGET;
+        if stack.len() < max_depth || flags.intersects(side) {
+            return ExpandingFlags::NONE;
         }
-        ExpandingFlags::NONE
+        let t = stack[stack.len() - 1];
+        let nesting = match is_nested {
+            true if self.file_start == 0 => Nesting::Yes,
+            true => self.nesting(t, stack, max_depth),
+            false => Nesting::No,
+        };
+        match nesting {
+            Nesting::Yes => side,
+            Nesting::Cut => side | ExpandingFlags::CUT,
+            Nesting::Unsure => side.unsure(),
+            // Go keeps only what the first creator of a type reference was
+            // (`FROM_TYPE_NODE`, relater.go:849 and 856).
+            Nesting::No
+                if self.shared_rules.creators
+                    && !flags.intersects(side.unsure())
+                    && self.is_nested_with_other_creators(t, stack, max_depth) =>
+            {
+                side.unsure()
+            }
+            Nesting::No => ExpandingFlags::NONE,
+        }
+    }
+
+    /// The end of the test for 10 levels of one conditional type
+    /// (relater.go:3576 and 3757). It is rare, so a level that depends on the
+    /// files that were checked before is a sign at once.
+    #[cold]
+    #[inline(never)]
+    pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
+        if self.file_start == 0 {
+            return true;
+        }
+        let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
+        if matches!(nesting, Nesting::Unsure | Nesting::Cut) {
+            self.first_decides();
+        }
+        nesting != Nesting::No
+    }
+
+    /// Go `isDeeplyNestedType` (relater.go:766) for all orders of the types
+    /// that other files can have made first.
+    ///
+    /// Go counts a type of `stack` with the recursion identity of `t` when it
+    /// is not older than the one before it. `lowest` is that count in the
+    /// order with the fewest, `highest` in the order with the most.
+    #[inline(never)]
+    fn nesting(&mut self, t: TypeId, stack: &[TypeId], max_depth: usize) -> Nesting {
+        // How many levels to go on when it is not known. No types of the 11
+        // benchmark projects need more.
+        const MORE: usize = 6;
+        let target = self.get_recursion_identity_target(t);
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            let parts = target.types().into_iter();
+            let nestings = parts.map(|t| self.nesting(t, stack, max_depth));
+            return nestings.max().unwrap_or(Nesting::No);
+        }
+        let identity = self.get_recursion_identity_from_target(target);
+        let mut same: SmallVec<[TypeId; 16]> = SmallVec::new();
+        for &t in stack {
+            if self.has_matching_recursion_identity(t, identity) {
+                same.push(t);
+            }
+        }
+        let (mut lowest, mut highest) = (1, 1);
+        // A type that is newer than one some steps before it: one of the steps
+        // between them goes up.
+        let mut counted = 0;
+        for i in 1..same.len() {
+            highest += usize::from(self.is_newer(same[i], same[i - 1]) != Some(false));
+            if (counted..i).any(|j| self.is_newer(same[i], same[j]) == Some(true)) {
+                lowest += 1;
+                counted = i;
+            }
+        }
+        if same.is_empty() || highest < max_depth {
+            Nesting::No
+        } else if lowest >= max_depth {
+            Nesting::Yes
+        } else if highest < max_depth + MORE {
+            Nesting::Unsure
+        } else if same
+            .windows(2)
+            .rev()
+            .take(MORE)
+            .all(|pair| self.grows_from(pair[1], pair[0]))
+        {
+            // Each order cuts this at some level, and nothing until here
+            // depends on the level.
+            Nesting::Yes
+        } else {
+            Nesting::Cut
+        }
+    }
+
+    /// Is `t` newer than `last` or the same (relater.go:783), also when other
+    /// files were checked before? `None` when that depends on those files.
+    fn is_newer(&self, t: TypeId, last: TypeId) -> Option<bool> {
+        let (number, last_number) = (t.number(), last.number());
+        let oldest = if number < last_number { t } else { last };
+        if t == last || !self.is_of_other_file(oldest) {
+            Some(number >= last_number)
+        } else if self.is_made_from(t, last, &mut 200) || is_declared_conditional(last) {
+            Some(true)
+        } else if self.is_made_from(last, t, &mut 200) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order.
+    /// `budget` is how many types this looks at.
+    fn is_made_from(&self, t: TypeId, part: TypeId, budget: &mut u32) -> bool {
+        // The types of one checker: an older one cannot have a newer part.
+        if t.number() <= part.number() || *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let mut found = false;
+        self.for_each_part(t, &mut |p| {
+            found = found || p == part || self.is_made_from(p, part, budget);
+        });
+        found
+    }
+
+    /// Are `t` and `last` instantiations of one generic type, `t` with
+    /// arguments that are made from those of `last`? That is a recursion that
+    /// does not end: `F<T>` that has an `F<G<T>>`, or an `F<[...T, K]>`.
+    fn grows_from(&self, t: TypeId, last: TypeId) -> bool {
+        let (Some((generic, new)), Some((last_generic, old))) =
+            (instantiation_of(t), instantiation_of(last))
+        else {
+            return false;
+        };
+        generic == last_generic
+            && new.len() == old.len()
+            && new != old
+            && new.iter().zip(&old).all(|(&new, &old)| {
+                new == old
+                    || self.is_made_from(new, old, &mut 200)
+                    || self.is_tuple_type(new)
+                        && self.is_tuple_type(old)
+                        && has_more_elements(new, old)
+            })
     }
 
     /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
@@ -355,12 +584,12 @@ impl Checker {
             return false;
         };
         let mut count = 0;
-        let mut last_type_id = 0;
+        let mut last = None;
         for &t in stack {
             if self.has_origin(t, origin) {
-                let id = self.type_height(t);
-                count += usize::from(id >= last_type_id);
-                last_type_id = id;
+                let is_newer = last.is_none_or(|last| self.is_newer(t, last) != Some(false));
+                count += usize::from(is_newer);
+                last = Some(t);
             }
         }
         count >= max_depth

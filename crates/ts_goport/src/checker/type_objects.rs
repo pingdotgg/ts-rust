@@ -33,10 +33,7 @@ heap_struct! {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
         object_flags, set_object_flags: ObjectFlags = 4;
-        /// The number of this type in its checker, from 1 in creation order
-        /// (`id`). With `SharedRules::heights` the height of this type and
-        /// `IS_HEIGHT`, or 0 before the first question for it
-        /// (`Checker::type_height`).
+        /// The number of this type in its checker, from 1 in creation order.
         number, set_number: u32 = 8;
         symbol, set_symbol: SymbolId = 12;
         alias, set_alias: TypeAliasId = 16;
@@ -558,19 +555,12 @@ casts! {
 // ── Methods of the Go structs ─────────────────────────────────────────
 
 impl TypeId {
-    /// The bit of `number` that says: a height, not an id.
-    pub const IS_HEIGHT: u32 = 1 << 31;
-
     // Go: checker/types.go:827 (*Type).Id
-    /// The name of this type in trace files and in the API. Two types never
-    /// have the same one. With heights it is the handle, which has no order.
+    /// The name of this type in keys, in trace files and in the API. An order
+    /// reads `number`.
+    #[inline(always)]
     pub fn id(self) -> u32 {
-        let number = self.number();
-        if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {
-            number
-        } else {
-            self.bits()
-        }
+        self.number()
     }
 
     /// A new type of `kind`, all fields but the kind zero. Only the checker

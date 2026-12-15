@@ -34,11 +34,9 @@ fn has_base_constraint(t: TypeId) -> bool {
 struct ConstraintChain {
     // PERF: at most 50 deep and usually short, so it lives on the call stack.
     stack: SmallVec<[RecursionId; 16]>,
-    /// Shared rule `depth`: the deepest level below the open step, or `CUT`.
+    /// The deepest level below the open step, or `CUT` and more when the
+    /// chain was cut there.
     deepest: usize,
-    /// Shared rule `depth`: the values that this chain used, and the number
-    /// of levels below them.
-    own: FxHashMap<TypeId, (TypeId, usize)>,
 }
 
 impl Checker {
@@ -935,41 +933,33 @@ impl Checker {
     ///
     /// In Go the value depends on where the chain began: from level 10 on
     /// (28071) it ends at an identity that repeats, but a value that is known
-    /// ends it at once (28053). With the shared rule `depth` the value is
-    /// what Go gives when `t` is the start and nothing in its chain is known,
-    /// so it is a function of `t`:
-    /// - A known value is used only at a level from which its chain ends
-    ///   before level 10. There it does not depend on the stack.
-    /// - The value of an inner step is kept only when the chain had an end
-    ///   below it, and a member of a cycle is not kept.
+    /// ends it at once (28053). So a value whose chain was cut is only for the
+    /// file that asked for it, and a chain that comes to level 10 below a
+    /// value of another file makes it again (rule `depth`). `start_file` gives
+    /// the next file the values from before.
     fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if !has_base_constraint(t) {
             return t;
         }
         let known = t.resolved_base_constraint();
-        let level = chain.stack.len();
-        let shared = self.shared_rules.depth;
-        if known.is_some() && (!shared || level == 0) {
+        if known.is_some() && !self.shared_rules.depth {
             return known;
         }
-        if shared {
-            let depth = usize::from(t.base_constraint_depth());
-            let mut used = chain.own.get(&t).copied();
-            if used.is_none() && known.is_some() && level + depth < TESTED_LEVEL {
-                used = Some((known, depth));
-                chain.own.insert(t, (known, depth));
-            }
-            if let Some((constraint, depth)) = used {
-                chain.deepest = chain.deepest.max(level + depth);
-                return constraint;
-            }
-            if self.is_repeating_constraint_cycle(t) {
-                return self.no_constraint_type;
+        let level = chain.stack.len();
+        if known.is_some() {
+            let deepest = level + usize::from(t.base_constraint_depth());
+            if level == 0
+                || deepest < TESTED_LEVEL
+                || known == self.circular_constraint_type
+                || self.is_of_this_file(t)
+                || self.constraints_of_file.contains_key(&t)
+            {
+                chain.deepest = chain.deepest.max(deepest);
+                return known;
             }
         }
         // A known value is made again only for its stack: it is in no cycle.
         let entered = known.is_nil();
-        let entry = self.type_resolutions.len();
         if entered
             && !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
@@ -978,7 +968,6 @@ impl Checker {
         {
             return self.circular_constraint_type;
         }
-        let cycle = std::mem::replace(&mut self.constraint_cycle, usize::MAX);
         let mut constraint = TypeId::NIL;
         // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
         // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
@@ -994,7 +983,8 @@ impl Checker {
             constraint = self.compute_base_constraint(simplified, chain);
             chain.stack.pop();
         } else {
-            chain.deepest = CUT;
+            // More than `CUT` at each level above.
+            chain.deepest = level + CUT;
         }
         if entered && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1034,60 +1024,17 @@ impl Checker {
         if constraint.is_nil() {
             constraint = self.no_constraint_type;
         }
-        if shared {
-            // When `t` is where the cycle began, its value has an end.
-            let in_cycle = self.constraint_cycle <= entry;
-            let has_end = chain.deepest < CUT && self.constraint_cycle >= entry;
-            self.constraint_cycle = cycle.min(self.constraint_cycle);
-            let depth = if has_end { chain.deepest - level } else { CUT };
-            chain.deepest = chain.deepest.max(deepest);
-            if level > 0 {
-                chain.own.insert(t, (constraint, depth));
+        let depth = (chain.deepest - level).min(CUT);
+        chain.deepest = chain.deepest.max(deepest);
+        if t.resolved_base_constraint() == known {
+            if self.shared_rules.depth && (known.is_some() || depth == CUT) {
+                self.constraints_of_file
+                    .insert(t, (known, t.base_constraint_depth()));
             }
-            if in_cycle || level > 0 && !has_end {
-                return constraint;
-            }
-            if known.is_nil() {
-                t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8);
-            }
-        }
-        if t.resolved_base_constraint().is_nil() {
             t.set_resolved_base_constraint(constraint);
+            t.set_base_constraint_depth(depth as u8);
         }
         constraint
-    }
-
-    /// Shared rule `depth`: `t` closes a cycle in which its identity is two
-    /// times. In Go such a chain is a circularity when it starts near the
-    /// cycle, and from level 10 on it is cut before the cycle closes. The
-    /// answer is always the cut.
-    ///
-    /// Not for a cycle with a type parameter: that is an error (TS2313), and
-    /// all its members keep what Go gives them.
-    fn is_repeating_constraint_cycle(&mut self, t: TypeId) -> bool {
-        let start = self.find_resolution_cycle_start_index(
-            TypeSystemEntity::Type(t),
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-        );
-        let Ok(start) = usize::try_from(start) else {
-            return false;
-        };
-        let identity = self.get_recursion_identity(t);
-        let mut repeats = false;
-        for i in start..self.type_resolutions.len() {
-            let entry = self.type_resolutions[i];
-            match entry.target {
-                TypeSystemEntity::Type(other)
-                    if entry.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
-                        && !other.flags().intersects(TypeFlags::TYPE_PARAMETER) =>
-                {
-                    repeats |= i > start && self.get_recursion_identity(other) == identity;
-                }
-                _ => return false,
-            }
-        }
-        self.constraint_cycle = self.constraint_cycle.min(start);
-        repeats
     }
 
     // Go: checker/checker.go:28095 computeBaseConstraint
@@ -1165,14 +1112,7 @@ impl Checker {
                 let substituted = self.substitute_indexed_mapped_type(object_type, index_type);
                 return self.get_next_base_constraint(substituted, chain);
             }
-            // Shared rule `depth`: the check of a type node asks for the object
-            // type before it asks for `t`, so Go goes through a chain of names
-            // of any length. So the object type gets the level of `t`.
-            let names = self.shared_rules.depth
-                && object_type.flags().intersects(TypeFlags::INDEXED_ACCESS);
-            let step = if names { chain.stack.pop() } else { None };
             let base_object_type = self.get_next_base_constraint(object_type, chain);
-            chain.stack.extend(step);
             let base_index_type = self.get_next_base_constraint(index_type, chain);
             if base_object_type.is_nil() || base_index_type.is_nil() {
                 return TypeId::NIL;

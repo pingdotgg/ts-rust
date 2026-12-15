@@ -9,18 +9,18 @@
 //! nothing before. Go gives it too when the file has a checker of its own.
 //! `checker/shared_rules.rs` has the rules that keep most answers equal in all
 //! checkers. The other cases leave a sign:
-//! - A limit or the first creator of an object decides a result
+//! - A limit, or a value or type of another file, decides a result
 //!   (`Checker::limit_decides`, `Checker::first_file_decides`). Then a new
 //!   checker checks the file again.
 //! - A value needs itself (`Checker::cycle_decides`). The first file that asks
 //!   for one value of the cycle decides the types of all, so the checker that
-//!   met it checks no other file. After a limit too.
+//!   met it checks no other file. After the signs above too.
 //! - A checker reported an error in a file that it has not checked, so it does
 //!   not report it again (`OtherError`).
 //!
-//! When many files have a sign, that costs more than a second check of the
-//! program (`Pass::most_signs`). Then the pass gives no result, and the caller
-//! checks the program again with Go's split (`PendingCheckerGroup::wait`).
+//! Near a limit Go mostly has more than one answer. When the files with such a
+//! sign are not few (`Pass::most_limits`), the pass gives no result, and the
+//! caller checks the program with Go's split (`PendingCheckerGroup::wait`).
 //!
 //! An error can be in another file than the one that is checked. In Go it shows
 //! when one checker has both files and the file with the error comes later: the
@@ -162,8 +162,8 @@ pub(super) struct Pass {
     weights: Vec<u64>,
     /// The declaration diagnostics follow (`noEmit` with `declaration`).
     declarations: bool,
-    /// The pass stops when more files than this have a sign.
-    most_signs: usize,
+    /// The pass stops when a limit decides in more files than this.
+    most_limits: usize,
     state: Mutex<State>,
     /// Signals that every file has its result, or `State::stopped`.
     done: Condvar,
@@ -222,8 +222,8 @@ struct State {
     results: Vec<Option<Checked>>,
     /// How many files have no result.
     open: usize,
-    /// How many files have a sign.
-    signs: usize,
+    /// How many files have the sign of a limit, also with a new checker.
+    limits: usize,
     has_errors: bool,
     /// The global diagnostics that the checkers found.
     globals: Vec<Diagnostic>,
@@ -270,7 +270,7 @@ impl Pass {
         let kept = split.queues.iter().zip(&split.kept);
         Pass {
             declarations: options().no_emit.is_true() && options().get_emit_declarations(),
-            most_signs: open / 128,
+            most_limits: open / 128,
             state: Mutex::new(State {
                 kept: kept
                     .map(|(queue, &kept)| checked(&queue[..kept]).len())
@@ -282,7 +282,7 @@ impl Pass {
                 queues,
                 results,
                 open,
-                signs: 0,
+                limits: 0,
                 has_errors: false,
                 globals: Vec::new(),
                 other_errors: split.queues.iter().map(|_| Vec::new()).collect(),
@@ -400,10 +400,10 @@ impl Pass {
         let seen = checker.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
-        checker.first_file_decides = false;
+        checker.first_file_decides.set(false);
         checker.cycle_decides = false;
         let diagnostics = check(checker, file);
-        let depends_on_others = checker.limit_decides || checker.first_file_decides;
+        let depends_on_others = checker.limit_decides || checker.first_file_decides.get();
         if depends_on_others && !is_new {
             return Next::Again;
         }
@@ -453,14 +453,17 @@ impl Pass {
         }
         state.results[i] = Some(checked);
         state.open -= 1;
-        let has_sign = depends_on_others || checker.cycle_decides;
-        state.signs += usize::from(has_sign);
-        if state.signs > self.most_signs {
+        state.limits += usize::from(checker.limit_decides);
+        if state.limits > self.most_limits {
             self.stop(&mut state);
         } else if state.open == 0 {
             self.done.notify_all();
         }
-        if has_sign { Next::End } else { Next::Go }
+        if depends_on_others || checker.cycle_decides {
+            Next::End
+        } else {
+            Next::Go
+        }
     }
 
     fn stop(&self, state: &mut State) {

@@ -237,7 +237,7 @@ impl Checker {
     fn note_cycle(&mut self, start: usize) {
         let (last, others) = self.type_resolutions.split_last().expect("cycle of nothing");
         let decides = match last.property_name {
-            // `SharedRules::depth` gives them the same answer from each start.
+            // All base constraints of a cycle get the same answer.
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => false,
             // A cycle of one value has one start. But when a call in the
             // value hides it (`resolution_start`), it is computed two times,

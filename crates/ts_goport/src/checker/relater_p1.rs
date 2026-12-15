@@ -2085,8 +2085,8 @@ impl Checker {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = self.type_height(t);
-                        if id >= last_type_id {
+                        let id = t.number();
+                        if id >= last_type_id || id <= self.file_start {
                             count += 1;
                             if count >= max_depth {
                                 return true;
@@ -2098,33 +2098,6 @@ impl Checker {
             }
         }
         false
-    }
-
-    /// The number of `t` that `isDeeplyNestedType` compares: Go `t.id`, or
-    /// under `SharedRules::heights` the height of `t`.
-    ///
-    /// Go reads a higher id as "a newer instantiation, made by recursion"
-    /// (relater.go:783). The height is one more than the highest part of a
-    /// type. So an instantiation that contains the one before it is always
-    /// higher, and the answer depends only on the types. A type of the start
-    /// keeps its number, and each other type is higher than all of those.
-    /// PERF: made at the first question, because few types get one.
-    #[inline(always)]
-    pub(crate) fn type_height(&self, t: TypeId) -> u32 {
-        let number = t.number();
-        if number != 0 {
-            return number;
-        }
-        self.make_type_height(t)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn make_type_height(&self, t: TypeId) -> u32 {
-        let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
-        self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
-        t.set_number(highest + 1);
-        highest + 1
     }
 
     /// Calls `f` with each part of `t`. A part is a type that the
@@ -2325,8 +2298,8 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = self.type_height(t);
-                    if id >= last_type_id {
+                    let id = t.number();
+                    if id >= last_type_id || id <= self.file_start {
                         count += 1;
                         if count >= max_depth {
                             return true;
