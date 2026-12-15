@@ -34,54 +34,6 @@ pub mod ls_program;
 // Types
 // ---------------------------------------------------------------------------
 
-/// Go `ast.PragmaArgument`.
-#[derive(Clone, Debug, Default)]
-pub struct PragmaArgument {
-    pub name: String,
-    pub value: String,
-    pub range: TextRange,
-}
-
-/// Go `ast.Pragma`. `kind` is the comment kind (Go `CommentRange.Kind`).
-#[derive(Clone, Debug)]
-pub struct Pragma {
-    pub name: String,
-    pub args: IndexMap<String, PragmaArgument>,
-    pub range: TextRange,
-    pub kind: SyntaxKind,
-}
-
-/// Go `ast.CheckJsDirective`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CheckJsDirective {
-    pub enabled: bool,
-    pub range: TextRange,
-}
-
-/// Go `ast.FileReference`.
-#[derive(Clone, Debug, Default)]
-pub struct FileReference {
-    pub range: TextRange,
-    pub file_name: String,
-    pub resolution_mode: ResolutionMode,
-    pub preserve: bool,
-}
-
-/// Go `ast.CommentDirective`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CommentDirective {
-    pub loc: TextRange,
-    pub kind: CommentDirectiveKind,
-}
-
-/// Go `ast.SourceFileMetaData`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SourceFileMetaData {
-    pub package_json_type: String,
-    pub package_json_directory: String,
-    pub implied_node_format: ModuleKind,
-}
-
 /// Go `module.PackageId`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PackageId {

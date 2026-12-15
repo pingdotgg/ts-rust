@@ -75,12 +75,12 @@ impl HasFileName for HasFileNameImpl {
 }
 
 // Go: ast.SourceFile implements `ast.HasFileName`.
-impl HasFileName for ParsedSourceFile {
+impl HasFileName for SourceFile {
     fn file_name(&self) -> String {
-        ParsedSourceFile::file_name(self).to_string()
+        SourceFileInfo::file_name(self).to_string()
     }
     fn path(&self) -> Path {
-        ParsedSourceFile::path(self).clone()
+        SourceFileInfo::path(self).clone()
     }
 }
 

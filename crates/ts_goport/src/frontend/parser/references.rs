@@ -1,8 +1,5 @@
 //! Port of typescript-go `internal/parser/references.go`: the imports,
 //! module augmentations and ambient module names of a parsed file.
-//!
-//! PORT: Go writes these to `*ast.SourceFile`. Here they go to the matching
-//! `ParsedSourceFile` fields (plan contract 6).
 
 use crate::frontend::prelude::*;
 
@@ -77,10 +74,16 @@ const EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES: [&str; 5] = [
 ];
 
 // Go: parser/references.go:11 collectExternalModuleReferences
-pub fn collect_external_module_references(file: &mut ParsedSourceFile) {
-    let root = file.root;
-    for node in root.statements().iter() {
-        collect_module_references(file, node, false /*inAmbientModule*/);
+// PORT: the file is not registered yet, so its text and fields are parameters.
+pub fn collect_external_module_references(
+    factory: &NodeFactory,
+    text: &str,
+    root: Node,
+    file: &mut SourceFileInfo,
+) {
+    let mut found = ModuleReferences::default();
+    for node in root.statements() {
+        collect_module_references(file, &mut found, node, false /*inAmbientModule*/);
     }
 
     if root
@@ -90,19 +93,35 @@ pub fn collect_external_module_references(file: &mut ParsedSourceFile) {
     {
         for_each_dynamic_import_or_require_call(
             root,
+            text,
+            &file.jsdoc_cache,
             true, /*includeTypeSpaceImports*/
             true, /*requireStringLiteralLikeArgument*/
             &mut |_node, module_specifier| {
                 // Go: ast.SetImportsOfSourceFile(file, append(file.Imports(), moduleSpecifier))
-                file.imports.push(module_specifier);
+                found.imports.push(module_specifier);
                 false
             },
         );
     }
+    file.imports = factory.new_node_slice(&found.imports);
+    file.module_augmentations = factory.new_node_slice(&found.module_augmentations);
+}
+
+/// The lists that `collect_module_references` makes.
+#[derive(Default)]
+struct ModuleReferences {
+    imports: Vec<Node>,
+    module_augmentations: Vec<Node>,
 }
 
 // Go: parser/references.go:24 collectModuleReferences
-fn collect_module_references(file: &mut ParsedSourceFile, node: Node, in_ambient_module: bool) {
+fn collect_module_references(
+    file: &mut SourceFileInfo,
+    found: &mut ModuleReferences,
+    node: Node,
+    in_ambient_module: bool,
+) {
     if is_any_import_or_re_export(node) {
         let module_name_expr = get_external_module_name(node);
         // TypeScript 1.0 spec (April 2014): 12.1.6
@@ -114,7 +133,7 @@ fn collect_module_references(file: &mut ParsedSourceFile, node: Node, in_ambient
                 && (!in_ambient_module || !is_external_module_name_relative(module_name))
             {
                 // Go: ast.SetImportsOfSourceFile(file, append(file.Imports(), moduleNameExpr))
-                file.imports.push(module_name_expr);
+                found.imports.push(module_name_expr);
                 // !!! removed `&& p.currentNodeModulesDepth == 0`
                 if file.uses_uri_style_node_core_modules != Tristate::True
                     && !file.is_declaration_file
@@ -147,12 +166,10 @@ fn collect_module_references(file: &mut ParsedSourceFile, node: Node, in_ambient
         // - if current file is external module then module augmentation is a ambient module declaration defined in the top level scope
         // - if current file is not external module then module augmentation is an ambient module declaration with non-relative module name
         //   immediately nested in top level ambient module declaration .
-        // PORT: Go `ast.IsExternalModule(file)` is `file.ExternalModuleIndicator != nil`.
-        // It reads the `ParsedSourceFile` field, because the file is not installed yet.
         if file.external_module_indicator.is_some()
             || (in_ambient_module && !is_external_module_name_relative(name_text))
         {
-            file.module_augmentations.push(node.name());
+            found.module_augmentations.push(node.name());
         } else if !in_ambient_module {
             file.ambient_module_names.push(name_text.to_string());
             // An AmbientExternalModuleDeclaration declares an external module.
@@ -162,8 +179,8 @@ fn collect_module_references(file: &mut ParsedSourceFile, node: Node, in_ambient
             // NOTE: body of ambient module is always a module block, if it exists
             let body = node.body();
             if body.is_some() {
-                for statement in body.statements().iter() {
-                    collect_module_references(file, statement, true /*inAmbientModule*/);
+                for statement in body.statements() {
+                    collect_module_references(file, found, statement, true /*inAmbientModule*/);
                 }
             }
         }

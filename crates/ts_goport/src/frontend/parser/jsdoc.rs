@@ -296,7 +296,7 @@ impl<'a> Parser<'a> {
             }
             self.jsdoc_infos.push(JsDocInfo {
                 parent: node,
-                js_docs: jsdoc.clone(),
+                js_docs: self.factory.new_node_slice(&jsdoc),
             });
             return jsdoc;
         }
@@ -2180,7 +2180,7 @@ fn texts_equal(mut a: Node, mut b: Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::jsdoc_text_cut;
-    use crate::frontend::parser::{ParsedSourceFile, SourceFileParseOptions, parse_source_file};
+    use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
     use crate::frontend::prelude::*;
     use crate::frontend::tspath::Path;
     use crate::scanner_util::go_string_from_bytes;
@@ -2193,7 +2193,7 @@ mod tests {
 
     /// The node tree of `n` (kind, range, flags, lists) with its eager
     /// JSDoc, as the astdump tool writes it.
-    fn dump(file: &ParsedSourceFile, n: Node, depth: usize, out: &mut String) {
+    fn dump(file: &SourceFile, n: Node, depth: usize, out: &mut String) {
         let mut lists = String::new();
         let mut children = Vec::new();
         n.for_each_child_and_lists(
@@ -2209,7 +2209,7 @@ mod tests {
         );
         let (pos, end, flags) = (n.pos(), n.end(), n.flags().0);
         *out += &format!("{depth} {:?} {pos} {end} {flags:x}{lists}\n", n.kind());
-        for &j in file.jsdoc_cache.get(&n).into_iter().flatten() {
+        for j in file.jsdoc_cache.get(&n).copied().unwrap_or(NodeSlice::NIL) {
             *out += "@";
             dump(file, j, depth + 1, out);
         }

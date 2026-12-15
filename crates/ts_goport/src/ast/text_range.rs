@@ -1,4 +1,6 @@
-//! Go `core.TextRange` (internal/core/text.go).
+//! Go `core.TextRange` (internal/core/text.go) and `ast.CommentRange`.
+
+use crate::astdata::SyntaxKind;
 
 /// Go `core.TextRange`. Positions are Go positions (UTF-8 byte offsets).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,4 +108,26 @@ pub fn compare_text_ranges(r1: TextRange, r2: TextRange) -> i32 {
         return c;
     }
     r1.end - r2.end
+}
+
+// Go: ast/ast.go:3035 CommentRange
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentRange {
+    pub text_range: TextRange,
+    pub kind: SyntaxKind,
+    pub has_trailing_new_line: bool,
+}
+
+impl CommentRange {
+    pub fn pos(&self) -> i32 {
+        self.text_range.pos()
+    }
+
+    pub fn end(&self) -> i32 {
+        self.text_range.end()
+    }
+
+    pub fn len(&self) -> i32 {
+        self.text_range.len()
+    }
 }

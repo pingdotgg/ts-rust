@@ -423,8 +423,8 @@ impl NodeFactory {
 
 impl NodeFactory {
     // Go: ast/ast.go:2446 NewSourceFile
-    /// A SourceFile node. The parser gives the data of a parsed file to
-    /// `register_source_file`; a factory SourceFile gets it here.
+    /// A SourceFile node of a synthetic tree. For a parsed file see
+    /// `new_parsed_source_file`.
     pub fn new_source_file(
         &self,
         parse_options: &SourceFileParseOptions,
@@ -432,19 +432,19 @@ impl NodeFactory {
         statements: NodeList,
         end_of_file_token: Node,
     ) -> Node {
-        let node = self.source_file_node(statements, end_of_file_token);
-        if self.file.is_none() {
-            let info = SourceFileInfo {
-                parse_options: parse_options.clone(),
-                text: text.into(),
-                ..SourceFileInfo::default()
-            };
-            self.set_source_file(node, Arc::new(info), Node::NIL);
-        }
+        let node = self.new_parsed_source_file(statements, end_of_file_token);
+        let info = SourceFileInfo {
+            parse_options: parse_options.clone(),
+            text: text.into(),
+            ..SourceFileInfo::default()
+        };
+        self.set_source_file(node, Arc::new(info), Node::NIL);
         node
     }
 
-    fn source_file_node(&self, statements: NodeList, end_of_file_token: Node) -> Node {
+    /// The SourceFile node of a parsed file. `register_source_file` gives it
+    /// the data of the file.
+    pub fn new_parsed_source_file(&self, statements: NodeList, end_of_file_token: Node) -> Node {
         self.make(
             SyntaxKind::SourceFile,
             &[statements.bits(), end_of_file_token.bits()],
@@ -452,14 +452,13 @@ impl NodeFactory {
     }
 
     fn set_source_file(&self, node: Node, info: Arc<SourceFileInfo>, original: Node) {
+        debug_assert!(self.file.is_none(), "a parsed file has its own data");
         set_factory_file(node, info, original);
         heaps::note_factory_file(node);
     }
 
     /// Go `f.NewSourceFile(node.parseOptions, node.text, statements,
     /// endOfFileToken)` and `updated.copyFrom(node)`.
-    // PORT: the parser makes a second SourceFile node for a file with a
-    // top-level await. That one gets its data at the end of the parse.
     #[must_use]
     pub fn new_source_file_from(
         &self,
@@ -467,11 +466,9 @@ impl NodeFactory {
         statements: NodeList,
         end_of_file_token: Node,
     ) -> Node {
-        let updated = self.source_file_node(statements, end_of_file_token);
-        if self.file.is_none() {
-            let info = Arc::clone(&source_file(node).info);
-            self.set_source_file(updated, info, node);
-        }
+        let updated = self.new_parsed_source_file(statements, end_of_file_token);
+        let info = Arc::clone(&source_file(node).info);
+        self.set_source_file(updated, info, node);
         updated.set_flags(node.flags());
         updated
     }
@@ -489,6 +486,22 @@ impl NodeFactory {
         }
         let updated = self.new_source_file_from(node, statements, end_of_file_token);
         update_node(updated, node, &self.hooks)
+    }
+
+    // Go: ast/ast.go:3042 NewCommentRange
+    #[must_use]
+    pub fn new_comment_range(
+        &self,
+        kind: SyntaxKind,
+        pos: i32,
+        end: i32,
+        has_trailing_new_line: bool,
+    ) -> CommentRange {
+        CommentRange {
+            text_range: TextRange::new(pos, end),
+            kind,
+            has_trailing_new_line,
+        }
     }
 
     // Go: ast/ast.go:1599 NewModifier

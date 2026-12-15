@@ -252,29 +252,6 @@ pub(crate) struct PrinterState {
     pub(crate) source_map_state: Option<SourceMapState>,
 }
 
-// PORT: Go `ast.CommentRange` (ast/ast.go). No port of it exists yet, so it
-// is defined here. Move it to the ast module when one lands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CommentRange {
-    pub text_range: TextRange,
-    pub kind: SyntaxKind,
-    pub has_trailing_new_line: bool,
-}
-
-impl CommentRange {
-    pub fn pos(&self) -> i32 {
-        self.text_range.pos()
-    }
-
-    pub fn end(&self) -> i32 {
-        self.text_range.end()
-    }
-
-    pub fn len(&self) -> i32 {
-        self.text_range.len()
-    }
-}
-
 // Go: printer/printer.go:173 NewPrinter
 pub fn new_printer(
     options: PrinterOptions,

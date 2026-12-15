@@ -643,52 +643,15 @@ impl<'a> Parser<'a> {
             flags |= NodeFlags::THIS_NODE_HAS_ERROR;
             self.set_has_parse_error(false);
         }
-        // PORT: one store access for the Go `Loc` and `Flags` writes and
-        // `overrideParentInImmediateChildren` (see there). A node of the
-        // parse store has no binder flags yet, so `Flags |= flags` equals Go
-        // `node.Flags = node.Flags | flags`.
-        match finish_store_node_and_parents(node, loc, flags) {
-            FinishedStoreNode::All => {
-                #[cfg(debug_assertions)]
-                debug_check_store_parents(node);
-            }
-            FinishedStoreNode::LocAndFlags => {
-                self.current_parent = node;
-                set_parent_in_children_generic(node, node);
-                self.current_parent = Node::NIL;
-            }
-            FinishedStoreNode::NotStore => {
-                set_node_loc(node, loc);
-                set_node_flags(node, node.flags() | flags);
-                self.override_parent_in_immediate_children(node);
-            }
-        }
+        set_node_loc(node, loc);
+        set_node_flags(node, node.flags() | flags);
+        self.override_parent_in_immediate_children(node);
         node
     }
 
     // Go: parser/parser.go:5974 overrideParentInImmediateChildren
-    // PORT: Go calls the `p.setParentFromContext` closure field (set in
-    // initializeClosures: `n.Parent = p.currentParent; return false`). The
-    // closure body is in the two walks below, because the visitor cannot
-    // borrow the parser while `for_each_child` runs.
-    // PERF: R2-5. The same visit writes the binder child links of `node`
-    // (`StoreChildLinks`), while its data is hot, so the binder can walk
-    // the children without loading the node data (`bind_each_child`).
-    // PERF: R3-2. A node of the parse store whose children are all nodes of
-    // that store (nearly every node) takes one store borrow for the whole
-    // visit (`set_parent_in_store_children`). Any other node takes the
-    // generic walk. Debug builds run the generic walk after the fast one
-    // and check that it writes the same parents and links.
     pub fn override_parent_in_immediate_children(&mut self, node: Node) {
-        self.current_parent = node;
-        let parent = self.current_parent;
-        if set_parent_in_store_children(parent) {
-            #[cfg(debug_assertions)]
-            debug_check_store_parents(parent);
-        } else {
-            set_parent_in_children_generic(node, parent);
-        }
-        self.current_parent = Node::NIL;
+        node.set_parent_of_children();
     }
 
     // Go: parser/parser.go:5980 nextTokenIsSlash
@@ -1203,14 +1166,14 @@ impl<'a> Parser<'a> {
         {
             return false;
         }
-        (self.token as u16) > (SyntaxKind::LAST_RESERVED_WORD as u16)
+        self.token > SyntaxKind::LAST_RESERVED_WORD
     }
 
     // Go: parser/parser.go:6321 isBindingIdentifier
     pub fn is_binding_identifier(&self) -> bool {
         // `let await`/`let yield` in [Yield] or [Await] are allowed here and disallowed in the binder.
         self.token == SyntaxKind::Identifier
-            || (self.token as u16) > (SyntaxKind::LAST_RESERVED_WORD as u16)
+            || self.token > SyntaxKind::LAST_RESERVED_WORD
     }
 
     // Go: parser/parser.go:6326 isImportAttributeName
@@ -1387,39 +1350,10 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// R3-2, debug builds: runs the generic walk after the store walk set the
-/// parents of the children of `parent`, and checks that it writes the same
-/// parents and links.
-#[cfg(debug_assertions)]
-fn debug_check_store_parents(parent: Node) {
-    let fast = debug_store_child_link_state(parent);
-    set_parent_in_children_generic(parent, parent);
-    debug_assert_eq!(
-        fast,
-        debug_store_child_link_state(parent),
-        "R3-2: the store walk differs from the generic walk"
-    );
-}
-
-/// The body of `override_parent_in_immediate_children` through the node
-/// reads (`StoreChildLinks`): the path for a node that
-/// `set_parent_in_store_children` does not take.
-// PORT: Go calls the `p.setParentFromContext` closure field (set in
-// initializeClosures: `n.Parent = p.currentParent; return false`).
-fn set_parent_in_children_generic(node: Node, parent: Node) {
-    let mut links = StoreChildLinks::new(parent);
-    node.for_each_child(|n| {
-        if !links.set_parent(n) {
-            set_node_parent(n, parent);
-        }
-        false
-    });
-}
-
 // Go: parser/parser.go:6447 isReservedWord
 pub fn is_reserved_word(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_RESERVED_WORD as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_RESERVED_WORD as u16)
+    SyntaxKind::FIRST_RESERVED_WORD <= token
+        && token <= SyntaxKind::LAST_RESERVED_WORD
 }
 
 // Go: parser/parser.go:6451 attachFileToDiagnostics
@@ -1676,10 +1610,10 @@ fn extract_quoted_string(text: &str, mut pos: i32) -> Option<&str> {
 
 impl<'a> Parser<'a> {
     // Go: parser/parser.go:6640 processPragmasIntoFields
-    // PORT: Go `context *ast.SourceFile` is the U4 `ParsedSourceFile` field
+    // PORT: Go `context *ast.SourceFile` is the `SourceFileInfo` field
     // struct. Go `[]*ast.FileReference` is `Vec<FileReference>` and the nil
     // `CheckJsDirective` is `None`.
-    pub fn process_pragmas_into_fields(&mut self, context: &mut ParsedSourceFile) {
+    pub fn process_pragmas_into_fields(&mut self, context: &mut SourceFileInfo) {
         context.check_js_directive = None;
         context.referenced_files = Vec::new();
         context.type_reference_directives = Vec::new();

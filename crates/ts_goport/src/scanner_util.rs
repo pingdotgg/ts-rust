@@ -1002,13 +1002,13 @@ pub fn is_identifier_part_ex(ch: char, language_variant: LanguageVariant) -> boo
 pub fn token_to_string(token: SyntaxKind) -> &'static str {
     static TOKEN_TO_TEXT: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     let table = TOKEN_TO_TEXT.get_or_init(|| {
-        let mut result = vec![""; SyntaxKind::COUNT as usize];
+        let mut result = vec![""; SyntaxKind::COUNT];
         for &(text, kind) in TEXT_TO_PUNCTUATION.iter().chain(TEXT_TO_KEYWORD.iter()) {
-            result[kind as u16 as usize] = text;
+            result[kind.0 as usize] = text;
         }
         result
     });
-    table[token as u16 as usize]
+    table[token.0 as usize]
 }
 
 // Go: scanner/scanner.go:2266 StringToToken
@@ -1495,64 +1495,15 @@ pub fn compute_line_of_position(line_starts: &[i32], pos: i32) -> i32 {
     low - 1
 }
 
-thread_local! {
-    /// Go `SourceFile.ECMALineMap()` cache for files without a frozen store,
-    /// keyed by `Node::file_index`.
-    static ECMA_LINE_MAPS: RefCell<FxHashMap<usize, &'static [i32]>> = RefCell::new(FxHashMap::default());
-    /// The same cache for synthetic (transformed) source files, keyed by node.
-    static SYNTHETIC_ECMA_LINE_MAPS: RefCell<FxHashMap<Node, &'static [i32]>> = RefCell::new(FxHashMap::default());
-}
-
 // Go: scanner/scanner.go:2672 GetECMALineStarts
-// PORT: Go reads the lazily computed `sourceFile.ECMALineMap()`. A frozen
-// store file has one shared map for all threads. Other files use a
-// per-thread cache keyed by the file index. A synthetic (transformed) source
-// file uses a per-thread cache keyed by its node. The map of a freeable file
-// version is in its store, so the guard pins the version (lsshells M3b).
 pub fn get_ecma_line_starts(source_file: Node) -> FileRef<[i32]> {
-    // All synthetic nodes share one file index, so a transformed (synthetic)
-    // source file must not use the file index cache.
-    if is_synthetic_node(source_file) {
-        if let Some(line_map) =
-            SYNTHETIC_ECMA_LINE_MAPS.with(|maps| maps.borrow().get(&source_file).copied())
-        {
-            return FileRef::Static(line_map);
-        }
-        let line_map: &'static [i32] =
-            Vec::leak(compute_ecma_line_starts(&source_file_text(source_file)));
-        SYNTHETIC_ECMA_LINE_MAPS.with(|maps| maps.borrow_mut().insert(source_file, line_map));
-        return FileRef::Static(line_map);
-    }
-    let file_index = source_file.file_index();
-    if let Some(line_map) = crate::ast::store::frozen_file_ecma_line_starts(file_index) {
-        return line_map;
-    }
-    if let Some(line_map) = ECMA_LINE_MAPS.with(|maps| maps.borrow().get(&file_index).copied()) {
-        return FileRef::Static(line_map);
-    }
-    let line_map: &'static [i32] =
-        Vec::leak(compute_ecma_line_starts(&source_file_text(source_file)));
-    ECMA_LINE_MAPS.with(|maps| maps.borrow_mut().insert(file_index, line_map));
-    FileRef::Static(line_map)
+    source_file_ecma_line_map(source_file)
 }
 
-/// Runs `read` on `get_ecma_line_starts(source_file)` with no guard: a
-/// freeable file version is pinned only while `read` runs.
-// PERF: lsshells M3 repair. A `FileRef` guard of a freeable file version
-// clones and drops its `Arc`; the position reads of the edited file are
-// frequent.
+/// Runs `read` on `get_ecma_line_starts(source_file)`.
+// PERF: a `FileRef` of a freeable file clones and drops its `Arc`.
 fn with_ecma_line_starts<R>(source_file: Node, read: impl FnOnce(&[i32]) -> R) -> R {
-    let mut read = Some(read);
-    if !is_synthetic_node(source_file)
-        && let Some(result) =
-            crate::ast::store::with_frozen_file_ecma_line_starts(source_file.file_index(), |map| {
-                (read.take().expect("the line map is read once"))(map)
-            })
-    {
-        return result;
-    }
-    let read = read.take().expect("the line map is read once");
-    read(&get_ecma_line_starts(source_file))
+    with_source_file(source_file, |file| read(file.ecma_line_map()))
 }
 
 // Go: scanner/scanner.go:2676 GetECMALineOfPosition
@@ -1681,7 +1632,7 @@ pub fn compute_position_of_line_and_byte_offset(
 // Go: scanner/utilities.go:14 tokenIsIdentifierOrKeyword
 #[allow(dead_code)]
 fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
-    token as u16 >= SyntaxKind::Identifier as u16
+    token >= SyntaxKind::Identifier
 }
 
 // Go: scanner/utilities.go:18 IdentifierToKeywordKind
@@ -4580,7 +4531,7 @@ mod tests {
             TEXT_TO_KEYWORD,
             crate::frontend::scanner::scanner_p1::TEXT_TO_KEYWORD
         );
-        for i in SyntaxKind::FIRST_KEYWORD as u16..=SyntaxKind::LAST_KEYWORD as u16 {
+        for i in SyntaxKind::FIRST_KEYWORD.0..=SyntaxKind::LAST_KEYWORD.0 {
             let kind = SyntaxKind::try_from(i).expect("keyword kind");
             let text = token_to_string(kind);
             assert!(!text.is_empty(), "{kind:?}");

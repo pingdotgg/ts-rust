@@ -13,6 +13,54 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
+/// Go `ast.PragmaArgument`.
+#[derive(Clone, Debug, Default)]
+pub struct PragmaArgument {
+    pub name: String,
+    pub value: String,
+    pub range: TextRange,
+}
+
+/// Go `ast.Pragma`. `kind` is the comment kind (Go `CommentRange.Kind`).
+#[derive(Clone, Debug)]
+pub struct Pragma {
+    pub name: String,
+    pub args: IndexMap<String, PragmaArgument>,
+    pub range: TextRange,
+    pub kind: SyntaxKind,
+}
+
+/// Go `ast.CheckJsDirective`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CheckJsDirective {
+    pub enabled: bool,
+    pub range: TextRange,
+}
+
+/// Go `ast.FileReference`.
+#[derive(Clone, Debug, Default)]
+pub struct FileReference {
+    pub range: TextRange,
+    pub file_name: String,
+    pub resolution_mode: ResolutionMode,
+    pub preserve: bool,
+}
+
+/// Go `ast.CommentDirective`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CommentDirective {
+    pub loc: TextRange,
+    pub kind: CommentDirectiveKind,
+}
+
+/// Go `ast.SourceFileMetaData`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceFileMetaData {
+    pub package_json_type: String,
+    pub package_json_directory: String,
+    pub implied_node_format: ModuleKind,
+}
+
 /// Go `SourceFile.jsdocCache`: the JSDoc nodes of each host node.
 pub type JsDocCache = FxHashMap<Node, NodeSlice>;
 
@@ -51,6 +99,10 @@ pub struct SourceFileInfo {
     /// The SourceFile itself when the module was "forced" to be an external
     /// module.
     pub external_module_indicator: Node,
+    /// True when the parse read `external_module_indicator_options`: the file
+    /// is not a JSON or declaration file, and has no import, export or
+    /// `import.meta`. Not in Go.
+    pub reads_module_indicator_options: bool,
     /// True when the parse made a parameter with a decorator. When false, Go
     /// `getAdditionalJSSyntacticDiagnostics` finds nothing in the file
     /// (`program::has_syntactic_diagnostics`). Not in Go.
@@ -68,6 +120,17 @@ impl SourceFileInfo {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.parse_options.path
+    }
+
+    /// True when a parse of the same text with `opts` gives this file. Not
+    /// in Go: Go compares `ParseOptions()` and parses the file again.
+    #[must_use]
+    pub fn is_parse_with(&self, opts: &SourceFileParseOptions) -> bool {
+        let own = &self.parse_options;
+        own.file_name == opts.file_name
+            && own.path == opts.path
+            && (!self.reads_module_indicator_options
+                || own.external_module_indicator_options == opts.external_module_indicator_options)
     }
 
     // Go: ast.go:2715 (*SourceFile).IsJS
@@ -132,6 +195,13 @@ impl SourceFile {
             Some(hash) => *hash,
             None => xxhash_rust::xxh3::xxh3_128(self.text.as_bytes()),
         }
+    }
+
+    // Go: ast.go:2761 (*SourceFile).ECMALineMap
+    #[must_use]
+    pub fn ecma_line_map(&self) -> &[i32] {
+        self.line_map
+            .get_or_init(|| compute_ecma_line_starts(&self.text))
     }
 
     // Go: ast.go:2644 (*SourceFile).CommonJSModuleIndicator
@@ -238,13 +308,19 @@ pub fn source_file_info(file: Node) -> FileRef<SourceFileInfo> {
     source_file(file).part(0, |file, _| &file.info)
 }
 
-/// Runs `read` on `source_file_info(file)`. For a small read it is faster.
+/// Runs `read` on `source_file(file)`. For a small read it is faster.
+#[inline]
+pub fn with_source_file<R>(file: Node, read: impl FnOnce(&SourceFile) -> R) -> R {
+    if is_synthetic_node(file) {
+        return read(&factory_file(file));
+    }
+    with_go_file(file.file_index(), read)
+}
+
+/// Runs `read` on `source_file_info(file)`.
 #[inline]
 pub fn with_source_file_info<R>(file: Node, read: impl FnOnce(&SourceFileInfo) -> R) -> R {
-    if is_synthetic_node(file) {
-        return read(&factory_file(file).info);
-    }
-    with_go_file(file.file_index(), |file| read(&file.info))
+    with_source_file(file, |file| read(&file.info))
 }
 
 /// The fields of `source_file(file)` that the binder sets.
@@ -332,10 +408,7 @@ pub fn source_file_is_bound(file: Node) -> bool {
 // Go: ast.go:2761 (*SourceFile).ECMALineMap
 #[must_use]
 pub fn source_file_ecma_line_map(file: Node) -> FileRef<[i32]> {
-    source_file(file).part(0, |file, _| {
-        file.line_map
-            .get_or_init(|| compute_ecma_line_starts(&file.text))
-    })
+    source_file(file).part(0, |file, _| file.ecma_line_map())
 }
 
 // Go: ast.go:2779 (*SourceFile).GetNameTable

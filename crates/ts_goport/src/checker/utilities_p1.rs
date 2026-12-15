@@ -55,7 +55,7 @@ pub fn find_in_map<K, V: Default + Clone>(
 
 // Go: checker/utilities.go:48 tokenIsIdentifierOrKeyword
 pub fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
-    (token as u16) >= (SyntaxKind::Identifier as u16)
+    token >= SyntaxKind::Identifier
 }
 
 // Go: checker/utilities.go:52 tokenIsIdentifierOrKeywordOrGreaterThan

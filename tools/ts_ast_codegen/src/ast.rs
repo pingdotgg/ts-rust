@@ -126,7 +126,7 @@ const TAIL: [&str; 25] = [
 
 /// Fields that the port writes after a node is made: those of the binder, and
 /// those that the reparser of JSDoc and the transformers of Go write.
-const SETTERS: [&str; 18] = [
+const SETTERS: [&str; 24] = [
     "modifiers",
     "Symbol",
     "LocalSymbol",
@@ -145,6 +145,12 @@ const SETTERS: [&str; 18] = [
     "Parameters",
     "FullSignature",
     "TokenFlags",
+    "QuestionToken",
+    "HeritageClauses",
+    "Types",
+    "ObjectAssignmentInitializer",
+    "Right",
+    "PhaseModifier",
 ];
 
 /// Fields that Go inherits from a base but never sets: no slot.
@@ -703,7 +709,7 @@ use SyntaxKind as K;
             )
             .unwrap();
             if SETTERS.contains(name) && *storage != Storage::Type {
-                let getter = getter.trim_end_matches('_');
+                let getter = getter.trim_end_matches('_').trim_start_matches("own_");
                 writeln!(
                     setters,
                     "    pub fn set_{getter}(self, value: {ty}) {{\n        self.set_{from}({place}, value);\n    }}"

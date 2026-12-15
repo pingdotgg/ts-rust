@@ -1087,6 +1087,9 @@ impl Node {
     pub fn set_full_signature(self, value: Node) {
         self.set_row(&FULL_SIGNATURE, value);
     }
+    pub fn set_heritage_clauses(self, value: NodeList) {
+        self.set_row(&HERITAGE_CLAUSES, value);
+    }
     pub fn set_initializer(self, value: Node) {
         self.set_row(&INITIALIZER, value);
     }
@@ -1105,11 +1108,23 @@ impl Node {
     pub fn set_next_container(self, value: Node) {
         self.set_row(&NEXT_CONTAINER, value);
     }
+    pub fn set_object_assignment_initializer(self, value: Node) {
+        self.set_one(98, 44, value);
+    }
+    pub fn set_question_token(self, value: Node) {
+        self.set_row(&OWN_QUESTION_TOKEN, value);
+    }
     pub fn set_parameter_list(self, value: NodeList) {
         self.set_row(&PARAMETER_LIST, value);
     }
+    pub fn set_phase_modifier(self, value: SyntaxKind) {
+        self.set_one(44, 32, value);
+    }
     pub fn set_return_flow_node(self, value: FlowNodeId) {
         self.set_row(&RETURN_FLOW_NODE, value);
+    }
+    pub fn set_right(self, value: Node) {
+        self.set_row(&RIGHT, value);
     }
     pub fn set_symbol(self, value: SymbolId) {
         self.set_row(&SYMBOL, value);
@@ -1125,6 +1140,9 @@ impl Node {
     }
     pub fn set_type_parameter_list(self, value: NodeList) {
         self.set_row(&TYPE_PARAMETER_LIST, value);
+    }
+    pub fn set_types(self, value: NodeList) {
+        self.set_row(&TYPES, value);
     }
 }
 

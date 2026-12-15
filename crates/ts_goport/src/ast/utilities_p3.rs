@@ -1447,7 +1447,7 @@ pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> 
     loop {
         let mut child = Node::NIL;
         if include_js_doc {
-            for jsdoc in current.js_doc(file).to_vec() {
+            for jsdoc in current.js_doc(file) {
                 if node_contains_position(jsdoc, position) {
                     child = jsdoc;
                     break;
@@ -1477,27 +1477,14 @@ pub fn node_contains_position(node: Node, position: i32) -> bool {
         && (position < node.end() || position == node.end() && node.kind() == SyntaxKind::EndOfFile)
 }
 
-/// `get_node_at_position` for a series of positions in one tree that does
-/// not change between the calls. It gives the node that
-/// `get_node_at_position` gives for each position. It is fast when the
-/// positions never go down; a smaller position descends from the root.
-// PERF: loadcrit1 step 0. `for_each_dynamic_import_or_require_call` looks up
-// each `import`/`require` word. Go descends from the root for each word and
+/// `get_node_at_position` for a series of positions in one tree.
+// PERF: Go descends from the root for each `import` or `require` word and
 // checks the children of each level in order (ast/utilities.go:2705). A
-// `.d.ts` file with a wide type literal (@redis/client
-// `commands/index.d.ts`: 743 members, 10,783 words) makes that
-// O(words x members). In the port each check also reads a store record that
-// the parse has not published yet (`loc_slow`, `kind_slow`), so this one
-// parse held the umami and directus loads for about 80 ms.
-//
-// The cursor also descends from the root for each position, and gives the
-// same first child at each level as Go's scan. It keeps the levels of the
-// last descent: each node with its children in `for_each_child` order and
-// `skip`, the count of leading children that contain no position from the
-// last one on. A later position only grows, so the scan of a level starts
-// at `skip`, and the children it passes cannot contain the position. This
-// holds for any tree shape (overlapping or unsorted children, JSDoc), so
-// the JS files use the cursor too.
+// `.d.ts` file with a wide type literal (@redis/client `commands/index.d.ts`:
+// 743 members, 10,783 words) makes that O(words x members). The cursor keeps
+// the levels of the last descent: each node with its children, and `skip`,
+// the count of leading children that no later position is in. So it gives the
+// same first child at each level as Go, for any tree shape.
 #[derive(Default)]
 struct NodeAtPositionCursor {
     /// The levels of the last descent, root first. A level past the
@@ -1576,12 +1563,11 @@ impl CursorLevel {
 
 impl NodeAtPositionCursor {
     // Go: ast/utilities.go:2785 GetNodeAtPosition
-    fn node_at(&mut self, file: Node, position: i32, include_js_doc: bool) -> Node {
+    /// `js_docs` is the JSDoc of the file, or `None` to leave it out.
+    fn node_at(&mut self, file: Node, position: i32, js_docs: Option<&JsDocCache>) -> Node {
         if position < self.last_position {
-            // The skips may pass the node of a smaller position. Go has no
-            // cursor and descends from the root for each position, so do
-            // that. The levels stay valid for `last_position` on.
-            return get_node_at_position(file, position, include_js_doc);
+            // The skips may pass the node of a smaller position.
+            self.levels.clear();
         }
         self.last_position = position;
         if self.levels.is_empty() {
@@ -1591,13 +1577,14 @@ impl NodeAtPositionCursor {
         loop {
             let current = self.levels[depth].node;
             let mut child = Node::NIL;
-            if include_js_doc {
-                for jsdoc in current.js_doc(file).to_vec() {
-                    if node_contains_position(jsdoc, position) {
-                        child = jsdoc;
-                        break;
-                    }
-                }
+            if let Some(js_docs) = js_docs
+                && current.flags().intersects(NodeFlags::HAS_JS_DOC)
+                && let Some(js_docs) = js_docs.get(&current)
+            {
+                child = js_docs
+                    .iter()
+                    .find(|js_doc| node_contains_position(*js_doc, position))
+                    .unwrap_or(Node::NIL);
             }
             if child.is_nil() {
                 child = self.levels[depth].first_child_containing(position);
@@ -1646,27 +1633,23 @@ pub fn find_import_or_require(text: &str, start: i32) -> (i32, i32) {
 }
 
 // Go: ast/utilities.go:2844 ForEachDynamicImportOrRequireCall
+// PORT: the parser calls this before it registers the file, so the text and
+// the JSDoc of the file are parameters. Only the walk of a JS file reads the
+// JSDoc, and the parser has all of it.
 pub fn for_each_dynamic_import_or_require_call(
     file: Node,
+    text: &str,
+    js_docs: &JsDocCache,
     include_type_space_imports: bool,
     require_string_literal_like_argument: bool,
     cb: &mut dyn FnMut(Node, Node) -> bool,
 ) -> bool {
     let is_java_script_file = is_in_js_file(file);
-    let text = source_file_text(file);
-    let include_js_doc = is_java_script_file && include_type_space_imports;
-    // PERF: loadcrit1 step 0. Go calls `GetNodeAtPosition` from the root for
-    // each word. The cursor gives the same node for each word (see
-    // `NodeAtPositionCursor`).
+    let js_docs = (is_java_script_file && include_type_space_imports).then_some(js_docs);
     let mut cursor = NodeAtPositionCursor::default();
-    let (mut last_index, mut size) = find_import_or_require(&text, 0);
+    let (mut last_index, mut size) = find_import_or_require(text, 0);
     while last_index >= 0 {
-        let node = cursor.node_at(file, last_index, include_js_doc);
-        debug_assert_eq!(
-            node,
-            get_node_at_position(file, last_index, include_js_doc),
-            "cursor node at {last_index}"
-        );
+        let node = cursor.node_at(file, last_index, js_docs);
         if is_java_script_file && is_require_call(node, require_string_literal_like_argument) {
             if cb(node, node.arguments().get(0)) {
                 return true;
@@ -1686,7 +1669,7 @@ pub fn for_each_dynamic_import_or_require_call(
         }
         // skip past import/require
         last_index += size;
-        (last_index, size) = find_import_or_require(&text, last_index);
+        (last_index, size) = find_import_or_require(text, last_index);
     }
     false
 }
@@ -1724,12 +1707,15 @@ mod node_at_position_cursor_tests {
         }
         assert!(!words.is_empty());
         let every = (0..=text.len() as i32).collect::<Vec<_>>();
+        let info = source_file_info(file);
+        // The cursor reads the JSDoc of the parse: a TS file gets it later.
+        let js_docs = Some(&info.jsdoc_cache);
         for include_js_doc in [false, true] {
             for positions in [&every, &words] {
                 let mut cursor = NodeAtPositionCursor::default();
                 for &position in positions {
                     assert_eq!(
-                        cursor.node_at(file, position, include_js_doc),
+                        cursor.node_at(file, position, js_docs.filter(|_| include_js_doc)),
                         get_node_at_position(file, position, include_js_doc),
                         "position {position}, JSDoc {include_js_doc}"
                     );
@@ -1806,12 +1792,14 @@ mod node_at_position_cursor_tests {
         }
         wide += "};\nexport default _default;\n";
         let file = parse("/wide.d.ts", wide.leak(), ScriptKind::TS);
-        let end = source_file_text(file).len() as i32;
+        let info = source_file_info(file);
+        let js_docs = Some(&info.jsdoc_cache);
+        let end = info.text.len() as i32;
         for include_js_doc in [false, true] {
             let mut cursor = NodeAtPositionCursor::default();
             for position in (0..=end).chain((0..=end).rev()).chain(0..=end) {
                 assert_eq!(
-                    cursor.node_at(file, position, include_js_doc),
+                    cursor.node_at(file, position, js_docs.filter(|_| include_js_doc)),
                     get_node_at_position(file, position, include_js_doc),
                     "position {position}, JSDoc {include_js_doc}"
                 );
