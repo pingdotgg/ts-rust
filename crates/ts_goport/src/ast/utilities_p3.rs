@@ -4,6 +4,7 @@ use crate::frontend::tspath::file_extension_is_one_of;
 use crate::gostd::slices::go_ptr_slice_grow;
 use crate::prelude::*;
 use goport_cell::known;
+use smallvec::SmallVec;
 
 // Go: ast/utilities.go:1913 GetSuperContainer
 pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {
@@ -838,14 +839,53 @@ impl Ancestors {
 // the specifier, and the state differs from the real scope in both directions. The port keeps Go's arrays and
 // capacities so that each walk reads what Go reads. `visited` is keyed by the Node handle instead of Go
 // `NodeId` (same identity).
-#[derive(Default)]
-struct ModuleInstanceWalk {
+struct ModuleInstanceWalk<'a> {
     visited: FxHashMap<Node, ModuleInstanceState>,
     // The slots of all live backing arrays, one array after the other.
     slots: Vec<Node>,
+    searched: &'a mut SearchedBlocks,
 }
 
-impl ModuleInstanceWalk {
+/// The blocks of a file that getModuleInstanceStateForAliasTarget searched: how often, and from the search
+/// `SEARCHES_BEFORE_INDEX` on their statements by name.
+#[derive(Default)]
+pub struct SearchedBlocks(FxHashMap<Node, (u32, FxHashMap<Name, NamedStatements>)>);
+
+// The statements of a block that have one name, in block order.
+type NamedStatements = SmallVec<[Node; 4]>;
+
+// A block with fewer searches than this gets no index. lucide-react has 1,700 names in one `export {}`, and
+// 1,700 namespaces that each export 2 names of the file. Most blocks have a few searches.
+const SEARCHES_BEFORE_INDEX: u32 = 8;
+
+impl SearchedBlocks {
+    // The statements of `block` for which `node_has_name(statement, id)` is true.
+    // PERF: Go tests each statement in each search, which is quadratic.
+    fn statements_named(&mut self, block: Node, id: Node) -> NamedStatements {
+        let (searches, index) = self.0.entry(block).or_default();
+        *searches += 1;
+        if *searches < SEARCHES_BEFORE_INDEX {
+            return block
+                .statements()
+                .into_iter()
+                .filter(|&statement| node_has_name(statement, id))
+                .collect();
+        }
+        if *searches == SEARCHES_BEFORE_INDEX {
+            for statement in block.statements() {
+                each_name_of(statement, &mut |name| {
+                    let named = index.entry(name).or_default();
+                    if named.last() != Some(&statement) {
+                        named.push(statement);
+                    }
+                });
+            }
+        }
+        index.get(&id.name_text()).cloned().unwrap_or_default()
+    }
+}
+
+impl ModuleInstanceWalk<'_> {
     // Push a virtual parent pointer onto `ancestors` and return it.
     // PORT: Go `append(ancestors, parent)`. `stack_store` is true while the calling frame's 32-byte stack store
     // for this append is unused: for an append that does not escape, Go 1.27 gives the first append to an
@@ -925,6 +965,14 @@ const MAX_KEPT_WALK_SLOTS: usize = 1 << 16;
 
 // Go: ast/utilities.go:2451 GetModuleInstanceState
 pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
+    get_module_instance_state_in(node, &mut SearchedBlocks::default())
+}
+
+/// `get_module_instance_state` for a caller that asks for many modules of one file.
+pub fn get_module_instance_state_in(
+    node: Node,
+    searched: &mut SearchedBlocks,
+) -> ModuleInstanceState {
     // PORT: Go passes a nil `visited` map and getModuleInstanceStateCached allocates it on first use.
     // Every later call shares that map, so allocating it here is equivalent.
     // PERF: `slots` is the empty buffer of an earlier call. Every backing array is written in full when it is
@@ -932,6 +980,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
     let mut walk = ModuleInstanceWalk {
         visited: FxHashMap::default(),
         slots: WALK_SLOTS.take(),
+        searched,
     };
     let state = get_module_instance_state_unexported(node, Ancestors::NIL, &mut walk);
     let mut slots = walk.slots;
@@ -949,7 +998,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
 fn get_module_instance_state_unexported(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let body = node.body();
     if body.is_some() {
@@ -964,7 +1013,7 @@ fn get_module_instance_state_unexported(
 fn get_module_instance_state_cached(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     if let Some(&cached) = walk.visited.get(&node) {
         if cached != ModuleInstanceState::UNKNOWN {
@@ -987,7 +1036,7 @@ fn get_module_instance_state_cached(
 fn get_module_instance_state_worker(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     // A module is uninstantiated if it contains only
     match node.kind() {
@@ -1065,7 +1114,7 @@ fn get_module_instance_state_worker(
 fn get_module_instance_state_for_alias_target(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let name = node.property_name_or_name();
     if name.kind() != SyntaxKind::Identifier {
@@ -1080,23 +1129,20 @@ fn get_module_instance_state_for_alias_target(
         if is_block(p) || is_module_block(p) || is_source_file(p) {
             let mut found = ModuleInstanceState::UNKNOWN;
             let statements_ancestors = walk.push_ancestor(ancestors, p, &mut stack_store);
-            for statement in p.statements() {
-                if node_has_name(statement, name) {
-                    let state =
-                        get_module_instance_state_cached(statement, statements_ancestors, walk);
-                    if found == ModuleInstanceState::UNKNOWN || state > found {
-                        found = state;
-                    }
-                    if found == ModuleInstanceState::INSTANTIATED {
-                        return found;
-                    }
-                    if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
-                        // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
-                        // with `export import x = mod.x` being treated as instantiated:
-                        //   import x = mod.x;
-                        //   export { x };
-                        found = ModuleInstanceState::INSTANTIATED;
-                    }
+            for statement in walk.searched.statements_named(p, name) {
+                let state = get_module_instance_state_cached(statement, statements_ancestors, walk);
+                if found == ModuleInstanceState::UNKNOWN || state > found {
+                    found = state;
+                }
+                if found == ModuleInstanceState::INSTANTIATED {
+                    return found;
+                }
+                if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
+                    // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
+                    // with `export import x = mod.x` being treated as instantiated:
+                    //   import x = mod.x;
+                    //   export { x };
+                    found = ModuleInstanceState::INSTANTIATED;
                 }
             }
             if found != ModuleInstanceState::UNKNOWN {
@@ -1133,6 +1179,20 @@ pub fn node_has_name(statement: Node, id: Node) -> bool {
             .any(|d| node_has_name(d, id));
     }
     false
+}
+
+// Calls `add` with each name for which `node_has_name(statement, name)` is true.
+fn each_name_of(statement: Node, add: &mut dyn FnMut(Name)) {
+    let name = statement.name();
+    if name.is_some() {
+        if is_identifier(name) {
+            add(name.name_text());
+        }
+    } else if is_variable_statement(statement) {
+        for declaration in statement.declaration_list().declarations().nodes() {
+            each_name_of(declaration, add);
+        }
+    }
 }
 
 // Go: ast/utilities.go:2590 IsInternalModuleImportEqualsDeclaration
@@ -1604,7 +1664,7 @@ mod node_at_position_cursor_tests {
         parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name.to_string()),
                 ..Default::default()
             },
             text,
@@ -1728,24 +1788,53 @@ mod module_instance_state_tests {
     use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
     use crate::frontend::tspath::Path;
 
-    /// The state of namespace `O` in `body`, which goes in
-    /// `declare const y: number; declare namespace O { ... }`.
-    fn state_of_o(body: &str) -> ModuleInstanceState {
-        let text: &'static str =
-            format!("export {{}};\ndeclare const y: number;\ndeclare namespace O {{\n{body}\n}}\n")
-                .leak();
+    /// The namespaces at the top of a file with `text`.
+    fn namespaces(text: String) -> Vec<Node> {
+        let text: &'static str = text.leak();
         let options = SourceFileParseOptions {
             file_name: "/index.ts".to_string(),
-            path: Path("/index.ts".to_string()),
+            path: Path::from("/index.ts"),
             ..Default::default()
         };
         let file = parse_source_file(&options, text, ScriptKind::TS).root;
-        let o = file
-            .statements()
-            .to_vec()
-            .into_iter()
-            .find(|s| s.kind() == SyntaxKind::ModuleDeclaration);
-        get_module_instance_state(o.unwrap())
+        let mut statements = file.statements().to_vec();
+        statements.retain(|s| s.kind() == SyntaxKind::ModuleDeclaration);
+        statements
+    }
+
+    /// The state of namespace `O` in `body`, which goes in
+    /// `declare const y: number; declare namespace O { ... }`.
+    fn state_of_o(body: &str) -> ModuleInstanceState {
+        let o = namespaces(format!(
+            "export {{}};\ndeclare const y: number;\ndeclare namespace O {{\n{body}\n}}\n"
+        ));
+        get_module_instance_state(o[0])
+    }
+
+    /// The binder asks for all modules of a file. From the 8th search on, the
+    /// statements of the file come from the index.
+    #[test]
+    fn a_block_that_is_searched_often_gives_the_same_states() {
+        let names = [
+            ("T", ModuleInstanceState::NON_INSTANTIATED),
+            ("c", ModuleInstanceState::INSTANTIATED),
+            ("d", ModuleInstanceState::INSTANTIATED),
+            ("merged", ModuleInstanceState::INSTANTIATED),
+            ("E", ModuleInstanceState::CONST_ENUM_ONLY),
+            ("not_there", ModuleInstanceState::INSTANTIATED),
+        ];
+        let names = || names.iter().cycle().take(4 * names.len());
+        let mut text = "interface T {} declare var c: 1, d: 2; interface merged {} \
+                        declare function merged(): void; declare const enum E {}"
+            .to_string();
+        for (name, _) in names() {
+            text += &format!(" declare namespace N {{ export {{ {name} }}; }}");
+        }
+        let mut searched = SearchedBlocks::default();
+        for ((name, want), n) in names().zip(namespaces(text)) {
+            let state = get_module_instance_state_in(n, &mut searched);
+            assert_eq!(state, *want, "{name}");
+        }
     }
 
     /// Go's `ancestors` slices share backing arrays, so the walk for one

@@ -136,7 +136,7 @@ pub fn request_path_ancestors(path: &tspath::Path) -> Vec<tspath::Path> {
     let mut path = path.clone();
     loop {
         paths.push(path.clone());
-        let parent = tspath::Path(tspath::get_directory_path(path.as_str()));
+        let parent = tspath::Path::from(tspath::get_directory_path(path.as_str()));
         if parent == path {
             break;
         }

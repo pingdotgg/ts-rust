@@ -726,7 +726,7 @@ fn test_diagnostics_collection_gets_diagnostics_for_equivalent_source_file() {
         parse_source_file(
             &SourceFileParseOptions {
                 file_name: file_name.to_string(),
-                path: Path(file_name.to_string()),
+                path: Path::from(file_name.to_string()),
                 ..Default::default()
             },
             "",
@@ -766,7 +766,7 @@ fn test_external_diagnostic_identity() {
     let file = parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: Path(file_name.to_string()),
+            path: Path::from(file_name.to_string()),
             ..Default::default()
         },
         "",

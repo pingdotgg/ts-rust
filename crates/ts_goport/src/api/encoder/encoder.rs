@@ -827,7 +827,7 @@ impl TreeEncoder<'_> {
             original_text_index = strs.add(original_text, unknown, 0, 0);
         }
         let file_name_index = strs.add(file.file_name(), unknown, 0, 0);
-        let path_index = strs.add(&file.path().0, unknown, 0, 0);
+        let path_index = strs.add(file.path(), unknown, 0, 0);
         let referenced_files_offset =
             encode_file_references(&file.referenced_files, positions, structured_data);
         let type_ref_directives_offset =
