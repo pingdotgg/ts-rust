@@ -1523,7 +1523,30 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28470 getNormalizedType
+    // PERF: split in two. This part has no call for a type with one form.
+    #[inline]
     pub fn get_normalized_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        let flags = t.flags();
+        let object_flags = t.object_flags();
+        let one_form = if flags.intersects(TypeFlags::UNION) {
+            !object_flags.intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
+        } else {
+            !flags.intersects(
+                TypeFlags::FRESHABLE
+                    | TypeFlags::INTERSECTION
+                    | TypeFlags::SUBSTITUTION
+                    | TypeFlags::SIMPLIFIABLE,
+            ) && !object_flags.intersects(ObjectFlags::REFERENCE)
+        };
+        if one_form {
+            return t;
+        }
+        self.normalize_type(t, writing)
+    }
+
+    /// The loop of `get_normalized_type`.
+    #[inline(never)]
+    fn normalize_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let mut t = t;
         loop {
             let n: TypeId;

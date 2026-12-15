@@ -1121,7 +1121,6 @@ impl Checker {
             if includes.intersects(TypeFlags::STRING_LITERAL)
                 && includes.intersects(TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING)
             {
-                self.union_calls.mark += 1;
                 self.remove_string_literals_matched_by_template_literals(&mut type_set);
             }
             if includes.intersects(TypeFlags::INCLUDES_CONSTRAINED_TYPE_VARIABLE) {
@@ -1361,7 +1360,20 @@ impl Checker {
             .filter(|&t| self.is_pattern_literal_type(t))
             .collect();
         if !templates.is_empty() {
-            let ends = TemplateLiteralEnds::new(self, &templates);
+            // A repeat of the reduction has no effect when the text of a
+            // literal decides alone (see `UnionCalls`).
+            let is_plain = |t: TypeId| {
+                t.flags().intersects(
+                    TypeFlags::ANY | TypeFlags::STRING | TypeFlags::NUMBER | TypeFlags::BIG_INT,
+                )
+            };
+            if !templates.iter().all(|t| {
+                t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+                    && t.types().into_iter().all(is_plain)
+            }) {
+                self.union_calls.mark += 1;
+            }
+            let ends = TemplateLiteralEnds::new(&templates);
             let mut candidates: SmallVec<[TypeId; 4]> = SmallVec::new();
             let mut i = types.len();
             while i > 0 {
@@ -1723,8 +1735,12 @@ fn types_not_in_named_unions(
 ///   type its id and does not make it. So type ids and creation order stay
 ///   Go's.
 /// - A call is kept only if `mark` did not move during its worker. The
-///   template literal and constrained type variable reductions move it (they
-///   relate and instantiate). An `error_type` result is not kept.
+///   constrained type variable reduction moves it (it relates and
+///   instantiates). The template literal reduction moves it when a template
+///   has a placeholder that is not `any`, `string`, `number` or `bigint`:
+///   for these four a match reads only the texts, and makes only string
+///   literal types that the first call made. An `error_type` result is not
+///   kept.
 ///
 /// Direct-mapped, at most 4096 slots. The types of the kept calls take at
 /// most 2^18 places (1 MiB): when they are full, the types of overwritten
