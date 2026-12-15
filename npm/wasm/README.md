@@ -7,13 +7,13 @@ browsers. Nothing here publishes.
 ## Build
 
 ```sh
-rustup target add wasm32-wasip1
-brew install binaryen          # or a binaryen 132+ release: wasm-opt
-scripts/wasm/build.sh          # writes npm/wasm/ts_rust.wasm (needs Node)
+scripts/wasm/build.sh          # writes npm/wasm/ts_rust.wasm (needs rustup, Node and curl)
 cd npm/wasm && npm test
 ```
 
-`WASM_PROFILE=release scripts/wasm/build.sh` builds faster and larger.
+The script gets the tools that it is pinned to: Rust 1.100.1 through rustup, and binaryen 134 as a
+download with a hash check. `WASM_PROFILE=release WASM_OPT=none scripts/wasm/build.sh` builds
+faster and larger, with your own toolchain (`rustup target add wasm32-wasip1`).
 
 ## Use
 
@@ -64,12 +64,13 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 ## How it works
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
-  profile (opt-level z, fat LTO) and wasm-opt make it 4.2 MB (1.8 MB gzip, 1.5 MB brotli) with
-  Rust 1.98.1. Rust 1.93.0 makes it 2% bigger, with the same output. The libs are in it as one
-  LZMA stream (0.31 MB), and the diagnostic message texts are packed too.
-  `scripts/wasm/order-functions.mjs` puts similar functions next to each other, so gzip and
-  brotli find more matches. `scripts/wasm/build.sh` tells how to build a module that checks 13
-  to 18% faster at 5.2 MB.
+  profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
+  3.7 MB (1.6 MB gzip, 1.3 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  next to each other, so gzip and brotli find more matches. With
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes about 10% fewer instructions, at 5.4 MB.
+- The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
+  packed too. The libs have blanks in place of the comments that fill whole lines, so each position
+  stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
 - The host (`core.js`) gives the file system through two imports (`ts_host.fs`, `fs_take`), and a
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.
@@ -87,7 +88,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about:
-  - 900 terms of any chain with emit on
+  - 700 terms of any chain with emit on
   - 800 levels of parentheses, as in `((a + b) + c) + d`
   - 1,300 terms of a destructuring chain, as in `[a] = [b] = [c]`
   - 1,400 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
@@ -99,6 +100,9 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
   multiprog fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases.
   Exit codes, output and emitted files are byte-identical.
+- wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one (or that
+  has no more memory) gives exit code 70, and stderr shows the memory in use and the wasm stack. A
+  panic that Go has too keeps the text and the exit code 2 of tsgo.
 - Not supported: `--watch`, `--pprofDir`, `--lsp`, `--api`, diagnostics as JSON with `--build`, and
   plugins or content mappers that start processes. `--locale` gives English: the module has no
   message catalogs, to keep it small. With `--generateTrace`, a panic in the trace's type display
