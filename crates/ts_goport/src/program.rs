@@ -1987,7 +1987,7 @@ impl BindThreads {
     fn start(files: &[Node]) -> Self {
         let queue = Arc::new(BindQueue::new(files));
         let count = bind_thread_count(files.len()).min(files.len());
-        let threads = std::iter::repeat_n(WorkerSeed::take_for_bind(), count - 1)
+        let threads = std::iter::repeat_n(WorkerSeed::take_for_bind(), count.saturating_sub(1))
             .map(|seed| {
                 let queue = Arc::clone(&queue);
                 crate::core::GoThread::new()

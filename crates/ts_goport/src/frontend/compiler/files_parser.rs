@@ -3444,6 +3444,8 @@ struct WorkerResolver {
 struct WorkerRedirect {
     config_name: String,
     options: Rc<CompilerOptions>,
+    /// `traceResolution` of the reference: `options` does not have it.
+    traces: bool,
 }
 
 impl ModuleResolvedProjectReference for WorkerRedirect {
@@ -3531,6 +3533,7 @@ impl WorkerResolver {
                 Rc::new(WorkerRedirect {
                     config_name: config_name.clone(),
                     options: worker_options(options),
+                    traces: options.trace_resolution.is_true(),
                 })
             })
             .clone()
@@ -3751,7 +3754,7 @@ impl WorkerResolver {
                 };
                 load.resolutions.insert(key, Arc::default());
                 // The loader writes the trace of the name.
-                load.complete &= !options.trace_resolution.is_true();
+                load.complete &= !redirect.as_ref().is_some_and(|(_, to)| to.traces);
                 continue;
             }
             let answer = self.resolver.resolve_module_name_shared(

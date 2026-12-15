@@ -3732,11 +3732,10 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             .expect("the default resolver");
         let cache = &resolver.package_json_info_cache;
         assert!(adopted > 0, "no worker package.json taken");
-        // A lookup of the load asked for the entry (a read that no lookup
-        // asks for stays a pending read, which `contains_key` does not see).
+        let entry = cache.get(&format!("{cwd}/package.json"));
         assert!(
-            cache.contains_key(&cache.key(&format!("{cwd}/package.json"))),
-            "the loader did not look up the package scope of src"
+            entry.is_some_and(|entry| entry.exists()),
+            "the loader's cache has no package scope of src"
         );
         assert_eq!(*reads.borrow(), Vec::<String>::new());
     }
