@@ -807,7 +807,7 @@ impl Checker {
         let links = self.alias_symbol_links(symbol);
         let mut alias_target = self.get(links.alias_target());
         if alias_target.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.alias_target());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::ALIAS_TARGET,

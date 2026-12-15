@@ -741,7 +741,7 @@ impl Checker {
         if resolved.is_some() {
             return resolved;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(sig.resolved_return_type());
         if !self.push_type_resolution(
             TypeSystemEntity::Signature(sig),
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
