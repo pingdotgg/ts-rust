@@ -162,15 +162,14 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1059 getTypeAtSwitchClause
-    // PERF: takes the flow node that the caller has read (`flow.get_flow()`).
     pub fn get_type_at_switch_clause(
         &mut self,
         f: &mut FlowState,
-        flow_node: &FlowNode,
+        flow: FlowNodeId,
     ) -> FlowType {
-        let data = flow_node.as_flow_switch_clause_data();
+        let data = flow.as_flow_switch_clause_data();
         let expr = skip_parentheses(data.switch_statement.expression());
-        let flow_type = self.get_type_at_flow_node(f, flow_node.antecedent);
+        let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
         let mut t = flow_type.t;
         let reference = f.reference;
         if self.is_matching_flow_reference(f, expr) {
@@ -474,20 +473,16 @@ impl Checker {
     pub fn get_type_at_flow_branch_label(
         &mut self,
         f: &mut FlowState,
-        antecedents: &[FlowNodeId],
+        antecedents: Span<FlowNodeId>,
     ) -> FlowType {
         let antecedent_start = self.antecedent_types.len();
         let mut subtype_reduction = false;
         let mut seen_incomplete = false;
         let mut bypass_flow = FlowNodeId::NIL;
-        for &antecedent in antecedents {
-            // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-            // flowcost1: the walk's cached flow nodes (`FlowState::flow_data`).
-            let mut antecedent_node_guard = None;
-            let antecedent_node = f.flow_data(antecedent, &mut antecedent_node_guard);
+        for antecedent in antecedents {
             if bypass_flow.is_nil()
-                && antecedent_node.flags.intersects(FlowFlags::SWITCH_CLAUSE)
-                && antecedent_node.as_flow_switch_clause_data().is_empty()
+                && antecedent.flags().intersects(FlowFlags::SWITCH_CLAUSE)
+                && antecedent.as_flow_switch_clause_data().is_empty()
             {
                 // The antecedent is the bypass branch of a potentially exhaustive switch statement.
                 bypass_flow = antecedent;
@@ -528,7 +523,6 @@ impl Checker {
                 && !self.antecedent_types[antecedent_start..].contains(&flow_type.t)
                 && !self.is_exhaustive_switch_statement(
                     bypass_flow
-                        .get_flow()
                         .as_flow_switch_clause_data()
                         .switch_statement,
                 )
@@ -600,12 +594,10 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1325 getTypeAtFlowLoopLabel
-    // PERF: `flow_data` is `flow.get_flow()`, which the caller has read.
     pub fn get_type_at_flow_loop_label(
         &mut self,
         f: &mut FlowState,
         flow: FlowNodeId,
-        flow_data: &FlowNode,
     ) -> FlowType {
         if f.ref_key.is_zero() {
             let ref_key = self.get_flow_reference_key(f);
@@ -659,7 +651,7 @@ impl Checker {
             t: TypeId::NIL,
             incomplete: false,
         };
-        for &antecedent in &flow_data.antecedents {
+        for antecedent in flow.antecedents() {
             let flow_type;
             if first_antecedent_type.t.is_nil() {
                 // The first antecedent of a loop junction is always the non-looping control
@@ -736,15 +728,14 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1404 getTypeAtFlowArrayMutation
-    // PERF: takes the flow node that the caller has read (`flow.get_flow()`).
     pub fn get_type_at_flow_array_mutation(
         &mut self,
         f: &mut FlowState,
-        flow_node: &FlowNode,
+        flow: FlowNodeId,
     ) -> FlowType {
         let declared_type = f.declared_type;
         if declared_type == self.auto_type || declared_type == self.auto_array_type {
-            let node = flow_node.node;
+            let node = flow.node();
             let expr = if is_call_expression(node) {
                 node.expression().expression()
             } else {
@@ -753,7 +744,7 @@ impl Checker {
             let reference = f.reference;
             let candidate = self.get_reference_candidate(expr);
             if self.is_matching_flow_reference(f, candidate) {
-                let flow_type = self.get_type_at_flow_node(f, flow_node.antecedent);
+                let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
                 if flow_type.t
                     .object_flags()
                     .intersects(ObjectFlags::EVOLVING_ARRAY)

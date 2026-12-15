@@ -1047,10 +1047,7 @@ pub fn js_emit_needs_checker(source_file: Node) -> bool {
 fn may_have_enum_declaration(source_file: Node) -> bool {
     let file = source_file.file_index();
     let go_file = crate::ast::go_file(file);
-    let (Some(node_bind), Some(symbols)) = (
-        go_file.node_bind.get(),
-        crate::program::bound_symbols_of(prog()),
-    ) else {
+    let Some(node_bind) = go_file.node_bind.get() else {
         return true;
     };
     let is_enum = |symbol: SymbolId| {

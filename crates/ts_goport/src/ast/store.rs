@@ -86,8 +86,7 @@
 //!
 //! AST node records, step 2: the binder writes the symbol, the flow node
 //! and the added flags of each node into its record while it binds
-//! (`BindRecords`, bindonce2; a lib snapshot load writes them at its install,
-//! `bind_store_records`). The other binder fields go to
+//! (`BindRecords`, bindonce2). The other binder fields go to
 //! `GoFile::node_bind`, by the index in the record.
 
 use crate::astdata::{AstData, BoxedData, NodeData};
@@ -607,7 +606,7 @@ impl SlotChildren {
 /// `NodeHeader` is the value form of its parse fields. The words are
 /// atomics that the reads load with `Relaxed` (a plain load on x86-64 and
 /// aarch64). The parse writes them through `get_mut`; the binder writes its
-/// fields into the published record (`BindRecords`, `bind_store_records`).
+/// fields into the published record (`BindRecords`).
 ///
 /// - The Go `node.Kind` of the slot is not in its record but in the kind
 ///   column (`FileStore::kinds`, `FileBlock::kinds`).
@@ -670,7 +669,7 @@ pub struct NodeRecord {
 const _: () = assert!(std::mem::size_of::<NodeRecord>() == 24);
 
 // The bind ORs only `BINDER_ADDED_FLAGS` into a record's `flags`
-// (`bind_store_records` checks it), so it keeps the record bits.
+// (`BindRecords::add_flags` checks it), so it keeps the record bits.
 const _: () = assert!(super::node::BINDER_ADDED_FLAGS.0 & NodeRecord::RECORD_BITS == 0);
 
 /// The bit of a `NodeRecord::bind` word that holds an extras index
@@ -704,7 +703,7 @@ impl NodeRecord {
     const NO_NODE: u32 = 1 << 31;
     /// The record bits in the `flags` word. Go `NodeFlags` ends at bit 28
     /// (`REPARSER_TRANSFORMED_LITERAL`); a flags write checks it: the parse
-    /// writes in `checked_flags`, the bind writes in `bind_store_records`
+    /// writes in `checked_flags`, the bind writes in `BindRecords`
     /// (`BINDER_ADDED_FLAGS`, which has no record bit).
     const RECORD_BITS: u32 = Self::SOURCE_FILE_ROOT | Self::TEXT_IS_KEYWORD | Self::NO_NODE;
 
@@ -861,7 +860,7 @@ impl NodeRecord {
     /// before the bind).
     #[inline]
     fn symbol(&self) -> SymbolId {
-        SymbolId((self.up.load(Ordering::Relaxed) >> 32) as u32)
+        SymbolId::of((self.up.load(Ordering::Relaxed) >> 32) as u32)
     }
 
     /// AST node records, step 2: the `bind` word (see `NodeRecord`).
@@ -5713,107 +5712,11 @@ pub fn frozen_store_any_symbol(
     })
 }
 
-/// AST node records, step 2 (`BoundFile::install` of a lib snapshot load;
-/// a live bind writes the records itself, `BindRecords`): writes the binder
-/// output of published store file `file` into its records (its block: a
-/// static file or the node shell of a freeable file version). `nodes` gives, in slot
-/// order, each node slot that has binder data or a flow node: its slot
-/// index, the index of its data entry, the data (`None` for a node with
-/// only a flow node) and the flow node (`binder::BoundNodes`). The symbol
-/// and the added flags go into the record. A node with no other fields
-/// keeps its flow node in the record (`bind`); the other fields of any
-/// other node go into the returned extras with its flow node, and the
-/// record keeps their index + 1 with `BIND_EXTRA` (`NodeRecord`, `bind`).
-/// Slots that share a data entry and a flow node share one extras entry.
-// PORT: only this writes a published record (see `NodeRecord`). The
-// writes are `Relaxed` stores; the bind of a file ends before its binder
-// fields are read on another thread.
-// PERF: the fields of an entry are found once for a run of slots that
-// share it, and a node with only a flow node writes one word.
-pub fn bind_store_records<'d>(
-    file: usize,
-    nodes: impl Iterator<Item = (usize, usize, Option<&'d NodeBindData>, FlowNodeId)>,
-) -> Vec<NodeBindExtra> {
-    let block = file_block(file).unwrap_or_else(|| panic!("file {file} has no published records"));
-    // AST node records, step 4: the bind writes the records of a live
-    // version only.
-    check_block_owner(block, file);
-    let records: &'static [NodeRecord] = block.records;
-    let flow_file = (file as u64) << 32;
-    let mut extras: Vec<NodeBindExtra> = Vec::new();
-    // The last data entry, and its symbol, added flags and extras (`None`
-    // for none).
-    let mut last = (usize::MAX, SymbolId::NIL, NodeFlags::NONE, None);
-    // The flow node and the `bind` word of the last extras entry of `last`
-    // (0 for none yet).
-    let mut last_extra = (FlowNodeId::NIL, 0u32);
-    for (index, entry, data, flow) in nodes {
-        // The bind never writes the nil slot: its `bind` is the owner word.
-        assert_ne!(
-            index, NIL_SLOT as usize,
-            "binder data on the nil slot of file {file}"
-        );
-        let record = &records[index];
-        assert!(
-            flow.is_nil() || flow.bits() & !0xffff_ffff == flow_file,
-            "flow node of slot {index} of file {file} is in another file"
-        );
-        let flow_word = flow.bits() as u32;
-        assert_eq!(
-            flow_word & BIND_EXTRA,
-            0,
-            "too many flow nodes in file {file}"
-        );
-        let Some(data) = data else {
-            record.write_bind(SymbolId::NIL, NodeFlags::NONE, flow_word);
-            continue;
-        };
-        if last.0 != entry {
-            // Once per data entry, in release builds too: a flag outside
-            // `BINDER_ADDED_FLAGS` could set a record bit (`write_bind`).
-            // One mask compare per entry, not per record.
-            assert!(
-                super::node::BINDER_ADDED_FLAGS.contains(data.added_flags),
-                "binder added {:#x}, outside BINDER_ADDED_FLAGS",
-                data.added_flags
-                    .without(super::node::BINDER_ADDED_FLAGS)
-                    .bits()
-            );
-            let extra = NodeBindExtra::of(data);
-            let extra = (extra != NodeBindExtra::NONE).then_some(extra);
-            last = (entry, data.symbol, data.added_flags, extra);
-            last_extra = (FlowNodeId::NIL, 0);
-        }
-        let (_, symbol, added, extra) = last;
-        let bind = match extra {
-            None => flow_word,
-            Some(mut extra) => {
-                if last_extra.1 == 0 || last_extra.0 != flow {
-                    extra.flow_node = flow;
-                    extras.push(extra);
-                    let index = u32::try_from(extras.len()).expect("binder extras");
-                    assert_eq!(index & BIND_EXTRA, 0, "binder extras");
-                    last_extra = (flow, BIND_EXTRA | index);
-                }
-                last_extra.1
-            }
-        };
-        // A symbol goes into `up`, which holds the target of a slot with
-        // no node.
-        assert!(
-            symbol.is_nil() || record.is_node(),
-            "binder data on slot {index} of file {file}, not a node"
-        );
-        record.write_bind(symbol, added, bind);
-    }
-    extras
-}
-
 /// bindonce2: the node records of one published file, as a live bind
 /// writes them (`binder::NodeBindRecords`). Go's binder writes
 /// `node.Symbol`, `node.Flags` and `FlowNode` into the node while it binds
 /// and reads them back from there (binder.go); so does the binder here,
-/// with the layout that `bind_store_records` writes: the symbol in the high
+/// with this layout: the symbol in the high
 /// half of `up`, the added flags in `flags`, and the `bind` word. A copy
 /// is valid while the file version is (the binder holds its pin). Index
 /// with `NodeId::index()` of a node slot.
@@ -5881,7 +5784,7 @@ impl BindRecords {
 
     /// Go `node.Flags |= flags` of slot `index`. `flags` must be in
     /// `BINDER_ADDED_FLAGS`, which has no record bit (checked in release
-    /// builds too, as `bind_store_records` does).
+    /// builds too).
     #[inline]
     pub fn add_flags(self, index: usize, flags: NodeFlags) {
         assert!(
@@ -5922,32 +5825,6 @@ impl BindRecords {
     pub fn set_bind_word(self, index: usize, word: u32) {
         assert_ne!(index, NIL_SLOT as usize, "binder data on the nil slot");
         self.0[index].bind.store(word, Ordering::Relaxed);
-    }
-
-    /// Moves the symbol of each slot of `slots` (slots that `set_symbol`
-    /// gave a symbol) with `f` (`BoundFile::remap`).
-    pub fn map_symbols(self, slots: &[u32], f: impl Fn(SymbolId) -> SymbolId) {
-        for &index in slots {
-            let record = &self.0[index as usize];
-            let up = record.up.load(Ordering::Relaxed);
-            let symbol = f(SymbolId((up >> 32) as u32));
-            record.up.store(
-                (up & 0xffff_ffff) | (u64::from(symbol.bits()) << 32),
-                Ordering::Relaxed,
-            );
-        }
-    }
-
-    /// The binder fields of slot `index` that are in its record: the
-    /// symbol, Go `node.Flags` and the `bind` word. `None` for the nil slot
-    /// and alias slots. The lib snapshot generator reads a live bind back
-    /// with it (`binder::BoundNodes::compact`).
-    #[must_use]
-    pub fn node_fields(self, index: usize) -> Option<(SymbolId, NodeFlags, u32)> {
-        let record = &self.0[index];
-        record
-            .is_node()
-            .then(|| (record.symbol(), record.flags(), record.bind_word()))
     }
 
     /// Undoes the writes of a bind that is not installed (a failed or

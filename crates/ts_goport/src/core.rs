@@ -173,9 +173,7 @@ pub struct NodeBindExtra {
     pub return_flow_node: FlowNodeId,
     /// Go `FlowNodeData().FlowNode` of the node: astmem1 P3, its record
     /// has the extras index in place of the flow node (`ast::BIND_EXTRA`).
-    /// The bind sets it (`binder::NodeBindRecords`, or
-    /// `ast::bind_store_records` for a lib snapshot load); `of` leaves it
-    /// nil.
+    /// The bind sets it (`binder::NodeBindRecords`); `of` leaves it nil.
     pub flow_node: FlowNodeId,
 }
 
@@ -210,8 +208,7 @@ impl NodeBindExtra {
 /// file that are not in their records (`NodeBindExtra`). The `bind` word of
 /// a record holds the index + 1 of its entry with `ast::BIND_EXTRA`, or a
 /// flow node (`FileNodeBind::extra`).
-/// A live bind makes the entries while it binds (`binder::NodeBindRecords`);
-/// a lib snapshot load makes them at the install (`ast::bind_store_records`).
+/// The bind makes the entries (`binder::NodeBindRecords`).
 #[derive(Debug, Default)]
 pub struct FileNodeBind {
     extras: Box<[NodeBindExtra]>,
@@ -241,141 +238,13 @@ impl FileNodeBind {
     }
 }
 
-/// The binder data of every node of one file, stored compactly, as the lib
-/// bind snapshot keeps it (`parts`, `binder::BoundNodes`). Most nodes have
-/// no data, or the same data as the node before them (a run of identifiers
-/// in one flow region), so they share one entry. Each node keeps one byte:
-/// the offset of its entry from the first entry of its block. The install
-/// writes it into the node records and a `FileNodeBind`
-/// (`ast::bind_store_records`).
-#[derive(Clone, Debug, Default)]
-pub struct NodeBindParts {
-    /// Per node, by `NodeId::index()`: entry offset in its block, or
-    /// `NO_NODE_BIND` for the empty data.
-    slots: Vec<u8>,
-    /// Per block of `NODE_BIND_BLOCK` nodes: the index of its first entry.
-    bases: Vec<u32>,
-    entries: Vec<NodeBindData>,
-}
-
-const NODE_BIND_BLOCK_BITS: usize = 7;
-const NODE_BIND_BLOCK: usize = 1 << NODE_BIND_BLOCK_BITS;
-const NO_NODE_BIND: u8 = u8::MAX;
-
-/// The empty binder data.
-static EMPTY_NODE_BIND: NodeBindData = NodeBindData {
-    symbol: SymbolId::NIL,
-    local_symbol: SymbolId::NIL,
-    locals: SymbolTable::NIL,
-    next_container: Node::NIL,
-    flow_node: FlowNodeId::NIL,
-    end_flow_node: FlowNodeId::NIL,
-    return_flow_node: FlowNodeId::NIL,
-    added_flags: NodeFlags::NONE,
-};
-
-impl NodeBindParts {
-    /// Compacts the per-node data of a bound file, given in node order.
-    /// `None` is a node with no data. At most `max_entries` items are
-    /// `Some`.
-    // PERF: bind C. A node with no data and no flow node is `None`, so it
-    // costs one test and no 40-byte compare, and its slot is already
-    // `NO_NODE_BIND` from the fill.
-    #[must_use]
-    pub fn new(
-        nodes: impl ExactSizeIterator<Item = Option<NodeBindData>>,
-        max_entries: usize,
-    ) -> Self {
-        let mut slots = vec![NO_NODE_BIND; nodes.len()];
-        let mut bases = Vec::with_capacity(nodes.len().div_ceil(NODE_BIND_BLOCK));
-        // The entries do not grow and copy step by step. `shrink_to_fit`
-        // below gives back the unused part.
-        let mut entries: Vec<NodeBindData> = Vec::with_capacity(max_entries.min(nodes.len()));
-        let mut block_start = 0;
-        for (index, data) in nodes.enumerate() {
-            if index & (NODE_BIND_BLOCK - 1) == 0 {
-                block_start = entries.len();
-                bases.push(u32::try_from(block_start).expect("node bind overflow"));
-            }
-            let Some(data) = data else { continue };
-            if data == EMPTY_NODE_BIND {
-                continue;
-            }
-            // Entries are shared only inside a block, so offsets stay small.
-            if entries.len() == block_start || entries.last() != Some(&data) {
-                entries.push(data);
-            }
-            slots[index] = u8::try_from(entries.len() - 1 - block_start).expect("block offset");
-        }
-        entries.shrink_to_fit();
-        NodeBindParts {
-            slots,
-            bases,
-            entries,
-        }
-    }
-
-    /// Each node that has data, in node order: its `NodeId::index()`, the
-    /// index of its entry (nodes that share an entry give the same index)
-    /// and the data.
-    pub fn nodes(&self) -> impl Iterator<Item = (usize, usize, &NodeBindData)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|&(_, &offset)| offset != NO_NODE_BIND)
-            .map(|(index, &offset)| {
-                let entry = self.bases[index >> NODE_BIND_BLOCK_BITS] as usize + offset as usize;
-                (index, entry, &self.entries[entry])
-            })
-    }
-
-    /// The distinct data entries, for remapping ids in place. Non-empty data
-    /// stays non-empty and distinct under an id remap.
-    pub fn entries_mut(&mut self) -> &mut [NodeBindData] {
-        &mut self.entries
-    }
-
-    /// The stored form: the per-node slots, the block bases and the
-    /// entries. The lib bind snapshot (`binder/lib_snapshot.rs`) dumps it.
-    #[must_use]
-    pub fn parts(&self) -> (&[u8], &[u32], &[NodeBindData]) {
-        (&self.slots, &self.bases, &self.entries)
-    }
-
-    /// The value whose `parts` these are. `None` when they do not fit
-    /// together: a base count that does not match the slots, or a base or
-    /// slot that points past the entries of its block.
-    #[must_use]
-    pub fn from_parts(slots: Vec<u8>, bases: Vec<u32>, entries: Vec<NodeBindData>) -> Option<Self> {
-        if bases.len() != slots.len().div_ceil(NODE_BIND_BLOCK) {
-            return None;
-        }
-        for (block, block_slots) in slots.chunks(NODE_BIND_BLOCK).enumerate() {
-            // `new` gives a block the entries from its base to the next base.
-            let start = bases[block] as usize;
-            let end = bases
-                .get(block + 1)
-                .map_or(entries.len(), |&next| next as usize);
-            let count = end.checked_sub(start)?;
-            if end > entries.len()
-                || block_slots
-                    .iter()
-                    .any(|&slot| slot != NO_NODE_BIND && usize::from(slot) >= count)
-            {
-                return None;
-            }
-        }
-        Some(NodeBindParts {
-            slots,
-            bases,
-            entries,
-        })
-    }
-}
-
 /// Binder output for one source file. Go stores these on `ast.SourceFile`.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct FileBindData {
+    /// The memory of the symbols, tables and flow nodes of the file.
+    pub heap: Bump,
+    /// The flow nodes by `FlowNodeId::index`.
+    pub flow_nodes: Vec<FlowNodeId>,
     pub bind_diagnostics: Vec<Diagnostic>,
     pub symbol_count: i32,
     // PORT: Go also keeps `ClassifiableNames` here. Nothing reads it, so the
@@ -1248,7 +1117,6 @@ pub struct GoFile {
     /// (`ast/store.rs`, `NodeRecord`): set by the install with the records.
     pub node_bind: std::sync::OnceLock<FileNodeBind>,
     pub file_bind: std::sync::OnceLock<FileBindData>,
-    pub flow_nodes: std::sync::OnceLock<Vec<FlowNode>>,
 }
 
 /// Go `Program` as the checker sees it: one per program version (Go makes a

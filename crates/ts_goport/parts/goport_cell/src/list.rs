@@ -487,6 +487,13 @@ impl<T: Scalar> List<T> {
         list
     }
 
+    /// Go `s[:]`.
+    #[inline]
+    #[must_use]
+    pub fn all(self) -> Span<T> {
+        Span { list: self, from: 0, to: self.len() as u32 }
+    }
+
     /// Go `s[from:to]`.
     ///
     /// # Panics

@@ -228,9 +228,6 @@ impl Checker {
         if antecedent.is_nil() && is_return_statement(expr.parent()) {
             antecedent = get_flow_node_of_node(expr.parent());
         }
-        // PORT: Go allocates synthetic `&ast.FlowNode{...}` values here. Binder
-        // flow nodes are read-only `&'static` data, so the checker creates
-        // them through `new_synthetic_flow_node` (see contract gaps).
         if antecedent.is_nil() {
             antecedent = self.new_synthetic_flow_node(FlowFlags::START, Node::NIL, FlowNodeId::NIL);
         }

@@ -3,7 +3,6 @@
 //! `getNarrowedTypeWorker`.
 
 use crate::prelude::*;
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 // Go: checker/flow.go:19 FlowType
@@ -39,42 +38,12 @@ pub struct SharedFlow {
     pub flow_type: FlowType,
 }
 
-/// Go `*ast.FlowReduceLabelData` on the flow state: the target label and
-/// the temporary antecedent list of a reduce label flow node.
-// PERF: the parts come from the flow node's `antecedents`
-// (`[target, antecedents...]`, see `FlowNode::as_flow_reduce_label_data`).
-// The list is a copy: a flow node of a freeable file version (lsshells M3b)
-// is not `'static`, so the flow state cannot borrow it. Reduce labels come
-// only from `finally` blocks; `get_branch_label_antecedents` still borrows
-// the list of an ordinary branch label (perf14).
-#[derive(Clone, Debug)]
-pub struct ReduceLabel {
-    pub target: FlowNodeId,
-    pub antecedents: Box<[FlowNodeId]>,
-}
-
-impl ReduceLabel {
-    /// Go `flow.Node.AsFlowReduceLabelData()` of a reduce label flow node.
-    #[must_use]
-    pub fn of(flow_data: &FlowNode) -> Self {
-        assert!(
-            flow_data.flags.intersects(FlowFlags::REDUCE_LABEL),
-            "not a reduce label flow node"
-        );
-        Self {
-            target: flow_data.antecedents[0],
-            antecedents: flow_data.antecedents[1..].into(),
-        }
-    }
-}
-
 // Go: checker/flow.go:40 FlowState
 // PORT: Go `*FlowState` is `&mut FlowState`. Go `getFlowState` (flow.go:52)
 // and `putFlowState` (:61) keep a free list so that a walk does not
 // allocate its state on the heap; here each walk keeps its state on the
 // stack (`flow_walk`, `is_reachable_flow_node`, `is_post_super_flow_node`),
 // which starts as Go's reset state, so there is no free list and no `next`.
-// Go `[]*ast.FlowReduceLabelData` is a list of `ReduceLabel`.
 // PERF: flowcost1. The `Rc<RefCell<FlowState>>` before it paid a borrow
 // flag test at each field read of each flow step and the free list moves.
 #[derive(Clone, Debug)]
@@ -90,29 +59,7 @@ pub struct FlowState {
     pub ref_key: CacheHashKey,
     pub depth: i32,
     pub shared_flow_start: i32,
-    pub reduce_labels: Vec<ReduceLabel>,
-    /// PERF: flowcost1. Not in Go. The flow nodes of the static file of the
-    /// last step (`flow_data`, `static_file_flow_nodes`) and that file's
-    /// index + 1 (0: none yet). A
-    /// walk stays in one file, so most steps read their flow node with one
-    /// compare and one index, as Go reads `*flow`.
-    pub flow_nodes: &'static [FlowNode],
-    pub flow_nodes_file: usize,
-}
-
-/// All flow nodes of the file of `flow` when that file is in a static
-/// publish, indexed by `local_index`; `None` for any other flow node
-/// (synthetic, a freeable file version), as the static path of
-/// `FlowNodeId::get_flow_in`.
-#[inline]
-fn static_file_flow_nodes(flow: FlowNodeId) -> Option<&'static [FlowNode]> {
-    assert!(flow.is_some(), "nil flow node dereference");
-    let g = crate::ast::static_go_file(flow.file_index())?;
-    Some(
-        g.flow_nodes
-            .get()
-            .expect("flow nodes are not built for this file"),
-    )
+    pub reduce_labels: Vec<FlowReduceLabelData>,
 }
 
 impl Default for FlowState {
@@ -128,44 +75,6 @@ impl Default for FlowState {
             depth: 0,
             shared_flow_start: 0,
             reduce_labels: Vec::new(),
-            flow_nodes: &[],
-            flow_nodes_file: 0,
-        }
-    }
-}
-
-impl FlowState {
-    /// Go `*flow` for a step of this walk. A flow node of a static file is
-    /// read from the cached slice of its file; any other flow node (synthetic,
-    /// a freeable file version) through `guard`, as `FlowNodeId::get_flow_in`.
-    #[inline]
-    pub fn flow_data<'g>(
-        &mut self,
-        flow: FlowNodeId,
-        guard: &'g mut Option<FlowRef>,
-    ) -> &'g FlowNode {
-        let nodes = self.flow_nodes;
-        // `checked_add`: the synthetic flow file is 0xffff_ffff, and on a
-        // 32-bit target `+ 1` wraps to 0, the "no file" marker.
-        if flow.file_index().checked_add(1) == Some(self.flow_nodes_file) {
-            return &nodes[flow.local_index()];
-        }
-        self.flow_data_slow(flow, guard)
-    }
-
-    #[inline(never)]
-    fn flow_data_slow<'g>(
-        &mut self,
-        flow: FlowNodeId,
-        guard: &'g mut Option<FlowRef>,
-    ) -> &'g FlowNode {
-        match static_file_flow_nodes(flow) {
-            Some(nodes) => {
-                self.flow_nodes = nodes;
-                self.flow_nodes_file = flow.file_index().wrapping_add(1);
-                &nodes[flow.local_index()]
-            }
-            None => flow.get_flow_in(guard),
         }
     }
 }
@@ -316,12 +225,6 @@ impl Checker {
         }
         f.depth += 1;
         let mut shared_flow = FlowNodeId::NIL;
-        // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-        // lsshells M3 repair: one guard for the whole walk, so the steps in
-        // one freeable file version share one pin (`get_flow_in`).
-        // flowcost1: a static file's flow nodes come from the walk's cache
-        // (`FlowState::flow_data`).
-        let mut flow_data_guard = None;
         // flowskip1 verify mode: record each loop turn (read once per call;
         // a nested verify restores the recording before it returns).
         let recording = self.flow_skip.recording.is_some();
@@ -330,8 +233,7 @@ impl Checker {
                 let depth = f.depth;
                 self.flow_skip_record(flow, depth);
             }
-            let flow_data = f.flow_data(flow, &mut flow_data_guard);
-            let flags = flow_data.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 // We cache results of flow type resolution for shared nodes that were previously visited in
                 // the same getFlowTypeOfReference invocation. A node is considered shared when it is the
@@ -347,48 +249,48 @@ impl Checker {
             }
             let t: FlowType;
             if flags.intersects(FlowFlags::ASSIGNMENT) {
-                t = self.get_type_at_flow_assignment(f, flow, flow_data);
+                t = self.get_type_at_flow_assignment(f, flow);
                 if t.is_nil() {
-                    flow = flow_data.antecedent;
+                    flow = flow.antecedent();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::CALL) {
-                t = self.get_type_at_flow_call(f, flow_data);
+                t = self.get_type_at_flow_call(f, flow);
                 if t.is_nil() {
-                    flow = flow_data.antecedent;
+                    flow = flow.antecedent();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::CONDITION) {
-                t = self.get_type_at_flow_condition(f, flow_data);
+                t = self.get_type_at_flow_condition(f, flow);
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
-                t = self.get_type_at_switch_clause(f, flow_data);
+                t = self.get_type_at_switch_clause(f, flow);
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
-                let antecedents = get_branch_label_antecedents(flow, flow_data, &f.reduce_labels);
+                let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 // PORT: Go `antecedents.Next == nil` (a one-element FlowList).
                 if antecedents.len() <= 1 {
                     flow = antecedents[0];
                     continue;
                 }
-                t = self.get_type_at_flow_branch_label(f, &antecedents);
+                t = self.get_type_at_flow_branch_label(f, antecedents);
             } else if flags.intersects(FlowFlags::LOOP_LABEL) {
-                if flow_data.antecedents.len() <= 1 {
-                    flow = flow_data.antecedents[0];
+                if flow.antecedents().len() <= 1 {
+                    flow = flow.antecedents()[0];
                     continue;
                 }
-                t = self.get_type_at_flow_loop_label(f, flow, flow_data);
+                t = self.get_type_at_flow_loop_label(f, flow);
             } else if flags.intersects(FlowFlags::ARRAY_MUTATION) {
-                t = self.get_type_at_flow_array_mutation(f, flow_data);
+                t = self.get_type_at_flow_array_mutation(f, flow);
                 if t.is_nil() {
-                    flow = flow_data.antecedent;
+                    flow = flow.antecedent();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
-                f.reduce_labels.push(ReduceLabel::of(flow_data));
-                t = self.get_type_at_flow_node(f, flow_data.antecedent);
+                f.reduce_labels.push(flow.as_flow_reduce_label_data());
+                t = self.get_type_at_flow_node(f, flow.antecedent());
                 f.reduce_labels.pop();
             } else if flags.intersects(FlowFlags::START) {
                 // Check if we should continue with the control flow of the containing function.
-                let container = flow_data.node;
+                let container = flow.node();
                 let (reference_kind, flow_container, initial_type) =
                     (f.reference_kind, f.flow_container, f.initial_type);
                 // PERF: Go `IsPropertyAccessExpression`,
@@ -431,39 +333,24 @@ impl Checker {
 }
 
 // Go: checker/flow.go:208 getBranchLabelAntecedents
-// PORT: Go returns the `*ast.FlowList`; here it is the antecedent slice of a
-// flow node (see `core::FlowNode::antecedents` and `ReduceLabel`): borrowed
-// from `flow_data`, or a copy of a reduce label's list (the caller changes
-// the flow state while it walks the list).
-// `flow_data` is `flow.get_flow()`, which the caller has read.
-pub fn get_branch_label_antecedents<'a>(
+pub fn get_branch_label_antecedents(
     flow: FlowNodeId,
-    flow_data: &'a FlowNode,
-    reduce_labels: &[ReduceLabel],
-) -> Cow<'a, [FlowNodeId]> {
-    let mut i = reduce_labels.len();
-    while i != 0 {
-        i -= 1;
-        let data = &reduce_labels[i];
-        if data.target == flow {
-            return Cow::Owned(data.antecedents.to_vec());
-        }
+    reduce_labels: &[FlowReduceLabelData],
+) -> Span<FlowNodeId> {
+    match reduce_labels.iter().rfind(|data| data.target == flow) {
+        Some(data) => data.antecedents,
+        None => flow.antecedents().all(),
     }
-    Cow::Borrowed(&flow_data.antecedents)
 }
 
 impl Checker {
     // Go: checker/flow.go:220 getTypeAtFlowAssignment
-    // PERF: `flow_data` is `flow.get_flow()`, which the caller has read
-    // (perf14), so a freeable file version is not pinned again (lsshells M3
-    // repair).
     pub fn get_type_at_flow_assignment(
         &mut self,
         f: &mut FlowState,
         flow: FlowNodeId,
-        flow_data: &FlowNode,
     ) -> FlowType {
-        let node = flow_data.node;
+        let node = flow.node();
         let (reference, reference_kind, declared_type) =
             (f.reference, f.reference_kind, f.declared_type);
         // PERF: chkA. The kind of `node` is read once, for the match and the
@@ -485,7 +372,7 @@ impl Checker {
                 };
             }
             if get_assignment_target_kind(node) == AssignmentKind::COMPOUND {
-                let flow_type = self.get_type_at_flow_node(f, flow_data.antecedent);
+                let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
                 let base = self.get_base_type_of_literal_type(flow_type.t);
                 return self.new_flow_type(base, flow_type.incomplete);
             }
@@ -549,7 +436,7 @@ impl Checker {
             if is_variable_declaration(node) && (is_in_js_file(node) || is_var_const_like(node)) {
                 let init = node.initializer();
                 if init.is_some() && is_function_expression_or_arrow_function(init) {
-                    return self.get_type_at_flow_node(f, flow_data.antecedent);
+                    return self.get_type_at_flow_node(f, flow.antecedent());
                 }
             }
             return FlowType {
@@ -564,7 +451,7 @@ impl Checker {
                 && (self.is_matching_flow_reference(f, grand_parent.expression())
                     || self.optional_chain_contains_reference(grand_parent.expression(), reference))
         } {
-            let antecedent_type = self.get_type_at_flow_node(f, flow_data.antecedent).t;
+            let antecedent_type = self.get_type_at_flow_node(f, flow.antecedent()).t;
             let finalized = self.finalize_evolving_array_type(antecedent_type);
             return FlowType {
                 t: self.get_non_nullable_type_if_needed(finalized),
@@ -602,28 +489,27 @@ impl Checker {
     }
 
     // Go: checker/flow.go:288 getTypeAtFlowCall
-    // PERF: takes the flow node that the caller has read (`flow.get_flow()`).
-    pub fn get_type_at_flow_call(&mut self, f: &mut FlowState, flow_data: &FlowNode) -> FlowType {
-        let signature = self.get_effects_signature(flow_data.node);
+    pub fn get_type_at_flow_call(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
+        let signature = self.get_effects_signature(flow.node());
         if signature.is_some() {
             let predicate = self.get_type_predicate_of_signature(signature);
             if predicate.is_some()
                 && (predicate.kind() == TypePredicateKind::ASSERTS_THIS
                     || predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER)
             {
-                let flow_type = self.get_type_at_flow_node(f, flow_data.antecedent);
+                let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
                 let t = self.finalize_evolving_array_type(flow_type.t);
                 let (pred_kind, pred_t, pred_parameter_index) = {
                     let p = predicate;
                     (p.kind(), p.type_(), p.parameter_index())
                 };
-                let arguments = flow_data.node.arguments();
+                let arguments = flow.node().arguments();
                 let narrowed_type = if pred_t.is_some() {
                     self.narrow_type_by_type_predicate(
                         f,
                         t,
                         predicate,
-                        flow_data.node,
+                        flow.node(),
                         true, /*assumeTrue*/
                     )
                 } else if pred_kind == TypePredicateKind::ASSERTS_IDENTIFIER
@@ -727,13 +613,12 @@ impl Checker {
     }
 
     // Go: checker/flow.go:354 getTypeAtFlowCondition
-    // PERF: takes the flow node that the caller has read (`flow.get_flow()`).
     pub fn get_type_at_flow_condition(
         &mut self,
         f: &mut FlowState,
-        flow_data: &FlowNode,
+        flow: FlowNodeId,
     ) -> FlowType {
-        let flow_type = self.get_type_at_flow_node(f, flow_data.antecedent);
+        let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
         if flow_type.t.flags().intersects(TypeFlags::NEVER) {
             return flow_type;
         }
@@ -744,9 +629,9 @@ impl Checker {
         // have the complete type. We proceed by switching to the silent never type which
         // doesn't report errors when operators are applied to it. Note that this is the
         // *only* place a silent never type is ever generated.
-        let assume_true = flow_data.flags.intersects(FlowFlags::TRUE_CONDITION);
+        let assume_true = flow.flags().intersects(FlowFlags::TRUE_CONDITION);
         let non_evolving_type = self.finalize_evolving_array_type(flow_type.t);
-        let narrowed_type = self.narrow_type(f, non_evolving_type, flow_data.node, assume_true);
+        let narrowed_type = self.narrow_type(f, non_evolving_type, flow.node(), assume_true);
         if narrowed_type == non_evolving_type {
             return flow_type;
         }

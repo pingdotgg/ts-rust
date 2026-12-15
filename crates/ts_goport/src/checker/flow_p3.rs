@@ -1054,11 +1054,7 @@ impl Checker {
             if flow == self.last_flow_node {
                 return self.last_flow_node_reachable;
             }
-            // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-            // flowcost1: the walk's cached flow nodes (`FlowState::flow_data`).
-            let mut flow_data_guard = None;
-            let flow_data = f.flow_data(flow, &mut flow_data_guard);
-            let flags = flow_data.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 if !no_cache_check && f.reduce_labels.is_empty() {
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
@@ -1074,16 +1070,16 @@ impl Checker {
             if flags.intersects(
                 FlowFlags::ASSIGNMENT | FlowFlags::CONDITION | FlowFlags::ARRAY_MUTATION,
             ) {
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::CALL) {
-                let signature = self.get_effects_signature(flow_data.node);
+                let signature = self.get_effects_signature(flow.node());
                 if signature.is_some() {
                     let predicate = self.get_type_predicate_of_signature(signature);
                     if predicate.is_some()
                         && predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
                         && predicate.type_().is_nil()
                     {
-                        let arguments = flow_data.node.arguments();
+                        let arguments = flow.node().arguments();
                         let parameter_index = predicate.parameter_index();
                         if parameter_index >= 0
                             && (parameter_index as usize) < arguments.len()
@@ -1097,10 +1093,10 @@ impl Checker {
                         return false;
                     }
                 }
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
                 // A branching point is reachable if any branch is reachable.
-                let antecedents = get_branch_label_antecedents(flow, flow_data, &f.reduce_labels);
+                let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 for &antecedent in antecedents.iter() {
                     if self
                         .is_reachable_flow_node_worker(f, antecedent, false /*noCacheCheck*/)
@@ -1110,28 +1106,28 @@ impl Checker {
                 }
                 return false;
             } else if flags.intersects(FlowFlags::LOOP_LABEL) {
-                if flow_data.antecedents.is_empty() {
+                if flow.antecedents().is_empty() {
                     return false;
                 }
                 // A loop is reachable if the control flow path that leads to the top is reachable.
-                flow = flow_data.antecedents[0];
+                flow = flow.antecedents()[0];
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
                 // The control flow path representing an unmatched value in a switch statement with
                 // no default clause is unreachable if the switch statement is exhaustive.
-                let data = flow_data.as_flow_switch_clause_data();
+                let data = flow.as_flow_switch_clause_data();
                 if data.clause_start == data.clause_end
                     && self.is_exhaustive_switch_statement(data.switch_statement)
                 {
                     return false;
                 }
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
                 // Cache is unreliable once we start adjusting labels
                 self.last_flow_node = FlowNodeId::NIL;
-                f.reduce_labels.push(ReduceLabel::of(flow_data));
+                f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 let result = self.is_reachable_flow_node_worker(
                     f,
-                    flow_data.antecedent,
+                    flow.antecedent(),
                     false, /*noCacheCheck*/
                 );
                 f.reduce_labels.pop();
@@ -1177,11 +1173,7 @@ impl Checker {
         let mut flow = flow;
         let mut no_cache_check = no_cache_check;
         loop {
-            // PERF: lsshells M3b. No guard for a static file (`get_flow_in`).
-            // flowcost1: the walk's cached flow nodes (`FlowState::flow_data`).
-            let mut flow_data_guard = None;
-            let flow_data = f.flow_data(flow, &mut flow_data_guard);
-            let flags = flow_data.flags;
+            let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 if !no_cache_check {
                     if let Some(&post_super) = self.flow_node_post_super.get(&flow) {
@@ -1201,14 +1193,14 @@ impl Checker {
                     | FlowFlags::ARRAY_MUTATION
                     | FlowFlags::SWITCH_CLAUSE,
             ) {
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::CALL) {
-                if flow_data.node.expression().kind() == SyntaxKind::SuperKeyword {
+                if flow.node().expression().kind() == SyntaxKind::SuperKeyword {
                     return true;
                 }
-                flow = flow_data.antecedent;
+                flow = flow.antecedent();
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
-                let antecedents = get_branch_label_antecedents(flow, flow_data, &f.reduce_labels);
+                let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 for &antecedent in antecedents.iter() {
                     if !self
                         .is_post_super_flow_node_worker(f, antecedent, false /*noCacheCheck*/)
@@ -1219,12 +1211,12 @@ impl Checker {
                 return true;
             } else if flags.intersects(FlowFlags::LOOP_LABEL) {
                 // A loop is post-super if the control flow path that leads to the top is post-super.
-                flow = flow_data.antecedents[0];
+                flow = flow.antecedents()[0];
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
-                f.reduce_labels.push(ReduceLabel::of(flow_data));
+                f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 let result = self.is_post_super_flow_node_worker(
                     f,
-                    flow_data.antecedent,
+                    flow.antecedent(),
                     false, /*noCacheCheck*/
                 );
                 f.reduce_labels.pop();

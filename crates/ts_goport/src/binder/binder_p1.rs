@@ -355,6 +355,8 @@ fn bind_file(file: Node) -> FileBindData {
         node_bind,
         version_links: crate::ast::version_child_links(file_index),
         frozen_ids: frozen_store_ids(file_index),
+        // `FlowNodeId::file` reads the owner.
+        heap: Bump::with_owner(file_index as u32 + 1),
         ..Binder::default()
     };
     b.unreachable_flow = b.new_flow_node(FlowFlags::UNREACHABLE);
@@ -1320,6 +1322,8 @@ impl Binder {
     pub fn new_flow_node(&mut self, flags: FlowFlags) -> FlowNodeId {
         let flow = FlowNodeId::alloc(&self.heap);
         flow.set_flags(flags);
+        flow.set_index(self.file_bind.flow_nodes.len() as u32);
+        self.file_bind.flow_nodes.push(flow);
         flow
     }
 

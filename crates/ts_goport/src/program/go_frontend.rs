@@ -862,7 +862,6 @@ fn go_files_of_unpublished_stores(
             info,
             node_bind: OnceLock::new(),
             file_bind: OnceLock::new(),
-            flow_nodes: OnceLock::new(),
         });
     }
     files
