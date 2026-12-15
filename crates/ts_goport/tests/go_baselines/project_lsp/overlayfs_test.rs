@@ -4,7 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::Fs;

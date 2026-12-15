@@ -11,10 +11,12 @@
 use crate::api::encoder::prelude::*;
 
 use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
+use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::{LazyLock, OnceLock};
 use std::cell::LazyCell;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::Arc;
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: api/encoder/encoder.go:16 init
@@ -393,22 +395,54 @@ impl NodeIndexTable {
     /// On the first call the sortedIdx array is built (O(n log n) sort on a flat []uint32),
     /// then subsequent calls use binary search (O(log n)). This turns out to be much faster than
     /// building a map[*ast.Node]uint32 and not significantly slower for lookups.
-    // PORT: Go sorts by node id. The handle is as good and needs no id: only
-    // the lookup sees the order.
+    // PORT: Go sorts by node id. The handle needs no id (`sort_by_node`).
     pub fn get_index(&self, node: Node) -> u32 {
         let bits = |&i: &u32| self.nodes[i as usize].bits();
-        let sorted_idx = self.sorted_idx.get_or_init(|| {
-            let mut idx: Vec<u32> = (0..self.nodes.len() as u32)
-                .filter(|i| self.nodes[*i as usize].is_some())
-                .collect();
-            idx.sort_unstable_by_key(bits);
-            idx
-        });
+        let sorted_idx = self.sorted_idx.get_or_init(|| sort_by_node(&self.nodes));
         match sorted_idx.binary_search_by_key(&node.bits(), bits) {
             Ok(i) => sorted_idx[i],
             Err(_) => 0,
         }
     }
+}
+
+/// The indexes of `nodes`, the nodes of a file, sorted by node. Each node is
+/// there one time, with the index that Go finds for it.
+// PORT: a node of a JSDoc comment is in the tree two times when the parser
+// also made a declaration of it. Which of the two indexes Go finds follows
+// from its sort and from the ids, so this does the same steps. The file has
+// an id when a response named it (Go `sourceFileNodeID`), and each other node
+// gets one at its first compare. A node that Go's checker saw before has
+// another id. This is not known here, so then the index can be the other one.
+fn sort_by_node(nodes: &[Node]) -> Vec<u32> {
+    let node = |i: u32| nodes[i as usize];
+    let indexes: Vec<u32> = (0..nodes.len() as u32)
+        .filter(|&i| node(i).is_some())
+        .collect();
+    let mut by_node = indexes.clone();
+    gostd::slices::stable_sort_by_u32(&mut by_node, |&i| node(i).bits());
+    if by_node
+        .windows(2)
+        .any(|pair| node(pair[0]) == node(pair[1]))
+    {
+        let mut ids = FxHashMap::default();
+        if nodes[1].known_id() != 0 {
+            ids.insert(nodes[1], 0);
+        }
+        let mut id = |i: u32| {
+            let next = ids.len();
+            *ids.entry(node(i)).or_insert(next)
+        };
+        let mut by_id = indexes;
+        gostd::slices::sort_func(&mut by_id, |&a, &b| id(a).cmp(&id(b)) as i32);
+        by_node.dedup_by_key(|i| node(*i));
+        for i in &mut by_node {
+            let target = id(*i);
+            let (place, _) = binary_search_unique_func(&by_id, |_, el| id(el).cmp(&target) as i32);
+            *i = by_id[place as usize];
+        }
+    }
+    by_node
 }
 
 // Go: api/encoder/encoder.go:370 BuildNodeIndexTable

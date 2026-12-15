@@ -722,6 +722,7 @@ impl Checker {
         if !resolved && !empty {
             // The answer can be another one after the members are resolved.
             lazy::touch();
+            self.managed_memo.note_other();
         }
         empty
     }

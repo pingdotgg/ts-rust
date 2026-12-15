@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The variables that turn fast mode or one of its parts on or off.
+/// The variables that change the work of the checkers.
 const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
@@ -71,23 +71,17 @@ fn symbols(output: &Output) -> u64 {
         .unwrap()
 }
 
-/// The checker count and the `Symbols` count of a run with
-/// `--generateTrace <trace> --extendedDiagnostics`: the trace has one
-/// `types_<n>.json` per checker.
-fn checkers_and_symbols(dir: &Path, trace: &str, output: &Output) -> (usize, u64) {
-    let symbols = symbols(output);
-    let checkers = fs::read_dir(dir.join(trace))
+/// The checker count of a run that wrote `trace` (`--generateTrace`): the
+/// trace has one `types_<n>.json` per checker.
+fn checkers(trace: &Path) -> usize {
+    fs::read_dir(trace)
         .unwrap()
         .filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();
             name.to_string_lossy().starts_with("types_")
         })
-        .count();
-    (checkers, symbols)
+        .count()
 }
-
-/// The fast part that can change `Symbols`, set off.
-const PARTS_OFF: &[(&str, &str)] = &[("GOPORT_FAST_NEVER_ORDER", "0")];
 
 /// 200 one-line files and `BOX_TS`: 201 source files, so fast mode starts
 /// up to 7 checkers (one per 32 files).
@@ -108,40 +102,35 @@ fn project_201() -> Vec<(String, String)> {
     files
 }
 
-/// The default path: Go's 4 checkers on 201 source files, and the same
-/// `Symbols` count as with the fast parts set off. `--fast` and
+/// The default path: Go's 4 checkers on 201 source files. `--fast` and
 /// `GOPORT_FAST=1` start one checker per core, up to 16 and at most one per
-/// 32 source files (7), but never fewer than 4. Each checker makes its own
-/// symbols, and the checkers of fast mode share out the files while they
-/// check, so `Symbols` changes from run to run there. Only the runs without
-/// fast mode compare it.
+/// 32 source files (7), but never fewer than 4.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
     let run = |trace: &str, flag: &[&str], vars: &[(&str, &str)]| {
-        let mut args = vec!["--extendedDiagnostics", "--generateTrace", trace];
+        let mut args = vec!["--generateTrace", trace];
         args.extend_from_slice(flag);
         let output = tsgo(&dir, &args, vars);
-        checkers_and_symbols(&dir, trace, &output)
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        checkers(&dir.join(trace))
     };
-    let (checkers, symbols) = run("default", &[], &[]);
-    assert_eq!(checkers, 4);
-    assert_eq!(run("parts-off", &[], PARTS_OFF), (4, symbols));
+    assert_eq!(run("default", &[], &[]), 4);
 
     let cores = std::thread::available_parallelism().map_or(4, usize::from);
     // At most 16 and 7 (201 files / 32), at least 4.
     let fast = cores.clamp(4, 7);
-    assert_eq!(run("flag", &["--fast"], &[]).0, fast);
-    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]).0, fast);
-    assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]).0, 4);
+    assert_eq!(run("flag", &["--fast"], &[]), fast);
+    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), fast);
+    assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]), 4);
     fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `tsc -b` keeps Go's 4 checkers in fast mode (it can check several
 /// projects at once), in the tsc bin and in `goport_build`. A build writes
-/// no trace, so the test reads `Symbols` with the fast part that can change
-/// it set off: each checker makes its own symbols, so the count shows in it.
-/// Outside a build, fast mode starts up to 7 checkers on this project.
+/// no trace, so the test reads `Symbols`: each checker makes its own
+/// symbols, so the count shows in it. Outside a build, fast mode starts up to
+/// 7 checkers on this project.
 #[test]
 fn build_keeps_four_checkers() {
     let dir = scratch("build", &project_201());
@@ -154,11 +143,11 @@ fn build_keeps_four_checkers() {
     let goport_build = env!("CARGO_BIN_EXE_goport_build");
     let four = build(tsc, &[], &[]);
     assert_ne!(build(tsc, &["--checkers", "7"], &[]), four);
-    let fast_env = [PARTS_OFF, &[("GOPORT_FAST", "1")]].concat();
     for exe in [tsc, goport_build] {
         assert_eq!(build(exe, &[], &[]), four, "{exe}");
-        assert_eq!(build(exe, &["--fast"], PARTS_OFF), four, "{exe} --fast");
-        assert_eq!(build(exe, &[], &fast_env), four, "{exe} GOPORT_FAST=1");
+        assert_eq!(build(exe, &["--fast"], &[]), four, "{exe} --fast");
+        let env = [("GOPORT_FAST", "1")];
+        assert_eq!(build(exe, &[], &env), four, "{exe} GOPORT_FAST=1");
     }
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -245,5 +234,148 @@ fn same_output_on_every_run() {
         check_with(&["--fast"], &vars, 4, &format!("--fast, {split}"));
         check_with(&[], &vars, 4, &format!("{split} without --fast"));
     }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The name of a program, its files and the output of Go.
+type Program = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
+
+/// Programs for which a shortcut of a property or module lookup gave another
+/// answer than Go.
+const LOOKUPS: &[Program] = &[
+    // The property list of an intersection did not keep a property with the
+    // name of a member of `Object`. With 10 other object types in the union,
+    // the check of `u` then found `Function & string` for `constructor`.
+    (
+        "object-member",
+        &[(
+            "a.ts",
+            "interface A0 { k: 0 } interface A1 { k: 1 } interface A2 { k: 2 } interface A3 { k: 3 }
+interface A4 { k: 4 } interface A5 { k: 5 } interface A6 { k: 6 } interface A7 { k: 7 }
+interface A8 { k: 8 } interface A9 { k: 9 }
+type I = { k: 10 } & { constructor: string };
+export const i: I = { k: 10, constructor: \"x\" };
+export const u: I | A0 | A1 | A2 | A3 | A4 | A5 | A6 | A7 | A8 | A9 = {
+  k: 10, constructor: \"x\"
+};
+",
+        )],
+        "",
+    ),
+    // `props.ts` finds the module `*.vue` before `extra.ts` adds to it.
+    (
+        "augmentation",
+        &[
+            (
+                "a.d.ts",
+                "declare module \"*.vue\" { export interface Props { id: string } }\n",
+            ),
+            ("b.ts", "export { Props, Extra } from \"./button.vue\";\n"),
+            (
+                "props.ts",
+                "export {};\ndeclare module \"./b\" { interface Props { size: number } }\n",
+            ),
+            (
+                "extra.ts",
+                "export {};\ndeclare module \"./button.vue\" { interface Extra { color: string } }\n",
+            ),
+            (
+                "use.ts",
+                "import type { Extra, Props } from \"./b\";
+export const extra: Extra = { color: \"red\" };
+export const props: Props = { id: \"a\", size: 1 };
+",
+            ),
+        ],
+        "",
+    ),
+    // The types of the shared names are made in Go's order.
+    (
+        "order",
+        &[(
+            "a.ts",
+            "interface I0 { get b(): typeof two; c(p: 1): void }
+interface I1 { b?: string; c: typeof m }
+class C { m?: boolean }
+declare let z: I1 & (I1 | I0) & C;
+const m = z.m;
+const two = 1;
+export { m, two };
+",
+        )],
+        "",
+    ),
+    // Both `p` are optional, and Go makes the type of `p` all the same.
+    (
+        "circular",
+        &[(
+            "a.ts",
+            "type A = { p?: typeof x; q: number };
+type B = { p?: string };
+declare const a: A & B;
+export const x = a.q;
+",
+        )],
+        "a.ts(1,12): error TS2502: 'p' is referenced directly or indirectly in its own type annotation.
+a.ts(4,14): error TS7022: 'x' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+",
+    ),
+];
+
+/// Each mode gives the output of Go on `LOOKUPS`.
+#[test]
+fn lookups_give_the_output_of_go_in_each_mode() {
+    for (name, files, go) in LOOKUPS {
+        let owned: Vec<_> = files.iter().map(|&(f, t)| (f.into(), t.into())).collect();
+        let dir = scratch(name, &owned);
+        for mode in [&[][..], &["--singleThreaded"], &["--fast"]] {
+            let mut args = "--strict --noEmit --target esnext --module preserve --lib esnext"
+                .split(' ')
+                .collect::<Vec<_>>();
+            args.extend(mode);
+            args.extend(files.iter().map(|(file, _)| file));
+            assert_eq!(stdout(&tsgo(&dir, &args, &[])), *go, "{name} {mode:?}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Go evaluates `LibraryManagedAttributes` again for each `<div>`. Here a
+/// later evaluation only adds its counts (`checker/managed_memo.rs`).
+const ELEMENTS: &str = "interface Array<T> { length: number }
+interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {}
+interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}
+declare namespace JSX {
+  interface Element { e: 1 }
+  interface IntrinsicElements { div: { a?: (p: number) => void } }
+  type LibraryManagedAttributes<C, P> =
+    C extends { memo: infer M } ? M : C extends new (p: infer Q) => infer R ? P & { r?: R } : never;
+}
+const list = [<div />, <div a={p => p} />, <div a={p => p} />, <div a={p => p.toFixed} />];
+";
+
+/// The counts of `ELEMENTS` are those of Go.
+#[test]
+fn elements_add_the_counts_of_go() {
+    let dir = scratch("elements", &[("a.tsx".into(), ELEMENTS.into())]);
+    let args =
+        "a.tsx --noEmit --noLib --jsx preserve --strict --singleThreaded --extendedDiagnostics";
+    let text = stdout(&tsgo(&dir, &args.split(' ').collect::<Vec<_>>(), &[]));
+    let counts: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| ["Symbols", "Types", "Instantiations"].contains(name))
+        .map(|(name, count)| (name, count.trim()))
+        .collect();
+    let go = [
+        ("Symbols", "78"),
+        ("Types", "126"),
+        ("Instantiations", "106"),
+    ];
+    assert_eq!(counts, go, "{text}");
     fs::remove_dir_all(&dir).unwrap();
 }

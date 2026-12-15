@@ -57,9 +57,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Go: api/session.go:52 sourceFileSymbolIndexKey (ts#64518)
-static SOURCE_FILE_SYMBOL_INDEX_KEY: std::sync::LazyLock<
+static SOURCE_FILE_SYMBOL_INDEX_KEY: goport_cell::once::LazyLock<
     crate::ast::source_file_ls::SourceFileDataKey<Arc<FxHashMap<SymbolID, SymbolId>>>,
-> = std::sync::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
+> = goport_cell::once::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
 
 // Go: api/session.go:55 getSourceFileSymbolIndex (ts#64518, ts#64691)
 // The binder symbols that a source file owns, by handle.
@@ -1156,21 +1156,18 @@ pub fn to_any<T: Shaped<Json> + Send + 'static>(v: T) -> Option<AnyValue> {
 }
 
 /// Go's cast of a type to the struct of `kind`. The client names the type, so
-/// it can have any kind. The casts of `TypeId` check only in debug builds.
-fn cast_type(t: TypeId, kind: TypeKind) -> TypeId {
+/// it can have any kind.
+// Go: checker/types.go:820 castType
+pub(super) fn cast_type(t: TypeId, kind: TypeKind) -> TypeId {
     if t.kind() != kind {
-        crate::core::go_panic(format!(
-            "interface conversion: checker.TypeData is *checker.{}, not *checker.{}",
-            t.kind().go_struct_name(),
-            kind.go_struct_name()
-        ));
+        crate::core::go_panic("Invalid type cast".to_string());
     }
     t
 }
 
 /// Go `t.AsInterfaceType()` for a field read. Go's cast of a type of another
 /// kind is nil, and the read panics.
-fn cast_interface_type(t: TypeId) -> TypeId {
+pub(super) fn cast_interface_type(t: TypeId) -> TypeId {
     if !t.kind().is_interface() {
         crate::core::go_nil_dereference();
     }

@@ -1,141 +1,78 @@
-//! Port of Effect-TS/tsgo `internal/rules/missing_pipeable_signature.go`.
+// Go: internal/rules/missing_pipeable_signature.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules/missing_pipeable_signature.go MissingPipeableSignature
 pub static MISSING_PIPEABLE_SIGNATURE: Rule = Rule {
     name: "missingPipeableSignature",
     default_severity: Severity::Off,
     codes: &[377101],
-    run: check_missing_pipeable_signatures,
+    only: None,
+    check: Check::File(|ctx| {
+        let module = ctx.tp.checker.get_symbol_of_declaration(ctx.source_file);
+        if module.is_nil() {
+            return;
+        }
+        for export in ctx.tp.checker.get_exports_of_module_exported(module) {
+            check_export(ctx, export);
+        }
+    }),
 };
 
-// Go: rules/missing_pipeable_signature.go checkMissingPipeableSignatures
-fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let module_symbol = ctx.tp.checker.get_symbol_of_declaration(ctx.source_file);
-    if module_symbol.is_nil() {
-        return Vec::new();
+fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
+    let target = ctx.tp.resolve_aliased_symbol(export);
+    if target.is_nil() {
+        return;
     }
-
-    let mut diagnostics = Vec::new();
-    let exports = ctx.tp.checker.get_exports_of_module_exported(module_symbol);
-    for export_symbol in exports {
-        let (target, location) = local_export_target(ctx, export_symbol);
-        if target.is_nil() || location.is_nil() {
-            continue;
+    let mut places = target.declarations().into_iter();
+    let Some(place) = places.find(|&place| get_source_file_of_node(place) == ctx.source_file)
+    else {
+        return;
+    };
+    let names = [target.value_declaration(), place].map(get_name_of_declaration);
+    let place = names
+        .into_iter()
+        .find(|name| name.is_some())
+        .unwrap_or(place);
+    let t = ctx.tp.checker.get_type_of_symbol_at_location(target, place);
+    if t.is_nil() {
+        return;
+    }
+    let signatures = ctx
+        .tp
+        .checker
+        .get_signatures_of_type(t, SignatureKind::CALL);
+    let takes_two = |signature: &SignatureId| {
+        !signature.has_rest_parameter() && signature.parameters().len() >= 2
+    };
+    // The signatures that have a form for `pipe`, and these forms.
+    let mut paired: Vec<SignatureId> = Vec::new();
+    for &first in signatures.iter().filter(|signature| takes_two(signature)) {
+        if signatures.len() == 1 {
+            break;
         }
-
-        let export_type = ctx
-            .tp
-            .checker
-            .get_type_of_symbol_at_location(target, location);
-        if export_type.is_nil() {
-            continue;
-        }
-        let signatures = ctx
-            .tp
-            .checker
-            .get_signatures_of_type_exported(export_type, SignatureKind::CALL);
-        if signatures.is_empty() {
-            continue;
-        }
-
-        let mut pipeable_targets: FxHashMap<SignatureId, bool> = FxHashMap::default();
-        let mut has_pipeable_signature: FxHashMap<SignatureId, bool> = FxHashMap::default();
-        for &data_first in signatures.iter() {
-            if !is_eligible_data_first_signature(data_first) {
-                continue;
-            }
-            let params_len = data_first.parameters().len() as i32;
-            for subject_index in [0, params_len - 1] {
-                for &candidate in signatures.iter() {
-                    if candidate == data_first {
-                        continue;
-                    }
-                    if matches_pipeable_signature(
-                        ctx.tp.checker,
-                        data_first,
-                        candidate,
-                        subject_index,
-                        None,
-                    ) {
-                        has_pipeable_signature.insert(data_first, true);
-                        pipeable_targets.insert(candidate, true);
-                    }
+        let parameters = first.parameters();
+        for at in [0, parameters.len() - 1] {
+            let checker = &mut *ctx.tp.checker;
+            let types = parameters
+                .iter()
+                .map(|&one| checker.get_type_of_symbol_exported(one));
+            let mut types: Vec<TypeId> = types.collect();
+            let subject = types.remove(at);
+            for &other in &signatures {
+                if other != first && ctx.tp.is_piped_form(first, other, at, &types, subject) {
+                    paired.extend([first, other]);
                 }
             }
         }
-
-        for &signature in signatures.iter() {
-            if !is_eligible_data_first_signature(signature)
-                || pipeable_targets.get(&signature).copied().unwrap_or(false)
-                || has_pipeable_signature
-                    .get(&signature)
-                    .copied()
-                    .unwrap_or(false)
-            {
-                continue;
-            }
-            let export_name = export_symbol.name().to_string();
-            let signature_text = ctx.tp.checker.signature_to_string_ex(
-                signature,
-                location,
-                TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE,
-                None,
-            );
-            diagnostics.push(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(location),
-                diag::Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeableSignature,
-                Vec::new(),
-                args![export_name, signature_text],
-            ));
+    }
+    for &signature in &signatures {
+        if takes_two(&signature) && !paired.contains(&signature) {
+            let flags = TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE;
+            let text = ctx
+                .tp
+                .checker
+                .signature_to_string_ex(signature, place, flags, None);
+            ctx.report_node(place, diag::Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeableSignature, &[&export.name(), &text]);
         }
     }
-
-    diagnostics
-}
-
-// Go: rules/missing_pipeable_signature.go localExportTarget
-fn local_export_target(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -> (SymbolId, Node) {
-    if export_symbol.is_nil() {
-        return (SymbolId::NIL, Node::NIL);
-    }
-
-    let mut target = export_symbol;
-    if target.flags().intersects(SymbolFlags::ALIAS) {
-        target = ctx.tp.checker.get_aliased_symbol(target);
-    }
-    if target.is_nil() {
-        return (SymbolId::NIL, Node::NIL);
-    }
-
-    let mut target_declaration = Node::NIL;
-    for declaration in target.declarations() {
-        if declaration.is_some() && get_source_file_of_node(declaration) == ctx.source_file {
-            target_declaration = declaration;
-            break;
-        }
-    }
-    if target_declaration.is_nil() {
-        return (SymbolId::NIL, Node::NIL);
-    }
-
-    let mut location = get_name_of_declaration(target.value_declaration());
-    if location.is_nil() {
-        location = get_name_of_declaration(target_declaration);
-    }
-    if location.is_nil() {
-        location = target_declaration;
-    }
-    (target, location)
-}
-
-// Go: rules/missing_pipeable_signature.go isEligibleDataFirstSignature
-fn is_eligible_data_first_signature(signature: SignatureId) -> bool {
-    signature.is_some() && !signature.has_rest_parameter() && signature.parameters().len() >= 2
 }

@@ -19,8 +19,8 @@ use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::module::cache::{SharedMap, key_hash};
 use crate::frontend::prelude::*;
 use crate::switch::OfThreads;
+use goport_cell::once::{LazyLock, OnceLock};
 use goport_util::json_struct;
-use std::sync::{LazyLock, OnceLock};
 
 // ---------------------------------------------------------------------------
 // jsonvalue.go

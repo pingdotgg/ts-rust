@@ -220,7 +220,7 @@ pub struct Fields {
 pub struct PackageJson {
     pub fields: Fields,
     pub parseable: bool,
-    version_paths: std::sync::OnceLock<VersionPaths>,
+    version_paths: goport_cell::once::OnceLock<VersionPaths>,
 }
 
 impl PackageJson {
@@ -228,7 +228,7 @@ impl PackageJson {
         PackageJson {
             fields,
             parseable,
-            version_paths: std::sync::OnceLock::new(),
+            version_paths: goport_cell::once::OnceLock::new(),
         }
     }
 
