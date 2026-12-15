@@ -922,7 +922,7 @@ impl Checker {
             false, /*matchDiscriminantProperties*/
         );
         if props.len() == 1 {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+            let [source_type, target_type] = self.relation_type_names(r, source, target);
             let prop_name = self.symbol_to_string(unmatched_property);
             self.report_error(
                 r,
@@ -941,7 +941,7 @@ impl Checker {
         } else if self
             .try_elaborate_array_like_errors(r, source, target, false /*reportErrors*/)
         {
-            let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+            let [source_type, target_type] = self.relation_type_names(r, source, target);
             if props.len() > 5 {
                 let names: Vec<String> = props[..4]
                     .iter()
