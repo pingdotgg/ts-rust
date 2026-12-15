@@ -836,6 +836,8 @@ impl Checker {
             };
             if self.pop_type_resolution() {
                 if repeats {
+                    // It can have a private value of a caller that was cut.
+                    self.forget_private(links.immediate_target());
                     let _ = self.set(links.immediate_target(), immediate_target);
                     links.set_search_repeats(true);
                 }

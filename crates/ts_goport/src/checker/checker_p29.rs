@@ -250,6 +250,7 @@ impl Checker {
                     // the form X & A & C | X & A & D | X & B & C | X & B & D. If the estimated size of the resulting union type
                     // exceeds 100000 constituents, report an error.
                     if !self.check_cross_product_union(&type_set) {
+                        self.end(frame);
                         return self.error_type;
                     }
                     let constituents = self.get_cross_product_intersections(&type_set, flags);

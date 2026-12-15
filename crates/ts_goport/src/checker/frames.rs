@@ -782,7 +782,8 @@ impl Checker {
         std::mem::forget(frame);
         if self.frames.low.get() == FINAL {
             debug_assert!(
-                (self.frames.privates.last()).is_none_or(|private| private.low < start),
+                (self.frames.privates.last())
+                    .is_none_or(|private| private.value == 0 || private.low < start),
                 "a statement has left a final value"
             );
             self.frames.low.set(outer);
@@ -1075,6 +1076,9 @@ impl Checker {
     #[inline]
     #[must_use = "the slot can have another value"]
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) -> SymbolId {
+        // A node can be checked again inside of its own check, and Go sets
+        // the symbol each time. The value of the inner check can be final.
+        self.forget_private(NodeSymbol(node));
         self.set(NodeSymbol(node), symbol)
     }
 }
