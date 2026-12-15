@@ -9,6 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
+use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -99,7 +100,7 @@ pub struct InferenceContextInfo {
 // (it holds `f64`), so the key stores `LiteralValueKey`, which compares like
 // Go interface `==` (numbers as floats, -0 == +0). Build it with
 // `LiteralValueKey::from(&value)`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnumLiteralKey {
     pub enum_symbol: SymbolId,
     pub value: LiteralValueKey,
@@ -107,7 +108,7 @@ pub struct EnumLiteralKey {
 
 // PORT: hashable form of `LiteralValue` for Go map keys of type `any`.
 // NaN cannot match in Go; Go callers keep NaN out of these keys.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LiteralValueKey {
     String(Name),
     Number(NumberKey),
@@ -354,40 +355,35 @@ pub const MAX_SERIALIZATION_LEVEL: i32 = 2;
 
 // PORT: Go `map[jsnum.Number]*Type` key. `crate::jsnum::Number` is not `Hash`.
 // Go compares float map keys with `==`, so -0 and +0 are one key. NaN never
-// matches in Go; `getNumberLiteralType` caches NaN separately, so NaN never
-// reaches this key.
+// matches in Go, which keeps its types apart (`nanType`,
+// `enumNaNLiteralTypes`). Here each NaN is the same key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NumberKey(pub u64);
 
 impl From<Number> for NumberKey {
     fn from(n: Number) -> Self {
-        let v = if n.0 == 0.0 { 0.0 } else { n.0 };
+        let v = match n.0 {
+            0.0 => 0.0,
+            v if v.is_nan() => f64::NAN,
+            v => v,
+        };
         NumberKey(v.to_bits())
     }
 }
 
 // PORT: Go `map[jsnum.PseudoBigInt]*Type` key. `crate::jsnum::PseudoBigInt` is
 // not `Hash`. Go compares the struct fields, like this key.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PseudoBigIntKey {
     pub negative: bool,
-    pub base10_value: String,
+    pub base10_value: Name,
 }
 
 impl From<&PseudoBigInt> for PseudoBigIntKey {
     fn from(v: &PseudoBigInt) -> Self {
         PseudoBigIntKey {
             negative: v.negative,
-            base10_value: v.base10_value.clone(),
-        }
-    }
-}
-
-impl From<PseudoBigInt> for PseudoBigIntKey {
-    fn from(v: PseudoBigInt) -> Self {
-        PseudoBigIntKey {
-            negative: v.negative,
-            base10_value: v.base10_value,
+            base10_value: Name::from(v.base10_value.as_str()),
         }
     }
 }
@@ -816,12 +812,12 @@ pub struct Checker {
     pub signature_count: u32,
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
-    pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
     /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
     pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
     /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
     /// type. Only the node builder fills it.
-    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
+    pub object_type_without_abstract_construct_signatures: Table<FxHashMap<TypeId, TypeId>>,
     pub total_instantiation_count: u32,
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
@@ -852,19 +848,17 @@ pub struct Checker {
     pub is_inference_partially_blocked: bool,
     pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
     pub was_canceled: bool,
-    pub string_literal_types: FlatMap<Name, TypeId>,
-    pub number_literal_types: FxHashMap<NumberKey, TypeId>,
-    pub nan_type: TypeId,
-    pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
-    pub enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,
-    pub enum_nan_literal_types: FxHashMap<SymbolId, TypeId>,
-    pub indexed_access_types: CacheKeyMap<TypeId>,
-    pub template_literal_types: CacheKeyMap<TypeId>,
-    pub string_mapping_types: FxHashMap<StringMappingKey, TypeId>,
-    pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
+    pub string_literal_types: Table<FlatMap<Name, TypeId>>,
+    pub number_literal_types: Table<FxHashMap<NumberKey, TypeId>>,
+    pub bigint_literal_types: Table<FxHashMap<PseudoBigIntKey, TypeId>>,
+    pub enum_literal_types: Table<FxHashMap<EnumLiteralKey, TypeId>>,
+    pub indexed_access_types: Table<CacheKeyMap<TypeId>>,
+    pub template_literal_types: Table<CacheKeyMap<TypeId>>,
+    pub string_mapping_types: Table<FxHashMap<StringMappingKey, TypeId>>,
+    pub unique_es_symbol_types: Table<FxHashMap<SymbolId, TypeId>>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
+    pub undefined_properties: Table<FxHashMap<SymbolId, SymbolId>>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
@@ -877,11 +871,11 @@ pub struct Checker {
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
-    pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
+    pub substitution_types: Table<FxHashMap<SubstitutionTypeKey, TypeId>>,
     pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
-    pub unresolved_symbols: FxHashMap<String, SymbolId>,
-    pub error_types: CacheKeyMap<TypeId>,
+    pub unresolved_symbols: Table<FxHashMap<Name, SymbolId>>,
+    pub error_types: Table<CacheKeyMap<TypeId>>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
     /// PORT: port-only memo of the spelling suggestion from the globals
@@ -889,8 +883,8 @@ pub struct Checker {
     /// with the `merge_version` from before its scan. Read and filled only
     /// when `globals_complete` is set.
     pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
-    pub tuple_types: CacheKeyMap<TypeId>,
-    pub union_types: FxHashMap<CacheHashKey, TypeId>,
+    pub tuple_types: Table<CacheKeyMap<TypeId>>,
+    pub union_types: Table<CacheKeyMap<TypeId>>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
@@ -901,14 +895,14 @@ pub struct Checker {
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
     pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
-    pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
+    pub merged_symbols: Table<FxHashMap<SymbolId, SymbolId>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
-    pub pattern_for_type: FxHashMap<TypeId, Node>,
+    pub pattern_for_type: Table<FxHashMap<TypeId, Node>>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
@@ -1073,6 +1067,8 @@ impl Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
+        // The tables are for all checkers of the store.
+        let store = crate::fast_mode::store();
         let links = crate::checker::links::Links::default();
         let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
@@ -1081,9 +1077,9 @@ impl Checker {
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
-            class_local_type_parameters: HMap::new(),
+            class_local_type_parameters: Table::new(store),
             constituent_maps: FxHashMap::default(),
-            object_type_without_abstract_construct_signatures: FxHashMap::default(),
+            object_type_without_abstract_construct_signatures: Table::new(store),
             total_instantiation_count: 0,
             order_signs: Default::default(),
             cut_constraints: FxHashSet::default(),
@@ -1100,44 +1096,42 @@ impl Checker {
             is_inference_partially_blocked: false,
             emit_resolver: None,
             was_canceled: false,
-            string_literal_types: FlatMap::default(),
-            number_literal_types: FxHashMap::default(),
-            nan_type: TypeId::NIL,
-            bigint_literal_types: FxHashMap::default(),
-            enum_literal_types: FxHashMap::default(),
-            enum_nan_literal_types: FxHashMap::default(),
-            indexed_access_types: CacheKeyMap::default(),
-            template_literal_types: CacheKeyMap::default(),
-            string_mapping_types: FxHashMap::default(),
-            unique_es_symbol_types: FxHashMap::default(),
+            string_literal_types: Table::new(store),
+            number_literal_types: Table::new(store),
+            bigint_literal_types: Table::new(store),
+            enum_literal_types: Table::new(store),
+            indexed_access_types: Table::new(store),
+            template_literal_types: Table::new(store),
+            string_mapping_types: Table::new(store),
+            unique_es_symbol_types: Table::new(store),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            undefined_properties: FxHashMap::default(),
+            undefined_properties: Table::new(store),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            substitution_types: FxHashMap::default(),
+            substitution_types: Table::new(store),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
-            unresolved_symbols: FxHashMap::default(),
-            error_types: CacheKeyMap::default(),
+            unresolved_symbols: Table::new(store),
+            error_types: Table::new(store),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
             global_spelling_suggestions: FxHashMap::default(),
-            tuple_types: CacheKeyMap::default(),
-            union_types: FxHashMap::default(),
+            tuple_types: Table::new(store),
+            union_types: Table::new(store),
             union_calls: Default::default(),
             type_order: Default::default(),
             job: FileJob::default(),
             start_errors: Arc::default(),
             foreign_nodes: None,
-            merged_symbols: FxHashMap::default(),
+            merged_symbols: Table::new(store),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
             external_module_containers: None,
-            pattern_for_type: FxHashMap::default(),
+            pattern_for_type: Table::new(store),
             reliability_flags: RelationComparisonResult::default(),
             cached_arguments_referenced: FxHashMap::default(),
             augment_filters: Default::default(),
@@ -1206,7 +1200,7 @@ impl Checker {
             merge_version: 0,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
-            frames: Frames::new(crate::fast_mode::store()),
+            frames: Frames::new(store),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             inference_heap: Bump::new(),

@@ -178,8 +178,7 @@ impl Checker {
         if contextual_type.is_some() {
             let pattern = self
                 .pattern_for_type
-                .get(&contextual_type)
-                .copied()
+                .get(contextual_type)
                 .unwrap_or_default();
             if pattern.is_some()
                 && (is_object_binding_pattern(pattern) || is_object_literal_expression(pattern))
@@ -489,7 +488,7 @@ impl Checker {
             );
         }
         if st.in_destructuring_pattern {
-            self.pattern_for_type.insert(result, node);
+            self.set_pattern_for_type(result, node);
         }
         result
     }

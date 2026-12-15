@@ -1250,22 +1250,19 @@ impl Checker {
         if is_valid_es_symbol_declaration(node) {
             let symbol = self.get_symbol_of_node(node);
             if symbol.is_some() {
-                let mut unique_type = self
-                    .unique_es_symbol_types
-                    .get(&symbol)
-                    .copied()
-                    .unwrap_or_default();
-                if unique_type.is_nil() {
-                    let mut b = String::new();
-                    b.push_str(INTERNAL_SYMBOL_NAME_PREFIX);
-                    b.push('@');
-                    b.push_str(&symbol.name());
-                    b.push('@');
-                    b.push_str(&get_symbol_id(symbol).to_string());
-                    unique_type = self.new_unique_es_symbol_type(symbol, &b);
-                    self.unique_es_symbol_types.insert(symbol, unique_type);
+                if let Some(unique_type) = self.unique_es_symbol_types.get(symbol) {
+                    return unique_type;
                 }
-                return unique_type;
+                let mut b = String::new();
+                b.push_str(INTERNAL_SYMBOL_NAME_PREFIX);
+                b.push('@');
+                b.push_str(&symbol.name());
+                b.push('@');
+                b.push_str(&get_symbol_id(symbol).to_string());
+                let unique_type = self.new_unique_es_symbol_type(symbol, &b);
+                return self
+                    .unique_es_symbol_types
+                    .insert(&self.heap, symbol, unique_type);
             }
         }
         self.es_symbol_type
@@ -1488,20 +1485,15 @@ impl Checker {
             } else {
                 text.to_string()
             };
-            let mut result = self
-                .unresolved_symbols
-                .get(&path)
-                .copied()
-                .unwrap_or_default();
-            if result.is_nil() {
-                result = self.new_symbol_ex(SymbolFlags::TYPE_ALIAS, text, CheckFlags::UNRESOLVED);
-                self.unresolved_symbols.insert(path, result);
-                result.set_parent(parent_symbol);
-                let unresolved_type = self.unresolved_type;
-                let links = self.type_alias_links(result);
-                links.declared_type().init(unresolved_type);
+            let path = Name::from(path.as_str());
+            if let Some(result) = self.unresolved_symbols.get(path) {
+                return result;
             }
-            return result;
+            let result = self.new_symbol_ex(SymbolFlags::TYPE_ALIAS, text, CheckFlags::UNRESOLVED);
+            result.set_parent(parent_symbol);
+            let links = self.type_alias_links(result);
+            links.declared_type().init(self.unresolved_type);
+            return self.unresolved_symbols.insert(&self.heap, path, result);
         }
         self.unknown_symbol
     }

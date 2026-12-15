@@ -35,6 +35,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
+use crate::checker::tables::Table;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::list::{List, Word};
@@ -155,9 +156,20 @@ macro_rules! fact_maps {
     ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty,
         |$k:ident| $code:expr;)*) => {
         /// The maps whose values are facts. Only their slots reach them.
-        #[derive(Default)]
         struct Maps {
-            $($map: $type,)*
+            $($map: Table<$type>,)*
+        }
+
+        impl Maps {
+            /// `shared`: for all checkers of a store.
+            fn new(shared: bool) -> Self {
+                let mut maps = Self {
+                    $($map: Table::new(shared),)*
+                };
+                // It is for the loops that this checker walks now.
+                maps.flow_loop_types = Table::default();
+                maps
+            }
         }
 
         $(
@@ -169,12 +181,11 @@ macro_rules! fact_maps {
                 type Value = $value;
                 #[inline(always)]
                 fn load(self, c: &Checker) -> Option<$value> {
-                    c.frames.maps.$map.get(&self.0).copied()
+                    c.frames.maps.$map.get(self.0)
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) -> $value {
-                    c.frames.maps.$map.insert(self.0, value);
-                    value
+                    c.frames.maps.$map.insert(&c.heap, self.0, value)
                 }
                 #[inline(always)]
                 fn place(self) -> Place {
@@ -688,7 +699,7 @@ impl Frames {
             privates: Vec::new(),
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
-            maps: Maps::default(),
+            maps: Maps::new(on),
         }
     }
 
@@ -711,7 +722,9 @@ impl Frames {
     /// a test whether they grew.
     #[cfg(test)]
     pub(super) fn facts(&self) -> usize {
-        self.maps.flow_loop_types.len() + self.maps.union_of_union_types.len() + self.privates.len()
+        self.maps.flow_loop_types.own().len()
+            + self.maps.union_of_union_types.own().len()
+            + self.privates.len()
     }
 
     /// The private value of the slot with this code.

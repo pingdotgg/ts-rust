@@ -563,13 +563,12 @@ impl Checker {
             }
             let alias = TypeAliasId::new(&self.heap, symbol, self.list(&alias_type_arguments));
             let key = get_alias_key(alias);
-            let mut error_type = self.error_types.get(&key).copied().unwrap_or_default();
-            if error_type.is_nil() {
-                error_type = self.new_intrinsic_type(TypeFlags::ANY, "error");
-                error_type.set_alias(alias);
-                self.error_types.insert(key, error_type);
+            if let Some(error_type) = self.error_types.get(key) {
+                return error_type;
             }
-            return error_type;
+            let error_type = self.new_intrinsic_type(TypeFlags::ANY, "error");
+            error_type.set_alias(alias);
+            return self.error_types.insert(&self.heap, key, error_type);
         }
         let t = self.get_declared_type_of_symbol(symbol);
         let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
