@@ -183,19 +183,13 @@ impl<T> LazyLock<T> {
             init,
         }
     }
-
-    /// Makes the value now.
-    #[inline]
-    pub fn force(this: &Self) -> &T {
-        this.cell.get_or_init(this.init)
-    }
 }
 
 impl<T> Deref for LazyLock<T> {
     type Target = T;
     #[inline]
     fn deref(&self) -> &T {
-        Self::force(self)
+        self.cell.get_or_init(self.init)
     }
 }
 
