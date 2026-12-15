@@ -13,9 +13,11 @@
 //!
 //! A type store that checkers share needs the same rules.
 
+use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::pair;
+use std::sync::atomic::Ordering;
 
 macro_rules! rules {
     ($($(#[$meta:meta])* $name:ident,)*) => {
@@ -279,7 +281,23 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn reach_limit(&mut self) {
-        self.limit_decides |= self.shared_rules.limits;
+        if self.shared_rules.limits {
+            self.limit_decides = true;
+            self.stop_workers("a limit");
+        }
+    }
+
+    /// The program is checked again as Go does, because of `cause`. So all
+    /// workers of a store end at their next statement.
+    pub(crate) fn stop_workers(&self, cause: &str) {
+        if let Some(is_stopped) = &self.is_stopped
+            && !is_stopped.load(Ordering::Relaxed)
+        {
+            let file = self.checking_file;
+            let name = file.is_some().then(|| source_file_file_name(file));
+            Stats::add_redo(|| format!("{}: {cause}", name.unwrap_or_default()));
+            is_stopped.store(true, Ordering::Relaxed);
+        }
     }
 
     /// The first file that asked for a value, or made an object, decides a
@@ -287,7 +305,10 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn first_decides(&mut self) {
-        self.first_file_decides |= self.shared_rules.creators;
+        if self.shared_rules.creators {
+            self.first_file_decides = true;
+            self.stop_workers("the first file that asks decides");
+        }
     }
 
     /// A value needs itself. It gets another type or an error where the cycle

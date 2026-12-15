@@ -16,6 +16,7 @@ use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use crate::switch::OfThreads;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
@@ -23,6 +24,7 @@ use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -815,6 +817,9 @@ pub struct Checker {
     /// As `cycle_decides`: the tables that
     /// `get_resolved_members_or_exports_of_symbol` makes now.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
+    /// Not in Go. True when nobody needs the result of the running check of
+    /// all files any more (`fast_check::Pass`).
+    pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -1092,6 +1097,7 @@ impl Checker {
             first_file_decides: false,
             cycle_decides: false,
             open_tables: Vec::new(),
+            is_stopped: None,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
