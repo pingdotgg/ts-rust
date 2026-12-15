@@ -1212,6 +1212,17 @@ impl Checker {
             .all(|(&a, &b)| compare(self, same, a, b))
     }
 
+    /// Two types that are facts of two copies. A type with an error is only
+    /// for the job of a file, and it can be another one each time.
+    fn same_lazy_types(
+        &mut self,
+        same: &mut Same,
+        slots: [Fact<TypeId>; 2],
+        [a, b]: [TypeId; 2],
+    ) -> bool {
+        slots.iter().any(|&slot| self.get_final(slot).is_nil()) || self.same_type(same, a, b)
+    }
+
     fn same_types(&mut self, same: &mut Same, a: &List<TypeId>, b: &List<TypeId>) -> bool {
         self.same_all(same, a, b, Self::same_type)
     }
@@ -1297,8 +1308,10 @@ impl Checker {
                 !a.flags().intersects(SymbolFlags::VALUE)
                     || same.is_from_group(links.resolved_type())
                     || {
-                        let (a, b) = (c.get_type_of_symbol(a), c.get_type_of_symbol(b));
-                        c.same_type(same, a, b)
+                        let types = [a, b].map(|symbol| c.get_type_of_symbol(symbol));
+                        let slots = [a, b]
+                            .map(|symbol| c.value_symbol_links_without_id(symbol).resolved_type());
+                        c.same_lazy_types(same, slots, types)
                     }
             });
         if !is_same {
@@ -1341,9 +1354,8 @@ impl Checker {
                     && c.same_symbols(same, &a.parameters(), &b.parameters())
                     && (has_context || c.same_symbol(same, a.this_parameter(), b.this_parameter()))
                     && (has_context || same.is_from_group(a.resolved_return_type()) || {
-                        let a = c.get_return_type_of_signature(a);
-                        let b = c.get_return_type_of_signature(b);
-                        c.same_type(same, a, b)
+                        let types = [a, b].map(|sig| c.get_return_type_of_signature(sig));
+                        c.same_lazy_types(same, [a, b].map(|sig| sig.resolved_return_type()), types)
                     })
             });
         if !is_same && same.why.is_empty() {
