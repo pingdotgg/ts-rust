@@ -559,7 +559,7 @@ impl Checker {
 
     // PERF: two copies, because one more test in each call shows in the cost
     // of the union sorts.
-    #[inline]
+    #[inline(always)]
     fn compare_symbols_ex<const IS_PART: bool>(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if s1 == s2 {
             return 0;
@@ -580,23 +580,15 @@ impl Checker {
         } else if !s2.declarations().is_empty() {
             return 1;
         }
+        if self.shared_rules.symbol_order {
+            return self.compare_symbol_names(s1, s2, IS_PART);
+        }
         let r = compare_strings(&s1.name(), &s2.name());
         if r != 0 {
-            if self.shared_rules.symbol_order && s1.name().is_internal() {
-                return self.compare_internal_names(s1, s2);
-            }
             return r;
         }
         // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
         // no declaration and duplicate names.
-        if self.shared_rules.symbol_order {
-            if IS_PART {
-                return 0;
-            }
-            // Such symbols have one text, so their order cannot be seen.
-            let place = |s: SymbolId| self.shared_rules.place(s.bits());
-            return place(s1).cmp(&place(s2)) as i32;
-        }
         // PERF: a run merge must not give an id (see `union_runs`).
         if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
             self.type_order.needs_id.set(true);
@@ -605,6 +597,26 @@ impl Checker {
         let id1 = get_symbol_id(s1);
         let id2 = get_symbol_id(s2);
         id1.cmp(&id2) as i32
+    }
+
+    /// The steps of `compareSymbolsWorker` after the declarations, without
+    /// symbol ids.
+    #[cold]
+    #[inline(never)]
+    fn compare_symbol_names(&self, s1: SymbolId, s2: SymbolId, is_part: bool) -> i32 {
+        let (name1, name2) = (s1.name(), s2.name());
+        let r = if name1 != name2 && name1.is_internal() {
+            self.compare_internal_names(s1, s2)
+        } else {
+            compare_strings(&name1, &name2)
+        };
+        if r != 0 || is_part {
+            return r;
+        }
+        // Go compares the ids of the two symbols (utilities.go:390). They
+        // have one text, so their order cannot be seen.
+        let place = |s: SymbolId| self.shared_rules.place(s.bits());
+        place(s1).cmp(&place(s2)) as i32
     }
 
     /// Go `strings.Compare` of two names (utilities.go:385), without the
@@ -743,7 +755,7 @@ impl Checker {
     // `t1.checker.compareSymbols`, which is always `compareSymbolsWorker`, so
     // this calls the worker directly and needs only `&self`.
     // PERF: split in two, because the flags tell most answers.
-    #[inline]
+    #[inline(always)]
     pub fn compare_types(&self, t1: TypeId, t2: TypeId) -> i32 {
         self.compare_types_ex::<false>(t1, t2)
     }
@@ -751,13 +763,13 @@ impl Checker {
     /// `compare_types` of two types that are parts of others. With
     /// `SharedRules::type_order` it is 0 when no difference is known. Then the
     /// caller still compares the other parts, before an arbitrary answer.
-    #[inline]
+    #[inline(always)]
     fn compare_type_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
         self.compare_types_ex::<true>(t1, t2)
     }
 
     // PERF: two copies, as for `compare_symbols_ex`.
-    #[inline]
+    #[inline(always)]
     fn compare_types_ex<const IS_PART: bool>(&self, t1: TypeId, t2: TypeId) -> i32 {
         if t1 == t2 {
             return 0;
@@ -1091,27 +1103,30 @@ impl Checker {
         }
         // Fall back to type IDs. This results in type creation order for built-in types.
         if self.shared_rules.type_order {
-            let c = self.compare_type_structure(t1, t2);
-            if c != 0 || IS_PART {
-                return c;
-            }
-            // All that the constructors of the two types set is equal, so
-            // their order is arbitrary.
-            let place = |t: TypeId| self.shared_rules.place(t.bits());
-            return place(t1).cmp(&place(t2)) as i32;
+            return self.compare_types_without_ids(t1, t2, IS_PART);
         }
         clamp_compare(i64::from(t1.number()) - i64::from(t2.number()))
     }
 
     /// The last step of `CompareTypes` when types have no creation numbers.
     /// Go: checker/utilities.go:625 `t1.id - t2.id`
-    ///
-    /// Two different types come here only when all that Go compares is equal.
-    /// This reads only what the constructor of a type has set. A lazy value is
-    /// not there at each time, so with it the order could change, and the
-    /// binary search in unions needs one order. 0 when all of it is equal.
     #[cold]
     #[inline(never)]
+    fn compare_types_without_ids(&self, t1: TypeId, t2: TypeId, is_part: bool) -> i32 {
+        let c = self.compare_type_structure(t1, t2);
+        if c != 0 || is_part {
+            return c;
+        }
+        // All that the constructors of the two types set is equal, so their
+        // order is arbitrary.
+        let place = |t: TypeId| self.shared_rules.place(t.bits());
+        place(t1).cmp(&place(t2)) as i32
+    }
+
+    /// The structure of two different types for which all that Go compares is
+    /// equal. This reads only what the constructor of a type has set. A lazy
+    /// value is not there at each time, so with it the order could change, and
+    /// the binary search in unions needs one order. 0 when all of it is equal.
     fn compare_type_structure(&self, t1: TypeId, t2: TypeId) -> i32 {
         // Each run makes the types of the start in Go's order, before all
         // others.
