@@ -16,6 +16,7 @@
 
 pub mod atom;
 pub mod heap;
+pub mod index;
 pub mod list;
 pub mod map;
 pub mod table;

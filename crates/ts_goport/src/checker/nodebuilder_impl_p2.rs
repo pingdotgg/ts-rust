@@ -469,7 +469,7 @@ impl Checker {
         let cache_key = (source_file_info(context_file).path.clone(), resolution_mode);
         let cached = {
             let mut nb = b.borrow_mut();
-            let links = nb.symbol_links.get(symbol);
+            let links = nb.symbol_links.entry(symbol).or_default();
             let cache = links.specifier_cache.get_or_insert_with(FxHashMap::default);
             cache.get(&cache_key).cloned()
         };
@@ -525,7 +525,8 @@ impl Checker {
         }
         b.borrow_mut()
             .symbol_links
-            .get(symbol)
+            .entry(symbol)
+            .or_default()
             .specifier_cache
             .get_or_insert_with(FxHashMap::default)
             .insert(cache_key, result.clone());
@@ -1741,7 +1742,7 @@ impl Checker {
             } else {
                 t
             };
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            self.value_symbol_links(symbol).set_resolved_type(resolved_type);
             rest_params.push(symbol);
         }
         let mut result = sig_parameters[0..rest_index].to_vec();

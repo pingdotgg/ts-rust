@@ -1921,13 +1921,12 @@ impl Originals {
 }
 
 /// Go `EmitContext.emitNodes`: the emit node of each node that has one.
-/// Parsed keys keep their records in the pages of a `LinkStore`.
 // PORT: Go `core.LinkStore[*ast.Node, emitNode]`; see `SyntheticPages`.
 #[derive(Clone, Default)]
 pub(crate) struct EmitNodes {
     synthetic: SyntheticPages<Box<EmitNode>>,
     /// Parsed keys, and synthetic keys outside the window.
-    other: LinkStore<Node, Box<EmitNode>>,
+    other: LinkStore<Box<EmitNode>>,
     /// PORT: not in Go. The keys of `other` that are not synthetic handles
     /// (parse-tree nodes), in the order of their first record, for
     /// `EmitContext::export_parse_emit_nodes`.
@@ -1974,11 +1973,7 @@ impl EmitContext {
             let mut emit_nodes = self.emit_nodes.borrow_mut();
             emit_nodes.synthetic.forget(ranges);
             // Keys outside the window.
-            if !emit_nodes.other.map_is_empty() {
-                for n in nodes() {
-                    emit_nodes.other.remove(n);
-                }
-            }
+            emit_nodes.other.forget(nodes());
         }
         let mut original = self.original.borrow_mut();
         original.synthetic.forget(ranges);

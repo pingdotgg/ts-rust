@@ -370,18 +370,15 @@ impl Checker {
         }
         // (2)
         if let Some(&last) = reverse_mapped_stack.last() {
-            if self.reverse_mapped_symbol_links.has(last) {
-                let property_type = self
-                    .reverse_mapped_symbol_links
-                    .try_get(last)
-                    .map_or(TypeId::NIL, |l| l.property_type);
-                if property_type.is_some()
-                    && !property_type
-                        .object_flags()
-                        .intersects(ObjectFlags::ANONYMOUS)
-                {
-                    return true;
-                }
+            let property_type = self
+                .find_reverse_mapped_symbol_links(last)
+                .property_type();
+            if property_type.is_some()
+                && !property_type
+                    .object_flags()
+                    .intersects(ObjectFlags::ANONYMOUS)
+            {
+                return true;
             }
         }
         // (3) - we only inspect the last MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH elements of the
@@ -390,13 +387,9 @@ impl Checker {
         if reverse_mapped_stack.len() < MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH {
             return false;
         }
-        if !self.reverse_mapped_symbol_links.has(property_symbol) {
-            return false;
-        }
         let prop_mapped_type = self
-            .reverse_mapped_symbol_links
-            .try_get(property_symbol)
-            .map_or(TypeId::NIL, |l| l.mapped_type);
+            .find_reverse_mapped_symbol_links(property_symbol)
+            .mapped_type();
         if prop_mapped_type.is_nil() || prop_mapped_type.symbol().is_nil() {
             return false;
         }
@@ -406,14 +399,9 @@ impl Checker {
                 break;
             }
             let prop = reverse_mapped_stack[reverse_mapped_stack.len() - 1 - i];
-            if self.reverse_mapped_symbol_links.has(prop) {
-                let mapped_type = self
-                    .reverse_mapped_symbol_links
-                    .try_get(prop)
-                    .map_or(TypeId::NIL, |l| l.mapped_type);
-                if mapped_type.is_some() && mapped_type.symbol() == prop_mapped_symbol {
-                    return true;
-                }
+            let mapped_type = self.find_reverse_mapped_symbol_links(prop).mapped_type();
+            if mapped_type.is_some() && mapped_type.symbol() == prop_mapped_symbol {
+                return true;
             }
         }
         false
@@ -577,13 +565,7 @@ impl Checker {
         string_named: bool,
         is_method: bool,
     ) -> Node {
-        if !self.value_symbol_links.has_by_id(symbol) {
-            return Node::NIL;
-        }
-        let name_type = self
-            .value_symbol_links
-            .try_get_by_id(symbol)
-            .map_or(TypeId::NIL, |l| l.name_type);
+        let name_type = self.value_symbol_links(symbol).name_type();
         if name_type.is_nil() {
             return Node::NIL;
         }
@@ -755,7 +737,7 @@ impl Checker {
                 let parent_is_class =
                     parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS);
                 if property_type != write_type || parent_is_class && prop_declaration.is_nil() {
-                    let symbol_mapper = self.value_symbol_links.get_by_id(property_symbol).mapper;
+                    let symbol_mapper = self.value_symbol_links(property_symbol).mapper();
                     let getter_declaration =
                         get_declaration_of_kind(property_symbol, SyntaxKind::GetAccessor);
                     if getter_declaration.is_some() {
@@ -830,9 +812,7 @@ impl Checker {
 
                     let setter_param =
                         self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "arg");
-                    self.value_symbol_links
-                        .get_by_id(setter_param)
-                        .resolved_type = write_type;
+                    self.value_symbol_links(setter_param).set_resolved_type(write_type);
                     let fake_setter_signature = self.new_signature(
                         SignatureFlags::NONE,
                         Node::NIL,

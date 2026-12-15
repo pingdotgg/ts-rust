@@ -87,13 +87,7 @@ pub fn get_conditional_type_branch_node(c: &Checker, t: TypeId, true_branch: boo
 /// links, so it never instantiates or evaluates anything; an unresolved node
 /// returns nil.
 pub fn get_resolved_type_from_type_node(c: &Checker, node: Node) -> TypeId {
-    if node.is_nil() {
-        return TypeId::NIL;
-    }
-    match c.type_node_links.try_get(node) {
-        None => TypeId::NIL,
-        Some(links) => links.resolved_type,
-    }
+    c.linked_type(node)
 }
 
 // Go: shim/checker/integration.go GetConditionalTypeBranchType
@@ -128,10 +122,7 @@ pub fn get_resolved_type_of_symbol_if_materialized(c: &Checker, symbol: SymbolId
     if symbol.is_nil() {
         return TypeId::NIL;
     }
-    match materialized_value_symbol_links(c, symbol) {
-        None => TypeId::NIL,
-        Some(links) => links.resolved_type,
-    }
+    materialized_value_symbol_links(c, symbol).resolved_type()
 }
 
 // Go: shim/checker/integration.go GetResolvedDeclaredTypeOfSymbolIfMaterialized
@@ -148,15 +139,12 @@ pub fn get_resolved_declared_type_of_symbol_if_materialized(
     }
     let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::ALIAS) {
-        if let Some(links) = c.declared_type_links.try_get(symbol) {
-            return links.declared_type;
-        }
-    } else if flags.intersects(SymbolFlags::TYPE_ALIAS)
-        && let Some(links) = c.type_alias_links.try_get(symbol)
-    {
-        return links.declared_type;
+        c.find_declared_type_links(symbol).declared_type()
+    } else if flags.intersects(SymbolFlags::TYPE_ALIAS) {
+        c.find_type_alias_links(symbol).declared_type()
+    } else {
+        TypeId::NIL
     }
-    TypeId::NIL
 }
 
 // Go: shim/checker/integration.go GetDeclaredIndexInfosOfSymbol
@@ -378,11 +366,7 @@ pub fn get_instantiated_symbol_mapper(c: &Checker, symbol: SymbolId) -> MapperId
 /// through the ordinary accessors, because forcing inference over a file that
 /// has not been checked could run body checks and report their diagnostics.
 pub fn is_source_file_type_checked(c: &Checker, source_file: Node) -> bool {
-    if source_file.is_nil() {
-        return false;
-    }
-    c.source_file_links
-        .try_get(source_file)
+    c.find_source_file_links(source_file)
         .is_some_and(|links| links.type_checked)
 }
 
@@ -404,9 +388,7 @@ pub fn is_alias_resolution_failed(c: &Checker, symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }
-    c.alias_symbol_links
-        .try_get(symbol)
-        .is_some_and(|links| links.alias_target == c.unknown_symbol)
+    c.find_alias_symbol_links(symbol).alias_target() == c.unknown_symbol
 }
 
 // Go: shim/checker/integration.go materializedValueSymbolLinks
@@ -414,9 +396,8 @@ pub fn is_alias_resolution_failed(c: &Checker, symbol: SymbolId) -> bool {
 /// through the generated checker layout, without allocating links.
 ///
 /// PORT: this is the one place where the Effect port reads
-/// `value_symbol_links` (2 callers). Go `symbolLinkStore.TryGet` keys the
-/// store by the symbol's id, which gives the symbol a block id on the first
-/// read (ts#64711). `try_get_by_id` is that read: it gives the id, as Go does.
-fn materialized_value_symbol_links(c: &Checker, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
-    c.value_symbol_links.try_get_by_id(symbol)
+/// `value_symbol_links` (2 callers). The read gives the symbol its id, as Go
+/// `symbolLinkStore.TryGet` does.
+fn materialized_value_symbol_links(c: &Checker, symbol: SymbolId) -> ValueSymbolLinks {
+    c.value_symbol_links(symbol)
 }

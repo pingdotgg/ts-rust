@@ -188,8 +188,8 @@ pub struct NodeBuilderImpl {
     pub pc: PseudoChecker,
 
     // cache
-    pub links: LinkStore<Node, Box<NodeBuilderLinks>>,
-    pub symbol_links: LinkStore<SymbolId, Box<NodeBuilderSymbolLinks>>,
+    pub links: FxHashMap<Node, NodeBuilderLinks>,
+    pub symbol_links: FxHashMap<SymbolId, NodeBuilderSymbolLinks>,
 
     // state
     pub ctx: Rc<RefCell<NodeBuilderContext>>,
@@ -223,8 +223,8 @@ pub fn new_node_builder_impl(
     NodeBuilderImpl {
         e,
         pc: new_pseudo_checker(ch.strict_null_checks, ch.exact_optional_property_types),
-        links: LinkStore::default(),
-        symbol_links: LinkStore::default(),
+        links: FxHashMap::default(),
+        symbol_links: FxHashMap::default(),
         ctx: nil_context(ch.program),
         id_to_symbol,
     }
@@ -827,10 +827,7 @@ impl Checker {
         }
         self.get_type_from_type_node(node);
         // call to ensure symbol is resolved
-        let Some(links) = self.symbol_node_links.try_get(node) else {
-            return SymbolId::NIL;
-        };
-        links.resolved_symbol
+        self.linked_symbol(node)
     }
 
     // Go: checker/nodebuilderimpl.go:525 existingTypeNodeIsNotReferenceOrIsReferenceWithCompatibleTypeArgumentCount
@@ -953,8 +950,8 @@ impl Checker {
                     return name;
                 }
             }
-            if self.value_symbol_links.has_by_id(symbol) {
-                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+            {
+                let name_type = self.value_symbol_links(symbol).name_type();
                 if name_type.is_some()
                     && name_type
                         .flags()
@@ -1485,8 +1482,8 @@ impl Checker {
         b: &Rc<RefCell<NodeBuilderImpl>>,
         symbol: SymbolId,
     ) -> String {
-        if self.value_symbol_links.has_by_id(symbol) {
-            let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+        {
+            let name_type = self.value_symbol_links(symbol).name_type();
             if name_type.is_nil() {
                 return String::new();
             }
@@ -1578,8 +1575,8 @@ impl Checker {
                 if is_computed_property_name(name)
                     && !symbol.check_flags().intersects(CheckFlags::LATE)
                 {
-                    if self.value_symbol_links.has_by_id(symbol) {
-                        let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+                    {
+                        let name_type = self.value_symbol_links(symbol).name_type();
                         if name_type.is_some()
                             && name_type
                                 .flags()

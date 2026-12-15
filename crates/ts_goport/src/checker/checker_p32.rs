@@ -860,9 +860,9 @@ impl Checker {
                     CheckMode::NORMAL,
                 );
             }
-            let cached = self.signature_links.get(iife).resolved_signature;
+            let cached = self.linked_signature(iife);
             let any_signature = self.any_signature;
-            self.signature_links.get(iife).resolved_signature = any_signature;
+            self.link_signature(iife, any_signature);
             let t;
             if index_of_parameter < args.len() as i32 {
                 let arg_type = self.check_expression(args.get(index_of_parameter as usize));
@@ -872,7 +872,7 @@ impl Checker {
             } else {
                 t = self.undefined_widening_type;
             }
-            self.signature_links.get(iife).resolved_signature = cached;
+            self.link_signature(iife, cached);
             return t;
         }
         let contextual_signature = self.get_contextual_signature(fn_);
@@ -1450,7 +1450,7 @@ impl Checker {
         // If we're already in the process of resolving the given signature, don't resolve again as
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
-        if self.signature_links.get(call_target).resolved_signature == self.resolving_signature {
+        if self.linked_signature(call_target) == self.resolving_signature {
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

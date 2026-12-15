@@ -44,7 +44,7 @@ impl Checker {
             }
             // Unlike in 'checkPrivateIdentifierExpression' we now have access to the RHS type
             // which provides us with the opportunity to emit more detailed errors
-            if self.symbol_node_links.get(left).resolved_symbol.is_nil()
+            if self.linked_symbol(left).is_nil()
                 && get_containing_class(left).is_some()
             {
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
@@ -262,9 +262,9 @@ impl Checker {
                     )
                 };
                 // Go `links := c.valueSymbolLinks.Get(prop)` gives the id here.
-                let links = self.value_symbol_links.get_by_id(prop);
+                let links = self.value_symbol_links(prop);
                 if name_type.is_some() {
-                    links.name_type = name_type;
+                    links.set_name_type(&self.heap, name_type);
                 }
                 if in_destructuring_pattern && self.has_default_value(member_decl) {
                     // If object literal is an assignment pattern and if the assignment pattern specifies a default value
@@ -299,9 +299,9 @@ impl Checker {
                 prop.set_declarations(member.declarations());
                 prop.set_parent(member.parent());
                 prop.set_value_declaration(member.value_declaration());
-                let links = self.value_symbol_links.get_by_id(prop);
-                links.resolved_type = t;
-                links.target = member;
+                let links = self.value_symbol_links(prop);
+                links.set_resolved_type(t);
+                links.set_target(member);
                 member = prop;
                 if all_properties_table.is_some() {
                     all_properties_table.set(&self.heap, prop.name(), prop);
@@ -690,7 +690,7 @@ impl Checker {
                     let right_type_without_undefined =
                         self.remove_missing_or_undefined_type(right_type);
                     if left_type_without_undefined == right_type_without_undefined {
-                        self.value_symbol_links.get_by_id(result).resolved_type = left_type;
+                        self.value_symbol_links(result).set_resolved_type(left_type);
                     } else {
                         let union = self.get_union_type_ex(
                             &[left_type, right_type_without_undefined],
@@ -698,13 +698,13 @@ impl Checker {
                             TypeAliasId::NIL,
                             TypeId::NIL,
                         );
-                        self.value_symbol_links.get_by_id(result).resolved_type = union;
+                        self.value_symbol_links(result).set_resolved_type(union);
                     }
-                    self.spread_links.get(result).left_spread = left_prop;
-                    self.spread_links.get(result).right_spread = right_prop;
+                    self.spread_links(result).set_left_spread(left_prop);
+                    self.spread_links(result).set_right_spread(right_prop);
                     result.set_declarations(declarations);
-                    let name_type = self.value_symbol_links.get_by_id(left_prop).name_type;
-                    self.value_symbol_links.get_by_id(result).name_type = name_type;
+                    let name_type = self.value_symbol_links(left_prop).name_type();
+                    self.value_symbol_links(result).set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
                 }
             } else {
@@ -886,19 +886,19 @@ impl Checker {
                 self.value_symbol_links.get_by_id(result);
                 if is_setonly_accessor {
                     let undefined_type = self.undefined_type;
-                    self.value_symbol_links.get_by_id(result).resolved_type = undefined_type;
+                    self.value_symbol_links(result).set_resolved_type(undefined_type);
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
                     let resolved = self.add_optionality_ex(
                         prop_type, true, /*isProperty*/
                         true, /*isOptional*/
                     );
-                    self.value_symbol_links.get_by_id(result).resolved_type = resolved;
+                    self.value_symbol_links(result).set_resolved_type(resolved);
                 }
                 result.set_declarations(prop.declarations());
-                let name_type = self.value_symbol_links.get_by_id(prop).name_type;
-                self.value_symbol_links.get_by_id(result).name_type = name_type;
-                self.mapped_symbol_links.get(result).synthetic_origin = prop;
+                let name_type = self.value_symbol_links(prop).name_type();
+                self.value_symbol_links(result).set_name_type(&self.heap, name_type);
+                self.mapped_symbol_links(result).set_synthetic_origin(prop);
                 members.set(&self.heap, prop.name(), result);
             }
         }
@@ -947,15 +947,15 @@ impl Checker {
         self.value_symbol_links.get_by_id(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
-            self.value_symbol_links.get_by_id(result).resolved_type = undefined_type;
+            self.value_symbol_links(result).set_resolved_type(undefined_type);
         } else {
             let prop_type = self.get_type_of_symbol(prop);
-            self.value_symbol_links.get_by_id(result).resolved_type = prop_type;
+            self.value_symbol_links(result).set_resolved_type(prop_type);
         }
         result.set_declarations(prop.declarations());
-        let name_type = self.value_symbol_links.get_by_id(prop).name_type;
-        self.value_symbol_links.get_by_id(result).name_type = name_type;
-        self.mapped_symbol_links.get(result).synthetic_origin = prop;
+        let name_type = self.value_symbol_links(prop).name_type();
+        self.value_symbol_links(result).set_name_type(&self.heap, name_type);
+        self.mapped_symbol_links(result).set_synthetic_origin(prop);
         result
     }
 
@@ -1288,14 +1288,10 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        if !self
-                            .node_links
-                            .get(parent)
-                            .flags
+                        if !self.find_node_links(parent).flags()
                             .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
                         {
-                            self.node_links.get(parent).flags |=
-                                NodeCheckFlags::IN_CHECK_IDENTIFIER;
+                            self.node_links(parent).set_flags(self.node_links(parent).flags() | NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1308,8 +1304,8 @@ impl Checker {
                                 );
                             }
                             // Guard parent-type resolution only; flow analysis should allow re-entrant narrowing
-                            let links = self.node_links.get(parent);
-                            links.flags = links.flags.without(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                            let links = self.node_links(parent);
+                            links.set_flags(links.flags().without(NodeCheckFlags::IN_CHECK_IDENTIFIER));
                             if parent_type_constraint.is_some()
                                 && parent_type_constraint.flags().intersects(TypeFlags::UNION)
                                 && !(is_parameter_declaration(root_declaration)
@@ -1531,7 +1527,7 @@ impl Checker {
     pub fn get_resolved_symbol(&mut self, node: Node) -> SymbolId {
         // One link lookup on the cached hit. The miss returns the value it
         // just stored, as Go returns links.resolvedSymbol.
-        let cached = self.symbol_node_links.get(node).resolved_symbol;
+        let cached = self.linked_symbol(node);
         if cached.is_some() {
             return cached;
         }
@@ -1560,18 +1556,18 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.symbol_node_links.get(node).resolved_symbol = resolved;
+        self.link_symbol(node, resolved);
         resolved
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil
     pub fn get_resolved_symbol_or_nil(&mut self, node: Node) -> SymbolId {
-        self.symbol_node_links.get(node).resolved_symbol
+        self.linked_symbol(node)
     }
 
     // Go: checker/checker.go:14175 getReferencedValueOrAliasSymbol
     pub fn get_referenced_value_or_alias_symbol(&mut self, reference: Node) -> SymbolId {
-        let resolved_symbol = self.symbol_node_links.get(reference).resolved_symbol;
+        let resolved_symbol = self.linked_symbol(reference);
         if resolved_symbol.is_some() && resolved_symbol != self.unknown_symbol {
             return resolved_symbol;
         }

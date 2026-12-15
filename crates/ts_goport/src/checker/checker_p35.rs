@@ -175,7 +175,7 @@ impl Checker {
             } else if is_private_identifier(name) {
                 return self.get_symbol_for_private_identifier_expression(name);
             } else if is_property_access_expression(name) || is_qualified_name(name) {
-                let resolved_symbol = self.symbol_node_links.get(name).resolved_symbol;
+                let resolved_symbol = self.linked_symbol(name);
                 if resolved_symbol.is_some() {
                     return resolved_symbol;
                 }
@@ -185,24 +185,24 @@ impl Checker {
                         CheckMode::NORMAL,
                         false, /*writeOnly*/
                     );
-                    if self.symbol_node_links.get(name).resolved_symbol.is_nil()
+                    if self.linked_symbol(name).is_nil()
                         && !is_private_identifier(name.name())
                     {
                         let expr_type = self.check_expression_cached(name.expression());
                         let key_type = self.get_literal_type_from_property_name(name.name());
                         let index_symbol = self.get_applicable_index_symbol(expr_type, key_type);
-                        self.symbol_node_links.get(name).resolved_symbol = index_symbol;
+                        self.link_symbol(name, index_symbol);
                     }
                 } else {
                     self.check_qualified_name(name, CheckMode::NORMAL);
                 }
-                if self.symbol_node_links.get(name).resolved_symbol.is_nil()
+                if self.linked_symbol(name).is_nil()
                     && is_js_doc
                     && is_qualified_name(name)
                 {
                     return self.resolve_js_doc_member_name(name);
                 }
-                return self.symbol_node_links.get(name).resolved_symbol;
+                return self.linked_symbol(name);
             }
         } else if is_entity_name(name) && is_type_reference_identifier(name) {
             let meaning = if name.parent().kind() == SyntaxKind::TypeReference {
@@ -473,7 +473,7 @@ impl Checker {
                     symbol.set_value_declaration(declarations[0]);
                     symbol.set_declarations(self.list(&declarations));
                     symbol.set_parent(t.symbol());
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = info.value_type();
+                    self.value_symbol_links(symbol).set_resolved_type(info.value_type());
                     info.set_index_symbol(symbol);
                 }
             }

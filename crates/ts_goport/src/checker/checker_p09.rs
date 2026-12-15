@@ -519,11 +519,11 @@ impl Checker {
 
     // Go: checker/checker.go:8044 getSymbolForPrivateIdentifierExpression
     pub fn get_symbol_for_private_identifier_expression(&mut self, node: Node) -> SymbolId {
-        if self.symbol_node_links.get(node).resolved_symbol.is_nil() {
+        if self.linked_symbol(node).is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            self.symbol_node_links.get(node).resolved_symbol = resolved;
+            self.link_symbol(node, resolved);
         }
-        self.symbol_node_links.get(node).resolved_symbol
+        self.linked_symbol(node)
     }
 
     // Go: checker/checker.go:8052 checkSuperExpression
@@ -689,8 +689,7 @@ impl Checker {
                 let mut current = get_enclosing_block_scope_container(node.parent());
                 while current.is_some() {
                     if !is_source_file(current) || is_external_or_common_js_module(current) {
-                        self.node_links.get(current).flags |=
-                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER;
+                        self.node_links(current).set_flags(self.node_links(current).flags() | NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER);
                     }
                     current = get_enclosing_block_scope_container(current);
                 }
@@ -795,13 +794,10 @@ impl Checker {
 
     // Go: checker/checker.go:8210 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
-        if !self
-            .node_links
-            .get(node)
-            .flags
+        if !self.find_node_links(node).flags()
             .intersects(NodeCheckFlags::TYPE_CHECKED)
         {
-            self.node_links.get(node).flags |= NodeCheckFlags::TYPE_CHECKED;
+            self.node_links(node).set_flags(self.node_links(node).flags() | NodeCheckFlags::TYPE_CHECKED);
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type
@@ -1520,7 +1516,7 @@ impl Checker {
         // However, it is possible that either candidatesOutArray was not passed in the first time,
         // or that a different candidatesOutArray was passed in. Therefore, we need to redo the work
         // to correctly fill the candidatesOutArray.
-        let cached = self.signature_links.get(node).resolved_signature;
+        let cached = self.linked_signature(node);
         if cached.is_some() && cached != self.resolving_signature && candidates_out_array.is_none()
         {
             return cached;
@@ -1536,7 +1532,7 @@ impl Checker {
             self.resolution_start = self.type_resolutions.len() as i32;
         }
         let resolving_signature = self.resolving_signature;
-        self.signature_links.get(node).resolved_signature = resolving_signature;
+        self.link_signature(node, resolving_signature);
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
@@ -1547,7 +1543,7 @@ impl Checker {
             // since resolving such signature leads to resolving the potential outer signature, its arguments and thus the very same signature
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
-            let links_resolved = self.signature_links.get(node).resolved_signature;
+            let links_resolved = self.linked_signature(node);
             if links_resolved != self.resolving_signature {
                 result = links_resolved;
             }
@@ -1555,9 +1551,9 @@ impl Checker {
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
             if self.flow_loop_stack.is_empty() {
-                self.signature_links.get(node).resolved_signature = result;
+                self.link_signature(node, result);
             } else {
-                self.signature_links.get(node).resolved_signature = cached;
+                self.link_signature(node, cached);
             }
         }
         result

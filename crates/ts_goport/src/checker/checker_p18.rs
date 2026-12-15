@@ -338,7 +338,7 @@ impl Checker {
             decl.symbol().is_some(),
             "The member is expected to have a symbol."
         );
-        if self.symbol_node_links.get(decl).resolved_symbol.is_nil() {
+        if self.linked_symbol(decl).is_nil() {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
             self.symbol_node_links.get(decl).resolved_symbol = decl.symbol();
@@ -397,15 +397,15 @@ impl Checker {
                     late_symbol =
                         self.new_symbol_ex(SymbolFlags::NONE, &member_name, CheckFlags::LATE);
                 }
-                self.value_symbol_links.get_by_id(late_symbol).name_type = t;
+                self.value_symbol_links(late_symbol).set_name_type(&self.heap, t);
                 self.add_declaration_to_late_bound_symbol(late_symbol, decl, symbol_flags);
                 if late_symbol.parent().is_nil() {
                     late_symbol.set_parent(parent);
                 }
-                self.symbol_node_links.get(decl).resolved_symbol = late_symbol;
+                self.link_symbol(decl, late_symbol);
             }
         }
-        self.symbol_node_links.get(decl).resolved_symbol
+        self.linked_symbol(decl)
     }
 
     // Go: checker/checker.go:16476 lateBindIndexSignature
@@ -459,7 +459,7 @@ impl Checker {
             symbol.check_flags().intersects(CheckFlags::LATE),
             "Expected a late-bound symbol."
         );
-        self.late_bound_links.get(member.symbol()).late_symbol = symbol;
+        self.late_bound_links(member.symbol()).set_late_symbol(symbol);
         let member_symbol_flags = member.symbol().flags();
         if symbol.declarations().is_empty()
             || !member_symbol_flags.intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
@@ -514,19 +514,16 @@ impl Checker {
 
     // Go: checker/checker.go:16539 getExportsOfModule
     pub fn get_exports_of_module(&mut self, module_symbol: SymbolId) -> SymbolTable {
-        if self
-            .module_symbol_links
-            .get(module_symbol)
-            .resolved_exports
+        if self.find_module_symbol_links(module_symbol).resolved_exports()
             .is_nil()
         {
             let (exports, type_only_export_star_map) =
                 self.get_exports_of_module_worker(module_symbol);
-            let links = self.module_symbol_links.get(module_symbol);
-            links.resolved_exports = exports;
-            links.type_only_export_star_map = type_only_export_star_map;
+            let links = self.module_symbol_links(module_symbol);
+            links.set_resolved_exports(exports);
+            links.set_type_only_export_star_map(type_only_export_star_map);
         }
-        self.module_symbol_links.get(module_symbol).resolved_exports
+        self.find_module_symbol_links(module_symbol).resolved_exports()
     }
 
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
@@ -746,7 +743,7 @@ impl Checker {
         if !symbol.flags().intersects(SymbolFlags::ALIAS) {
             panic!("Should only get alias here");
         }
-        if self.alias_symbol_links.get(symbol).alias_target.is_nil() {
+        if self.find_alias_symbol_links(symbol).alias_target().is_nil() {
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::ALIAS_TARGET,
@@ -773,7 +770,7 @@ impl Checker {
             } else {
                 self.unknown_symbol
             };
-            self.alias_symbol_links.get(symbol).alias_target = alias_target;
+            self.alias_symbol_links(symbol).set_alias_target(alias_target);
             if !self.pop_type_resolution() {
                 let symbol_text = self.symbol_to_string(symbol);
                 self.error(
@@ -782,10 +779,10 @@ impl Checker {
                     args![symbol_text],
                 );
                 let unknown_symbol = self.unknown_symbol;
-                self.alias_symbol_links.get(symbol).alias_target = unknown_symbol;
+                self.alias_symbol_links(symbol).set_alias_target(unknown_symbol);
             }
         }
-        self.alias_symbol_links.get(symbol).alias_target
+        self.find_alias_symbol_links(symbol).alias_target()
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias
@@ -793,11 +790,11 @@ impl Checker {
         let resolved = self.resolve_alias(target);
         let result = self.get_merged_symbol(resolved);
         let target_type_only_declaration =
-            self.alias_symbol_links.get(target).type_only_declaration;
+            self.find_alias_symbol_links(target).type_only_declaration();
         if target_type_only_declaration.is_some() {
-            let source_links = self.alias_symbol_links.get(source);
-            if source_links.type_only_declaration.is_nil() {
-                source_links.type_only_declaration = target_type_only_declaration;
+            let source_links = self.alias_symbol_links(source);
+            if source_links.type_only_declaration().is_nil() {
+                source_links.set_type_only_declaration(target_type_only_declaration);
             }
         }
         result
@@ -805,7 +802,7 @@ impl Checker {
 
     // Go: checker/checker.go:16711 tryResolveAlias
     pub fn try_resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
-        let alias_target = self.alias_symbol_links.get(symbol).alias_target;
+        let alias_target = self.find_alias_symbol_links(symbol).alias_target();
         if alias_target.is_some()
             || self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Symbol(symbol),
@@ -942,39 +939,36 @@ impl Checker {
     pub fn get_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit. The miss returns the value it
         // just stored, as Go returns links.resolvedType.
-        let cached = self.value_symbol_links.get_by_id(symbol).resolved_type;
+        let cached = self.value_symbol_links(symbol).resolved_type();
         if cached.is_some() {
             return cached;
         }
-        let deferred = self.deferred_symbol_links.get(symbol);
-        let parent = deferred.parent;
+        let deferred = self.find_deferred_symbol_links(symbol);
+        let parent = deferred.parent();
         if parent.is_nil() {
-            // Go reads `deferred.parent.flags`: a symbol of another checker
+            // Go reads `deferred.parent().flags`: a symbol of another checker
             // has no links here.
             // Go loads `parent.flags` (offset 0): addr=0x0 (checker.go:16813).
             crate::core::go_nil_dereference_at(0x0);
         }
-        let constituents = deferred.constituents.clone();
+        let constituents = deferred.constituents().clone();
         let resolved_type = if parent.flags().intersects(TypeFlags::UNION) {
             self.get_union_type(&constituents)
         } else {
             self.get_intersection_type(&constituents)
         };
-        self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+        self.value_symbol_links(symbol).set_resolved_type(resolved_type);
         resolved_type
     }
 
     // Go: checker/checker.go:16822 getWriteTypeOfSymbolWithDeferredType
     pub fn get_write_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .write_type
+        if self.value_symbol_links(symbol).write_type()
             .is_nil()
         {
-            let deferred = self.deferred_symbol_links.get(symbol);
-            let parent = deferred.parent;
-            let write_constituents = deferred.write_constituents.clone();
+            let deferred = self.find_deferred_symbol_links(symbol);
+            let parent = deferred.parent();
+            let write_constituents = deferred.write_constituents().clone();
             let write_type = if !write_constituents.is_empty() {
                 if parent.flags().intersects(TypeFlags::UNION) {
                     self.get_union_type(&write_constituents)
@@ -984,9 +978,9 @@ impl Checker {
             } else {
                 self.get_type_of_symbol_with_deferred_type(symbol)
             };
-            self.value_symbol_links.get_by_id(symbol).write_type = write_type;
+            self.value_symbol_links(symbol).set_write_type(&self.heap, write_type);
         }
-        self.value_symbol_links.get_by_id(symbol).write_type
+        self.value_symbol_links(symbol).write_type()
     }
 
     // Go: checker/checker.go:16842 getWriteTypeOfSymbol
@@ -1007,11 +1001,11 @@ impl Checker {
             if check_flags.intersects(CheckFlags::DEFERRED_TYPE) {
                 return self.get_write_type_of_symbol_with_deferred_type(symbol);
             }
-            let links = self.value_symbol_links.get_by_id(symbol);
-            return if links.write_type.is_some() {
-                links.write_type
+            let links = self.value_symbol_links(symbol);
+            return if links.write_type().is_some() {
+                links.write_type()
             } else {
-                links.resolved_type
+                links.resolved_type()
             };
         }
         if flags.intersects(SymbolFlags::PROPERTY) {
@@ -1058,7 +1052,7 @@ impl Checker {
                     } else {
                         self.get_type_of_expression(location)
                     };
-                    let resolved_symbol = self.symbol_node_links.get(location).resolved_symbol;
+                    let resolved_symbol = self.linked_symbol(location);
                     if self.get_export_symbol_of_value_symbol_if_exported(resolved_symbol) == symbol
                     {
                         return self.remove_optional_type_marker(t);
@@ -1142,35 +1136,35 @@ impl Checker {
     pub fn get_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit. The miss returns the value it
         // just stored, as Go returns links.resolvedType.
-        let links = self.value_symbol_links.get_by_id(symbol);
-        if links.resolved_type.is_some() {
-            return links.resolved_type;
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_some() {
+            return links.resolved_type();
         }
-        let (target, mapper) = (links.target, links.mapper);
+        let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
-        self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+        self.value_symbol_links(symbol).set_resolved_type(resolved_type);
         resolved_type
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
     pub fn get_write_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit, as in get_type_of_instantiated_symbol.
-        let links = self.value_symbol_links.get_by_id(symbol);
-        if links.write_type.is_some() {
-            return links.write_type;
+        let links = self.value_symbol_links(symbol);
+        if links.write_type().is_some() {
+            return links.write_type();
         }
-        let (target, mapper) = (links.target, links.mapper);
+        let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_write_type_of_symbol(target);
         let write_type = self.instantiate_type(t, mapper);
-        self.value_symbol_links.get_by_id(symbol).write_type = write_type;
+        self.value_symbol_links(symbol).set_write_type(&self.heap, write_type);
         write_type
     }
 
     // Go: checker/checker.go:16952 getTypeOfVariableOrParameterOrProperty
     pub fn get_type_of_variable_or_parameter_or_property(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit.
-        let cached = self.value_symbol_links.get_by_id(symbol).resolved_type;
+        let cached = self.value_symbol_links(symbol).resolved_type();
         if cached.is_some() {
             return cached;
         }
@@ -1184,14 +1178,11 @@ impl Checker {
         // be assigned until contextual typing is complete, so we need to defer in
         // cases where contextual typing may take place.
         // The worker can set resolved_type, so read the links again here.
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
+        if self.value_symbol_links(symbol).resolved_type()
             .is_nil()
             && !self.is_parameter_of_context_sensitive_signature(symbol)
         {
-            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+            self.value_symbol_links(symbol).set_resolved_type(t);
         }
         t
     }

@@ -792,7 +792,7 @@ impl Checker {
     // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let source_file = get_source_file_of_node(node);
-        let links = self.source_file_links.get(source_file);
+        let links = self.source_file_links(source_file);
         links.identifier_check_nodes.push(node);
     }
 
@@ -1594,7 +1594,7 @@ impl Checker {
         if check_mode != CheckMode::NORMAL {
             return self.check_expression_ex(node, check_mode);
         }
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1602,11 +1602,11 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
             let t = self.check_expression_ex(node, check_mode);
-            self.type_node_links.get(node).resolved_type = t;
+            self.link_type(node, t);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned

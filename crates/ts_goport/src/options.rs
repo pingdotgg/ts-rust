@@ -26,6 +26,22 @@ pub enum Tristate {
     True = 2,
 }
 
+impl goport_cell::list::Scalar for Tristate {
+    const SIZE: usize = 1;
+    #[inline(always)]
+    fn load(h: u32, offset: usize) -> Self {
+        match u8::load(h, offset) {
+            0 => Self::Unknown,
+            1 => Self::False,
+            _ => Self::True,
+        }
+    }
+    #[inline(always)]
+    fn store(h: u32, offset: usize, value: Self) {
+        u8::store(h, offset, value as u8);
+    }
+}
+
 impl Tristate {
     // Go: core/tristate.go:15 IsTrue
     #[must_use]

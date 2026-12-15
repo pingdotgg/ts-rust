@@ -153,7 +153,7 @@ pub struct TypeParser<'c> {
 /// caches held about 110 MB in hash maps (effcache1).
 #[derive(Default)]
 pub struct EffectLinks {
-    pub type_at_location: LinkStore<Node, CachedId>,
+    pub type_at_location: LinkStore<CachedId>,
     pub effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
     pub stream_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
     pub strict_effect_type: FxHashMap<TypeId, Option<Rc<Effect>>>,
@@ -170,7 +170,7 @@ pub struct EffectLinks {
     pub promise_type: FxHashMap<TypeId, TypeId>,
     pub is_global_error_type: FxHashMap<TypeId, bool>,
     pub is_yieldable_error_type: FxHashMap<TypeId, bool>,
-    pub reference_symbol: LinkStore<Node, CachedId>,
+    pub reference_symbol: LinkStore<CachedId>,
     pub module_export_reference: FxHashMap<ModuleExportReferenceCacheKey, bool>,
     pub pipeable_signature_shape: FxHashMap<PipeableSignatureShapeCacheKey, bool>,
     // API-stability caches. Declared lookups persist per checker: the declared
@@ -212,8 +212,8 @@ pub struct EffectLinks {
     pub parse_effect_fn_opportunity: NodeOptCache<EffectFnOpportunityResult>,
     pub parse_pipe_call: FxHashMap<Node, Option<Rc<ParsedPipeCallResult>>>,
     pub execution_flow: FxHashMap<Node, Option<Rc<ExecutionFlow>>>,
-    pub effect_context_flags: LinkStore<Node, EffectContextFlags>,
-    pub effect_yield_generator_function: LinkStore<Node, CachedNode>,
+    pub effect_context_flags: LinkStore<EffectContextFlags>,
+    pub effect_yield_generator_function: LinkStore<CachedNode>,
 
     pub discover_packages_computed: bool,
     pub discover_packages_value: Vec<DiscoveredPackage>,
@@ -278,7 +278,7 @@ impl Default for CachedNode {
 /// (`ParseEffectFnOpportunity`). Node link pages mark the cached nodes (one
 /// byte each), and a map holds the results that are not nil.
 pub struct NodeOptCache<T> {
-    cached: LinkStore<Node, ()>,
+    cached: LinkStore<()>,
     values: FxHashMap<Node, Rc<T>>,
 }
 
@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(CachedNode::default().get(), Node::NIL);
         assert_eq!(CachedNode::new(file_node).get(), file_node);
 
-        let mut ids: LinkStore<Node, CachedId> = LinkStore::default();
+        let mut ids: LinkStore<CachedId> = LinkStore::default();
         for node in [file_node, synthetic_node] {
             assert!(ids.try_get(node).is_none());
             *ids.get(node) = CachedId::new(TypeId::NIL.bits());

@@ -1223,10 +1223,7 @@ impl Checker {
             if variances.is_empty() {
                 return Ternary::UNKNOWN;
             }
-            let params = self
-                .type_alias_links
-                .get(source_alias.symbol())
-                .type_parameters;
+            let params = self.find_type_alias_links(source_alias.symbol()).type_parameters();
             let min_params = self.get_min_type_argument_count(&params);
             let node_is_in_js_file = is_in_js_file(source_alias.symbol().value_declaration());
             let source_types = self.fill_missing_type_arguments(

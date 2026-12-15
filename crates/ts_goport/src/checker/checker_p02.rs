@@ -187,7 +187,7 @@ impl Checker {
         }
         // Resolve the declared type of the symbol. This resolves type parameters for the type alias so that we can check arity.
         self.get_declared_type_of_symbol(symbol);
-        if self.type_alias_links.get(symbol).type_parameters.len() as i32 != arity {
+        if self.find_type_alias_links(symbol).type_parameters().len() as i32 != arity {
             if report_errors {
                 let decl = symbol
                     .declarations()
@@ -212,7 +212,7 @@ impl Checker {
             panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
-        self.type_alias_links.get(symbol).type_parameters
+        self.find_type_alias_links(symbol).type_parameters()
     }
 
     // Go: checker/checker.go:1246 getGlobalType
@@ -451,30 +451,22 @@ impl Checker {
         self.add_undefined_to_globals_or_error_on_redeclaration();
         let undefined_symbol = self.undefined_symbol;
         let undefined_widening_type = self.undefined_widening_type;
-        self.value_symbol_links
-            .get_by_id(undefined_symbol)
-            .resolved_type = undefined_widening_type;
+        self.value_symbol_links(undefined_symbol).set_resolved_type(undefined_widening_type);
         // Go reads the links of `argumentsSymbol` (which gives it its id)
         // before it gets `IArguments` (checker.go:1382): Go makes the calls
         // of an assignment in lexical order, so the left side comes first.
         let arguments_symbol = self.arguments_symbol;
-        self.value_symbol_links.get_by_id(arguments_symbol);
+        self.value_symbol_links(arguments_symbol);
         let iarguments_type =
             self.get_global_type("IArguments", 0 /*arity*/, true /*reportErrors*/);
-        self.value_symbol_links
-            .get_by_id(arguments_symbol)
-            .resolved_type = iarguments_type;
+        self.value_symbol_links(arguments_symbol).set_resolved_type(iarguments_type);
         let unknown_symbol = self.unknown_symbol;
         let error_type = self.error_type;
-        self.value_symbol_links
-            .get_by_id(unknown_symbol)
-            .resolved_type = error_type;
+        self.value_symbol_links(unknown_symbol).set_resolved_type(error_type);
         let global_this_symbol = self.global_this_symbol;
         let global_this_object_type =
             self.new_object_type(ObjectFlags::ANONYMOUS, global_this_symbol);
-        self.value_symbol_links
-            .get_by_id(global_this_symbol)
-            .resolved_type = global_this_object_type;
+        self.value_symbol_links(global_this_symbol).set_resolved_type(global_this_object_type);
         // Initialize special types
         self.global_array_type =
             self.get_global_type("Array", 1 /*arity*/, true /*reportErrors*/);
@@ -892,12 +884,12 @@ impl Checker {
 
     // Go: checker/checker.go:1570 getRequiresScopeChangeCache
     pub fn get_requires_scope_change_cache(&mut self, node: Node) -> Tristate {
-        self.node_links.get(node).declaration_requires_scope_change
+        self.find_node_links(node).declaration_requires_scope_change()
     }
 
     // Go: checker/checker.go:1574 setRequiresScopeChangeCache
     pub fn set_requires_scope_change_cache(&mut self, node: Node, value: Tristate) {
-        self.node_links.get(node).declaration_requires_scope_change = value;
+        self.node_links(node).set_declaration_requires_scope_change(value);
     }
 
     // Go: checker/checker.go:1581 checkAndReportErrorForInvalidInitializer

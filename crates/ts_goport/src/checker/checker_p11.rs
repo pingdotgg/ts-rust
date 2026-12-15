@@ -1224,11 +1224,11 @@ impl Checker {
         if symbol.is_nil() {
             return None;
         }
-        let import_node = self.export_type_links.get(symbol).originating_import;
+        let import_node = self.find_export_type_links(symbol).originating_import();
         // Create a diagnostic on the originating import if possible onto which we can attach a quickfix
         //  An import call expression cannot be rewritten into another form to correct the error - the only solution is to use `.default` at the use-site
         if import_node.is_some() && !is_import_call(import_node) {
-            let target = self.export_type_links.get(symbol).target;
+            let target = self.find_export_type_links(symbol).target();
             let target_type = self.get_type_of_symbol(target);
             let sigs = self.get_signatures_of_type(target_type, kind);
             if sigs.is_empty() {
@@ -1455,23 +1455,17 @@ impl Checker {
         check_mode: CheckMode,
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
-        if !self
-            .node_links
-            .get(node)
-            .flags
+        if !self.find_node_links(node).flags()
             .intersects(NodeCheckFlags::CONTEXT_CHECKED)
         {
             let contextual_signature = self.get_contextual_signature(node);
             // If a type check is started at a function expression that is an argument of a function call, obtaining the
             // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
             // already assigned contextual types.
-            if !self
-                .node_links
-                .get(node)
-                .flags
+            if !self.find_node_links(node).flags()
                 .intersects(NodeCheckFlags::CONTEXT_CHECKED)
             {
-                self.node_links.get(node).flags |= NodeCheckFlags::CONTEXT_CHECKED;
+                self.node_links(node).set_flags(self.node_links(node).flags() | NodeCheckFlags::CONTEXT_CHECKED);
                 let symbol = self.get_symbol_of_declaration(node);
                 let symbol_type = self.get_type_of_symbol(symbol);
                 let signature = self

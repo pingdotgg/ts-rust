@@ -320,18 +320,18 @@ impl Checker {
         }
         // If the declaration itself is type-only, mark it and return. No need to check what it resolves to.
         let source_symbol = self.get_symbol_of_declaration(alias_declaration);
-        let links = self.alias_symbol_links.get(source_symbol);
-        if links.type_only_declaration.is_nil()
+        let links = self.alias_symbol_links(source_symbol);
+        if links.type_only_declaration().is_nil()
             && is_type_only_import_or_export_declaration(alias_declaration)
         {
-            links.type_only_declaration = alias_declaration;
+            links.set_type_only_declaration(alias_declaration);
             return true;
         }
-        if links.type_only_declaration.is_nil() && export_star_declaration.is_some() {
-            links.type_only_declaration = export_star_declaration;
+        if links.type_only_declaration().is_nil() && export_star_declaration.is_some() {
+            links.set_type_only_declaration(export_star_declaration);
             return true;
         }
-        links.type_only_declaration.is_some()
+        links.type_only_declaration().is_some()
     }
 
     // Go: checker/checker.go:15400 resolveExternalModuleName
@@ -1538,9 +1538,7 @@ impl Checker {
                     original_symbol,
                     anonymous_symbol,
                 );
-                self.value_symbol_links
-                    .get_by_id(anonymous_symbol)
-                    .resolved_type = default_containing_object;
+                self.value_symbol_links(anonymous_symbol).set_resolved_type(default_containing_object);
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
                         t,
@@ -1613,9 +1611,9 @@ impl Checker {
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
         new_symbol.set_parent(original_symbol);
         let name_type = self.get_string_literal_type("default");
-        self.value_symbol_links.get_by_id(new_symbol).name_type = name_type;
+        self.value_symbol_links(new_symbol).set_name_type(&self.heap, name_type);
         let alias_target = self.resolve_symbol(symbol);
-        self.alias_symbol_links.get(new_symbol).alias_target = alias_target;
+        self.alias_symbol_links(new_symbol).set_alias_target(alias_target);
         member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         let mut anonymous_symbol = anonymous_symbol;
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
@@ -1639,9 +1637,9 @@ impl Checker {
         result.set_members(symbol.members().copy(&self.heap));
         result.set_exports(symbol.exports().copy(&self.heap));
         result.set_parent(symbol.parent());
-        let links = self.export_type_links.get(result);
-        links.target = symbol;
-        links.originating_import = reference_parent;
+        let links = self.export_type_links(result);
+        links.set_target(symbol);
+        links.set_originating_import(reference_parent);
         self.resolve_structured_type_members(module_type);
         let resolved_type = self.new_anonymous_type(
             result,
@@ -1650,7 +1648,7 @@ impl Checker {
             &[],
             &module_type.index_infos(),
         );
-        self.value_symbol_links.get_by_id(result).resolved_type = resolved_type;
+        self.value_symbol_links(result).set_resolved_type(resolved_type);
         result
     }
 

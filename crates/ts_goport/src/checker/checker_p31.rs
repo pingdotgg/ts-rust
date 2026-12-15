@@ -997,9 +997,7 @@ impl Checker {
         if helpers_module == self.unknown_symbol {
             return;
         }
-        let requested = self
-            .source_file_links
-            .get(source_file)
+        let requested = self.source_file_links(source_file)
             .requested_external_emit_helpers;
         if !requested.contains(helpers) {
             let unchecked_helpers = helpers.without(requested);
@@ -1051,8 +1049,7 @@ impl Checker {
                 helper = ExternalEmitHelpers(helper.0 << 1);
             }
         }
-        self.source_file_links
-            .get(source_file)
+        self.source_file_links(source_file)
             .requested_external_emit_helpers |= helpers;
     }
 
@@ -1106,9 +1103,7 @@ impl Checker {
 
     // Go: checker/checker.go:29297 resolveHelpersModule
     pub fn resolve_helpers_module(&mut self, file: Node, error_node: Node) -> SymbolId {
-        if self
-            .source_file_links
-            .get(file)
+        if self.source_file_links(file)
             .external_helpers_module
             .is_nil()
         {
@@ -1124,9 +1119,9 @@ impl Checker {
             if helpers_module.is_nil() {
                 helpers_module = self.unknown_symbol;
             }
-            self.source_file_links.get(file).external_helpers_module = helpers_module;
+            self.source_file_links(file).external_helpers_module = helpers_module;
         }
-        self.source_file_links.get(file).external_helpers_module
+        self.source_file_links(file).external_helpers_module
     }
 
     // Go: checker/checker.go:29310 markDecoratorAliasReferenced
@@ -1332,8 +1327,8 @@ impl Checker {
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
-        if !self.alias_symbol_links.get(symbol).referenced {
-            self.alias_symbol_links.get(symbol).referenced = true;
+        if !self.find_alias_symbol_links(symbol).referenced() {
+            self.alias_symbol_links(symbol).set_referenced(true);
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in markAliasSymbolAsReferenced");

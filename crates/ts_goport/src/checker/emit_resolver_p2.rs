@@ -142,11 +142,11 @@ impl EmitResolver {
             if is_alias_symbol_declaration(node) {
                 let symbol = c.get_symbol_of_declaration(node);
                 if symbol.is_some() {
-                    let alias_links = c.alias_symbol_links.get(symbol);
-                    if alias_links.referenced {
+                    let alias_links = c.find_alias_symbol_links(symbol);
+                    if alias_links.referenced() {
                         return true;
                     }
-                    let target = alias_links.alias_target;
+                    let target = alias_links.alias_target();
                     if target.is_some()
                         && node.modifier_flags().intersects(ModifierFlags::EXPORT)
                         && c.get_symbol_flags(target).intersects(SymbolFlags::VALUE)
@@ -373,7 +373,7 @@ impl EmitResolver {
     // Go: checker/emitresolver.go:559 SetReferencedImportDeclaration
     pub fn set_referenced_import_declaration(&self, node: Node, ref_: Node) {
         self.with_checker(|c| {
-            c.emit_resolver_links.jsx_links.get(node).import_ref = ref_;
+            c.jsx_links(node).set_import_ref(ref_);
         });
     }
 
@@ -381,7 +381,7 @@ impl EmitResolver {
     pub fn get_referenced_import_declaration(&self, node: Node) -> Node {
         self.with_checker(|c| {
             if !is_parse_tree_node(node) {
-                return c.emit_resolver_links.jsx_links.get(node).import_ref;
+                return c.find_jsx_links(node).import_ref();
             }
 
             let symbol = c.get_referenced_value_or_alias_symbol(node);
@@ -1106,10 +1106,10 @@ impl Checker {
             return self.get_enum_member_value(node).value;
         }
 
-        if self.symbol_node_links.get(node).resolved_symbol.is_nil() {
+        if self.linked_symbol(node).is_nil() {
             self.check_expression_cached(node); // ensure cached resolved symbol is set
         }
-        let mut symbol = self.symbol_node_links.get(node).resolved_symbol;
+        let mut symbol = self.linked_symbol(node);
         if symbol.is_nil() && is_entity_name_expression(node) {
             symbol = self.resolve_entity_name(
                 node,

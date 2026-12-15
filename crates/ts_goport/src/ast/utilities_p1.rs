@@ -62,7 +62,7 @@ fn symbol_id_or(symbol: SymbolId, give: impl FnOnce() -> u32) -> u64 {
 }
 
 // Go: ast/utilities.go:74 SymbolIdGenerator
-/// The block ids of one link store (`checker::ValueSymbolLinkStore`). It
+/// The block ids of one checker (`Checker::value_symbol_links`). It
 /// takes a block of `BLOCK_ID_SIZE` ids when it has given the last one, and
 /// gives them in order. The rest of a block is lost with the store, as in
 /// Go.
@@ -79,15 +79,19 @@ impl SymbolIdGenerator {
     /// The id of `symbol`: a block id of this generator when it has no id.
     /// A symbol with an id (global or block) keeps it, and takes nothing.
     pub fn get_symbol_id(&self, symbol: SymbolId) -> u64 {
-        symbol_id_or(symbol, || {
-            let mut next = self.next.get();
-            if next == self.end.get() {
-                next = NEXT_SYMBOL_BLOCK_ID.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
-                self.end.set(next + BLOCK_ID_SIZE);
-            }
-            self.next.set(next + 1);
-            BLOCK_ID | next
-        })
+        symbol_id_or(symbol, || self.next_id())
+    }
+
+    /// The next block id, as `SymbolId::go_id` holds it.
+    #[inline]
+    pub(crate) fn next_id(&self) -> u32 {
+        let mut next = self.next.get();
+        if next == self.end.get() {
+            next = NEXT_SYMBOL_BLOCK_ID.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
+            self.end.set(next + BLOCK_ID_SIZE);
+        }
+        self.next.set(next + 1);
+        BLOCK_ID | next
     }
 }
 

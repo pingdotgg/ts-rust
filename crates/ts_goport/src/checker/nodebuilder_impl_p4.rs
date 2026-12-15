@@ -114,17 +114,12 @@ impl Checker {
                 c.enclosing_declaration,
             )
         };
-        if can_use_cache
-            && enclosing_declaration.is_some()
-            && b.borrow().links.has(enclosing_declaration)
-        {
+        if can_use_cache && enclosing_declaration.is_some() {
             let cached_result = b
-                .borrow_mut()
+                .borrow()
                 .links
-                .get(enclosing_declaration)
-                .serialized_types
-                .get(&key)
-                .cloned();
+                .get(&enclosing_declaration)
+                .and_then(|links| links.serialized_types.get(&key).cloned());
             if let Some(cached_result) = cached_result {
                 // TODO:: check if we instead store late painted statements associated with this?
                 let tracker = nb_tracker(b);
@@ -221,7 +216,8 @@ impl Checker {
             // PORT: Go creates the map when nil; the Rust map always exists.
             b.borrow_mut()
                 .links
-                .get(enclosing_declaration)
+                .entry(enclosing_declaration)
+                .or_default()
                 .serialized_types
                 .insert(
                     key,
@@ -876,7 +872,7 @@ impl Checker {
             }
 
             let mut params = self.get_type_parameters_of_class_or_interface(b, target_symbol);
-            let target_mapper = self.value_symbol_links.get_by_id(next_symbol).mapper;
+            let target_mapper = self.value_symbol_links(next_symbol).mapper();
             if target_mapper.is_some() {
                 params = params
                     .into_iter()

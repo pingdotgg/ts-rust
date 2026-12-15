@@ -109,7 +109,7 @@ impl Checker {
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
         if symbol.flags().intersects(SymbolFlags::ALIAS) {
             self.resolve_alias(symbol);
-            return self.alias_symbol_links.get(symbol).type_only_declaration;
+            return self.find_alias_symbol_links(symbol).type_only_declaration();
         }
         Node::NIL
     }
@@ -125,7 +125,7 @@ impl Checker {
         let mut symbol = symbol;
         while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
-            let type_only_declaration = self.alias_symbol_links.get(symbol).type_only_declaration;
+            let type_only_declaration = self.find_alias_symbol_links(symbol).type_only_declaration();
             if type_only_declaration.is_some() {
                 return type_only_declaration;
             }
@@ -140,10 +140,7 @@ impl Checker {
             symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
-        if self
-            .alias_symbol_links
-            .get(symbol)
-            .immediate_target
+        if self.find_alias_symbol_links(symbol).immediate_target()
             .is_nil()
         {
             let node = self.get_declaration_of_alias_symbol(symbol);
@@ -151,9 +148,9 @@ impl Checker {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
             let target = self.get_target_of_alias_declaration(node);
-            self.alias_symbol_links.get(symbol).immediate_target = target;
+            self.alias_symbol_links(symbol).set_immediate_target(target);
         }
-        self.alias_symbol_links.get(symbol).immediate_target
+        self.find_alias_symbol_links(symbol).immediate_target()
     }
 
     // Go: checker/checker.go:2235 addTypeOnlyDeclarationRelatedInfo
@@ -229,7 +226,7 @@ impl Checker {
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        if !self.source_file_links.get(source_file).type_checked {
+        if !self.source_file_links(source_file).type_checked {
             _trace = self.tracer.map(|tr| {
                 tr.push(
                     crate::tracing::Phase::Check,
@@ -256,7 +253,7 @@ impl Checker {
             }
             self.produce_deferred_diagnostics();
             self.reported_unreachable_nodes.clear();
-            self.source_file_links.get(source_file).type_checked = true;
+            self.source_file_links(source_file).type_checked = true;
         }
         // Effect-TS/tsgo patch 002 runs the Effect rules inside the block above, before the
         // unused check. Their type queries can mark a symbol referenced (for example the
@@ -267,20 +264,18 @@ impl Checker {
         // runs no Effect rules (`rulerunner::enabled_options`).
         let run_effect = crate::effect::rulerunner::enabled_options(self.compiler_options)
             .is_some()
-            && !self.source_file_links.get(source_file).effect_checked;
-        if (check_unused || run_effect) && !self.source_file_links.get(source_file).unused_checked {
+            && !self.source_file_links(source_file).effect_checked;
+        if (check_unused || run_effect) && !self.source_file_links(source_file).unused_checked {
             // The unused identifiers check relies on a full type check having first been performed
             if !with_source_file_info(source_file, |info| info.is_declaration_file)
                 && !self.is_canceled()
             {
-                let identifier_check_nodes = self
-                    .source_file_links
-                    .get(source_file)
+                let identifier_check_nodes = self.source_file_links(source_file)
                     .identifier_check_nodes
                     .clone();
                 self.check_unused_identifiers(&identifier_check_nodes);
             }
-            self.source_file_links.get(source_file).unused_checked = true;
+            self.source_file_links(source_file).unused_checked = true;
         }
         if run_effect {
             // Set first as a guard, not a need: `get_relation_errors` checks a file only
@@ -629,7 +624,7 @@ impl Checker {
     // Delaying the type check of the body ensures foo has been assigned a type.
     pub fn check_node_deferred(&mut self, node: Node) {
         let enclosing_file = get_source_file_of_node(node);
-        let links = self.source_file_links.get(enclosing_file);
+        let links = self.source_file_links(enclosing_file);
         if !links.type_checked {
             links.deferred_nodes.insert(node);
         }
@@ -641,9 +636,7 @@ impl Checker {
     pub fn check_deferred_nodes(&mut self, context: Node) {
         let mut i = 0;
         loop {
-            let node = match self
-                .source_file_links
-                .get(context)
+            let node = match self.source_file_links(context)
                 .deferred_nodes
                 .get_index(i)
             {
@@ -1425,13 +1418,10 @@ impl Checker {
             let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             if getter.is_some()
                 && setter.is_some()
-                && !self
-                    .node_links
-                    .get(getter)
-                    .flags
+                && !self.find_node_links(getter).flags()
                     .intersects(NodeCheckFlags::TYPE_CHECKED)
             {
-                self.node_links.get(getter).flags |= NodeCheckFlags::TYPE_CHECKED;
+                self.node_links(getter).set_flags(self.node_links(getter).flags() | NodeCheckFlags::TYPE_CHECKED);
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)

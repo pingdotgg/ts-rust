@@ -97,7 +97,7 @@ impl Checker {
                 // in the type. It will just be "__computed", which does not appear in any
                 // SymbolTable.
                 let symbol = self.get_symbol_of_declaration(element);
-                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+                let name_type = self.value_symbol_links(symbol).name_type();
                 return self.get_type_of_property_of_contextual_type_ex(
                     t,
                     symbol.name(),
@@ -410,7 +410,7 @@ impl Checker {
 
     // Go: checker/checker.go:30767 getSpreadIndices
     pub fn get_spread_indices(&mut self, node: Node) -> (i32, i32) {
-        if !self.array_literal_links.get(node).indices_computed {
+        if !self.find_array_literal_links(node).indices_computed() {
             let (mut first, mut last) = (-1i32, -1i32);
             for (i, element) in node.elements().iter().enumerate() {
                 if is_spread_element(element) {
@@ -420,13 +420,13 @@ impl Checker {
                     last = i as i32;
                 }
             }
-            let links = self.array_literal_links.get(node);
-            links.first_spread_index = first;
-            links.last_spread_index = last;
-            links.indices_computed = true;
+            let links = self.array_literal_links(node);
+            links.set_first_spread_index(first);
+            links.set_last_spread_index(last);
+            links.set_indices_computed(true);
         }
-        let links = self.array_literal_links.get(node);
-        (links.first_spread_index, links.last_spread_index)
+        let links = self.find_array_literal_links(node);
+        (links.first_spread_index(), links.last_spread_index())
     }
 
     // Returns the synthetic argument list for a decorator invocation.
@@ -457,9 +457,9 @@ impl Checker {
     // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
-        if self.signature_links.get(node).decorator_signature.is_nil() {
+        if self.find_signature_links(node).decorator_signature().is_nil() {
             let any_signature = self.any_signature;
-            self.signature_links.get(node).decorator_signature = any_signature;
+            self.signature_links(node).set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -471,7 +471,7 @@ impl Checker {
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig =
                         self.new_call_signature(&[], SymbolId::NIL, &[target_param], return_type);
-                    self.signature_links.get(node).decorator_signature = sig;
+                    self.signature_links(node).set_decorator_signature(sig);
                 }
                 SyntaxKind::Parameter => 'arm: {
                     if !is_constructor_declaration(node.parent())
@@ -520,7 +520,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    self.signature_links.get(node).decorator_signature = sig;
+                    self.signature_links(node).set_decorator_signature(sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -554,7 +554,7 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        self.signature_links.get(node).decorator_signature = sig;
+                        self.signature_links(node).set_decorator_signature(sig);
                     } else {
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig = self.new_call_signature(
@@ -563,13 +563,13 @@ impl Checker {
                             &[target_param, key_param],
                             union,
                         );
-                        self.signature_links.get(node).decorator_signature = sig;
+                        self.signature_links(node).set_decorator_signature(sig);
                     }
                 }
                 _ => {}
             }
         }
-        let decorator_signature = self.signature_links.get(node).decorator_signature;
+        let decorator_signature = self.find_signature_links(node).decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -659,9 +659,9 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent();
-        if self.signature_links.get(node).decorator_signature.is_nil() {
+        if self.find_signature_links(node).decorator_signature().is_nil() {
             let any_signature = self.any_signature;
-            self.signature_links.get(node).decorator_signature = any_signature;
+            self.signature_links(node).set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -674,7 +674,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    self.signature_links.get(node).decorator_signature = sig;
+                    self.signature_links(node).set_decorator_signature(sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -724,7 +724,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    self.signature_links.get(node).decorator_signature = sig;
+                    self.signature_links(node).set_decorator_signature(sig);
                 }
                 SyntaxKind::PropertyDeclaration => 'arm: {
                     if !is_class_like(node.parent()) {
@@ -770,12 +770,12 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    self.signature_links.get(node).decorator_signature = sig;
+                    self.signature_links(node).set_decorator_signature(sig);
                 }
                 _ => {}
             }
         }
-        let decorator_signature = self.signature_links.get(node).decorator_signature;
+        let decorator_signature = self.find_signature_links(node).decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -1285,7 +1285,7 @@ impl Checker {
     // Go: checker/checker.go:31307 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
         if symbol.check_flags().intersects(CheckFlags::MAPPED) {
-            let resolved_type = self.value_symbol_links.get_by_id(symbol).resolved_type;
+            let resolved_type = self.value_symbol_links(symbol).resolved_type();
             return resolved_type.is_nil()
                 && self.find_resolution_cycle_start_index(
                     TypeSystemEntity::Symbol(symbol),

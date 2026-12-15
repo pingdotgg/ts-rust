@@ -8,14 +8,15 @@ use crate::prelude::*;
 // `crate::flags` (`JsxFlags::INTRINSIC_NAMED_ELEMENT`,
 // `JsxReferenceKind::COMPONENT`, ...), so they are not redefined here.
 
-// Go: checker/jsx.go:34 JsxElementLinks
-#[derive(Clone, Debug, Default)]
-pub struct JsxElementLinks {
-    pub jsx_flags: JsxFlags,                          // Flags for the JSX element
-    pub resolved_jsx_element_attributes_type: TypeId, // Resolved element attributes type of a JSX opening-like element
-    pub jsx_namespace: SymbolId,                      // Resolved JSX namespace symbol for this node
-    pub jsx_implicit_import_container: SymbolId, // Resolved module symbol the implicit JSX import of this file should refer to
-    pub first_jsx_tag_in_file: Node,             // The first JSX tag in the file
+goport_cell::heap_struct! {
+    // Go: checker/jsx.go:34 JsxElementLinks
+    pub struct JsxElementLinks: (24 + size_of::<Node>()) {
+        jsx_flags, set_jsx_flags: JsxFlags = 8; // Flags for the JSX element
+        resolved_jsx_element_attributes_type, set_resolved_jsx_element_attributes_type: TypeId = 12; // Resolved element attributes type of a JSX opening-like element
+        jsx_namespace, set_jsx_namespace: SymbolId = 16; // Resolved JSX namespace symbol for this node
+        jsx_implicit_import_container, set_jsx_implicit_import_container: SymbolId = 20; // Resolved module symbol the implicit JSX import of this file should refer to
+        first_jsx_tag_in_file, set_first_jsx_tag_in_file: Node = 24; // The first JSX tag in the file
+    }
 }
 
 // Go: checker/jsx.go:42 JsxNames
@@ -998,7 +999,7 @@ impl Checker {
     pub fn get_jsx_fragment_type(&mut self, node: Node) -> TypeId {
         // An opening fragment is required in order for `getJsxNamespace` to give the fragment factory
         let file = get_source_file_of_node(node);
-        let cached = self.source_file_links.get(file).jsx_fragment_type;
+        let cached = self.source_file_links(file).jsx_fragment_type;
         if cached.is_some() {
             return cached;
         }
@@ -1009,7 +1010,7 @@ impl Checker {
             && jsx_fragment_factory_name != "null";
         if !should_resolve_factory_reference {
             let any_type = self.any_type;
-            self.source_file_links.get(file).jsx_fragment_type = any_type;
+            self.source_file_links(file).jsx_fragment_type = any_type;
             return any_type;
         }
         let mut jsx_factory_symbol = self.get_jsx_namespace_container_for_implicit_import(node);
@@ -1031,12 +1032,12 @@ impl Checker {
         }
         if jsx_factory_symbol.is_nil() {
             let error_type = self.error_type;
-            self.source_file_links.get(file).jsx_fragment_type = error_type;
+            self.source_file_links(file).jsx_fragment_type = error_type;
             return error_type;
         }
         if jsx_factory_symbol.name() == ReactNames.fragment {
             let t = self.get_type_of_symbol(jsx_factory_symbol);
-            self.source_file_links.get(file).jsx_fragment_type = t;
+            self.source_file_links(file).jsx_fragment_type = t;
             return t;
         }
         let mut resolved_alias = jsx_factory_symbol;
@@ -1055,7 +1056,7 @@ impl Checker {
         } else {
             self.error_type
         };
-        self.source_file_links.get(file).jsx_fragment_type = t;
+        self.source_file_links(file).jsx_fragment_type = t;
         t
     }
 
@@ -1394,9 +1395,9 @@ impl Checker {
                     if member.value_declaration().is_some() {
                         attribute_symbol.set_value_declaration(member.value_declaration());
                     }
-                    let links = self.value_symbol_links.get_by_id(attribute_symbol);
-                    links.resolved_type = expr_type;
-                    links.target = member;
+                    let links = self.value_symbol_links(attribute_symbol);
+                    links.set_resolved_type(expr_type);
+                    links.set_target(member);
                     attributes_table.set(&self.heap, attribute_symbol.name(), attribute_symbol);
                     if all_attributes_table.is_some() {
                         all_attributes_table.set(
@@ -1566,9 +1567,7 @@ impl Checker {
                     let union = self.get_union_type(&child_types);
                     resolved_type = self.create_array_type(union);
                 }
-                self.value_symbol_links
-                    .get_by_id(children_prop_symbol)
-                    .resolved_type = resolved_type;
+                self.value_symbol_links(children_prop_symbol).set_resolved_type(resolved_type);
                 // Fake up a property declaration for the children
                 let children_name = self
                     .factory
