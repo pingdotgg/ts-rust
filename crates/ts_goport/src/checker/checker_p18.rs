@@ -790,14 +790,14 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let effects = self.search_effects();
+            let effects = self.effects();
             let immediate_target = self.get_target_of_alias_declaration(node);
             // PERF: Go searches for the target again in getTypeOfAlias and in
-            // getImmediateAliasedSymbol. A search that left nothing behind
-            // gives the same answer again.
+            // getImmediateAliasedSymbol. A search that changed nothing gives
+            // the same answer again, if it saw no members that were half made.
             let repeats = immediate_target.is_some()
+                && effects == self.effects()
                 && self.infer_memo.partial == 0
-                && effects == self.search_effects()
                 && self.serialization_level == 0
                 && self.globals_complete;
             let mut target = immediate_target;
@@ -829,11 +829,6 @@ impl Checker {
             }
         }
         links.alias_target()
-    }
-
-    /// The numbers of symbols, types and errors that a search can change.
-    fn search_effects(&self) -> (u32, u32, i32) {
-        (self.symbol_count, self.type_count, self.diagnostics.count)
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias
