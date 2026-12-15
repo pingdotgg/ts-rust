@@ -17,6 +17,7 @@
 
 use super::hash::*;
 use crate::contentmapper;
+use crate::frontend::json_ext::{append_float, non_finite_text};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 // `vfs::FileInfo` is also in the frontend prelude.
@@ -290,14 +291,10 @@ fn marshal_int(enc: &mut String, v: i64) {
 // Go v2 float64 marshaler (`jsonwire.AppendFloat`): ECMA-262 number
 // formatting, except that -0 is "-0".
 fn marshal_float(enc: &mut String, v: f64) -> Result<(), JsonError> {
-    if !v.is_finite() {
+    if let Some(v) = non_finite_text(v) {
         return Err(json_error(format!("unsupported value: {v}")));
     }
-    if v == 0.0 && v.is_sign_negative() {
-        enc.push_str("-0");
-    } else {
-        enc.push_str(&crate::jsnum::Number::from(v).to_string());
-    }
+    append_float(enc, v);
     Ok(())
 }
 

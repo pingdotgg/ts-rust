@@ -896,34 +896,21 @@ pub fn unmarshal_string_as(
 }
 
 // Go: jsonwire/encode.go:213 AppendFloat (bits == 64)
-// Go formats with strconv 'f' or 'e' and precision -1 (shortest digits that
-// round-trip). Rust `{}` and `{:e}` print the same shortest digits.
-fn append_float(dst: &mut String, src: f64) {
-    let abs = src.abs();
-    let mut fmt_e = false;
-    if abs != 0.0 && (abs < 1e-6 || abs >= 1e21) {
-        fmt_e = true;
-    }
-    if !fmt_e {
-        dst.push_str(&format!("{src}"));
-        return;
-    }
-    // Go 'e' writes the exponent sign and at least two digits; then
-    // "e-09" is cleaned up to "e-9".
-    let s = format!("{src:e}");
-    let (mantissa, exp) = s.split_once('e').expect("LowerExp output has an exponent");
-    let exp: i32 = exp.parse().expect("LowerExp exponent is an integer");
-    dst.push_str(mantissa);
-    dst.push('e');
-    if exp < 0 {
+/// Appends a finite `src` as ECMA-262 writes it, but -0 as `-0`.
+pub fn append_float(dst: &mut String, src: f64) {
+    if src == 0.0 && src.is_sign_negative() {
         dst.push('-');
-    } else {
-        dst.push('+');
-        if exp < 10 {
-            dst.push('0');
-        }
     }
-    dst.push_str(&exp.unsigned_abs().to_string());
+    dst.push_str(&crate::jsnum::Number(src).to_string());
+}
+
+/// Go `%v` of a float that JSON has no form for.
+pub fn non_finite_text(v: f64) -> Option<&'static str> {
+    match v {
+        f64::INFINITY => Some("+Inf"),
+        f64::NEG_INFINITY => Some("-Inf"),
+        _ => v.is_nan().then_some("NaN"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -966,21 +953,12 @@ impl MarshalerTo for u64 {
 // NaN and infinities are an error ("nonfinite" format is not used).
 impl MarshalerTo for f64 {
     fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let fv = *self;
-        if fv.is_nan() || fv.is_infinite() {
-            // Go `%v` of a float: NaN, +Inf, -Inf.
-            let v = if fv.is_nan() {
-                "NaN"
-            } else if fv > 0.0 {
-                "+Inf"
-            } else {
-                "-Inf"
-            };
+        if let Some(v) = non_finite_text(*self) {
             return Err(JsonError {
                 message: format!("cannot marshal from Go float64: unsupported value: {v}"),
             });
         }
-        append_float(enc, fv);
+        append_float(enc, *self);
         Ok(())
     }
 }
