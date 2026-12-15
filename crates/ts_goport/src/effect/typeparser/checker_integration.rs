@@ -353,10 +353,7 @@ pub fn get_instantiated_symbol_mapper(c: &Checker, symbol: SymbolId) -> MapperId
     if symbol.is_nil() || !symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
         return MapperId::NIL;
     }
-    match materialized_value_symbol_links(c, symbol) {
-        None => MapperId::NIL,
-        Some(links) => links.mapper,
-    }
+    materialized_value_symbol_links(c, symbol).mapper()
 }
 
 // Go: shim/checker/integration.go IsSourceFileTypeChecked

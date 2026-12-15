@@ -578,8 +578,8 @@ impl Checker {
             result.set_check_flags(result.check_flags() | CheckFlags::DEFERRED_TYPE);
             let deferred = self.deferred_symbol_links(result);
             deferred.set_parent(containing_type);
-            deferred.set_constituents(prop_types.into_vec());
-            deferred.set_write_constituents(write_types.unwrap_or_default());
+            deferred.set_constituents(self.list(&prop_types));
+            deferred.set_write_constituents(self.list(&write_types.unwrap_or_default()));
             return result;
         }
         let resolved_type = if is_union {

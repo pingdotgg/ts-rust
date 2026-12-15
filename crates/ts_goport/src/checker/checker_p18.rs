@@ -956,7 +956,7 @@ impl Checker {
             // Go loads `parent.flags` (offset 0): addr=0x0 (checker.go:16813).
             crate::core::go_nil_dereference_at(0x0);
         }
-        let constituents = deferred.constituents().clone();
+        let constituents = deferred.constituents();
         let resolved_type = if parent.flags().intersects(TypeFlags::UNION) {
             self.get_union_type(&constituents)
         } else {
@@ -973,7 +973,7 @@ impl Checker {
         {
             let deferred = self.find_deferred_symbol_links(symbol);
             let parent = deferred.parent();
-            let write_constituents = deferred.write_constituents().clone();
+            let write_constituents = deferred.write_constituents();
             let write_type = if !write_constituents.is_empty() {
                 if parent.flags().intersects(TypeFlags::UNION) {
                     self.get_union_type(&write_constituents)

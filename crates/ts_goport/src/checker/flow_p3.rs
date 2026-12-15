@@ -178,8 +178,8 @@ impl Checker {
     pub fn compute_exhaustive_switch_statement(&mut self, node: Node) -> bool {
         if is_type_of_expression(node.expression()) {
             let witnesses = self.get_switch_clause_type_of_witnesses(node);
-            // PORT: Go checks `witnesses == nil`. A Rust `Vec` cannot tell nil
-            // from empty; an empty witness list only occurs for a switch with no
+            // PORT: Go checks `witnesses == nil`. Here nil is an empty list
+            // too; an empty witness list only occurs for a switch with no
             // clauses, and then Go also returns false below (no not-equal facts
             // are collected, so every type fails the check).
             if witnesses.is_empty() {
@@ -263,7 +263,7 @@ impl Checker {
         &mut self,
         start: i32,
         end: i32,
-        witnesses: &[String],
+        witnesses: &[Name],
     ) -> TypeFacts {
         let mut facts: TypeFacts = TypeFacts::NONE;
         for (i, witness) in witnesses.iter().enumerate() {

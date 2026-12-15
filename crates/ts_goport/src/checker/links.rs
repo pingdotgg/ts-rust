@@ -197,12 +197,14 @@ impl ValueSymbolLinks {
         }
     }
 
-    /// The extra record to write `t` to: none when both are nil.
+    /// The extra record to write `t` to: none when it has no record and `t`
+    /// is nil.
     fn extra_for(self, heap: &Bump, t: TypeId) -> Option<ValueSymbolExtra> {
-        if t.is_nil() {
-            return find::<ValueSymbolExtra>(self.extra()).get();
+        if t.is_some() {
+            return Some(find_or_add(heap, self));
         }
-        Some(find_or_add(heap, self))
+        let extra: ValueSymbolExtra = find(self.extra());
+        extra.is_some().then_some(extra)
     }
 }
 

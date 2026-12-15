@@ -511,11 +511,10 @@ impl Checker {
     ) -> Node {
         let mut enc = b.borrow().ctx.borrow().enclosing_declaration;
         while enc.is_some()
-            && b.borrow_mut()
+            && b.borrow()
                 .links
-                .get(enc)
-                .fake_scope_for_signature_declaration
-                .is_some()
+                .get(&enc)
+                .is_some_and(|links| links.fake_scope_for_signature_declaration.is_some())
         {
             enc = enc.parent();
         }

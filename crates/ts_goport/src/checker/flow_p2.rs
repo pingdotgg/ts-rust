@@ -303,8 +303,7 @@ impl Checker {
     ) -> TypeId {
         let witnesses = self.get_switch_clause_type_of_witnesses(data.switch_statement);
         // PORT: Go distinguishes a nil witness slice (a non-string case exists) from an
-        // empty one (no clauses). `SwitchStatementLinks.witnesses` is a `Vec`, so both
-        // read as empty. With no clauses Go takes the default-clause path with no
+        // empty one (no clauses). Here both are empty. With no clauses Go takes the default-clause path with no
         // facts, which keeps every constituent and so also yields `t`.
         if witnesses.is_empty() {
             return t;
@@ -333,12 +332,11 @@ impl Checker {
             });
         }
         // In the non-default cause we create a union of the type narrowed by each of the listed cases.
-        let clause_witnesses: Vec<String> =
-            witnesses[clause_start as usize..clause_end as usize].to_vec();
+        let clause_witnesses = &witnesses[clause_start as usize..clause_end as usize];
         let mut types = Vec::with_capacity(clause_witnesses.len());
-        for text in &clause_witnesses {
+        for text in clause_witnesses {
             if !text.is_empty() {
-                types.push(self.narrow_type_by_type_name(t, text));
+                types.push(self.narrow_type_by_type_name(t, text.as_str()));
             } else {
                 types.push(self.never_type);
             }

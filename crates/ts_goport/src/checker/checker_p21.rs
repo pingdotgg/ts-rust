@@ -131,14 +131,17 @@ impl Checker {
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.find_computed_name_links(node);
-            if let Some(has_name) = links.has_name() {
-                return (Cow::Owned(links.name().clone()), has_name);
+            if links.has_name() != Tristate::Unknown {
+                return (
+                    Cow::Borrowed(links.name().as_str()),
+                    links.has_name().is_true(),
+                );
             }
             let t = self.get_type_of_expression(node.expression());
             let (name, exists) = self.try_get_name_from_type(t);
             let links = self.computed_name_links(node);
-            links.set_name(name.to_string());
-            links.set_has_name(Some(exists));
+            links.set_name(name);
+            links.set_has_name(bool_to_tristate(exists));
             return (Cow::Borrowed(name.as_str()), exists);
         }
         (Cow::Borrowed(""), false)
