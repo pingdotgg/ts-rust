@@ -1254,9 +1254,7 @@ pub fn unmarshal_value_any(dec: &mut JsonDecoder<'_>) -> Result<LspAny, JsonErro
             JsonToken::True => Ok(LspAny::Bool(true)),
             JsonToken::String(s) => Ok(LspAny::String(s)),
             JsonToken::Number(raw) => {
-                // The strict JSON grammar is a subset of the Rust float
-                // syntax; both round to nearest, like strconv.ParseFloat.
-                let fv: f64 = raw.parse().map_err(|_| JsonError {
+                let fv = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
                     message: "invalid number".to_string(),
                 })?;
                 if fv.is_infinite() {

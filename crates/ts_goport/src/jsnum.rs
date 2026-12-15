@@ -272,7 +272,7 @@ fn string_to_number(text: &str) -> Number {
     {
         return Number::nan();
     }
-    let Some(value) = parse_decimal_float(unsigned) else {
+    let Some(value) = parse_float(unsigned) else {
         return Number::nan();
     };
     Number(if negative { -value } else { value })
@@ -321,31 +321,131 @@ fn parse_safe_integer(digits: &str, radix: u32) -> Option<u64> {
     Some(value)
 }
 
-fn parse_decimal_float(text: &str) -> Option<f64> {
-    let (mantissa, exponent) = text.find(['e', 'E']).map_or((text, None), |index| {
-        (&text[..index], Some(&text[index + 1..]))
-    });
-    if mantissa.matches('.').count() > 1 {
+/// Go `strconv.ParseFloat(text, 64)` for a decimal number (`12`, `-1.5e7`,
+/// `.5`): the nearest `f64`, half to even, and ±Inf when that is out of
+/// range. `None` when `text` is not such a number.
+// PORT: `str::parse::<f64>` gives the same values, but it puts a table of
+// powers of five in the binary (10 KB that do not compress).
+#[must_use]
+pub fn parse_float(text: &str) -> Option<f64> {
+    let (sign, text) = match text.strip_prefix('-') {
+        Some(text) => (-1.0, text),
+        None => (1.0, text),
+    };
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, parse_exponent(exponent)?),
+        None => (text, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if integer.is_empty() && fraction.is_empty() {
         return None;
     }
-    let (integer, fraction) = mantissa
-        .split_once('.')
-        .map_or((mantissa, None), |(integer, fraction)| {
-            (integer, Some(fraction))
-        });
-    if integer.is_empty() && fraction.is_none_or(str::is_empty)
-        || !integer.chars().all(|character| character.is_ascii_digit())
-        || fraction.is_some_and(|value| !value.chars().all(|character| character.is_ascii_digit()))
-    {
-        return None;
-    }
-    if let Some(exponent) = exponent {
-        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if digits.is_empty() || !digits.chars().all(|character| character.is_ascii_digit()) {
-            return None;
+    // The number is `digits * 10^exponent`. `count` is the number of digits
+    // from the first one that is not 0; past 19 of them, `digits` wraps and
+    // is not used.
+    let exponent = exponent.saturating_sub(fraction.len() as i64);
+    let (mut digits, mut count) = (0_u64, 0_i64);
+    for part in [integer, fraction] {
+        for digit in part.bytes() {
+            if !digit.is_ascii_digit() {
+                return None;
+            }
+            count += i64::from(count > 0 || digit != b'0');
+            digits = digits.wrapping_mul(10).wrapping_add((digit - b'0').into());
         }
     }
-    text.parse().ok()
+    let magnitude = if count == 0 || exponent.saturating_add(count) < -323 {
+        0.0
+    } else if exponent.saturating_add(count) > 309 {
+        f64::INFINITY
+    } else if count <= 19 && exponent.abs() <= 19 {
+        scale_by_power_of_ten(digits, exponent)
+    } else {
+        let digits = BigUint::parse_bytes([integer, fraction].concat().as_bytes(), 10)?;
+        scale_big_by_power_of_ten(digits, exponent)
+    };
+    Some(sign * magnitude)
+}
+
+/// The number after `e` in a decimal number.
+fn parse_exponent(text: &str) -> Option<i64> {
+    let (sign, digits) = match text.as_bytes() {
+        [b'-', digits @ ..] => (-1, digits),
+        [b'+', digits @ ..] | digits => (1, digits),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let digits = digits.iter().map(|digit| i64::from(digit - b'0'));
+    let number = digits.fold(0_i64, |number, digit| {
+        number.saturating_mul(10).saturating_add(digit)
+    });
+    Some(sign * number)
+}
+
+/// `digits * 10^exponent` for an exponent from -19 to 19. `digits` is not 0.
+// PERF: most literals with a fraction are here, and most of them are the
+// first case: both numbers are exact as `f64`, so one operation rounds right.
+fn scale_by_power_of_ten(digits: u64, exponent: i64) -> f64 {
+    let power = 10_u64.pow(exponent.unsigned_abs() as u32);
+    if digits <= 1 << 53 {
+        let (digits, power) = (digits as f64, power as f64);
+        return if exponent < 0 {
+            digits / power
+        } else {
+            digits * power
+        };
+    }
+    if exponent >= 0 {
+        return round_to_f64(u128::from(digits) * u128::from(power), 0, false);
+    }
+    let shift = digits.leading_zeros() + 64;
+    let (scaled, power) = (u128::from(digits) << shift, u128::from(power));
+    let quotient = scaled / power;
+    round_to_f64(quotient, -i64::from(shift), scaled != quotient * power)
+}
+
+/// `digits * 10^exponent` for numbers of any size. `digits` is not 0.
+fn scale_big_by_power_of_ten(digits: BigUint, exponent: i64) -> f64 {
+    let power = BigUint::from(10_u8).pow(exponent.unsigned_abs() as u32);
+    let (mut numerator, mut denominator) = if exponent < 0 {
+        (digits, power)
+    } else {
+        (digits * power, BigUint::from(1_u8))
+    };
+    // The shift that gives the quotient 64 or 65 bits.
+    let shift = 64 + denominator.bits() as i64 - numerator.bits() as i64;
+    if shift < 0 {
+        denominator <<= -shift;
+    } else {
+        numerator <<= shift;
+    }
+    let quotient = &numerator / &denominator;
+    let rest = numerator != &quotient * denominator;
+    round_to_f64(quotient.to_u128().unwrap_or_default(), -shift, rest)
+}
+
+/// `value * 2^exponent`, and a little more when `rest`, as the nearest
+/// `f64`, half to even. `value` is not 0. With `rest`, it has more than 54
+/// bits.
+fn round_to_f64(value: u128, exponent: i64, rest: bool) -> f64 {
+    let bits = 128 - i64::from(value.leading_zeros());
+    // The exponent of the last bit of the result: a result has 53 bits, but
+    // no bit below 2^-1074.
+    let last = (bits + exponent - 53).max(-1074);
+    let dropped = last - exponent;
+    let kept = if dropped <= 0 {
+        value << -dropped
+    } else {
+        let kept = value >> dropped;
+        let half = 1 << (dropped - 1);
+        let low = value & (2 * half - 1);
+        kept + u128::from(low > half || low == half && (rest || kept & 1 == 1))
+    };
+    // Bit 52 of `kept` adds the 1 that the exponent field of a normal number
+    // needs, and a carry to 2^53 adds one more.
+    let bits = ((last + 1074) as u64) << 52;
+    f64::from_bits((bits + kept as u64).min(f64::INFINITY.to_bits()))
 }
 
 fn is_number_character(character: char) -> bool {
@@ -882,7 +982,8 @@ mod go_math {
 #[cfg(test)]
 mod tests {
     use super::{
-        BigInt, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Number, PseudoBigInt, parse_pseudo_big_int,
+        BigInt, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Number, PseudoBigInt, parse_float,
+        parse_pseudo_big_int,
     };
 
     // The expected bits are Go's: `math.Float64bits(float64(jsnum.FromString(text)))`
@@ -1229,6 +1330,55 @@ mod tests {
         }
         for invalid in ["NaN", ".", "1e", "++0", "0_0", "0b2", "1.f", "\u{200b}"] {
             assert!(Number::from_string(invalid).is_nan(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn parse_float_rounds_like_the_standard_library() {
+        let mut texts: Vec<String> = [
+            "0e-999999999999999999999",
+            "0.1",
+            "9007199254740993",
+            "9007199254740993e0",
+            "9007199254740993.00000000000000000000000000001",
+            "1.7976931348623158e308",
+            "1.7976931348623159e308",
+            "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880.0",
+            "2.2250738585072011e-308",
+            "4.9e-324",
+            "2.4703282292062327e-324",
+            "2.4703282292062328e-324",
+            "1e-400",
+            "123456789012345678e-19",
+            "18446744073709551615.18446744073709551615",
+        ]
+        .map(str::to_string)
+        .into();
+        // Shortest and 17-digit forms of all sizes of number.
+        let mut bits = 1_u64;
+        for _ in 0..20_000 {
+            bits = bits
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let number = f64::from_bits(bits);
+            if number.is_finite() {
+                texts.push(format!("{number:e}"));
+                texts.push(format!("{number:.16e}"));
+                texts.push(format!("{}", bits as f64 / 1e19));
+            }
+        }
+        for text in texts {
+            let expected: f64 = text.parse().expect("a number");
+            assert_eq!(
+                parse_float(&text).map(f64::to_bits),
+                Some(expected.to_bits()),
+                "{text}"
+            );
+        }
+        for invalid in [
+            "", ".", "-", "e5", "1e", "1e+", "1.2.3", "+1", "1_0", "inf", "NaN",
+        ] {
+            assert_eq!(parse_float(invalid), None, "{invalid:?}");
         }
     }
 
