@@ -272,6 +272,9 @@ impl PlainResultTable {
             loop {
                 let old = self.slots[i];
                 if old >> RESULT_BITS == packed {
+                    if old != entry {
+                        lazy::change();
+                    }
                     self.slots[i] = entry;
                     return;
                 }
@@ -432,16 +435,15 @@ impl Relation {
     // Go: checker/relater.go:106 Relation.set
     #[inline]
     pub fn set(&mut self, key: RelationKey, result: RelationComparisonResult) {
-        match key {
+        let old = match key {
             RelationKey::Plain(key) => match key.packed() {
-                Some(packed) => self.plain.insert(packed, result),
-                None => {
-                    self.plain_wide.insert(key, result);
-                }
+                Some(packed) => return self.plain.insert(packed, result),
+                None => self.plain_wide.insert(key, result),
             },
-            RelationKey::Generic(key) => {
-                self.generic.insert(key, result);
-            }
+            RelationKey::Generic(key) => self.generic.insert(key, result),
+        };
+        if old.is_some_and(|old| old != result) {
+            lazy::change();
         }
     }
 
