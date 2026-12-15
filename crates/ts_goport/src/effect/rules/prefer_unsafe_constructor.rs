@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/prefer_unsafe_constructor.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// PreferUnsafeConstructor detects Effect.runSync applied directly to an effect-package
 /// constructor call whose module also exports a `<name>Unsafe` sibling producing the same
@@ -14,12 +11,9 @@ pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
     name: "preferUnsafeConstructor",
     default_severity: Severity::Suggestion,
     codes: &[377109],
-    run: run_prefer_unsafe_constructor,
-};
-
-fn run_prefer_unsafe_constructor(ctx: &mut RuleContext<'_, '_>) {
-    let sf = ctx.source_file;
-    for m in analyze_prefer_unsafe_constructor(ctx.tp, sf) {
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if let Some(m) = analyze_prefer_unsafe_constructor(ctx.tp, ctx.source_file, node) {
         let original_text = ctx.tp.concat(&[
             ctx.tp.text_of(m.outer_callee),
             "(",
@@ -27,18 +21,18 @@ fn run_prefer_unsafe_constructor(ctx: &mut RuleContext<'_, '_>) {
             "(...))",
         ]);
         let unsafe_text = ctx.tp.concat(&[m.unsafe_callee_text, "(...)"]);
-        ctx.report(m.location, diag::X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor, &[&original_text, &unsafe_text]);
+        ctx.report_node(m.at, diag::X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor, &[&original_text, &unsafe_text]);
     }
-}
+    }),
+};
+
 
 /// PreferUnsafeConstructorMatch holds the nodes needed by the diagnostic and quick fix.
 // Go: rules/prefer_unsafe_constructor.go PreferUnsafeConstructorMatch
 #[derive(Clone, Debug)]
 pub struct PreferUnsafeConstructorMatch {
-    /// The source file where this match was found
-    pub source_file: Node,
-    /// Error range on the outer Effect.runSync call
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The Effect.runSync(...) call expression
     pub outer_call: Node,
     /// The Effect.runSync callee expression
@@ -61,24 +55,13 @@ pub struct PreferUnsafeConstructorMatch {
 pub fn analyze_prefer_unsafe_constructor(
     tp: &mut TypeParser<'_>,
     sf: Node,
-) -> Vec<PreferUnsafeConstructorMatch> {
-    let mut matches = Vec::new();
-
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<PreferUnsafeConstructorMatch>,
-        n: Node,
-    ) {
+    n: Node,
+) -> Option<PreferUnsafeConstructorMatch> {
     if let Some(m) = analyze_prefer_unsafe_constructor_node(tp, sf, n)
         {
-            matches.push(m);
+            return Some(m);
         }
-    }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
+    None
 }
 
 /// analyzePreferUnsafeConstructorNode checks a single call expression for the
@@ -93,7 +76,7 @@ fn analyze_prefer_unsafe_constructor_node(
     if node.argument_list().is_nil() || node.arguments().len() != 1 {
         return None;
     }
-    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("runSync")) {
+    if !tp.is_effect_api(node.expression(), member!("runSync")) {
         return None;
     }
 
@@ -202,8 +185,7 @@ fn analyze_prefer_unsafe_constructor_node(
                 + &unsafe_name;
         }
         return Some(PreferUnsafeConstructorMatch {
-            source_file: sf,
-            location: get_error_range_for_node(sf, node),
+            at: node,
             outer_call: node,
             outer_callee: node.expression(),
             inner_call: inner,

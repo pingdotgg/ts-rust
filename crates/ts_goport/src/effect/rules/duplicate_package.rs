@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/duplicate_package.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// duplicatePackageDiag holds pre-computed diagnostic info for a single duplicated package name.
 struct DuplicatePackageDiag {
@@ -20,7 +17,8 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
     name: "duplicatePackage",
     default_severity: Severity::Warning,
     codes: &[377051],
-    run: run_duplicate_package,
+    only: None,
+    check: Check::File(run_duplicate_package),
 };
 
 fn run_duplicate_package(ctx: &mut RuleContext<'_, '_>) {

@@ -1,25 +1,20 @@
 //! Port of Effect-TS/tsgo `internal/refactors/function_to_arrow.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::{clone_node_list, with_kind};
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    get_function_like_body, get_function_like_parameters, get_function_like_type_parameters,
-};
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
+use crate::effect::ls::refactors::clone_node_list;
 
 // Go: refactors/function_to_arrow.go:12 FunctionToArrow
 pub static FUNCTION_TO_ARROW: Refactor = Refactor {
+    kind: "functionToArrow",
     run: run_function_to_arrow,
 };
 
 // Go: refactors/function_to_arrow.go:19 runFunctionToArrow
-fn run_function_to_arrow(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_function_to_arrow(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain looking for a FunctionDeclaration or MethodDeclaration
@@ -62,19 +57,17 @@ fn run_function_to_arrow(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
     }
 
     if matched_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Convert to arrow", |tracker| {
+    ctx.action("Convert to arrow", &mut |tracker| {
         let new_node = build_function_to_arrow_replacement(tracker, matched_node);
         if new_node.is_nil() {
             return;
         }
-        set_parent_in_children(new_node);
-        tracker.replace_node(sf, matched_node, new_node, None);
+        tracker.replace_by_new(matched_node, new_node);
     });
-    with_kind(action, "refactor.rewrite.effect.functionToArrow")
 }
 
 // Go: refactors/function_to_arrow.go:89 buildFunctionToArrowReplacement

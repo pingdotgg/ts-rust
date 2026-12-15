@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_in_void_success.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules.EffectInVoidSuccess
 /// EffectInVoidSuccess detects nested Effects in void success channels.
@@ -14,7 +11,8 @@ pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
     name: "effectInVoidSuccess",
     default_severity: Severity::Warning,
     codes: &[377020],
-    run: run_effect_in_void_success,
+    only: None,
+    check: Check::File(run_effect_in_void_success),
 };
 
 fn run_effect_in_void_success(ctx: &mut RuleContext<'_, '_>) {

@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/schema_struct_with_tag.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// SchemaStructWithTag detects Schema.Struct(...) calls where the argument
 /// contains a _tag property assigned to Schema.Literal("someString"), and
@@ -14,23 +11,22 @@ pub static SCHEMA_STRUCT_WITH_TAG: Rule = Rule {
     name: "schemaStructWithTag",
     default_severity: Severity::Suggestion,
     codes: &[377036],
-    run: run_schema_struct_with_tag,
+    only: None,
+    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, node| {
+        if let Some(m) = analyze_schema_struct_with_tag(ctx.tp, ctx.source_file, node) {
+        ctx.report_node(m.at, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
+    }
+    }),
 };
 
-fn run_schema_struct_with_tag(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_schema_struct_with_tag(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
-    }
-}
 
 /// SchemaStructWithTagMatch holds the AST nodes needed by both the diagnostic rule
 /// and the quick-fix for the schemaStructWithTag pattern.
 // Go: rules/schema_struct_with_tag.go SchemaStructWithTagMatch
 #[derive(Clone, Debug, Default)]
 pub struct SchemaStructWithTagMatch {
-    pub source_file: Node,
-    /// Pre-computed error range for the diagnostic
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The full Schema.Struct(...) call expression
     pub call_node: Node,
     /// The string value extracted from Schema.Literal("...")
@@ -47,16 +43,13 @@ pub struct SchemaStructWithTagMatch {
 pub fn analyze_schema_struct_with_tag(
     tp: &mut TypeParser<'_>,
     sf: Node,
-) -> Vec<SchemaStructWithTagMatch> {
-    let mut matches: Vec<SchemaStructWithTagMatch> = Vec::new();
-    for node in tp.nodes_popped(sf, &[SyntaxKind::CallExpression]) {
+    node: Node,
+) -> Option<SchemaStructWithTagMatch> {
 
             if let (m, true) = analyze_schema_struct_with_tag_node(tp, sf, node) {
-                matches.push(m);
+                return Some(m);
             }
-    }
-
-    matches
+    None
 }
 
 /// analyzeSchemaStructWithTagNode checks a call expression for Schema.Struct({ _tag: Schema.Literal("...") }).
@@ -71,7 +64,7 @@ fn analyze_schema_struct_with_tag_node(
     }
 
     // Check if this is Schema.Struct
-    if !tp.is_node_reference_to_effect_schema_module_api(node.expression(), member!("Struct")) {
+    if !tp.is_schema_api(node.expression(), member!("Struct")) {
         return (SchemaStructWithTagMatch::default(), false);
     }
 
@@ -107,7 +100,7 @@ fn analyze_schema_struct_with_tag_node(
             return (SchemaStructWithTagMatch::default(), false);
         }
 
-        if !tp.is_node_reference_to_effect_schema_module_api(init.expression(), member!("Literal"))
+        if !tp.is_schema_api(init.expression(), member!("Literal"))
         {
             return (SchemaStructWithTagMatch::default(), false);
         }
@@ -139,8 +132,7 @@ fn analyze_schema_struct_with_tag_node(
 
         return (
             SchemaStructWithTagMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, node),
+                at: node,
                 call_node: node,
                 tag_value: tp.text(&tag_value),
                 other_properties: other_props,

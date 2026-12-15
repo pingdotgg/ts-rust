@@ -1,16 +1,14 @@
 // Go: internal/rules/new_promise.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static NEW_PROMISE: Rule = Rule {
     name: "newPromise",
     default_severity: Severity::Off,
     codes: &[377080],
-    run: run_new_promise,
+    only: None,
+    check: Check::File(run_new_promise),
 };
 
 fn run_new_promise(ctx: &mut RuleContext<'_, '_>) {

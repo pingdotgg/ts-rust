@@ -1,11 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/missing_effect_context.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
+use super::prelude::*;
 use crate::effect::layergraph;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
 
 /// Go `MissingEffectContext`: detects when an Effect has context
 /// requirements that are not handled by the expected type. This happens when
@@ -15,7 +11,8 @@ pub static MISSING_EFFECT_CONTEXT: Rule = Rule {
     name: "missingEffectContext",
     default_severity: Severity::Error,
     codes: &[377004],
-    run: run_missing_effect_context,
+    only: None,
+    check: Check::File(run_missing_effect_context),
 };
 
 // Go: MissingEffectContext.Run
@@ -142,7 +139,7 @@ fn find_related_provide_location(
         let mut i = error_transformation_index - 1;
         while i >= 0 {
             let transformation = flow.transformations()[i as usize];
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("provide"))
+            if !tp.is_effect_api(transformation.callee(), member!("provide"))
             {
                 i -= 1;
                 continue;

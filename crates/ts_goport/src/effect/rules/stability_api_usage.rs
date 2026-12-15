@@ -3,18 +3,15 @@
 //! `unstableApiUsage`, with the `allowedUnstableApis` and
 //! `allowedExperimentalApis` allow lists.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
+use super::prelude::*;
 use crate::frontend::tspath::path::{get_base_file_name, normalize_path};
-use crate::prelude::*;
 
 pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
     name: "experimentalApiUsage",
     default_severity: Severity::Warning,
     codes: &[377135],
-    run: run_experimental_api_usage,
+    only: None,
+    check: Check::File(run_experimental_api_usage),
 };
 
 fn run_experimental_api_usage(ctx: &mut RuleContext<'_, '_>) {
@@ -25,7 +22,8 @@ pub static UNSTABLE_API_USAGE: Rule = Rule {
     name: "unstableApiUsage",
     default_severity: Severity::Warning,
     codes: &[377136],
-    run: run_unstable_api_usage,
+    only: None,
+    check: Check::File(run_unstable_api_usage),
 };
 
 fn run_unstable_api_usage(ctx: &mut RuleContext<'_, '_>) {
@@ -255,7 +253,7 @@ impl StabilityApiAllowlist {
                 let (package_name, ok) = pkg.fields.name.get_value();
                 if ok && !package_name.is_empty() {
                     let directory =
-                        super::deterministic_keys::get_package_json_directory(ctx.program, sf);
+                        super::deterministic_keys::get_package_json_directory(sf);
                     module_name = stability_api_module_name(
                         &package_name,
                         &directory,

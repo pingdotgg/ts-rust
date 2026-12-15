@@ -1,154 +1,58 @@
-//! Port of Effect-TS/tsgo `internal/rules/prefer_succeed_some_or_none.go`.
+// Go: internal/rules/prefer_succeed_some_or_none.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// PreferSucceedSomeOrNone suggests Effect.succeedNone and Effect.succeedSome for
-// Effect.succeed calls that directly wrap Option.none or Option.some.
+/// PreferSucceedSomeOrNone suggests using Effect.succeedSome and
+/// Effect.succeedNone instead of Effect.succeed with an Option.
 pub static PREFER_SUCCEED_SOME_OR_NONE: Rule = Rule {
     name: "preferSucceedSomeOrNone",
     default_severity: Severity::Suggestion,
     codes: &[377117],
-    run: run_prefer_succeed_some_or_none,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if let Some(m) = prefer_succeed_some_or_none(ctx.tp, step) {
+            ctx.report_node(step.callee(), diag::Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone, &[m.method]);
+        }
+    }),
 };
 
-fn run_prefer_succeed_some_or_none(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_prefer_succeed_some_or_none(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone, &[m.replacement_name]);
-    }
+pub struct SucceedOption {
+    pub method: &'static str,
+    /// The value of `Option.some`, and its type arguments.
+    pub value: Node,
+    pub type_arguments: NodeList,
 }
 
-// PreferSucceedSomeOrNoneMatch holds the nodes needed by the diagnostic and quick fix.
-#[derive(Clone, Debug)]
-pub struct PreferSucceedSomeOrNoneMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub flow: Option<PipingFlow>,
-    pub transformation_count: usize,
-    pub effect_module_node: Node,
-    pub replacement_name: &'static str,
-    pub value_node: Node,
-    pub value_type_arguments: NodeList,
-}
-
-#[derive(Clone, Debug)]
-struct NormalizedOptionInput {
-    replacement_name: &'static str,
-    value_node: Node,
-    value_type_arguments: NodeList,
-}
-
-// AnalyzePreferSucceedSomeOrNone finds piping flows in which Option.none or
-// Option.some feeds directly into Effect.succeed. This covers both nested calls
-// and pipe forms such as Option.none().pipe(Effect.succeed).
-pub fn analyze_prefer_succeed_some_or_none(
+pub fn prefer_succeed_some_or_none(
     tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<PreferSucceedSomeOrNoneMatch> {
-    if sf.is_nil() {
-        return Vec::new();
-    }
-
-    let mut matches = Vec::new();
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        let mut is_succeed =
-            |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| -> bool {
-                transformation.callee().is_some()
-                    && transformation.args().is_empty()
-                    && (transformation.type_arguments().is_nil()
-                        || transformation.type_arguments().nodes().is_empty())
-                    && tp.is_node_reference_to_effect_module_api(
-                        transformation.callee(),
-                        member!("succeed"),
-                    )
-            };
-        let mut is_none_subject = |tp: &mut TypeParser<'_>, subject: &PipingFlowSubject| -> bool {
-            is_option_none_call(tp, subject.node)
-        };
-        if flow.matches_prefix(tp, &mut is_none_subject, &mut [&mut is_succeed]) {
-            matches.push(prefer_succeed_some_or_none_match(
-                sf,
-                flow,
-                0,
-                &NormalizedOptionInput {
-                    replacement_name: "succeedNone",
-                    value_node: Node::NIL,
-                    value_type_arguments: NodeList::NIL,
-                },
-            ));
-        }
-
-        let mut is_some =
-            |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| -> bool {
-                transformation.callee().is_some()
-                    && transformation.args().is_empty()
-                    && tp.is_node_reference_to_effect_option_module_api(
-                        transformation.callee(),
-                        member!("some"),
-                    )
-            };
-        let sequences =
-            flow.find_transformation_sequences(tp, &mut [&mut is_some, &mut is_succeed]);
-        for sequence in sequences {
-            let option_index = sequence as usize;
-            matches.push(prefer_succeed_some_or_none_match(
-                sf,
-                flow,
-                option_index + 1,
-                &NormalizedOptionInput {
-                    replacement_name: "succeedSome",
-                    value_node: flow.transformation_input_node(option_index),
-                    value_type_arguments: flow.transformations()[option_index]
-                        .type_arguments(),
-                },
-            ));
-        }
-    }
-    matches
-}
-
-fn prefer_succeed_some_or_none_match(
-    sf: Node,
-    flow: PipingFlow,
-    succeed_index: usize,
-    option_input: &NormalizedOptionInput,
-) -> PreferSucceedSomeOrNoneMatch {
-    let transformation = flow.transformations()[succeed_index];
-    let mut effect_module_node = Node::NIL;
-    if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
-        effect_module_node = transformation.callee().expression();
-    }
-    let mut m = PreferSucceedSomeOrNoneMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, transformation.callee()),
-        flow: None,
-        transformation_count: 0,
-        effect_module_node,
-        replacement_name: option_input.replacement_name,
-        value_node: option_input.value_node,
-        value_type_arguments: option_input.value_type_arguments,
-    };
-    if transformation.kind() == TransformationKind::Call
-        || transformation.kind() == TransformationKind::Pipe
-        || transformation.kind() == TransformationKind::Pipeable
+    step: Step,
+) -> Option<SucceedOption> {
+    if !step.args().is_empty()
+        || step.has_type_arguments()
+        || !tp.is_effect_api(step.callee(), member!("succeed"))
     {
-        m.flow = Some(flow.clone());
-        m.transformation_count = succeed_index + 1;
+        return None;
     }
-    m
+    let flow = step.flow();
+    let Some(before) = (step.index() as usize).checked_sub(1) else {
+        return is_option_none_call(tp, flow.subject_node()).then_some(SucceedOption {
+            method: "succeedNone",
+            value: Node::NIL,
+            type_arguments: NodeList::NIL,
+        });
+    };
+    let some = flow.transformations()[before];
+    let is_some = some.args().is_empty() && tp.is_option_api(some.callee(), member!("some"));
+    is_some.then(|| SucceedOption {
+        method: "succeedSome",
+        value: flow.transformation_input_node(before),
+        type_arguments: some.type_arguments(),
+    })
 }
 
 pub fn is_option_none_call(tp: &mut TypeParser<'_>, node: Node) -> bool {
-    if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
-        return false;
-    }
-    // PORT: Go also checks `call.Arguments != nil`; a parsed call always has
-    // the list, and `arguments()` gives an empty slice for a nil one.
-    node.arguments().is_empty()
+    node.kind() == SyntaxKind::CallExpression
+        && node.arguments().is_empty()
         && node.type_arguments().is_empty()
-        && tp.is_node_reference_to_effect_option_module_api(node.expression(), member!("none"))
+        && tp.is_option_api(node.expression(), member!("none"))
 }

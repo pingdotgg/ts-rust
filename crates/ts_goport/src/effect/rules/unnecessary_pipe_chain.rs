@@ -1,108 +1,40 @@
-//! Port of Effect-TS/tsgo `internal/rules/unnecessary_pipe_chain.go`.
+// Go: internal/rules/unnecessary_pipe_chain.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// UnnecessaryPipeChain detects chained pipe() and .pipe() calls that can
-/// be simplified to a single pipe call.
+/// UnnecessaryPipeChain detects pipe calls that can be one pipe call.
 pub static UNNECESSARY_PIPE_CHAIN: Rule = Rule {
     name: "unnecessaryPipeChain",
     default_severity: Severity::Suggestion,
     codes: &[377015],
-    run: run_unnecessary_pipe_chain,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if pipe_of_pipe(ctx.tp, node).is_some() {
+            ctx.report_node(node, diag::This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unnecessaryPipeChain, &[]);
+        }
+    }),
 };
 
-fn run_unnecessary_pipe_chain(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_unnecessary_pipe_chain(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unnecessaryPipeChain, &[]);
+/// The outer and the inner pipe call, when one call can have all the steps.
+pub fn pipe_of_pipe(tp: &mut TypeParser<'_>, node: Node) -> Option<[ParsedPipeCallResult; 2]> {
+    let outer = tp.parse_pipe_call(node)?;
+    let inner = tp.parse_pipe_call(outer.subject)?;
+    let has_spread = |args: List<Node>| {
+        let mut args = args.into_iter();
+        args.any(|arg| arg.kind() == SyntaxKind::SpreadElement)
+    };
+    if has_spread(inner.args) || has_spread(outer.args) {
+        return None;
     }
-}
-
-/// UnnecessaryPipeChainMatch holds the diagnostic and parsed pipe call results
-/// needed by both the diagnostic rule and the quick-fix.
-#[derive(Clone, Debug)]
-pub struct UnnecessaryPipeChainMatch {
-    /// The source file where the diagnostic should be reported
-    pub source_file: Node,
-    /// The pre-computed error range for this match
-    pub location: TextRange,
-    /// The outer pipe call parse result
-    pub outer: ParsedPipeCallResult,
-    /// The inner pipe call parse result (subject of outer)
-    pub inner: ParsedPipeCallResult,
-}
-
-/// AnalyzeUnnecessaryPipeChain finds all chained pipe() and .pipe() calls
-/// (outer pipe whose subject is also a pipe call), returning matches with
-/// the diagnostic and both parsed results.
-pub fn analyze_unnecessary_pipe_chain(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<UnnecessaryPipeChainMatch> {
-    let mut matches = Vec::new();
-
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<UnnecessaryPipeChainMatch>,
-        n: Node,
-    ) {
-            if let Some(result) = tp.parse_pipe_call(n) {
-                if let Some(inner) = tp.parse_pipe_call(result.subject) {
-                    if pipe_merge_supports_arity(tp, &inner, &result) {
-                        matches.push(UnnecessaryPipeChainMatch {
-                            source_file: sf,
-                            location: get_error_range_for_node(sf, result.node),
-                            outer: result,
-                            inner,
-                        });
-                    }
-                }
-            }
-        }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
-}
-
-fn pipe_merge_supports_arity(
-    tp: &mut TypeParser<'_>,
-    inner: &ParsedPipeCallResult,
-    outer: &ParsedPipeCallResult,
-) -> bool {
-    if contains_spread_argument(&inner.args) || contains_spread_argument(&outer.args) {
-        return false;
-    }
-
-    let mut argument_count = (inner.args.len() + outer.args.len()) as i32;
-    if inner.kind == TransformationKind::Pipe {
-        argument_count += 1; // Standalone pipe retains its subject as the first argument.
-    }
-
-    let callee_type = tp.get_type_at_location(inner.node.expression());
-    for signature in tp
+    let subject = usize::from(inner.kind == TransformationKind::Pipe);
+    let count = (subject + inner.args.len() + outer.args.len()) as i32;
+    let callee = tp.get_type_at_location(inner.node.expression());
+    let signatures = tp
         .checker
-        .get_signatures_of_type_exported(callee_type, SignatureKind::CALL)
-    {
-        if argument_count < signature.min_argument_count() {
-            continue;
-        }
-        if signature.has_rest_parameter() || argument_count <= signature.parameters().len() as i32 {
-            return true;
-        }
-    }
-    false
-}
-
-fn contains_spread_argument(args: &[Node]) -> bool {
-    for &arg in args {
-        if arg.is_some() && arg.kind() == SyntaxKind::SpreadElement {
-            return true;
-        }
-    }
-    false
+        .get_signatures_of_type_exported(callee, SignatureKind::CALL);
+    let accepts = signatures.iter().any(|signature| {
+        count >= signature.min_argument_count()
+            && (signature.has_rest_parameter() || count <= signature.parameters().len() as i32)
+    });
+    accepts.then_some([outer, inner])
 }

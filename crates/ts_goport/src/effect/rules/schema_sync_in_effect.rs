@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/schema_sync_in_effect.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// syncToEffectMethodV3 maps Schema sync method names to their Effect-based V3 equivalents.
 // PORT: Go `map[string]string`; the port keeps the pairs in Go source order.
@@ -40,7 +37,8 @@ pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     name: "schemaSyncInEffect",
     default_severity: Severity::Suggestion,
     codes: &[377037],
-    run: run_schema_sync_in_effect,
+    only: None,
+    check: Check::File(run_schema_sync_in_effect),
 };
 
 fn run_schema_sync_in_effect(ctx: &mut RuleContext<'_, '_>) {
@@ -114,10 +112,10 @@ fn match_schema_sync_method(
     sync_to_effect_method: &'static [(ExportMember, &'static str)],
 ) -> &'static str {
     for (method, _) in sync_to_effect_method {
-        if tp.is_node_reference_to_effect_parse_result_module_api(node, method) {
+        if tp.is_parse_result_api(node, method) {
             return method.name;
         }
-        if tp.is_node_reference_to_effect_schema_parser_module_api(node, method) {
+        if tp.is_schema_parser_api(node, method) {
             return method.name;
         }
     }

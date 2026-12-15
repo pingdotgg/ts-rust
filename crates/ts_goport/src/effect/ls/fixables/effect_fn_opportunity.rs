@@ -1,28 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/fixables/effect_fn_opportunity.go`.
 
-use rustc_hash::FxHashSet;
-
 use crate::astnav::get_token_at_position;
-use crate::effect::etscore::{
-    EFFECT_FN_INFERRED_SPAN, EFFECT_FN_NO_SPAN, EFFECT_FN_SPAN, EFFECT_FN_SUGGESTED_SPAN,
-    EFFECT_FN_UNTRACED,
-};
-use crate::effect::ls::fixable::{Fixable, FixableContext};
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::rules::effect_fn_opportunity::analyze_effect_fn_opportunity;
-use crate::effect::typeparser::{
-    EffectFnOpportunityResult, find_effect_module_identifier, get_function_like_body,
-    get_function_like_parameters, get_function_like_type_parameters,
-};
+use crate::effect::ls::prelude::*;
+use crate::effect::rules::effect_fn_opportunity::{EffectFnForm, FUNCTIONS, forms};
 use crate::frontend::scanner::new_scanner;
 use crate::gostd::strconv;
-use crate::ls::CodeAction;
 use crate::ls::utilities::{go_check_slice_bounds, go_text_slice};
 use crate::lsp::lsproto;
-use crate::prelude::*;
-use crate::scanner_util::{get_text_of_node, get_token_pos_of_node, skip_trivia};
+use rustc_hash::FxHashSet;
 
-// Go: fixables/effect_fn_opportunity.go:21 EffectFnOpportunityFix
 pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
     error_codes: &[377047],
     fix_ids: &[
@@ -32,284 +18,137 @@ pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
         "effectFnOpportunity_toEffectFnSpanInferred",
         "effectFnOpportunity_toEffectFnSpanSuggested",
     ],
-    run: run_effect_fn_opportunity_fix,
+    fix: Fix::File(|ctx| {
+        for node in ctx.tp.nodes_of(ctx.source_file, FUNCTIONS) {
+            let Some(function) = ctx.tp.parse_effect_fn_opportunity(node) else {
+                continue;
+            };
+            if !ctx.touches(function.reported()) {
+                continue;
+            }
+            for form in forms(ctx.options, &function) {
+                let description = if form.keeps_span {
+                    "Convert to Effect.fn (with span from withSpan)".to_string()
+                } else if form.method == "fnUntraced" {
+                    "Convert to Effect.fnUntraced".to_string()
+                } else if form.new_span.is_empty() {
+                    "Convert to Effect.fn (no span)".to_string()
+                } else {
+                    format!("Convert to Effect.fn(\"{}\")", form.new_span)
+                };
+                ctx.action(&description, &mut |tracker| {
+                    write_effect_fn(ctx, tracker, &function, &form);
+                });
+            }
+            return;
+        }
+    }),
 };
 
-// Go: fixables/effect_fn_opportunity.go:35 runEffectFnOpportunityFix
-fn run_effect_fn_opportunity_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction> {
-    let sf = ctx.source_file;
-
-    let matches = analyze_effect_fn_opportunity(ctx.tp, sf);
-
-    let Some(result) = matches
-        .into_iter()
-        .find(|m| m.location.intersects(ctx.span) || ctx.span.contained_by(m.location))
-        .map(|m| m.result)
-    else {
-        return Vec::new();
-    };
-    let ctx: &FixableContext<'_, '_> = ctx;
-    let effect_config = ctx.options;
-    let is_func_decl = result.target_node.kind() == SyntaxKind::FunctionDeclaration;
-
-    let mut actions = Vec::new();
-
-    // Fix 1: toEffectFnWithSpan - available when explicit withSpan expression exists
-    if effect_config.effect_fn_includes(EFFECT_FN_SPAN)
-        && result.explicit_trace_expression.is_some()
-    {
-        // Remove withSpan from pipe args (it's the last one)
-        let mut pipe_args: &[Node] = &result.pipe_arguments;
-        if let Some((_, init)) = pipe_args.split_last() {
-            pipe_args = init;
-        }
-        if let Some(action) = ctx.new_fix_action(
-            "Convert to Effect.fn (with span from withSpan)".to_string(),
-            |tracker| {
-                let trace = get_text_of_node(result.explicit_trace_expression);
-                effect_fn_build_replacement(
-                    ctx,
-                    tracker,
-                    sf,
-                    &result,
-                    "fn",
-                    &trace,
-                    pipe_args,
-                    is_func_decl,
-                );
-            },
-        ) {
-            actions.push(action);
-        }
-    }
-
-    // Fix 2: toEffectFnUntraced - available when gen opportunity (generator function exists)
-    if effect_config.effect_fn_includes(EFFECT_FN_UNTRACED) && result.generator_function.is_some() {
-        if let Some(action) =
-            ctx.new_fix_action("Convert to Effect.fnUntraced".to_string(), |tracker| {
-                effect_fn_build_replacement(
-                    ctx,
-                    tracker,
-                    sf,
-                    &result,
-                    "fnUntraced",
-                    "",
-                    &result.pipe_arguments,
-                    is_func_decl,
-                );
-            })
-        {
-            actions.push(action);
-        }
-    }
-
-    // Fix 3: toEffectFnNoSpan - available when no-span variant is enabled
-    if effect_config.effect_fn_includes(EFFECT_FN_NO_SPAN) {
-        if let Some(action) =
-            ctx.new_fix_action("Convert to Effect.fn (no span)".to_string(), |tracker| {
-                effect_fn_build_replacement(
-                    ctx,
-                    tracker,
-                    sf,
-                    &result,
-                    "fn",
-                    "",
-                    &result.pipe_arguments,
-                    is_func_decl,
-                );
-            })
-        {
-            actions.push(action);
-        }
-    }
-
-    // Fix 4: toEffectFnSpanInferred - available when no explicit withSpan and inferred trace name exists
-    if effect_config.effect_fn_includes(EFFECT_FN_INFERRED_SPAN)
-        && result.explicit_trace_expression.is_nil()
-        && !result.inferred_trace_name.is_empty()
-    {
-        if let Some(action) = ctx.new_fix_action(
-            format!("Convert to Effect.fn(\"{}\")", result.inferred_trace_name),
-            |tracker| {
-                let trace = strconv::quote(&result.inferred_trace_name);
-                effect_fn_build_replacement(
-                    ctx,
-                    tracker,
-                    sf,
-                    &result,
-                    "fn",
-                    &trace,
-                    &result.pipe_arguments,
-                    is_func_decl,
-                );
-            },
-        ) {
-            actions.push(action);
-        }
-    }
-
-    // Fix 5: toEffectFnSpanSuggested - available when no explicit withSpan, has suggested trace name,
-    // and (inferred-span is not enabled OR suggested name differs from inferred name)
-    if effect_config.effect_fn_includes(EFFECT_FN_SUGGESTED_SPAN)
-        && result.explicit_trace_expression.is_nil()
-        && !result.suggested_trace_name.is_empty()
-        && (!effect_config.effect_fn_includes(EFFECT_FN_INFERRED_SPAN)
-            || result.suggested_trace_name != result.inferred_trace_name)
-    {
-        if let Some(action) = ctx.new_fix_action(
-            format!("Convert to Effect.fn(\"{}\")", result.suggested_trace_name),
-            |tracker| {
-                let trace = strconv::quote(&result.suggested_trace_name);
-                effect_fn_build_replacement(
-                    ctx,
-                    tracker,
-                    sf,
-                    &result,
-                    "fn",
-                    &trace,
-                    &result.pipe_arguments,
-                    is_func_decl,
-                );
-            },
-        ) {
-            actions.push(action);
-        }
-    }
-
-    actions
-}
-
-// Go: fixables/effect_fn_opportunity.go:136 effectFnBuildReplacement
-/// effectFnBuildReplacement edits around the original body rather than printing a
-/// cloned AST. The body and all surrounding declarations/properties retain their
-/// comments, literal spelling, whitespace, and semicolon style.
-#[allow(clippy::too_many_arguments)]
-fn effect_fn_build_replacement(
-    ctx: &FixableContext<'_, '_>,
+// Go: fixables/effect_fn_opportunity.go effectFnBuildReplacement
+/// Writes the text around the body of the function again. The body stays as it
+/// is.
+fn write_effect_fn(
+    ctx: &ActionContext<'_, '_>,
     tracker: &mut Tracker,
-    sf: Node,
-    result: &EffectFnOpportunityResult,
-    variant: &str,
-    trace: &str,
-    pipe_args: &[Node],
-    is_func_decl: bool,
+    function: &EffectFnOpportunityResult,
+    form: &EffectFnForm,
 ) {
-    let target = result.target_node;
-    let mut body = get_function_like_body(target);
-    if result.has_gen_body && result.generator_function.is_some() {
-        body = result.generator_function.body();
-    }
+    let sf = ctx.source_file;
+    let target = function.target_node;
+    let has_generator = function.has_gen_body && function.generator_function.is_some();
+    let body = if has_generator {
+        function.generator_function.body()
+    } else {
+        get_function_like_body(target)
+    };
     if body.is_nil() {
         return;
     }
-
-    let file_text = source_file_text(sf);
-    let text: &str = &file_text;
-    // Go `text[a:b]` slices bytes: a bound inside a char keeps the cut bytes
-    // (`go_text_slice`), and a bound out of range panics with Go's text.
+    let text = &*source_file_text(sf);
     let slice = |a: i32, b: i32| go_text_slice(text, a, b);
     let start = get_token_pos_of_node(target, sf, false);
     let body_start = get_token_pos_of_node(body, sf, false);
-    let mut module = find_effect_module_identifier(sf);
-    if result.effect_module.is_some() {
-        module = get_text_of_node(result.effect_module);
-    }
-    let mut prefix = format!("{module}.{variant}");
-    if !trace.is_empty() {
-        prefix += &format!("({trace})");
-    }
-    prefix.push('(');
-    let mut suffix = String::new();
+    let is_declaration = target.kind() == SyntaxKind::FunctionDeclaration;
+    let modifiers = target.modifiers();
 
-    if !result.has_gen_body && target.kind() == SyntaxKind::FunctionExpression {
-        // Keep the original function expression's signature verbatim.
+    let mut prefix = String::new();
+    if is_declaration {
+        if modifiers.is_some() {
+            prefix += &slice(start, modifiers.end());
+            prefix += " ";
+        }
+        prefix += &format!("const {} = ", get_text_of_node(target.name()));
+    }
+    let module = if function.effect_module.is_some() {
+        get_text_of_node(function.effect_module)
+    } else {
+        find_effect_module_identifier(sf)
+    };
+    prefix += &format!("{module}.{}", form.method);
+    let mut moved_span = Node::NIL;
+    if form.keeps_span {
+        moved_span = function.explicit_trace_expression;
+        prefix += &format!("({})", get_text_of_node(moved_span));
+    } else if !form.new_span.is_empty() {
+        prefix += &format!("({})", strconv::quote(form.new_span));
+    }
+    prefix += "(";
+    let mut suffix = String::new();
+    if !function.has_gen_body && target.kind() == SyntaxKind::FunctionExpression {
         prefix += &slice(start, body_start);
     } else {
-        prefix += "function";
-        if result.has_gen_body {
-            prefix.push('*');
-        }
+        prefix += if function.has_gen_body {
+            "function*"
+        } else {
+            "function"
+        };
         let signature = effect_fn_signature_range(sf, target);
-        // `signature.end()` is one byte past the closing parenthesis (or the
-        // `=` of a bare parameter's `=>`), an ASCII byte in a parsed tree, so
-        // the cut bytes of `slice` stay a Go-only case here.
-        let mut signature_text = slice(signature.pos(), signature.end()).into_owned();
-        // Go `signatureText[0]` on an empty text panics.
+        let mut comment_start = start;
+        if is_declaration && modifiers.is_some() {
+            comment_start = modifiers.end();
+        }
+        prefix += &effect_fn_comments(sf, comment_start, signature.pos(), Node::NIL);
+        let signature_text = slice(signature.pos(), signature.end());
         let Some(&first) = signature_text.as_bytes().first() else {
             crate::core::go_panic(
                 "runtime error: index out of range [0] with length 0".to_string(),
             );
         };
-        if first != b'(' && first != b'<' {
-            signature_text = format!("({signature_text})");
-        }
-        let mut comment_start = start;
-        if is_func_decl && target.modifiers().is_some() {
-            comment_start = target.modifiers().end();
-        }
-        prefix += &effect_fn_comments(sf, comment_start, signature.pos(), Node::NIL);
-        prefix += &signature_text;
-        let comments = effect_fn_comments(sf, signature.end(), body_start, Node::NIL);
-        if !comments.is_empty() {
-            prefix += &comments;
+        if first == b'(' || first == b'<' {
+            prefix += &signature_text;
         } else {
-            prefix.push(' ');
+            prefix += &format!("({signature_text})");
         }
+        let comments = effect_fn_comments(sf, signature.end(), body_start, Node::NIL);
+        prefix += if comments.is_empty() { " " } else { &comments };
         if body.kind() != SyntaxKind::Block {
             prefix += "{ return ";
             suffix += " }";
         }
     }
 
-    if is_func_decl {
-        let mut declaration_prefix = String::new();
-        let modifiers = target.modifiers();
-        if modifiers.is_some() {
-            declaration_prefix = slice(start, modifiers.end()).into_owned() + " ";
-        }
-        prefix = declaration_prefix + "const " + &get_text_of_node(target.name()) + " = " + &prefix;
-    }
-
     let mut cursor = body.end();
-    for &arg in pipe_args {
-        // Include both leading and trailing trivia, including line comments before
-        // the next comma/closing parenthesis. Never reprint the argument itself.
-        let end = skip_trivia(text, arg.end());
-        let start = get_token_pos_of_node(arg, sf, false);
-        suffix.push(',');
-        suffix += &effect_fn_comments(sf, cursor, arg.pos(), Node::NIL);
-        suffix += &slice(arg.pos(), start);
-        suffix += &effect_fn_pipe_argument_text(arg, &slice(start, arg.end()));
-        suffix += &slice(arg.end(), end);
+    for &step in form.steps(function) {
+        let end = skip_trivia(text, step.end());
+        let start = get_token_pos_of_node(step, sf, false);
+        suffix += ",";
+        suffix += &effect_fn_comments(sf, cursor, step.pos(), Node::NIL);
+        suffix += &slice(step.pos(), start);
+        suffix += &effect_fn_pipe_argument_text(step, &slice(start, step.end()));
+        suffix += &slice(step.end(), end);
         cursor = end;
     }
-    let moved_trace = if trace.is_empty() {
-        Node::NIL
-    } else {
-        result.explicit_trace_expression
-    };
-    suffix += &effect_fn_comments(sf, cursor, target.end(), moved_trace);
-    suffix.push(')');
-    if is_func_decl {
-        suffix.push(';');
-    }
+    suffix += &effect_fn_comments(sf, cursor, target.end(), moved_span);
+    suffix += if is_declaration { ");" } else { ")" };
 
-    tracker.replace_range_with_text(
-        sf,
-        lsproto::Range {
-            start: ctx.byte_pos_to_lsp_position(start),
-            end: ctx.byte_pos_to_lsp_position(body_start),
-        },
-        &prefix,
-    );
-    tracker.replace_range_with_text(
-        sf,
-        lsproto::Range {
-            start: ctx.byte_pos_to_lsp_position(body.end()),
-            end: ctx.byte_pos_to_lsp_position(target.end()),
-        },
-        &suffix,
-    );
+    let mut replace = |start, end, text: &str| {
+        let start = ctx.byte_pos_to_lsp_position(start);
+        let end = ctx.byte_pos_to_lsp_position(end);
+        tracker.replace_range_with_text(sf, lsproto::Range { start, end }, text);
+    };
+    replace(start, body_start, &prefix);
+    replace(body.end(), target.end(), &suffix);
 }
 
 // Go: fixables/effect_fn_opportunity.go:243 effectFnPipeArgumentText
@@ -354,8 +193,7 @@ fn effect_fn_pipe_argument_text(arg: Node, text: &str) -> String {
 /// including comments and defaults. Bare arrow parameters need parentheses when
 /// moved to a function expression.
 fn effect_fn_signature_range(sf: Node, target: Node) -> TextRange {
-    let file_text = source_file_text(sf);
-    let text: &str = &file_text;
+    let text = &*source_file_text(sf);
     let params = get_function_like_parameters(target);
     let (mut start, mut end) = (params.pos(), params.end());
     if start > 0 && text.as_bytes()[(start - 1) as usize] == b'(' {

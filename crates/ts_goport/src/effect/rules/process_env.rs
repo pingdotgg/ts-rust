@@ -1,16 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/rules/process_env.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static PROCESS_ENV: Rule = Rule {
     name: "processEnv",
     default_severity: Severity::Off,
     codes: &[377076],
-    run: run_process_env_rule,
+    only: None,
+    check: Check::File(run_process_env_rule),
 };
 
 fn run_process_env_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -21,7 +19,8 @@ pub static PROCESS_ENV_IN_EFFECT: Rule = Rule {
     name: "processEnvInEffect",
     default_severity: Severity::Off,
     codes: &[377077],
-    run: run_process_env_in_effect,
+    only: None,
+    check: Check::File(run_process_env_in_effect),
 };
 
 fn run_process_env_in_effect(ctx: &mut RuleContext<'_, '_>) {

@@ -1,23 +1,21 @@
 //! Port of Effect-TS/tsgo `internal/refactors/structural_type_to_schema.go`.
 
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
+use crate::effect::ls::prelude::*;
 use crate::effect::ls::refactors::type_to_effect_schema::find_interface_or_type_alias;
-use crate::effect::ls::refactors::with_kind;
 use crate::effect::ls::schemagen::StructuralSchemaGen;
-use crate::ls::CodeAction;
 use crate::ls::change::LeadingTriviaOption;
-use crate::prelude::*;
 
 // Go: refactors/structural_type_to_schema.go:12 StructuralTypeToSchema
 pub static STRUCTURAL_TYPE_TO_SCHEMA: Refactor = Refactor {
+    kind: "structuralTypeToSchema",
     run: run_structural_type_to_schema,
 };
 
 // Go: refactors/structural_type_to_schema.go:19 runStructuralTypeToSchema
-fn run_structural_type_to_schema(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_structural_type_to_schema(ctx: &mut ActionContext<'_, '_>) {
     let matched_node = find_interface_or_type_alias(ctx);
     if matched_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let version = ctx.tp.supported_effect_version();
@@ -27,12 +25,12 @@ fn run_structural_type_to_schema(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
     // `AsTypeAliasDeclaration`; `name()` is the same for both kinds.
     let name_node = matched_node.name();
     if name_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let t = ctx.tp.get_type_at_location(name_node);
     if t.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let type_name = name_node.text().to_string();
@@ -63,10 +61,12 @@ fn run_structural_type_to_schema(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
     .process(&[(type_name, t)], matched_node, is_exported);
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Refactor to Schema (Recursive Structural)", |tracker| {
-        for &stmt in stmts.iter().rev() {
-            tracker.insert_node_before(sf, matched_node, stmt, true, LeadingTriviaOption::NONE);
-        }
-    });
-    with_kind(action, "refactor.rewrite.effect.structuralTypeToSchema")
+    ctx.action(
+        "Refactor to Schema (Recursive Structural)",
+        &mut |tracker| {
+            for &stmt in stmts.iter().rev() {
+                tracker.insert_node_before(sf, matched_node, stmt, true, LeadingTriviaOption::NONE);
+            }
+        },
+    );
 }

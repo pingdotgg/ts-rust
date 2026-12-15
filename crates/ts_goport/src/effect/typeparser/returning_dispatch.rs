@@ -1,475 +1,229 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/returning_dispatch.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/returning_dispatch.go` and
+//! `result_dispatch.go`: functions that only select what they return, with
+//! `if`, `switch` or a conditional expression.
 
-use crate::effect::typeparser::*;
+use crate::effect::typeparser::unwrap_expression;
 use crate::prelude::*;
 
-/// Go `DispatchConditionKind`: identifies how one result-producing branch is
-/// selected.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-pub enum DispatchConditionKind {
-    /// Go `DispatchConditionPredicate`: a boolean condition from an if or
-    /// conditional expression.
-    Predicate = 0,
-    /// Go `DispatchConditionSwitchCase`: compares Subject, the switch
-    /// discriminant, with Value, the case expression.
-    SwitchCase = 1,
-}
-
-/// Go `DispatchCondition`: preserves the source nodes that select one
-/// branch. Predicate conditions set Subject to the condition expression and
-/// leave Value nil. Switch cases set Subject to the shared discriminant and
-/// Value to the case expression. Source is the predicate expression or case
-/// clause used for diagnostics. TagSubject and TagValue are populated when
-/// the condition has the syntactic shape of an equality dispatch on a `_tag`
-/// property.
+/// One result, and the condition that selects it.
 #[derive(Clone, Copy, Debug)]
-pub struct DispatchCondition {
-    pub kind: DispatchConditionKind,
-    pub source: Node,
+pub struct DispatchBranch {
+    /// The test, or the expression of the `switch`.
     pub subject: Node,
+    /// The value of the `case`. Nil for a test.
     pub value: Node,
+    /// `x` and `"A"` when the condition is `x._tag === "A"`.
     pub tag_subject: Node,
     pub tag_value: Node,
-}
-
-/// Go `ResultDispatchBranch`: one source-ordered branch in a decoded
-/// result-producing expression or block.
-#[derive(Clone, Copy, Debug)]
-pub struct ResultDispatchBranch {
-    pub condition: DispatchCondition,
     pub result: Node,
 }
 
-/// Go `ResultDispatch`: an ordered, first-match result dispatch with an
-/// optional fallback.
+/// The branches in the order of the source, and the result when none of them
+/// applies. Nil: there is none.
 #[derive(Clone, Debug)]
 pub struct ResultDispatch {
     pub node: Node,
-    pub branches: Vec<ResultDispatchBranch>,
+    pub branches: Vec<DispatchBranch>,
     pub fallback: Node,
 }
 
-/// Go `ParsedReturningDispatch`: a decoded arrow function or function
-/// expression whose body consists entirely of result-producing branches.
-/// PORT: Go `Dispatch` is a `*ResultDispatch` that `ParseReturningDispatch`
-/// always sets.
+/// A function with a dispatch as its whole body.
 #[derive(Clone, Debug)]
-pub struct ParsedReturningDispatch {
+pub struct ReturningDispatch {
     pub node: Node,
     pub params: NodeSlice,
     pub body: Node,
     pub dispatch: ResultDispatch,
 }
 
-/// Go `resultDispatchSyntax`.
-/// PORT: the Go `*resultDispatchSyntax` results of this file are
-/// `Option<ResultDispatchSyntax>`; no caller shares them.
-#[derive(Clone, Debug, Default)]
-pub struct ResultDispatchSyntax {
-    pub branches: Vec<ResultDispatchBranch>,
-    pub fallback: Node,
+impl DispatchBranch {
+    /// The text `A` when the condition is `x._tag === "A"`.
+    #[must_use]
+    pub fn tag(&self) -> Option<&'static str> {
+        let value = unwrap_expression(self.tag_value);
+        is_string_literal(value).then(|| value.text())
+    }
 }
 
-/// Go `ParseResultDispatch`: decodes a result-producing conditional
-/// expression or block into source-ordered branches and an optional
-/// fallback. False-arm conditional chains are flattened; conditionals in a
-/// true arm are rejected.
-pub fn parse_result_dispatch(node: Node) -> Option<ResultDispatch> {
-    if node.is_nil() {
-        return None;
-    }
-    let syntax = parse_result_dispatch_body(node)?;
-    if syntax.branches.is_empty() {
-        return None;
-    }
-    Some(ResultDispatch {
-        node,
-        branches: syntax.branches,
-        fallback: syntax.fallback,
-    })
-}
-
-/// Go `ParseReturningDispatch`: decodes an arrow function or function
-/// expression into source-ordered result branches and an optional fallback.
-/// It recognizes conditional expressions, returned conditional expressions,
-/// if/else-if, sequential returning if statements, and returning switch
-/// cases.
-pub fn parse_returning_dispatch(node: Node) -> Option<ParsedReturningDispatch> {
-    let node = unwrap_result_dispatch_expression(node);
-    if node.is_nil()
-        || (node.kind() != SyntaxKind::ArrowFunction
-            && node.kind() != SyntaxKind::FunctionExpression)
+// Go: typeparser/returning_dispatch.go ParseReturningDispatch
+#[must_use]
+pub fn parse_returning_dispatch(node: Node) -> Option<ReturningDispatch> {
+    let node = unwrap_expression(node);
+    if !matches!(
+        node.kind(),
+        SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+    ) || !node.type_parameters().is_empty()
     {
         return None;
     }
-    let type_parameters = get_function_like_type_parameters(node);
-    if type_parameters.is_some() && !type_parameters.nodes().is_empty() {
-        return None;
-    }
-    let body = get_function_like_body(node);
-    if body.is_nil() {
-        return None;
-    }
-
-    let dispatch = parse_result_dispatch(body)?;
-    Some(ParsedReturningDispatch {
+    Some(ReturningDispatch {
         node,
-        params: get_function_like_parameters(node).nodes(),
-        body,
-        dispatch,
+        params: node.parameters(),
+        body: node.body(),
+        dispatch: parse_result_dispatch(node.body())?,
     })
 }
 
-fn parse_result_dispatch_body(node: Node) -> Option<ResultDispatchSyntax> {
-    let node = unwrap_result_dispatch_expression(node);
-    if node.is_nil() {
-        return None;
-    }
-    match node.kind() {
-        SyntaxKind::Block => parse_result_dispatch_block(node),
-        SyntaxKind::ConditionalExpression => parse_result_dispatch_conditional(node),
-        _ => None,
-    }
+// Go: typeparser/returning_dispatch.go ParseResultDispatch
+#[must_use]
+pub fn parse_result_dispatch(node: Node) -> Option<ResultDispatch> {
+    let mut dispatch = ResultDispatch {
+        node,
+        branches: Vec::new(),
+        fallback: Node::NIL,
+    };
+    let body = unwrap_expression(node);
+    let parsed = if body.kind() == SyntaxKind::Block {
+        dispatch.add_statements(&body.statements())
+    } else {
+        dispatch.add_conditional(body)
+    };
+    (parsed && !dispatch.branches.is_empty()).then_some(dispatch)
 }
 
-fn parse_result_dispatch_block(node: Node) -> Option<ResultDispatchSyntax> {
-    if node.is_nil() || node.kind() != SyntaxKind::Block {
-        return None;
+/// Each `add` function returns false for syntax that is no dispatch.
+impl ResultDispatch {
+    fn add_test(&mut self, test: Node, result: Node) {
+        let (tag_subject, tag_value) = parse_tag_match(test);
+        self.branches.push(DispatchBranch {
+            subject: test,
+            value: Node::NIL,
+            tag_subject,
+            tag_value,
+            result,
+        });
     }
-    // PORT: Go `block.Statements == nil` reads as an empty list here.
-    let statements = node.statements();
-    if statements.is_empty() {
-        return None;
+
+    /// `a ? x : b ? y : z`
+    fn add_conditional(&mut self, node: Node) -> bool {
+        let mut node = unwrap_expression(node);
+        while node.kind() == SyntaxKind::ConditionalExpression {
+            if unwrap_expression(node.when_true()).kind() == SyntaxKind::ConditionalExpression {
+                return false;
+            }
+            self.add_test(node.condition(), node.when_true());
+            self.fallback = node.when_false();
+            node = unwrap_expression(node.when_false());
+        }
+        true
     }
-    if statements.len() == 1 && statements[0].is_some() {
-        match statements[0].kind() {
-            SyntaxKind::SwitchStatement => return parse_result_dispatch_switch(statements[0]),
-            SyntaxKind::IfStatement => return parse_result_dispatch_if_else(statements[0]),
+
+    fn add_statements(&mut self, statements: &[Node]) -> bool {
+        let Some((&last, before)) = statements.split_last() else {
+            return false;
+        };
+        let mut tests = statements;
+        match last.kind() {
+            SyntaxKind::SwitchStatement if before.is_empty() => return self.add_switch(last),
+            SyntaxKind::ReturnStatement if before.is_empty() => {
+                return self.add_conditional(last.expression());
+            }
             SyntaxKind::ReturnStatement => {
-                let expression = statements[0].expression();
-                if expression.is_nil() {
-                    return None;
+                self.fallback = last.expression();
+                tests = before;
+                if self.fallback.is_nil() {
+                    return false;
                 }
-                return parse_result_dispatch_conditional(expression);
             }
             _ => {}
         }
-    }
-    parse_result_dispatch_sequential_ifs(&statements)
-}
-
-fn parse_result_dispatch_switch(node: Node) -> Option<ResultDispatchSyntax> {
-    if node.is_nil() || node.kind() != SyntaxKind::SwitchStatement {
-        return None;
-    }
-    let statement_expression = node.expression();
-    let case_block = node.case_block();
-    if statement_expression.is_nil()
-        || case_block.is_nil()
-        || case_block.kind() != SyntaxKind::CaseBlock
-    {
-        return None;
-    }
-    let clauses = case_block.clauses();
-    if clauses.is_nil() {
-        return None;
+        // `if`s one after the other. Only a single one can have an `else`.
+        tests
+            .iter()
+            .all(|&statement| self.add_if(statement, before.is_empty()))
     }
 
-    let clause_nodes = clauses.nodes();
-    let mut dispatch = ResultDispatchSyntax::default();
-    for (index, clause_node) in clause_nodes.iter().enumerate() {
-        if clause_node.is_nil()
-            || (clause_node.kind() != SyntaxKind::CaseClause
-                && clause_node.kind() != SyntaxKind::DefaultClause)
-        {
-            return None;
-        }
-        // PORT: Go `clause.Statements == nil` returns nil; the port reads it
-        // as an empty list, which `singleResultDispatchReturn` also rejects.
-        let result = single_result_dispatch_return(&clause_node.statements());
-        if result.is_nil() {
-            return None;
-        }
-
-        if clause_node.kind() == SyntaxKind::DefaultClause {
-            if index != clause_nodes.len() - 1 || dispatch.fallback.is_some() {
-                return None;
+    fn add_if(&mut self, mut node: Node, can_have_else: bool) -> bool {
+        loop {
+            let result = returned_by(node.then_statement());
+            if node.kind() != SyntaxKind::IfStatement || result.is_nil() {
+                return false;
             }
-            dispatch.fallback = result;
-            continue;
-        }
-        let clause_expression = clause_node.expression();
-        if clause_expression.is_nil() {
-            return None;
-        }
-        dispatch.branches.push(ResultDispatchBranch {
-            condition: new_dispatch_condition(
-                DispatchConditionKind::SwitchCase,
-                clause_node,
-                statement_expression,
-                clause_expression,
-            ),
-            result,
-        });
-    }
-    if dispatch.branches.is_empty() {
-        return None;
-    }
-    Some(dispatch)
-}
-
-fn parse_result_dispatch_conditional(node: Node) -> Option<ResultDispatchSyntax> {
-    let node = unwrap_result_dispatch_expression(node);
-    if node.is_nil() || node.kind() != SyntaxKind::ConditionalExpression {
-        return None;
-    }
-
-    let mut dispatch = ResultDispatchSyntax::default();
-    let mut current = node;
-    while current.is_some() && current.kind() == SyntaxKind::ConditionalExpression {
-        let condition = current.condition();
-        let conditional_when_true = current.when_true();
-        let conditional_when_false = current.when_false();
-        if condition.is_nil() || conditional_when_true.is_nil() || conditional_when_false.is_nil() {
-            return None;
-        }
-        let when_true = unwrap_result_dispatch_expression(conditional_when_true);
-        if when_true.is_nil() || when_true.kind() == SyntaxKind::ConditionalExpression {
-            return None;
-        }
-        dispatch.branches.push(ResultDispatchBranch {
-            condition: new_dispatch_condition(
-                DispatchConditionKind::Predicate,
-                condition,
-                condition,
-                Node::NIL,
-            ),
-            result: conditional_when_true,
-        });
-
-        let when_false = unwrap_result_dispatch_expression(conditional_when_false);
-        if when_false.is_some() && when_false.kind() == SyntaxKind::ConditionalExpression {
-            current = when_false;
-            continue;
-        }
-        dispatch.fallback = conditional_when_false;
-        current = Node::NIL;
-    }
-    if dispatch.branches.is_empty() || dispatch.fallback.is_nil() {
-        return None;
-    }
-    Some(dispatch)
-}
-
-fn parse_result_dispatch_if_else(node: Node) -> Option<ResultDispatchSyntax> {
-    if node.is_nil() || node.kind() != SyntaxKind::IfStatement {
-        return None;
-    }
-    let mut dispatch = ResultDispatchSyntax::default();
-    let mut current = node;
-    while current.is_some() && current.kind() == SyntaxKind::IfStatement {
-        let statement_expression = current.expression();
-        let then_statement = current.then_statement();
-        let else_statement = current.else_statement();
-        if statement_expression.is_nil() || then_statement.is_nil() {
-            return None;
-        }
-        let result = single_result_dispatch_embedded_return(then_statement);
-        if result.is_nil() {
-            return None;
-        }
-        dispatch.branches.push(ResultDispatchBranch {
-            condition: new_dispatch_condition(
-                DispatchConditionKind::Predicate,
-                statement_expression,
-                statement_expression,
-                Node::NIL,
-            ),
-            result,
-        });
-
-        if else_statement.is_nil() {
-            current = Node::NIL;
-            continue;
-        }
-        if else_statement.kind() == SyntaxKind::IfStatement {
-            current = else_statement;
-            continue;
-        }
-        dispatch.fallback = single_result_dispatch_embedded_return(else_statement);
-        if dispatch.fallback.is_nil() {
-            return None;
-        }
-        current = Node::NIL;
-    }
-    if dispatch.branches.is_empty() {
-        return None;
-    }
-    Some(dispatch)
-}
-
-fn parse_result_dispatch_sequential_ifs(statements: &[Node]) -> Option<ResultDispatchSyntax> {
-    if statements.is_empty() {
-        return None;
-    }
-    let mut dispatch = ResultDispatchSyntax::default();
-    let mut branch_statements = statements;
-    let last = statements[statements.len() - 1];
-    if last.is_some() && last.kind() == SyntaxKind::ReturnStatement {
-        let returned_expression = last.expression();
-        if returned_expression.is_nil() {
-            return None;
-        }
-        dispatch.fallback = returned_expression;
-        branch_statements = &statements[..statements.len() - 1];
-    }
-    if branch_statements.is_empty() {
-        return None;
-    }
-
-    for node in branch_statements.iter().copied() {
-        if node.is_nil() || node.kind() != SyntaxKind::IfStatement {
-            return None;
-        }
-        let statement_expression = node.expression();
-        let then_statement = node.then_statement();
-        if statement_expression.is_nil()
-            || then_statement.is_nil()
-            || node.else_statement().is_some()
-        {
-            return None;
-        }
-        let result = single_result_dispatch_embedded_return(then_statement);
-        if result.is_nil() {
-            return None;
-        }
-        dispatch.branches.push(ResultDispatchBranch {
-            condition: new_dispatch_condition(
-                DispatchConditionKind::Predicate,
-                statement_expression,
-                statement_expression,
-                Node::NIL,
-            ),
-            result,
-        });
-    }
-    Some(dispatch)
-}
-
-fn new_dispatch_condition(
-    kind: DispatchConditionKind,
-    source: Node,
-    subject: Node,
-    value: Node,
-) -> DispatchCondition {
-    let mut condition = DispatchCondition {
-        kind,
-        source,
-        subject,
-        value,
-        tag_subject: Node::NIL,
-        tag_value: Node::NIL,
-    };
-    (condition.tag_subject, condition.tag_value) = dispatch_condition_tag_nodes(condition);
-    condition
-}
-
-fn dispatch_condition_tag_nodes(condition: DispatchCondition) -> (Node, Node) {
-    match condition.kind {
-        DispatchConditionKind::Predicate => parse_tag_match(condition.subject),
-        DispatchConditionKind::SwitchCase => {
-            let (subject, ok) = dispatch_tag_subject(condition.subject);
-            if ok {
-                return (subject, condition.value);
+            self.add_test(node.expression(), result);
+            node = node.else_statement();
+            if node.is_nil() || !can_have_else {
+                return node.is_nil();
             }
-            (Node::NIL, Node::NIL)
+            if node.kind() != SyntaxKind::IfStatement {
+                self.fallback = returned_by(node);
+                return self.fallback.is_some();
+            }
         }
+    }
+
+    fn add_switch(&mut self, node: Node) -> bool {
+        let clauses = node.case_block().clauses().nodes();
+        for (i, clause) in clauses.iter().enumerate() {
+            let result = only_return(&clause.statements());
+            if result.is_nil() {
+                return false;
+            }
+            if clause.kind() == SyntaxKind::DefaultClause {
+                self.fallback = result;
+                if i != clauses.len() - 1 {
+                    return false;
+                }
+                continue;
+            }
+            let (subject, value) = (node.expression(), clause.expression());
+            let tag_subject = tagged(subject);
+            self.branches.push(DispatchBranch {
+                subject,
+                value,
+                tag_subject,
+                tag_value: if tag_subject.is_some() {
+                    value
+                } else {
+                    Node::NIL
+                },
+                result,
+            });
+        }
+        true
     }
 }
 
-/// Go `ParseTagMatch`: decodes a positive equality comparison whose one
-/// operand is a `_tag` property access. It returns the value owning `_tag`
-/// and the expression compared with it, independent of operand order.
+// Go: typeparser/returning_dispatch.go ParseTagMatch
+/// `x` and `"A"` of the test `x._tag === "A"`. Nil for another test.
+#[must_use]
 pub fn parse_tag_match(node: Node) -> (Node, Node) {
-    let predicate = unwrap_result_dispatch_expression(node);
-    if predicate.is_nil() || predicate.kind() != SyntaxKind::BinaryExpression {
-        return (Node::NIL, Node::NIL);
-    }
-    let left = predicate.left();
-    let right = predicate.right();
-    let operator_token = predicate.operator_token();
-    if left.is_nil()
-        || right.is_nil()
-        || operator_token.is_nil()
-        || (operator_token.kind() != SyntaxKind::EqualsEqualsToken
-            && operator_token.kind() != SyntaxKind::EqualsEqualsEqualsToken)
-    {
-        return (Node::NIL, Node::NIL);
-    }
-
-    let (subject, ok) = dispatch_tag_subject(left);
-    if ok {
-        return (subject, unwrap_result_dispatch_expression(right));
-    }
-    let (subject, ok) = dispatch_tag_subject(right);
-    if ok {
-        return (subject, unwrap_result_dispatch_expression(left));
+    let test = unwrap_expression(node);
+    if matches!(
+        test.operator_token().kind(),
+        SyntaxKind::EqualsEqualsToken | SyntaxKind::EqualsEqualsEqualsToken
+    ) {
+        for (object, value) in [(test.left(), test.right()), (test.right(), test.left())] {
+            let subject = tagged(object);
+            if subject.is_some() {
+                return (subject, unwrap_expression(value));
+            }
+        }
     }
     (Node::NIL, Node::NIL)
 }
 
-fn dispatch_tag_subject(node: Node) -> (Node, bool) {
-    let node = unwrap_result_dispatch_expression(node);
-    if node.is_nil() || node.kind() != SyntaxKind::PropertyAccessExpression {
-        return (Node::NIL, false);
+/// The `x` of `x._tag`.
+fn tagged(node: Node) -> Node {
+    let node = unwrap_expression(node);
+    if node.kind() == SyntaxKind::PropertyAccessExpression && node.name().text() == "_tag" {
+        unwrap_expression(node.expression())
+    } else {
+        Node::NIL
     }
-    let access_expression = node.expression();
-    let access_name = node.name();
-    if access_expression.is_nil() || access_name.is_nil() || access_name.text() != "_tag" {
-        return (Node::NIL, false);
-    }
-    (unwrap_result_dispatch_expression(access_expression), true)
 }
 
-fn single_result_dispatch_embedded_return(statement: Node) -> Node {
-    if statement.is_nil() {
-        return Node::NIL;
+/// What `return x` or `{ return x }` gives.
+fn returned_by(statement: Node) -> Node {
+    match statement.kind() {
+        SyntaxKind::ReturnStatement => statement.expression(),
+        SyntaxKind::Block => only_return(&statement.statements()),
+        _ => Node::NIL,
     }
-    if statement.kind() == SyntaxKind::ReturnStatement {
-        return statement.expression();
-    }
-    if statement.kind() != SyntaxKind::Block {
-        return Node::NIL;
-    }
-    // PORT: Go `block.Statements == nil` returns nil; the port reads it as
-    // an empty list, which `singleResultDispatchReturn` also rejects.
-    single_result_dispatch_return(&statement.statements())
 }
 
-fn single_result_dispatch_return(statements: &[Node]) -> Node {
-    if statements.len() != 1
-        || statements[0].is_nil()
-        || statements[0].kind() != SyntaxKind::ReturnStatement
-    {
-        return Node::NIL;
+fn only_return(statements: &[Node]) -> Node {
+    match statements {
+        [statement] if statement.kind() == SyntaxKind::ReturnStatement => statement.expression(),
+        _ => Node::NIL,
     }
-    statements[0].expression()
-}
-
-/// Go `unwrapResultDispatchExpression`.
-pub fn unwrap_result_dispatch_expression(mut node: Node) -> Node {
-    while node.is_some() {
-        match node.kind() {
-            SyntaxKind::ParenthesizedExpression
-            | SyntaxKind::SatisfiesExpression
-            | SyntaxKind::AsExpression
-            | SyntaxKind::NonNullExpression
-            | SyntaxKind::TypeAssertionExpression => {
-                node = node.expression();
-            }
-            _ => return node,
-        }
-    }
-    Node::NIL
 }

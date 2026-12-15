@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_fn_implicit_any.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectFnImplicitAny mirrors TypeScript's noImplicitAny behavior for
 /// Effect.fn-family callbacks, which are otherwise
@@ -13,7 +10,8 @@ pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
     name: "effectFnImplicitAny",
     default_severity: Severity::Error,
     codes: &[377062],
-    run: run_effect_fn_implicit_any,
+    only: None,
+    check: Check::File(run_effect_fn_implicit_any),
 };
 
 fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) {

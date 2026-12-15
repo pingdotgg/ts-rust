@@ -1,10 +1,7 @@
 // Go: internal/rules/missing_layer_context.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// MissingLayerContext detects when a Layer has context requirements that are not
 /// handled by the expected type. This happens when assigning a Layer with requirements
@@ -13,7 +10,8 @@ pub static MISSING_LAYER_CONTEXT: Rule = Rule {
     name: "missingLayerContext",
     default_severity: Severity::Error,
     codes: &[377034],
-    run: run_missing_layer_context,
+    only: None,
+    check: Check::File(run_missing_layer_context),
 };
 
 fn run_missing_layer_context(ctx: &mut RuleContext<'_, '_>) {

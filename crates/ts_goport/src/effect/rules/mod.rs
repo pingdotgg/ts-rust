@@ -4,6 +4,31 @@
 //! `super::<file>::<name>`.
 
 use crate::effect::rule::Rule;
+use crate::effect::typeparser::{Step, TypeParser};
+use crate::prelude::*;
+
+/// How one function of the Effect module does the work of a flow step with
+/// less code: the callee gets another name, and a part of a node goes in the
+/// place of the node, such as `x` for `Effect.succeed(x)`.
+#[derive(Clone, Copy)]
+pub struct Renamed {
+    pub method: &'static str,
+    /// The nodes and their parts. Nil ones are not there.
+    pub parts: [(Node, Node); 2],
+}
+
+/// The same when the step becomes a new call: the function and copies of the
+/// arguments. Nil ones are not there.
+#[derive(Clone, Copy)]
+pub struct Replaced {
+    pub method: &'static str,
+    pub arguments: [Node; 2],
+}
+
+pub type FindRenamed = fn(&mut TypeParser<'_>, Step) -> Option<Renamed>;
+pub type FindReplaced = fn(&mut TypeParser<'_>, Step) -> Option<Replaced>;
+
+mod prelude;
 
 pub mod abort_controller_in_effect;
 pub mod acquire_release_disposable;

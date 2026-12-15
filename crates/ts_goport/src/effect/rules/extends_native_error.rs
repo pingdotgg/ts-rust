@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/extends_native_error.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/extends_native_error.go ExtendsNativeError
 pub static EXTENDS_NATIVE_ERROR: Rule = Rule {
     name: "extendsNativeError",
     default_severity: Severity::Off,
     codes: &[377055],
-    run: run_extends_native_error,
+    only: None,
+    check: Check::File(run_extends_native_error),
 };
 
 fn run_extends_native_error(ctx: &mut RuleContext<'_, '_>) {

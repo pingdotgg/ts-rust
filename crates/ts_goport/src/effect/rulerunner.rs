@@ -206,7 +206,7 @@ fn collect_diagnostics(
         if directive_set.is_skip_file(r.name) {
             continue;
         }
-        (r.run)(&mut RuleContext {
+        let mut ctx = RuleContext {
             context: ctx,
             program,
             tp: &mut *tp,
@@ -214,7 +214,8 @@ fn collect_diagnostics(
             options,
             rule: r,
             found: &mut results,
-        });
+        };
+        ctx.run();
     }
     results
 }

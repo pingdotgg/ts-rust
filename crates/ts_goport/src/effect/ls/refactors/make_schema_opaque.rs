@@ -1,14 +1,11 @@
 //! Port of Effect-TS/tsgo `internal/refactors/make_schema_opaque.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::with_kind;
-use crate::effect::typeparser::{EffectMajorVersion, SchemaTypes, find_module_identifier};
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
 
 // Go: refactors/make_schema_opaque.go:13 MakeSchemaOpaque
 pub static MAKE_SCHEMA_OPAQUE: Refactor = Refactor {
+    kind: "makeSchemaOpaque",
     run: run_make_schema_opaque,
 };
 
@@ -29,7 +26,7 @@ pub(crate) struct SchemaVarInfo {
 /// VariableDeclaration whose initializer has a Schema type. Returns None if not found.
 // PORT: Go's unused checker parameter is not ported.
 pub(crate) fn find_schema_variable_declaration(
-    ctx: &mut RefactorContext<'_, '_>,
+    ctx: &mut ActionContext<'_, '_>,
 ) -> Option<SchemaVarInfo> {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
@@ -105,17 +102,7 @@ fn create_typeof_reference(f: &NodeFactory, name: &str) -> Node {
 /// createSchemaPropertyAccess creates: <schemaId>.<ns>.<member> as a property access expression.
 /// Used in ExpressionWithTypeArguments for heritage clauses.
 fn create_schema_property_access(f: &NodeFactory, schema_id: &str, ns: &str, member: &str) -> Node {
-    f.new_property_access_expression(
-        f.new_property_access_expression(
-            f.new_identifier(schema_id),
-            Node::NIL,
-            f.new_identifier(ns),
-            NodeFlags::NONE,
-        ),
-        Node::NIL,
-        f.new_identifier(member),
-        NodeFlags::NONE,
-    )
+    access(f, access(f, f.new_identifier(schema_id), ns), member)
 }
 
 // Go: refactors/make_schema_opaque.go:121 createSchemaQualifiedName
@@ -228,16 +215,16 @@ fn create_opaque_type_decl(
 }
 
 // Go: refactors/make_schema_opaque.go:199 runMakeSchemaOpaque
-fn run_make_schema_opaque(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_make_schema_opaque(ctx: &mut ActionContext<'_, '_>) {
     let Some(info) = find_schema_variable_declaration(ctx) else {
-        return Vec::new();
+        return;
     };
 
     let version = ctx.tp.supported_effect_version();
     let is_v4 = version == EffectMajorVersion::V4;
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Make Schema opaque", |tracker| {
+    ctx.action("Make Schema opaque", &mut |tracker| {
         let schema_id = find_module_identifier(sf, "Schema");
         let orig_name = info.identifier.text().to_string();
         let new_name = orig_name.clone() + "_";
@@ -247,7 +234,7 @@ fn run_make_schema_opaque(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> 
 
         // 1. Rename the original variable identifier (append "_")
         let new_identifier = tracker.node_factory().new_identifier(new_name.as_str());
-        tracker.replace_node(sf, info.identifier, new_identifier, None);
+        tracker.replace(info.identifier, new_identifier);
 
         let f = tracker.node_factory();
 
@@ -354,5 +341,4 @@ fn run_make_schema_opaque(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> 
         // base change tracker's (formatted nodes).
         tracker.insert_nodes_after(sf, info.var_statement, &insert_nodes);
     });
-    with_kind(action, "refactor.rewrite.effect.makeSchemaOpaque")
 }

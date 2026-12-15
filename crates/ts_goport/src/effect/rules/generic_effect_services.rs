@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/generic_effect_services.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// GenericEffectServices detects Effect Service class declarations that have type
 /// parameters (generics), which cannot be properly discriminated at runtime.
@@ -13,7 +10,8 @@ pub static GENERIC_EFFECT_SERVICES: Rule = Rule {
     name: "genericEffectServices",
     default_severity: Severity::Warning,
     codes: &[377043],
-    run: run_generic_effect_services,
+    only: None,
+    check: Check::File(run_generic_effect_services),
 };
 
 fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) {
@@ -41,7 +39,7 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) {
                         .tp
                         .checker
                         .get_type_of_symbol_at_location(class_sym, node);
-                    if class_type.is_some() && ctx.tp.is_context_tag(class_type) {
+                    if class_type.is_some() && ctx.tp.is_of_kind(class_type, EffectKind::Tag) {
                         ctx.report_node(node.name(), diag::Effect_Services_with_type_parameters_are_not_supported_because_they_cannot_be_properly_discriminated_at_runtime_which_may_cause_unexpected_behavior_effect_genericEffectServices, &[]);
                         continue; // skip children
                     }

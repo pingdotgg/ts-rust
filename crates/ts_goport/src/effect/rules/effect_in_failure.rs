@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_in_failure.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectInFailure detects when an Effect type appears in the failure (E) channel
 /// of another Effect. Putting Effect computations in the failure channel is not
@@ -14,7 +11,8 @@ pub static EFFECT_IN_FAILURE: Rule = Rule {
     name: "effectInFailure",
     default_severity: Severity::Warning,
     codes: &[377054],
-    run: run_effect_in_failure,
+    only: None,
+    check: Check::File(run_effect_in_failure),
 };
 
 // Go: rules/effect_in_failure.go stackEntry (local type of the Run closure)

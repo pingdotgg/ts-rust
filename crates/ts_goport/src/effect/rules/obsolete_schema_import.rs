@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/obsolete_schema_import.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules.ObsoleteSchemaImport
 pub static OBSOLETE_SCHEMA_IMPORT: Rule = Rule {
     name: "obsoleteSchemaImport",
     default_severity: Severity::Warning,
     codes: &[377128],
-    run: run_obsolete_schema_import,
+    only: None,
+    check: Check::File(run_obsolete_schema_import),
 };
 
 fn run_obsolete_schema_import(ctx: &mut RuleContext<'_, '_>) {

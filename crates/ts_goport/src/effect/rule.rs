@@ -4,7 +4,7 @@
 use crate::diagnostics::Message;
 use crate::effect::directives::to_category;
 use crate::effect::etscore::{ResolvedEffectPluginOptions, Severity};
-use crate::effect::typeparser::TypeParser;
+use crate::effect::typeparser::{EffectMajorVersion, Step, TypeParser};
 use crate::gostd::Context;
 use crate::prelude::*;
 
@@ -16,7 +16,33 @@ pub struct Rule {
     pub default_severity: Severity,
     /// The codes of the messages the rule reports.
     pub codes: &'static [i32],
-    pub run: fn(&mut RuleContext<'_, '_>),
+    /// The version of Effect that the rule is for. None: each version.
+    pub only: Option<EffectMajorVersion>,
+    pub check: Check,
+}
+
+/// What a rule looks at, and the function that runs for each of them.
+#[derive(Clone, Copy)]
+pub enum Check {
+    File(fn(&mut RuleContext<'_, '_>)),
+    /// The nodes of these kinds, in the order of a Go walk with `ForEachChild`.
+    Nodes(
+        &'static [SyntaxKind],
+        fn(&mut RuleContext<'_, '_>, Node),
+    ),
+    /// The same for a Go walk that keeps the nodes to visit on a stack.
+    Popped(
+        &'static [SyntaxKind],
+        fn(&mut RuleContext<'_, '_>, Node),
+    ),
+    /// The steps of the piping flows, with the ones of `Effect.fn`.
+    /// As `Popped`, but nothing inside a node for which the function gives
+    /// true.
+    Outermost(
+        &'static [SyntaxKind],
+        fn(&mut RuleContext<'_, '_>, Node) -> bool,
+    ),
+    Steps(fn(&mut RuleContext<'_, '_>, Step)),
 }
 
 pub const UNUSED_DIRECTIVE_NAME: &str = "unusedDirective";
@@ -57,6 +83,41 @@ pub struct RuleDiagnostic {
 }
 
 impl RuleContext<'_, '_> {
+    /// Go `rule.Run(ctx)`.
+    pub fn run(&mut self) {
+        if !self.tp.is_for_version(self.rule.only) {
+            return;
+        }
+        let sf = self.source_file;
+        match self.rule.check {
+            Check::File(check) => check(self),
+            Check::Nodes(kinds, check) => {
+                for node in self.tp.nodes_of(sf, kinds) {
+                    check(self, node);
+                }
+            }
+            Check::Popped(kinds, check) => {
+                for node in self.tp.nodes_popped(sf, kinds) {
+                    check(self, node);
+                }
+            }
+            Check::Outermost(kinds, check) => {
+                let mut outer = Node::NIL;
+                for node in self.tp.nodes_popped(sf, kinds) {
+                    let inside = outer.pos() <= node.pos() && node.end() <= outer.end();
+                    if (outer.is_nil() || !inside) && check(self, node) {
+                        outer = node;
+                    }
+                }
+            }
+            Check::Steps(check) => {
+                for step in self.tp.steps(sf) {
+                    check(self, step);
+                }
+            }
+        }
+    }
+
     /// Go `ctx.Checker`.
     pub fn checker(&mut self) -> &mut Checker {
         self.tp.checker

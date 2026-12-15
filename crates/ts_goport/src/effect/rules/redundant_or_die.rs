@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/redundant_or_die.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/redundant_or_die.go RedundantOrDie
 pub static REDUNDANT_OR_DIE: Rule = Rule {
     name: "redundantOrDie",
     default_severity: Severity::Suggestion,
     codes: &[377096, 377097],
-    run: run_redundant_or_die,
+    only: None,
+    check: Check::File(run_redundant_or_die),
 };
 
 fn run_redundant_or_die(ctx: &mut RuleContext<'_, '_>) {
@@ -108,7 +106,7 @@ fn analyze_redundant_or_die_flow_candidate(
     if last_transform.callee().is_nil() {
         return none;
     }
-    if !tp.is_node_reference_to_effect_module_api(last_transform.callee(), member!("orDie")) {
+    if !tp.is_effect_api(last_transform.callee(), member!("orDie")) {
         return none;
     }
 

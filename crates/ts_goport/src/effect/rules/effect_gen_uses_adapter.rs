@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_gen_uses_adapter.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectGenUsesAdapter warns when using the deprecated adapter parameter in Effect.gen.
 pub static EFFECT_GEN_USES_ADAPTER: Rule = Rule {
     name: "effectGenUsesAdapter",
     default_severity: Severity::Warning,
     codes: &[377027],
-    run: run_effect_gen_uses_adapter,
+    only: None,
+    check: Check::File(run_effect_gen_uses_adapter),
 };
 
 fn run_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>) {

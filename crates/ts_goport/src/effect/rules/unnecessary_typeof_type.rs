@@ -1,28 +1,25 @@
 // Go: internal/rules/unnecessary_typeof_type.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static UNNECESSARY_TYPEOF_TYPE: Rule = Rule {
     name: "unnecessaryTypeofType",
     default_severity: Severity::Suggestion,
     codes: &[377090],
-    run: run_unnecessary_typeof_type,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::TypeQuery], |ctx, node| {
+        if let Some(m) = analyze_unnecessary_typeof_type(ctx.tp, ctx.source_file, node) {
+        ctx.report_node(m.at, diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType, &[m.replacement_text]);
+    }
+    }),
 };
 
-fn run_unnecessary_typeof_type(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_unnecessary_typeof_type(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType, &[m.replacement_text]);
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct UnnecessaryTypeofTypeMatch {
-    pub source_file: Node,
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     pub query_node: Node,
     pub inner_entity_name: Node,
     pub replacement_text: &'static str,
@@ -32,23 +29,12 @@ pub struct UnnecessaryTypeofTypeMatch {
 pub fn analyze_unnecessary_typeof_type(
     tp: &mut TypeParser<'_>,
     sf: Node,
-) -> Vec<UnnecessaryTypeofTypeMatch> {
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<UnnecessaryTypeofTypeMatch>,
-        node: Node,
-    ) {
+    node: Node,
+) -> Option<UnnecessaryTypeofTypeMatch> {
             if let Some(m) = analyze_unnecessary_typeof_type_node(tp, sf, node) {
-                matches.push(m);
+                return Some(m);
             }
-        }
-
-    let mut matches = Vec::new();
-    for n in tp.nodes_of(sf, &[SyntaxKind::TypeQuery]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
+    None
 }
 
 // Go: rules/unnecessary_typeof_type.go analyzeUnnecessaryTypeofTypeNode
@@ -103,8 +89,7 @@ fn analyze_unnecessary_typeof_type_node(
     }
 
     Some(UnnecessaryTypeofTypeMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, node),
+        at: node,
         query_node: node,
         inner_entity_name,
         replacement_text: tp.text(&get_text_of_node(inner_entity_name)),

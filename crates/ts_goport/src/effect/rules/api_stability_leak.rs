@@ -6,13 +6,9 @@
 //! its methods take `ctx`, because the session and the rule context both use
 //! the type parser.
 
+use super::prelude::*;
 use super::deterministic_keys::get_package_json_directory;
 use super::stability_api_usage::{resolve_stability_alias, stability_api_module_name};
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
 
 /// ApiStabilityLeak reports exported APIs whose public surface exposes a type
 /// that is marked with a lower stability than the export itself. A stable export
@@ -22,7 +18,8 @@ pub static API_STABILITY_LEAK: Rule = Rule {
     name: "apiStabilityLeak",
     default_severity: Severity::Off,
     codes: &[377137, 377138],
-    run: check_api_stability_leaks,
+    only: None,
+    check: Check::File(check_api_stability_leaks),
 };
 
 // Go: rules/api_stability_leak.go checkApiStabilityLeaks
@@ -342,7 +339,7 @@ fn api_stability_export_display_name(
     if !ok || package_name.is_empty() {
         return name;
     }
-    let directory = get_package_json_directory(ctx.program, ctx.source_file);
+    let directory = get_package_json_directory(ctx.source_file);
     let module_name = stability_api_module_name(
         &package_name,
         &directory,

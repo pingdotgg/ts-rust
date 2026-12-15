@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/try_catch_in_effect_gen.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // TryCatchInEffectGen detects try/catch statements inside Effect generators
 // and suggests using Effect's error handling mechanisms instead.
@@ -12,7 +9,8 @@ pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
     name: "tryCatchInEffectGen",
     default_severity: Severity::Suggestion,
     codes: &[377012],
-    run: run_try_catch_in_effect_gen,
+    only: None,
+    check: Check::File(run_try_catch_in_effect_gen),
 };
 
 fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) {

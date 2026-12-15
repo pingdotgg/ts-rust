@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_error_in_effect_failure.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// GlobalErrorInEffectFailure detects when `new Error(...)` expressions appear inside an Effect
 /// context where the failure channel (E type parameter) contains the global Error type.
@@ -12,7 +9,8 @@ pub static GLOBAL_ERROR_IN_EFFECT_FAILURE: Rule = Rule {
     name: "globalErrorInEffectFailure",
     default_severity: Severity::Warning,
     codes: &[377023],
-    run: run_global_error_in_effect_failure,
+    only: None,
+    check: Check::File(run_global_error_in_effect_failure),
 };
 
 fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) {
@@ -38,7 +36,7 @@ fn check_global_error_in_effect_failure(
     }
 
     // Skip if not a global Error type
-    if !ctx.tp.is_global_error_type(new_expr_type) {
+    if !ctx.tp.is_of_kind(new_expr_type, EffectKind::Error) {
         return;
     }
 
@@ -58,7 +56,7 @@ fn check_global_error_in_effect_failure(
         if tp
             .unroll_union_members(effect_type.e)
             .into_iter()
-            .any(|member| tp.is_global_error_type(member))
+            .any(|member| tp.is_of_kind(member, EffectKind::Error))
         {
             return FindAncestorResult::FIND_ANCESTOR_TRUE;
         }

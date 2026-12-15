@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/missing_pipeable_signature.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/missing_pipeable_signature.go MissingPipeableSignature
 pub static MISSING_PIPEABLE_SIGNATURE: Rule = Rule {
     name: "missingPipeableSignature",
     default_severity: Severity::Off,
     codes: &[377101],
-    run: check_missing_pipeable_signatures,
+    only: None,
+    check: Check::File(check_missing_pipeable_signatures),
 };
 
 // Go: rules/missing_pipeable_signature.go checkMissingPipeableSignatures

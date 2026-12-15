@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/async_function.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/async_function.go AsyncFunction
 pub static ASYNC_FUNCTION: Rule = Rule {
     name: "asyncFunction",
     default_severity: Severity::Off,
     codes: &[377081],
-    run: run_async_function,
+    only: None,
+    check: Check::File(run_async_function),
 };
 
 fn run_async_function(ctx: &mut RuleContext<'_, '_>) {

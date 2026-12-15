@@ -4,13 +4,12 @@
 //!
 //! All 21 refactors are ported, and [`ALL`] has them in Go order.
 
+use crate::effect::ls::prelude::*;
 use std::borrow::Cow;
 
-use crate::effect::ls::refactor::Refactor;
-use crate::effect::ls::rewriter::Tracker;
+use crate::effect::ls::prelude::*;
 use crate::ls::CodeAction;
 use crate::lsp::lsproto;
-use crate::prelude::*;
 
 pub mod async_await_to_fn;
 pub mod async_await_to_fn_try_promise;
@@ -60,19 +59,6 @@ pub static ALL: &[&Refactor] = &[
     &make_schema_opaque_with_ns::MAKE_SCHEMA_OPAQUE_WITH_NS,
     &structural_type_to_schema::STRUCTURAL_TYPE_TO_SCHEMA,
 ];
-
-/// The refactor's answer: `action` with its full LSP kind
-/// (`refactor.rewrite.effect.<name>`), or nothing when the action has no
-/// edits.
-// PORT: Go repeats this tail in each refactor: `if action == nil { return
-// nil }; action.Kind = "..."; return []ls.CodeAction{*action}`.
-pub(crate) fn with_kind(action: Option<CodeAction>, kind: &'static str) -> Vec<CodeAction> {
-    let Some(mut action) = action else {
-        return Vec::new();
-    };
-    action.kind = lsproto::CodeActionKind(Cow::Borrowed(kind));
-    vec![action]
-}
 
 // Go: refactors/async_await_to_gen.go:365 cloneNodeList
 // PORT: Go has it in a group b file (asyncAwaitToGen), and functionToArrow

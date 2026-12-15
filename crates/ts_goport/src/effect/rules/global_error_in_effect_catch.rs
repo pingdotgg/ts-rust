@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_error_in_effect_catch.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// Go `globalErrorCatchApis`: the Effect module APIs that have a catch callback parameter.
 static GLOBAL_ERROR_CATCH_APIS: [ExportMember; 4] = [
@@ -21,7 +18,8 @@ pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
     name: "globalErrorInEffectCatch",
     default_severity: Severity::Warning,
     codes: &[377022],
-    run: run_global_error_in_effect_catch,
+    only: None,
+    check: Check::File(run_global_error_in_effect_catch),
 };
 
 fn run_global_error_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
@@ -101,7 +99,7 @@ fn check_global_error_in_effect_catch(
             continue;
         }
 
-        if ctx.tp.is_global_error_type(return_type) {
+        if ctx.tp.is_of_kind(return_type, EffectKind::Error) {
             let callee_text =
                 get_source_text_of_node_from_source_file(ctx.source_file, callee, false);
             ctx.report_node(callee, diag::The_catch_callback_in_0_returns_the_global_Error_type_Untagged_errors_merge_together_in_the_Effect_error_channel_and_lose_type_level_distinction_a_tagged_error_preserves_that_distinction_and_can_wrap_the_original_error_in_a_cause_property_effect_globalErrorInEffectCatch, &[&callee_text]); return;
@@ -113,7 +111,7 @@ fn check_global_error_in_effect_catch(
 /// isGlobalErrorCatchCallee checks if a node references one of the Effect module catch APIs.
 fn is_global_error_catch_callee(tp: &mut TypeParser<'_>, node: Node) -> bool {
     for name in &GLOBAL_ERROR_CATCH_APIS {
-        if tp.is_node_reference_to_effect_module_api(node, name) {
+        if tp.is_effect_api(node, name) {
             return true;
         }
     }

@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/prefer_schema_over_json.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// PreferSchemaOverJson detects JSON.parse and JSON.stringify call expressions inside
 /// Effect contexts (Effect.try or Effect.gen/Effect.fn) and suggests using Effect Schema instead.
@@ -14,7 +11,8 @@ pub static PREFER_SCHEMA_OVER_JSON: Rule = Rule {
     name: "preferSchemaOverJson",
     default_severity: Severity::Off,
     codes: &[377026],
-    run: run_prefer_schema_over_json,
+    only: None,
+    check: Check::File(run_prefer_schema_over_json),
 };
 
 fn run_prefer_schema_over_json(ctx: &mut RuleContext<'_, '_>) {
@@ -112,7 +110,7 @@ fn check_effect_try_simple(tp: &mut TypeParser<'_>, node: Node, is_v4: bool) -> 
     }
 
     // Check callee is Effect.try
-    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("try")) {
+    if !tp.is_effect_api(node.expression(), member!("try")) {
         return Node::NIL;
     }
 
@@ -137,7 +135,7 @@ fn check_effect_try_object(tp: &mut TypeParser<'_>, node: Node) -> Node {
     }
 
     // Check callee is Effect.try
-    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("try")) {
+    if !tp.is_effect_api(node.expression(), member!("try")) {
         return Node::NIL;
     }
 

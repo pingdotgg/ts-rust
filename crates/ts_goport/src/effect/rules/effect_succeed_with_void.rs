@@ -1,33 +1,28 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_succeed_with_void.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectSucceedWithVoid suggests using Effect.void instead of Effect.succeed(undefined) or Effect.succeed(void 0).
 pub static EFFECT_SUCCEED_WITH_VOID: Rule = Rule {
     name: "effectSucceedWithVoid",
     default_severity: Severity::Suggestion,
     codes: &[377016],
-    run: run_effect_succeed_with_void,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if let Some(m) = analyze_effect_succeed_with_void(ctx.tp, node) {
+        ctx.report_node(m.at, diag::Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect_effectSucceedWithVoid, &[]);
+    }
+    }),
 };
 
-fn run_effect_succeed_with_void(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_effect_succeed_with_void(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect_effectSucceedWithVoid, &[]);
-    }
-}
 
 /// EffectSucceedWithVoidMatch holds the AST nodes needed by both the diagnostic rule
 /// and the quick-fix for the effectSucceedWithVoid pattern.
 #[derive(Clone, Debug)]
 pub struct EffectSucceedWithVoidMatch {
-    /// The source file where the diagnostic should be reported
-    pub source_file: Node,
-    /// The pre-computed error range for this match
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The Effect.succeed(...) call expression (replacement target)
     pub call_node: Node,
     /// The Effect module identifier (e.g., "Effect" in Effect.succeed)
@@ -59,18 +54,10 @@ pub fn is_void_expression(node: Node) -> bool {
 /// that can be replaced with Effect.void.
 pub fn analyze_effect_succeed_with_void(
     tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<EffectSucceedWithVoidMatch> {
-    let mut matches = Vec::new();
-
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<EffectSucceedWithVoidMatch>,
-        n: Node,
-    ) {
+    n: Node,
+) -> Option<EffectSucceedWithVoidMatch> {
             if n.expression().is_some()
-                && tp.is_node_reference_to_effect_module_api(n.expression(), member!("succeed"))
+                && tp.is_effect_api(n.expression(), member!("succeed"))
             {
                 if n.argument_list().is_some() && !n.arguments().is_empty() {
                     let arg = n.arguments().get(0);
@@ -79,18 +66,13 @@ pub fn analyze_effect_succeed_with_void(
                         if n.expression().kind() == SyntaxKind::PropertyAccessExpression {
                             effect_module = n.expression().expression();
                         }
-                        matches.push(EffectSucceedWithVoidMatch {
-                            source_file: sf,
-                            location: get_error_range_for_node(sf, n),
+                        return Some(EffectSucceedWithVoidMatch {
+                            at: n,
                             call_node: n,
                             effect_module_node: effect_module,
                         });
                     }
                 }
             }
-        }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
+    None
 }

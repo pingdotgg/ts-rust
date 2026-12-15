@@ -1,268 +1,141 @@
-//! Port of Effect-TS/tsgo `internal/rules/prefer_typed_schema_decoder.go`.
+// Go: internal/rules/prefer_typed_schema_decoder.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// PORT: Go keeps a `map[string]string` and ranges over it in random order.
-// A callee references at most one of these exports, and the match returns
-// on the first hit, so the order does not change the output.
-// Go: rules/prefer_typed_schema_decoder.go typedSchemaDecoders
-static TYPED_SCHEMA_DECODERS: [(ExportMember, &str); 6] = [
-    (ExportMember::new("decodeUnknownEffect"), "decodeEffect"),
-    (ExportMember::new("decodeUnknownSync"), "decodeSync"),
-    (ExportMember::new("decodeUnknownExit"), "decodeExit"),
-    (ExportMember::new("decodeUnknownOption"), "decodeOption"),
-    (ExportMember::new("decodeUnknownResult"), "decodeResult"),
-    (ExportMember::new("decodeUnknownPromise"), "decodePromise"),
+static DECODERS: [ExportMember; 6] = [
+    ExportMember::new("decodeUnknownEffect"),
+    ExportMember::new("decodeUnknownSync"),
+    ExportMember::new("decodeUnknownExit"),
+    ExportMember::new("decodeUnknownOption"),
+    ExportMember::new("decodeUnknownResult"),
+    ExportMember::new("decodeUnknownPromise"),
 ];
 
-/// PreferTypedSchemaDecoder suggests typed Schema decoders when the input is
-/// statically assignable to the schema's Encoded type.
-// Go: rules/prefer_typed_schema_decoder.go PreferTypedSchemaDecoder
+/// PreferTypedSchemaDecoder suggests the typed decoder when the input already
+/// has the encoded type of the schema.
 pub static PREFER_TYPED_SCHEMA_DECODER: Rule = Rule {
     name: "preferTypedSchemaDecoder",
     default_severity: Severity::Suggestion,
     codes: &[377112],
-    run: run_prefer_typed_schema_decoder,
+    only: Some(EffectMajorVersion::V4),
+    check: Check::File(|ctx| {
+        for (node, unknown) in typed_inputs(ctx.tp, ctx.source_file) {
+            ctx.report_node(node, diag::This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_checking_instead_of_discarding_the_input_type_through_1_effect_preferTypedSchemaDecoder, &[&typed_name(unknown), unknown]);
+        }
+    }),
 };
 
-fn run_prefer_typed_schema_decoder(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_prefer_typed_schema_decoder(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_checking_instead_of_discarding_the_input_type_through_1_effect_preferTypedSchemaDecoder, &[m.typed_name, m.unknown_name]);
-    }
+/// `decodeUnknownSync` and `decodeSync` do the same.
+#[must_use]
+pub fn typed_name(unknown: &str) -> String {
+    unknown.replace("Unknown", "")
 }
 
-// Go: rules/prefer_typed_schema_decoder.go PreferTypedSchemaDecoderMatch
-#[derive(Clone, Debug)]
-pub struct PreferTypedSchemaDecoderMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub decoder_name: Node,
-    pub unknown_name: &'static str,
-    pub typed_name: &'static str,
-}
-
-/// AnalyzePreferTypedSchemaDecoder finds unknown-input decoder applications whose
-/// input is statically accepted by the schema's Encoded type.
-// Go: rules/prefer_typed_schema_decoder.go AnalyzePreferTypedSchemaDecoder
-pub fn analyze_prefer_typed_schema_decoder(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<PreferTypedSchemaDecoderMatch> {
-    if tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
-    }
-
-    let mut matches: Vec<PreferTypedSchemaDecoderMatch> = Vec::new();
-    let mut handled_decoder_names: FxHashSet<Node> = FxHashSet::default();
-
-    let flows = tp.piping_flows(sf, false);
-    for flow in flows {
-        let mut input_node = flow.subject_node();
-        let mut input_type = flow.subject_type();
-        for transformation in flow.transformations() {
-            let (callee, schema) = schema_decoder_transformation(transformation);
-            if callee.is_some() && schema.is_some() {
-                if let Some(m) = analyze_typed_schema_decoder_application(
-                    tp, sf, callee, schema, input_node, input_type,
-                ) {
-                    handled_decoder_names.insert(m.decoder_name);
-                    matches.push(m);
-                }
+/// The names of the decoders for unknown inputs that get a typed input.
+pub fn typed_inputs(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, &'static str)> {
+    let mut found: Vec<(Node, &'static str)> = Vec::new();
+    for flow in tp.piping_flows(sf, false) {
+        let (mut input, mut input_type) = (flow.subject_node(), flow.subject_type());
+        for step in flow.transformations() {
+            if let Some(&schema) = step.args().first() {
+                found.extend(typed_input(tp, step.callee(), schema, input, input_type));
             }
-            input_node = Node::NIL;
-            input_type = transformation.out_type();
+            (input, input_type) = (Node::NIL, step.out_type());
         }
     }
-
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<PreferTypedSchemaDecoderMatch>,
-        handled_decoder_names: &mut FxHashSet<Node>,
-        node: Node,
-    ) {
-            if node.argument_list().is_some()
-                && !node.arguments().is_empty()
-                && node.expression().is_some()
-                && node.expression().kind() == SyntaxKind::CallExpression
-            {
-                let factory = node.expression();
-                if factory.argument_list().is_some() && !factory.arguments().is_empty() {
-                    if let Some(m) = analyze_typed_schema_decoder_application(
-                        tp,
-                        sf,
-                        factory.expression(),
-                        factory.arguments().get(0),
-                        node.arguments().get(0),
-                        TypeId::NIL,
-                    ) {
-                        if !handled_decoder_names.contains(&m.decoder_name) {
-                            handled_decoder_names.insert(m.decoder_name);
-                            matches.push(m);
-                        }
-                    }
-                }
-            }
+    for node in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
+        // `decodeUnknownSync(schema)(input)`
+        let made = node.expression();
+        if made.kind() != SyntaxKind::CallExpression
+            || made.arguments().is_empty()
+            || node.arguments().is_empty()
+        {
+            continue;
         }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, &mut handled_decoder_names, n);
+        let (schema, input) = (made.arguments().get(0), node.arguments().get(0));
+        let new = typed_input(tp, made.expression(), schema, input, TypeId::NIL);
+        found.extend(new.filter(|new| found.iter().all(|other| other.0 != new.0)));
     }
-    // PORT: Go `sort.Slice` is not stable; the port sorts stably. Matches
-    // with the same start come from one decoder name node.
-    crate::gostd::slices::stable_sort_by(&mut matches, |a, b| {
-        a.location.pos().cmp(&b.location.pos())
+    crate::gostd::slices::stable_sort_by(&mut found, |a, b| {
+        let start = |node| get_error_range_for_node(sf, node).pos();
+        start(a.0).cmp(&start(b.0))
     });
-
-    matches
+    found
 }
 
-// Go: rules/prefer_typed_schema_decoder.go schemaDecoderTransformation
-fn schema_decoder_transformation(transformation: PipingFlowTransformation) -> (Node, Node) {
-    if transformation.callee().is_nil() || transformation.args().is_empty() {
-        return (Node::NIL, Node::NIL);
-    }
-    (transformation.callee(), transformation.args()[0])
-}
-
-// Go: rules/prefer_typed_schema_decoder.go analyzeTypedSchemaDecoderApplication
-fn analyze_typed_schema_decoder_application(
+fn typed_input(
     tp: &mut TypeParser<'_>,
-    sf: Node,
     callee: Node,
     schema: Node,
-    input_node: Node,
+    input: Node,
     mut input_type: TypeId,
-) -> Option<PreferTypedSchemaDecoderMatch> {
-    let (unknown_name, typed_name) = match_unknown_schema_decoder(tp, callee);
-    if unknown_name.is_empty() {
+) -> Option<(Node, &'static str)> {
+    let decoder = DECODERS.iter().find(|&decoder| {
+        tp.is_schema_api(callee, decoder) || tp.is_schema_parser_api(callee, decoder)
+    })?;
+    let schema = tp.get_type_at_location(schema);
+    let encoded = tp.effect_schema_types(schema)?.e;
+    if encoded.is_nil() {
         return None;
     }
-
-    let schema_at = tp.get_type_at_location(schema);
-    let schema_type = tp.effect_schema_types(schema_at);
-    let Some(schema_type) = schema_type else {
-        return None;
-    };
-    if schema_type.e.is_nil() {
-        return None;
-    }
-    if input_type.is_nil() && input_node.is_some() {
-        input_type = tp.get_type_at_location(input_node);
+    if input_type.is_nil() && input.is_some() {
+        input_type = tp.get_type_at_location(input);
     }
     if input_type.is_nil()
-        || input_type
-            .flags()
-            .intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
-        || contains_unresolved_type_variable(tp.checker, input_type, &mut FxHashMap::default())
+        || input_type.flags().intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
+        || has_type_variable(tp.checker, input_type, &mut FxHashMap::default())
     {
         return None;
     }
-
-    let mut assignable_type = input_type;
-    if input_node.is_some() {
-        let literal = skip_parentheses(input_node);
-        if literal.is_some()
-            && (literal.kind() == SyntaxKind::ObjectLiteralExpression
-                || literal.kind() == SyntaxKind::ArrayLiteralExpression)
-        {
-            assignable_type = tp.checker.check_expression_with_contextual_type(
-                literal,
-                schema_type.e,
-                InferenceContextId::NIL,
-                CheckMode::TYPE_ONLY,
-            );
-        }
+    let literal = skip_parentheses(input);
+    if matches!(
+        literal.kind(),
+        SyntaxKind::ObjectLiteralExpression | SyntaxKind::ArrayLiteralExpression
+    ) {
+        input_type = tp.checker.check_expression_with_contextual_type(
+            literal,
+            encoded,
+            InferenceContextId::NIL,
+            CheckMode::TYPE_ONLY,
+        );
     }
-    if assignable_type.is_nil()
-        || !tp
-            .checker
-            .is_type_assignable_to(assignable_type, schema_type.e)
-    {
+    if input_type.is_nil() || !tp.checker.is_type_assignable_to(input_type, encoded) {
         return None;
     }
-
-    let name_node = schema_decoder_name_node(callee);
-    if name_node.is_nil() {
-        return None;
-    }
-    Some(PreferTypedSchemaDecoderMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, name_node),
-        decoder_name: name_node,
-        unknown_name: tp.text(&unknown_name),
-        typed_name: tp.text(&typed_name),
-    })
+    let name = if callee.kind() == SyntaxKind::Identifier {
+        callee
+    } else {
+        method_of(callee)
+    };
+    name.is_some().then_some((name, decoder.name))
 }
 
-// Go: rules/prefer_typed_schema_decoder.go containsUnresolvedTypeVariable
-fn contains_unresolved_type_variable(
-    c: &mut Checker,
-    t: TypeId,
-    seen: &mut FxHashMap<TypeId, bool>,
-) -> bool {
-    if t.is_nil() || seen.get(&t).copied().unwrap_or(false) {
+fn has_type_variable(c: &mut Checker, t: TypeId, seen: &mut FxHashMap<TypeId, bool>) -> bool {
+    if t.is_nil() || seen.insert(t, true).is_some() {
         return false;
     }
-    seen.insert(t, true);
     let flags = t.flags();
     if flags.intersects(TypeFlags::TYPE_VARIABLE) {
         return true;
     }
+    let mut parts = Vec::new();
     if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-        for part in t.types() {
-            if contains_unresolved_type_variable(c, part, seen) {
-                return true;
-            }
-        }
+        parts.extend(t.types());
     }
     if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-        for arg in c.get_type_arguments(t) {
-            if contains_unresolved_type_variable(c, arg, seen) {
-                return true;
-            }
-        }
+        parts.extend(c.get_type_arguments(t));
+    }
+    if parts.into_iter().any(|part| has_type_variable(c, part, seen)) {
+        return true;
     }
     for property in c.get_properties_of_type_exported(t) {
-        let property_type = c.get_type_of_symbol_exported(property);
-        if contains_unresolved_type_variable(c, property_type, seen) {
+        let property = c.get_type_of_symbol_exported(property);
+        if has_type_variable(c, property, seen) {
             return true;
         }
     }
-    for index_info in c.get_index_infos_of_type(t) {
-        let value_type = index_info.value_type();
-        if contains_unresolved_type_variable(c, value_type, seen) {
-            return true;
-        }
-    }
-    false
-}
-
-// Go: rules/prefer_typed_schema_decoder.go matchUnknownSchemaDecoder
-fn match_unknown_schema_decoder(tp: &mut TypeParser<'_>, callee: Node) -> (String, String) {
-    for (unknown_name, typed_name) in &TYPED_SCHEMA_DECODERS {
-        if tp.is_node_reference_to_effect_schema_module_api(callee, unknown_name)
-            || tp.is_node_reference_to_effect_schema_parser_module_api(callee, unknown_name)
-        {
-            return (unknown_name.name.to_string(), typed_name.to_string());
-        }
-    }
-    (String::new(), String::new())
-}
-
-// Go: rules/prefer_typed_schema_decoder.go schemaDecoderNameNode
-fn schema_decoder_name_node(callee: Node) -> Node {
-    if callee.is_nil() {
-        return Node::NIL;
-    }
-    if callee.kind() == SyntaxKind::PropertyAccessExpression {
-        return callee.name();
-    }
-    if callee.kind() == SyntaxKind::Identifier {
-        return callee;
-    }
-    Node::NIL
+    let index_infos = c.get_index_infos_of_type(t);
+    index_infos
+        .into_iter()
+        .any(|info| has_type_variable(c, info.value_type(), seen))
 }

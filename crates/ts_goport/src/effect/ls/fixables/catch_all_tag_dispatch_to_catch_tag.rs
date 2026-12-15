@@ -1,135 +1,75 @@
 //! Port of Effect-TS/tsgo `internal/fixables/catch_all_tag_dispatch_to_catch_tag.go`.
 
-use crate::effect::ls::fixable::{Fixable, FixableContext};
-use crate::effect::ls::fixables::effect_module::effect_module_method;
-use crate::effect::ls::rewriter::{PipingFlowTransformationReplacement, Tracker};
-use crate::effect::rules::catch_all_tag_dispatch_to_catch_tag::{
-    CatchAllTagDispatchBranch, CatchAllTagDispatchMatch,
-    analyze_catch_all_tag_dispatch_to_catch_tag,
-};
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
+use crate::effect::rules::catch_all_tag_dispatch_to_catch_tag::catch_all_tag_dispatch;
+use crate::effect::rules::result_dispatch::TagBranch;
 
-// Go: fixables/catch_all_tag_dispatch_to_catch_tag.go:14 CatchAllTagDispatchToCatchTagFix
 pub static CATCH_ALL_TAG_DISPATCH_TO_CATCH_TAG_FIX: Fixable = Fixable {
     error_codes: &[377122],
     fix_ids: &["catchAllTagDispatchToCatchTag_fix"],
-    run: run_catch_all_tag_dispatch_to_catch_tag_fix,
+    fix: Fix::Steps(|ctx, step| {
+        let Some((_, handler)) = catch_all_tag_dispatch(ctx.tp, step) else {
+            return;
+        };
+        if ctx.touches(step.callee()) && handler.can_fix(ctx.tp) {
+            ctx.action(
+                "Replace with Effect.catchTag or Effect.catchTags",
+                &mut |tracker| {
+                    let methods = ["catchTag", "catchTags"];
+                    catch_by_tag(tracker, step, methods, Node::NIL, &handler.branches);
+                },
+            );
+        }
+    }),
 };
 
-// Go: fixables/catch_all_tag_dispatch_to_catch_tag.go:20 runCatchAllTagDispatchToCatchTagFix
-fn run_catch_all_tag_dispatch_to_catch_tag_fix(
-    ctx: &mut FixableContext<'_, '_>,
-) -> Vec<CodeAction> {
-    let sf = ctx.source_file;
-    for m in analyze_catch_all_tag_dispatch_to_catch_tag(ctx.tp, sf) {
-        if !m.can_fix || (!m.location.intersects(ctx.span) && !ctx.span.contained_by(m.location)) {
-            continue;
-        }
-        let action = ctx.new_fix_action(
-            "Replace with Effect.catchTag or Effect.catchTags".to_string(),
-            |tracker| {
-                if let Some((callee, arguments)) =
-                    build_catch_all_tag_dispatch_replacement(tracker, sf, &m)
-                {
-                    tracker.replace_piping_flow_transformation(
-                        sf,
-                        m.transformation,
-                        PipingFlowTransformationReplacement {
-                            callee,
-                            type_arguments: NodeList::NIL,
-                            arguments,
-                        },
-                    );
-                }
-            },
-        );
-        if let Some(action) = action {
-            return vec![action];
-        }
-    }
-    Vec::new()
-}
-
-// Go: fixables/catch_all_tag_dispatch_to_catch_tag.go:38 buildCatchAllTagDispatchReplacement
-// PORT: Go returns `(nil, nil)` for no replacement; Rust returns None. Go's
-// nil tracker check is gone (Rust references are never nil).
-fn build_catch_all_tag_dispatch_replacement(
-    tracker: &Tracker,
-    sf: Node,
-    m: &CatchAllTagDispatchMatch,
-) -> Option<(Node, NodeList)> {
-    if m.callee.is_nil() || m.branches.is_empty() {
-        return None;
-    }
-    let receiver = if m.callee.kind() == SyntaxKind::PropertyAccessExpression {
-        m.callee.expression()
-    } else {
-        Node::NIL
-    };
-    let method_name = if m.branches.len() > 1 {
-        "catchTags"
-    } else {
-        "catchTag"
-    };
-    let callee = effect_module_method(tracker, sf, receiver, method_name);
+/// Lets the step call `methods[0]("A", handler)` for one branch and
+/// `methods[1]({ A: handler, .. })` for more. A given `outer_tag` goes first.
+pub(super) fn catch_by_tag(
+    tracker: &mut Tracker,
+    step: Step,
+    methods: [&str; 2],
+    outer_tag: Node,
+    branches: &[TagBranch],
+) {
+    let method = methods[usize::from(branches.len() > 1)];
+    let callee = tracker.effect_method(step.module(), method);
     let f = tracker.node_factory();
-    if m.branches.len() == 1 {
-        let branch = &m.branches[0];
-        return Some((
-            callee,
-            f.new_node_list(&[
-                f.new_string_literal(branch.tag, TokenFlags::NONE),
-                new_catch_tag_handler(tracker, &m.parameter_name, branch),
-            ]),
-        ));
+    let quoted = |tag| f.new_string_literal(tag, TokenFlags::NONE);
+    let handler = |branch: &TagBranch| {
+        let names = branch.parameters.iter().filter(|name| !name.is_empty());
+        let (nil, none) = (Node::NIL, ModifierList::NIL);
+        let parameters: Vec<Node> = names
+            .map(|name| {
+                let name = f.new_identifier(*name);
+                f.new_parameter_declaration(none, nil, name, nil, nil, nil)
+            })
+            .collect();
+        arrow(f, &parameters, f.deep_clone_node(branch.result))
+    };
+    let mut arguments = Vec::new();
+    if outer_tag.is_some() {
+        arguments.push(f.deep_clone_node(outer_tag));
     }
-    let mut properties = Vec::with_capacity(m.branches.len());
-    for branch in &m.branches {
-        let name = if is_identifier_text(&branch.tag, LanguageVariant::STANDARD) {
-            f.new_identifier(branch.tag)
-        } else {
-            f.new_string_literal(branch.tag, TokenFlags::NONE)
-        };
-        properties.push(f.new_property_assignment(
-            ModifierList::NIL,
-            name,
-            Node::NIL,
-            Node::NIL,
-            new_catch_tag_handler(tracker, &m.parameter_name, branch),
-        ));
+    if let [branch] = branches {
+        arguments.extend([quoted(branch.tag), handler(branch)]);
+    } else {
+        let properties: Vec<Node> = branches
+            .iter()
+            .map(|branch| {
+                let is_name =
+                    outer_tag.is_nil() && is_identifier_text(branch.tag, LanguageVariant::STANDARD);
+                let name = if is_name {
+                    f.new_identifier(branch.tag)
+                } else {
+                    quoted(branch.tag)
+                };
+                let (nil, none) = (Node::NIL, ModifierList::NIL);
+                f.new_property_assignment(none, name, nil, nil, handler(branch))
+            })
+            .collect();
+        let properties = f.new_node_list(&properties);
+        arguments.push(f.new_object_literal_expression(properties, false));
     }
-    Some((
-        callee,
-        f.new_node_list(&[f.new_object_literal_expression(f.new_node_list(&properties), false)]),
-    ))
-}
-
-// Go: fixables/catch_all_tag_dispatch_to_catch_tag.go:66 newCatchTagHandler
-fn new_catch_tag_handler(
-    tracker: &Tracker,
-    parameter_name: &str,
-    branch: &CatchAllTagDispatchBranch,
-) -> Node {
-    let f = tracker.node_factory();
-    let mut parameters = Vec::new();
-    if branch.uses_parameter {
-        parameters.push(f.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            f.new_identifier(parameter_name),
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        ));
-    }
-    f.new_arrow_function(
-        ModifierList::NIL,
-        NodeList::NIL,
-        f.new_node_list(&parameters),
-        Node::NIL,
-        Node::NIL,
-        f.new_token(SyntaxKind::EqualsGreaterThanToken),
-        f.deep_clone_node(branch.result),
-    )
+    tracker.replace_step(step, callee, &arguments);
 }

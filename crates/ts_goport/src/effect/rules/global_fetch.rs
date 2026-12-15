@@ -1,16 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_fetch.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static GLOBAL_FETCH: Rule = Rule {
     name: "globalFetch",
     default_severity: Severity::Off,
     codes: &[377061],
-    run: run_global_fetch_rule,
+    only: None,
+    check: Check::File(run_global_fetch_rule),
 };
 
 fn run_global_fetch_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -21,7 +19,8 @@ pub static GLOBAL_FETCH_IN_EFFECT: Rule = Rule {
     name: "globalFetchInEffect",
     default_severity: Severity::Off,
     codes: &[377063],
-    run: run_global_fetch_in_effect,
+    only: None,
+    check: Check::File(run_global_fetch_in_effect),
 };
 
 fn run_global_fetch_in_effect(ctx: &mut RuleContext<'_, '_>) {

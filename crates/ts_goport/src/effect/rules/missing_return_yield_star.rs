@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/missing_return_yield_star.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules.MissingReturnYieldStar
 /// MissingReturnYieldStar suggests "return yield*" for Effects that never succeed.
@@ -12,24 +9,22 @@ pub static MISSING_RETURN_YIELD_STAR: Rule = Rule {
     name: "missingReturnYieldStar",
     default_severity: Severity::Error,
     codes: &[377006],
-    run: run_missing_return_yield_star,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::ExpressionStatement], |ctx, node| {
+        if let Some(m) = analyze_missing_return_yield_star(ctx.tp, node) {
+        ctx.report_node(m.at, diag::This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_for_type_narrowing_and_tooling_support_effect_missingReturnYieldStar, &[]);
+    }
+    }),
 };
 
-fn run_missing_return_yield_star(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_missing_return_yield_star(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_for_type_narrowing_and_tooling_support_effect_missingReturnYieldStar, &[]);
-    }
-}
 
 // Go: rules.MissingReturnYieldStarMatch
 /// MissingReturnYieldStarMatch holds the AST nodes needed by both the diagnostic rule
 /// and the quick-fix for the missingReturnYieldStar pattern.
 #[derive(Clone)]
 pub struct MissingReturnYieldStarMatch {
-    /// The source file where the diagnostic should be reported
-    pub source_file: Node,
-    /// The pre-computed error range for this match
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The yield* expression node (for diagnostic location)
     pub yield_node: Node,
     /// The expression statement node (for quickfix replacement)
@@ -41,22 +36,8 @@ pub struct MissingReturnYieldStarMatch {
 /// where the yielded Effect never succeeds, suggesting "return yield*" instead.
 pub fn analyze_missing_return_yield_star(
     tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<MissingReturnYieldStarMatch> {
-    let mut matches = Vec::new();
-    for n in tp.nodes_of(sf, &[SyntaxKind::ExpressionStatement]) {
-        visit(tp, sf, &mut matches, n);
-    }
-
-    matches
-}
-
-fn visit(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    matches: &mut Vec<MissingReturnYieldStarMatch>,
     n: Node,
-) {
+) -> Option<MissingReturnYieldStarMatch> {
         let expr = n.expression();
         let unwrapped = skip_outer_expressions(expr, OuterExpressionKinds::OEK_ALL);
         if unwrapped.is_some() && unwrapped.kind() == SyntaxKind::YieldExpression {
@@ -64,15 +45,16 @@ fn visit(
                 && unwrapped.expression().is_some()
                 && should_report_missing_return_yield_star(tp, n, unwrapped, unwrapped.expression())
             {
-                matches.push(MissingReturnYieldStarMatch {
-                    source_file: sf,
-                    location: get_error_range_for_node(sf, unwrapped),
+                return Some(MissingReturnYieldStarMatch {
+                    at: unwrapped,
                     yield_node: unwrapped,
                     expr_stmt_node: n,
                 });
             }
         }
-    }
+    None
+}
+
 
 // Go: rules.shouldReportMissingReturnYieldStar
 // PORT: Go also returns false for a nil checker; the type parser always has one.

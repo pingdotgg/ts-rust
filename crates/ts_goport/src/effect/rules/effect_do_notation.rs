@@ -1,17 +1,15 @@
 // Go: internal/rules/effect_do_notation.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectDoNotation suggests using Effect.gen or Effect.fn instead of Effect.Do.
 pub static EFFECT_DO_NOTATION: Rule = Rule {
     name: "effectDoNotation",
     default_severity: Severity::Off,
     codes: &[377085],
-    run: run_effect_do_notation,
+    only: None,
+    check: Check::File(run_effect_do_notation),
 };
 
 fn run_effect_do_notation(ctx: &mut RuleContext<'_, '_>) {
@@ -34,7 +32,7 @@ pub fn analyze_effect_do_notation(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Effe
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order. A match is not walked into.
     tp.node_order(sf).walk_preorder(|n| {
-        if tp.is_node_reference_to_effect_module_api(n, member!("Do")) {
+        if tp.is_effect_api(n, member!("Do")) {
             matches.push(EffectDoNotationMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, n),

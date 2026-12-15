@@ -1,11 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/outdated_api.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
 
+use super::prelude::*;
 use super::outdated_api_db::MIGRATION_HINTS;
 
 /// Go `OutdatedApi`: detects usage of Effect v3 APIs in projects targeting
@@ -14,7 +10,8 @@ pub static OUTDATED_API: Rule = Rule {
     name: "outdatedApi",
     default_severity: Severity::Warning,
     codes: &[377052, 377053],
-    run: run_outdated_api,
+    only: None,
+    check: Check::File(run_outdated_api),
 };
 
 // Go: OutdatedApi.Run
@@ -109,7 +106,7 @@ fn check_outdated_api_property_access(
     }
 
     // Verify the expression references the Effect module
-    if !tp.is_expression_effect_module(expr) {
+    if !tp.is_in_module(expr, &EFFECT) {
         return None;
     }
 

@@ -1,90 +1,37 @@
-//! Port of Effect-TS/tsgo `internal/rules/redundant_schema_tag_identifier.go`.
+// Go: internal/rules/redundant_schema_tag_identifier.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
+/// RedundantSchemaTagIdentifier detects an identifier of a tagged Schema class
+/// that is equal to its tag.
 pub static REDUNDANT_SCHEMA_TAG_IDENTIFIER: Rule = Rule {
     name: "redundantSchemaTagIdentifier",
     default_severity: Severity::Suggestion,
     codes: &[377045],
-    run: run_redundant_schema_tag_identifier,
+    only: None,
+    check: Check::Popped(&[SyntaxKind::ClassDeclaration], |ctx, class| {
+        let key = redundant_identifier(ctx.tp, class);
+        if key.is_some() {
+            ctx.report_node(key, diag::Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier, &[key.text()]);
+        }
+    }),
 };
 
-fn run_redundant_schema_tag_identifier(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_redundant_schema_tag_identifier(ctx.tp, ctx.source_file) {
-        if m.key_string_literal.kind() != SyntaxKind::StringLiteral {
-            continue;
-        }
-        ctx.report(m.location, diag::Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier, &[&m.key_string_literal.text()]);
+/// The identifier of the class. Nil when it is no redundant one.
+pub fn redundant_identifier(tp: &mut TypeParser<'_>, class: Node) -> Node {
+    if class.name().is_nil() {
+        return Node::NIL;
     }
-}
-
-// RedundantSchemaTagIdentifierMatch holds the AST nodes needed by both the diagnostic rule
-// and the quick-fix for the redundantSchemaTagIdentifier pattern.
-#[derive(Clone, Debug)]
-pub struct RedundantSchemaTagIdentifierMatch {
-    pub source_file: Node,
-    /// Pre-computed error range for the diagnostic (on KeyStringLiteral)
-    pub location: TextRange,
-    /// The redundant identifier string literal in the inner call
-    pub key_string_literal: Node,
-}
-
-// AnalyzeRedundantSchemaTagIdentifier finds all class declarations where the identifier
-// string literal equals the tag value in Schema.TaggedClass/TaggedError/TaggedRequest.
-pub fn analyze_redundant_schema_tag_identifier(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<RedundantSchemaTagIdentifierMatch> {
-    let mut matches = Vec::new();
-    for node in tp.nodes_popped(sf, &[SyntaxKind::ClassDeclaration]) {
-
-            if let Some(m) = analyze_redundant_schema_tag_identifier_node(tp, sf, node) {
-                matches.push(m);
-            }
-    }
-
-    matches
-}
-
-fn analyze_redundant_schema_tag_identifier_node(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> Option<RedundantSchemaTagIdentifierMatch> {
-    // Try ExtendsSchemaTaggedClass, then TaggedError, then TaggedRequest (short-circuit on first match)
-    let mut result = tp.extends_schema_tagged_class(node);
-    if result.is_none() {
-        result = tp.extends_schema_tagged_error(node);
-    }
-    if result.is_none() {
-        result = tp.extends_schema_tagged_request(node);
-    }
-    let result = result?;
-
-    // Both key and tag must be present and must be string literals
-    if result.key_string_literal.is_nil() || result.tag_string_literal.is_nil() {
-        return None;
-    }
-    if result.key_string_literal.kind() != SyntaxKind::StringLiteral
-        || result.tag_string_literal.kind() != SyntaxKind::StringLiteral
-    {
-        return None;
-    }
-
-    let key_text = result.key_string_literal.text();
-    let tag_text = result.tag_string_literal.text();
-
-    if key_text != tag_text {
-        return None;
-    }
-
-    Some(RedundantSchemaTagIdentifierMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, result.key_string_literal),
-        key_string_literal: result.key_string_literal,
-    })
+    let makers = [
+        &SCHEMA_TAGGED_CLASS,
+        &SCHEMA_TAGGED_ERROR,
+        &SCHEMA_TAGGED_REQUEST,
+    ];
+    let parent = makers
+        .into_iter()
+        .find_map(|maker| tp.class_parent(class, maker));
+    let same = |parent: &ClassParent| {
+        parent.key.is_some() && parent.tag.is_some() && parent.key.text() == parent.tag.text()
+    };
+    parent.filter(same).map_or(Node::NIL, |parent| parent.key)
 }

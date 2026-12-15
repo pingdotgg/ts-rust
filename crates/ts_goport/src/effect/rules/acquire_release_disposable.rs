@@ -1,302 +1,133 @@
-//! Port of Effect-TS/tsgo `internal/rules/acquire_release_disposable.go`.
+// Go: internal/rules/acquire_release_disposable.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::all_of_map_to_for_each::contains_spread_element;
+use super::prelude::*;
 
-use super::all_of_map_to_for_each::{contains_spread_element, has_call_type_arguments};
-
-// Go: rules.AcquireReleaseDisposable
-/// AcquireReleaseDisposable suggests Effect.acquireDisposable when an
-/// acquireRelease finalizer only invokes the acquired resource's JavaScript
-/// disposal protocol.
+/// AcquireReleaseDisposable suggests using Effect.acquireDisposable when the
+/// release of Effect.acquireRelease only disposes the resource.
 pub static ACQUIRE_RELEASE_DISPOSABLE: Rule = Rule {
     name: "acquireReleaseDisposable",
     default_severity: Severity::Suggestion,
     codes: &[377119],
-    run: run_acquire_release_disposable,
+    only: Some(EffectMajorVersion::V4),
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if is_acquire_release_disposable(ctx.tp, node) {
+            ctx.report_node(node.expression(), diag::Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable, &[]);
+        }
+    }),
 };
 
-fn run_acquire_release_disposable(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_acquire_release_disposable(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable, &[]);
-    }
-}
-
-// Go: rules.AcquireReleaseDisposableMatch
-/// AcquireReleaseDisposableMatch holds the nodes needed by the diagnostic and
-/// its quick fix.
-#[derive(Clone)]
-pub struct AcquireReleaseDisposableMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub call_node: Node,
-    pub effect_module: Node,
-    pub acquire: Node,
-    pub has_type_arguments: bool,
-}
-
-// Go: rules.AnalyzeAcquireReleaseDisposable
-/// AnalyzeAcquireReleaseDisposable finds Effect.acquireRelease calls whose
-/// resulting success type is disposable and whose release callback consists
-/// solely of invoking that resource's disposal protocol.
-// PORT: Go also returns nil for a nil type parser or checker; neither is nil here.
-pub fn analyze_acquire_release_disposable(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<AcquireReleaseDisposableMatch> {
-    if sf.is_nil() || tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
-    }
-
-    let disposable = global_disposable_union(tp.checker);
-    let global_symbol = tp
-        .checker
-        .get_global_symbol_exported("Symbol", SymbolFlags::VALUE, None);
-    if disposable.is_nil() || global_symbol.is_nil() {
-        return Vec::new();
-    }
-
-    let mut matches = Vec::new();
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
-        visit(tp, sf, disposable, global_symbol, &mut matches, n);
-    }
-    matches
-}
-
-fn visit(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    disposable: TypeId,
-    global_symbol: SymbolId,
-    matches: &mut Vec<AcquireReleaseDisposableMatch>,
-    node: Node,
-) {
-    if let Some(m) =
-        analyze_acquire_release_disposable_call(tp, sf, node, disposable, global_symbol)
+pub fn is_acquire_release_disposable(tp: &mut TypeParser<'_>, node: Node) -> bool {
+    let args = node.arguments();
+    if args.len() != 2
+        || node.question_dot_token().is_some()
+        || contains_spread_element(&args)
+        || !tp.is_effect_api(node.expression(), member!("acquireRelease"))
     {
-        matches.push(m);
+        return false;
     }
+    let disposable = global_disposable_union(tp.checker);
+    if disposable.is_nil() {
+        return false;
+    }
+    let t = tp.get_type_at_location(node);
+    tp.strict_effect_type(t)
+        .is_some_and(|result| is_definitely_disposable(tp, result.a, disposable))
+        && is_disposal_release(tp, args[1])
 }
 
-// Go: rules.globalDisposableUnion
 fn global_disposable_union(c: &mut Checker) -> TypeId {
     let mut types = Vec::new();
     for name in ["Disposable", "AsyncDisposable"] {
         let symbol = c.get_global_symbol_exported(name, SymbolFlags::TYPE, None);
-        if symbol.is_nil() {
-            continue;
+        if symbol.is_some() {
+            let t = c.get_declared_type_of_symbol_exported(symbol);
+            if t.is_some() {
+                types.push(t);
+            }
         }
-        let t = c.get_declared_type_of_symbol_exported(symbol);
-        if t.is_some() {
-            types.push(t);
-        }
     }
-    if types.is_empty() {
-        return TypeId::NIL;
+    match *types {
+        [] => TypeId::NIL,
+        [t] => t,
+        _ => c.get_union_type_ex_exported(&types, UnionReduction::NONE),
     }
-    if types.len() == 1 {
-        return types[0];
-    }
-    c.get_union_type_ex_exported(&types, UnionReduction::NONE)
 }
 
-// Go: rules.analyzeAcquireReleaseDisposableCall
-fn analyze_acquire_release_disposable_call(
+fn is_definitely_disposable(
     tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
+    success: TypeId,
     disposable: TypeId,
-    global_symbol: SymbolId,
-) -> Option<AcquireReleaseDisposableMatch> {
-    if node.kind() != SyntaxKind::CallExpression {
-        return None;
-    }
-    let args = node.arguments();
-    if node.expression().is_nil()
-        || node.question_dot_token().is_some()
-        || args.len() != 2
-        || contains_spread_element(&args)
-        || !tp.is_node_reference_to_effect_module_api(node.expression(), member!("acquireRelease"))
-    {
-        return None;
-    }
-
-    let node_type = tp.get_type_at_location(node);
-    let result = tp.strict_effect_type(node_type)?;
-    if !is_definitely_disposable(tp, result.a, disposable) {
-        return None;
-    }
-
-    if !is_disposal_release(tp, args[1], global_symbol) {
-        return None;
-    }
-
-    let mut effect_module = Node::NIL;
-    if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
-        let access = node.expression();
-        if access.question_dot_token().is_nil() {
-            effect_module = access.expression();
-        }
-    }
-
-    Some(AcquireReleaseDisposableMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, node.expression()),
-        call_node: node,
-        effect_module,
-        acquire: args[0],
-        has_type_arguments: has_call_type_arguments(node),
-    })
+) -> bool {
+    let no_value = TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER;
+    success.is_some()
+        && !tp
+            .unroll_union_members(success)
+            .iter()
+            .any(|member| member.is_nil() || member.flags().intersects(no_value))
+        && tp
+            .checker
+            .is_type_assignable_to_exported(success, disposable)
 }
 
-// Go: rules.isDefinitelyDisposable
-fn is_definitely_disposable(tp: &mut TypeParser<'_>, success: TypeId, disposable: TypeId) -> bool {
-    if success.is_nil() || disposable.is_nil() {
-        return false;
-    }
-    for member in tp.unroll_union_members(success) {
-        if member.is_nil()
-            || member
-                .flags()
-                .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
-        {
-            return false;
-        }
-    }
-    tp.checker
-        .is_type_assignable_to_exported(success, disposable)
-}
-
-// Go: rules.isDisposalRelease
-fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node, global_symbol: SymbolId) -> bool {
+/// `node` is `(resource) => Effect.sync(() => resource[Symbol.dispose]())` or
+/// `(resource) => Effect.promise(() => resource[Symbol.asyncDispose]())`.
+fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let Some(release) = parse_lazy_expression(node, LazyExpressionFlags::NONE) else {
         return false;
     };
-    if release.params.is_empty() || release.params.len() > 2 {
-        return false;
-    }
-
-    let resource = release.params[0];
-    if !is_plain_identifier_parameter(resource) {
-        return false;
-    }
-    if release.params.len() == 2 && !is_plain_identifier_parameter(release.params[1]) {
-        return false;
-    }
-    let resource_symbol = tp.get_symbol_at_location(resource.name());
-    if resource_symbol.is_nil() {
-        return false;
-    }
-
-    let call = skip_parentheses(release.expression);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return false;
-    }
-    let wrapper_args = call.arguments();
-    if call.expression().is_nil()
-        || call.question_dot_token().is_some()
-        || wrapper_args.len() != 1
-        || contains_spread_element(&wrapper_args)
+    if !matches!(release.params.len(), 1 | 2)
+        || !release.params.iter().all(|parameter| {
+            is_plain_parameter(parameter) && parameter.question_token().is_nil()
+        })
     {
         return false;
     }
-
-    let wrapper_name =
-        if tp.is_node_reference_to_effect_module_api(call.expression(), member!("sync")) {
-            "sync"
-        } else if tp.is_node_reference_to_effect_module_api(call.expression(), member!("promise")) {
-            "promise"
-        } else {
-            return false;
-        };
-
-    let mut flags = LazyExpressionFlags::THUNK;
-    if wrapper_name == "promise" {
-        flags |= LazyExpressionFlags::ALLOW_ASYNC;
+    let resource = tp.get_symbol_at_location(release.params[0].name());
+    let call = skip_parentheses(release.expression);
+    let args = call.arguments();
+    if resource.is_nil()
+        || args.len() != 1
+        || call.question_dot_token().is_some()
+        || contains_spread_element(&args)
+    {
+        return false;
     }
-    let Some(thunk) = parse_lazy_expression(wrapper_args[0], flags) else {
+    let (flags, protocol) = if tp.is_effect_api(call.expression(), member!("sync")) {
+        (LazyExpressionFlags::THUNK, "dispose")
+    } else if tp.is_effect_api(call.expression(), member!("promise")) {
+        let flags = LazyExpressionFlags::THUNK | LazyExpressionFlags::ALLOW_ASYNC;
+        (flags, "asyncDispose")
+    } else {
         return false;
     };
-    if thunk.expression.is_nil() {
-        return false;
-    }
-
-    let (protocol, ok) =
-        disposal_protocol_call(tp, thunk.expression, resource_symbol, global_symbol);
-    ok && (protocol == "dispose" && wrapper_name == "sync"
-        || protocol == "asyncDispose" && wrapper_name == "promise")
-}
-
-// Go: rules.isPlainIdentifierParameter
-fn is_plain_identifier_parameter(node: Node) -> bool {
-    if node.is_nil()
-        || node.kind() != SyntaxKind::Parameter
-        || node.name().is_nil()
-        || node.name().kind() != SyntaxKind::Identifier
+    let dispose = skip_parentheses(lazy_expression(args[0], flags));
+    let element = dispose.expression();
+    if dispose.kind() != SyntaxKind::CallExpression
+        || dispose.question_dot_token().is_some()
+        || !dispose.type_arguments().is_empty()
+        || !dispose.arguments().is_empty()
+        || element.kind() != SyntaxKind::ElementAccessExpression
+        || element.question_dot_token().is_some()
     {
         return false;
     }
-    node.dot_dot_dot_token().is_nil()
-        && node.question_token().is_nil()
-        && node.initializer().is_nil()
-}
-
-// Go: rules.disposalProtocolCall
-fn disposal_protocol_call(
-    tp: &mut TypeParser<'_>,
-    node: Node,
-    resource_symbol: SymbolId,
-    global_symbol: SymbolId,
-) -> (String, bool) {
-    let node = skip_parentheses(node);
-    if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
-        return (String::new(), false);
-    }
-    if node.question_dot_token().is_some()
-        || !node.type_arguments().is_empty()
-        || !node.arguments().is_empty()
-        || node.expression().is_nil()
-        || node.expression().kind() != SyntaxKind::ElementAccessExpression
-    {
-        return (String::new(), false);
-    }
-
-    let element = node.expression();
-    if element.question_dot_token().is_some()
-        || element.expression().is_nil()
-        || element.argument_expression().is_nil()
-    {
-        return (String::new(), false);
-    }
-    let actual_resource = tp.get_symbol_at_location(skip_parentheses(element.expression()));
-    if actual_resource.is_nil()
+    let disposed = tp.get_symbol_at_location(skip_parentheses(element.expression()));
+    let key = skip_parentheses(element.argument_expression());
+    if disposed.is_nil()
         || tp
             .checker
-            .get_symbol_if_same_reference(actual_resource, resource_symbol)
+            .get_symbol_if_same_reference(disposed, resource)
             .is_nil()
+        || key.kind() != SyntaxKind::PropertyAccessExpression
+        || key.question_dot_token().is_some()
+        || key.name().text() != protocol
     {
-        return (String::new(), false);
+        return false;
     }
-
-    let key = skip_parentheses(element.argument_expression());
-    if key.is_nil() || key.kind() != SyntaxKind::PropertyAccessExpression {
-        return (String::new(), false);
-    }
-    if key.question_dot_token().is_some() || key.expression().is_nil() || key.name().is_nil() {
-        return (String::new(), false);
-    }
-    let access_symbol = tp.get_symbol_at_location(key.expression());
-    let actual_symbol = tp.resolve_to_global_symbol(access_symbol);
-    if actual_symbol.is_nil() || actual_symbol != global_symbol {
-        return (String::new(), false);
-    }
-
-    let protocol = key.name().text().to_string();
-    let ok = protocol == "dispose" || protocol == "asyncDispose";
-    (protocol, ok)
+    let object = tp.get_symbol_at_location(key.expression());
+    let object = tp.resolve_to_global_symbol(object);
+    let checker = &mut tp.checker;
+    object.is_some()
+        && object == checker.get_global_symbol_exported("Symbol", SymbolFlags::VALUE, None)
 }

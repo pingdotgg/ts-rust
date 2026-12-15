@@ -1,103 +1,43 @@
-//! Port of Effect-TS/tsgo `internal/rules/catch_die_to_or_die.go`.
+// Go: internal/rules/catch_die_to_or_die.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// CatchDieToOrDie suggests using Effect.orDie instead of a catch-all
-/// handler that forwards the typed failure unchanged to Effect.die.
+/// CatchDieToOrDie suggests using Effect.orDie when a catch handler only gives
+/// the failure to Effect.die.
 pub static CATCH_DIE_TO_OR_DIE: Rule = Rule {
     name: "catchDieToOrDie",
     default_severity: Severity::Suggestion,
     codes: &[377115],
-    run: run_catch_die_to_or_die,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if catch_die_to_or_die(ctx.tp, step).is_some() {
+            let old = catch_all_member(ctx.tp).name;
+            ctx.report_node(step.callee(), diag::Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_an_identity_forwarding_Effect_die_handler_effect_catchDieToOrDie, &[old]);
+        }
+    }),
 };
 
-fn run_catch_die_to_or_die(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_catch_die_to_or_die(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_an_identity_forwarding_Effect_die_handler_effect_catchDieToOrDie, &[m.catch_method_name]);
+pub fn catch_die_to_or_die(tp: &mut TypeParser<'_>, step: Step) -> Option<Replaced> {
+    let catch = catch_all_member(tp);
+    if !tp.step_calls(step, 1, catch) {
+        return None;
     }
-}
-
-/// CatchDieToOrDieMatch holds the nodes needed by the diagnostic and fix.
-pub struct CatchDieToOrDieMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub transformation: PipingFlowTransformation,
-    pub effect_module: Node,
-    pub catch_method_name: &'static str,
-    pub has_type_arguments: bool,
-}
-
-/// AnalyzeCatchDieToOrDie finds Effect.catch/catchAll transformations whose
-/// handler is Effect.die or forwards its sole argument unchanged to Effect.die.
-// Go: rules/catch_die_to_or_die.go AnalyzeCatchDieToOrDie
-pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchDieToOrDieMatch> {
-    if sf.is_nil() {
-        return Vec::new();
+    let handler = tp.unwrap_identity_forwarder(step.args()[0]).0;
+    if !tp.is_effect_api(handler, member!("die")) {
+        return None;
     }
-
-    let mut matches = Vec::new();
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        let mut input_type = flow.subject_type();
-        for transformation in flow.transformations() {
-            let callee = transformation.callee();
-            let args = &transformation.args();
-            let (method_name, effect_module, ok) = catch_die_method(tp, callee);
-            if ok && args.len() == 1 {
-                let (handler, _, _) = tp.unwrap_identity_forwarder(args[0]);
-                if tp.is_node_reference_to_effect_module_api(handler, member!("die")) {
-                    let input_effect = tp.strict_effect_type(input_type);
-                    if let Some(input_effect) = input_effect
-                        && input_effect.e.is_some()
-                        && !input_effect.e.flags().intersects(TypeFlags::NEVER)
-                    {
-                        matches.push(CatchDieToOrDieMatch {
-                            source_file: sf,
-                            location: get_error_range_for_node(sf, callee),
-                            transformation: transformation,
-                            effect_module,
-                            catch_method_name: tp.text(&method_name),
-                            has_type_arguments: catch_die_has_type_arguments(Some(transformation)),
-                        });
-                    }
-                }
-            }
-
-            input_type = transformation.out_type();
-        }
-    }
-
-    matches
-}
-
-// Go: rules/catch_die_to_or_die.go catchDieMethod
-fn catch_die_method(tp: &mut TypeParser<'_>, callee: Node) -> (String, Node, bool) {
-    if callee.is_nil() {
-        return (String::new(), Node::NIL, false);
-    }
-
-    let mut name = member!("catchAll");
-    if tp.supported_effect_version() == EffectMajorVersion::V4 {
-        name = member!("catch");
-    }
-    if !tp.is_node_reference_to_effect_module_api(callee, name) {
-        return (String::new(), Node::NIL, false);
-    }
-
-    let mut effect_module = Node::NIL;
-    if callee.kind() == SyntaxKind::PropertyAccessExpression {
-        effect_module = callee.expression();
-    }
-    (name.name.to_string(), effect_module, true)
-}
-
-// Go: rules/catch_die_to_or_die.go catchDieHasTypeArguments
-pub fn catch_die_has_type_arguments(transformation: Option<PipingFlowTransformation>) -> bool {
-    transformation.is_some_and(|transformation| {
-        transformation.type_arguments().is_some() && !transformation.type_arguments().nodes().is_empty()
+    let failure = tp.strict_effect_type(step.input_type())?.e;
+    (failure.is_some() && !failure.flags().intersects(TypeFlags::NEVER)).then_some(Replaced {
+        method: "orDie",
+        arguments: Default::default(),
     })
+}
+
+/// The function that handles each failure.
+fn catch_all_member(tp: &mut TypeParser<'_>) -> &'static ExportMember {
+    if tp.supported_effect_version() == EffectMajorVersion::V4 {
+        member!("catch")
+    } else {
+        member!("catchAll")
+    }
 }

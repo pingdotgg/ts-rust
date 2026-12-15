@@ -1,216 +1,116 @@
-//! Port of Effect-TS/tsgo `internal/rules/lazy_effect.go`.
+// Go: internal/rules/lazy_effect.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules/lazy_effect.go LazyEffect
+/// LazyEffect detects exported functions without parameters that return an
+/// Effect, Layer or Stream.
 pub static LAZY_EFFECT: Rule = Rule {
     name: "lazyEffect",
     default_severity: Severity::Suggestion,
     codes: &[377091],
-    run: run_lazy_effect,
+    only: None,
+    check: Check::File(|ctx| {
+        if !ctx.tp.detect_effect_version_string().starts_with("4.") {
+            return;
+        }
+        for statement in ctx.source_file.statements() {
+            check_export(ctx, statement);
+            check_service(ctx, statement);
+        }
+    }),
 };
 
-fn run_lazy_effect(ctx: &mut RuleContext<'_, '_>) {
-    if !ctx.tp.detect_effect_version_string().starts_with("4.") {
+fn check_export(ctx: &mut RuleContext<'_, '_>, statement: Node) {
+    if !has_syntactic_modifier(statement, ModifierFlags::EXPORT) {
         return;
     }
-
-    for stmt in ctx.source_file.statements().iter() {
-        if stmt.is_nil() {
-            continue;
+    let mut names = Vec::new();
+    match statement.kind() {
+        SyntaxKind::FunctionDeclaration if statement.body().is_some() => {
+            names.push(statement.name());
         }
-
-        check_lazy_effect_export(ctx, stmt);
-        check_lazy_effect_interface(ctx, stmt);
-        check_lazy_effect_service(ctx, stmt);
-    }
-}
-
-// Go: rules/lazy_effect.go checkLazyEffectInterface
-fn check_lazy_effect_interface(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
-    if stmt.kind() != SyntaxKind::InterfaceDeclaration
-        || !has_syntactic_modifier(stmt, ModifierFlags::EXPORT)
-        || stmt.name().is_nil()
-    {
-        return;
-    }
-
-    let interface_name = get_text_of_node(stmt.name());
-    for member in stmt.members().iter() {
-        if member.is_nil() || member.name().is_nil() {
-            continue;
-        }
-        if member.kind() != SyntaxKind::PropertySignature
-            && member.kind() != SyntaxKind::MethodSignature
-        {
-            continue;
-        }
-
-        let member_type = ctx.tp.get_type_at_location(member.name());
-        let Some(lazy_type_name) = lazy_effect_like_type_name(ctx.tp, member_type) else {
-            continue;
-        };
-
-        let message_subject = format!(
-            "Interface '{}' member '{}'",
-            interface_name,
-            get_text_of_node(member.name())
-        );
-        let sf = ctx.source_file;
-        ctx.report_node(member.name(), diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect, &[&message_subject, &lazy_type_name]);
-    }
-}
-
-// Go: rules/lazy_effect.go checkLazyEffectExport
-fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
-    if !has_syntactic_modifier(stmt, ModifierFlags::EXPORT) {
-        return;
-    }
-
-    match stmt.kind() {
-        SyntaxKind::FunctionDeclaration => {
-            if stmt.body().is_nil()
-                || stmt.name().is_nil()
-                || stmt.name().kind() != SyntaxKind::Identifier
-            {
-                return;
-            }
-            return lazy_effect_diagnostic_for_exported_declaration(ctx, stmt.name());
-        }
-
         SyntaxKind::VariableStatement => {
-            let decl_list = stmt.declaration_list();
-            if decl_list.is_nil() {
-                return;
-            }
-            for decl in decl_list.declarations().nodes().iter() {
-                if decl.is_nil()
-                    || decl.name().is_nil()
-                    || decl.name().kind() != SyntaxKind::Identifier
+            let declarations = statement.declaration_list().declarations().nodes();
+            names.extend(declarations.iter().map(|declaration| declaration.name()));
+        }
+        SyntaxKind::InterfaceDeclaration if statement.name().is_some() => {
+            let interface = get_text_of_node(statement.name());
+            for member in statement.members() {
+                if member.name().is_some()
+                    && matches!(
+                        member.kind(),
+                        SyntaxKind::PropertySignature | SyntaxKind::MethodSignature
+                    )
                 {
-                    continue;
+                    let t = ctx.tp.get_type_at_location(member.name());
+                    let name = get_text_of_node(member.name());
+                    let subject = format!("Interface '{interface}' member '{name}'");
+                    report_lazy(ctx, member.name(), t, &subject);
                 }
-                lazy_effect_diagnostic_for_exported_declaration(ctx, decl.name());
             }
-            return;
         }
         _ => {}
     }
+    for name in names {
+        if name.kind() == SyntaxKind::Identifier {
+            let t = ctx.tp.get_type_at_location(name);
+            let subject = format!("Exported declaration '{}'", get_text_of_node(name));
+            report_lazy(ctx, name, t, &subject);
+        }
+    }
 }
 
-// Go: rules/lazy_effect.go lazyEffectDiagnosticForExportedDeclaration
-fn lazy_effect_diagnostic_for_exported_declaration(
-    ctx: &mut RuleContext<'_, '_>,
-    name: Node,
-) {
-    let decl_type = ctx.tp.get_type_at_location(name);
-    let Some(lazy_type_name) = lazy_effect_like_type_name(ctx.tp, decl_type) else {
-        return;
-    };
-
-    let message_subject = format!("Exported declaration '{}'", get_text_of_node(name));
-    ctx.report_node(
-        name,
-        diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect,
-        &[&message_subject, lazy_type_name],
-    );
-}
-
-// Go: rules/lazy_effect.go checkLazyEffectService
-fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
-    if stmt.kind() != SyntaxKind::ClassDeclaration
-        || stmt.name().is_nil()
-        || stmt.name().kind() != SyntaxKind::Identifier
+fn check_service(ctx: &mut RuleContext<'_, '_>, class: Node) {
+    let name = class.name();
+    if class.kind() != SyntaxKind::ClassDeclaration
+        || name.kind() != SyntaxKind::Identifier
+        || ctx.tp.class_parent(class, &CONTEXT_SERVICE).is_none()
     {
         return;
     }
-    if ctx.tp.extends_context_service(stmt).is_none() {
-        return;
-    }
-
-    let class_sym = ctx.tp.get_symbol_at_location(stmt.name());
-    if class_sym.is_nil() {
-        return;
-    }
-    let class_type = ctx
-        .tp
-        .checker
-        .get_type_of_symbol_at_location(class_sym, stmt.name());
-    if class_type.is_nil() {
-        return;
-    }
-
-    let Some(service) = ctx.tp.service_type(class_type) else {
+    let t = ctx.tp.type_of_name(name, name);
+    let Some(service) = ctx.tp.service_type(t) else {
         return;
     };
     if service.shape.is_nil() {
         return;
     }
-
-    let service_name = get_text_of_node(stmt.name());
-    for member in ctx
-        .tp
-        .checker
-        .get_properties_of_type_exported(service.shape)
-    {
-        if member.is_nil() {
-            continue;
-        }
-
-        let member_type = ctx
-            .tp
-            .checker
-            .get_type_of_symbol_at_location(member, stmt.name());
-        let Some(lazy_type_name) = lazy_effect_like_type_name(ctx.tp, member_type) else {
-            continue;
-        };
-
-        let message_subject = format!("Service '{}' member '{}'", service_name, member.name());
-        let sf = ctx.source_file;
-        ctx.report_node(stmt.name(), diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect, &[&message_subject, &lazy_type_name]);
+    for member in ctx.tp.checker.get_properties_of_type_exported(service.shape) {
+        let t = ctx.tp.checker.get_type_of_symbol_at_location(member, name);
+        let service = get_text_of_node(name);
+        let subject = format!("Service '{service}' member '{}'", member.name());
+        report_lazy(ctx, name, t, &subject);
     }
 }
 
-/// Go returns `(string, bool)`; `None` is Go's `"", false`.
-// Go: rules/lazy_effect.go lazyEffectLikeTypeName
-fn lazy_effect_like_type_name(tp: &mut TypeParser<'_>, t: TypeId) -> Option<&'static str> {
+/// Reports `name` when `t` is a function without parameters that gives an
+/// Effect, a Layer or a Stream.
+fn report_lazy(ctx: &mut RuleContext<'_, '_>, name: Node, t: TypeId, subject: &str) {
     if t.is_nil() {
-        return None;
+        return;
     }
-
-    let call_signatures = tp
+    let tp = &mut *ctx.tp;
+    let signatures = tp
         .checker
         .get_signatures_of_type_exported(t, SignatureKind::CALL);
-    if call_signatures.len() != 1 {
-        return None;
+    let &[signature] = &*signatures else {
+        return;
+    };
+    if !signature.type_parameters().is_empty() || !signature.parameters().is_empty() {
+        return;
     }
-
-    let sig = call_signatures[0];
-    if !sig.type_parameters().is_empty() {
-        return None;
+    let returned = tp.checker.get_return_type_of_signature_exported(signature);
+    if returned.is_nil() {
+        return;
     }
-    if !sig.parameters().is_empty() {
-        return None;
-    }
-
-    let return_type = tp.checker.get_return_type_of_signature_exported(sig);
-    if return_type.is_nil() {
-        return None;
-    }
-
-    if tp.strict_is_effect_type(return_type) {
-        return Some("Effect");
-    }
-    if tp.layer_type(return_type).is_some() {
-        return Some("Layer");
-    }
-    if tp.stream_type(return_type).is_some() {
-        return Some("Stream");
-    }
-
-    None
+    let lazy = if tp.strict_is_effect_type(returned) {
+        "Effect"
+    } else if tp.layer_type(returned).is_some() {
+        "Layer"
+    } else if tp.stream_type(returned).is_some() {
+        "Stream"
+    } else {
+        return;
+    };
+    ctx.report_node(name, diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect, &[subject, lazy]);
 }

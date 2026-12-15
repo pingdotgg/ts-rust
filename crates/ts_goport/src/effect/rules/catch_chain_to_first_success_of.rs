@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/catch_chain_to_first_success_of.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// CatchChainToFirstSuccessOf suggests firstSuccessOf for equivalent catch fallback chains.
 // Go: rules/catch_chain_to_first_success_of.go CatchChainToFirstSuccessOf
@@ -12,7 +9,8 @@ pub static CATCH_CHAIN_TO_FIRST_SUCCESS_OF: Rule = Rule {
     name: "catchChainToFirstSuccessOf",
     default_severity: Severity::Suggestion,
     codes: &[377107],
-    run: run_catch_chain_to_first_success_of,
+    only: None,
+    check: Check::File(run_catch_chain_to_first_success_of),
 };
 
 fn run_catch_chain_to_first_success_of(ctx: &mut RuleContext<'_, '_>) {
@@ -32,7 +30,7 @@ pub struct CatchChainToFirstSuccessOfMatch {
 // PORT: Go keeps a pointer into the flow's transformations; the port keeps a copy.
 #[derive(Clone)]
 pub struct CatchChainToFirstSuccessOfCandidate {
-    pub transformation: PipingFlowTransformation,
+    pub transformation: Step,
     pub error_type: TypeId,
 }
 
@@ -142,10 +140,10 @@ pub fn analyze_catch_chain_to_first_success_of(
 // PORT: Go returns a zero candidate with `false`; the port returns `None` there.
 fn analyze_catch_chain_to_first_success_of_candidate(
     tp: &mut TypeParser<'_>,
-    transformation: PipingFlowTransformation,
+    transformation: Step,
 ) -> (Option<CatchChainToFirstSuccessOfCandidate>, bool) {
     if transformation.callee().is_nil()
-        || !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("catch"))
+        || !tp.is_effect_api(transformation.callee(), member!("catch"))
         || transformation.args().len() != 1
     {
         return (None, false);

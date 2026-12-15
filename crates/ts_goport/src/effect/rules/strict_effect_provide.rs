@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/strict_effect_provide.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// StrictEffectProvide warns when Effect.provide is called with a Layer argument.
 /// This rule is disabled by default.
@@ -13,7 +10,8 @@ pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
     name: "strictEffectProvide",
     default_severity: Severity::Off,
     codes: &[377032],
-    run: run_strict_effect_provide,
+    only: None,
+    check: Check::File(run_strict_effect_provide),
 };
 
 fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) {
@@ -40,7 +38,7 @@ fn check_effect_provide_with_layer(
     // Check if the expression references Effect.provide
     if !ctx
         .tp
-        .is_node_reference_to_effect_module_api(node.expression(), member!("provide"))
+        .is_effect_api(node.expression(), member!("provide"))
     {
         return;
     }

@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/catch_unfailable_effect.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// Go `catchFunctions`: the Effect module catch functions to check (V3 and V4).
 static CATCH_FUNCTIONS: [ExportMember; 6] = [
@@ -23,7 +20,8 @@ pub static CATCH_UNFAILABLE_EFFECT: Rule = Rule {
     name: "catchUnfailableEffect",
     default_severity: Severity::Suggestion,
     codes: &[377009],
-    run: run_catch_unfailable_effect,
+    only: None,
+    check: Check::File(run_catch_unfailable_effect),
 };
 
 fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) {
@@ -67,7 +65,7 @@ fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) {
 /// isCatchCallee checks if a node references one of the Effect module catch functions.
 fn is_catch_callee(tp: &mut TypeParser<'_>, node: Node) -> bool {
     for name in &CATCH_FUNCTIONS {
-        if tp.is_node_reference_to_effect_module_api(node, name) {
+        if tp.is_effect_api(node, name) {
             return true;
         }
     }

@@ -1,133 +1,63 @@
 // Go: internal/rules/match_effect_to_match.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// MatchEffectToMatch suggests the non-effectful match variant when both
-/// handlers only lift their result with Effect.succeed.
+/// MatchEffectToMatch suggests using Effect.match when both handlers of an
+/// Effect.matchEffect only return Effect.succeed.
 pub static MATCH_EFFECT_TO_MATCH: Rule = Rule {
     name: "matchEffectToMatch",
     default_severity: Severity::Suggestion,
     codes: &[377125],
-    run: run_match_effect_to_match,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if let Some(m) = match_effect_to_match(ctx.tp, step) {
+            let old = if m.method == "match" {
+                "matchEffect"
+            } else {
+                "matchCauseEffect"
+            };
+            ctx.report_node(step.callee(), diag::Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers_effect_matchEffectToMatch, &[m.method, old]);
+        }
+    }),
 };
 
-fn run_match_effect_to_match(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_match_effect_to_match(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers_effect_matchEffectToMatch, &[m.replacement_name, m.match_effect_name]);
-    }
+pub fn match_effect_to_match(tp: &mut TypeParser<'_>, step: Step) -> Option<Renamed> {
+    let method = if tp.step_calls(step, 1, member!("matchEffect")) {
+        "match"
+    } else if tp.step_calls(step, 1, member!("matchCauseEffect")) {
+        "matchCause"
+    } else {
+        return None;
+    };
+    let parts = handler_values(tp, step, [member!("succeed"), member!("succeed")])?;
+    Some(Renamed { method, parts })
 }
 
-#[derive(Clone, Debug)]
-pub struct MatchEffectToMatchMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub callee_node: Node,
-    pub callee_name_node: Node,
-    pub match_effect_name: &'static str,
-    pub replacement_name: &'static str,
-    pub handler_results: [Node; 2],
-    pub succeed_arguments: [Node; 2],
-}
-
-// Go: rules/match_effect_to_match.go AnalyzeMatchEffectToMatch
-pub fn analyze_match_effect_to_match(
+/// What the handlers `onFailure` and `onSuccess` of `step` return, when each is
+/// a call of its constructor: the call and its argument.
+pub fn handler_values(
     tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<MatchEffectToMatchMatch> {
-    if sf.is_nil() {
-        return Vec::new();
+    step: Step,
+    constructors: [&ExportMember; 2],
+) -> Option<[(Node, Node); 2]> {
+    let handlers = ["onFailure", "onSuccess"]
+        .map(|name| object_literal_property_initializer(step.args()[0], name));
+    if handlers.iter().any(|handler| handler.is_nil()) {
+        return None;
     }
-    let mut matches = Vec::new();
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        for transformation in flow.transformations() {
-            if transformation.args().len() != 1 || transformation.callee().is_nil() {
-                continue;
-            }
-            let (match_effect_name, replacement_name) = if tp
-                .is_node_reference_to_effect_module_api(
-                    transformation.callee(),
-                    member!("matchEffect"),
-                ) {
-                ("matchEffect", "match")
-            } else if tp.is_node_reference_to_effect_module_api(
-                transformation.callee(),
-                member!("matchCauseEffect"),
-            ) {
-                ("matchCauseEffect", "matchCause")
-            } else {
-                continue;
-            };
-
-            let on_failure =
-                object_literal_property_initializer(transformation.args()[0], "onFailure");
-            let on_success =
-                object_literal_property_initializer(transformation.args()[0], "onSuccess");
-            if on_failure.is_nil() || on_success.is_nil() {
-                continue;
-            }
-            let (failure_result, failure_argument, ok) =
-                match_effect_constructor_handler(tp, on_failure, member!("succeed"));
-            if !ok {
-                continue;
-            }
-            let (success_result, success_argument, ok) =
-                match_effect_constructor_handler(tp, on_success, member!("succeed"));
-            if !ok {
-                continue;
-            }
-            let mut callee_name = Node::NIL;
-            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
-                callee_name = transformation.callee().name();
-            }
-            matches.push(MatchEffectToMatchMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee()),
-                callee_node: transformation.callee(),
-                callee_name_node: callee_name,
-                match_effect_name: match_effect_name,
-                replacement_name: replacement_name,
-                handler_results: [failure_result, success_result],
-                succeed_arguments: [failure_argument, success_argument],
-            });
+    let mut values = [(Node::NIL, Node::NIL); 2];
+    for i in 0..2 {
+        let returned = lazy_expression(handlers[i], LazyExpressionFlags::NONE);
+        let flow = tp.longest_piping_flow_at(returned, false)?;
+        let last = flow.transformations().len().checked_sub(1)?;
+        let constructor = flow.transformations()[last].callee();
+        if !tp.is_effect_api(constructor, constructors[i]) {
+            return None;
+        }
+        values[i] = (returned, flow.transformation_input_node(last));
+        if values[i].1.is_nil() {
+            return None;
         }
     }
-    matches
-}
-
-// Go: rules/match_effect_to_match.go matchEffectConstructorHandler
-/// The handler's result expression and the argument of its trailing
-/// `Effect.<constructorName>` step, with `ok` false when the handler has
-/// another shape.
-pub fn match_effect_constructor_handler(
-    tp: &mut TypeParser<'_>,
-    node: Node,
-    constructor_name: &ExportMember,
-) -> (Node, Node, bool) {
-    let Some(lazy) = parse_lazy_expression(node, LazyExpressionFlags::NONE) else {
-        return (Node::NIL, Node::NIL, false);
-    };
-    if lazy.expression.is_nil() {
-        return (Node::NIL, Node::NIL, false);
-    }
-    let Some(flow) = tp.longest_piping_flow_at(lazy.expression, false) else {
-        return (Node::NIL, Node::NIL, false);
-    };
-    if flow.transformations().is_empty() {
-        return (Node::NIL, Node::NIL, false);
-    }
-    let last = flow.transformations().len() - 1;
-    let transformation = flow.transformations()[last];
-    if !tp.is_node_reference_to_effect_module_api(transformation.callee(), constructor_name) {
-        return (Node::NIL, Node::NIL, false);
-    }
-    let argument = flow.transformation_input_node(last);
-    if argument.is_nil() {
-        return (Node::NIL, Node::NIL, false);
-    }
-    (lazy.expression, argument, true)
+    Some(values)
 }

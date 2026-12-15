@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/nested_effect_gen_yield.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// NestedEffectGenYield warns when yield* targets a bare nested Effect.gen inside
 /// an existing Effect generator context, since the inner generator can usually be
@@ -14,7 +11,8 @@ pub static NESTED_EFFECT_GEN_YIELD: Rule = Rule {
     name: "nestedEffectGenYield",
     default_severity: Severity::Off,
     codes: &[377083],
-    run: run_nested_effect_gen_yield,
+    only: None,
+    check: Check::File(run_nested_effect_gen_yield),
 };
 
 fn run_nested_effect_gen_yield(ctx: &mut RuleContext<'_, '_>) {

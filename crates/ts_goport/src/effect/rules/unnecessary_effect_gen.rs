@@ -1,145 +1,57 @@
-//! Port of Effect-TS/tsgo `internal/rules/unnecessary_effect_gen.go`.
+// Go: internal/rules/unnecessary_effect_gen.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules.UnnecessaryEffectGen
-/// UnnecessaryEffectGen suggests removing Effect.gen when it contains only a single return statement.
+/// UnnecessaryEffectGen detects an Effect.gen that only yields one effect.
 pub static UNNECESSARY_EFFECT_GEN: Rule = Rule {
     name: "unnecessaryEffectGen",
     default_severity: Severity::Suggestion,
     codes: &[377017],
-    run: run_unnecessary_effect_gen,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if unnecessary_effect_gen(ctx.tp, node).is_some() {
+            ctx.report_node(node, diag::This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen, &[]);
+        }
+    }),
 };
 
-fn run_unnecessary_effect_gen(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_unnecessary_effect_gen(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen, &[]);
-    }
+/// The only effect of an Effect.gen.
+pub struct OnlyYield {
+    pub effect: Node,
+    /// The generator gives the same value as the effect.
+    pub same_value: bool,
+    pub effect_module: Node,
 }
 
-// Go: rules.UnnecessaryEffectGenMatch
-/// UnnecessaryEffectGenMatch holds the AST nodes needed by both the diagnostic rule
-/// and the quick-fix for the unnecessaryEffectGen pattern.
-#[derive(Clone)]
-pub struct UnnecessaryEffectGenMatch {
-    /// The source file where this match was found
-    pub source_file: Node,
-    /// The pre-computed error range for this match
-    pub location: TextRange,
-    /// The Effect.gen(...) call expression (replacement target)
-    pub call_node: Node,
-    /// The expression being yield*-ed (the replacement value)
-    pub yielded_expression: Node,
-    /// Whether the statement had an explicit return
-    pub explicit_return: bool,
-    /// Whether the yielded Effect's success type is void-like
-    pub success_is_void: bool,
-    /// The Effect module identifier (for Effect.asVoid wrapping)
-    pub effect_module_node: Node,
-}
-
-// Go: rules.AnalyzeUnnecessaryEffectGen
-/// AnalyzeUnnecessaryEffectGen finds all Effect.gen calls that contain only a single
-/// yield* statement and can be replaced with the yielded expression directly.
-pub fn analyze_unnecessary_effect_gen(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<UnnecessaryEffectGenMatch> {
-    let mut matches = Vec::new();
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
-}
-
-fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<UnnecessaryEffectGenMatch>, n: Node) {
-        if let Some(m) = analyze_unnecessary_effect_gen_node(tp, sf, n) {
-            matches.push(m);
-        }
-    }
-
-// Go: rules.analyzeUnnecessaryEffectGenNode
-fn analyze_unnecessary_effect_gen_node(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    n: Node,
-) -> Option<UnnecessaryEffectGenMatch> {
-    let gen_result = tp.effect_gen_call(n)?;
-
-    // Must have exactly one argument (just the generator, no options object)
-    if gen_result.call.arguments().len() != 1 {
+pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<OnlyYield> {
+    let generator = tp.effect_gen_call(node)?;
+    let body = generator.body;
+    if generator.call.arguments().len() != 1
+        || body.kind() != SyntaxKind::Block
+        || body.statements().len() != 1
+    {
         return None;
     }
-
-    let body = gen_result.body;
-    if body.is_nil() || body.kind() != SyntaxKind::Block {
+    let statement = body.statements().get(0);
+    let returns = statement.kind() == SyntaxKind::ReturnStatement;
+    let yielded = statement.expression();
+    let effect = yielded.expression();
+    if !returns && statement.kind() != SyntaxKind::ExpressionStatement
+        || yielded.kind() != SyntaxKind::YieldExpression
+        || yielded.asterisk_token().is_nil()
+        || effect.is_nil()
+        || for_each_yield_expression(effect, &mut |inner| inner.asterisk_token().is_some())
+    {
         return None;
     }
-
-    if body.statements().len() != 1 {
-        return None;
-    }
-
-    let stmt = body.statements().get(0);
-
-    let expr;
-    let explicit_return;
-
-    match stmt.kind() {
-        SyntaxKind::ReturnStatement => {
-            expr = stmt.expression();
-            if expr.is_nil() {
-                return None;
-            }
-            explicit_return = true;
-        }
-        SyntaxKind::ExpressionStatement => {
-            expr = stmt.expression();
-            explicit_return = false;
-        }
-        _ => return None,
-    }
-
-    // Must be a yield* expression
-    if expr.kind() != SyntaxKind::YieldExpression {
-        return None;
-    }
-    if expr.asterisk_token().is_nil() || expr.expression().is_nil() {
-        return None;
-    }
-
-    let yielded_expr = expr.expression();
-    if for_each_yield_expression(yielded_expr, &mut is_yield_star_expression) {
-        return None;
-    }
-
-    // Determine if the success type is void-like
-    let mut success_is_void = false;
-    let t = tp.get_type_at_location(yielded_expr);
-    if t.is_some() {
-        if let Some(effect) = tp.effect_type(t)
-            && effect.a.is_some()
-        {
-            success_is_void = effect.a.flags().intersects(TypeFlags::VOID_LIKE);
-        }
-    }
-
-    Some(UnnecessaryEffectGenMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, n),
-        call_node: n,
-        yielded_expression: yielded_expr,
-        explicit_return,
-        success_is_void,
-        effect_module_node: gen_result.effect_module,
+    let t = tp.get_type_at_location(effect);
+    let effect_type = tp.effect_type(t);
+    let is_void = effect_type.is_some_and(|t| {
+        t.a.is_some() && t.a.flags().intersects(TypeFlags::VOID_LIKE)
+    });
+    Some(OnlyYield {
+        effect,
+        same_value: returns || is_void,
+        effect_module: generator.effect_module,
     })
-}
-
-// Go: rules.isYieldStarExpression
-fn is_yield_star_expression(expr: Node) -> bool {
-    expr.asterisk_token().is_some()
 }

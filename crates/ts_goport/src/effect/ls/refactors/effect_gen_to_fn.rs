@@ -1,20 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/refactors/effect_gen_to_fn.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
+use crate::effect::ls::prelude::*;
 use crate::effect::ls::refactors::async_await_to_gen::{
     clone_modifier_tokens, replace_expression_via_statement,
 };
-use crate::effect::ls::refactors::{clone_node_list, with_kind};
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    EffectGenCallResult, TypeParser, get_function_like_body, get_function_like_name,
-};
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::refactors::clone_node_list;
 
 // Go: refactors/effect_gen_to_fn.go:13 EffectGenToFn
 pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
+    kind: "effectGenToFn",
     run: run_effect_gen_to_fn,
 };
 
@@ -30,15 +25,15 @@ struct EffectGenParsed {
 }
 
 // Go: refactors/effect_gen_to_fn.go:27 runEffectGenToFn
-fn run_effect_gen_to_fn(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_effect_gen_to_fn(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain to find a function-like node returning Effect.gen
     let Some(parsed) = find_function_returning_effect_gen(ctx.tp, token) else {
-        return Vec::new();
+        return;
     };
 
     let fn_name = get_function_like_name(parsed.func_node);
@@ -50,10 +45,9 @@ fn run_effect_gen_to_fn(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
     };
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action(&description, |tracker| {
+    ctx.action(&description, &mut |tracker| {
         replace_with_effect_fn(tracker, sf, &parsed, &fn_name);
     });
-    with_kind(action, "refactor.rewrite.effect.effectGenToFn")
 }
 
 // Go: refactors/effect_gen_to_fn.go:50 the Run closure of runEffectGenToFn
@@ -76,10 +70,10 @@ fn replace_with_effect_fn(
 
     match parsed.func_node.kind() {
         SyntaxKind::FunctionDeclaration | SyntaxKind::MethodDeclaration => {
-            tracker.replace_node(sf, parsed.func_node, new_node, None);
+            tracker.replace(parsed.func_node, new_node);
         }
         _ => {
-            replace_expression_via_statement(tracker, sf, parsed.func_node, new_node);
+            replace_expression_via_statement(tracker, parsed.func_node, new_node);
         }
     }
 }
@@ -228,21 +222,14 @@ fn build_effect_gen_to_fn_replacement(
     // no panic here. The printer in the replace call reads its kind, which
     // is Go's nil dereference (`Node::kind`).
     let effect_id = f.deep_clone_node(gen_call.effect_module);
-    let fn_access = f.new_property_access_expression(
-        effect_id,
-        Node::NIL,
-        f.new_identifier("fn"),
-        NodeFlags::NONE,
-    );
+    let fn_access = access(f, effect_id, "fn");
 
     let fn_call_expr = if !fn_name.is_empty() {
         // Effect.fn("name")
-        f.new_call_expression(
+        call(
+            f,
             fn_access,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[f.new_string_literal(fn_name, TokenFlags::NONE)]),
-            NodeFlags::NONE,
+            &[f.new_string_literal(fn_name, TokenFlags::NONE)],
         )
     } else {
         fn_access
@@ -255,13 +242,7 @@ fn build_effect_gen_to_fn_replacement(
     }
 
     // Effect.fn("name")(function*(params) { body }, ...pipeArgs)
-    let effect_fn_call = f.new_call_expression(
-        fn_call_expr,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&args),
-        NodeFlags::NONE,
-    );
+    let effect_fn_call = call(f, fn_call_expr, &args);
 
     // Wrap in appropriate declaration
     build_effect_gen_to_fn_declaration(tracker, node, effect_fn_call)

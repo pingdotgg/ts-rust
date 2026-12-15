@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/unknown_in_effect_catch.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// unknownCatchApis lists the Effect module APIs that have a catch callback parameter.
 static UNKNOWN_CATCH_APIS: [ExportMember; 4] = [
@@ -20,7 +17,8 @@ pub static UNKNOWN_IN_EFFECT_CATCH: Rule = Rule {
     name: "unknownInEffectCatch",
     default_severity: Severity::Warning,
     codes: &[377021],
-    run: run_unknown_in_effect_catch,
+    only: None,
+    check: Check::File(run_unknown_in_effect_catch),
 };
 
 fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
@@ -110,7 +108,7 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) {
 /// isUnknownCatchCallee checks if a node references one of the Effect module catch APIs.
 fn is_unknown_catch_callee(tp: &mut TypeParser<'_>, node: Node) -> bool {
     for name in &UNKNOWN_CATCH_APIS {
-        if tp.is_node_reference_to_effect_module_api(node, name) {
+        if tp.is_effect_api(node, name) {
             return true;
         }
     }

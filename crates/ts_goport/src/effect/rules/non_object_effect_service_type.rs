@@ -1,145 +1,68 @@
-//! Port of Effect-TS/tsgo `internal/rules/non_object_effect_service_type.go`.
+// Go: internal/rules/non_object_effect_service_type.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules.NonObjectEffectServiceType
-/// NonObjectEffectServiceType checks that Effect.Service option properties
-/// (succeed, sync, effect, scoped) do not resolve to primitive types.
-/// V3-only, default severity error.
+/// NonObjectEffectServiceType checks that Effect.Service does not declare a
+/// primitive service type.
 pub static NON_OBJECT_EFFECT_SERVICE_TYPE: Rule = Rule {
     name: "nonObjectEffectServiceType",
     default_severity: Severity::Error,
     codes: &[377048],
-    run: run_non_object_effect_service_type,
+    only: Some(EffectMajorVersion::V3),
+    check: Check::Outermost(&[SyntaxKind::ClassDeclaration], |ctx, class| {
+        let parent = ctx.tp.class_parent(class, &EFFECT_SERVICE);
+        let Some(parent) = parent.filter(|_| class.name().is_some()) else {
+            return false;
+        };
+        let mut found = false;
+        if parent.options.kind() == SyntaxKind::ObjectLiteralExpression {
+            for property in parent.options.properties() {
+                if makes_primitive(ctx.tp, property) {
+                    found = true;
+                    ctx.report_node(property.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
+                }
+            }
+        }
+        found
+    }),
 };
 
-fn run_non_object_effect_service_type(ctx: &mut RuleContext<'_, '_>) {
-    // V3-only rule
-    if ctx.tp.supported_effect_version() != EffectMajorVersion::V3 {
-        return;
+/// The property of the options makes a service with a primitive type.
+fn makes_primitive(tp: &mut TypeParser<'_>, property: Node) -> bool {
+    if property.kind() != SyntaxKind::PropertyAssignment
+        || property.name().kind() != SyntaxKind::Identifier
+    {
+        return false;
     }
-
-    // Stack-based traversal
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = ctx.tp.node_order(ctx.source_file);
-    let mut node_to_visit: Vec<u32> = order.children(0).collect();
-
-    while let Some(i) = node_to_visit.pop() {
-        let node = order.node(i);
-        if node.kind() == SyntaxKind::ClassDeclaration {
-            let reported = ctx.found.len();
-            check_service_property_types(ctx, node);
-            if ctx.found.len() > reported {
-                continue; // skip children
-            }
-        }
-
-        // Enqueue children
-        node_to_visit.extend(order.children(i));
+    let name = get_text_of_node(property.name());
+    if !matches!(&*name, "succeed" | "sync" | "effect" | "scoped") {
+        return false;
     }
-}
-
-// Go: rules.checkServicePropertyTypes
-/// checkServicePropertyTypes checks if a class extending Effect.Service has option
-/// properties that resolve to primitive types.
-fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) {
-    let Some(service_result) = ctx.tp.extends_effect_v3_service(node) else {
-        return;
-    };
-
-    let options = service_result.options;
-    if options.is_nil() || options.kind() != SyntaxKind::ObjectLiteralExpression {
-        return;
+    let value = tp.get_type_at_location(property.initializer());
+    if value.is_nil() {
+        return false;
     }
-
-    for prop in options.properties() {
-        if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
-            continue;
+    match &*name {
+        "succeed" => is_primitive_type(tp, value),
+        "sync" => {
+            let made = tp.return_types(value);
+            made.into_iter().any(|t| t.is_some() && is_primitive_type(tp, t))
         }
-        if prop.name().is_nil() || prop.name().kind() != SyntaxKind::Identifier {
-            continue;
-        }
-
-        let property_name = get_text_of_node(prop.name());
-        let initializer = prop.initializer();
-        if initializer.is_nil() {
-            continue;
-        }
-
-        match property_name.as_str() {
-            "succeed" => {
-                let value_type = ctx.tp.get_type_at_location(initializer);
-                if value_type.is_some() && is_primitive_type(ctx.tp, value_type) {
-                    ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
-                }
+        _ => {
+            if let Some(effect) = tp.effect_type(value) {
+                return is_primitive_type(tp, effect.a);
             }
-
-            "sync" => {
-                let value_type = ctx.tp.get_type_at_location(initializer);
-                if value_type.is_nil() {
-                    continue;
-                }
-                let signatures = ctx
-                    .tp
-                    .checker
-                    .get_signatures_of_type_exported(value_type, SignatureKind::CALL);
-                for sig in signatures {
-                    let return_type = ctx.tp.checker.get_return_type_of_signature_exported(sig);
-                    if return_type.is_some() && is_primitive_type(ctx.tp, return_type) {
-                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
-                        break;
-                    }
-                }
-            }
-
-            "effect" | "scoped" => {
-                let value_type = ctx.tp.get_type_at_location(initializer);
-                if value_type.is_nil() {
-                    continue;
-                }
-
-                // Try direct EffectType parse first
-                if let Some(effect_result) = ctx.tp.effect_type(value_type) {
-                    if is_primitive_type(ctx.tp, effect_result.a) {
-                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
-                    }
-                    continue;
-                }
-
-                // Fall back to call signatures
-                let signatures = ctx
-                    .tp
-                    .checker
-                    .get_signatures_of_type_exported(value_type, SignatureKind::CALL);
-                for sig in signatures {
-                    let return_type = ctx.tp.checker.get_return_type_of_signature_exported(sig);
-                    if return_type.is_nil() {
-                        continue;
-                    }
-                    let effect_return_result = ctx.tp.effect_type(return_type);
-                    if let Some(effect_return_result) = effect_return_result
-                        && is_primitive_type(ctx.tp, effect_return_result.a)
-                    {
-                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
-                        break;
-                    }
-                }
-            }
-
-            _ => {}
+            let made = tp.return_types(value);
+            made.into_iter().any(|t| {
+                let effect = tp.effect_type(t);
+                effect.is_some_and(|effect| is_primitive_type(tp, effect.a))
+            })
         }
     }
 }
 
-// Go: rules.isPrimitiveType
-/// isPrimitiveType checks if a type (or any member of a union type) is a primitive type.
 fn is_primitive_type(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
-    let primitive_flags = TypeFlags::STRING
+    let primitive = TypeFlags::STRING
         | TypeFlags::NUMBER
         | TypeFlags::BOOLEAN
         | TypeFlags::STRING_LITERAL
@@ -147,11 +70,7 @@ fn is_primitive_type(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
         | TypeFlags::BOOLEAN_LITERAL
         | TypeFlags::UNDEFINED
         | TypeFlags::NULL;
-
-    for member in tp.unroll_union_members(t) {
-        if member.flags().intersects(primitive_flags) {
-            return true;
-        }
-    }
-    false
+    tp.unroll_union_members(t)
+        .iter()
+        .any(|member| member.flags().intersects(primitive))
 }

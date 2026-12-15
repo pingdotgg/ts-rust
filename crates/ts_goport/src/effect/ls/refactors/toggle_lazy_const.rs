@@ -1,21 +1,19 @@
 //! Port of Effect-TS/tsgo `internal/refactors/toggle_lazy_const.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::with_kind;
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
 
 // Go: refactors/toggle_lazy_const.go:12 ToggleLazyConst
 pub static TOGGLE_LAZY_CONST: Refactor = Refactor {
+    kind: "toggleLazyConst",
     run: run_toggle_lazy_const,
 };
 
 // Go: refactors/toggle_lazy_const.go:19 runToggleLazyConst
-fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_toggle_lazy_const(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain looking for a VariableDeclaration
@@ -50,7 +48,7 @@ fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
             && initializer.body().is_some()
             && initializer.body().kind() == SyntaxKind::Block
         {
-            return Vec::new();
+            return;
         }
 
         matched_node = vd;
@@ -58,7 +56,7 @@ fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
     }
 
     if matched_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let initializer = matched_node.initializer();
@@ -69,7 +67,7 @@ fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
         if initializer.parameters().is_empty() && initializer.body().is_some() {
             // Unwrap: remove the `() => ` prefix and any trailing content
             let body = initializer.body();
-            let action = ctx.new_refactor_action("Toggle lazy const", |tracker| {
+            ctx.action("Toggle lazy const", &mut |tracker| {
                 // Delete from body.end to initializer.end (trailing content after body)
                 if body.end() != initializer.end() {
                     tracker.delete_range(sf, TextRange::new(body.end(), initializer.end()));
@@ -77,14 +75,13 @@ fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
                 // Delete from initializer.pos to body.pos (the `() => ` prefix)
                 tracker.delete_range(sf, TextRange::new(initializer.pos(), body.pos()));
             });
-            return with_kind(action, "refactor.rewrite.effect.toggleLazyConst");
+            return;
         }
     }
 
     // Wrap: insert `() => ` before the initializer
     let pos = ctx.byte_pos_to_lsp_position(initializer.pos());
-    let action = ctx.new_refactor_action("Toggle lazy const", |tracker| {
+    ctx.action("Toggle lazy const", &mut |tracker| {
         tracker.insert_text(sf, pos, " () =>");
     });
-    with_kind(action, "refactor.rewrite.effect.toggleLazyConst")
 }

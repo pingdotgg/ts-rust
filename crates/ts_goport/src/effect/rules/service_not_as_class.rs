@@ -1,32 +1,28 @@
 //! Port of Effect-TS/tsgo `internal/rules/service_not_as_class.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/service_not_as_class.go ServiceNotAsClass
 pub static SERVICE_NOT_AS_CLASS: Rule = Rule {
     name: "serviceNotAsClass",
     default_severity: Severity::Off,
     codes: &[377056],
-    run: run_service_not_as_class,
+    only: Some(EffectMajorVersion::V4),
+    check: Check::Popped(&[SyntaxKind::VariableDeclaration], |ctx, node| {
+        if let Some(m) = analyze_service_not_as_class(ctx.tp, ctx.source_file, node) {
+        ctx.report_node(m.at, diag::Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shape_such_as_0_effect_serviceNotAsClass, &[m.suggested_usage]);
+    }
+    }),
 };
 
-fn run_service_not_as_class(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_service_not_as_class(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shape_such_as_0_effect_serviceNotAsClass, &[m.suggested_usage]);
-    }
-}
 
 /// ServiceNotAsClassMatch holds the data needed by both the diagnostic and the quickfix.
 // Go: rules/service_not_as_class.go ServiceNotAsClassMatch
 #[derive(Clone, Debug)]
 pub struct ServiceNotAsClassMatch {
-    pub source_file: Node,
-    /// Error range for the call expression
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The full suggested class declaration string for the diagnostic message
     pub suggested_usage: &'static str,
     /// The call expression node (ServiceMap.Service<...>(...) or Context.Service<...>(...))
@@ -51,20 +47,13 @@ pub struct ServiceNotAsClassMatch {
 pub fn analyze_service_not_as_class(
     tp: &mut TypeParser<'_>,
     sf: Node,
-) -> Vec<ServiceNotAsClassMatch> {
-    if tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
-    }
-
-    let mut matches: Vec<ServiceNotAsClassMatch> = Vec::new();
-    for node in tp.nodes_popped(sf, &[SyntaxKind::VariableDeclaration]) {
+    node: Node,
+) -> Option<ServiceNotAsClassMatch> {
 
             if let Some(m) = check_service_not_as_class(tp, sf, node) {
-                matches.push(m);
+                return Some(m);
             }
-    }
-
-    matches
+    None
 }
 
 // Go: rules/service_not_as_class.go checkServiceNotAsClass
@@ -96,7 +85,7 @@ fn check_service_not_as_class(
     }
 
     let mut service_module = "";
-    if tp.is_node_reference_to_effect_context_module_api(call_expr.expression(), member!("Service"))
+    if tp.is_context_api(call_expr.expression(), member!("Service"))
     {
         service_module = "Context";
     }
@@ -150,8 +139,7 @@ fn check_service_not_as_class(
     }
 
     Some(ServiceNotAsClassMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, node.initializer()),
+        at: node.initializer(),
         suggested_usage: tp.text(&suggested_usage),
         call_expr_node: node.initializer(),
         variable_name: tp.text(&variable_name),

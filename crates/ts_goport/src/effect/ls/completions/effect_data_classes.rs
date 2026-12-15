@@ -36,10 +36,9 @@ fn run_effect_data_classes(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsproto::
 
     // Data.TaggedError
     if is_fully_qualified
-        || ctx.tp.is_node_reference_to_effect_data_module_api(
-            data.accessed_object,
-            member!("TaggedError"),
-        )
+        || ctx
+            .tp
+            .is_data_api(data.accessed_object, member!("TaggedError"))
     {
         let insert_text = if is_fully_qualified {
             format!(r#"{data_identifier}.TaggedError("{class_name}")<{{${{0}}}}>{{}}"#)
@@ -57,10 +56,9 @@ fn run_effect_data_classes(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsproto::
 
     // Data.TaggedClass
     if is_fully_qualified
-        || ctx.tp.is_node_reference_to_effect_data_module_api(
-            data.accessed_object,
-            member!("TaggedClass"),
-        )
+        || ctx
+            .tp
+            .is_data_api(data.accessed_object, member!("TaggedClass"))
     {
         let insert_text = if is_fully_qualified {
             format!(r#"{data_identifier}.TaggedClass("{class_name}")<{{${{0}}}}>{{}}"#)

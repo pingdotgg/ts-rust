@@ -33,6 +33,13 @@ go_flags!(LazyExpressionFlags, u8 {
     ALLOW_GENERATOR = 1 << 3;
 });
 
+/// What the function `node` returns when its body is one expression. Nil for
+/// another node. Go: `ParseLazyExpression(node, flags).Expression`.
+#[must_use]
+pub fn lazy_expression(node: Node, flags: LazyExpressionFlags) -> Node {
+    parse_lazy_expression(node, flags).map_or(Node::NIL, |lazy| lazy.expression)
+}
+
 /// ParseLazyExpression parses an arrow function or function expression, extracting its inner expression.
 /// By default, only synchronous, non-generator functions are accepted.
 /// Returns nil if the node is not a valid lazy expression.

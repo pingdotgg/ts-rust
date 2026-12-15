@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/floating_effect_in_vitest.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/floating_effect_in_vitest.go vitestCallbackKind
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,7 +52,8 @@ pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     name: "floatingEffectInVitest",
     default_severity: Severity::Error,
     codes: &[377105],
-    run: run_floating_effect_in_vitest,
+    only: None,
+    check: Check::File(run_floating_effect_in_vitest),
 };
 
 fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) {
@@ -148,14 +146,14 @@ fn match_vitest_callee(tp: &mut TypeParser<'_>, mut node: Node) -> (VitestRoot, 
 // Go: rules/floating_effect_in_vitest.go matchVitestRoot
 fn match_vitest_root(tp: &mut TypeParser<'_>, node: Node) -> VitestRoot {
     for name in [member!("it"), member!("test")] {
-        if tp.is_node_reference_to_vitest_api(node, name) {
+        if tp.is_vitest_api(node, name) {
             return VitestRoot {
                 name: name.name,
                 effect_vitest: false,
             };
         }
     }
-    if tp.is_node_reference_to_effect_vitest_api(node, member!("it")) {
+    if tp.is_effect_vitest_api(node, member!("it")) {
         return VitestRoot {
             name: "it",
             effect_vitest: true,
@@ -164,7 +162,7 @@ fn match_vitest_root(tp: &mut TypeParser<'_>, node: Node) -> VitestRoot {
     // PORT: Go ranges over a map (random order); a node references at most
     // one of these exports, so the order does not change the result.
     for name in &VITEST_HOOK_NAMES {
-        if tp.is_node_reference_to_vitest_api(node, name) {
+        if tp.is_vitest_api(node, name) {
             return VitestRoot {
                 name: name.name,
                 effect_vitest: false,
@@ -240,7 +238,7 @@ fn vitest_return_type_contains_effect(
         if tp.strict_is_effect_type(member) {
             return true;
         }
-        if depth == 0 && tp.promise_type(member).is_some() {
+        if depth == 0 && tp.is_of_kind(member, EffectKind::Promise) {
             for type_arg in tp.checker.get_type_arguments_exported(member) {
                 if vitest_return_type_contains_effect(tp, type_arg, at_location, depth + 1) {
                     return true;

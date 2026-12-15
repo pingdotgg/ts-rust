@@ -1,108 +1,29 @@
-//! Port of Effect-TS/tsgo `internal/rules/effect_fn_iife.go`.
+// Go: internal/rules/effect_fn_iife.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// EffectFnIife detects Effect.fn or Effect.fnUntraced calls that are immediately invoked (IIFE pattern).
+/// EffectFnIife detects a call of Effect.fn whose result is called in place.
 pub static EFFECT_FN_IIFE: Rule = Rule {
     name: "effectFnIife",
     default_severity: Severity::Warning,
     codes: &[377011],
-    run: run_effect_fn_iife,
-};
-
-fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_effect_fn_iife(ctx.tp, ctx.source_file) {
-        let result = &m.result;
-        let mut effect_module_name = "Effect".to_string();
-        if result.effect_module.is_some() && result.effect_module.kind() == SyntaxKind::Identifier {
-            effect_module_name = get_text_of_node(result.effect_module);
-        }
-        let mut with_span_hint = String::new();
-        if result.trace_expression.is_some() {
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        let Some(made) = ctx.tp.effect_fn_call(node.expression()) else {
+            return;
+        };
+        let module = if made.effect_module.kind() == SyntaxKind::Identifier {
+            get_text_of_node(made.effect_module)
+        } else {
+            "Effect".to_string()
+        };
+        let mut hint = String::new();
+        let trace = made.trace_expression;
+        if trace.is_some() {
             let text = source_file_text(ctx.source_file);
-            let trace_text = &text
-                [result.trace_expression.pos() as usize..result.trace_expression.end() as usize];
-            with_span_hint = format!(
-                " with Effect.withSpan({trace_text}) piped in the end to maintain tracing spans"
-            );
+            let trace = &text[trace.pos() as usize..trace.end() as usize];
+            hint = format!(" with Effect.withSpan({trace}) piped in the end to maintain tracing spans");
         }
-        ctx.report(m.location, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[&effect_module_name, &result.variant, &with_span_hint]);
-    }
-}
-
-// EffectFnIifeMatch holds the parsed result needed by both the diagnostic rule
-// and the quick-fix for the effectFnIife pattern.
-#[derive(Clone, Debug)]
-pub struct EffectFnIifeMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub result: EffectFnIifeResult,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct EffectFnIifeResult {
-    pub outer_call: Node,
-    pub inner_call: Node,
-    pub effect_module: Node,
-    pub variant: &'static str,
-    pub generator_function: Node,
-    pub pipe_arguments: List<Node>,
-    pub trace_expression: Node,
-}
-
-// AnalyzeEffectFnIife finds all Effect.fn or Effect.fnUntraced calls that are
-// immediately invoked (IIFE pattern) in the given source file.
-pub fn analyze_effect_fn_iife(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectFnIifeMatch> {
-    let mut matches = Vec::new();
-
-    fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<EffectFnIifeMatch>, n: Node) {
-        if let Some(result) = parse_effect_fn_iife(tp, n) {
-            matches.push(EffectFnIifeMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, result.outer_call),
-                result,
-            });
-        }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
-        visit(tp, sf, &mut matches, n);
-    }
-
-    matches
-}
-
-fn parse_effect_fn_iife(tp: &mut TypeParser<'_>, node: Node) -> Option<EffectFnIifeResult> {
-    if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
-        return None;
-    }
-
-    if node.expression().is_nil() {
-        return None;
-    }
-
-    let inner_node = node.expression();
-    if inner_node.kind() != SyntaxKind::CallExpression {
-        return None;
-    }
-
-    if let Some(result) = tp.effect_fn_call(inner_node) {
-        return Some(EffectFnIifeResult {
-            outer_call: node,
-            inner_call: inner_node,
-            effect_module: result.effect_module,
-            variant: result.variant.as_str(),
-            generator_function: result.generator_function(),
-            pipe_arguments: result.pipe_arguments.clone(),
-            trace_expression: result.trace_expression,
-        });
-    }
-
-    None
-}
+        ctx.report_node(node, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[&module, made.variant.as_str(), &hint]);
+    }),
+};

@@ -1,13 +1,11 @@
 //! Port of Effect-TS/tsgo `internal/refactors/toggle_type_annotation.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::with_kind;
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
 
 // Go: refactors/toggle_type_annotation.go:13 ToggleTypeAnnotation
 pub static TOGGLE_TYPE_ANNOTATION: Refactor = Refactor {
+    kind: "toggleTypeAnnotation",
     run: run_toggle_type_annotation,
 };
 
@@ -15,10 +13,10 @@ pub static TOGGLE_TYPE_ANNOTATION: Refactor = Refactor {
 // PORT: Go reads the name, type and initializer through
 // `AsVariableDeclaration` or `AsPropertyDeclaration`; the Rust accessors
 // are the same for both kinds.
-fn run_toggle_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_toggle_type_annotation(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain looking for a VariableDeclaration or PropertyDeclaration
@@ -53,7 +51,7 @@ fn run_toggle_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeActi
     }
 
     if matched_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Get name and type nodes
@@ -64,16 +62,16 @@ fn run_toggle_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeActi
     let sf = ctx.source_file;
     if type_node.is_some() {
         // Remove existing type annotation: delete from name.End() to type.End()
-        let action = ctx.new_refactor_action("Toggle type annotation", |tracker| {
+        ctx.action("Toggle type annotation", &mut |tracker| {
             tracker.delete_range(sf, TextRange::new(name.end(), type_node.end()));
         });
-        return with_kind(action, "refactor.rewrite.effect.toggleTypeAnnotation");
+        return;
     }
 
     // Add type annotation: infer type from initializer and insert after name
     let initializer_type = ctx.tp.get_type_at_location(initializer);
     if initializer_type.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let type_str = ctx.tp.checker.type_to_string_ex(
@@ -83,12 +81,11 @@ fn run_toggle_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeActi
         None,
     );
     if type_str.is_empty() {
-        return Vec::new();
+        return;
     }
 
     let pos = ctx.byte_pos_to_lsp_position(name.end());
-    let action = ctx.new_refactor_action("Toggle type annotation", |tracker| {
+    ctx.action("Toggle type annotation", &mut |tracker| {
         tracker.insert_text(sf, pos, &(": ".to_string() + &type_str));
     });
-    with_kind(action, "refactor.rewrite.effect.toggleTypeAnnotation")
 }

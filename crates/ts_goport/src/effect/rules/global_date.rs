@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_date.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules.GlobalDate
 pub static GLOBAL_DATE: Rule = Rule {
     name: "globalDate",
     default_severity: Severity::Off,
     codes: &[377066, 377068],
-    run: run_global_date_rule,
+    only: None,
+    check: Check::File(run_global_date_rule),
 };
 
 fn run_global_date_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -23,7 +21,8 @@ pub static GLOBAL_DATE_IN_EFFECT: Rule = Rule {
     name: "globalDateInEffect",
     default_severity: Severity::Off,
     codes: &[377067, 377069],
-    run: run_global_date_in_effect_rule,
+    only: None,
+    check: Check::File(run_global_date_in_effect_rule),
 };
 
 fn run_global_date_in_effect_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -66,7 +65,7 @@ fn visit(
             SyntaxKind::CallExpression => {
                 matched =
                     ctx.tp
-                        .is_node_reference_to_global_member(node.expression(), "Date", "now");
+                        .is_global_member(node.expression(), "Date", "now");
                 if matched && check_in_effect {
                     message = diag::This_Effect_code_uses_Date_now_time_access_in_Effect_code_is_represented_through_Clock_from_Effect_effect_globalDateInEffect;
                 }

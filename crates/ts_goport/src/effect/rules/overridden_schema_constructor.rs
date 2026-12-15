@@ -1,164 +1,65 @@
-//! Port of Effect-TS/tsgo `internal/rules/overridden_schema_constructor.go`.
+// Go: internal/rules/overridden_schema_constructor.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-// Go: rules/overridden_schema_constructor.go OverriddenSchemaConstructor
+/// OverriddenSchemaConstructor detects a constructor in a class that extends a
+/// Schema.
 pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR: Rule = Rule {
     name: "overriddenSchemaConstructor",
     default_severity: Severity::Error,
     codes: &[377044],
-    run: run_overridden_schema_constructor,
+    only: None,
+    check: Check::Popped(&[SyntaxKind::ClassDeclaration], |ctx, class| {
+        let constructor = overridden_constructor(ctx.tp, class);
+        if constructor.is_some() {
+            ctx.report_node(constructor, diag::This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor, &[]);
+        }
+    }),
 };
 
-fn run_overridden_schema_constructor(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_overridden_schema_constructor(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor, &[]);
-    }
-}
-
-/// OverriddenSchemaConstructorMatch holds the AST nodes needed by both the diagnostic rule
-/// and the quick-fixes for the overriddenSchemaConstructor pattern.
-// Go: rules/overridden_schema_constructor.go OverriddenSchemaConstructorMatch
-#[derive(Clone, Copy)]
-pub struct OverriddenSchemaConstructorMatch {
-    pub source_file: Node,
-    /// The error range for the constructor node
-    pub location: TextRange,
-    /// The constructor declaration AST node
-    pub constructor_node: Node,
-    /// Whether the constructor has a body (the static fix is only available when true)
-    pub has_body: bool,
-}
-
-/// AnalyzeOverriddenSchemaConstructor finds all class declarations extending Schema
-/// that have an overridden constructor which is not an allowed passthrough pattern.
-// Go: rules/overridden_schema_constructor.go AnalyzeOverriddenSchemaConstructor
-pub fn analyze_overridden_schema_constructor(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<OverriddenSchemaConstructorMatch> {
-    let mut matches = Vec::new();
-    for node in tp.nodes_popped(sf, &[SyntaxKind::ClassDeclaration]) {
-        if let Some(m) = check_overridden_schema_constructor(tp, sf, node)
-        {
-            matches.push(m);
-        }
-    }
-
-    matches
-}
-
-// Go: rules/overridden_schema_constructor.go checkOverriddenSchemaConstructor
-fn check_overridden_schema_constructor(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> Option<OverriddenSchemaConstructorMatch> {
-    let extends_elements = get_extends_heritage_clause_elements(node);
-    if extends_elements.is_empty() {
-        return None;
-    }
-
-    let mut extends_schema = false;
-    for elem in extends_elements {
-        if elem.kind() != SyntaxKind::ExpressionWithTypeArguments {
-            continue;
-        }
-        let expr = elem.expression();
-        let t = tp.get_type_at_location(expr);
-        if t.is_some() && tp.is_schema_type(t) {
-            extends_schema = true;
-            break;
-        }
-    }
-
+/// The constructor of a class that extends a Schema. Nil when there is none, or
+/// when it only calls `super` with its two parameters.
+pub fn overridden_constructor(tp: &mut TypeParser<'_>, class: Node) -> Node {
+    let extends_schema = get_extends_heritage_clause_elements(class)
+        .into_iter()
+        .filter(|parent| parent.kind() == SyntaxKind::ExpressionWithTypeArguments)
+        .any(|parent| {
+            let t = tp.get_type_at_location(parent.expression());
+            t.is_some() && tp.is_of_kind(t, EffectKind::Schema)
+        });
     if !extends_schema {
-        return None;
+        return Node::NIL;
     }
-
-    if node.kind() != SyntaxKind::ClassDeclaration {
-        return None;
-    }
-    if node.member_list().is_nil() {
-        return None;
-    }
-
-    for member in node.member_list().nodes().iter() {
-        if member.kind() == SyntaxKind::Constructor {
-            if is_allowed_constructor(member) {
-                continue;
-            }
-            let has_body = member.body().is_some() && member.body().kind() == SyntaxKind::Block;
-            return Some(OverriddenSchemaConstructorMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, member),
-                constructor_node: member,
-                has_body,
-            });
-        }
-    }
-
-    None
+    let mut members = class.members().iter();
+    let found = members.find(|&member| {
+        member.kind() == SyntaxKind::Constructor && !only_calls_super(member)
+    });
+    found.unwrap_or(Node::NIL)
 }
 
-/// isAllowedConstructor checks if a constructor is a passthrough that simply forwards
-/// exactly 2 parameters to super(). This pattern is used internally by Schema and is allowed.
-// Go: rules/overridden_schema_constructor.go isAllowedConstructor
-fn is_allowed_constructor(ctor_node: Node) -> bool {
-    if ctor_node.body().is_nil() || ctor_node.body().kind() != SyntaxKind::Block {
+/// `constructor(a, b) { super(a, b) }`
+fn only_calls_super(constructor: Node) -> bool {
+    let body = constructor.body();
+    if body.kind() != SyntaxKind::Block || body.statements().len() != 1 {
         return false;
     }
-    let block = ctor_node.body();
-    if block.statement_list().is_nil() || block.statement_list().nodes().len() != 1 {
+    let statement = body.statements().get(0);
+    if statement.kind() != SyntaxKind::ExpressionStatement {
         return false;
     }
-
-    let stmt = block.statement_list().nodes().get(0);
-    if stmt.kind() != SyntaxKind::ExpressionStatement {
+    let call = statement.expression();
+    if call.kind() != SyntaxKind::CallExpression
+        || call.expression().kind() != SyntaxKind::SuperKeyword
+    {
         return false;
     }
-
-    let expr = stmt.expression();
-    if expr.kind() != SyntaxKind::CallExpression {
-        return false;
-    }
-
-    if expr.expression().kind() != SyntaxKind::SuperKeyword {
-        return false;
-    }
-
-    // Constructor must have exactly 2 parameters
-    if ctor_node.parameter_list().is_nil() || ctor_node.parameter_list().nodes().len() != 2 {
-        return false;
-    }
-
-    // Collect parameter names (must all be simple identifiers)
-    let mut expected_names: Vec<String> = Vec::with_capacity(2);
-    for param in ctor_node.parameter_list().nodes().iter() {
-        let name = param.name();
-        if name.is_nil() || name.kind() != SyntaxKind::Identifier {
-            return false;
-        }
-        expected_names.push(get_text_of_node(name));
-    }
-
-    // super() call must have exactly 2 arguments matching parameter names in order
-    if expr.argument_list().is_nil() || expr.argument_list().nodes().len() != 2 {
-        return false;
-    }
-
-    for (i, arg) in expr.argument_list().nodes().iter().enumerate() {
-        if arg.kind() != SyntaxKind::Identifier {
-            return false;
-        }
-        if get_text_of_node(arg) != expected_names[i] {
-            return false;
-        }
-    }
-
-    true
+    let (parameters, arguments) = (constructor.parameters(), call.arguments());
+    let same = |(parameter, argument): (Node, Node)| {
+        parameter.name().kind() == SyntaxKind::Identifier
+            && argument.kind() == SyntaxKind::Identifier
+            && get_text_of_node(parameter.name()) == get_text_of_node(argument)
+    };
+    parameters.len() == 2
+        && arguments.len() == 2
+        && parameters.iter().zip(arguments.iter()).all(same)
 }

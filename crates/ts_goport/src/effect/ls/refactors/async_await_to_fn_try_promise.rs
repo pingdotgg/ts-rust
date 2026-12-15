@@ -1,7 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/refactors/async_await_to_fn_try_promise.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
+use crate::effect::ls::prelude::*;
 use crate::effect::ls::refactors::async_await_to_fn::{build_effect_fn_call, build_fn_declaration};
 use crate::effect::ls::refactors::async_await_to_gen::{
     find_async_function, transform_body_await_to_yield,
@@ -10,38 +10,31 @@ use crate::effect::ls::refactors::async_await_to_gen_try_promise::{
     build_tagged_error_class, build_yield_star_try_promise, insert_error_classes_and_replace,
     is_exported_for_error_classes,
 };
-use crate::effect::ls::refactors::with_kind;
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    find_effect_module_identifier, find_module_identifier, get_function_like_body,
-    get_function_like_name,
-};
-use crate::ls::CodeAction;
-use crate::prelude::*;
 
 // Go: refactors/async_await_to_fn_try_promise.go:14 AsyncAwaitToFnTryPromise
 pub static ASYNC_AWAIT_TO_FN_TRY_PROMISE: Refactor = Refactor {
+    kind: "asyncAwaitToFnTryPromise",
     run: run_async_await_to_fn_try_promise,
 };
 
 // Go: refactors/async_await_to_fn_try_promise.go:21 runAsyncAwaitToFnTryPromise
-fn run_async_await_to_fn_try_promise(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_async_await_to_fn_try_promise(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain to find the nearest async function
     let async_fn = find_async_function(token);
     if async_fn.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let effect_module_name = find_effect_module_identifier(ctx.source_file);
     let data_module_name = find_module_identifier(ctx.source_file, "Data");
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Rewrite to Effect.fn with failures", |tracker| {
+    ctx.action("Rewrite to Effect.fn with failures", &mut |tracker| {
         transform_async_to_effect_fn_try_promise(
             tracker,
             sf,
@@ -50,7 +43,6 @@ fn run_async_await_to_fn_try_promise(ctx: &mut RefactorContext<'_, '_>) -> Vec<C
             &data_module_name,
         );
     });
-    with_kind(action, "refactor.rewrite.effect.asyncAwaitToFnTryPromise")
 }
 
 // Go: refactors/async_await_to_fn_try_promise.go:50 transformAsyncToEffectFnTryPromise

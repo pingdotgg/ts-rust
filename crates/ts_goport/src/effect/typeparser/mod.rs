@@ -13,127 +13,74 @@ mod api_stability_p1;
 mod api_stability_p2;
 mod api_stability_p3;
 mod api_stability_safety;
-mod cause_type;
+mod class_parent;
 pub mod checker_integration;
 mod constant_evaluation;
-mod context_tag;
-mod context_type;
 mod could_be_strict_effect;
 mod data_first_signature;
-mod data_type;
 mod discover;
 mod effect_context;
 mod effect_fn;
 mod effect_fn_opportunity;
 mod effect_gen;
-mod effect_model_type;
-mod effect_type;
-mod effect_yieldable_type;
+mod effect_types;
 mod execution_flow;
 mod expected_and_real_type;
 mod expression_stability;
-mod extends_context_service;
-mod extends_context_tag;
-mod extends_data_tagged;
-mod extends_effect_model_class;
-mod extends_effect_service;
-mod extends_effect_tag;
-mod extends_schema_class;
-mod extends_schema_opaque;
-mod extends_schema_tagged;
-mod extends_sql_model_class;
 mod function_node;
 mod get_type_at_location;
-mod global_error;
 mod helpers;
 mod identity_forwarder;
-mod layer_type;
 mod lazy_expression;
-mod module_export_reference;
 mod module_identifier;
+mod modules;
 mod node_order;
 mod object_literal;
-mod option_type;
 mod packagejson;
 mod pipeable;
 mod pipeable_signature_shape;
 mod piping_flow;
-mod promise_type;
 mod reconstruct;
-mod result_dispatch;
 mod returning_dispatch;
-mod schema_type;
-mod scope_type;
-mod service_type;
-mod sql_model_type;
-mod stream_type;
+mod syntax;
 mod unique_types_map;
 mod unroll_members;
-mod vitest_api;
-mod yieldable_error;
 
+pub use class_parent::*;
+pub use effect_types::*;
+pub use modules::*;
+pub use syntax::*;
 pub use api_stability_inheritance::*;
 pub use api_stability_p1::*;
 pub use api_stability_p2::*;
 pub use api_stability_p3::*;
 pub use api_stability_safety::*;
-pub use cause_type::*;
 pub use constant_evaluation::*;
-pub use context_tag::*;
-pub use context_type::*;
 pub use could_be_strict_effect::*;
 pub use data_first_signature::*;
-pub use data_type::*;
 pub use discover::*;
 pub use effect_context::*;
 pub use effect_fn::*;
 pub use effect_fn_opportunity::*;
 pub use effect_gen::*;
-pub use effect_model_type::*;
-pub use effect_type::*;
-pub use effect_yieldable_type::*;
 pub use execution_flow::*;
 pub use expected_and_real_type::*;
 pub use expression_stability::*;
-pub use extends_context_service::*;
-pub use extends_context_tag::*;
-pub use extends_data_tagged::*;
-pub use extends_effect_model_class::*;
-pub use extends_effect_service::*;
-pub use extends_effect_tag::*;
-pub use extends_schema_class::*;
-pub use extends_schema_opaque::*;
-pub use extends_schema_tagged::*;
-pub use extends_sql_model_class::*;
 pub use function_node::*;
 pub use get_type_at_location::*;
-pub use global_error::*;
 pub use helpers::*;
 pub use identity_forwarder::*;
-pub use layer_type::*;
 pub use lazy_expression::*;
-pub use module_export_reference::*;
 pub use module_identifier::*;
 pub use node_order::*;
 pub use object_literal::*;
-pub use option_type::*;
 pub use packagejson::*;
 pub use pipeable::*;
 pub use pipeable_signature_shape::*;
 pub use piping_flow::*;
-pub use promise_type::*;
 pub use reconstruct::*;
-pub use result_dispatch::*;
 pub use returning_dispatch::*;
-pub use schema_type::*;
-pub use scope_type::*;
-pub use service_type::*;
-pub use sql_model_type::*;
-pub use stream_type::*;
-pub use unique_types_map::*;
 pub use unroll_members::*;
-pub use vitest_api::*;
-pub use yieldable_error::*;
 
 /// Go `TypeParser`. It borrows the checker for one rule run.
 pub struct TypeParser<'c> {
@@ -142,6 +89,8 @@ pub struct TypeParser<'c> {
     /// PORT: the node order of the file the rules run on
     /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
+    /// The flow steps of that file (`TypeParser::steps`).
+    pub steps: (Node, List<Step>),
 }
 
 /// Go `EffectLinks`: the per-checker caches. A present key with a `None`
@@ -153,24 +102,9 @@ pub struct TypeParser<'c> {
 #[derive(Default)]
 pub struct EffectLinks {
     pub type_at_location: LinkStore<TypeId>,
-    pub effect_type: FxHashMap<TypeId, Option<Effect>>,
-    pub stream_type: FxHashMap<TypeId, Option<Effect>>,
-    pub strict_effect_type: FxHashMap<TypeId, Option<Effect>>,
-    pub effect_subtype: FxHashMap<TypeId, Option<Effect>>,
-    pub fiber_type: FxHashMap<TypeId, Option<Effect>>,
-    pub effect_yieldable_type: FxHashMap<TypeId, Option<Effect>>,
-    pub has_effect_type_id: FxHashMap<TypeId, bool>,
-    pub layer_type: FxHashMap<TypeId, Option<Layer>>,
-    pub service_type: FxHashMap<TypeId, Option<Service>>,
-    pub context_tag: FxHashMap<TypeId, Option<Service>>,
-    pub effect_schema_types: FxHashMap<TypeId, Option<SchemaTypes>>,
-    pub is_scope_type: FxHashMap<TypeId, bool>,
-    pub is_pipeable_type: FxHashMap<TypeId, bool>,
-    pub promise_type: FxHashMap<TypeId, TypeId>,
-    pub is_global_error_type: FxHashMap<TypeId, bool>,
-    pub is_yieldable_error_type: FxHashMap<TypeId, bool>,
+    pub parsed_types: FxHashMap<(TypeId, EffectKind), Option<[TypeId; 3]>>,
     pub reference_symbol: LinkStore<SymbolId>,
-    pub module_export_reference: FxHashMap<ModuleExportReferenceCacheKey, bool>,
+    pub module_export_reference: FxHashMap<(SymbolId, u32), bool>,
     pub pipeable_signature_shape: FxHashMap<PipeableSignatureShapeCacheKey, bool>,
     // API-stability caches. Declared lookups persist per checker: the declared
     // stability of a symbol, of a raw signature overload and of one
@@ -192,19 +126,6 @@ pub struct EffectLinks {
         FxHashMap<ApiStabilitySurfaceTypeKey, ApiStabilitySharedSurface>,
     pub api_stability_surface_signature: FxHashMap<SignatureId, ApiStabilitySharedSurface>,
 
-    pub extends_context_tag: FxHashMap<Node, Option<ContextTagResult>>,
-    pub extends_data_tagged_error: FxHashMap<Node, Option<DataTaggedErrorResult>>,
-    pub extends_effect_model_class: FxHashMap<Node, Option<EffectModelClassResult>>,
-    pub extends_effect_service: FxHashMap<Node, Option<EffectServiceResult>>,
-    pub extends_effect_tag: FxHashMap<Node, Option<EffectTagResult>>,
-    pub extends_schema_class: FxHashMap<Node, Option<SchemaClassResult>>,
-    pub extends_schema_opaque: FxHashMap<Node, Option<SchemaOpaqueResult>>,
-    pub extends_schema_request_class: FxHashMap<Node, Option<SchemaClassResult>>,
-    pub extends_schema_tagged_class: FxHashMap<Node, Option<SchemaTaggedResult>>,
-    pub extends_schema_tagged_error: FxHashMap<Node, Option<SchemaTaggedResult>>,
-    pub extends_schema_tagged_request: FxHashMap<Node, Option<SchemaTaggedResult>>,
-    pub extends_service_map_service: FxHashMap<Node, Option<ServiceMapServiceResult>>,
-    pub extends_effect_sql_model_class: FxHashMap<Node, Option<SqlModelClassResult>>,
 
     pub effect_gen_call: FxHashMap<Node, Option<EffectGenCallResult>>,
     pub effect_fn_call: FxHashMap<Node, Option<EffectFnCallResult>>,
@@ -289,6 +210,7 @@ impl<'c> TypeParser<'c> {
             program,
             checker,
             node_order: None,
+            steps: (Node::NIL, List::NIL),
         }
     }
 

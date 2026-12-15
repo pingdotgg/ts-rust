@@ -1,11 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_console.go`.
 
-use crate::diagnostics::Message;
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // PORT: Go keeps a `map[string]string` and ranges over it in random order.
 // A call expression matches at most one `console.<method>`, and the loop
@@ -25,7 +21,8 @@ pub static GLOBAL_CONSOLE: Rule = Rule {
     name: "globalConsole",
     default_severity: Severity::Off,
     codes: &[377064],
-    run: run_global_console_rule,
+    only: None,
+    check: Check::File(run_global_console_rule),
 };
 
 fn run_global_console_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -37,7 +34,8 @@ pub static GLOBAL_CONSOLE_IN_EFFECT: Rule = Rule {
     name: "globalConsoleInEffect",
     default_severity: Severity::Off,
     codes: &[377065],
-    run: run_global_console_in_effect,
+    only: None,
+    check: Check::File(run_global_console_in_effect),
 };
 
 fn run_global_console_in_effect(ctx: &mut RuleContext<'_, '_>) {
@@ -62,7 +60,7 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
                 .intersects(EffectContextFlags::IN_EFFECT);
             if in_effect == check_in_effect {
                 for &(method, alternative) in GLOBAL_CONSOLE_METHOD_ALTERNATIVES {
-                    if !ctx.tp.is_node_reference_to_global_member(
+                    if !ctx.tp.is_global_member(
                         node.expression(),
                         "console",
                         method,

@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/effect_map_flatten.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// EffectMapFlatten suggests using Effect.flatMap instead of Effect.map followed
 /// by Effect.flatten in piping flows.
@@ -12,7 +9,8 @@ pub static EFFECT_MAP_FLATTEN: Rule = Rule {
     name: "effectMapFlatten",
     default_severity: Severity::Suggestion,
     codes: &[377086],
-    run: run_effect_map_flatten,
+    only: None,
+    check: Check::File(run_effect_map_flatten),
 };
 
 fn run_effect_map_flatten(ctx: &mut RuleContext<'_, '_>) {
@@ -35,13 +33,13 @@ pub fn analyze_effect_map_flatten(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Effe
 
     let flows = tp.piping_flows(sf, false);
     for flow in flows {
-        let is_map: &mut PipingFlowTransformationPredicate<'_> = &mut |tp, transformation| {
+        let is_map: &mut StepPredicate<'_> = &mut |tp, transformation| {
             !transformation.args().is_empty()
-                && tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("map"))
+                && tp.is_effect_api(transformation.callee(), member!("map"))
         };
-        let is_flatten: &mut PipingFlowTransformationPredicate<'_> = &mut |tp, transformation| {
+        let is_flatten: &mut StepPredicate<'_> = &mut |tp, transformation| {
             transformation.args().is_empty()
-                && tp.is_node_reference_to_effect_module_api(
+                && tp.is_effect_api(
                     transformation.callee(),
                     member!("flatten"),
                 )

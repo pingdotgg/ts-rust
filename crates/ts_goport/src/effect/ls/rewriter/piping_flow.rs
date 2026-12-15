@@ -2,34 +2,32 @@
 //! replace or collapse the steps of a piping flow while keeping how each
 //! step's input is applied in source.
 
+use crate::effect::ls::rewriter::call;
 use rustc_hash::FxHashMap;
 
 use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    PipingFlow, PipingFlowTransformation, TransformationKind, applied_call_of,
-    piping_flow_transformation_call,
-};
+use crate::effect::typeparser::{PipingFlow, Step, TransformationKind, applied_call_of, step_call};
 use crate::prelude::*;
 
-// Go: rewriter/piping_flow.go:11 PipingFlowTransformationReplacement
-/// PipingFlowTransformationReplacement describes a replacement operator in its
+// Go: rewriter/piping_flow.go:11 StepReplacement
+/// StepReplacement describes a replacement operator in its
 /// normalized, pipeable form. A nil Arguments list represents a bare operator;
 /// a non-nil list represents a call, including an explicit zero-argument call.
 // PORT: Go nil lists are `NodeList::NIL`; a list from `new_node_list(&[])`
 // is an empty list that is not nil.
 #[derive(Clone, Copy, Debug)]
-pub struct PipingFlowTransformationReplacement {
+pub struct StepReplacement {
     pub callee: Node,
     pub type_arguments: NodeList,
     pub arguments: NodeList,
 }
 
-impl PipingFlowTransformationReplacement {
+impl StepReplacement {
     /// A bare operator: Go `{Callee: callee}`.
     #[must_use]
     pub fn callee(callee: Node) -> Self {
-        PipingFlowTransformationReplacement {
+        StepReplacement {
             callee,
             type_arguments: NodeList::NIL,
             arguments: NodeList::NIL,
@@ -84,8 +82,7 @@ impl Tracker {
             return false;
         }
 
-        set_parent_in_children(replacement_subject);
-        self.replace_node(source_file, target, replacement_subject, None);
+        self.replace_by_new(target, replacement_subject);
         true
     }
 
@@ -116,8 +113,7 @@ impl Tracker {
                 call_node.flags(),
             );
         }
-        set_parent_in_children(replacement);
-        self.replace_node(source_file, call_node, replacement, None);
+        self.replace_by_new(call_node, replacement);
         true
     }
 
@@ -162,8 +158,7 @@ impl Tracker {
                 call_node.flags(),
             );
         }
-        set_parent_in_children(replacement);
-        self.replace_node(source_file, call_node, replacement, None);
+        self.replace_by_new(call_node, replacement);
         true
     }
 }
@@ -192,11 +187,11 @@ fn containing_call_argument(node: Node) -> (Node, i32) {
 // PORT: Go's own `callExpressionForCallee` and `appliedCallExpression` are
 // copies of typeparser `pipingFlowTransformationCall` and `appliedCallOf`;
 // the port calls those.
-fn piping_flow_transformation_node(transformation: PipingFlowTransformation) -> Node {
+fn piping_flow_transformation_node(transformation: Step) -> Node {
     if transformation.callee().is_nil() {
         return Node::NIL;
     }
-    let mut call = piping_flow_transformation_call(transformation);
+    let mut call = step_call(transformation);
     if transformation.kind() == TransformationKind::Call {
         // Curried factories decompose into a factory call and a trailing
         // application; the replaced node is the outermost applied call.
@@ -216,8 +211,8 @@ impl Tracker {
     pub fn replace_piping_flow_transformation(
         &mut self,
         source_file: Node,
-        transformation: PipingFlowTransformation,
-        replacement: PipingFlowTransformationReplacement,
+        transformation: Step,
+        replacement: StepReplacement,
     ) -> bool {
         if replacement.callee.is_nil() {
             return false;
@@ -279,24 +274,21 @@ impl Tracker {
                     return false;
                 }
                 let operator = piping_flow_operator(f, replacement);
-                f.new_call_expression(
+                call(
+                    f,
                     operator,
-                    Node::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[f.deep_clone_node(transformation_node.arguments().get(0))]),
-                    NodeFlags::NONE,
+                    &[f.deep_clone_node(transformation_node.arguments().get(0))],
                 )
             }
         };
-        set_parent_in_children(replacement_node);
-        self.replace_node(source_file, transformation_node, replacement_node, None);
+        self.replace_by_new(transformation_node, replacement_node);
         true
     }
 }
 
 // Go: rewriter/piping_flow.go:247 pipingFlowOperator
 // PORT: a Go `*Tracker` method that only uses the factory.
-fn piping_flow_operator(f: &NodeFactory, replacement: PipingFlowTransformationReplacement) -> Node {
+fn piping_flow_operator(f: &NodeFactory, replacement: StepReplacement) -> Node {
     if replacement.arguments.is_nil() && replacement.type_arguments.is_nil() {
         return replacement.callee;
     }
@@ -349,7 +341,7 @@ impl Tracker {
         flow: PipingFlow,
         start: i32,
         end: i32,
-        replacement: PipingFlowTransformationReplacement,
+        replacement: StepReplacement,
     ) -> bool {
         if start < 0
             || end < start
@@ -444,13 +436,7 @@ impl Tracker {
                         TransformationKind::DataFirst => arguments.insert(0, subject),
                         TransformationKind::DataLast => arguments.push(subject),
                         _ => {
-                            return f.new_call_expression(
-                                piping_flow_operator(f, replacement),
-                                Node::NIL,
-                                NodeList::NIL,
-                                f.new_node_list(&[subject]),
-                                NodeFlags::NONE,
-                            );
+                            return call(f, piping_flow_operator(f, replacement), &[subject]);
                         }
                     }
                     f.new_call_expression(
@@ -468,8 +454,7 @@ impl Tracker {
             let visited = visitor.visit_node(target);
             f.deep_clone_node(visited)
         };
-        set_parent_in_children(result);
-        self.replace_node(source_file, target, result, None);
+        self.replace_by_new(target, result);
         true
     }
 }

@@ -1,23 +1,21 @@
 //! Port of Effect-TS/tsgo `internal/rules/lazy_promise_in_effect_sync.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
     name: "lazyPromiseInEffectSync",
     default_severity: Severity::Warning,
     codes: &[377082],
-    run: run_lazy_promise_in_effect_sync,
+    only: None,
+    check: Check::File(run_lazy_promise_in_effect_sync),
 };
 
 fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
             if ctx
                 .tp
-                .is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+                .is_effect_api(node.expression(), member!("sync"))
                 && node.argument_list().is_some()
                 && !node.arguments().is_empty()
             {
@@ -42,7 +40,7 @@ fn thunk_returns_promise(tp: &mut TypeParser<'_>, lazy_arg_type: TypeId) -> bool
             .get_signatures_of_type_exported(member, SignatureKind::CALL)
         {
             let return_type = tp.checker.get_return_type_of_signature_exported(signature);
-            if tp.promise_type(return_type).is_some() {
+            if tp.is_of_kind(return_type, EffectKind::Promise) {
                 return true;
             }
         }

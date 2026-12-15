@@ -1,100 +1,36 @@
-//! Port of Effect-TS/tsgo `internal/rules/prefer_schema_type_property.go`.
+// Go: internal/rules/prefer_schema_type_property.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
+/// PreferSchemaTypeProperty suggests `typeof X.Type` instead of
+/// `Schema.Schema.Type<typeof X>`.
 pub static PREFER_SCHEMA_TYPE_PROPERTY: Rule = Rule {
     name: "preferSchemaTypeProperty",
     default_severity: Severity::Off,
     codes: &[377104],
-    run: run_prefer_schema_type_property,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::TypeReference], |ctx, node| {
+        if schema_type_of(ctx.tp, node).is_some() {
+            ctx.report_node(node, diag::Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_preferSchemaTypeProperty, &[]);
+        }
+    }),
 };
 
-fn run_prefer_schema_type_property(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_prefer_schema_type_property(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_preferSchemaTypeProperty, &[]);
-    }
-}
-
-pub struct PreferSchemaTypePropertyMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub type_reference: Node,
-    pub schema_name: Node,
-    pub schema_name_text: &'static str,
-}
-
-// Go: rules/prefer_schema_type_property.go AnalyzePreferSchemaTypeProperty
-pub fn analyze_prefer_schema_type_property(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<PreferSchemaTypePropertyMatch> {
-    let mut matches = Vec::new();
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order. A match is not walked into.
-    tp.node_order(sf).walk_preorder(|node| {
-        if node.kind() == SyntaxKind::TypeReference
-            && let Some(m) = analyze_prefer_schema_type_property_node(tp, sf, node)
-        {
-            matches.push(m);
-            return Walk::SkipChildren;
-        }
-        Walk::Descend
-    });
-    matches
-}
-
-// Go: rules/prefer_schema_type_property.go analyzePreferSchemaTypePropertyNode
-fn analyze_prefer_schema_type_property_node(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> Option<PreferSchemaTypePropertyMatch> {
-    if node.type_name().is_nil()
-        || node.type_argument_list().is_nil()
-        || node.type_argument_list().nodes().len() != 1
+/// The name `X` of the type `Schema.Schema.Type<typeof X>`. Nil for another
+/// type.
+pub fn schema_type_of(tp: &mut TypeParser<'_>, node: Node) -> Node {
+    let (name, args) = (node.type_name(), node.type_arguments());
+    let query = args.get(0);
+    if args.len() == 1
+        && name.kind() == SyntaxKind::QualifiedName
+        && name.right().text() == "Type"
+        && name.left().kind() == SyntaxKind::QualifiedName
+        && query.kind() == SyntaxKind::TypeQuery
+        && query.type_arguments().is_empty()
+        && tp.is_schema_api(name.left().right(), member!("Schema"))
     {
-        return None;
+        query.expr_name()
+    } else {
+        Node::NIL
     }
-
-    let type_name = node.type_name();
-    if type_name.is_nil() || type_name.kind() != SyntaxKind::QualifiedName {
-        return None;
-    }
-    if type_name.right().is_nil() || type_name.right().text() != "Type" || type_name.left().is_nil()
-    {
-        return None;
-    }
-    let middle_name = type_name.left();
-    if middle_name.is_nil() || middle_name.kind() != SyntaxKind::QualifiedName {
-        return None;
-    }
-    let schema_export = middle_name.right();
-    if schema_export.is_nil()
-        || !tp.is_node_reference_to_effect_schema_module_api(schema_export, member!("Schema"))
-    {
-        return None;
-    }
-
-    let type_argument = node.type_argument_list().nodes().get(0);
-    if type_argument.is_nil() || type_argument.kind() != SyntaxKind::TypeQuery {
-        return None;
-    }
-    if type_argument.expr_name().is_nil()
-        || type_argument.type_argument_list().is_some()
-            && !type_argument.type_argument_list().nodes().is_empty()
-    {
-        return None;
-    }
-
-    Some(PreferSchemaTypePropertyMatch {
-        source_file: sf,
-        location: get_error_range_for_node(sf, node),
-        type_reference: node,
-        schema_name: type_argument.expr_name(),
-        schema_name_text: tp.text(&get_text_of_node(type_argument.expr_name())),
-    })
 }

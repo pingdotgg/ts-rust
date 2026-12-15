@@ -1,43 +1,37 @@
 //! Port of Effect-TS/tsgo `internal/refactors/async_await_to_gen_try_promise.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
+use crate::effect::ls::prelude::*;
 use crate::effect::ls::refactors::async_await_to_gen::{
     build_effect_gen_call, build_non_async_declaration, find_async_function, find_parent_of_kind,
     replace_expression_via_statement, transform_body_await_to_yield,
 };
-use crate::effect::ls::refactors::with_kind;
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    find_effect_module_identifier, find_module_identifier, get_function_like_body,
-};
-use crate::ls::CodeAction;
 use crate::ls::change::LeadingTriviaOption;
-use crate::prelude::*;
 
 // Go: refactors/async_await_to_gen_try_promise.go:14 AsyncAwaitToGenTryPromise
 pub static ASYNC_AWAIT_TO_GEN_TRY_PROMISE: Refactor = Refactor {
+    kind: "asyncAwaitToGenTryPromise",
     run: run_async_await_to_gen_try_promise,
 };
 
 // Go: refactors/async_await_to_gen_try_promise.go:21 runAsyncAwaitToGenTryPromise
-fn run_async_await_to_gen_try_promise(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_async_await_to_gen_try_promise(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain to find the nearest async function
     let async_fn = find_async_function(token);
     if async_fn.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let effect_module_name = find_effect_module_identifier(ctx.source_file);
     let data_module_name = find_module_identifier(ctx.source_file, "Data");
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Rewrite to Effect.gen with failures", |tracker| {
+    ctx.action("Rewrite to Effect.gen with failures", &mut |tracker| {
         transform_async_to_effect_gen_try_promise(
             tracker,
             sf,
@@ -46,7 +40,6 @@ fn run_async_await_to_gen_try_promise(ctx: &mut RefactorContext<'_, '_>) -> Vec<
             &data_module_name,
         );
     });
-    with_kind(action, "refactor.rewrite.effect.asyncAwaitToGenTryPromise")
 }
 
 // Go: refactors/async_await_to_gen_try_promise.go:50 transformAsyncToEffectGenTryPromise
@@ -138,9 +131,9 @@ pub(super) fn insert_error_classes_and_replace(
 
     // Replace the function
     if node.kind() == SyntaxKind::FunctionDeclaration {
-        tracker.replace_node(sf, node, new_decl, None);
+        tracker.replace(node, new_decl);
     } else {
-        replace_expression_via_statement(tracker, sf, node, new_decl);
+        replace_expression_via_statement(tracker, node, new_decl);
     }
 }
 
@@ -237,19 +230,8 @@ pub(super) fn build_yield_star_try_promise(
 
     // Effect.tryPromise({ ... })
     let effect_id = f.new_identifier(effect_module_name);
-    let try_promise_access = f.new_property_access_expression(
-        effect_id,
-        Node::NIL,
-        f.new_identifier("tryPromise"),
-        NodeFlags::NONE,
-    );
-    let try_promise_call = f.new_call_expression(
-        try_promise_access,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&[options_obj]),
-        NodeFlags::NONE,
-    );
+    let try_promise_access = access(f, effect_id, "tryPromise");
+    let try_promise_call = call(f, try_promise_access, &[options_obj]);
 
     // yield* Effect.tryPromise({ ... })
     f.new_yield_expression(f.new_token(SyntaxKind::AsteriskToken), try_promise_call)
@@ -267,18 +249,11 @@ pub(super) fn build_tagged_error_class(
 
     // Data.TaggedError("ErrorN")
     let data_id = f.new_identifier(data_module_name);
-    let tagged_error_access = f.new_property_access_expression(
-        data_id,
-        Node::NIL,
-        f.new_identifier("TaggedError"),
-        NodeFlags::NONE,
-    );
-    let tagged_error_call = f.new_call_expression(
+    let tagged_error_access = access(f, data_id, "TaggedError");
+    let tagged_error_call = call(
+        f,
         tagged_error_access,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&[f.new_string_literal(error_name, TokenFlags::NONE)]),
-        NodeFlags::NONE,
+        &[f.new_string_literal(error_name, TokenFlags::NONE)],
     );
 
     // <{ cause: unknown }>

@@ -1,16 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/rules/promise_in_effect_success.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     name: "promiseInEffectSuccess",
     default_severity: Severity::Warning,
     codes: &[377108],
-    run: run_promise_in_effect_success,
+    only: None,
+    check: Check::File(run_promise_in_effect_success),
 };
 
 fn run_promise_in_effect_success(ctx: &mut RuleContext<'_, '_>) {
@@ -190,7 +188,7 @@ fn has_explicit_promise_effect_return(tp: &mut TypeParser<'_>, function: Node) -
 // Go: rules/promise_in_effect_success.go typeContainsPromise
 fn type_contains_promise(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
     for member in tp.unroll_union_members(t) {
-        if tp.promise_type(member).is_some() {
+        if tp.is_of_kind(member, EffectKind::Promise) {
             return true;
         }
     }
@@ -242,7 +240,7 @@ fn has_explicit_promise_success_type_arguments(tp: &mut TypeParser<'_>, node: No
 // Go: rules/promise_in_effect_success.go isExplicitPromiseSuccessTransformation
 fn is_explicit_promise_success_transformation(
     tp: &mut TypeParser<'_>,
-    transformation: Option<PipingFlowTransformation>,
+    transformation: Option<Step>,
 ) -> bool {
     let Some(transformation) = transformation else {
         return false;
@@ -263,7 +261,7 @@ fn is_explicit_promise_success_transformation(
 // Go: rules/promise_in_effect_success.go isExplicitPromiseSuccessApi
 fn is_explicit_promise_success_api(tp: &mut TypeParser<'_>, node: Node) -> bool {
     for name in &EXPLICIT_PROMISE_SUCCESS_APIS {
-        if tp.is_node_reference_to_effect_module_api(node, name) {
+        if tp.is_effect_api(node, name) {
             return true;
         }
     }
@@ -275,5 +273,5 @@ fn is_effect_sync_call(tp: &mut TypeParser<'_>, node: Node) -> bool {
     if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
         return false;
     }
-    tp.is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+    tp.is_effect_api(node.expression(), member!("sync"))
 }

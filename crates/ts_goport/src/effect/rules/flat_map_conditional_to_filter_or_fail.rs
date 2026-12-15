@@ -1,188 +1,71 @@
-//! Port of Effect-TS/tsgo `internal/rules/flat_map_conditional_to_filter_or_fail.go`.
+// Go: internal/rules/flat_map_conditional_to_filter_or_fail.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::option_match_to_from_option::is_synchronous_function;
+use super::prelude::*;
 
-/// FlatMapConditionalToFilterOrFail suggests Effect.filterOrFail or
-/// Effect.filterOrElse when a flatMap callback implements an identity filter.
-// Go: rules/flat_map_conditional_to_filter_or_fail.go FlatMapConditionalToFilterOrFail
+/// FlatMapConditionalToFilterOrFail suggests using Effect.filterOrFail or
+/// Effect.filterOrElse when an Effect.flatMap callback only validates.
 pub static FLAT_MAP_CONDITIONAL_TO_FILTER_OR_FAIL: Rule = Rule {
     name: "flatMapConditionalToFilterOrFail",
     default_severity: Severity::Suggestion,
     codes: &[377120],
-    run: run_flat_map_conditional_to_filter_or_fail,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if let Some(m) = flat_map_conditional(ctx.tp, step) {
+            ctx.report_node(step.callee(), diag::Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Effect_succeed_branch_effect_flatMapConditionalToFilterOrFail, &[m.method]);
+        }
+    }),
 };
 
-fn run_flat_map_conditional_to_filter_or_fail(ctx: &mut RuleContext<'_, '_>) {
-    let sf = ctx.source_file;
-    for m in analyze_flat_map_conditional_to_filter_or_fail(ctx.tp, sf) {
-        ctx.report(m.location, diag::Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Effect_succeed_branch_effect_flatMapConditionalToFilterOrFail, &[m.preferred_method_name]);
-    }
+pub struct Filter {
+    pub method: &'static str,
+    pub parameter: Node,
+    /// The value passes when `predicate` is true, or false when `negated`.
+    pub predicate: Node,
+    pub negated: bool,
+    /// The error, or the effect for a value that does not pass.
+    pub otherwise: Node,
 }
 
-/// FlatMapConditionalToFilterOrFailMatch holds the source evidence needed by
-/// the diagnostic and its quick fix.
-// PORT: Go `Transformation` is a pointer into the flow; the port keeps a copy.
-#[derive(Clone, Debug)]
-pub struct FlatMapConditionalToFilterOrFailMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub transformation: PipingFlowTransformation,
-    pub effect_module_node: Node,
-    pub parameter_node: Node,
-    pub predicate_node: Node,
-    pub fallback_node: Node,
-    pub preferred_method_name: &'static str,
-    pub negate_predicate: bool,
-    pub can_fix: bool,
+pub fn flat_map_conditional(tp: &mut TypeParser<'_>, step: Step) -> Option<Filter> {
+    if !tp.step_calls(step, 1, member!("flatMap")) {
+        return None;
+    }
+    let callback = parse_returning_dispatch(step.args()[0])?;
+    let (&[parameter], &[branch]) = (&*callback.params, &*callback.dispatch.branches) else {
+        return None;
+    };
+    let fallback = callback.dispatch.fallback;
+    if fallback.is_nil() || branch.value.is_some() || !is_synchronous_function(callback.node) {
+        return None;
+    }
+    let symbol = tp.unassigned_parameter(parameter);
+    if symbol.is_nil() {
+        return None;
+    }
+    let passes = is_identity_succeed(tp, branch.result, symbol);
+    if passes == is_identity_succeed(tp, fallback, symbol) {
+        return None;
+    }
+    let other = if passes { fallback } else { branch.result };
+    let fail = tp.effect_call(other, member!("fail"));
+    let (method, otherwise) = if fail.is_some() {
+        ("filterOrFail", fail.arguments().get(0))
+    } else if tp.is_effect_expression(other) {
+        ("filterOrElse", other)
+    } else {
+        return None;
+    };
+    Some(Filter {
+        method,
+        parameter,
+        predicate: branch.subject,
+        negated: !passes,
+        otherwise,
+    })
 }
 
-/// AnalyzeFlatMapConditionalToFilterOrFail finds flatMap transformations whose
-/// callback is a two-way conditional with one identity Effect.succeed branch.
-// Go: rules/flat_map_conditional_to_filter_or_fail.go AnalyzeFlatMapConditionalToFilterOrFail
-pub fn analyze_flat_map_conditional_to_filter_or_fail(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<FlatMapConditionalToFilterOrFailMatch> {
-    if sf.is_nil() {
-        return Vec::new();
-    }
-
-    let mut matches = Vec::new();
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        for index in 0..flow.transformations().len() {
-            let transformation = flow.transformations()[index];
-            let callee = transformation.callee();
-            let args = &transformation.args();
-            if callee.is_nil()
-                || args.len() != 1
-                || !tp.is_node_reference_to_effect_module_api(callee, member!("flatMap"))
-            {
-                continue;
-            }
-            let Some(parsed) = parse_returning_dispatch(args[0]) else {
-                continue;
-            };
-            if parsed.params.len() != 1
-                || parsed.dispatch.branches.len() != 1
-                || parsed.dispatch.fallback.is_nil()
-                || parsed.dispatch.branches[0].condition.kind != DispatchConditionKind::Predicate
-                || !super::option_match_to_from_option::is_synchronous_function(parsed.node)
-            {
-                continue;
-            }
-
-            let parameter = parsed.params[0];
-            if parameter.is_nil()
-                || parameter.name().is_nil()
-                || parameter.name().kind() != SyntaxKind::Identifier
-            {
-                continue;
-            }
-            if parameter.is_nil()
-                || parameter.dot_dot_dot_token().is_some()
-                || parameter.initializer().is_some()
-            {
-                continue;
-            }
-            let parameter_symbol = tp.get_symbol_at_location(parameter.name());
-            if parameter_symbol.is_nil() || tp.checker.is_symbol_assigned(parameter_symbol) {
-                continue;
-            }
-
-            let branch = parsed.dispatch.branches[0];
-            let branch_identity = is_identity_succeed(tp, branch.result, parameter_symbol);
-            let fallback_identity =
-                is_identity_succeed(tp, parsed.dispatch.fallback, parameter_symbol);
-            if branch_identity == fallback_identity {
-                continue;
-            }
-
-            let mut fallback = branch.result;
-            let mut negate_predicate = true;
-            if branch_identity {
-                fallback = parsed.dispatch.fallback;
-                negate_predicate = false;
-            }
-
-            let mut preferred_method = "filterOrElse";
-            let mut fallback_node = fallback;
-            let failure = effect_fail_argument(tp, fallback);
-            if failure.is_some() {
-                preferred_method = "filterOrFail";
-                fallback_node = failure;
-            } else if !super::catch_tag_to_catch_reason::is_effect_expression(tp, fallback) {
-                continue;
-            }
-
-            let effect_module =
-                super::option_match_to_from_option::effect_module_expression(callee);
-            let m = FlatMapConditionalToFilterOrFailMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, callee),
-                transformation: transformation,
-                effect_module_node: effect_module,
-                parameter_node: parameter,
-                predicate_node: branch.condition.subject,
-                fallback_node,
-                preferred_method_name: preferred_method,
-                negate_predicate,
-                can_fix: true,
-            };
-
-            matches.push(m);
-        }
-    }
-    matches
-}
-
-// Go: rules/flat_map_conditional_to_filter_or_fail.go isIdentitySucceed
-fn is_identity_succeed(
-    tp: &mut TypeParser<'_>,
-    expression: Node,
-    parameter_symbol: SymbolId,
-) -> bool {
-    let call = skip_parentheses(expression);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return false;
-    }
-    if call.expression().is_nil()
-        || call.argument_list().is_nil()
-        || call.arguments().len() != 1
-        || call.type_argument_list().is_some() && !call.type_arguments().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed"))
-    {
-        return false;
-    }
-    let argument = skip_parentheses(call.arguments().get(0));
-    if argument.is_nil() || argument.kind() != SyntaxKind::Identifier {
-        return false;
-    }
-    let actual_symbol = tp.get_symbol_at_location(argument);
-    actual_symbol.is_some()
-        && tp
-            .checker
-            .get_symbol_if_same_reference(actual_symbol, parameter_symbol)
-            .is_some()
-}
-
-// Go: rules/flat_map_conditional_to_filter_or_fail.go effectFailArgument
-fn effect_fail_argument(tp: &mut TypeParser<'_>, expression: Node) -> Node {
-    let call = skip_parentheses(expression);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return Node::NIL;
-    }
-    if call.expression().is_nil()
-        || call.argument_list().is_nil()
-        || call.arguments().len() != 1
-        || call.type_argument_list().is_some() && !call.type_arguments().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail"))
-    {
-        return Node::NIL;
-    }
-    call.arguments().get(0)
+fn is_identity_succeed(tp: &mut TypeParser<'_>, node: Node, symbol: SymbolId) -> bool {
+    let call = tp.effect_call(node, member!("succeed"));
+    tp.refers_to(call.arguments().get(0), symbol)
 }

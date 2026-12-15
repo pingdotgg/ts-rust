@@ -1,11 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_timers.go`.
 
-use crate::diagnostics::Message;
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/global_timers.go globalTimerAlternative
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +37,8 @@ pub static GLOBAL_TIMERS: Rule = Rule {
     name: "globalTimers",
     default_severity: Severity::Off,
     codes: &[377072],
-    run: run_global_timers_rule,
+    only: None,
+    check: Check::File(run_global_timers_rule),
 };
 
 fn run_global_timers_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -53,7 +50,8 @@ pub static GLOBAL_TIMERS_IN_EFFECT: Rule = Rule {
     name: "globalTimersInEffect",
     default_severity: Severity::Off,
     codes: &[377073],
-    run: run_global_timers_in_effect,
+    only: None,
+    check: Check::File(run_global_timers_in_effect),
 };
 
 fn run_global_timers_in_effect(ctx: &mut RuleContext<'_, '_>) {

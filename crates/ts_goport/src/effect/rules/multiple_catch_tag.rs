@@ -1,16 +1,14 @@
 //! Port of Effect-TS/tsgo `internal/rules/multiple_catch_tag.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static MULTIPLE_CATCH_TAG: Rule = Rule {
     name: "multipleCatchTag",
     default_severity: Severity::Suggestion,
     codes: &[377092],
-    run: run_multiple_catch_tag,
+    only: None,
+    check: Check::File(run_multiple_catch_tag),
 };
 
 fn run_multiple_catch_tag(ctx: &mut RuleContext<'_, '_>) {
@@ -40,7 +38,7 @@ pub struct MultipleCatchTagMatch {
 // a copy of the transformation.
 #[derive(Clone, Debug)]
 struct MultipleCatchTagCandidate {
-    transformation: Option<PipingFlowTransformation>,
+    transformation: Option<Step>,
     handled_tag_type: TypeId,
     introduced_tags: Vec<TypeId>,
 }
@@ -79,7 +77,7 @@ pub fn analyze_multiple_catch_tag(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Mult
         let mut introduced_tags: Vec<TypeId> = Vec::new();
 
         for transformation in flow.transformations() {
-            if !tp.is_node_reference_to_effect_package_export(
+            if !tp.is_effect_package_export(
                 transformation.callee(),
                 member!("catchTag"),
             ) {
@@ -109,14 +107,14 @@ pub fn analyze_multiple_catch_tag(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Mult
 
 fn analyze_multiple_catch_tag_candidate(
     tp: &mut TypeParser<'_>,
-    transformation: Option<PipingFlowTransformation>,
+    transformation: Option<Step>,
 ) -> Option<MultipleCatchTagCandidate> {
     let transformation = transformation?;
     if transformation.callee().is_nil() || transformation.args().len() != 2 {
         return None;
     }
 
-    let tag_arg = super::redundant_map_error::unwrap_transparent_expression(transformation.args()[0]);
+    let tag_arg = unwrap_expression(transformation.args()[0]);
     if tag_arg.is_nil() || !is_string_literal(tag_arg) {
         return None;
     }

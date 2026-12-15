@@ -1,215 +1,87 @@
-//! Port of Effect-TS/tsgo `internal/rules/run_of_exit_to_run_exit.go`.
+// Go: internal/rules/run_of_exit_to_run_exit.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// RunOfExitToRunExit suggests using the dedicated promise Exit runner instead
-/// of running an Effect that has first been transformed with Effect.exit.
-// Go: rules/run_of_exit_to_run_exit.go RunOfExitToRunExit
+/// RunOfExitToRunExit suggests using Effect.runPromiseExit when
+/// Effect.runPromise runs an effect that ends in Effect.exit.
 pub static RUN_OF_EXIT_TO_RUN_EXIT: Rule = Rule {
     name: "runOfExitToRunExit",
     default_severity: Severity::Suggestion,
     codes: &[377123],
-    run: run_run_of_exit_to_run_exit,
+    only: None,
+    check: Check::File(|ctx| {
+        for m in runs_of_exit(ctx.tp, ctx.source_file) {
+            ctx.report_node(m.at, diag::Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfExitToRunExit, &[m.name, m.new_name]);
+        }
+    }),
 };
 
-fn run_run_of_exit_to_run_exit(ctx: &mut RuleContext<'_, '_>) {
-    let sf = ctx.source_file;
-    for m in analyze_run_of_exit_to_run_exit(ctx.tp, sf) {
-        ctx.report(m.location, diag::Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfExitToRunExit, &[m.runner_name, m.replacement_name]);
-    }
+#[derive(Clone, Copy)]
+pub struct RunOfExit {
+    pub at: Node,
+    /// The step `Effect.exit`. The fix fills it in.
+    pub exit: Step,
+    /// The reference to the runner, and the names of the old and the new one.
+    pub runner: Node,
+    pub name: &'static str,
+    pub new_name: &'static str,
 }
 
-/// RunOfExitToRunExitMatch holds the transformations needed by the diagnostic
-/// and quick fix.
-// PORT: Go `ExitTransformation` is a pointer into the flow; the port keeps a copy.
-// Go: rules/run_of_exit_to_run_exit.go RunOfExitToRunExitMatch
-#[derive(Clone, Debug)]
-pub struct RunOfExitToRunExitMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub exit_transformation: PipingFlowTransformation,
-    pub runner_callee: Node,
-    pub runner_name_node: Node,
-    pub runner_name: &'static str,
-    pub replacement_name: &'static str,
-}
-
-/// AnalyzeRunOfExitToRunExit finds Effect.exit immediately followed by a
-/// non-Exit runner in a normalized piping flow. Adjacency is important: an
-/// Effect.exit followed by another transformation is not the runner's input.
-// Go: rules/run_of_exit_to_run_exit.go AnalyzeRunOfExitToRunExit
-pub fn analyze_run_of_exit_to_run_exit(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<RunOfExitToRunExitMatch> {
-    if sf.is_nil() {
-        return Vec::new();
-    }
-
-    let mut matches: Vec<RunOfExitToRunExitMatch> = Vec::new();
-    let flows = tp.piping_flows(sf, false);
-    for flow in flows {
-        let mut is_exit = |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| {
-            transformation.callee().is_some()
-                && transformation.args().is_empty()
-                && tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("exit"))
-        };
-        let mut is_runner = |tp: &mut TypeParser<'_>, transformation: PipingFlowTransformation| {
-            let (_, _, runner_name, _) = run_of_exit_runner(tp, transformation.callee());
-            !runner_name.is_empty()
-        };
-        let mut predicates: [&mut PipingFlowTransformationPredicate<'_>; 2] =
-            [&mut is_exit, &mut is_runner];
-        let sequences = flow.find_transformation_sequences(tp, &mut predicates);
-        for sequence in sequences {
-            let start = sequence as usize;
-            let exit_transformation = flow.transformations()[start];
-            let runner_transformation = flow.transformations()[start + 1];
-            let (runner_callee, runner_name_node, runner_name, replacement_name) =
-                run_of_exit_runner(tp, runner_transformation.callee());
-
-            append_run_of_exit_match(
-                &mut matches,
-                RunOfExitToRunExitMatch {
-                    source_file: sf,
-                    location: run_of_exit_location(
-                        sf,
-                        runner_transformation.callee(),
-                        runner_name_node,
-                    ),
-                    exit_transformation: exit_transformation.clone(),
-                    runner_callee,
-                    runner_name_node,
-                    runner_name: runner_name,
-                    replacement_name: replacement_name,
-                },
-            );
-        }
-    }
-
-    // Non-dual runners with RunOptions are not piping-flow transformations,
-    // because their effect parameter is one of multiple arguments. Inspect the
-    // runner call itself, then still use a piping flow for its effect argument so
-    // direct Effect.exit calls and pipe tails share the same matching logic.
-    fn visit(
-        tp: &mut TypeParser<'_>,
-        sf: Node,
-        matches: &mut Vec<RunOfExitToRunExitMatch>,
-        node: Node,
-    ) {
-            if node.is_some()
-                && node.expression().is_some()
-                && node.argument_list().is_some()
-                && !node.arguments().is_empty()
-            {
-                let (runner_callee, runner_name_node, runner_name, replacement_name) =
-                    run_of_exit_runner(tp, node.expression());
-                if !runner_name.is_empty() {
-                    let argument_flow = tp.longest_piping_flow_at(node.arguments().get(0), false);
-                    if let Some(argument_flow) = argument_flow
-                        && !argument_flow.transformations().is_empty()
-                    {
-                        let exit_transformation =
-                            &argument_flow.transformations()[argument_flow.transformations().len() - 1];
-                        if exit_transformation.callee().is_some()
-                            && exit_transformation.args().is_empty()
-                            && tp.is_node_reference_to_effect_module_api(
-                                exit_transformation.callee(),
-                                member!("exit"),
-                            )
-                        {
-                            append_run_of_exit_match(
-                                matches,
-                                RunOfExitToRunExitMatch {
-                                    source_file: sf,
-                                    location: run_of_exit_location(
-                                        sf,
-                                        node.expression(),
-                                        runner_name_node,
-                                    ),
-                                    exit_transformation: exit_transformation.clone(),
-                                    runner_callee,
-                                    runner_name_node,
-                                    runner_name: runner_name,
-                                    replacement_name: replacement_name,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-
-    // PORT: Go `sort.Slice` is not stable; matches with an equal start come
-    // from distinct ranges, and the port keeps them in walk order.
-    crate::gostd::slices::stable_sort_by(&mut matches, |a, b| {
-        a.location.pos().cmp(&b.location.pos())
-    });
-    matches
-}
-
-// Go: rules/run_of_exit_to_run_exit.go appendRunOfExitMatch
-fn append_run_of_exit_match(
-    matches: &mut Vec<RunOfExitToRunExitMatch>,
-    candidate: RunOfExitToRunExitMatch,
-) {
-    for m in matches.iter() {
-        if m.location.pos() == candidate.location.pos()
-            && m.location.end() == candidate.location.end()
+pub fn runs_of_exit(tp: &mut TypeParser<'_>, sf: Node) -> Vec<RunOfExit> {
+    let mut found: Vec<RunOfExit> = Vec::new();
+    let mut add = |tp: &mut TypeParser<'_>, exit: Step, callee: Node| {
+        if let Some(run) = exit_runner(tp, callee)
+            && tp.step_calls(exit, 0, member!("exit"))
+            && found.iter().all(|other| other.at != run.at)
         {
-            return;
+            found.push(RunOfExit { exit, ..run });
+        }
+    };
+    for flow in tp.piping_flows(sf, false) {
+        for pair in flow.transformations().windows(2) {
+            add(tp, pair[0], pair[1].callee());
         }
     }
-    matches.push(candidate);
+    for node in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
+        if !node.arguments().is_empty()
+            && exit_runner(tp, node.expression()).is_some()
+            && let Some(flow) = tp.longest_piping_flow_at(node.arguments().get(0), false)
+            && let Some(&last) = flow.transformations().last()
+        {
+            add(tp, last, node.expression());
+        }
+    }
+    crate::gostd::slices::stable_sort_by(&mut found, |a, b| {
+        let start = |node| get_error_range_for_node(sf, node).pos();
+        start(a.at).cmp(&start(b.at))
+    });
+    found
 }
 
-// Go: rules/run_of_exit_to_run_exit.go runOfExitLocation
-fn run_of_exit_location(sf: Node, callee: Node, name_node: Node) -> TextRange {
-    let mut location_node = callee;
-    if name_node.is_some() && name_node.parent().is_some() {
-        location_node = name_node.parent();
-    }
-    get_error_range_for_node(sf, location_node)
-}
-
-/// Go returns `(targetNode, nameNode, runnerName, replacementName)`.
-// Go: rules/run_of_exit_to_run_exit.go runOfExitRunner
-fn run_of_exit_runner(
-    tp: &mut TypeParser<'_>,
-    callee: Node,
-) -> (Node, Node, &'static str, &'static str) {
-    if callee.is_nil() {
-        return (Node::NIL, Node::NIL, "", "");
-    }
-
-    let mut target = callee;
-    if callee.kind() == SyntaxKind::CallExpression {
-        if callee.is_nil() || callee.expression().is_nil() {
-            return (Node::NIL, Node::NIL, "", "");
-        }
-        target = callee.expression();
-    }
-
-    for (runner, replacement) in [
-        (member!("runPromise"), "runPromiseExit"),
-        (member!("runPromiseWith"), "runPromiseExitWith"),
-    ] {
-        if !tp.is_node_reference_to_effect_module_api(target, runner) {
-            continue;
-        }
-        let mut name_node = Node::NIL;
-        if target.kind() == SyntaxKind::PropertyAccessExpression {
-            name_node = target.name();
-        }
-        return (target, name_node, runner.name, replacement);
-    }
-
-    (Node::NIL, Node::NIL, "", "")
+/// `callee` is `Effect.runPromise` or `Effect.runPromiseWith(services)`.
+fn exit_runner(tp: &mut TypeParser<'_>, callee: Node) -> Option<RunOfExit> {
+    let runner = if callee.kind() == SyntaxKind::CallExpression {
+        callee.expression()
+    } else {
+        callee
+    };
+    let (name, new_name) = if tp.is_effect_api(runner, member!("runPromise")) {
+        ("runPromise", "runPromiseExit")
+    } else if tp.is_effect_api(runner, member!("runPromiseWith")) {
+        ("runPromiseWith", "runPromiseExitWith")
+    } else {
+        return None;
+    };
+    let at = if method_of(runner).is_some() {
+        runner
+    } else {
+        callee
+    };
+    Some(RunOfExit {
+        at,
+        exit: Step::NIL,
+        runner,
+        name,
+        new_name,
+    })
 }

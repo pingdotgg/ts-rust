@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/race_first_with_sleep_to_timeout.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// RaceFirstWithSleepToTimeout suggests timeoutOrElse when one side of an
 /// Effect first-completion race is a hand-rolled timer arm.
@@ -13,7 +10,8 @@ pub static RACE_FIRST_WITH_SLEEP_TO_TIMEOUT: Rule = Rule {
     name: "raceFirstWithSleepToTimeout",
     default_severity: Severity::Suggestion,
     codes: &[377121],
-    run: run_race_first_with_sleep_to_timeout,
+    only: None,
+    check: Check::File(run_race_first_with_sleep_to_timeout),
 };
 
 fn run_race_first_with_sleep_to_timeout(ctx: &mut RuleContext<'_, '_>) {
@@ -53,7 +51,7 @@ pub fn analyze_race_first_with_sleep_to_timeout(
             let left;
             let right;
             if tp
-                .is_node_reference_to_effect_module_api(transformation.callee(), member!("raceFirst"))
+                .is_effect_api(transformation.callee(), member!("raceFirst"))
             {
                 // An onWinner option has observable behavior that timeoutOrElse
                 // cannot carry over, so only match the two-arm form.
@@ -62,7 +60,7 @@ pub fn analyze_race_first_with_sleep_to_timeout(
                 }
                 left = Some(flow.copy_prefix(&tp.checker.heap, i));
                 right = tp.longest_piping_flow_at(transformation.args()[0], true);
-            } else if tp.is_node_reference_to_effect_module_api(
+            } else if tp.is_effect_api(
                 transformation.callee(),
                 member!("raceAllFirst"),
             ) {
@@ -97,7 +95,7 @@ pub fn analyze_race_first_with_sleep_to_timeout(
 }
 
 // Go: rules/race_first_with_sleep_to_timeout.go isRaceFirstTimerFlow
-fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PartialPipingFlow>) -> bool {
+fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PipingFlow>) -> bool {
     let Some(flow) = flow else {
         return false;
     };
@@ -110,10 +108,10 @@ fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PartialPipingF
         if transformation.callee().is_nil() {
             continue;
         }
-        if tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("sleep")) {
+        if tp.is_effect_api(transformation.callee(), member!("sleep")) {
             return i == 0 && timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
         }
-        if tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("delay")) {
+        if tp.is_effect_api(transformation.callee(), member!("delay")) {
             return timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
         }
     }
@@ -123,15 +121,15 @@ fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PartialPipingF
 // Go: rules/race_first_with_sleep_to_timeout.go timerTrailingTransformations
 fn timer_trailing_transformations(
     tp: &mut TypeParser<'_>,
-    transformations: &[PipingFlowTransformation],
+    transformations: &[Step],
 ) -> bool {
     for t in transformations {
         let callee = t.callee();
         if callee.is_nil()
-            || !tp.is_node_reference_to_effect_module_api(callee, member!("flatMap"))
-                && !tp.is_node_reference_to_effect_module_api(callee, member!("andThen"))
-                && !tp.is_node_reference_to_effect_module_api(callee, member!("as"))
-                && !tp.is_node_reference_to_effect_module_api(callee, member!("map"))
+            || !tp.is_effect_api(callee, member!("flatMap"))
+                && !tp.is_effect_api(callee, member!("andThen"))
+                && !tp.is_effect_api(callee, member!("as"))
+                && !tp.is_effect_api(callee, member!("map"))
         {
             return false;
         }

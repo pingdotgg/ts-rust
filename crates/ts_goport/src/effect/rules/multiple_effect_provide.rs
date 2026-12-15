@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/multiple_effect_provide.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// MultipleEffectProvide detects consecutive Effect.provide calls with Layer-typed
 /// arguments within piping flows and warns that they should be merged into a single
@@ -14,7 +11,8 @@ pub static MULTIPLE_EFFECT_PROVIDE: Rule = Rule {
     name: "multipleEffectProvide",
     default_severity: Severity::Warning,
     codes: &[377033],
-    run: run_multiple_effect_provide,
+    only: None,
+    check: Check::File(run_multiple_effect_provide),
 };
 
 fn run_multiple_effect_provide(ctx: &mut RuleContext<'_, '_>) {
@@ -79,7 +77,7 @@ pub fn analyze_multiple_effect_provide(
 
         for transformation in flow.transformations() {
             // Check if this is an Effect.provide call
-            if !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("provide"))
+            if !tp.is_effect_api(transformation.callee(), member!("provide"))
             {
                 finalize_chunk(
                     &mut matches,

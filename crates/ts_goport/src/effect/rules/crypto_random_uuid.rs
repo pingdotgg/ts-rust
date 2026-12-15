@@ -1,18 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/crypto_random_uuid.go`.
 
-use crate::diagnostics::Message;
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/crypto_random_uuid.go CryptoRandomUUID
 pub static CRYPTO_RANDOM_UUID: Rule = Rule {
     name: "cryptoRandomUUID",
     default_severity: Severity::Off,
     codes: &[377078],
-    run: |ctx| run_crypto_random_uuid(ctx, false),
+    only: None,
+    check: Check::File(|ctx| run_crypto_random_uuid(ctx, false)),
 };
 
 // Go: rules/crypto_random_uuid.go CryptoRandomUUIDInEffect
@@ -20,7 +17,8 @@ pub static CRYPTO_RANDOM_UUID_IN_EFFECT: Rule = Rule {
     name: "cryptoRandomUUIDInEffect",
     default_severity: Severity::Off,
     codes: &[377079],
-    run: |ctx| run_crypto_random_uuid(ctx, true),
+    only: None,
+    check: Check::File(|ctx| run_crypto_random_uuid(ctx, true)),
 };
 
 // Go: rules/crypto_random_uuid.go runCryptoRandomUUID
@@ -42,7 +40,7 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
                 .get_effect_context_flags(node)
                 .intersects(EffectContextFlags::IN_EFFECT);
             if in_effect == check_in_effect
-                && ctx.tp.is_node_reference_to_global_member(
+                && ctx.tp.is_global_member(
                     node.expression(),
                     "crypto",
                     "randomUUID",

@@ -37,12 +37,7 @@ fn run_context_self_in_classes(
     let is_fully_qualified = context_identifier == accessed_text;
 
     if version == EffectMajorVersion::V3 {
-        if !is_fully_qualified
-            && !ctx.tp.is_node_reference_to_effect_context_module_api(
-                data.accessed_object,
-                member!("Tag"),
-            )
-        {
+        if !is_fully_qualified && !ctx.tp.is_context_api(data.accessed_object, member!("Tag")) {
             return Vec::new();
         }
 
@@ -62,10 +57,9 @@ fn run_context_self_in_classes(
     }
 
     if !is_fully_qualified
-        && !ctx.tp.is_node_reference_to_effect_context_module_api(
-            data.accessed_object,
-            member!("Service"),
-        )
+        && !ctx
+            .tp
+            .is_context_api(data.accessed_object, member!("Service"))
     {
         return Vec::new();
     }

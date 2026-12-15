@@ -29,6 +29,18 @@ pub struct EffectFnOpportunityResult {
     pub is_layer_member: bool,
 }
 
+impl EffectFnOpportunityResult {
+    /// The node for a message about the function.
+    #[must_use]
+    pub fn reported(&self) -> Node {
+        if self.name_identifier.is_some() {
+            self.name_identifier
+        } else {
+            self.target_node
+        }
+    }
+}
+
 impl TypeParser<'_> {
     /// IsInsideEffectFn checks if a function node is already the first argument
     /// of an Effect.fn, Effect.fnGen, or Effect.fnUntraced call.
@@ -503,7 +515,7 @@ impl TypeParser<'_> {
             return Node::NIL;
         }
 
-        if !self.is_node_reference_to_effect_module_api(expr.expression(), member!("withSpan")) {
+        if !self.is_effect_api(expr.expression(), member!("withSpan")) {
             return Node::NIL;
         }
 
@@ -607,13 +619,13 @@ impl TypeParser<'_> {
         if node.is_nil() {
             return "";
         }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("effect")) {
+        if self.is_layer_api(node, member!("effect")) {
             return "effect";
         }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("succeed")) {
+        if self.is_layer_api(node, member!("succeed")) {
             return "succeed";
         }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("sync")) {
+        if self.is_layer_api(node, member!("sync")) {
             return "sync";
         }
         ""
@@ -868,7 +880,7 @@ impl TypeParser<'_> {
         if service_tag_type.is_nil() {
             return String::new();
         }
-        if !self.is_context_tag(service_tag_type) && !self.is_service_type(service_tag_type) {
+        if !self.is_of_kind(service_tag_type, EffectKind::Tag) && !self.is_of_kind(service_tag_type, EffectKind::Service) {
             return String::new();
         }
         layer_service_name_from_expression(service_tag_expression)
@@ -937,7 +949,10 @@ impl TypeParser<'_> {
             return String::new();
         }
         // Verify the class extends Context.Service
-        if self.extends_context_service(current_node).is_none() {
+        if self
+            .class_parent(current_node, &CONTEXT_SERVICE)
+            .is_none()
+        {
             return String::new();
         }
         get_text_of_node(current_node.name())

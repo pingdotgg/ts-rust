@@ -1,16 +1,14 @@
 // Go: internal/rules/obsolete_match_import.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 pub static OBSOLETE_MATCH_IMPORT: Rule = Rule {
     name: "obsoleteMatchImport",
     default_severity: Severity::Warning,
     codes: &[377129],
-    run: run_obsolete_match_import,
+    only: None,
+    check: Check::File(run_obsolete_match_import),
 };
 
 fn run_obsolete_match_import(ctx: &mut RuleContext<'_, '_>) {

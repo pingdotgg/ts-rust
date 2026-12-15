@@ -20,7 +20,9 @@ use crate::printer::syntheticfile::print_and_position_node;
 
 mod piping_flow;
 
-pub use piping_flow::PipingFlowTransformationReplacement;
+pub use piping_flow::StepReplacement;
+
+use crate::effect::typeparser::{Step, find_effect_module_identifier, method_of};
 
 // Go: rewriter/tracker.go:27 pendingBeforeEdit
 struct PendingBeforeEdit {
@@ -36,6 +38,8 @@ struct PendingBeforeEdit {
 // factory calls such as `t.NewIdentifier(..)` are
 // `t.node_factory().new_identifier(..)`.
 pub struct Tracker {
+    /// The file that the action changes.
+    source_file: Node,
     pub tracker: change::Tracker,
     pending_before: Vec<PendingBeforeEdit>,
 }
@@ -56,8 +60,9 @@ impl std::ops::DerefMut for Tracker {
 impl Tracker {
     // Go: rewriter/tracker.go:39 NewTracker
     #[must_use]
-    pub fn new(raw: change::Tracker) -> Self {
+    pub fn new(source_file: Node, raw: change::Tracker) -> Self {
         Tracker {
+            source_file,
             tracker: raw,
             pending_before: Vec::new(),
         }
@@ -193,4 +198,95 @@ impl Tracker {
         );
         text
     }
+}
+
+impl Tracker {
+    /// Puts `new`, a node of a source file, in the place of `old`.
+    pub fn replace(&mut self, old: Node, new: Node) {
+        self.replace_node(self.source_file, old, new, None);
+    }
+
+    /// Puts `new`, a tree that the factory made, in the place of `old`.
+    pub fn replace_by_new(&mut self, old: Node, new: Node) {
+        set_parent_in_children(new);
+        self.replace(old, new);
+    }
+
+    /// Deletes what is around `part` in `whole`.
+    pub fn keep_part(&mut self, whole: Node, part: Node) {
+        let sf = self.source_file;
+        self.delete_range(sf, TextRange::new(whole.pos(), part.pos()));
+        self.delete_range(sf, TextRange::new(part.end(), whole.end()));
+    }
+
+    /// Puts the call `callee(arguments)`, or `callee` when there are none, in the
+    /// place of a step of a flow.
+    pub fn replace_step(&mut self, step: Step, callee: Node, arguments: &[Node]) {
+        let arguments = if arguments.is_empty() {
+            NodeList::NIL
+        } else {
+            self.node_factory().new_node_list(arguments)
+        };
+        let type_arguments = NodeList::NIL;
+        let replacement = StepReplacement {
+            callee,
+            type_arguments,
+            arguments,
+        };
+        self.replace_piping_flow_transformation(self.source_file, step, replacement);
+    }
+
+    /// `module.method`. The module is the one that the file imports when
+    /// `module` is nil.
+    #[must_use]
+    pub fn effect_method(&self, module: Node, method: &str) -> Node {
+        let f = self.node_factory();
+        let module = if module.is_nil() {
+            f.new_identifier(find_effect_module_identifier(self.source_file))
+        } else {
+            f.deep_clone_node(module)
+        };
+        access(f, module, method)
+    }
+
+    /// `Effect.other` in the place of the callee `Effect.name`.
+    pub fn rename_effect_method(&mut self, callee: Node, method: &str) {
+        let name = method_of(callee);
+        if name.is_some() {
+            self.replace(name, self.node_factory().new_identifier(method));
+        } else {
+            self.replace(callee, self.effect_method(Node::NIL, method));
+        }
+    }
+}
+
+/// `object.name`
+pub fn access(f: &NodeFactory, object: Node, name: &str) -> Node {
+    let name = f.new_identifier(name);
+    f.new_property_access_expression(object, Node::NIL, name, NodeFlags::NONE)
+}
+
+/// `callee(arguments)`
+pub fn call(f: &NodeFactory, callee: Node, arguments: &[Node]) -> Node {
+    let arguments = f.new_node_list(arguments);
+    f.new_call_expression(callee, Node::NIL, NodeList::NIL, arguments, NodeFlags::NONE)
+}
+
+/// `(parameters) => body`
+pub fn arrow(f: &NodeFactory, parameters: &[Node], body: Node) -> Node {
+    f.new_arrow_function(
+        ModifierList::NIL,
+        NodeList::NIL,
+        f.new_node_list(parameters),
+        Node::NIL,
+        Node::NIL,
+        f.new_token(SyntaxKind::EqualsGreaterThanToken),
+        body,
+    )
+}
+
+/// `name: value`
+pub fn property(f: &NodeFactory, name: &str, value: Node) -> Node {
+    let name = f.new_identifier(name);
+    f.new_property_assignment(ModifierList::NIL, name, Node::NIL, Node::NIL, value)
 }

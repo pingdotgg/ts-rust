@@ -1,7 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/outdated_api_db.go`: the Effect v3
 //! to v4 migration table that the `outdatedApi` rule reads.
 
-use crate::prelude::*;
+use super::prelude::*;
 use goport_util::packed;
 use std::sync::LazyLock;
 

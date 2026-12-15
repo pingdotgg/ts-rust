@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/any_unknown_in_error_context.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// AnyUnknownInErrorContext detects 'any' or 'unknown' types in the error (E) or
 /// requirements (R) channels of Effect and Layer types.
@@ -12,7 +9,8 @@ pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
     name: "anyUnknownInErrorContext",
     default_severity: Severity::Off,
     codes: &[377030],
-    run: run_any_unknown_in_error_context,
+    only: None,
+    check: Check::File(run_any_unknown_in_error_context),
 };
 
 struct MatchEntry {

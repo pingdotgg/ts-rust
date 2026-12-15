@@ -6,6 +6,7 @@
 //! Go keeps the rewriter tracker in both generators and calls only its node
 //! factory (`g.Tracker.New*`). The port keeps that factory.
 
+use crate::effect::ls::rewriter::{access, call};
 use crate::effect::typeparser::{EffectMajorVersion, TypeParser, find_module_identifier};
 use crate::prelude::*;
 
@@ -21,24 +22,14 @@ const ERR_INDEX_SIGNATURE_MULTIPLE_PARAMETERS: &str =
 // PORT: Go repeats this body as `createApiPropertyAccess` in both
 // generators.
 fn api_property_access(f: &NodeFactory, schema_id: &str, name: &str) -> Node {
-    f.new_property_access_expression(
-        f.new_identifier(schema_id),
-        Node::NIL,
-        f.new_identifier(name),
-        NodeFlags::NONE,
-    )
+    access(f, f.new_identifier(schema_id), name)
 }
 
 /// `<schema_id>.<name>(...args)` (e.g., `Schema.Array(Schema.String)`).
 // PORT: Go repeats this body as `createApiCall` in both generators.
 fn api_call(f: &NodeFactory, schema_id: &str, name: &str, args: &[Node]) -> Node {
     f.new_call_expression(
-        f.new_property_access_expression(
-            f.new_identifier(schema_id),
-            Node::NIL,
-            f.new_identifier(name),
-            NodeFlags::NONE,
-        ),
+        access(f, f.new_identifier(schema_id), name),
         Node::NIL,     // questionDotToken
         NodeList::NIL, // typeArguments
         f.new_node_list(args),
@@ -54,18 +45,7 @@ fn extend_pipe(f: &NodeFactory, schema_id: &str, members: &[Node]) -> Node {
         .iter()
         .map(|&member| api_call(f, schema_id, "extend", &[member]))
         .collect();
-    f.new_call_expression(
-        f.new_property_access_expression(
-            first,
-            Node::NIL,
-            f.new_identifier("pipe"),
-            NodeFlags::NONE,
-        ),
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&extend_args),
-        NodeFlags::NONE,
-    )
+    call(f, access(f, first, "pipe"), &extend_args)
 }
 
 /// `{ <key_name>: key, <value_name>: value }` on one line.
@@ -126,13 +106,7 @@ fn schema_class_declaration(
     );
 
     // Schema.Class<Name>("Name")({...})
-    let outer_call = f.new_call_expression(
-        inner_call,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&[fields]),
-        NodeFlags::NONE,
-    );
+    let outer_call = call(f, inner_call, &[fields]);
 
     // extends ...
     let expr_with_type_args =
@@ -415,17 +389,10 @@ impl<'f> SchemaGen<'f> {
                     "pick"
                 };
                 let f = self.f;
-                Ok(f.new_call_expression(
-                    f.new_property_access_expression(
-                        base_type,
-                        Node::NIL,
-                        f.new_identifier("pipe"),
-                        NodeFlags::NONE,
-                    ),
-                    Node::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[self.create_api_call(method_name, &string_literals)]),
-                    NodeFlags::NONE,
+                Ok(call(
+                    f,
+                    access(f, base_type, "pipe"),
+                    &[self.create_api_call(method_name, &string_literals)],
                 ))
             }
 
@@ -483,12 +450,7 @@ impl<'f> SchemaGen<'f> {
         }
         if entity_name.kind() == SyntaxKind::QualifiedName {
             let left = self.type_entity_name_to_node(entity_name.left());
-            return self.f.new_property_access_expression(
-                left,
-                Node::NIL,
-                self.f.new_identifier(get_text_of_node(entity_name.right())),
-                NodeFlags::NONE,
-            );
+            return access(self.f, left, &get_text_of_node(entity_name.right()));
         }
         self.f.new_identifier(get_text_of_node(entity_name))
     }

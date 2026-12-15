@@ -1,17 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/redundant_map_error.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/redundant_map_error.go RedundantMapError
 pub static REDUNDANT_MAP_ERROR: Rule = Rule {
     name: "redundantMapError",
     default_severity: Severity::Suggestion,
     codes: &[377088, 377089],
-    run: run_redundant_map_error,
+    only: None,
+    check: Check::File(run_redundant_map_error),
 };
 
 fn run_redundant_map_error(ctx: &mut RuleContext<'_, '_>) {
@@ -112,7 +110,7 @@ fn analyze_redundant_map_error_flow_candidate(
     if last_transform.callee().is_nil() || last_transform.args().is_empty() {
         return fail();
     }
-    if !tp.is_node_reference_to_effect_module_api(last_transform.callee(), member!("mapError")) {
+    if !tp.is_effect_api(last_transform.callee(), member!("mapError")) {
         return fail();
     }
 
@@ -141,7 +139,7 @@ fn analyze_redundant_map_error_flow_candidate(
         return fail();
     }
 
-    let mapper_node = unwrap_transparent_expression(last_transform.args()[0]);
+    let mapper_node = unwrap_expression(last_transform.args()[0]);
     let mapper_text = node_source_text(sf, mapper_node);
     if mapper_node.is_nil() || mapper_text.is_empty() {
         return fail();
@@ -442,23 +440,6 @@ fn is_hoist_sensitive_value_reference(node: Node) -> bool {
     }
 
     true
-}
-
-// Go: rules/redundant_map_error.go unwrapTransparentExpression
-pub fn unwrap_transparent_expression(mut node: Node) -> Node {
-    while node.is_some() {
-        match node.kind() {
-            SyntaxKind::ParenthesizedExpression
-            | SyntaxKind::SatisfiesExpression
-            | SyntaxKind::AsExpression
-            | SyntaxKind::NonNullExpression
-            | SyntaxKind::TypeAssertionExpression => {
-                node = node.expression();
-            }
-            _ => return node,
-        }
-    }
-    Node::NIL
 }
 
 // Go: rules/redundant_map_error.go nodeSourceText

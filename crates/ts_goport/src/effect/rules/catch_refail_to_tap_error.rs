@@ -1,123 +1,64 @@
 // Go: internal/rules/catch_refail_to_tap_error.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// CatchRefailToTapError recognizes observation followed by an unchanged refail.
+/// CatchRefailToTapError suggests using Effect.tapError when a catch handler
+/// does something and fails with the same error again.
 pub static CATCH_REFAIL_TO_TAP_ERROR: Rule = Rule {
     name: "catchRefailToTapError",
     default_severity: Severity::Suggestion,
     codes: &[377133],
-    run: run_catch_refail_to_tap_error,
-};
-
-fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) {
-    if ctx.tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return;
-    }
-    let flows = ctx.tp.piping_flows(ctx.source_file, true);
-    for flow in flows {
-        for i in 0..flow.transformations().len() {
-            let step = flow.transformations()[i];
-            if step.args().len() != 1
-                || !ctx
-                    .tp
-                    .is_node_reference_to_effect_module_api(step.callee(), member!("catch"))
-            {
-                continue;
-            }
-            let input = ctx
-                .tp
-                .strict_effect_type(flow.transformation_input_type(i));
-            let Some(input) = input else {
-                continue;
-            };
-            if input.e.is_nil()
-                || input.e.flags().intersects(TypeFlags::NEVER)
-                || !catch_handler_refails_original_error(ctx.tp, step.args()[0])
-            {
-                continue;
-            }
+    only: Some(EffectMajorVersion::V4),
+    check: Check::Steps(|ctx, step| {
+        if ctx.tp.step_calls(step, 1, member!("catch"))
+            && let Some(input) = ctx.tp.strict_effect_type(step.input_type())
+            && input.e.is_some()
+            && !input.e.flags().intersects(TypeFlags::NEVER)
+            && refails_with_its_error(ctx.tp, step.args()[0])
+        {
             ctx.report_node(step.callee(), diag::Use_Effect_tapError_to_observe_the_error_and_preserve_the_original_failure_without_having_to_re_fail_it_effect_catchRefailToTapError, &[]);
         }
-    }
-}
+    }),
+};
 
-// Go: rules/catch_refail_to_tap_error.go catchHandlerRefailsOriginalError
-fn catch_handler_refails_original_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
+/// `handler` is `(error) => effect.pipe(Effect.andThen(Effect.fail(error)))` or
+/// the same with Effect.flatMap.
+fn refails_with_its_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
     let Some(lazy) = parse_lazy_expression(handler, LazyExpressionFlags::NONE) else {
         return false;
     };
     if lazy.params.len() != 1 {
         return false;
     }
-    let parameter = lazy.params[0];
-    if parameter.name().is_nil()
-        || parameter.name().kind() != SyntaxKind::Identifier
-        || parameter.initializer().is_some()
-        || parameter.dot_dot_dot_token().is_some()
-    {
+    let error = tp.unassigned_parameter(lazy.params[0]);
+    if error.is_nil() {
         return false;
     }
-    let error_symbol = tp.get_symbol_at_location(parameter.name());
-    if error_symbol.is_nil() || tp.checker.is_symbol_assigned(error_symbol) {
-        return false;
-    }
-
     let Some(flow) = tp.longest_piping_flow_at(lazy.expression, false) else {
         return false;
     };
-    if flow.transformations().is_empty() {
-        return false;
-    }
-    let last = flow.transformations().len() - 1;
-    let step = flow.transformations()[last];
-    if step.args().len() != 1
-        || tp
-            .strict_effect_type(flow.transformation_input_type(last))
-            .is_none()
-    {
-        return false;
-    }
-
-    let mut refail = step.args()[0];
-    if tp.is_node_reference_to_effect_module_api(step.callee(), member!("andThen")) {
-        // andThen accepts both an Effect and a callback. Only a zero-argument
-        // callback can be discarded without binding the preceding success value.
-        if let Some(thunk) = parse_lazy_expression(refail, LazyExpressionFlags::THUNK) {
-            refail = thunk.expression;
-        }
-    } else if tp.is_node_reference_to_effect_module_api(step.callee(), member!("flatMap")) {
-        let Some(thunk) = parse_lazy_expression(refail, LazyExpressionFlags::THUNK) else {
-            return false;
-        };
-        refail = thunk.expression;
-    } else {
-        return false;
-    }
-
-    // Matching the whole inner flow excludes recovery or other work after fail,
-    // and excludes expressions which merely compute a different error value.
-    let Some(inner) = tp.longest_piping_flow_at(refail, false) else {
-        // Go: a nil flow does not match.
+    let Some(&step) = flow.transformations().last() else {
         return false;
     };
-    inner.matches_exactly(
-        tp,
-        &mut |tp: &mut TypeParser<'_>, subject: &PipingFlowSubject| {
-            let node = skip_parentheses(subject.node);
-            node.is_some()
-                && node.kind() == SyntaxKind::Identifier
-                && tp.get_symbol_at_location(node) == error_symbol
-        },
-        &mut [
-            &mut |tp: &mut TypeParser<'_>, step: PipingFlowTransformation| {
-                step.args().is_empty()
-                    && tp.is_node_reference_to_effect_module_api(step.callee(), member!("fail"))
-            },
-        ],
-    )
+    if step.args().len() != 1 || tp.strict_effect_type(step.input_type()).is_none() {
+        return false;
+    }
+    let mut refail = lazy_expression(step.args()[0], LazyExpressionFlags::THUNK);
+    if tp.is_effect_api(step.callee(), member!("andThen")) {
+        if refail.is_nil() {
+            refail = step.args()[0];
+        }
+    } else if !tp.is_effect_api(step.callee(), member!("flatMap")) {
+        return false;
+    }
+    let Some(flow) = tp.longest_piping_flow_at(refail, false) else {
+        return false;
+    };
+    let &[fail] = &*flow.transformations() else {
+        return false;
+    };
+    let failed = skip_parentheses(flow.subject_node());
+    failed.kind() == SyntaxKind::Identifier
+        && tp.get_symbol_at_location(failed) == error
+        && tp.step_calls(fail, 0, member!("fail"))
 }

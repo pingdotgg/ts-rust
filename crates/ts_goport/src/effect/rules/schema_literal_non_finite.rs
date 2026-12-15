@@ -1,24 +1,22 @@
 //! Port of Effect-TS/tsgo `internal/rules/schema_literal_non_finite.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/schema_literal_non_finite.go SchemaLiteralNonFinite
 pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
     name: "schemaLiteralNonFinite",
     default_severity: Severity::Error,
     codes: &[377106],
-    run: run_schema_literal_non_finite,
+    only: None,
+    check: Check::File(run_schema_literal_non_finite),
 };
 
 fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
             if node.is_some() && node.argument_list().is_some() && !node.arguments().is_empty() {
                 let mut values: Vec<Node> = Vec::new();
-                if ctx.tp.is_node_reference_to_effect_schema_module_api(
+                if ctx.tp.is_schema_api(
                     node.expression(),
                     member!("Literals"),
                 ) {
@@ -26,10 +24,10 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
                     if arg.is_some() && arg.kind() == SyntaxKind::ArrayLiteralExpression {
                         values.extend(arg.elements());
                     }
-                } else if ctx.tp.is_node_reference_to_effect_schema_module_api(
+                } else if ctx.tp.is_schema_api(
                     node.expression(),
                     member!("Literal"),
-                ) || ctx.tp.is_node_reference_to_effect_schema_module_api(
+                ) || ctx.tp.is_schema_api(
                     node.expression(),
                     member!("tag"),
                 ) {

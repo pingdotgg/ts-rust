@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/schema_union_of_literals.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// SchemaUnionOfLiterals detects Schema.Union(...) calls where all arguments
 /// are Schema.Literal(...) calls and suggests combining them into a single
@@ -13,22 +10,21 @@ pub static SCHEMA_UNION_OF_LITERALS: Rule = Rule {
     name: "schemaUnionOfLiterals",
     default_severity: Severity::Off,
     codes: &[377038],
-    run: run_schema_union_of_literals,
+    only: Some(EffectMajorVersion::V3),
+    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, node| {
+        if let Some(m) = analyze_schema_union_of_literals(ctx.tp, ctx.source_file, node) {
+        ctx.report_node(m.at, diag::This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals, &[]);
+    }
+    }),
 };
 
-fn run_schema_union_of_literals(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_schema_union_of_literals(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals, &[]);
-    }
-}
 
 /// SchemaUnionOfLiteralsMatch holds the AST nodes needed by both the diagnostic rule
 /// and the quick-fix for the schemaUnionOfLiterals pattern.
 #[derive(Default)]
 pub struct SchemaUnionOfLiteralsMatch {
-    pub source_file: Node,
-    /// Pre-computed error range for the diagnostic
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     /// The full Schema.Union(...) call expression to be replaced
     pub union_call_node: Node,
     /// The callee expression (Schema.Literal) from the first argument
@@ -43,22 +39,14 @@ pub struct SchemaUnionOfLiteralsMatch {
 pub fn analyze_schema_union_of_literals(
     tp: &mut TypeParser<'_>,
     sf: Node,
-) -> Vec<SchemaUnionOfLiteralsMatch> {
-    // V3-only rule
-    if tp.supported_effect_version() != EffectMajorVersion::V3 {
-        return Vec::new();
-    }
-
-    let mut matches = Vec::new();
-    for node in tp.nodes_popped(sf, &[SyntaxKind::CallExpression]) {
+    node: Node,
+) -> Option<SchemaUnionOfLiteralsMatch> {
 
             let (m, ok) = analyze_schema_union_of_literals_node(tp, sf, node);
             if ok {
-                matches.push(m);
+                return Some(m);
             }
-    }
-
-    matches
+    None
 }
 
 /// analyzeSchemaUnionOfLiteralsNode checks if a call expression is Schema.Union(...)
@@ -72,7 +60,7 @@ fn analyze_schema_union_of_literals_node(
     let call = node;
 
     // Check if this is Schema.Union
-    if !tp.is_node_reference_to_effect_schema_module_api(call.expression(), member!("Union")) {
+    if !tp.is_schema_api(call.expression(), member!("Union")) {
         return (SchemaUnionOfLiteralsMatch::default(), false);
     }
 
@@ -90,7 +78,7 @@ fn analyze_schema_union_of_literals_node(
             return (SchemaUnionOfLiteralsMatch::default(), false);
         }
         let arg_call = arg;
-        if !tp.is_node_reference_to_effect_schema_module_api(
+        if !tp.is_schema_api(
             arg_call.expression(),
             member!("Literal"),
         ) {
@@ -109,8 +97,7 @@ fn analyze_schema_union_of_literals_node(
 
     (
         SchemaUnionOfLiteralsMatch {
-            source_file: sf,
-            location: get_error_range_for_node(sf, node),
+            at: node,
             union_call_node: node,
             first_literal_expression,
             all_literal_args,

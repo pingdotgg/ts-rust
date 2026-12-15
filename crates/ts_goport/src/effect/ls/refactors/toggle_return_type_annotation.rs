@@ -1,22 +1,19 @@
 //! Port of Effect-TS/tsgo `internal/refactors/toggle_return_type_annotation.go`.
 
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::with_kind;
-use crate::effect::typeparser::TypeParser;
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
 
 // Go: refactors/toggle_return_type_annotation.go:14 ToggleReturnTypeAnnotation
 pub static TOGGLE_RETURN_TYPE_ANNOTATION: Refactor = Refactor {
+    kind: "toggleReturnTypeAnnotation",
     run: run_toggle_return_type_annotation,
 };
 
 // Go: refactors/toggle_return_type_annotation.go:21 runToggleReturnTypeAnnotation
-fn run_toggle_return_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_toggle_return_type_annotation(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain looking for a function-like declaration
@@ -37,7 +34,7 @@ fn run_toggle_return_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<C
     }
 
     if matched_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Get the type node and close paren position
@@ -56,28 +53,28 @@ fn run_toggle_return_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<C
     }
 
     if end_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let sf = ctx.source_file;
     if type_node.is_some() {
         // Remove existing return type annotation: delete from endNode.End() to type.End()
-        let action = ctx.new_refactor_action("Toggle return type annotation", |tracker| {
+        ctx.action("Toggle return type annotation", &mut |tracker| {
             tracker.delete_range(sf, TextRange::new(end_node.end(), type_node.end()));
         });
-        return with_kind(action, "refactor.rewrite.effect.toggleReturnTypeAnnotation");
+        return;
     }
 
     // Add return type annotation: infer return type and insert after close paren
     // Must have a body to infer from
     // PORT: Go `BodyData() == nil` cannot happen for the 4 kinds above.
     if matched_node.body().is_nil() {
-        return Vec::new();
+        return;
     }
 
     let return_type = get_inferred_return_type_from_checker(ctx.tp, matched_node);
     if return_type.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let type_str = ctx.tp.checker.type_to_string_ex(
@@ -87,14 +84,13 @@ fn run_toggle_return_type_annotation(ctx: &mut RefactorContext<'_, '_>) -> Vec<C
         None,
     );
     if type_str.is_empty() {
-        return Vec::new();
+        return;
     }
 
     let pos = ctx.byte_pos_to_lsp_position(end_node.end());
-    let action = ctx.new_refactor_action("Toggle return type annotation", |tracker| {
+    ctx.action("Toggle return type annotation", &mut |tracker| {
         tracker.insert_text(sf, pos, &(": ".to_string() + &type_str));
     });
-    with_kind(action, "refactor.rewrite.effect.toggleReturnTypeAnnotation")
 }
 
 // Go: refactors/toggle_return_type_annotation.go:110 getFunctionLikeType

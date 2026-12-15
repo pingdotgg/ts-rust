@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/sync_to_succeed.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 /// SyncToSucceed suggests using Effect.succeed when an Effect.sync thunk returns
 /// a value that is already constant at Effect construction time.
@@ -13,21 +10,21 @@ pub static SYNC_TO_SUCCEED: Rule = Rule {
     name: "syncToSucceed",
     default_severity: Severity::Suggestion,
     codes: &[377103],
-    run: run_sync_to_succeed,
+    only: None,
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, node| {
+        if let Some(m) = analyze_sync_to_succeed(ctx.tp, node) {
+        ctx.report_node(m.at, diag::Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed, &[]);
+    }
+    }),
 };
 
-fn run_sync_to_succeed(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_sync_to_succeed(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed, &[]);
-    }
-}
 
 /// SyncToSucceedMatch holds the nodes needed by the diagnostic and quick fix.
 // Go: rules/sync_to_succeed.go SyncToSucceedMatch
 #[derive(Clone, Copy)]
 pub struct SyncToSucceedMatch {
-    pub source_file: Node,
-    pub location: TextRange,
+    /// Where the rule reports it.
+    pub at: Node,
     pub callee: Node,
     /// Replaceable property name; nil for named imports and local aliases.
     pub callee_name: Node,
@@ -38,13 +35,12 @@ pub struct SyncToSucceedMatch {
 /// AnalyzeSyncToSucceed finds Effect.sync thunks whose result is already stable
 /// when the Effect is constructed.
 // Go: rules/sync_to_succeed.go AnalyzeSyncToSucceed
-pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToSucceedMatch> {
-    let mut matches = Vec::new();
-
-    // PORT: the body of Go's recursive `walk` closure, for one node.
-    fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<SyncToSucceedMatch>, node: Node) {
+pub fn analyze_sync_to_succeed(
+    tp: &mut TypeParser<'_>,
+    node: Node,
+) -> Option<SyncToSucceedMatch> {
             if node.expression().is_some()
-                && tp.is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+                && tp.is_effect_api(node.expression(), member!("sync"))
                 && node.argument_list().is_some()
                 && node.arguments().len() == 1
             {
@@ -57,9 +53,8 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
                     if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
                         callee_name = node.expression().name();
                     }
-                    matches.push(SyncToSucceedMatch {
-                        source_file: sf,
-                        location: get_error_range_for_node(sf, node.expression()),
+                    return Some(SyncToSucceedMatch {
+                        at: node.expression(),
                         callee: node.expression(),
                         callee_name,
                         thunk: lazy.node,
@@ -67,9 +62,5 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
                     });
                 }
             }
-        }
-    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
-        visit(tp, sf, &mut matches, n);
-    }
-    matches
+    None
 }

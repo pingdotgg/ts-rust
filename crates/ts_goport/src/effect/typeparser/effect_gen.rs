@@ -37,7 +37,7 @@ impl TypeParser<'_> {
             }
 
             let expr = node.expression();
-            if expr.is_nil() || !self.is_node_reference_to_effect_module_api(expr, member!("gen")) {
+            if expr.is_nil() || !self.is_effect_api(expr, member!("gen")) {
                 break 'compute None;
             }
 

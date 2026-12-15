@@ -1,18 +1,15 @@
 //! Port of Effect-TS/tsgo `internal/rules/global_random.go`.
 
-use crate::diagnostics::Message;
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 // Go: rules/global_random.go GlobalRandom
 pub static GLOBAL_RANDOM: Rule = Rule {
     name: "globalRandom",
     default_severity: Severity::Off,
     codes: &[377070],
-    run: run_global_random_rule,
+    only: None,
+    check: Check::File(run_global_random_rule),
 };
 
 fn run_global_random_rule(ctx: &mut RuleContext<'_, '_>) {
@@ -24,7 +21,8 @@ pub static GLOBAL_RANDOM_IN_EFFECT: Rule = Rule {
     name: "globalRandomInEffect",
     default_severity: Severity::Off,
     codes: &[377071],
-    run: run_global_random_in_effect,
+    only: None,
+    check: Check::File(run_global_random_in_effect),
 };
 
 fn run_global_random_in_effect(ctx: &mut RuleContext<'_, '_>) {
@@ -50,7 +48,7 @@ fn run_global_random(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
             if in_effect == check_in_effect
                 && ctx
                     .tp
-                    .is_node_reference_to_global_member(node.expression(), "Math", "random")
+                    .is_global_member(node.expression(), "Math", "random")
             {
                 ctx.report_node(node, message, &[]);
             }

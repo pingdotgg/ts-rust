@@ -32,20 +32,22 @@
 
 use std::sync::LazyLock;
 
+use crate::effect::etscore::ResolvedEffectPluginOptions;
+use crate::effect::ls::action::ActionContext;
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::TypeParser;
 use crate::ls::prelude::*;
 
+pub mod action;
 pub mod autoimportstyle;
 pub mod completion;
 pub mod completions;
 pub mod document_symbols;
-pub mod fixable;
 pub mod fixables;
 pub mod hover;
 pub mod inlay_hints;
-pub mod refactor;
+pub mod prelude;
 pub mod refactors;
 pub mod rewriter;
 pub mod schemagen;
@@ -86,15 +88,18 @@ fn get_effect_code_actions(
 
     let (ch, done) =
         ls_program::get_type_checker_for_file(fix_ctx.program, ctx, fix_ctx.source_file);
-    let mut actions = Vec::new();
+    let actions;
     {
         let mut ch = ch.borrow_mut();
         let program = ch.program;
         let mut tp = TypeParser::new(program, &mut ch);
-        let mut f_ctx = fixable::new_context(ctx, fix_ctx, &options, &mut tp);
-        for provider in fixables::by_error_code(fix_ctx.error_code) {
-            actions.extend((provider.run)(&mut f_ctx));
+        let mut actions_ctx = ActionContext::of_fix(ctx, fix_ctx, &options, &mut tp);
+        for fixable in fixables::ALL {
+            if fixable.handles_code(fix_ctx.error_code) {
+                actions_ctx.run_fix(fixable.fix);
+            }
         }
+        actions = actions_ctx.actions.take();
     }
     done.call();
     Ok(actions)
@@ -126,16 +131,19 @@ fn get_effect_refactor_actions(
         return Ok(Vec::new());
     }
 
+    let options = ResolvedEffectPluginOptions::default();
     let (ch, done) = ls_program::get_type_checker_for_file(program, ctx, file);
-    let mut actions = Vec::new();
+    let actions;
     {
         let mut ch = ch.borrow_mut();
         let go_program = ch.program;
         let mut tp = TypeParser::new(go_program, &mut ch);
-        let mut r_ctx = refactor::new_context(ctx, file, span, program, lang_service, &mut tp);
-        for r in refactors::ALL {
-            actions.extend((r.run)(&mut r_ctx));
+        let mut actions_ctx =
+            ActionContext::of_refactor(ctx, file, span, program, lang_service, &options, &mut tp);
+        for refactor in refactors::ALL {
+            actions_ctx.run_refactor(refactor);
         }
+        actions = actions_ctx.actions.take();
     }
     done.call();
     Ok(actions)

@@ -4,26 +4,6 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
-    // Go: typeparser/pipeable.go TypeParser.IsPipeableType
-    /// IsPipeableType returns true if the type has a callable "pipe" property,
-    /// indicating it supports the pipeable pattern (e.g., value.pipe(f1, f2, ...)).
-    pub fn is_pipeable_type(&mut self, t: TypeId) -> bool {
-        if t.is_nil() {
-            return false;
-        }
-        cached!(self, is_pipeable_type, t, {
-            let pipe_type = self.get_type_of_property_by_name(t, "pipe");
-            if pipe_type.is_nil() {
-                false
-            } else {
-                let signatures = self
-                    .checker
-                    .get_signatures_of_type_exported(pipe_type, SignatureKind::CALL);
-                !signatures.is_empty()
-            }
-        })
-    }
-
     // Go: typeparser/pipeable.go TypeParser.IsSafelyPipeableCallee
     /// IsSafelyPipeableCallee returns true if a callee expression can be safely
     /// extracted into a pipe argument without losing `this` context.

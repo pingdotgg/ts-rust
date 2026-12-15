@@ -1,31 +1,28 @@
 //! Port of Effect-TS/tsgo `internal/refactors/make_schema_opaque_with_ns.go`.
 
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
+use crate::effect::ls::prelude::*;
 use crate::effect::ls::refactors::make_schema_opaque::{
     create_opaque_interface, create_opaque_type_alias, find_schema_variable_declaration,
     opaque_export_modifiers,
 };
-use crate::effect::ls::refactors::with_kind;
-use crate::effect::typeparser::{EffectMajorVersion, find_module_identifier};
-use crate::ls::CodeAction;
-use crate::prelude::*;
 
 // Go: refactors/make_schema_opaque_with_ns.go:12 MakeSchemaOpaqueWithNs
 pub static MAKE_SCHEMA_OPAQUE_WITH_NS: Refactor = Refactor {
+    kind: "makeSchemaOpaqueWithNs",
     run: run_make_schema_opaque_with_ns,
 };
 
 // Go: refactors/make_schema_opaque_with_ns.go:19 runMakeSchemaOpaqueWithNs
-fn run_make_schema_opaque_with_ns(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_make_schema_opaque_with_ns(ctx: &mut ActionContext<'_, '_>) {
     let Some(info) = find_schema_variable_declaration(ctx) else {
-        return Vec::new();
+        return;
     };
 
     let version = ctx.tp.supported_effect_version();
     let is_v4 = version == EffectMajorVersion::V4;
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Make Schema opaque with namespace", |tracker| {
+    ctx.action("Make Schema opaque with namespace", &mut |tracker| {
         let schema_id = find_module_identifier(sf, "Schema");
         let orig_name = info.identifier.text().to_string();
         let new_name = orig_name.clone() + "_";
@@ -34,7 +31,7 @@ fn run_make_schema_opaque_with_ns(ctx: &mut RefactorContext<'_, '_>) -> Vec<Code
 
         // 1. Rename the original variable identifier (append "_")
         let new_identifier = tracker.node_factory().new_identifier(new_name.as_str());
-        tracker.replace_node(sf, info.identifier, new_identifier, None);
+        tracker.replace(info.identifier, new_identifier);
 
         let f = tracker.node_factory();
 
@@ -149,5 +146,4 @@ fn run_make_schema_opaque_with_ns(ctx: &mut RefactorContext<'_, '_>) -> Vec<Code
         // makeSchemaOpaque.
         tracker.insert_nodes_after(sf, info.var_statement, &insert_nodes);
     });
-    with_kind(action, "refactor.rewrite.effect.makeSchemaOpaqueWithNs")
 }

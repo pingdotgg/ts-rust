@@ -1,127 +1,40 @@
-//! Port of Effect-TS/tsgo `internal/rules/effect_map_void.go`.
+// Go: internal/rules/effect_map_void.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::effect_succeed_with_void::is_void_expression;
+use super::prelude::*;
 
-/// EffectMapVoid suggests using Effect.asVoid instead of Effect.map(() => void 0),
-/// Effect.map(() => undefined), or Effect.map(() => {}).
-// Go: rules/effect_map_void.go EffectMapVoid
+/// EffectMapVoid suggests using Effect.asVoid instead of Effect.map with a
+/// callback that gives no value.
 pub static EFFECT_MAP_VOID: Rule = Rule {
     name: "effectMapVoid",
     default_severity: Severity::Suggestion,
     codes: &[377018],
-    run: run_effect_map_void,
+    only: None,
+    check: Check::Steps(|ctx, step| {
+        if effect_map_void(ctx.tp, step).is_some() {
+            ctx.report_node(step.callee(), diag::This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_directly_effect_effectMapVoid, &[]);
+        }
+    }),
 };
 
-fn run_effect_map_void(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_effect_map_void(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_directly_effect_effectMapVoid, &[]);
-    }
+pub fn effect_map_void(tp: &mut TypeParser<'_>, step: Step) -> Option<Replaced> {
+    let found = tp.step_calls(step, 1, member!("map")) && is_void_callback(step.args()[0]);
+    found.then_some(Replaced {
+        method: "asVoid",
+        arguments: Default::default(),
+    })
 }
 
-/// EffectMapVoidMatch holds the AST nodes needed by both the diagnostic rule
-/// and the quick-fix for the effectMapVoid pattern.
-// PORT: Go holds a `*PipingFlowTransformation` into the flow; the port keeps
-// a copy.
-// Go: rules/effect_map_void.go EffectMapVoidMatch
-#[derive(Clone, Debug)]
-pub struct EffectMapVoidMatch {
-    /// The source file where the diagnostic should be reported
-    pub source_file: Node,
-    /// The pre-computed error range for this match
-    pub location: TextRange,
-    pub transformation: PipingFlowTransformation,
-    /// The Effect module identifier (e.g., "Effect" in Effect.map)
-    pub effect_module_node: Node,
-}
-
-/// isVoidCallback checks if a callback argument is a "void callback":
-/// either an empty function (block body with zero statements) or a lazy void expression
-/// (zero-param function returning void 0, undefined, or parenthesized versions).
-// Go: rules/effect_map_void.go isVoidCallback
+/// `node` is `() => void 0`, `() => undefined` or a function with no statement.
 fn is_void_callback(node: Node) -> bool {
-    // First try parsing as a lazy expression (thunk=true, requiring zero params)
-    let lazy = parse_lazy_expression(node, LazyExpressionFlags::THUNK);
-    if let Some(lazy) = lazy {
-        // ParseLazyExpression succeeded — check if the expression is a void expression
-        return super::effect_succeed_with_void::is_void_expression(lazy.expression);
+    if let Some(lazy) = parse_lazy_expression(node, LazyExpressionFlags::THUNK) {
+        return is_void_expression(lazy.expression);
     }
-
-    // ParseLazyExpression returns nil for empty block bodies (0 statements).
-    // Handle that case explicitly: arrow function or function expression with
-    // zero parameters, no type parameters, and a block body with zero statements.
-    match node.kind() {
-        SyntaxKind::ArrowFunction => {
-            if node.type_parameter_list().is_some()
-                && !node.type_parameter_list().nodes().is_empty()
-            {
-                return false;
-            }
-            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
-                return false;
-            }
-            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
-                let block = node.body();
-                return block.statement_list().is_nil() || block.statements().is_empty();
-            }
-        }
-        SyntaxKind::FunctionExpression => {
-            if node.type_parameter_list().is_some()
-                && !node.type_parameter_list().nodes().is_empty()
-            {
-                return false;
-            }
-            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
-                return false;
-            }
-            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
-                let block = node.body();
-                return block.statement_list().is_nil() || block.statements().is_empty();
-            }
-        }
-        _ => {}
-    }
-
-    false
-}
-
-/// AnalyzeEffectMapVoid finds data-last and data-first Effect.map calls with void
-/// callbacks that can be replaced with Effect.asVoid. Driving detection off the
-/// piping-flow transformations (rather than a raw AST walk) normalizes the subject
-/// away, so both pipe(self, Effect.map(cb)) / self.pipe(Effect.map(cb)) and the
-/// data-first Effect.map(self, cb) are matched uniformly.
-// Go: rules/effect_map_void.go AnalyzeEffectMapVoid
-pub fn analyze_effect_map_void(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectMapVoidMatch> {
-    let mut matches: Vec<EffectMapVoidMatch> = Vec::new();
-
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        for index in 0..flow.transformations().len() {
-            let transformation = flow.transformations()[index];
-            if transformation.args().len() != 1
-                || transformation.callee().is_nil()
-                || !tp.is_node_reference_to_effect_module_api(transformation.callee(), member!("map"))
-            {
-                continue;
-            }
-            if !is_void_callback(transformation.args()[0]) {
-                continue;
-            }
-            let mut effect_module = Node::NIL;
-            if transformation.callee().kind() == SyntaxKind::PropertyAccessExpression {
-                effect_module = transformation.callee().expression();
-            }
-            matches.push(EffectMapVoidMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee()),
-                transformation: transformation,
-                effect_module_node: effect_module,
-            });
-        }
-    }
-
-    matches
+    matches!(
+        node.kind(),
+        SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+    ) && node.type_parameters().is_empty()
+        && node.parameters().is_empty()
+        && node.body().kind() == SyntaxKind::Block
+        && node.body().statements().is_empty()
 }

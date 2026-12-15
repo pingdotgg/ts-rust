@@ -108,6 +108,11 @@ impl TypeParser<'_> {
         EffectMajorVersion::V3
     }
 
+    /// A rule for `only` runs. None: a rule for each version.
+    pub fn is_for_version(&mut self, only: Option<EffectMajorVersion>) -> bool {
+        only.is_none_or(|version| self.supported_effect_version() == version)
+    }
+
     /// DetectEffectVersionString returns the exact version string of the Effect library.
     /// Returns "unknown" if no Effect dependency is found, if the version is nil, or if
     /// conflicting versions are detected.

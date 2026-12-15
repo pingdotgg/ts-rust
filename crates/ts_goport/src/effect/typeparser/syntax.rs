@@ -1,0 +1,136 @@
+//! Short questions on syntax that many rules ask. The answer for a nil node is
+//! no.
+
+use crate::effect::typeparser::{ExportMember, TypeParser};
+use crate::prelude::*;
+
+/// The parameter is one name without `...` and without a default value.
+#[must_use]
+pub fn is_plain_parameter(parameter: Node) -> bool {
+    parameter.name().kind() == SyntaxKind::Identifier
+        && parameter.dot_dot_dot_token().is_nil()
+        && parameter.initializer().is_nil()
+}
+
+/// The expression without the parentheses, `as`, `satisfies` and `!` around it.
+#[must_use]
+pub fn unwrap_expression(mut node: Node) -> Node {
+    while matches!(
+        node.kind(),
+        SyntaxKind::ParenthesizedExpression
+            | SyntaxKind::SatisfiesExpression
+            | SyntaxKind::AsExpression
+            | SyntaxKind::NonNullExpression
+            | SyntaxKind::TypeAssertionExpression
+    ) {
+        node = node.expression();
+    }
+    node
+}
+
+impl TypeParser<'_> {
+    /// `node` is a name of `symbol`.
+    pub fn is_name_of(&mut self, node: Node, symbol: SymbolId) -> bool {
+        node.kind() == SyntaxKind::Identifier && {
+            let actual = self.get_symbol_at_location(node);
+            actual.is_some()
+                && symbol.is_some()
+                && self
+                    .checker
+                    .get_symbol_if_same_reference(actual, symbol)
+                    .is_some()
+        }
+    }
+
+    /// `node` has a name of `symbol` in it.
+    pub fn mentions(&mut self, node: Node, symbol: SymbolId) -> bool {
+        self.is_name_of(node, symbol)
+            || node.is_some() && node.for_each_child(|child| self.mentions(child, symbol))
+    }
+
+    pub fn is_effect_expression(&mut self, node: Node) -> bool {
+        let t = self.get_type_at_location(node);
+        self.effect_type(t).is_some()
+    }
+
+    /// `node` is the name `symbol`, maybe in parentheses.
+    pub fn refers_to(&mut self, node: Node, symbol: SymbolId) -> bool {
+        self.is_name_of(skip_parentheses(node), symbol)
+    }
+
+    /// The symbol of a plain parameter that nothing assigns. Nil for another
+    /// one.
+    pub fn unassigned_parameter(&mut self, parameter: Node) -> SymbolId {
+        if !is_plain_parameter(parameter) {
+            return SymbolId::NIL;
+        }
+        let symbol = self.get_symbol_at_location(parameter.name());
+        if symbol.is_some() && self.checker.is_symbol_assigned(symbol) {
+            return SymbolId::NIL;
+        }
+        symbol
+    }
+
+    /// The call `Effect.member(x)` with one argument and no type arguments,
+    /// maybe in parentheses. Nil for another node.
+    pub fn effect_call(&mut self, node: Node, member: &ExportMember) -> Node {
+        let call = skip_parentheses(node);
+        let found = call.arguments().len() == 1
+            && call.type_arguments().is_empty()
+            && self.is_effect_api(call.expression(), member);
+        if found { call } else { Node::NIL }
+    }
+
+    /// The type of the class or the variable `name`, as `location` sees it.
+    pub fn type_of_name(&mut self, name: Node, location: Node) -> TypeId {
+        let symbol = self.get_symbol_at_location(name);
+        if symbol.is_nil() {
+            return TypeId::NIL;
+        }
+        self.checker.get_type_of_symbol_at_location(symbol, location)
+    }
+
+    /// The type of the property `name` of `t`, as `location` sees it.
+    pub fn type_of_property(&mut self, t: TypeId, name: &str, location: Node) -> TypeId {
+        if t.is_nil() {
+            return TypeId::NIL;
+        }
+        let property = self.checker.get_property_of_type_exported(t, name);
+        if property.is_nil() {
+            return TypeId::NIL;
+        }
+        self.checker
+            .get_type_of_symbol_at_location(property, location)
+    }
+
+    pub fn is_callable(&mut self, t: TypeId) -> bool {
+        let kind = SignatureKind::CALL;
+        t.is_some() && !self.checker.get_signatures_of_type_exported(t, kind).is_empty()
+    }
+
+    /// What the call signatures of `t` return.
+    pub fn return_types(&mut self, t: TypeId) -> Vec<TypeId> {
+        if t.is_nil() {
+            return Vec::new();
+        }
+        let checker = &mut self.checker;
+        let signatures = checker.get_signatures_of_type_exported(t, SignatureKind::CALL);
+        let returned = signatures
+            .iter()
+            .map(|&signature| checker.get_return_type_of_signature_exported(signature));
+        returned.collect()
+    }
+
+    /// The members of the union `t` that are not assignable to `target`.
+    pub fn members_outside(&mut self, t: TypeId, target: TypeId) -> Vec<TypeId> {
+        let mut members = self.unroll_union_members(t);
+        members.retain(|&member| !self.checker.is_type_assignable_to(member, target));
+        members
+    }
+
+    /// `A | B`
+    pub fn union_text(&mut self, types: &[TypeId]) -> String {
+        let names = types.iter().map(|&t| self.checker.type_to_string_exported(t));
+        names.collect::<Vec<_>>().join(" | ")
+    }
+}

@@ -48,7 +48,7 @@ fn run_effect_self_in_classes(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsprot
     if is_fully_qualified
         || ctx
             .tp
-            .is_node_reference_to_effect_module_api(data.accessed_object, member!("Service"))
+            .is_effect_api(data.accessed_object, member!("Service"))
     {
         let insert_text = if is_fully_qualified {
             format!(r#"{effect_identifier}.Service<{class_name}>()("{tag_key}", {{${{0}}}}){{}}"#)
@@ -65,11 +65,7 @@ fn run_effect_self_in_classes(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsprot
     }
 
     // Tag: Effect.Tag("tagKey")<ClassName, {}>(){}
-    if is_fully_qualified
-        || ctx
-            .tp
-            .is_node_reference_to_effect_module_api(data.accessed_object, member!("Tag"))
-    {
+    if is_fully_qualified || ctx.tp.is_effect_api(data.accessed_object, member!("Tag")) {
         let insert_text = if is_fully_qualified {
             format!(r#"{effect_identifier}.Tag("{tag_key}")<{class_name}, {{${{0}}}}>(){{}}"#)
         } else {

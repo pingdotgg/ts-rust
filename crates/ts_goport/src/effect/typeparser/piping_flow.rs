@@ -57,9 +57,8 @@ impl TransformationKind {
 }
 
 heap_struct! {
-    /// Go `*PipingFlowTransformation`.
-    /// PipingFlowTransformation represents a single transformation step in a piping flow.
-    pub struct PipingFlowTransformation: (24) {
+    /// Go `*PipingFlowTransformation`: a single transformation step in a piping flow.
+    pub struct Step: (32) {
         /// The function being applied (e.g., Effect.map)
         callee, set_callee: Node = 0;
         /// Explicit type arguments to the transformation call, if any
@@ -69,9 +68,12 @@ heap_struct! {
         /// The resulting type after this transformation (may be nil)
         out_type, set_out_type: TypeId = 12;
         /// The step after this one, while the flow is built from its end
-        next, set_next: PipingFlowTransformation = 16;
+        next, set_next: Step = 16;
         /// How the transformation was expressed
         kind, set_kind: TransformationKind = 20;
+        /// The flow of the step and its place there, for a step of `piping_flows`
+        flow, set_flow: PipingFlow = 24;
+        index, set_index: u32 = 28;
     }
 
     /// Go `*PipingFlow` and `*PartialPipingFlow` (which it embeds).
@@ -85,14 +87,11 @@ heap_struct! {
         /// The type of the starting expression (may be nil)
         subject_type, set_subject_type: TypeId = 8;
         /// Ordered list of transformations
-        transformations, set_transformations: List<PipingFlowTransformation> = 12;
+        transformations, set_transformations: List<Step> = 12;
         /// The first step, while the flow is built from its end
-        first, set_first: PipingFlowTransformation = 16;
+        first, set_first: Step = 16;
     }
 }
-
-/// Go `PartialPipingFlow`.
-pub type PartialPipingFlow = PipingFlow;
 
 /// Go `PipingFlowSubject`.
 /// PipingFlowSubject is the starting expression of a piping flow.
@@ -111,9 +110,48 @@ pub struct PipingFlowSubject {
 pub type PipingFlowSubjectPredicate<'a> =
     dyn FnMut(&mut TypeParser<'_>, &PipingFlowSubject) -> bool + 'a;
 
-/// Go `func(*PipingFlowTransformation) bool` predicate.
-pub type PipingFlowTransformationPredicate<'a> =
-    dyn FnMut(&mut TypeParser<'_>, PipingFlowTransformation) -> bool + 'a;
+/// Go `func(*Step) bool` predicate.
+pub type StepPredicate<'a> =
+    dyn FnMut(&mut TypeParser<'_>, Step) -> bool + 'a;
+
+impl Step {
+    /// The `Effect` of `Effect.map`.
+    #[must_use]
+    pub fn module(self) -> Node {
+        module_of(self.callee())
+    }
+
+    /// The type of the value that goes into the step.
+    #[must_use]
+    pub fn input_type(self) -> TypeId {
+        self.flow().transformation_input_type(self.index() as usize)
+    }
+
+    #[must_use]
+    pub fn has_type_arguments(self) -> bool {
+        !self.type_arguments().nodes().is_empty()
+    }
+}
+
+/// The `Effect` of the callee `Effect.map`. Nil for another form of callee.
+#[must_use]
+pub fn module_of(callee: Node) -> Node {
+    if callee.kind() == SyntaxKind::PropertyAccessExpression {
+        callee.expression()
+    } else {
+        Node::NIL
+    }
+}
+
+/// The `map` of the callee `Effect.map`. Nil for another form of callee.
+#[must_use]
+pub fn method_of(callee: Node) -> Node {
+    if callee.kind() == SyntaxKind::PropertyAccessExpression {
+        callee.name()
+    } else {
+        Node::NIL
+    }
+}
 
 impl PipingFlow {
     /// Go `flow.Subject`.
@@ -125,6 +163,15 @@ impl PipingFlow {
         }
     }
 
+    /// Gives the flow its steps.
+    fn set_steps(self, heap: &Bump, steps: &[Step]) {
+        for (index, step) in steps.iter().enumerate() {
+            step.set_flow(self);
+            step.set_index(index as u32);
+        }
+        self.set_transformations(List::new(heap, steps));
+    }
+
     /// A flow with this subject and no steps.
     fn of_subject(heap: &Bump, node: Node, subject_type: TypeId) -> Self {
         let flow = Self::alloc(heap);
@@ -134,26 +181,26 @@ impl PipingFlow {
         flow
     }
 
-    // Go: typeparser/piping_flow.go PartialPipingFlow.MatchesPrefix
+    // Go: typeparser/piping_flow.go PipingFlow.MatchesPrefix
     /// MatchesPrefix checks the subject and leading transformations, allowing extra
     /// steps afterward. With no transformation predicates it checks only the subject.
     pub fn matches_prefix(
         self,
         tp: &mut TypeParser<'_>,
         subject: &mut PipingFlowSubjectPredicate<'_>,
-        transformations: &mut [&mut PipingFlowTransformationPredicate<'_>],
+        transformations: &mut [&mut StepPredicate<'_>],
     ) -> bool {
         subject(&mut *tp, &self.subject()) && self.steps_match(tp, 0, transformations)
     }
 
-    // Go: typeparser/piping_flow.go PartialPipingFlow.MatchesExactly
+    // Go: typeparser/piping_flow.go PipingFlow.MatchesExactly
     /// MatchesExactly checks the subject and all transformations. The number of
     /// transformations must equal the number of transformation predicates.
     pub fn matches_exactly(
         self,
         tp: &mut TypeParser<'_>,
         subject: &mut PipingFlowSubjectPredicate<'_>,
-        transformations: &mut [&mut PipingFlowTransformationPredicate<'_>],
+        transformations: &mut [&mut StepPredicate<'_>],
     ) -> bool {
         self.transformations().len() == transformations.len()
             && self.matches_prefix(tp, subject, transformations)
@@ -164,7 +211,7 @@ impl PipingFlow {
         self,
         tp: &mut TypeParser<'_>,
         start: usize,
-        predicates: &mut [&mut PipingFlowTransformationPredicate<'_>],
+        predicates: &mut [&mut StepPredicate<'_>],
     ) -> bool {
         let steps = self.transformations();
         start + predicates.len() <= steps.len()
@@ -174,7 +221,7 @@ impl PipingFlow {
                 .all(|(i, predicate)| predicate(&mut *tp, steps[start + i]))
     }
 
-    // Go: typeparser/piping_flow.go PartialPipingFlow.FindTransformationSequences
+    // Go: typeparser/piping_flow.go PipingFlow.FindTransformationSequences
     /// FindTransformationSequences returns the start of all consecutive matches in
     /// source order, including overlaps. Predicates must not depend on earlier
     /// predicate calls.
@@ -182,7 +229,7 @@ impl PipingFlow {
     pub fn find_transformation_sequences(
         self,
         tp: &mut TypeParser<'_>,
-        predicates: &mut [&mut PipingFlowTransformationPredicate<'_>],
+        predicates: &mut [&mut StepPredicate<'_>],
     ) -> List<u32> {
         let mut starts = List::NIL;
         for start in 0..self.transformations().len() {
@@ -193,7 +240,7 @@ impl PipingFlow {
         starts
     }
 
-    // Go: typeparser/piping_flow.go PartialPipingFlow.CopyPrefix
+    // Go: typeparser/piping_flow.go PipingFlow.CopyPrefix
     /// CopyPrefix returns a copy containing the first transformationCount
     /// transformations.
     #[must_use]
@@ -205,7 +252,7 @@ impl PipingFlow {
         flow
     }
 
-// Go: typeparser/piping_flow.go PartialPipingFlow.TransformationInputType
+// Go: typeparser/piping_flow.go PipingFlow.TransformationInputType
     /// TransformationInputType returns the type immediately before the indexed step.
     /// Missing types and indices outside the flow return nil.
     #[must_use]
@@ -220,14 +267,14 @@ impl PipingFlow {
         steps[index - 1].out_type()
     }
 
-    // Go: typeparser/piping_flow.go PartialPipingFlow.TransformationInputNode
+    // Go: typeparser/piping_flow.go PipingFlow.TransformationInputNode
     /// TransformationInputNode returns the standalone source expression that feeds
     /// the transformation at index, when that expression is represented directly
     /// in the syntax tree.
     #[must_use]
     pub fn transformation_input_node(self, index: usize) -> Node {
         let transformation = self.transformations()[index];
-        let mut call = piping_flow_transformation_call(transformation);
+        let mut call = step_call(transformation);
         if transformation.kind() == TransformationKind::Call {
             // Curried factories decompose into a factory call and a trailing
             // application; the input feeds the outermost applied call.
@@ -284,7 +331,7 @@ pub fn applied_call_of(call: Node) -> Node {
 
 // Go: typeparser/piping_flow.go pipingFlowTransformationCall
 #[must_use]
-pub fn piping_flow_transformation_call(transformation: PipingFlowTransformation) -> Node {
+pub fn step_call(transformation: Step) -> Node {
     let callee = transformation.callee();
     let call = callee.parent();
     if call.is_nil() || !is_call_expression(call) || call.expression() != callee {
@@ -337,7 +384,7 @@ impl TypeParser<'_> {
                 || method && callee.name().text() != "pipe"
             {
                 None
-            } else if self.is_node_reference_to_effect_package_export(callee, member!("pipe")) {
+            } else if self.is_effect_package_export(callee, member!("pipe")) {
                 // pipe(subject, f1, f2, ...) or Function.pipe(subject, f1, f2, ...)
                 arguments.split_first().map(|(&subject, args)| {
                     self.build_parsed_pipe_call_result(node, subject, args, TransformationKind::Pipe)
@@ -495,7 +542,7 @@ impl TypeParser<'_> {
 /// `dataFirstOrLastCall` and `parseSingleArgCall`.
 struct Application {
     subject: Node,
-    steps: Vec<PipingFlowTransformation>,
+    steps: Vec<Step>,
     /// The nodes where other flows can be.
     inner: Vec<Node>,
     /// The nodes in `inner` can be flows, not only their children.
@@ -542,6 +589,36 @@ impl TypeParser<'_> {
         cached!(self, piping_flows, (sf, include_effect_fn), {
             self.compute_piping_flows(sf, include_effect_fn)
         })
+    }
+
+    /// The steps of all piping flows of `sf`, one flow after the other.
+    pub fn steps(&mut self, sf: Node) -> List<Step> {
+        if self.steps.0 != sf {
+            let mut steps = Vec::new();
+            for flow in self.piping_flows(sf, true) {
+                steps.extend_from_slice(&flow.transformations());
+            }
+            self.steps = (sf, List::new(&self.checker.heap, &steps));
+        }
+        self.steps.1
+    }
+
+    /// `step` calls the function `member` of the Effect module with `count` arguments.
+    pub fn step_calls(&mut self, step: Step, count: usize, member: &ExportMember) -> bool {
+        step.args().len() == count && self.is_effect_api(step.callee(), member)
+    }
+
+    /// The first argument when `node` is a call of the function `member` of the
+    /// Effect module.
+    pub fn argument_of(&mut self, node: Node, member: &ExportMember) -> Node {
+        if node.kind() == SyntaxKind::CallExpression
+            && !node.arguments().is_empty()
+            && self.is_effect_api(node.expression(), member)
+        {
+            node.arguments().get(0)
+        } else {
+            Node::NIL
+        }
     }
 
     /// The `Cached` compute function of Go `PipingFlows`.
@@ -637,14 +714,14 @@ impl TypeParser<'_> {
             steps.push(step);
             step = step.next();
         }
-        flow.set_transformations(List::new(&self.checker.heap, &steps));
+        flow.set_steps(&self.checker.heap, &steps);
     }
 
     /// The flow of an Effect.fn-family call.
     fn effect_fn_flow(&mut self, node: Node, call: &EffectFnCallResult) -> PipingFlow {
         let (steps, subject_type) = self.build_effect_fn_transformations(call);
         let flow = PipingFlow::of_subject(&self.checker.heap, node, subject_type);
-        flow.set_transformations(List::new(&self.checker.heap, &steps));
+        flow.set_steps(&self.checker.heap, &steps);
         flow
     }
 
@@ -693,8 +770,8 @@ impl TypeParser<'_> {
         callee: Node,
         args: List<Node>,
         type_arguments_src: Node,
-    ) -> PipingFlowTransformation {
-        let step = PipingFlowTransformation::alloc(&self.checker.heap);
+    ) -> Step {
+        let step = Step::alloc(&self.checker.heap);
         step.set_kind(kind);
         step.set_callee(callee);
         step.set_args(args);
@@ -704,7 +781,7 @@ impl TypeParser<'_> {
 
     /// The out type of the step of a call that is not a pipe call. Such a step
     /// has none until this runs, as Go asks for it later than for the step.
-    fn set_applied_type(&mut self, call: Node, step: PipingFlowTransformation) {
+    fn set_applied_type(&mut self, call: Node, step: Step) {
         let out_type = match step.kind() {
             TransformationKind::DataFirst | TransformationKind::DataLast => {
                 self.get_type_at_location(call)
@@ -750,6 +827,8 @@ impl TypeParser<'_> {
             flow.set_node(node);
             for step in applied.steps {
                 self.set_applied_type(node, step);
+                step.set_flow(flow);
+                step.set_index(flow.transformations().len() as u32);
                 let steps = flow.transformations().with(&self.checker.heap, step);
                 flow.set_transformations(steps);
             }
@@ -770,7 +849,7 @@ impl TypeParser<'_> {
         kind: TransformationKind,
         args: List<Node>,
         out_types: List<TypeId>,
-    ) -> Vec<PipingFlowTransformation> {
+    ) -> Vec<Step> {
         let mut steps = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
             if arg.is_nil() {
@@ -791,12 +870,12 @@ impl TypeParser<'_> {
     }
 
     // Go: typeparser/piping_flow.go TypeParser.buildEffectFnTransformations
-    /// buildEffectFnTransformations builds PipingFlowTransformation slices from Effect.fn trailing arguments.
+    /// buildEffectFnTransformations builds Step slices from Effect.fn trailing arguments.
     /// It also returns the subject type (from the first transformation's input parameter type).
     fn build_effect_fn_transformations(
         &mut self,
         call: &EffectFnCallResult,
-    ) -> (Vec<PipingFlowTransformation>, TypeId) {
+    ) -> (Vec<Step>, TypeId) {
         let mut subject_type = TypeId::NIL;
         let start = call.call.arguments().len() - call.pipe_arguments.len();
         for (i, arg) in call.pipe_arguments.into_iter().enumerate() {

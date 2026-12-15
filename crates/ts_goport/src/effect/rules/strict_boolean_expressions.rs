@@ -1,10 +1,6 @@
 //! Port of Effect-TS/tsgo `internal/rules/strict_boolean_expressions.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 use std::collections::VecDeque;
 
 /// StrictBooleanExpressions enforces that expressions in conditional positions
@@ -14,7 +10,8 @@ pub static STRICT_BOOLEAN_EXPRESSIONS: Rule = Rule {
     name: "strictBooleanExpressions",
     default_severity: Severity::Off,
     codes: &[377029],
-    run: run_strict_boolean_expressions,
+    only: None,
+    check: Check::File(run_strict_boolean_expressions),
 };
 
 fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) {

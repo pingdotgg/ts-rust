@@ -5,35 +5,32 @@
 
 use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::astnav;
-use crate::effect::ls::refactor::{Refactor, RefactorContext};
-use crate::effect::ls::refactors::{clone_node_list, with_kind};
-use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{find_effect_module_identifier, get_function_like_body};
-use crate::ls::CodeAction;
-use crate::prelude::*;
+use crate::effect::ls::prelude::*;
+use crate::effect::ls::refactors::clone_node_list;
 
 // Go: refactors/async_await_to_gen.go:12 AsyncAwaitToGen
 pub static ASYNC_AWAIT_TO_GEN: Refactor = Refactor {
+    kind: "asyncAwaitToGen",
     run: run_async_await_to_gen,
 };
 
 // Go: refactors/async_await_to_gen.go:19 runAsyncAwaitToGen
-fn run_async_await_to_gen(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
+fn run_async_await_to_gen(ctx: &mut ActionContext<'_, '_>) {
     let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
     if token.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Walk ancestor chain to find the nearest async function
     let async_fn = find_async_function(token);
     if async_fn.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let effect_module_name = find_effect_module_identifier(ctx.source_file);
 
     let sf = ctx.source_file;
-    let action = ctx.new_refactor_action("Rewrite to Effect.gen", |tracker| {
+    ctx.action("Rewrite to Effect.gen", &mut |tracker| {
         let new_decl = transform_async_to_effect_gen(tracker, async_fn, &effect_module_name);
         if new_decl.is_some() {
             set_parent_in_children(new_decl);
@@ -42,13 +39,12 @@ fn run_async_await_to_gen(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> 
             // containing statement and replace at that level to avoid a printer
             // assertion failure with complex synthetic trees in expression context.
             if async_fn.kind() == SyntaxKind::FunctionDeclaration {
-                tracker.replace_node(sf, async_fn, new_decl, None);
+                tracker.replace(async_fn, new_decl);
             } else {
-                replace_expression_via_statement(tracker, sf, async_fn, new_decl);
+                replace_expression_via_statement(tracker, async_fn, new_decl);
             }
         }
     });
-    with_kind(action, "refactor.rewrite.effect.asyncAwaitToGen")
 }
 
 // Go: refactors/async_await_to_gen.go:64 replaceExpressionViaStatement
@@ -63,7 +59,6 @@ fn run_async_await_to_gen(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> 
 // (`go_node_as_panic`), and the LSP request answers an internal error.
 pub(crate) fn replace_expression_via_statement(
     tracker: &mut Tracker,
-    sf: Node,
     old_expr: Node,
     new_expr: Node,
 ) {
@@ -71,14 +66,14 @@ pub(crate) fn replace_expression_via_statement(
     let var_decl = find_parent_of_kind(old_expr, SyntaxKind::VariableDeclaration);
     if var_decl.is_nil() {
         // Fallback: replace directly
-        tracker.replace_node(sf, old_expr, new_expr, None);
+        tracker.replace(old_expr, new_expr);
         return;
     }
 
     // Walk up to find containing VariableStatement
     let var_stmt = find_parent_of_kind(var_decl, SyntaxKind::VariableStatement);
     if var_stmt.is_nil() {
-        tracker.replace_node(sf, old_expr, new_expr, None);
+        tracker.replace(old_expr, new_expr);
         return;
     }
 
@@ -112,8 +107,7 @@ pub(crate) fn replace_expression_via_statement(
         f.new_variable_statement(mods, new_var_decl_list)
     };
 
-    set_parent_in_children(new_var_stmt);
-    tracker.replace_node(sf, var_stmt, new_var_stmt, None);
+    tracker.replace_by_new(var_stmt, new_var_stmt);
 }
 
 /// The modifiers of `mods` as new modifier tokens, or nil when there are
@@ -278,19 +272,8 @@ pub(super) fn build_yield_star_promise(
 
     // Effect.promise(() => expr)
     let effect_id = f.new_identifier(effect_module_name);
-    let promise_access = f.new_property_access_expression(
-        effect_id,
-        Node::NIL,
-        f.new_identifier("promise"),
-        NodeFlags::NONE,
-    );
-    let promise_call = f.new_call_expression(
-        promise_access,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&[arrow_fn]),
-        NodeFlags::NONE,
-    );
+    let promise_access = access(f, effect_id, "promise");
+    let promise_call = call(f, promise_access, &[arrow_fn]);
 
     // yield* Effect.promise(() => expr)
     f.new_yield_expression(f.new_token(SyntaxKind::AsteriskToken), promise_call)
@@ -326,19 +309,8 @@ pub(super) fn build_effect_gen_call(
 
     // Effect.gen(function*() { ... })
     let effect_id = f.new_identifier(effect_module_name);
-    let gen_access = f.new_property_access_expression(
-        effect_id,
-        Node::NIL,
-        f.new_identifier("gen"),
-        NodeFlags::NONE,
-    );
-    f.new_call_expression(
-        gen_access,
-        Node::NIL,
-        NodeList::NIL,
-        f.new_node_list(&[gen_fn]),
-        NodeFlags::NONE,
-    )
+    let gen_access = access(f, effect_id, "gen");
+    call(f, gen_access, &[gen_fn])
 }
 
 // Go: refactors/async_await_to_gen.go:276 buildNonAsyncDeclaration
@@ -453,15 +425,18 @@ mod tests {
         let pos = text.find("async").expect("the async arrow") as i32;
         let async_fn = find_async_function(astnav::get_token_at_position(sf, pos));
         assert_eq!(async_fn.kind(), SyntaxKind::ArrowFunction);
-        let mut tracker = Tracker::new(change::new_tracker(
-            &crate::gostd::context::background(),
-            &crate::options::CompilerOptions::default(),
-            lsutil::FormatCodeSettings::default(),
-            lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
-        ));
+        let mut tracker = Tracker::new(
+            sf,
+            change::new_tracker(
+                &crate::gostd::context::background(),
+                &crate::options::CompilerOptions::default(),
+                lsutil::FormatCodeSettings::default(),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+            ),
+        );
         let new_expr = tracker.node_factory().new_identifier("replacement");
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            replace_expression_via_statement(&mut tracker, sf, async_fn, new_expr);
+            replace_expression_via_statement(&mut tracker, async_fn, new_expr);
         }))
         .expect_err("Go panics");
         assert_eq!(

@@ -1,10 +1,7 @@
 //! Port of Effect-TS/tsgo `internal/rules/node_builtin_import.go`.
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
+
 
 struct ModuleAlternative<'a> {
     alternative: &'static str,
@@ -53,7 +50,8 @@ pub static NODE_BUILTIN_IMPORT: Rule = Rule {
     name: "nodeBuiltinImport",
     default_severity: Severity::Off,
     codes: &[377057],
-    run: run_node_builtin_import,
+    only: None,
+    check: Check::File(run_node_builtin_import),
 };
 
 fn run_node_builtin_import(ctx: &mut RuleContext<'_, '_>) {

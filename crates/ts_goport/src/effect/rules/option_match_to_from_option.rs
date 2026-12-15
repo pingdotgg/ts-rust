@@ -1,415 +1,189 @@
-//! Port of Effect-TS/tsgo `internal/rules/option_match_to_from_option.go`.
+// Go: internal/rules/option_match_to_from_option.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// OptionMatchToFromOption suggests Effect.fromOption when Option.match or an
-/// Option tag conditional only lifts Some with Effect.succeed and None with
-/// Effect.fail.
+/// OptionMatchToFromOption suggests using Effect.fromOption when code makes an
+/// effect of an Option by hand.
 pub static OPTION_MATCH_TO_FROM_OPTION: Rule = Rule {
     name: "optionMatchToFromOption",
     default_severity: Severity::Suggestion,
     codes: &[377118],
-    run: run_option_match_to_from_option,
+    only: Some(EffectMajorVersion::V4),
+    check: Check::File(|ctx| {
+        for m in options_to_effects(ctx.tp, ctx.source_file) {
+            ctx.report_node(m.at, diag::Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_Option_tag_conditional_effect_optionMatchToFromOption, &[]);
+        }
+    }),
 };
 
-fn run_option_match_to_from_option(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_option_match_to_from_option(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_Option_tag_conditional_effect_optionMatchToFromOption, &[]);
-    }
-}
-
-/// OptionMatchToFromOptionMatch holds the nodes needed by the diagnostic and
-/// quick fix.
-// PORT: Go `Transformation` is a `*PipingFlowTransformation` into the flow,
-// nil for conditional matches; the port keeps a copy.
-#[derive(Default)]
-pub struct OptionMatchToFromOptionMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub transformation: Option<PipingFlowTransformation>,
-    pub replacement_node: Node,
-    pub effect_module_node: Node,
-    pub option_node: Node,
-    pub failure_node: Node,
+/// A place that makes an effect of an option by hand.
+#[derive(Clone, Copy)]
+pub struct OptionToEffect {
+    pub at: Node,
+    /// The step `Option.match(handlers)`. Nil: the conditional `node` on
+    /// `option`.
+    pub step: Step,
+    pub node: Node,
+    pub option: Node,
+    pub effect_module: Node,
+    /// The failure for no value, and whether it is the one of fromOption.
+    pub failure: Node,
     pub default_failure: bool,
     pub can_fix: bool,
 }
 
-/// AnalyzeOptionMatchToFromOption finds Option.match and Option result
-/// dispatches that are equivalent to Effect.fromOption.
-// Go: rules/option_match_to_from_option.go AnalyzeOptionMatchToFromOption
-pub fn analyze_option_match_to_from_option(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<OptionMatchToFromOptionMatch> {
-    if sf.is_nil() || tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
-    }
-
-    let mut matches = analyze_option_match_calls(tp, sf);
-    matches.extend(analyze_option_conditionals(tp, sf));
-    matches
-}
-
-// Go: rules/option_match_to_from_option.go analyzeOptionMatchCalls
-fn analyze_option_match_calls(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<OptionMatchToFromOptionMatch> {
-    let mut matches = Vec::new();
-
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        for transformation in flow.transformations() {
-            let callee = transformation.callee();
-            let args = &transformation.args();
-            if args.len() != 1
-                || !tp.is_node_reference_to_effect_option_module_api(callee, member!("match"))
-            {
-                continue;
-            }
-
-            let (failure, effect_module, can_fix, ok) = analyze_option_match_handlers(tp, args[0]);
-            if !ok {
-                continue;
-            }
-
-            let m = OptionMatchToFromOptionMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, callee),
-                transformation: Some(transformation),
-                effect_module_node: effect_module,
-                failure_node: failure,
-                default_failure: is_default_no_such_element_error(tp, failure),
-                can_fix,
-                ..Default::default()
-            };
-
-            match transformation.kind() {
-                TransformationKind::Pipe
-                | TransformationKind::Pipeable
-                | TransformationKind::DataFirst
-                | TransformationKind::DataLast
-                | TransformationKind::Call => {}
-                _ => continue,
-            }
-
-            matches.push(m);
-        }
-    }
-
-    matches
-}
-
-// Go: rules/option_match_to_from_option.go analyzeOptionMatchHandlers
-fn analyze_option_match_handlers(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node, bool, bool) {
-    let node = skip_parentheses(node);
-    if node.is_nil() || node.kind() != SyntaxKind::ObjectLiteralExpression {
-        return (Node::NIL, Node::NIL, false, false);
-    }
-    if node.property_list().is_nil() || node.property_list().nodes().len() != 2 {
-        return (Node::NIL, Node::NIL, false, false);
-    }
-
-    let mut on_none = Node::NIL;
-    let mut on_some = Node::NIL;
-    for property_node in node.property_list().nodes().iter() {
-        if property_node.is_nil() || property_node.kind() != SyntaxKind::PropertyAssignment {
-            return (Node::NIL, Node::NIL, false, false);
-        }
-        if property_node.name().is_nil()
-            || property_node.name().kind() != SyntaxKind::Identifier
-            || property_node.initializer().is_nil()
+pub fn options_to_effects(tp: &mut TypeParser<'_>, sf: Node) -> Vec<OptionToEffect> {
+    let mut found: Vec<OptionToEffect> = Vec::new();
+    for step in tp.steps(sf) {
+        let in_effect_fn = matches!(
+            step.kind(),
+            TransformationKind::EffectFn | TransformationKind::EffectFnUntraced
+        );
+        if step.args().len() == 1
+            && !in_effect_fn
+            && tp.is_option_api(step.callee(), member!("match"))
+            && let Some(m) = match_handlers(tp, step)
         {
-            return (Node::NIL, Node::NIL, false, false);
-        }
-        match get_text_of_node(property_node.name()).as_str() {
-            "onNone" => {
-                if on_none.is_some() {
-                    return (Node::NIL, Node::NIL, false, false);
-                }
-                on_none = property_node.initializer();
-            }
-            "onSome" => {
-                if on_some.is_some() {
-                    return (Node::NIL, Node::NIL, false, false);
-                }
-                on_some = property_node.initializer();
-            }
-            _ => return (Node::NIL, Node::NIL, false, false),
+            found.push(m);
         }
     }
-
-    let (succeed_module, ok) = analyze_effect_succeed_handler(tp, on_some);
-    if !ok {
-        return (Node::NIL, Node::NIL, false, false);
+    for node in tp.nodes_of(sf, &[SyntaxKind::ConditionalExpression]) {
+        found.extend(option_conditional(tp, node));
     }
-    let (failure, fail_module, can_fix, ok) = analyze_effect_fail_handler(tp, on_none);
-    if !ok {
-        return (Node::NIL, Node::NIL, false, false);
-    }
-    if succeed_module.is_some() {
-        return (failure, succeed_module, can_fix, true);
-    }
-    (failure, fail_module, can_fix, true)
+    found
 }
 
-// Go: rules/option_match_to_from_option.go analyzeEffectSucceedHandler
-fn analyze_effect_succeed_handler(tp: &mut TypeParser<'_>, node: Node) -> (Node, bool) {
-    let (target, type_arguments, _) = tp.unwrap_identity_forwarder(node);
-    if type_arguments.is_some() && !type_arguments.nodes().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(target, member!("succeed"))
-    {
-        return (Node::NIL, false);
+/// The handlers are `onSome: Effect.succeed` and `onNone: () => Effect.fail(x)`.
+fn match_handlers(tp: &mut TypeParser<'_>, step: Step) -> Option<OptionToEffect> {
+    let handlers = skip_parentheses(step.args()[0]);
+    if handlers.kind() != SyntaxKind::ObjectLiteralExpression || handlers.properties().len() != 2 {
+        return None;
     }
-    (effect_module_expression(target), true)
+    let (mut on_none, mut on_some) = (Node::NIL, Node::NIL);
+    for property in handlers.properties() {
+        if property.kind() != SyntaxKind::PropertyAssignment
+            || property.name().kind() != SyntaxKind::Identifier
+        {
+            return None;
+        }
+        match get_text_of_node(property.name()).as_str() {
+            "onNone" => on_none = property.initializer(),
+            "onSome" => on_some = property.initializer(),
+            _ => return None,
+        }
+    }
+    let (succeed, type_arguments, _) = tp.unwrap_identity_forwarder(on_some);
+    if !type_arguments.nodes().is_empty() || !tp.is_effect_api(succeed, member!("succeed")) {
+        return None;
+    }
+    let thunk = parse_lazy_expression(on_none, LazyExpressionFlags::THUNK)?;
+    let fail = tp.effect_call(thunk.expression, member!("fail"));
+    let can_fix = thunk.node.kind() == SyntaxKind::ArrowFunction;
+    let from = (Node::NIL, Node::NIL);
+    option_to_effect(tp, step.callee(), step, from, succeed, fail, can_fix)
 }
 
-// Go: rules/option_match_to_from_option.go analyzeEffectFailHandler
-fn analyze_effect_fail_handler(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node, bool, bool) {
-    let Some(lazy) = parse_lazy_expression(node, LazyExpressionFlags::THUNK) else {
-        return (Node::NIL, Node::NIL, false, false);
+/// `node` is `Option.isSome(option) ? Effect.succeed(option.value) :
+/// Effect.fail(x)`, or the same with `Option.isNone`.
+fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEffect> {
+    let dispatch = parse_result_dispatch(node)?;
+    let &[branch] = &*dispatch.branches else {
+        return None;
     };
-    let call = skip_parentheses(lazy.expression);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return (Node::NIL, Node::NIL, false, false);
-    }
-    if call.expression().is_nil()
-        || call.argument_list().is_nil()
-        || call.argument_list().nodes().len() != 1
-        || call.type_argument_list().is_some() && !call.type_argument_list().nodes().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail"))
+    let test = skip_parentheses(branch.subject);
+    let args = test.arguments();
+    if dispatch.fallback.is_nil()
+        || branch.value.is_some()
+        || args.len() != 1
+        || !test.type_arguments().is_empty()
     {
-        return (Node::NIL, Node::NIL, false, false);
+        return None;
     }
-    (
-        call.argument_list().nodes().get(0),
-        effect_module_expression(call.expression()),
-        lazy.node.kind() == SyntaxKind::ArrowFunction,
-        true,
-    )
+    let (some, none) = if tp.is_option_api(test.expression(), member!("isSome")) {
+        (branch.result, dispatch.fallback)
+    } else if tp.is_option_api(test.expression(), member!("isNone")) {
+        (dispatch.fallback, branch.result)
+    } else {
+        return None;
+    };
+    let option = skip_parentheses(args[0]);
+    if option.kind() != SyntaxKind::Identifier {
+        return None;
+    }
+    let succeed = tp.effect_call(some, member!("succeed"));
+    let value = skip_parentheses(succeed.arguments().get(0));
+    if value.kind() != SyntaxKind::PropertyAccessExpression
+        || value.question_dot_token().is_some()
+        || get_text_of_node(value.name()) != "value"
+    {
+        return None;
+    }
+    let symbol = tp.get_symbol_at_location(option);
+    if symbol.is_nil() || !tp.refers_to(value.expression(), symbol) {
+        return None;
+    }
+    let fail = tp.effect_call(none, member!("fail"));
+    let from = (dispatch.node, option);
+    let step = Step::NIL;
+    option_to_effect(tp, test.expression(), step, from, succeed.expression(), fail, true)
 }
 
-// Go: rules/option_match_to_from_option.go isSynchronousFunction
+fn option_to_effect(
+    tp: &mut TypeParser<'_>,
+    at: Node,
+    step: Step,
+    (node, option): (Node, Node),
+    succeed: Node,
+    fail: Node,
+    can_fix: bool,
+) -> Option<OptionToEffect> {
+    if fail.is_nil() {
+        return None;
+    }
+    let mut effect_module = effect_module_expression(succeed);
+    if effect_module.is_nil() {
+        effect_module = effect_module_expression(fail.expression());
+    }
+    let failure = fail.arguments().get(0);
+    let default_failure = is_default_no_such_element_error(tp, failure);
+    Some(OptionToEffect {
+        at,
+        step,
+        node,
+        option,
+        effect_module,
+        failure,
+        default_failure,
+        can_fix,
+    })
+}
+
+#[must_use]
 pub fn is_synchronous_function(node: Node) -> bool {
-    if node.is_nil() || get_combined_modifier_flags(node).intersects(ModifierFlags::ASYNC) {
-        return false;
+    match node.kind() {
+        SyntaxKind::FunctionExpression if node.asterisk_token().is_some() => false,
+        SyntaxKind::FunctionExpression | SyntaxKind::ArrowFunction => {
+            !get_combined_modifier_flags(node).intersects(ModifierFlags::ASYNC)
+        }
+        _ => false,
     }
-    if node.kind() == SyntaxKind::FunctionExpression {
-        return node.asterisk_token().is_nil();
-    }
-    node.kind() == SyntaxKind::ArrowFunction
 }
 
-// Go: rules/option_match_to_from_option.go effectModuleExpression
+/// The name `Effect` of `Effect.method`. Nil for another form.
+#[must_use]
 pub fn effect_module_expression(node: Node) -> Node {
     let node = skip_parentheses(node);
-    if node.is_nil() || node.kind() != SyntaxKind::PropertyAccessExpression {
-        return Node::NIL;
-    }
-    if node.question_dot_token().is_some() {
-        return Node::NIL;
-    }
-    let receiver = skip_parentheses(node.expression());
-    if receiver.is_nil() || receiver.kind() != SyntaxKind::Identifier {
+    let receiver = skip_parentheses(module_of(node));
+    if receiver.kind() != SyntaxKind::Identifier || node.question_dot_token().is_some() {
         return Node::NIL;
     }
     receiver
 }
 
-// Go: rules/option_match_to_from_option.go analyzeOptionConditionals
-fn analyze_option_conditionals(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<OptionMatchToFromOptionMatch> {
-    let mut matches = Vec::new();
-    // PERF: Go walks the tree under the file; the node order has the same
-    // nodes in the same order after the file node.
-    for &node in tp.node_order(sf).nodes().iter().skip(1) {
-        if node.kind() == SyntaxKind::ConditionalExpression {
-            let (m, ok) = analyze_option_conditional(tp, sf, node);
-            if ok {
-                matches.push(m);
-            }
-        }
-    }
-    matches
-}
-
-// Go: rules/option_match_to_from_option.go analyzeOptionConditional
-fn analyze_option_conditional(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> (OptionMatchToFromOptionMatch, bool) {
-    let Some(dispatch) = parse_result_dispatch(node) else {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    };
-    if dispatch.branches.len() != 1 || dispatch.fallback.is_nil() {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-    let branch = dispatch.branches[0];
-    if branch.condition.kind != DispatchConditionKind::Predicate
-        || branch.condition.subject.is_nil()
-        || branch.condition.value.is_some()
-    {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-
-    let condition_node = skip_parentheses(branch.condition.subject);
-    if condition_node.is_nil() || condition_node.kind() != SyntaxKind::CallExpression {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-    if condition_node.expression().is_nil()
-        || condition_node.argument_list().is_nil()
-        || condition_node.argument_list().nodes().len() != 1
-        || condition_node.type_argument_list().is_some()
-            && !condition_node.type_argument_list().nodes().is_empty()
-    {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-
-    let is_some = tp.is_node_reference_to_effect_option_module_api(
-        condition_node.expression(),
-        member!("isSome"),
-    );
-    let is_none = tp.is_node_reference_to_effect_option_module_api(
-        condition_node.expression(),
-        member!("isNone"),
-    );
-    if is_some == is_none {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-    let option_node = skip_parentheses(condition_node.argument_list().nodes().get(0));
-    if option_node.is_nil() || option_node.kind() != SyntaxKind::Identifier {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-
-    let mut succeed_node = branch.result;
-    let mut fail_node = dispatch.fallback;
-    if is_none {
-        std::mem::swap(&mut succeed_node, &mut fail_node);
-    }
-
-    let (mut effect_module, ok) = analyze_conditional_succeed(tp, option_node, succeed_node);
-    if !ok {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-    let (failure, fail_module, ok) = analyze_effect_fail_call(tp, fail_node);
-    if !ok {
-        return (OptionMatchToFromOptionMatch::default(), false);
-    }
-    if effect_module.is_nil() {
-        effect_module = fail_module;
-    }
-
-    (
-        OptionMatchToFromOptionMatch {
-            source_file: sf,
-            location: get_error_range_for_node(sf, condition_node.expression()),
-            transformation: None,
-            replacement_node: dispatch.node,
-            effect_module_node: effect_module,
-            option_node,
-            failure_node: failure,
-            default_failure: is_default_no_such_element_error(tp, failure),
-            can_fix: true,
-        },
-        true,
-    )
-}
-
-// Go: rules/option_match_to_from_option.go analyzeConditionalSucceed
-fn analyze_conditional_succeed(
-    tp: &mut TypeParser<'_>,
-    option_node: Node,
-    node: Node,
-) -> (Node, bool) {
-    let call = skip_parentheses(node);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return (Node::NIL, false);
-    }
-    if call.expression().is_nil()
-        || call.argument_list().is_nil()
-        || call.argument_list().nodes().len() != 1
-        || call.type_argument_list().is_some() && !call.type_argument_list().nodes().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed"))
-    {
-        return (Node::NIL, false);
-    }
-
-    let value_node = skip_parentheses(call.argument_list().nodes().get(0));
-    if value_node.is_nil() || value_node.kind() != SyntaxKind::PropertyAccessExpression {
-        return (Node::NIL, false);
-    }
-    if value_node.question_dot_token().is_some()
-        || value_node.name().is_nil()
-        || get_text_of_node(value_node.name()) != "value"
-        || !same_identifier_reference(tp, option_node, skip_parentheses(value_node.expression()))
-    {
-        return (Node::NIL, false);
-    }
-    (effect_module_expression(call.expression()), true)
-}
-
-// Go: rules/option_match_to_from_option.go analyzeEffectFailCall
-fn analyze_effect_fail_call(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node, bool) {
-    let call = skip_parentheses(node);
-    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
-        return (Node::NIL, Node::NIL, false);
-    }
-    if call.expression().is_nil()
-        || call.argument_list().is_nil()
-        || call.argument_list().nodes().len() != 1
-        || call.type_argument_list().is_some() && !call.type_argument_list().nodes().is_empty()
-        || !tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail"))
-    {
-        return (Node::NIL, Node::NIL, false);
-    }
-    (
-        call.argument_list().nodes().get(0),
-        effect_module_expression(call.expression()),
-        true,
-    )
-}
-
-// Go: rules/option_match_to_from_option.go sameIdentifierReference
-fn same_identifier_reference(tp: &mut TypeParser<'_>, left: Node, right: Node) -> bool {
-    if left.is_nil()
-        || right.is_nil()
-        || left.kind() != SyntaxKind::Identifier
-        || right.kind() != SyntaxKind::Identifier
-    {
-        return false;
-    }
-    let left_symbol = tp.get_symbol_at_location(left);
-    let right_symbol = tp.get_symbol_at_location(right);
-    left_symbol.is_some()
-        && right_symbol.is_some()
-        && tp
-            .checker
-            .get_symbol_if_same_reference(left_symbol, right_symbol)
-            .is_some()
-}
-
-// Go: rules/option_match_to_from_option.go isDefaultNoSuchElementError
 fn is_default_no_such_element_error(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let node = skip_parentheses(node);
-    if node.is_nil() || node.kind() != SyntaxKind::NewExpression {
-        return false;
-    }
-    if node.expression().is_nil()
-        || node.type_argument_list().is_some() && !node.type_argument_list().nodes().is_empty()
-        || node.argument_list().is_some() && !node.argument_list().nodes().is_empty()
-    {
-        return false;
-    }
-    tp.is_node_reference_to_effect_cause_module_api(
-        node.expression(),
-        member!("NoSuchElementError"),
-    )
+    node.kind() == SyntaxKind::NewExpression
+        && node.type_arguments().is_empty()
+        && node.arguments().is_empty()
+        && tp.is_cause_api(node.expression(), member!("NoSuchElementError"))
 }

@@ -9,7 +9,7 @@
 //! (`ls/symbols.rs`).
 
 use crate::effect::rulerunner::enabled_options;
-use crate::effect::typeparser::{PipingFlowTransformation, TypeParser};
+use crate::effect::typeparser::*;
 use crate::ls::prelude::*;
 
 /// Go `detail func(*typeparser.TypeParser, *checker.Checker, *ast.Node) *string`.
@@ -154,7 +154,7 @@ fn collect_service_document_symbols(
                 return false;
             }
             let t = tp.get_type_at_location(current);
-            if tp.is_layer_type(t) {
+            if tp.layer_type(t).is_some() {
                 return false;
             }
         }
@@ -416,7 +416,7 @@ fn debug_flow_node_text(sf: Node, node: Node) -> String {
 }
 
 // Go: etslshooks/document_symbols.go:333 debugFlowTransformationText
-fn debug_flow_transformation_text(sf: Node, transformation: PipingFlowTransformation) -> String {
+fn debug_flow_transformation_text(sf: Node, transformation: Step) -> String {
     if transformation.callee().is_nil() {
         return "<unknown>".to_string();
     }
@@ -522,7 +522,7 @@ fn classification_types(tp: &mut TypeParser<'_>, node: Node) -> (Node, Vec<TypeI
 // Go: etslshooks/document_symbols.go:416 isLayerDeclaration
 fn is_layer_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_layer_type(t))
+    types.into_iter().any(|t| tp.layer_type(t).is_some())
 }
 
 // Go: etslshooks/document_symbols.go:421 isServiceDeclaration
@@ -533,7 +533,7 @@ fn is_service_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let (_, types) = classification_types(tp, node);
     types
         .into_iter()
-        .any(|t| tp.is_service_type(t) || tp.is_context_tag(t))
+        .any(|t| tp.is_of_kind(t, EffectKind::Service) || tp.is_of_kind(t, EffectKind::Tag))
 }
 
 // Go: etslshooks/document_symbols.go:434 isErrorDeclaration
@@ -546,7 +546,9 @@ fn is_error_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
         _ => return false,
     }
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_yieldable_error_type(t))
+    types
+        .into_iter()
+        .any(|t| tp.is_of_kind(t, EffectKind::YieldableError))
 }
 
 // Go: etslshooks/document_symbols.go:447 isSchemaDeclaration
@@ -561,7 +563,9 @@ fn is_schema_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
         _ => return false,
     }
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_schema_type(t))
+    types
+        .into_iter()
+        .any(|t| tp.is_of_kind(t, EffectKind::Schema))
 }
 
 // Go: etslshooks/document_symbols.go:460 resolveErrorDisplayNode
