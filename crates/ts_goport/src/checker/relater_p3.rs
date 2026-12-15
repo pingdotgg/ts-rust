@@ -286,22 +286,51 @@ impl Checker {
 
     // Go: checker/relater.go:2049 getTypePredicateOfSignature
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
-        let mut resolved = self.get(sig.resolved_type_predicate());
+        let slot = sig.resolved_type_predicate();
+        let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin_fact(sig.resolved_type_predicate());
-            resolved = self.compute_type_predicate_of_signature(sig);
-            if resolved.is_nil() {
-                resolved = self.no_type_predicate;
+            let frame = self.begin_fact(slot);
+            if self.infers_type_predicate(sig) {
+                // avoid infinite loop
+                self.show_record(slot, self.no_type_predicate, sig.bits());
+                resolved = self.get_type_predicate_from_body(sig.declaration());
+                if resolved.is_nil() {
+                    resolved = self.no_type_predicate;
+                }
+                resolved = self.settle_record(frame, slot, resolved);
+            } else {
+                resolved = self.compute_type_predicate_of_signature(sig);
+                if resolved.is_nil() {
+                    resolved = self.no_type_predicate;
+                }
+                resolved = self.finish(frame, slot, resolved);
             }
-            resolved = self.finish(frame, sig.resolved_type_predicate(), resolved);
         }
+        self.infer_memo.read(sig.bits());
         if resolved == self.no_type_predicate {
             return TypePredicateId::NIL;
         }
         resolved
     }
 
-    /// The part of Go `getTypePredicateOfSignature` that runs once.
+    /// Does the body of the function give its type predicate?
+    fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
+        let declaration = sig.declaration();
+        if sig.target().is_some()
+            || sig.composite().is_some()
+            || declaration.is_nil()
+            || declaration.type_().is_some()
+            || !is_function_like_declaration(declaration)
+        {
+            return false;
+        }
+        let resolved_return_type = self.get(sig.resolved_return_type());
+        (resolved_return_type.is_nil()
+            || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN))
+            && self.get_parameter_count(sig) > 0
+    }
+
+    /// The type predicate of a signature without `infers_type_predicate`.
     fn compute_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let target = sig.target();
         let composite = sig.composite();
@@ -319,21 +348,8 @@ impl Checker {
             let declaration = sig.declaration();
             if declaration.is_some() {
                 let type_node = declaration.type_();
-                if type_node.is_some() {
-                    if is_type_predicate_node(type_node) {
-                        return self.create_type_predicate_from_type_predicate_node(type_node, sig);
-                    }
-                } else if is_function_like_declaration(declaration)
-                    && {
-                        let resolved_return_type = self.get(sig.resolved_return_type());
-                        resolved_return_type.is_nil()
-                            || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN)
-                    }
-                    && self.get_parameter_count(sig) > 0
-                {
-                    // avoid infinite loop
-                    self.set_unfinished(sig.resolved_type_predicate(), self.no_type_predicate);
-                    return self.get_type_predicate_from_body(declaration);
+                if type_node.is_some() && is_type_predicate_node(type_node) {
+                    return self.create_type_predicate_from_type_predicate_node(type_node, sig);
                 }
             }
         }
@@ -470,8 +486,6 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
-        // The answer is another one after the resolution.
-        self.infer_memo.unsettled += u32::from(resolving);
         resolving
     }
 
@@ -1396,8 +1410,7 @@ pub struct Relater {
 const MAYBE_KEYS_SCAN_LIMIT: usize = 16;
 
 // PORT: perf. A set that grew past this capacity is dropped when the stack
-// becomes small again, because hashbrown never shrinks and `clear` costs time
-// in its capacity.
+// becomes small again, because `clear` costs time in its capacity.
 const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
@@ -1445,10 +1458,11 @@ impl Relater {
         self.maybe_keys.push((key, time));
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
-            let keys = self.maybe_keys.iter().map(|maybe| maybe.0);
-            self.maybe_keys_set.extend(keys);
+            for &(key, _) in &self.maybe_keys {
+                self.maybe_keys_set.insert(key, ());
+            }
         } else if len > MAYBE_KEYS_SCAN_LIMIT {
-            self.maybe_keys_set.insert(key);
+            self.maybe_keys_set.insert(key, ());
         }
         self.debug_check_maybe_keys();
     }

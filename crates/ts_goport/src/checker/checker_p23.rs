@@ -970,11 +970,9 @@ impl Checker {
                 if self.get(links.resolved_type()).is_nil() {
                     let _ = self.set(links.resolved_type(), error_type);
                 }
-                let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);
                 let type_string = self.type_to_string(mapped_type);
-                self.error(
-                    current_node,
+                self.error_at_current_node(
                     diag::Type_of_property_0_circularly_references_itself_in_mapped_type_1,
                     args![symbol_string, type_string],
                 );
@@ -1058,7 +1056,7 @@ impl Checker {
                 self.get_signatures_of_type(u, SignatureKind::CALL).to_vec()
             })
             .collect();
-        let mut call_signatures = self.get_union_signatures(&call_signature_lists);
+        let mut call_signatures = self.get_union_signatures(&types, &call_signature_lists);
         if call_signatures.is_empty() {
             call_signatures = self.get_array_member_call_signatures(t);
         }
@@ -1069,7 +1067,7 @@ impl Checker {
                     .to_vec()
             })
             .collect();
-        let construct_signatures = self.get_union_signatures(&construct_signature_lists);
+        let construct_signatures = self.get_union_signatures(&types, &construct_signature_lists);
         let index_infos = self.get_union_index_infos(&types);
         self.write_type_members(
             resolved,
@@ -1148,8 +1146,10 @@ impl Checker {
     // parameters and may differ in return types. When signatures differ in return types, the resulting return
     // type is the union of the constituent return types.
     // Go: checker/checker.go:21553 getUnionSignatures
+    // PORT: `types` are the types that have the lists.
     pub fn get_union_signatures(
         &mut self,
+        types: &[TypeId],
         signature_lists: &[Vec<SignatureId>],
     ) -> Vec<SignatureId> {
         let mut result: Vec<SignatureId> = Vec::new();
@@ -1220,11 +1220,10 @@ impl Checker {
             // ordering would be non-obvious)
             let master_list = &signature_lists[index_with_length_over_one];
             let mut results: Vec<SignatureId> = master_list.clone();
-            for signatures in signature_lists {
-                // PORT: Go `core.Same` compares slice identity (same backing array
-                // and length). Rust lists are owned copies, so equal contents
-                // stand in for identity.
-                if signatures != master_list {
+            for (i, signatures) in signature_lists.iter().enumerate() {
+                if signatures != master_list
+                    || !self.share_signatures(types[i], types[index_with_length_over_one])
+                {
                     let signature = signatures[0];
                     debug_assert!(
                         signature.is_some(),
@@ -1260,6 +1259,15 @@ impl Checker {
             result = results;
         }
         result
+    }
+
+    /// Go `core.Same` of the equal signature lists of two types: are they one
+    /// slice? A type can take the slice of its base type. An intersection or a
+    /// union makes its own.
+    fn share_signatures(&mut self, a: TypeId, b: TypeId) -> bool {
+        let a = self.get_reduced_apparent_type(a);
+        let b = self.get_reduced_apparent_type(b);
+        a == b || !(a.flags() | b.flags()).intersects(TypeFlags::UNION_OR_INTERSECTION)
     }
 
     // Go: checker/checker.go:21624 combineUnionOrIntersectionMemberSignatures

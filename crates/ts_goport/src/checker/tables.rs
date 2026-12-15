@@ -13,15 +13,14 @@
 
 use crate::checker::flat_map::{FlatKey, FlatMap};
 use crate::checker::frames::UnionProperty;
-use crate::checker::relater_p1::{PlainRelationKey, fold_mul};
+use crate::checker::relater_p1::{CacheKeyMap, PlainRelationKey, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::heap::NIL;
 use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -104,6 +103,8 @@ goport_cell::heap_struct! {
     struct Entry: (24) [ value: u32 = 16; ] {
         first, set_first: u64 = 0;
         second, set_second: u64 = 8;
+        /// A number that belongs to the value (`Instantiations`), else 0.
+        depth, set_depth: u32 = 20;
     }
 }
 
@@ -181,6 +182,89 @@ fn insert(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) ->
     }
 }
 
+/// The instantiations of all targets: the type of each key, and the depth of
+/// its evaluation (`Checker::end_instantiation`). As a `Table`, but with two
+/// values. All threads find the same depth for a key.
+#[derive(Default)]
+pub struct Instantiations {
+    /// Empty when `shared` is there.
+    own: CacheKeyMap<(TypeId, u8)>,
+    shared: Option<Shared<CacheHashKey, TypeId>>,
+}
+
+impl Instantiations {
+    /// `Table::new`.
+    #[must_use]
+    pub fn new(shared: bool) -> Self {
+        Self {
+            own: CacheKeyMap::default(),
+            shared: shared.then(Shared::new),
+        }
+    }
+
+    /// `Table::share`.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            own: CacheKeyMap::default(),
+            shared: self.shared.clone(),
+        }
+    }
+
+    /// `Table::get`.
+    #[inline(always)]
+    #[must_use]
+    pub fn get(&self, key: CacheHashKey) -> Option<(TypeId, u8)> {
+        if let Some(&known) = self.own.get(&key) {
+            return Some(known);
+        }
+        let shared = self.shared.as_ref()?;
+        let entry = find_entry(&shared.entries, key.words());
+        let value = entry.value().published();
+        (value != NIL).then(|| (TypeId::from_bits(value), entry.depth() as u8))
+    }
+
+    /// `Table::fact`.
+    #[must_use]
+    pub fn fact(&self, heap: &Bump, key: CacheHashKey, depth: u8) -> Option<Fact> {
+        let shared = self.shared.as_ref()?;
+        let entry = entry(&shared.entries, heap, key.words(), NIL);
+        if depth > 0 {
+            // Before the value, so who finds that finds this.
+            entry.set_depth(u32::from(depth));
+        }
+        Some(entry.value())
+    }
+
+    /// `Table::insert`.
+    #[inline]
+    #[must_use = "the key can have another value"]
+    pub fn insert(&mut self, heap: &Bump, key: CacheHashKey, depth: u8, value: TypeId) -> TypeId {
+        match self.fact(heap, key, depth) {
+            Some(fact) if value.is_some() => TypeId::from_bits(fact.publish(value.to_bits())),
+            Some(_) => value,
+            None => {
+                let old = self.own.insert(key, (value, depth));
+                lazy::replaces(old.map_or(TypeId::NIL, |old| old.0), value);
+                value
+            }
+        }
+    }
+
+    /// `Table::insert_own`.
+    #[inline]
+    pub fn insert_own(&mut self, key: CacheHashKey, depth: u8, value: TypeId) {
+        if self.shared.is_none() {
+            self.own.insert(key, (value, depth));
+        }
+    }
+}
+
+#[inline(never)]
+fn find_entry(entries: &HandleSet<Entry>, key: [u64; 2]) -> Entry {
+    entries.find(hash(key), |entry| entry.has(key))
+}
+
 /// The entry of `key`. A new one gets `value`.
 fn entry(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> Entry {
     let hash = hash(key);
@@ -202,11 +286,11 @@ pub trait Map: Default {
     type Key: Key;
     type Value: Word;
     fn find(&self, key: Self::Key) -> Option<Self::Value>;
-    /// Also when the key has a value.
-    fn put(&mut self, key: Self::Key, value: Self::Value);
+    /// Also when the key has a value. Returns the value before.
+    fn put(&mut self, key: Self::Key, value: Self::Value) -> Option<Self::Value>;
 }
 
-impl<K: Key + Eq + Hash, V: Word, S: BuildHasher + Default> Map for HashMap<K, V, S> {
+impl<K: Key + Eq + Hash, V: Word> Map for FxHashMap<K, V> {
     type Key = K;
     type Value = V;
     #[inline]
@@ -214,8 +298,8 @@ impl<K: Key + Eq + Hash, V: Word, S: BuildHasher + Default> Map for HashMap<K, V
         self.get(&key).copied()
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -227,8 +311,8 @@ impl<K: Word, V: Word> Map for HMap<K, V> {
         self.get(key)
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -240,8 +324,8 @@ impl<K: Key + FlatKey, V: Word + Default> Map for FlatMap<K, V> {
         self.get(&key).copied()
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -305,13 +389,14 @@ impl<M: Map> Table<M> {
         value
     }
 
-    /// `insert` for a table that only this checker has. Else nothing: the
-    /// value is in with `fact`.
+    /// `insert` for a table that only this checker has. Returns the value
+    /// before. Else nothing: the value is in with `fact`.
     #[inline]
-    pub fn insert_own(&mut self, key: M::Key, value: M::Value) {
-        if self.shared.is_none() {
-            self.own.put(key, value);
+    pub fn insert_own(&mut self, key: M::Key, value: M::Value) -> Option<M::Value> {
+        if self.shared.is_some() {
+            return None;
         }
+        self.own.put(key, value)
     }
 
     /// Gives `key` the value also when it has another one. No other thread
@@ -320,8 +405,21 @@ impl<M: Map> Table<M> {
     pub fn put(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
         match &self.shared {
             Some(shared) => shared.fact(heap, key).init(value.to_bits()),
-            None => self.own.put(key, value),
+            None => {
+                self.own.put(key, value);
+            }
         }
+    }
+
+    /// `put` of a fact that only this checker has. It counts for the memos
+    /// (`goport_cell::lazy`).
+    #[inline]
+    pub fn put_lazy(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
+        if self.shared.is_some() {
+            return self.put(heap, key, value);
+        }
+        let old = self.own.put(key, value);
+        lazy::replaces(old.map_or(0, Word::to_bits), value.to_bits());
     }
 
     /// The place of the value of `key`, for `fact::commit`. `None`: only this
@@ -502,7 +600,7 @@ pub(super) mod tests {
                 },
             }
         });
-        check::<FxHashMap<CachedTypeKey, TypeId>>(|i| CachedTypeKey {
+        check::<FlatMap<CachedTypeKey, TypeId>>(|i| CachedTypeKey {
             kind: CachedTypeKind((i % 8) as _),
             type_id: TypeId::of(i / 8 + 1),
         });
@@ -510,7 +608,7 @@ pub(super) mod tests {
             use_: IterationUse((i % 8) as _),
             type_id: TypeId::of(i / 8 + 1),
         });
-        check::<FxHashMap<CachedSignatureKey, SignatureId>>(|i| {
+        check::<FlatMap<CachedSignatureKey, SignatureId>>(|i| {
             let (a, b) = two(i);
             CachedSignatureKey {
                 sig: SignatureId::of(a),

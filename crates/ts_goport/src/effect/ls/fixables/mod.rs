@@ -6,7 +6,7 @@
 //! lanes E5a, E5b and E5c the other 43. [`ALL`] has all 56 entries in the
 //! Go order.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 use crate::effect::ls::fixable::Fixable;
 

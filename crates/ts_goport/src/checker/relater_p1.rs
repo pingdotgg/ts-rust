@@ -94,38 +94,19 @@ pub fn as_recursion_id<T: Into<RecursionId>>(value: T) -> RecursionId {
     value.into()
 }
 
-/// Hasher for maps keyed by `CacheHashKey`. The key is already an xxh3 hash
-/// and `CacheHashKey` hashes only its low half, so that half is the map hash
-/// as is. Iteration order differs from `FxHashMap`, so use it only for maps
-/// that no code iterates.
-#[derive(Clone, Copy, Default)]
-pub struct CacheKeyHasher(u64);
+/// A map keyed by `CacheHashKey`.
+pub type CacheKeyMap<V> = FlatMap<CacheHashKey, V>;
 
-impl std::hash::Hasher for CacheKeyHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value;
-    }
-
-    // Only reached if a key other than `CacheHashKey` is used.
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-}
-
-/// A map keyed by `CacheHashKey` that hashes with `CacheKeyHasher`.
-pub type CacheKeyMap<V> =
-    std::collections::HashMap<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+/// A `CacheKeyMap` of values that are computed between the lookup and the
+/// insert. So a nested computation can insert the same key first.
+pub type LazyCacheKeyMap<V> = lazy::Cache<CacheKeyMap<V>>;
+/// A `FlatMap` of such values.
+pub type LazyFlatMap<K, V> = lazy::Cache<FlatMap<K, V>>;
+/// An `FxHashMap` of such values.
+pub type LazyMap<K, V> = lazy::Cache<FxHashMap<K, V>>;
 
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
-// low half as is (the same bits `CacheKeyHasher` uses).
+// low half as is.
 impl FlatKey for CacheHashKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -140,7 +121,7 @@ impl FlatKey for CacheHashKey {
 // key (`'g'`, with type references) stays Go's xxh3 hash. Go's xxh3 keys
 // collide with a chance of about 2^-128; plain keys here never do.
 /// Go `getRelationKey` result: the key of a `Relation` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelationKey {
     /// A key without generic type references, as its key bytes.
     Plain(PlainRelationKey),
@@ -150,11 +131,23 @@ pub enum RelationKey {
 
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
     pub intersection_state: u32,
+}
+
+// PERF: at opt level z the derived code calls `memcmp` for 12 bytes.
+impl PartialEq for PlainRelationKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        (self.source ^ other.source)
+            | (self.target ^ other.target)
+            | (self.intersection_state ^ other.intersection_state)
+            == 0
+    }
 }
 
 /// Bits of the source and of the target id in a packed plain key.
@@ -194,20 +187,25 @@ pub(crate) fn fold_mul(x: u64, y: u64) -> u64 {
     (p >> 64) as u64 ^ p as u64
 }
 
-// One `u64`, because `CacheKeyHasher` of `RelationKeySet` takes it as the hash.
-impl std::hash::Hash for RelationKey {
+/// The key that no pair has: it marks an empty slot of `FlatMap`.
+impl Default for RelationKey {
+    fn default() -> Self {
+        RelationKey::Plain(PlainRelationKey::default())
+    }
+}
+
+impl FlatKey for RelationKey {
     #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        state.write_u64(match self {
+    fn flat_hash(&self) -> u64 {
+        match self {
             RelationKey::Plain(key) => key.flat_hash(),
             RelationKey::Generic(key) => key.lo,
-        });
+        }
     }
 }
 
 /// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet =
-    std::collections::HashSet<RelationKey, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+pub type RelationKeySet = FlatMap<RelationKey, ()>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;
@@ -268,6 +266,9 @@ impl PlainResultTable {
             loop {
                 let old = self.slots[i];
                 if old >> RESULT_BITS == packed {
+                    if old != entry {
+                        lazy::change();
+                    }
                     self.slots[i] = entry;
                     return;
                 }
@@ -349,7 +350,7 @@ pub struct Relation {
     // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
     // assignable results. Each was a cache miss in `plain`. The templates of
     // a mapped type have ids side by side.
-    templates: FxHashMap<(u32, u32), TemplateResults>,
+    templates: FlatMap<(u32, u32), TemplateResults>,
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
     /// In a store, instead of `plain`, `plain_wide` and `templates`.
@@ -414,8 +415,7 @@ impl Relation {
     #[inline]
     fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
         let word = (source.id(), target.id() / 64);
-        let results = self.templates.entry(word).or_default();
-        (results, 1 << (target.id() % 64))
+        (self.templates.at(word), 1 << (target.id() % 64))
     }
 
     /// Stores that `source` failed against the template literal type
@@ -501,15 +501,20 @@ impl Relation {
             *first = result;
             return result;
         }
-        match key {
-            RelationKey::Plain(key) => self.set_plain(key, result),
+        let old = match key {
+            RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
                 if let Some(store) = &self.store {
                     store.count(&mut self.new_results);
+                    return self.generic.insert(heap, key, result);
                 }
-                self.generic.insert(heap, key, result)
+                self.generic.insert_own(key, result)
             }
+        };
+        if let Some(old) = old {
+            lazy::overwrites(old, result);
         }
+        result
     }
 
     #[inline]
@@ -526,7 +531,9 @@ impl Relation {
         match key.packed() {
             Some(packed) => self.plain.insert(packed, result),
             None => {
-                self.plain_wide.insert(key, result);
+                if let Some(old) = self.plain_wide.insert(key, result) {
+                    lazy::overwrites(old, result);
+                }
             }
         }
         result
@@ -743,6 +750,12 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
+                if self.has_frames() {
+                    // Go computes the relation of two marker types here, so
+                    // its variances get the flags. Another thread that needs
+                    // the same variances can be faster.
+                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
@@ -1254,6 +1267,7 @@ impl Checker {
                     ],
                 );
             }
+            self.reach_limit();
             if error_node.is_nil() {
                 error_node = self.current_node;
             }
@@ -2211,7 +2225,7 @@ impl Checker {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = t.id();
+                        let id = self.type_height(t);
                         if id >= last_type_id {
                             count += 1;
                             if count >= max_depth {
@@ -2224,6 +2238,156 @@ impl Checker {
             }
         }
         false
+    }
+
+    /// The number of `t` that `isDeeplyNestedType` compares: Go `t.id`, or
+    /// under `SharedRules::heights` the height of `t`.
+    ///
+    /// Go reads a higher id as "a newer instantiation, made by recursion"
+    /// (relater.go:783). The height is one more than the highest part of a
+    /// type. So an instantiation that contains the one before it is always
+    /// higher, and the answer depends only on the types. A type of the start
+    /// keeps its number, and each other type is higher than all of those.
+    /// PERF: made at the first question, because few types get one.
+    #[inline(always)]
+    pub(crate) fn type_height(&self, t: TypeId) -> u32 {
+        let number = t.number();
+        if number != 0 {
+            return number;
+        }
+        self.make_type_height(t)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn make_type_height(&self, t: TypeId) -> u32 {
+        let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
+        self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
+        t.set_number(highest + 1);
+        highest + 1
+    }
+
+    /// Calls `f` with each part of `t`. A part is a type that the
+    /// constructor of `t` got, so it is older than `t` in each run.
+    pub(crate) fn for_each_part(&self, t: TypeId, f: &mut dyn FnMut(TypeId)) {
+        let mut give = |t: TypeId| {
+            if t.is_some() {
+                f(t);
+            }
+        };
+        match t.kind() {
+            // A fresh literal has its regular type. A regular type has itself.
+            TypeKind::Literal => {
+                if t.regular_type() != t {
+                    give(t.regular_type());
+                }
+            }
+            TypeKind::TypeParameter => {
+                give(t.target());
+                // The first half of the mapper of a fresh type parameter maps
+                // the original to `t`, the second half is the mapper of its
+                // owner.
+                if t.mapper().data() == MapperData::Composite {
+                    Self::for_each_mapper_target(t.mapper().m2(), f);
+                }
+            }
+            TypeKind::Index | TypeKind::StringMapping => give(t.target()),
+            TypeKind::IndexedAccess => {
+                give(t.object_type());
+                give(t.index_type());
+            }
+            TypeKind::Substitution => {
+                give(t.base_type());
+                give(t.constraint());
+            }
+            TypeKind::Conditional => {
+                give(t.check_type());
+                give(t.extends_type());
+                Self::for_each_mapper_target(t.mapper(), f);
+            }
+            TypeKind::Union | TypeKind::Intersection | TypeKind::TemplateLiteral => {
+                t.types().into_iter().for_each(give);
+            }
+            // An object literal is made after the types of its properties.
+            TypeKind::Object if t.has_given_members() => {
+                let given = ResolvedMembers::of(t.bits());
+                for property in given.layout_properties().declared() {
+                    give(self.given_type_of_property(property));
+                }
+                for info in given.index_infos() {
+                    give(info.value_type());
+                }
+                let from = t.made_from();
+                if from.is_some() {
+                    give(from.left());
+                    give(from.right());
+                }
+            }
+            TypeKind::Object | TypeKind::InstantiationExpression | TypeKind::Mapped => {
+                give(t.target());
+                let mapper = t.mapper();
+                if mapper.data() != MapperData::Composite {
+                    Self::for_each_mapper_target(mapper, f);
+                } else if t.kind() == TypeKind::Mapped {
+                    // As for a type parameter: the first half maps the type
+                    // parameter of the mapped type.
+                    Self::for_each_mapper_target(mapper.m2(), f);
+                } else if t
+                    .object_flags()
+                    .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+                {
+                    // The second half is the mapper of the first caller
+                    // (checker.go:22900).
+                    Self::for_each_mapper_target(mapper.m1(), f);
+                } else {
+                    Self::for_each_mapper_target(mapper, f);
+                }
+            }
+            TypeKind::ReverseMapped => {
+                give(t.source());
+                give(t.mapped_type());
+                give(t.constraint_type());
+            }
+            TypeKind::EvolvingArray => give(t.element_type()),
+            TypeKind::TypeReference => {
+                give(t.target());
+                if t.node().is_some() {
+                    // The type arguments of a deferred reference are lazy.
+                    Self::for_each_mapper_target(t.mapper(), f);
+                } else {
+                    t.resolved_type_arguments()
+                        .plain()
+                        .into_iter()
+                        .for_each(give);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
+        if m.is_nil() {
+            return;
+        }
+        match m.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => {
+                if m.target().is_some() {
+                    f(m.target());
+                }
+            }
+            MapperData::Array => {
+                for t in m.targets() {
+                    if t.is_some() {
+                        f(t);
+                    }
+                }
+            }
+            MapperData::Composite | MapperData::Merged => {
+                Self::for_each_mapper_target(m.m1(), f);
+                Self::for_each_mapper_target(m.m2(), f);
+            }
+            _ => {}
+        }
     }
 
     // PORT: perf. The recursion id kept for each entry of the relater stacks
@@ -2305,7 +2469,7 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = t.id();
+                    let id = self.type_height(t);
                     if id >= last_type_id {
                         count += 1;
                         if count >= max_depth {

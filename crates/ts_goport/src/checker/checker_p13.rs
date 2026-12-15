@@ -648,19 +648,19 @@ impl Checker {
                     let mut diagnostic = new_diagnostic_for_node(
                         right,
                         diag::The_property_0_cannot_be_accessed_on_type_1_within_this_class_because_it_is_shadowed_by_another_private_identifier_with_the_same_spelling,
-                        args![diag_name, type_string],
+                        args![&diag_name, type_string],
                     );
                     diagnostic.add_related_info(Some(create_diagnostic_for_node(
                         lexical_value_decl,
                         diag::The_shadowing_declaration_of_0_is_defined_here,
-                        args![diag_name],
+                        args![&diag_name],
                     )));
                     diagnostic.add_related_info(Some(create_diagnostic_for_node(
                         type_value_decl,
                         diag::The_declaration_of_0_that_you_probably_intended_to_use_is_defined_here,
                         args![diag_name],
                     )));
-                    self.add_diagnostic(diagnostic);
+                    self.add_diagnostic_then_related(diagnostic);
                     return true;
                 }
             }
@@ -1074,7 +1074,7 @@ impl Checker {
                 diag::X_0_is_declared_here,
                 args![right.text()],
             )));
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         }
     }
 
@@ -1677,7 +1677,7 @@ impl Checker {
                         )));
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         if t.is_nil() {

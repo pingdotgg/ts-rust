@@ -793,7 +793,7 @@ impl Checker {
         let static_prop = self.new_property("static", static_type);
         members.set(&self.heap, "static", static_prop);
         let override_type = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
-        self.set(slot, override_type)
+        self.set_final(slot, override_type)
     }
 
     // Go: checker/checker.go:31096 newClassMemberDecoratorContextTypeForNode
@@ -990,29 +990,6 @@ impl Checker {
         name_type: TypeId,
     ) -> TypeId {
         let key: TableKey<'a> = name.into();
-        let name = match key {
-            TableKey::Name(name) if name_type.is_nil() => name,
-            _ => return self.get_type_of_property_of_contextual_type_worker(t, key, name_type),
-        };
-        // PERF: many literals have the same contextual type.
-        let settled_key = (t.bits(), name.0.bits());
-        if let Some(prop_type) = self.settled_property_types.get(settled_key) {
-            return prop_type;
-        }
-        let effects = self.effects() + self.unfinished_reads();
-        let prop_type = self.get_type_of_property_of_contextual_type_worker(t, key, name_type);
-        if self.effects() + self.unfinished_reads() == effects {
-            self.settled_property_types.put(settled_key, prop_type);
-        }
-        prop_type
-    }
-
-    fn get_type_of_property_of_contextual_type_worker(
-        &mut self,
-        t: TypeId,
-        key: TableKey<'_>,
-        name_type: TypeId,
-    ) -> TypeId {
         self.map_type_ex(
             t,
             &mut |c: &mut Checker, t: TypeId| -> TypeId {
@@ -1239,7 +1216,6 @@ impl Checker {
         node: Node,
         context_flags: ContextFlags,
     ) -> TypeId {
-        self.contextual_type_reads += 1;
         let Some(index) = self
             .cached_contextual_info(node)
             .filter(|_| context_flags == ContextFlags::NONE)

@@ -162,7 +162,7 @@ impl Checker {
         let declared = DeclaredMembers::alloc(&self.heap);
         // A reentrant call sees what is there. As in Go that is an answer of
         // the inner call until there is a new one.
-        self.set_unfinished(slot, declared);
+        self.show_part(slot, declared);
         declared.set_members(members);
         declared.set_call_signatures(inner.call_signatures());
         declared.set_construct_signatures(inner.construct_signatures());
@@ -174,7 +174,7 @@ impl Checker {
         declared.set_construct_signatures(self.list(&construct_signatures));
         let index_infos = self.get_index_infos_of_symbol(symbol);
         declared.set_index_infos(self.list(&index_infos));
-        self.finish(frame, slot, declared)
+        self.settle_part(frame, slot, declared)
     }
 
     // Go: checker/checker.go:20061 getIndexInfosOfSymbol
@@ -476,6 +476,7 @@ impl Checker {
     pub fn get_signature_from_declaration(&mut self, declaration: Node) -> SignatureId {
         let resolved = self.linked_signature(declaration);
         if resolved.is_some() {
+            self.infer_memo.read(resolved.bits());
             return resolved;
         }
         // PORT: Go `declaration.Parameters()` dereferences nil for a node

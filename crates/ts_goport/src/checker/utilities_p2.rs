@@ -18,6 +18,7 @@ pub fn is_valid_big_int_string(s: &str, round_trip_only: bool) -> bool {
     if s.is_empty() {
         return false;
     }
+    let text = format!("{s}n");
     let mut scanner = crate::frontend::scanner::new_scanner();
     scanner.set_skip_trivia(false);
     let success = Rc::new(Cell::new(true));
@@ -30,7 +31,6 @@ pub fn is_valid_big_int_string(s: &str, round_trip_only: bool) -> bool {
             success_in_callback.set(false);
         },
     )));
-    let text = format!("{s}n");
     scanner.set_text(&text);
     let mut result = scanner.scan();
     let negative = result == SyntaxKind::MinusToken;
@@ -936,7 +936,7 @@ impl Checker {
             return types.into_iter().any(|u| self.is_js_literal_type(u));
         }
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
-            let constraint = self.get_resolved_base_constraint(t, &[]);
+            let constraint = self.get_resolved_base_constraint(t);
             return constraint != t && self.is_js_literal_type(constraint);
         }
         false

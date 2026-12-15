@@ -15,11 +15,11 @@ impl TypeParser<'_> {
         }
 
         // Go `Cached(&tp.links.TypeAtLocation, node, ..)`.
-        if let Some(&cached) = self.links().type_at_location.try_get(node) {
+        if let Some(cached) = self.links().type_at_location.try_get(node) {
             return cached;
         }
         let t = self.get_type_at_location_uncached(node);
-        *self.links().type_at_location.get(node) = t;
+        self.links().type_at_location.set(node, t);
         t
     }
 

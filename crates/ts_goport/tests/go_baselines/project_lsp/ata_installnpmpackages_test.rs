@@ -1,7 +1,7 @@
 //! Port of Go `internal/project/ata/installnpmpackages_test.go` (`TestInstallNpmPackages`).
 //!
 //! PORT: Go `sema := make(chan struct{}, 5)` is a bounded channel pair
-//! (`ts_goport::gostd::chan::sync_channel(5)`), the Rust form of the semaphore.
+//! (`goport_cell::channel::sync_channel(5)`), the Rust form of the semaphore.
 
 use std::cell::Cell;
 
@@ -505,7 +505,7 @@ fn package_names() -> Vec<String> {
 #[test]
 fn works_when_the_command_is_too_long_to_install_all_packages_at_once() {
     let called_count = Cell::new(0);
-    let sema = ts_goport::gostd::chan::sync_channel(5);
+    let sema = goport_cell::channel::sync_channel(5);
     let result = install_npm_packages(
         &context::background(),
         &package_names(),
@@ -523,7 +523,7 @@ fn works_when_the_command_is_too_long_to_install_all_packages_at_once() {
 #[test]
 fn installs_remaining_packages_when_one_of_the_partial_command_fails() {
     let called_count = Cell::new(0);
-    let sema = ts_goport::gostd::chan::sync_channel(5);
+    let sema = goport_cell::channel::sync_channel(5);
     let result = install_npm_packages(
         &context::background(),
         &package_names(),

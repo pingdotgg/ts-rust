@@ -1621,12 +1621,12 @@ impl Checker {
         }
         if signatures.is_empty() && apparent_elem_type.flags().intersects(TypeFlags::UNION) {
             // If each member has some combination of new/call signatures; make a union signature list for those
-            let lists: Vec<Vec<SignatureId>> = apparent_elem_type
-                .types()
-                .into_iter()
-                .map(|t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
+            let types = apparent_elem_type.types();
+            let lists: Vec<Vec<SignatureId>> = types
+                .iter()
+                .map(|&t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
                 .collect();
-            return self.get_union_signatures(&lists);
+            return self.get_union_signatures(&types, &lists);
         }
         signatures.to_vec()
     }

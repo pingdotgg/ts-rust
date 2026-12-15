@@ -263,9 +263,8 @@ impl Checker {
             } else if symbol.flags().intersects(SymbolFlags::MODULE) {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
-            self.set_unfinished(table, early_symbols);
             // The early symbols can be seen while this runs.
-            self.infer_memo.partial += 1;
+            self.show_part(table, early_symbols);
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -295,8 +294,7 @@ impl Checker {
                 }
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
-            self.infer_memo.partial -= 1;
-            resolved = self.finish(frame, table, resolved);
+            resolved = self.settle_part(frame, table, resolved);
         }
         resolved
     }
@@ -398,7 +396,7 @@ impl Checker {
                         } else {
                             d
                         };
-                        self.error(location, diag::Duplicate_identifier_0, args![name]);
+                        self.error(location, diag::Duplicate_identifier_0, args![&name]);
                     }
                     let location = if decl_name.is_some() { decl_name } else { decl };
                     self.error(location, diag::Duplicate_identifier_0, args![name]);
@@ -420,7 +418,7 @@ impl Checker {
                 }
                 linked = late_symbol;
             }
-            linked = self.link_symbol(decl, linked);
+            linked = lazy::settle(|| self.link_symbol(decl, linked));
         }
         linked
     }
@@ -666,8 +664,8 @@ impl Checker {
                         | SyntaxKind::JsDocImportTag
                 ) {
                     go_panic(format!(
-                        "Unhandled case in Node.ModuleSpecifier: Kind{:?}",
-                        node.kind()
+                        "Unhandled case in Node.ModuleSpecifier: {}",
+                        crate::gostd::debug::kind_string(node.kind())
                     ));
                 }
                 let import_attributes_type =
@@ -707,7 +705,7 @@ impl Checker {
                     let diagnostic = create_diagnostic_for_node(
                         node,
                         diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
-                        args![specifier_text, id],
+                        args![&specifier_text, id],
                     );
                     self.add_diagnostic(diagnostic);
                 }
@@ -805,16 +803,15 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let effects = self.search_effects();
+            let effects = self.lasting_effects();
             let immediate_target = self.get_target_of_alias_declaration(node);
-            // PERF: Go searches for the target again in getTypeOfAlias and in
-            // getImmediateAliasedSymbol. A search that left nothing behind
-            // gives the same answer again.
-            let repeats = immediate_target.is_some()
-                && self.infer_memo.partial == 0
-                && effects == self.search_effects()
-                && self.serialization_level == 0
-                && self.globals_complete;
+            // PERF: Go searches for the target again in
+            // `getImmediateAliasedSymbol` and `getTypeOfAlias`. A search that
+            // changed nothing and saw no half made members gives the same
+            // answer again (`kept_alias_target`).
+            let repeats = effects == self.lasting_effects()
+                && !self.shows_part()
+                && self.serialization_level < MAX_SERIALIZATION_LEVEL;
             let mut target = immediate_target;
             if is_non_local_alias(
                 target,
@@ -829,11 +826,9 @@ impl Checker {
                 self.unknown_symbol
             };
             if self.pop_type_resolution() {
-                if repeats {
-                    // It can have a private value of a caller that was cut.
-                    self.forget_private(links.immediate_target());
-                    let _ = self.set(links.immediate_target(), immediate_target);
-                    links.set_search_repeats(true);
+                if repeats && immediate_target.is_some() && self.names_are_final() {
+                    let kept = links.kept_target();
+                    let _ = kept.put(immediate_target, self.has_frames());
                 }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {
@@ -851,13 +846,13 @@ impl Checker {
         alias_target
     }
 
-    /// The numbers of symbols, types and errors that a search can change.
-    fn search_effects(&self) -> (u32, u32, i32) {
-        (
-            self.symbol_count,
-            self.type_count,
-            self.job.diagnostics.count,
-        )
+    /// PERF: not in Go. The target that `resolve_alias` found for `symbol`, or
+    /// nil when a new search can give another answer or an error.
+    pub(crate) fn kept_alias_target(&self, symbol: SymbolId) -> SymbolId {
+        if !self.names_are_final() {
+            return SymbolId::NIL;
+        }
+        self.find_alias_symbol_links(symbol).kept_target().plain()
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias
@@ -865,10 +860,10 @@ impl Checker {
         let resolved = self.resolve_alias(target);
         let result = self.get_merged_symbol(resolved);
         let target_type_only_declaration =
-            self.get(self.find_alias_symbol_links(target).type_only_declaration());
+            self.get_optional(self.find_alias_symbol_links(target).type_only_declaration());
         if target_type_only_declaration.is_some() {
             let source_declaration = self.alias_symbol_links(source).type_only_declaration();
-            if self.get(source_declaration).is_nil() {
+            if self.get_optional(source_declaration).is_nil() {
                 let _ = self.set(source_declaration, target_type_only_declaration);
             }
         }
@@ -1275,6 +1270,13 @@ impl Checker {
             return self.finish(frame, links.resolved_type(), t);
         }
         self.end(frame);
+        if self.has_frames() {
+            // Another thread was faster.
+            let known = self.get_final(links.resolved_type());
+            if known.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
+                return known;
+            }
+        }
         t
     }
 

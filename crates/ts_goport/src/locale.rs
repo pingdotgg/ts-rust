@@ -89,7 +89,7 @@ pub mod language {
     use super::internal_language as il;
     use super::tables::*;
     use crate::prelude::FxHashMap;
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     pub use il::{Error, Language, Region, Script, Tag};
 
@@ -1237,8 +1237,8 @@ pub mod internal_language {
         /// Error implements the error interface.
         pub fn error(&self) -> String {
             format!(
-                "language: subtag {:?} is well-formed but unknown",
-                String::from_utf8_lossy(self.tag())
+                "language: subtag {} is well-formed but unknown",
+                crate::gostd::strconv::quote(&String::from_utf8_lossy(self.tag()))
             )
         }
     }
@@ -3192,7 +3192,7 @@ pub mod internal_language {
 pub mod compact {
     use super::internal_language::{self as il, Tag};
     use super::tables::{CORE_TAGS, SPECIAL_TAGS_STR};
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     // Go: internal/language/compact/compact.go:23 ID
     /// ID is an integer identifying a single tag.
@@ -3408,7 +3408,7 @@ pub mod compact {
 #[allow(clippy::unreadable_literal, clippy::too_many_lines)]
 mod tables {
     use crate::packed::{self, Reader};
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     /// The tables that parse a tag, from `locale/tables.rs`.
     pub(super) struct ParseTables {

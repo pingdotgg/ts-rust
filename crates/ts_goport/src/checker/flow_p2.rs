@@ -5,8 +5,8 @@
 //! functions take `f: &mut FlowState`.
 
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
 impl Checker {
     // Go: checker/flow.go:966 getInstanceType
@@ -882,7 +882,7 @@ impl Checker {
             result
                 .as_evolving_array_type()
                 .set_element_type(element_type);
-            result = self.set(slot, result);
+            result = self.set_final(slot, result);
         }
         result
     }

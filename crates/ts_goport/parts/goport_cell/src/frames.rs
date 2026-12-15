@@ -684,6 +684,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// The place of the private value of this code.
+    #[must_use]
+    pub fn place(&self, code: u64) -> Option<P> {
+        self.find(code).map(|at| self.privates[at].place)
+    }
+
     /// The chain of the place with this code.
     #[inline(always)]
     fn chain(&self, code: u64) -> usize {

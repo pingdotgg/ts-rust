@@ -1,7 +1,6 @@
 //! Go: internal/testutil/harnessutil/harnessutil.go, the parts that the tsc
 //! runner uses: `FakeTSVersion` and `TracerForBaselining`.
 
-use rustc_hash::FxHashMap;
 use ts_goport::core::version;
 use ts_goport::diagnostics::Message;
 use ts_goport::diagnostics_loc::message_localize;
@@ -17,7 +16,7 @@ pub const FAKE_TS_VERSION: &str = "FakeTSVersion";
 // take `&mut self`; the test system keeps the tracer in a `RefCell`.
 pub struct TracerForBaselining {
     opts: ComparePathsOptions,
-    package_json_cache: FxHashMap<Path, bool>,
+    package_json_cache: std::collections::HashMap<Path, bool>,
     builder: Writer,
     /// The bytes of `builder`, for `string` (Go `builder.String()`).
     builder_bytes: Option<std::rc::Rc<std::cell::RefCell<Vec<u8>>>>,
@@ -34,7 +33,7 @@ impl TracerForBaselining {
     ) -> TracerForBaselining {
         TracerForBaselining {
             opts,
-            package_json_cache: FxHashMap::default(),
+            package_json_cache: Default::default(),
             builder,
             builder_bytes,
         }
@@ -141,6 +140,6 @@ impl TracerForBaselining {
 
     // Go: harnessutil.go:586 Reset
     pub fn reset(&mut self) {
-        self.package_json_cache = FxHashMap::default();
+        self.package_json_cache = Default::default();
     }
 }

@@ -81,7 +81,7 @@ pub mod relater_p3;
 pub mod relater_p4;
 pub mod relater_p5;
 pub mod services;
-pub(crate) mod shared_rules;
+pub mod shared_rules;
 pub(crate) mod store_stats;
 pub mod symbol_accessibility;
 pub mod symbol_tracker;

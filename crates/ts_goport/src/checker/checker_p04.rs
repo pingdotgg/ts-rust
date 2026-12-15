@@ -572,7 +572,7 @@ impl Checker {
                         self.error(
                             declaration.name(),
                             diag::All_declarations_of_0_must_have_identical_constraints,
-                            args![name],
+                            args![&name],
                         );
                     }
                 }
@@ -1158,7 +1158,7 @@ impl Checker {
                             diag::The_implementation_signature_is_declared_here,
                             args![],
                         )));
-                        self.add_diagnostic(d);
+                        self.add_diagnostic_then_related(d);
                         break;
                     }
                 }

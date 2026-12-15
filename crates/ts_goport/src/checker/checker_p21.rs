@@ -42,17 +42,7 @@ impl Checker {
         {
             return t;
         }
-        if is_property {
-            return self.get_union_type(&[t, missing_or_undefined]);
-        }
-        // PERF: `check_identifier` asks for this at most references to a variable.
-        let key = (t.bits(), 0);
-        if let Some(optional_type) = self.settled_optional_types.get(key) {
-            return optional_type;
-        }
-        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
-        self.settled_optional_types.put(key, optional_type);
-        optional_type
+        self.get_union_type(&[t, missing_or_undefined])
     }
 
     // Go: checker/checker.go:19086 getNullableType
@@ -260,9 +250,7 @@ impl Checker {
                 break;
             }
             if resolution.target == target && resolution.property_name == property_name {
-                self.depends_on(resolution.time);
-                // constvar1: `ConstTypeVariableMemo`.
-                self.const_type_variable_memo.mark += 1;
+                self.sees_unfinished(resolution.time);
                 return i;
             }
             i -= 1;
@@ -415,7 +403,7 @@ impl Checker {
         let mut properties = self.get(d.resolved_properties());
         if properties.is_nil() {
             let frame = self.begin_fact(d.resolved_properties());
-            let mut checked: FxHashSet<Name> = FxHashSet::default();
+            let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
@@ -459,7 +447,7 @@ impl Checker {
                         && (!self.has_frames() || self.get(cached(prop_name)).is_nil())
                     {
                         let mut prop = self.property_at(current_props, k, declared);
-                        if self.infer_memo.partial != 0
+                        if self.shows_part()
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
                             })
@@ -467,7 +455,7 @@ impl Checker {
                             prop = self.set(cached(prop_name), prop);
                         }
                         props.push(prop);
-                    } else if checked.insert(prop_name) {
+                    } else if checked.insert(prop_name, ()).is_none() {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
@@ -1101,13 +1089,20 @@ impl Checker {
         if resolved.is_some() {
             return resolved;
         }
-        let frame = self.begin_fact(Members(t));
-        let resolved = self.new_members(t);
         let flags = t.flags();
         let object_flags = t.object_flags();
+        // An open anonymous type is that of a function whose signature gets
+        // more from the context. It has members.
+        if object_flags.intersects(ObjectFlags::ANONYMOUS) && self.infer_memo.read(t.bits()) {
+            return ResolvedMembers::of(t.bits());
+        }
+        let frame = self.begin_fact(Members(t));
+        let resolved = self.new_members(t);
         self.members_in_progress += 1;
-        // The members can be seen before all of them are there.
-        self.infer_memo.partial += 1;
+        let shows_part = object_flags.intersects(SHOWS_PART);
+        if shows_part {
+            self.open_part();
+        }
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t, resolved);
@@ -1130,7 +1125,9 @@ impl Checker {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
-        self.infer_memo.partial -= 1;
+        if shows_part {
+            self.close_part();
+        }
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1329,7 +1326,7 @@ impl Checker {
                 .unwrap_or_default();
         }
         // The base types can be seen one by one.
-        self.infer_memo.partial += 1;
+        self.members_in_progress += 1;
         self.found_base_types.push((t, List::EMPTY));
         let t_symbol = t.symbol();
         if t.object_flags().intersects(ObjectFlags::TUPLE) {
@@ -1361,7 +1358,7 @@ impl Checker {
         // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
         self.clear(Members(t));
         self.drop_augment_filter_of(t);
-        self.infer_memo.partial -= 1;
+        self.members_in_progress -= 1;
         let (_, found) = (self.found_base_types.pop()).expect("it is added above");
         self.finish(frame, slot, found)
     }
@@ -1601,7 +1598,7 @@ impl Checker {
         let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
             instantiation = self.create_signature_instantiation(sig, type_arguments);
-            instantiation = self.set(slot, instantiation);
+            instantiation = self.set_final(slot, instantiation);
         }
         instantiation
     }
@@ -1716,7 +1713,8 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
-            t = self.set(sig.isolated_signature_type(), t);
+            t.set_has_given_members(true);
+            t = self.set_final(sig.isolated_signature_type(), t);
         }
         t
     }
@@ -1737,7 +1735,7 @@ impl Checker {
             let mapper = self.new_array_to_single_type_mapper(&type_parameters, any_type);
             erased =
                 self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-            erased = self.set(slot, erased);
+            erased = self.set_final(slot, erased);
         }
         erased
     }
@@ -1987,6 +1985,9 @@ pub const AUGMENT_FUNCTION: usize = 0;
 pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
+
+/// Go sets the members of these types before all of them are there.
+pub(crate) const SHOWS_PART: ObjectFlags = ObjectFlags::ANONYMOUS.union(ObjectFlags::MAPPED);
 
 /// The members of an object type with a complete member table that is its own
 /// apparent type, else nil. For such a type, a lookup in that table is all that

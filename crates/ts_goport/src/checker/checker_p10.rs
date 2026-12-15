@@ -87,7 +87,7 @@ impl Checker {
             return self.resolve_untyped_call(node);
         }
         let call_chain_flags: SignatureFlags;
-        let mut func_type = self.check_callee(node.expression());
+        let mut func_type = self.check_expression(node.expression());
         if is_call_chain(node) {
             let non_optional_type = self.get_optional_expression_type(func_type, node.expression());
             if non_optional_type == func_type {
@@ -226,8 +226,7 @@ impl Checker {
         candidates_out_array: Option<&mut Vec<SignatureId>>,
         check_mode: CheckMode,
     ) -> SignatureId {
-        let mut expression_type = self.check_callee(node.expression());
-        expression_type = self.check_non_null_type(expression_type, node.expression());
+        let mut expression_type = self.check_non_null_expression(node.expression());
         if expression_type == self.silent_never_type {
             return self.silent_never_signature;
         }
@@ -946,7 +945,7 @@ impl Checker {
         }
         let result = self.clone_signature(signature);
         result.set_flags(result.flags() | call_chain_flags);
-        self.set(slot, result)
+        self.set_final(slot, result)
     }
 
     // Go: checker/checker.go:9243 chooseOverload

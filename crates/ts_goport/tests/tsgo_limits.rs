@@ -1,5 +1,5 @@
 //! tsgo under a memory limit (`ulimit -v`, `ulimit -d`). Its object heap and
-//! its allocator each have a range of addresses (goport_cell `sys.rs`), but
+//! its allocator each have a range of addresses (`goport_cell`: `sys.rs`), but
 //! they take only what the run needs, so a limit that is far smaller than
 //! the ranges changes nothing.
 #![cfg(target_os = "linux")]
@@ -41,5 +41,48 @@ fn a_check_runs_under_a_memory_limit() {
         String::from_utf8_lossy(&small.stderr),
         "error: out of memory: the limit is 40 MiB (ulimit -d)\n"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each thread has a stack of 1/64 of the limit, so the limit also counts the
+/// threads. `tsc -b` works on 4 projects at the same time, and each of them
+/// had its own threads for the emit: with 16 cores, no limit was enough.
+#[test]
+fn a_build_of_some_projects_runs_under_a_memory_limit() {
+    let dir = std::env::temp_dir().join(format!("tsgo_limits_build-{}", std::process::id()));
+    let projects: Vec<_> = (0..8).map(|i| format!("p{i}")).collect();
+    for project in &projects {
+        let project = dir.join(project);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("tsconfig.json"),
+            r#"{"compilerOptions":{"composite":true}}"#,
+        )
+        .unwrap();
+        for i in 0..32 {
+            std::fs::write(
+                project.join(format!("a{i}.ts")),
+                format!("export const a = {i};\n"),
+            )
+            .unwrap();
+        }
+    }
+    let build = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v 2097152; exec \"$0\" -b \"$@\"",
+            env!("CARGO_BIN_EXE_tsgo"),
+        ])
+        .args(&projects)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success() && build.stderr.is_empty(),
+        "{build:?}"
+    );
+    for project in &projects {
+        assert!(dir.join(project).join("a31.d.ts").exists(), "{project}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

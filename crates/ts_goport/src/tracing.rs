@@ -27,10 +27,11 @@ use crate::execute::incremental::emit_files::fs_error_text;
 use crate::frontend::json_ext::append_float;
 use crate::prelude::*;
 
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // ---------------------------------------------------------------------------
 // Session
@@ -375,7 +376,7 @@ fn timestamp(deterministic: bool, start_time: std::time::Instant, state: &mut Tr
 
 /// Go `float64(d.Nanoseconds()) / 1000.0`.
 fn micros(d: std::time::Duration) -> f64 {
-    d.as_nanos() as f64 / 1000.0
+    d.as_nanos() as u64 as f64 / 1000.0
 }
 
 // Go: tracing/tracing.go:201 writeEventTo

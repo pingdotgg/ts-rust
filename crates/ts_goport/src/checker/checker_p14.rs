@@ -1437,7 +1437,7 @@ impl Checker {
                 diag::Did_you_mean_0,
                 args![suggestion],
             )));
-            self.add_diagnostic(err);
+            self.add_diagnostic_then_related(err);
         }
     }
 

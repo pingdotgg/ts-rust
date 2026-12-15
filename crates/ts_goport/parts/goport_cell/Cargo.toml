@@ -12,6 +12,10 @@ publish = false
 # Random pauses where threads can meet (src/stress.rs). For tests.
 stress = []
 
+[dependencies]
+hashbrown = { version = "=0.17.1", default-features = false }
+rustc-hash = "=2.1.2"
+
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.186"
 

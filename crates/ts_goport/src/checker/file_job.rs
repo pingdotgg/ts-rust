@@ -15,8 +15,8 @@
 //!   check later (`ForeignNodes`).
 
 use crate::prelude::*;
+use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
-use indexmap::map::Entry;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -39,6 +39,9 @@ pub struct FileJob {
     // The deferred nodes are a set of all that the file needs to check, so
     // they can stay.
     log: Vec<Undo>,
+    /// Each list of statements is checked from its end
+    /// (`Pass::is_same_backwards`).
+    pub backwards: bool,
 }
 
 /// The step that takes back one change of a job.
@@ -124,7 +127,7 @@ impl FileJob {
         job
     }
 
-    /// The number of changes that `Checker::undo_job` can take back. Each
+    /// The number of changes that `undo` can take back. Each
     /// computation keeps the one of its start.
     #[inline(always)]
     pub(super) fn changes(&self) -> u32 {
@@ -162,11 +165,10 @@ impl FileJob {
                     self.renamed_binding_elements_in_types.pop();
                 }
                 Undo::UnreachableNode => {
-                    self.reported_unreachable_nodes.pop();
+                    let nodes = &mut self.reported_unreachable_nodes;
+                    nodes.truncate(nodes.len() - 1);
                 }
-                Undo::Check => {
-                    self.checked.pop();
-                }
+                Undo::Check => self.checked.truncate(self.checked.len() - 1),
                 Undo::UnusedCheck(file) => {
                     self.files
                         .entry(file)
@@ -207,10 +209,8 @@ impl Checker {
         self.union_calls = Default::default();
         self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
+        self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
-        self.settled_callees = Default::default();
-        self.settled_property_types = Default::default();
-        self.settled_optional_types = Default::default();
         self.popped_contextual_info = Default::default();
     }
 
@@ -236,7 +236,7 @@ impl Checker {
             Entry::Occupied(entry) => {
                 // An error of the check belongs to each fact that needs the
                 // check (`add_error`).
-                if *entry.get() != job.errors {
+                if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
                 false
@@ -378,7 +378,7 @@ impl Checker {
         let taken = std::mem::replace(&mut self.job.taken, nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken));
+        mine.extend(nodes.iter().skip(taken).copied());
         mine.len() > old
     }
 }

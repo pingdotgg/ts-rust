@@ -4,8 +4,8 @@
 
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use smallvec::SmallVec;
-use std::sync::OnceLock;
 
 /// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
 /// faster form of `some_property_reduces_to_never`
@@ -23,8 +23,7 @@ use std::sync::OnceLock;
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
 // TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
+    crate::read_once!(bool, crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of
@@ -900,6 +899,11 @@ impl Checker {
         let mut result = self.get(slot);
         if result.is_nil() {
             let frame = self.begin_fact(slot);
+            if self.has_frames() {
+                // The key does not have `t`, so the computation itself must
+                // read it.
+                self.get_base_constraint_of_type(this_argument);
+            }
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
             result = self.finish(frame, slot, result);
@@ -962,14 +966,12 @@ impl Checker {
             let mut reduced = self.get(ReducedIntersection(t));
             if reduced.is_nil() {
                 let frame = self.begin();
-                self.set_unfinished(ReducedIntersection(t), t);
                 // The flag can be seen before the answer.
-                self.infer_memo.partial += 1;
+                self.show_part(ReducedIntersection(t), t);
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
-                self.infer_memo.partial -= 1;
                 reduced = if is_never { self.never_type } else { t };
-                reduced = self.finish(frame, ReducedIntersection(t), reduced);
+                reduced = self.settle_part(frame, ReducedIntersection(t), reduced);
             }
             return reduced;
         }
@@ -1116,14 +1118,14 @@ impl Checker {
                     continue;
                 }
                 match names.entry(prop.name().id()) {
-                    indexmap::map::Entry::Occupied(entry) => {
+                    goport_cell::index_map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
                         if entry.1 && prop.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
-                    indexmap::map::Entry::Vacant(entry) => {
+                    goport_cell::index_map::Entry::Vacant(entry) => {
                         entry.insert((1, self.is_public_method(prop), prop.value_declaration()));
                     }
                 }
@@ -1409,10 +1411,6 @@ impl Checker {
         if self.pop_type_resolution() {
             if self.get(slot).is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                // constvar1: the instantiation can write the list first.
-                let old = self.get(slot);
-                let changed = old.is_some() && old[..] != resolved[..];
-                self.const_type_variable_memo.overwrite(changed);
                 return self.finish(frame, slot, self.list_non_nil(&resolved));
             }
         } else {
@@ -1423,6 +1421,7 @@ impl Checker {
             let error_node = if node.is_some() {
                 node
             } else {
+                self.reach_limit();
                 self.current_node
             };
             let target_symbol = target.symbol();
@@ -1592,7 +1591,7 @@ impl Checker {
                 }
                 if self.get(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    return self.finish(frame, slot, default_type);
+                    return self.settle(frame, slot, default_type);
                 }
             }
             self.end(frame);
@@ -1809,7 +1808,12 @@ impl Checker {
         {
             return t;
         }
-        if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
+        // PORT: Go tests for a depth of 100 here, which is the greatest
+        // `deepest_instantiation`.
+        if (self.instantiation_stack.len() >= self.deepest_instantiation
+            || self.instantiation_count >= 5_000_000)
+            && !self.instantiate_deeper()
+        {
             return self.instantiation_depth_limit(t);
         }
         let index = self.find_active_mapper(m);
@@ -1839,15 +1843,12 @@ impl Checker {
             let cache_index = index as usize;
             let cache = &self.active_type_mappers_caches[cache_index];
             let cached = match &alias_key {
-                None => cache.get_plain(t),
+                None => cache.plain.get(&t),
                 Some(key) => cache.aliased.get(key),
             };
-            if let Some(&cached_type) = cached {
-                if cache.low != FINAL {
-                    self.depends_on(cache.low);
-                }
+            if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                self.sees_unfinished(cache.low);
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1872,10 +1873,8 @@ impl Checker {
                     cache.low = cache.low.min(low);
                 }
                 match alias_key {
-                    None => cache.insert_plain(t, result),
-                    Some(key) => {
-                        cache.aliased.insert(key, result);
-                    }
+                    None => cache.plain.insert(t, result),
+                    Some(key) => cache.aliased.insert(key, result),
                 }
             }
         }
@@ -1893,9 +1892,7 @@ impl Checker {
         // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
         // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-        self.const_type_variable_memo.mark += 1;
-        self.never_final();
+        lazy::touch();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,
@@ -1911,22 +1908,18 @@ impl Checker {
             );
         }
         let circular_type_names = self.get_circular_type_names();
-        let current_node = self.current_node;
         if circular_type_names.len() == 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_type_0_appear_infinitely_circular,
                 args![circular_type_names[0].clone()],
             );
         } else if circular_type_names.len() > 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_the_following_types_appear_infinitely_circular_Colon_0,
                 args![quoted_and_comma_separated(&circular_type_names)],
             );
         } else {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                 args![],
             );
@@ -1977,22 +1970,9 @@ impl Checker {
 
     // Go: checker/checker.go:22687 popActiveMapper
     pub fn pop_active_mapper(&mut self) {
-        // PORT: clearing costs time in the map capacity, so a mostly empty
-        // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<K, V, S: Default>(map: &mut std::collections::HashMap<K, V, S>) {
-            if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = std::collections::HashMap::default();
-            } else if !map.is_empty() {
-                map.clear();
-            }
-        }
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
-        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        // The same rule on `plain`, when it has keys that were not recorded.
-        cache.low = FINAL;
-        cache.clear_plain(true);
-        drop_or_clear(&mut cache.aliased);
+        self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
     // Go: checker/checker.go:22697 findActiveMapper
@@ -2016,11 +1996,7 @@ impl Checker {
                 .all(ActiveMapperCache::is_empty)
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
-            cache.low = FINAL;
-            cache.clear_plain(false);
-            if !cache.aliased.is_empty() {
-                cache.aliased.clear();
-            }
+            cache.clear();
         }
     }
 

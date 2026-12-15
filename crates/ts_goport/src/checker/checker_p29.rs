@@ -723,8 +723,10 @@ impl Checker {
             || symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
                 && self.get_members_of_symbol(symbol).is_empty();
-        // The answer can be another one after the members are resolved.
-        self.infer_memo.unsettled += u32::from(resolved.is_nil() && !empty);
+        if resolved.is_nil() && !empty {
+            // The answer can be another one after the members are resolved.
+            lazy::touch();
+        }
         empty
     }
 
@@ -1141,7 +1143,6 @@ impl Checker {
     pub fn check_cross_product_union(&mut self, types: &[TypeId]) -> bool {
         let size = self.get_cross_product_union_size(types);
         if size >= 100_000 {
-            self.never_final();
             if let Some(tr) = self.tracer {
                 tr.instant(
                     crate::tracing::Phase::CheckTypes,
@@ -1149,9 +1150,7 @@ impl Checker {
                     vec![("size", size.into())],
                 );
             }
-            let current_node = self.current_node;
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Expression_produces_a_union_type_that_is_too_complex_to_represent,
                 args![],
             );
@@ -1391,13 +1390,13 @@ impl Checker {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
             let frame = self.begin_fact(NodeType(node));
-            self.set_unfinished(NodeType(node), self.circular_constraint_type);
+            self.show_part(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
-                resolved_type = self.error_type;
-                return self.finish(frame, NodeType(node), resolved_type);
+                return self.settle_part(frame, NodeType(node), self.error_type);
             }
             resolved_type = self.check_expression(node.expression());
-            resolved_type = self.link_type(node, resolved_type);
+            self.close_part();
+            resolved_type = lazy::settle(|| self.link_type(node, resolved_type));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)
@@ -1489,7 +1488,7 @@ impl Checker {
             return index_type;
         }
         let index_type = self.new_index_type(t, index_flags & IndexFlags::STRINGS_ONLY);
-        self.set(slot, index_type)
+        self.set_final(slot, index_type)
     }
 
     // This roughly mirrors `resolveMappedTypeMembers` in the nongeneric case, except only reports a union of the keys calculated,

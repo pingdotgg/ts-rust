@@ -11,6 +11,19 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 use std::hash::Hasher;
 
+/// The object flags of a union with the `includes` of `add_types_to_union`.
+fn union_object_flags(includes: TypeFlags) -> ObjectFlags {
+    (if includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
+        ObjectFlags::NONE
+    } else {
+        ObjectFlags::PRIMITIVE_UNION
+    }) | (if includes.intersects(TypeFlags::INTERSECTION) {
+        ObjectFlags::CONTAINS_INTERSECTIONS
+    } else {
+        ObjectFlags::NONE
+    })
+}
+
 impl Checker {
     // Go: checker/checker.go:25626 newUniqueESSymbolType
     pub fn new_unique_es_symbol_type(&mut self, symbol: SymbolId, name: &str) -> TypeId {
@@ -90,6 +103,7 @@ impl Checker {
             self.list(index_infos),
         );
         t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        t.set_has_given_members(true);
         t
     }
 
@@ -106,6 +120,25 @@ impl Checker {
         } else {
             self.list(&[call_signatures, construct_signatures].concat())
         }
+    }
+
+    /// Keeps from what the checker made `t`, for `compare_made_types` and
+    /// `for_each_part`.
+    pub fn keep_sources(&self, t: TypeId, left: TypeId, right: TypeId, place: u32) {
+        if self.shared_rules.type_order || self.shared_rules.heights {
+            let made_from = MadeFrom::alloc(&self.heap);
+            made_from.set_left(left);
+            made_from.set_right(right);
+            made_from.set_place(place);
+            t.set_made_from(made_from);
+        }
+    }
+
+    /// The number of the next type of a spread or rest
+    /// (`MadeFrom::place`).
+    pub fn next_made_place(&mut self) -> u32 {
+        self.made_types += 1;
+        self.made_types
     }
 
     // Go: checker/checker.go:25676 tryCreateTypeReference
@@ -132,12 +165,17 @@ impl Checker {
         type_arguments: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let slot = Instantiation(instantiation_key(
-            target.bits(),
-            get_type_list_key(type_arguments),
-        ));
+        let slot = Instantiation(
+            instantiation_key(target.bits(), get_type_list_key(type_arguments)),
+            0,
+        );
+        let mut object_flags = object_flags;
+        if self.shared_rules.creators && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE) {
+            object_flags |= ObjectFlags::NOT_FROM_TYPE_NODE;
+        }
         let cached = self.get(slot);
         if cached.is_some() {
+            self.note_creator(cached, object_flags);
             return cached;
         }
         let propagating = self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE);
@@ -147,7 +185,17 @@ impl Checker {
         );
         t.set_target(target);
         t.resolved_type_arguments().init(self.list(type_arguments));
-        self.set(slot, t)
+        let winner = self.set_final(slot, t);
+        self.note_creator(winner, object_flags);
+        winner
+    }
+
+    /// Rule `creators`: the type reference `t` was asked for with these flags.
+    #[inline]
+    fn note_creator(&mut self, t: TypeId, object_flags: ObjectFlags) {
+        if self.shared_rules.creators && !t.object_flags().contains(object_flags) {
+            t.add_object_flags(object_flags, self.has_frames());
+        }
     }
 
     // Go: checker/checker.go:25701 createDeferredTypeReference
@@ -1064,7 +1112,9 @@ impl Checker {
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
             let (mut id1, mut id2) = (types[0], types[1]);
-            if id1.id() > id2.id() {
+            // Go compares the ids. Any order does, if it is the same in each
+            // call.
+            if id1.bits() > id2.bits() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {
@@ -1236,21 +1286,7 @@ impl Checker {
                 origin = self.new_union_type(ObjectFlags::NONE, &reduced_types);
             }
         }
-        let object_flags = Self::object_flags_of_union(includes);
-        self.get_union_type_from_sorted_list(&type_set, object_flags, alias, origin)
-    }
-
-    /// The hints that a union gets from the kinds of its members.
-    // Go: checker/checker.go:26331, in getUnionTypeWorker
-    fn object_flags_of_union(includes: TypeFlags) -> ObjectFlags {
-        let mut object_flags = ObjectFlags::NONE;
-        if !includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
-            object_flags |= ObjectFlags::PRIMITIVE_UNION;
-        }
-        if includes.intersects(TypeFlags::INTERSECTION) {
-            object_flags |= ObjectFlags::CONTAINS_INTERSECTIONS;
-        }
-        object_flags
+        self.get_union_type_from_sorted_list(&type_set, union_object_flags(includes), alias, origin)
     }
 
     // This function assumes the constituent type list is sorted and deduplicated.
@@ -1272,15 +1308,14 @@ impl Checker {
         if let Some(t) = self.tables.union_types.get(key) {
             return t;
         }
-        if self.has_frames() {
-            // Go takes the hints from the types before the reductions. So they
-            // depend on the call that makes the union, and in a store that can
-            // be any thread.
+        // The includes of the first creator can hold a type that it removed
+        // from the list. Then Go misses these flags (checker.go:26331).
+        if self.shared_rules.creators {
             let mut includes = TypeFlags::NONE;
             for &t in types {
                 includes |= self.includes_of_union_member(t);
             }
-            precomputed_object_flags = Self::object_flags_of_union(includes);
+            precomputed_object_flags = union_object_flags(includes);
         }
         let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
         let t = self.new_union_type(precomputed_object_flags | propagating, types);
@@ -1299,7 +1334,7 @@ impl Checker {
     // PORT: Go returns `iter.Seq[*Type]` over the map values; this returns
     // them as a `Vec` (map order, like Go).
     pub fn union_types(&self) -> Vec<TypeId> {
-        self.tables.union_types.own().values().copied().collect()
+        self.tables.union_types.own().values().collect()
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
@@ -1676,9 +1711,7 @@ impl Checker {
                                         vec![("estimatedCount", estimated_count.into())],
                                     );
                                 }
-                                self.never_final();
-                                let node = self.current_node;
-                                self.error(node, diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
+                                self.error_at_current_node(diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
                                 return false;
                             }
                         }
