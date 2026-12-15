@@ -103,7 +103,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `func(*Type) *Type` param | `&mut dyn FnMut(&mut Checker, TypeId) -> TypeId` |
 | stored func fields | `Rc<dyn Fn(&mut Checker, ...) -> ...>` |
 | other `*Struct` shared/mutated across calls | `Rc<RefCell<Struct>>` |
-| `map[K]V` | `FxHashMap<K, V>`; use `IndexMap` when Go iterates and order matters for output |
+| `map[K]V` | `FxHashMap<K, V>`; use `goport_cell::index_map::IndexMap` when Go iterates and order matters for output, `goport_cell::sorted_map::SortedMap` for `std::collections::BTreeMap`. These have one copy of the code for all types. A hot cache of the checker is a `FlatMap` or a table of `goport_cell::map` |
 | `collections.Set[T]` / `OrderedSet` | `FxHashSet<T>` / `IndexSet<T>` |
 | `(T, bool)` / multiple returns | tuple |
 | `...any` diagnostic args | `Vec<String>`, built with `args![a, b]` |
@@ -1013,39 +1013,11 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   elysia) parses and binds on 16 threads when the process may run on 16 or
   more physical cores (the CPUs of `Cpus_allowed_list` with SMT siblings
   counted once).
-- PGO: `scripts/build-pgo.sh [out-dir]` does an instrumented build
-  (`-Cprofile-generate`), trains on query, hono, zod, effect, elysia and
-  about 200 corpus cases (plus `tsgo --noEmit` on the five projects and
-  `goport_emit` on query and hono), merges with `llvm-profdata` and builds
-  with `-Cprofile-use`. Output must stay byte-identical to the plain
-  `goport` build; verify the PGO binary like any other. The gate does not
-  run `tsgo`, so check it separately. The binaries (with `tsgo`) land in
-  `<out-dir>/target-use/goport/`.
-  Round 5 (1.95): 9% faster on query and 12 to 15% on hono, zod, effect and
-  elysia, with the same peak RSS.
-  Retrain when the allocator or hot code changes.
-- PGO toolchain: the script sets `RUSTUP_TOOLCHAIN=1.95.0` unless it is
-  already set. The system `llvm-profdata` is LLVM 22, which matches rustc
-  1.95 (LLVM 22). rustc 1.93 (LLVM 21) cannot read the indexed format 13
-  that LLVM 22 writes, and it only warns and builds without the profile.
-  The script checks that `llvm-profdata` is not newer than rustc's LLVM and
-  stops on a mismatch. For another toolchain, use
-  `rustup component add llvm-tools` or set `LLVM_PROFDATA`.
-- BOLT: `scripts/build-bolt.sh <bin-dir> [out-dir]` makes BOLT copies of
-  `tsgo` and `goport`, normally of the PGO bins. It runs on zbook (perf
-  LBR samples; perf cannot profile on cup2 or alvin): it records the five
-  projects at 4 cores and 16 threads, then runs `perf2bolt`, `merge-fdata`
-  and `llvm-bolt`. BOLT uses relocation mode (it also orders functions)
-  when the bin has `.rela.text`; the PGO use build links with
-  `--emit-relocs` for this. The script writes the BOLT bins only when their
-  stdout, stderr and exit code equal the input bins on every run. BOLT
-  rewrites machine code, so run the gate, the language-server batteries and
-  the `tsgo` stdout check against Go tsgo on the BOLT bins. `build-pgo.sh`
-  `PGO_LINK=nopie` or `static` links a non-PIE bin, like Go tsgo; BOLT
-  refuses static bins. Round 3 on cup2 (PGO with `PGO_LINK=nopie`, then
-  BOLT, against the plain `goport` build of the same source): query 15 to
-  20% faster, hono 13 to 20%, zod 13 to 18%, effect 21 to 24%. BOLT alone
-  (against the PGO bins) gave 0 to 9%.
+- Release build: `scripts/build-release.sh <out-dir>` (its header has the steps, its comments the reason of
+  each flag). It trains on the set of `scripts/goport/pgo-train.sh`. Output must stay
+  byte-identical to the plain `goport` build; verify the release tsc like any other.
+  It uses the llvm-tools of its own toolchain: an `llvm-profdata` of a newer LLVM
+  writes a profile that rustc cannot read, and rustc then only warns.
 
 ### Panic frames of a stripped tsc
 
@@ -1238,14 +1210,14 @@ program version:
 | `io.EOF`, `context.Canceled`, `context.DeadlineExceeded` | `errors::EOF`, `context::CANCELED`, `context::DEADLINE_EXCEEDED` |
 | `err.Error()` | `err.error()` |
 | `go f()` that touches dispatch-thread state | `gostd::local::go(Box::new(f))`: FIFO on the dispatch thread, run by `local::run_pending()` |
-| `go f()` over `Send` data only | `std::thread::spawn` |
+| `go f()` over `Send` data only | `std::thread::spawn(core::thread_main(f))`: the box keeps one copy of the start code |
 | `go f()` that waits for other-thread work (a child process, a channel), then touches dispatch-thread state | the wait on a `std::thread::spawn` thread that calls `post()` on the handle of `gostd::local::post_later(Box::new(rest))` when it ends; `rest` then runs in `local::run_pending()`, with no poll before (ATA npm) |
 | `sync.WaitGroup`, `wg.Go`, `core.WorkGroup`, `errgroup` over dispatch-thread state | serial, in Go start order, like Go's single-threaded `WorkGroup`; keep the `ctx.err()` checks (the cross-project search is the one exception, see "Threads") |
 | `errgroup.WithContext` over `Send` loops | `gostd::errgroup` (real threads) |
-| `chan T` with capacity n | `gostd::chan::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
+| `chan T` with capacity n | `goport_cell::channel::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
 | `sync.Mutex`, `RWMutex`, `atomic.*` on dispatch-thread data | a plain field, `Cell` or `RefCell` (drop the lock) |
 | the same on cross-thread data | `std::sync::{Mutex, RwLock, atomic}` |
-| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock`, `LazyLock`, or a `Cell<bool>` guard |
+| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock` and `LazyLock` of `goport_cell::once`, or a `Cell<bool>` guard |
 | `time.AfterFunc(d, f)` that touches dispatch-thread state | `gostd::local::after_func(d, Box::new(f)) -> LocalTimer` (`stop() -> bool`, `reset(d)`); `f` runs on the dispatch thread |
 | `time.Timer`, `Ticker`, `AfterFunc` over `Send` data | `gostd::timer::{Timer, Ticker, after_func}` |
 | `time.Now`, `time.Since`, `time.Duration` | `std::time::{Instant, SystemTime, Duration}` |
@@ -1254,8 +1226,8 @@ program version:
 | `panic(x)` | `panic!` with the Go text |
 | `slices.SortFunc`, `sort.Sort`, `sort.Slice` (not stable) | `gostd::slices::sort_func(&mut v, cmp)`, `gostd::slices::sort_slice(&mut v, less)` (Go pdqsort: equal elements end where Go puts them) |
 | `slices.SortStableFunc`, `sort.Stable`, `sort.SliceStable` | `gostd::slices::sort_stable_func(&mut v, cmp)` |
-| `slices.Sort`, `sort.Strings` (ordered values) | std `v.sort()` (equal values are the same value) |
-| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key can use std. |
+| `slices.Sort`, `sort.Strings` (ordered values) | `gostd::slices::stable_sort_by(&mut v, Ord::cmp)`, or `stable_sort_by_u32` for a long list with a key of 32 bits (equal values are the same value) |
+| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key uses `stable_sort_by`. The sorts of std are for tests: each type gets 4 KB of code. |
 | `slices.BinarySearchFunc` | `gostd::slices::binary_search_func(&v, target, cmp) -> (usize, bool)` |
 | `strconv.Quote`, `%q` | `gostd::strconv::quote(s)` |
 | `net/url` (`Parse`, `PathEscape`, `QueryEscape`, `PathUnescape`), `net/netip.ParseAddr` | `gostd::url::{parse, path_escape, query_escape, path_unescape}`, `gostd::netip` |

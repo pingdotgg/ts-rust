@@ -5,7 +5,7 @@
 //! (`resolve_content_mapper_manifest`, the `ParsedCommandLine` fields) are
 //! `pub`. Go compares mapper pointers; here `Rc::ptr_eq`.
 
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 
 use ts_goport::contentmapper::{Definition, Mapper};
 use ts_goport::frontend::prelude::*;
@@ -116,7 +116,7 @@ fn get_output_file_names_excludes_mapper_owned_outputs() {
 }
 
 /// Go `map[string]string{...}` of output extensions.
-fn output_extensions(entries: &[(&str, &str)]) -> Option<BTreeMap<String, String>> {
+fn output_extensions(entries: &[(&str, &str)]) -> Option<SortedMap<String, String>> {
     Some(
         entries
             .iter()

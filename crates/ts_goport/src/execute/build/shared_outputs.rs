@@ -269,7 +269,7 @@ fn areas_overlap(areas: &[Area]) -> bool {
                 .map(|(key, kind)| (key.as_str(), kind, task)),
         );
     }
-    entries.sort_unstable();
+    crate::gostd::slices::stable_sort_by(&mut entries, Ord::cmp);
     // In key order, each key comes right after the keys of the directories
     // that hold it. `open` keeps the output directories that hold the
     // current key, and `file` the last output file and its task.

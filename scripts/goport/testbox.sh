@@ -56,9 +56,8 @@
 #                                             and stops it at the end. Read instructions:u and RSS; wall is not valid.
 #                                             The variables of `perf.sh env` pass on to perf.sh there
 #        testbox.sh release-build OUT [NAME=VALUE...]
-#                                             crates/ts_goport/scripts/build-release.sh at HEAD with
-#                                             RELEASE_BOLT_PROFILE=instrument (the guest has no branch sampling) and the
-#                                             NAME=VALUE variables (RELEASE_*, BOLT_*, PGO_*), fetch <out>/bin (with COMMIT
+#                                             crates/ts_goport/scripts/build-release.sh at HEAD with the NAME=VALUE
+#                                             variables (RELEASE_*), fetch <out>/bin (with COMMIT
 #                                             and bins.sha256) and the logs to OUT (must not exist). HEAD must be pushed;
 #                                             crates/, Cargo.toml and Cargo.lock must be clean
 # The gate and the oracles run as on zbook: the testbox env sets HOME=/home/theo and the workflow binds the

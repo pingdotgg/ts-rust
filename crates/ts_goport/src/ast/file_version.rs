@@ -19,10 +19,11 @@
 use super::node::FileIds;
 use crate::prelude::*;
 use goport_cell::heap::Pages;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 
 /// Files of one chunk of `STATIC_FILES`.
 const CHUNK: usize = 1024;
@@ -429,7 +430,7 @@ pub(crate) fn diagnostic_file_versions<'a>(
     for d in diagnostics {
         note(d, &mut files);
     }
-    files.sort_unstable();
+    crate::gostd::slices::stable_sort_by_u32(&mut files, |&file| file as u32);
     files.dedup();
     live_file_versions(files.into_iter())
 }

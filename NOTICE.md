@@ -62,3 +62,15 @@ below its header. The linux-x64 tsc links it in place of musl's memcpy, memmove,
 memchr.
 
 License: [licenses/memfast-LICENSE.txt](licenses/memfast-LICENSE.txt).
+
+## hashbrown and rustc-hash
+
+hashbrown: Copyright (c) 2016 Amanieu d'Antras. rustc-hash: by The Rust Project Developers. Both
+are licensed under the MIT License or the Apache License, Version 2.0.
+
+`crates/vendor` has a changed copy of the two crates. [crates/vendor/README.md](crates/vendor/README.md)
+tells what we changed.
+
+Licenses: `LICENSE-MIT` and `LICENSE-APACHE` in
+[crates/vendor/hashbrown](crates/vendor/hashbrown) and
+[crates/vendor/rustc-hash](crates/vendor/rustc-hash).

@@ -25,7 +25,7 @@
 use crate::ls::prelude::*;
 
 use crate::frontend::json_ext::AnyValue;
-use crate::gostd::chan;
+use goport_cell::channel as chan;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -453,7 +453,7 @@ fn debug_log(line: std::fmt::Arguments<'_>) {
     if cfg!(target_family = "wasm") {
         return;
     }
-    static TO: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    static TO: goport_cell::once::OnceLock<Option<String>> = goport_cell::once::OnceLock::new();
     let Some(to) = TO.get_or_init(|| crate::switch::var("GOPORT_RESOLVE_AHEAD_STATS")) else {
         return;
     };
@@ -499,7 +499,8 @@ fn worker_count() -> usize {
 
 /// The workers of the process, once a load started them
 /// (`Workers::get`).
-static WORKERS: std::sync::OnceLock<Option<&'static Workers>> = std::sync::OnceLock::new();
+static WORKERS: goport_cell::once::OnceLock<Option<&'static Workers>> =
+    goport_cell::once::OnceLock::new();
 
 /// Drops `value` on a resolve-ahead worker when a load started the workers
 /// (they wait between loads), else here. The language server's loads take
@@ -652,7 +653,7 @@ impl Workers {
                 let started = std::thread::Builder::new()
                     .name("goport-resolve".to_string())
                     .stack_size(crate::gostd::stack::max_stack_size())
-                    .spawn(move || run_worker(workers));
+                    .spawn(crate::core::thread_main(move || run_worker(workers)));
                 if started.is_ok() {
                     workers.count.fetch_add(1, Ordering::Relaxed);
                 }

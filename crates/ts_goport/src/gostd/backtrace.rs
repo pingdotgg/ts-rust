@@ -7,10 +7,10 @@
 //! then adds what the unstripped tsc needs to name each frame later
 //! (PORTING.md "Release builds", "Panic frames of a stripped tsc").
 
+use goport_cell::once::OnceLock;
 use std::backtrace::Backtrace;
 use std::fmt::Write as _;
 use std::io::Read as _;
-use std::sync::OnceLock;
 
 const UNKNOWN: &str = "<unknown>";
 /// The bytes of the running binary that `binary_id` reads. The ELF program

@@ -9,9 +9,10 @@ use super::source_file_ls::FileCaches;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::frontend::tspath::Path;
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 /// Go `ast.PragmaArgument`.
 #[derive(Clone, Debug, Default)]

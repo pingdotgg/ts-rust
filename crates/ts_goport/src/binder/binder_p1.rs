@@ -176,7 +176,8 @@ fn bind_source_file_above(file: Node, stack_end: usize) -> BoundFile {
     b.bind_deferred_expando_assignments();
     // The binder does not go in the order of the positions. It adds an
     // assignment before the ones in it.
-    b.file_bind.assignments.sort_by_key(|&(pos, _)| pos);
+    let assignments = &mut b.file_bind.assignments;
+    crate::gostd::slices::stable_sort_by_u32(assignments, |&(pos, _)| pos as u32);
     bound.data = FileBindData {
         heap: b.heap.freeze(),
         flow_count: b.flow_count.get(),
