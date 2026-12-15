@@ -787,7 +787,15 @@ impl Checker {
                 } else {
                     symbol_from_variable
                 };
+                // PORT: Go gives each symbol to the parent too. For the first
+                // name that is the name before the next one or the import type,
+                // and it then gets another symbol. Here the first one stays.
+                let name = current.parent();
+                let is_right = is_qualified_name(name) && name.right() == current;
                 if next.is_nil() {
+                    if is_right {
+                        let _ = self.link_symbol(name, current_namespace);
+                    }
                     let namespace_name =
                         self.get_fully_qualified_name(current_namespace, Node::NIL);
                     self.error(
@@ -798,7 +806,9 @@ impl Checker {
                     return self.error_type;
                 }
                 current_namespace = self.link_symbol(current, next);
-                let _ = self.link_symbol(current.parent(), current_namespace);
+                if is_right {
+                    let _ = self.link_symbol(name, current_namespace);
+                }
             }
             self.resolve_import_symbol_type(node, current_namespace, target_meaning)
         } else if self
@@ -1086,8 +1096,9 @@ impl Checker {
         t.set_all_type_parameters(self.list(&type_parameters));
         t.set_target(t);
         t.resolved_type_arguments().init(resolved_type_arguments);
-        t.set_declared_members_resolved(true);
-        t.set_declared_members(members);
+        let declared = DeclaredMembers::alloc(&self.heap);
+        declared.set_members(members);
+        t.resolved_declared_members().init(declared);
         t.set_element_infos(self.list(element_infos));
         t.set_min_length(min_length);
         t.set_fixed_length(fixed_length);

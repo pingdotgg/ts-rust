@@ -577,7 +577,7 @@ fn facts() {
             for facts in facts.chunks(size) {
                 group.clear();
                 group.extend(facts.iter().rev().map(|fact| fact.with(7)));
-                assert!(commit(&mut group, || {}));
+                assert!(commit(&mut group));
             }
         });
     }

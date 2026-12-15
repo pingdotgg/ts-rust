@@ -12,6 +12,7 @@
 //! table.
 
 use crate::checker::flat_map::{FlatKey, FlatMap};
+use crate::checker::frames::UnionProperty;
 use crate::checker::relater_p1::{PlainRelationKey, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
@@ -82,6 +83,8 @@ keys! {
     DiscriminatedContextualTypeKey: |k| [pair(k.node_id, k.type_id), 0];
     InstantiationExpressionKey: |k| [pair(k.node_id, k.type_id), 0];
     EnumRelationKey: |k| [pair(k.source_id, k.target_id), 0];
+    JsxIntrinsicKey: |k| [pair(k.namespace, k.attributes), 0];
+    UnionProperty: |k| [pair(k.t, k.name), k.without_augment.into()];
     PlainRelationKey: |k| [pair(k.source, k.target), k.intersection_state.into()];
     UnionOfUnionKey: |k| {
         let mut key = KeyBuilder::default();
@@ -302,11 +305,36 @@ impl<M: Map> Table<M> {
         value
     }
 
+    /// `insert` for a table that only this checker has. Else nothing: the
+    /// value is in with `fact`.
+    #[inline]
+    pub fn insert_own(&mut self, key: M::Key, value: M::Value) {
+        if self.shared.is_none() {
+            self.own.put(key, value);
+        }
+    }
+
+    /// Gives `key` the value also when it has another one. No other thread
+    /// must see the table now.
+    #[inline]
+    pub fn put(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
+        match &self.shared {
+            Some(shared) => shared.fact(heap, key).init(value.to_bits()),
+            None => self.own.put(key, value),
+        }
+    }
+
     /// The place of the value of `key`, for `fact::commit`. `None`: only this
     /// checker has the table.
     #[must_use]
     pub fn fact(&self, heap: &Bump, key: M::Key) -> Option<Fact> {
         Some(self.shared.as_ref()?.fact(heap, key))
+    }
+
+    /// True for the table of a store.
+    #[must_use]
+    pub fn is_shared(&self) -> bool {
+        self.shared.is_some()
     }
 
     /// The map of a checker that works alone. Empty in a store.
@@ -568,6 +596,21 @@ pub(super) mod tests {
                 intersection_state: i % 4,
             }
         });
+        check::<FxHashMap<UnionProperty, SymbolId>>(|i| {
+            let (t, name) = types(i / 2);
+            UnionProperty {
+                t,
+                name: Name::from(name.bits().to_string().as_str()),
+                without_augment: i % 2 == 0,
+            }
+        });
+        check::<FxHashMap<JsxIntrinsicKey, SignatureId>>(|i| {
+            let (namespace, attributes) = types(i);
+            JsxIntrinsicKey {
+                namespace: SymbolId::of(namespace.bits()),
+                attributes,
+            }
+        });
         check::<FxHashMap<UnionOfUnionKey, TypeId>>(|i| {
             let (id1, id2) = types(i / 6);
             UnionOfUnionKey {
@@ -596,7 +639,7 @@ pub(super) mod tests {
                         .fact(heap, hash(u64::from(i) << 32 | 1 << 31))
                         .with(value),
                 ];
-                commit(&mut group, || {});
+                commit(&mut group);
                 // Another thread can have done it, but not only a part.
                 let t = types.get(hash(i.into())).unwrap().bits();
                 assert_eq!(lists.get(TypeId::of(i + 1)).unwrap().to_bits(), t);

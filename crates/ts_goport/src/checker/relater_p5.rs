@@ -2238,8 +2238,9 @@ impl Checker {
             let node = root.node();
             let result = self.is_type_parameter_possibly_referenced(check_type, node.true_type())
                 || self.is_type_parameter_possibly_referenced(check_type, node.false_type());
-            root.set_distribution_dependent(result);
-            root.set_distribution_dependent_known(true);
+            let shared = self.has_frames();
+            root.put_distribution_dependent(result, shared);
+            root.put_distribution_dependent_known(true, shared);
         }
         root.distribution_dependent()
     }

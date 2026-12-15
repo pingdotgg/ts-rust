@@ -13,6 +13,10 @@
 //! - `group`: the value was a part of a computation that its caller had
 //!   begun. Go has such values too: they depend on where the checker enters
 //!   the cycle.
+//!
+//! `twice` lines compare the value of a slot with one that came later and was
+//! dropped: of another thread, or of a computation that has asked for its own
+//! fact again.
 
 use crate::checker::checker_p01::{
     SIGNATURE_KEY_BASE, SIGNATURE_KEY_CANONICAL, SIGNATURE_KEY_ERASED,
@@ -68,6 +72,8 @@ pub(crate) struct Recheck {
     /// The same for fields, by `Slot::code`.
     fields: FxHashMap<u64, bool>,
     calls: FxHashMap<u64, Call>,
+    /// The value of a slot, a later one, and whether that one was in a group.
+    twice: FxHashMap<u64, (u32, u32, bool)>,
     types: Vec<TypeId>,
     signatures: Vec<SignatureId>,
     symbols: Vec<SymbolId>,
@@ -98,6 +104,13 @@ impl Recheck {
         }
     }
 
+    /// The slot has the value `first`, so `second` is dropped.
+    pub(crate) fn note_twice(&mut self, code: u64, first: u32, second: u32, in_group: bool) {
+        if first != second && Self::chooses(code) {
+            let _ = self.twice.entry(code).or_insert((first, second, in_group));
+        }
+    }
+
     pub(crate) fn note_call(&mut self, code: u64, call: Call) {
         if Self::chooses(code) {
             self.calls.insert(code, call);
@@ -116,21 +129,20 @@ impl Recheck {
         self.places.extend(other.places);
         self.fields.extend(other.fields);
         self.calls.extend(other.calls);
+        self.twice.extend(other.twice);
         self.types.extend(other.types);
         self.signatures.extend(other.signatures);
         self.symbols.extend(other.symbols);
     }
 }
 
-/// The words of a fact of several words.
+/// A copy of the members of a type.
 #[derive(Default)]
 struct Parts {
     members: Vec<(Name, SymbolId)>,
-    signatures: [List<SignatureId>; 2],
+    signatures: List<SignatureId>,
     call_signature_count: i32,
     index_infos: List<IndexInfoId>,
-    types: List<TypeId>,
-    name: Name,
 }
 
 /// All words of an object.
@@ -263,16 +275,31 @@ impl Checker {
                 t.final_array_type(),
                 Self::get_final_array_type,
             ),
-            TypeKind::Interface => test(
-                "base constructor type",
-                t.resolved_base_constructor_type(),
-                Self::get_base_constructor_type_of_class,
-            ),
-            TypeKind::Union => test(
-                "reduced type",
-                t.resolved_reduced_type(),
-                Self::get_reduced_type,
-            ),
+            TypeKind::Interface => {
+                test(
+                    "base constructor type",
+                    t.resolved_base_constructor_type(),
+                    Self::get_base_constructor_type_of_class,
+                );
+                let slot = t.resolved_base_types();
+                self.recheck_field(r, "base types", slot, Subject::Type(t), |c| {
+                    c.get_base_types(t);
+                });
+                let slot = t.resolved_declared_members();
+                self.recheck_field(r, "declared members", slot, Subject::Type(t), |c| {
+                    c.resolve_declared_members(t);
+                });
+            }
+            TypeKind::Union => {
+                test(
+                    "reduced type",
+                    t.resolved_reduced_type(),
+                    Self::get_reduced_type,
+                );
+                self.recheck_field(r, "key property", t.key_property(), Subject::Type(t), |c| {
+                    c.get_key_property_name(t);
+                });
+            }
             TypeKind::Intersection => {
                 test("apparent type", t.resolved_apparent_type(), |c, t| {
                     c.get_apparent_type_of_intersection_type(t, t)
@@ -398,6 +425,18 @@ impl Checker {
         if old.to_bits() == 0 {
             return;
         }
+        if let Some((first, second, in_group)) = r.twice.remove(&slot.code()) {
+            let [first, second] = [first, second].map(S::Value::from_bits);
+            let mut same = Same::new(&r.fields);
+            let is_same = self.alone(|c| first.same(second, c, &mut same));
+            let why = same.why;
+            if !is_same {
+                let subject = self.alone(|c| c.text_of(subject));
+                let group = if in_group { " (group)" } else { "" };
+                let line = format!("RECHECK twice{group} {what} | {subject} | {why}");
+                r.report.line(&line);
+            }
+        }
         self.erase(slot.place());
         self.alone(compute);
         let new = self.get_final(slot);
@@ -419,65 +458,37 @@ impl Checker {
         }
     }
 
-    /// The same for a fact whose words are fields of a type.
-    fn recheck_parts(
-        &mut self,
-        r: &mut Recheck,
-        place: Place,
-        t: TypeId,
-        in_group: bool,
-        compute: impl FnOnce(&mut Self),
-    ) {
+    /// The same for the members of a type: they are several of its words.
+    fn recheck_members(&mut self, r: &mut Recheck, t: TypeId, in_group: bool) {
         let words: Vec<u32> = words_of(t).map(|word| word.ready().unwrap_or(0)).collect();
-        let map = self.constituent_maps.get(&t).cloned();
-        let old = self.alone(|c| c.parts_of(place, t));
-        self.erase(place);
-        self.alone(compute);
-        let new = self.alone(|c| c.parts_of(place, t));
+        let old = self.alone(|c| c.parts_of(t));
+        self.erase(Members(t).place());
+        self.alone(|c| {
+            c.resolve_structured_type_members(t);
+        });
+        let is_final = t.known_members().is_some();
+        let new = self.alone(|c| c.parts_of(t));
         for (word, old) in words_of(t).zip(words) {
             if word.ready().unwrap_or(0) != old {
                 word.init(old);
             }
         }
-        if let Some(map) = map {
-            self.constituent_maps.insert(t, map);
-        }
         let mut same = Same::new(&r.fields);
-        let is_same = self.alone(|c| c.same_parts(&mut same, &old, &new));
-        r.report.count(place.kind_name(), in_group, true, is_same);
+        let is_same = !is_final || self.alone(|c| c.same_parts(&mut same, &old, &new));
+        r.report.count("Members", in_group, is_final, is_same);
         if !is_same {
             let subject = self.alone(|c| c.type_to_string(t));
-            r.report
-                .add(place.kind_name(), in_group, &subject, &same.why);
+            r.report.add("Members", in_group, &subject, &same.why);
         }
     }
 
-    fn parts_of(&mut self, place: Place, t: TypeId) -> Parts {
-        match place {
-            Place::Members(_) => Parts {
-                members: self.get_members(t).iter().collect(),
-                signatures: [t.signatures(), List::NIL],
-                call_signature_count: t.call_signature_count(),
-                index_infos: t.index_infos(),
-                ..Parts::default()
-            },
-            Place::DeclaredMembers(_) => Parts {
-                members: t.declared_members().iter().collect(),
-                signatures: [
-                    t.declared_call_signatures(),
-                    t.declared_construct_signatures(),
-                ],
-                index_infos: t.declared_index_infos(),
-                ..Parts::default()
-            },
-            Place::BaseTypes(_) => Parts {
-                types: t.resolved_base_types(),
-                ..Parts::default()
-            },
-            _ => Parts {
-                name: t.key_property_name(),
-                ..Parts::default()
-            },
+    fn parts_of(&mut self, t: TypeId) -> Parts {
+        let members = self.resolve_structured_type_members(t);
+        Parts {
+            members: self.get_members(members).iter().collect(),
+            signatures: members.signatures(),
+            call_signature_count: members.call_signature_count(),
+            index_infos: members.index_infos(),
         }
     }
 
@@ -686,27 +697,16 @@ impl Checker {
                 test!(slot, Subject::Node(slot.0), |c| c
                     .parameter_initializer_contains_undefined(slot.0));
             }
-            Place::Members(slot) => self.recheck_parts(r, place, slot.0, in_group, |c| {
-                c.resolve_structured_type_members(slot.0);
-            }),
-            Place::DeclaredMembers(slot) => self.recheck_parts(r, place, slot.0, in_group, |c| {
-                c.resolve_declared_members(slot.0);
-            }),
-            Place::BaseTypes(slot) => self.recheck_parts(r, place, slot.0, in_group, |c| {
-                slot.0.set_resolved_base_types(List::NIL);
-                c.get_base_types(slot.0);
-            }),
-            Place::KeyProperty(slot) => self.recheck_parts(r, place, slot.0, in_group, |c| {
-                c.get_key_property_name(slot.0);
-            }),
+            Place::Members(slot) => self.recheck_members(r, slot.0, in_group),
             // The walk of a loop ends with its statement. Contextual types of
-            // parameters, values of enums and assignments are effects of a
-            // larger step.
+            // parameters, values of enums, assignments and merged symbols are
+            // effects of a larger step.
             Place::Field(_)
             | Place::FlowLoopType(_)
             | Place::ContextChecked(_)
             | Place::EnumValues(_)
-            | Place::AssignmentsMarked(_) => {}
+            | Place::AssignmentsMarked(_)
+            | Place::Merged(_) => {}
         }
     }
 
@@ -800,10 +800,12 @@ impl Checker {
                 let again = Some((key, RelationComparisonResult::NONE));
                 self.relation_of(kind).borrow_mut().again = again;
             }
-            _ => match place.fact(self) {
-                Some(fact) => fact.init(0),
-                None => place.store(self, 0),
-            },
+            Place::Members(Members(t)) => {
+                place.store(self, 0);
+                // Who gives this word its value gives all others too.
+                ResolvedMembers::of(t.bits()).set_signatures_list(List::NIL);
+            }
+            _ => place.store(self, 0),
         }
     }
 
@@ -870,20 +872,20 @@ impl Report {
     }
 
     fn add(&mut self, what: &str, in_group: bool, subject: &str, why: &str) {
-        let cut = |text: &str| {
-            text.replace('\n', " ")
-                .chars()
-                .take(400)
-                .collect::<String>()
-        };
-        let (group, subject, why) = (group_name(in_group), cut(subject), cut(why));
-        let _ = writeln!(self.lines, "RECHECK {group} {what} | {subject} | {why}");
+        let (group, subject) = (group_name(in_group), subject.chars().take(300));
+        let subject: String = subject.collect();
+        self.line(&format!("RECHECK {group} {what} | {subject} | {why}"));
+    }
+
+    fn line(&mut self, text: &str) {
+        let text = text.replace('\n', " ");
+        let _ = writeln!(self.lines, "{}", text.chars().take(900).collect::<String>());
     }
 
     fn print(&mut self) {
         let Some((_, _, Some(file))) = settings() else {
             let lines = self.lines.lines();
-            for line in lines.filter(|line| line.starts_with("RECHECK direct")) {
+            for line in lines.filter(|line| !line.starts_with("RECHECK group")) {
                 eprintln!("{line}");
             }
             return;
@@ -980,6 +982,25 @@ impl SameValue for List<TypeId> {
 impl SameValue for List<SymbolId> {
     fn same(self, other: Self, c: &mut Checker, same: &mut Same) -> bool {
         c.same_symbols(same, &self, &other)
+    }
+}
+
+impl SameValue for DeclaredMembers {
+    fn same(self, other: Self, c: &mut Checker, same: &mut Same) -> bool {
+        let [a, b] = [self, other].map(|declared| Parts {
+            members: declared.members().iter().collect(),
+            signatures: declared.construct_signatures(),
+            index_infos: declared.index_infos(),
+            ..Parts::default()
+        });
+        c.same_parts(same, &a, &b)
+            && c.same_signatures(same, &self.call_signatures(), &other.call_signatures())
+    }
+}
+
+impl SameValue for KeyProperty {
+    fn same(self, other: Self, _: &mut Checker, _: &mut Same) -> bool {
+        self.name() == other.name() && self.constituents().len() == other.constituents().len()
     }
 }
 
@@ -1189,8 +1210,8 @@ impl Checker {
     fn same_members(&mut self, same: &mut Same, a: TypeId, b: TypeId) -> bool {
         self.resolve_structured_type_members(a);
         self.resolve_structured_type_members(b);
-        let a = self.parts_of(Place::Members(Members(a)), a);
-        let b = self.parts_of(Place::Members(Members(b)), b);
+        let a = self.parts_of(a);
+        let b = self.parts_of(b);
         self.same_parts(same, &a, &b)
     }
 
@@ -1255,15 +1276,8 @@ impl Checker {
     }
 
     fn same_parts(&mut self, same: &mut Same, a: &Parts, b: &Parts) -> bool {
-        if a.members.len() != b.members.len() || a.name != b.name {
-            let _ = write!(
-                same.why,
-                "{} members, name {:?} / {} members, name {:?}",
-                a.members.len(),
-                a.name.as_str(),
-                b.members.len(),
-                b.name.as_str(),
-            );
+        if a.members.len() != b.members.len() {
+            same.why = format!("{} / {} members", a.members.len(), b.members.len());
             return false;
         }
         let others: FxHashMap<Name, SymbolId> = b.members.iter().copied().collect();
@@ -1273,9 +1287,7 @@ impl Checker {
         });
         members
             && a.call_signature_count == b.call_signature_count
-            && self.same_signatures(same, &a.signatures[0], &b.signatures[0])
-            && self.same_signatures(same, &a.signatures[1], &b.signatures[1])
-            && self.same_types(same, &a.types, &b.types)
+            && self.same_signatures(same, &a.signatures, &b.signatures)
             && self.same_index_infos(same, &a.index_infos, &b.index_infos)
     }
 

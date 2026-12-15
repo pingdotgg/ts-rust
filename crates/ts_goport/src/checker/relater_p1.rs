@@ -535,21 +535,22 @@ impl Relation {
     // Go: checker/relater.go:113 Relation.size
     /// In a store: how often its checkers called `set`, without the last
     /// calls of the others (`StoreResults::count`).
+    #[inline]
     pub fn size(&self) -> i32 {
-        let size = match &self.store {
-            Some(store) => store.size.load(Ordering::Relaxed) + self.new_results,
-            None => {
-                self.plain.used
-                    + self.plain_wide.len()
-                    + self.generic.own().len()
-                    + self.failed_templates
-            }
-        };
-        size as i32
+        if let Some(store) = &self.store {
+            return store.size(self.new_results);
+        }
+        let plain = self.plain.used + self.plain_wide.len();
+        (plain + self.generic.own().len() + self.failed_templates) as i32
     }
 }
 
 impl StoreResults {
+    #[inline(never)]
+    fn size(&self, new: usize) -> i32 {
+        (self.size.load(Ordering::Relaxed) + new) as i32
+    }
+
     /// Counts a result of a checker. `new` is what `size` does not have.
     // PERF: a write to `size` for each result makes the checkers wait for
     // each other.
@@ -2038,9 +2039,9 @@ impl Checker {
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
+            let resolved = self.resolve_structured_type_members(t);
             // PERF: memberflags1. A resolved type keeps its answer in
-            // `TypeId::is_weak`. The answer reads the properties, the
+            // `ResolvedMembers::is_weak`. The answer reads the properties, the
             // signatures, the index infos and each property's `OPTIONAL`
             // symbol flag. Each write of the properties, signatures or index
             // infos clears `weak_known`, and an in-place change of
@@ -2048,10 +2049,10 @@ impl Checker {
             // answer is Go's answer on the current members. On a resolved
             // type, Go's `resolveStructuredTypeMembers` does nothing, so a
             // hit skips nothing else.
-            if t.weak_known() && !self.weak_bits_off {
-                return t.is_weak();
+            if resolved.weak_known() && !self.weak_bits_off {
+                return resolved.is_weak();
             }
-            return self.is_weak_resolved_object_type_stored(t);
+            return self.is_weak_resolved_object_type_stored(resolved);
         }
         if t.flags().intersects(TypeFlags::SUBSTITUTION) {
             return self.is_weak_type(t.as_substitution_type().base_type());
@@ -2062,21 +2063,22 @@ impl Checker {
         false
     }
 
-    /// `is_weak_resolved_object_type`, and keep the answer in the type
-    /// (`TypeId::is_weak`), unless `weak_bits_off` is set.
+    /// `is_weak_resolved_object_type`, and keep the answer in the members
+    /// (`ResolvedMembers::is_weak`), unless `weak_bits_off` is set.
     #[inline(never)]
-    fn is_weak_resolved_object_type_stored(&self, t: TypeId) -> bool {
+    fn is_weak_resolved_object_type_stored(&self, t: ResolvedMembers) -> bool {
         let weak = self.is_weak_resolved_object_type(t);
-        if !self.weak_bits_off && self.get_final(Members(t)).is_some() {
-            t.set_is_weak(weak);
-            t.set_weak_known(true);
+        if !self.weak_bits_off {
+            let shared = self.has_frames();
+            t.put_is_weak(weak, shared);
+            t.put_weak_known(true, shared);
         }
         weak
     }
 
     /// `is_weak_type` of a resolved object type.
     #[inline(always)]
-    fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
+    fn is_weak_resolved_object_type(&self, t: ResolvedMembers) -> bool {
         t.signatures().is_empty()
             && t.index_infos().is_empty()
             && !t.properties().is_empty()

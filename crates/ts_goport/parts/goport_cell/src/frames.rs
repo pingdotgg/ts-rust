@@ -26,6 +26,9 @@
 //! In both cases the caches that keep values with their `low` must drop those
 //! that are not final.
 //!
+//! A statement that is lost many times runs with `keep`: all its values stay
+//! private, so it comes to an end.
+//!
 //! # Without threads
 //!
 //! `Frames::new(false)` is for a thread that shares nothing. All its times are
@@ -79,6 +82,8 @@ struct Running {
     outer: Time,
     /// The number of private values that are older.
     older: usize,
+    /// The code of its place, or 0 (`begin_place`).
+    code: u64,
 }
 
 /// A statement between `begin_statement` and `end_statement`.
@@ -87,6 +92,8 @@ struct Running {
 pub struct Statement {
     /// The statement around it is lost.
     outer_lost: bool,
+    /// `first_low` of the statement around it.
+    outer_first_low: Time,
 }
 
 /// How a statement ended.
@@ -108,15 +115,24 @@ pub struct Frames<P> {
     /// The running statement is lost.
     lost: bool,
     low: Cell<Time>,
+    /// `low` of a computation that has read nothing.
+    first_low: Time,
     /// See `reads`.
     reads: Cell<u64>,
     /// The start of the newest computation.
     time: Time,
     running: Vec<Running>,
+    /// How many running computations have a code with this `mark`.
+    // PERF: almost always there is none, and nothing looks at `running`.
+    marks: [u16; 256],
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
     heads: Vec<u32>,
+}
+
+fn mark(code: u64) -> usize {
+    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize
 }
 
 impl<P: Copy + PartialEq> Frames<P> {
@@ -127,9 +143,11 @@ impl<P: Copy + PartialEq> Frames<P> {
             on,
             lost: false,
             low: Cell::new(FINAL),
+            first_low: FINAL,
             reads: Cell::new(0),
             time: if on { 0 } else { FINAL },
             running: Vec::new(),
+            marks: [0; 256],
             privates: Vec::new(),
             heads: vec![0; CHAINS],
         }
@@ -179,13 +197,49 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// At the 4 billionth one.
     #[inline]
     pub fn begin(&mut self) {
+        self.begin_with(0);
+    }
+
+    #[inline]
+    fn begin_with(&mut self, code: u64) {
         self.time += 1;
         assert!(self.time != FINAL, "too many computations");
         self.running.push(Running {
             start: self.time,
-            outer: self.low.replace(FINAL),
+            outer: self.low.replace(self.first_low),
             older: self.privates.len(),
+            code,
         });
+    }
+
+    /// As `begin`, for a computation of the place with this code that can ask
+    /// for the same place again. With one thread the outer computation is the
+    /// last one that writes the value. So the inner one is a part of it: its
+    /// value does not go out before.
+    ///
+    /// # Panics
+    ///
+    /// See `begin`.
+    pub fn begin_place(&mut self, code: u64) {
+        let outer = if self.marks[mark(code)] == 0 {
+            None
+        } else {
+            self.running.iter().find(|outer| outer.code == code)
+        };
+        let start = outer.map_or(FINAL, |outer| outer.start);
+        self.marks[mark(code)] += 1;
+        self.begin_with(code);
+        self.depends_on(start);
+    }
+
+    /// Takes the running computation from the stack.
+    #[inline]
+    fn pop(&mut self) -> Running {
+        let running = self.running.pop().expect("a computation runs");
+        if running.code != 0 {
+            self.marks[mark(running.code)] -= 1;
+        }
+        running
     }
 
     /// The start of the running computation.
@@ -206,7 +260,8 @@ impl<P: Copy + PartialEq> Frames<P> {
             start,
             outer,
             older,
-        } = self.running.pop().expect("a computation runs");
+            ..
+        } = self.pop();
         let low = self.low.replace(outer);
         if low == FINAL {
             debug_assert!(
@@ -253,13 +308,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         (!values.is_empty()).then_some(Group { values })
     }
 
-    /// A statement starts: code that has no result but its errors.
+    /// A statement starts: code that has no result but its errors. `keep`: all
+    /// its values stay private, so it cannot be lost.
     #[inline]
-    pub fn begin_statement(&mut self) -> Statement {
-        self.begin();
-        Statement {
+    pub fn begin_statement(&mut self, keep: bool) -> Statement {
+        let first_low = if keep { 0 } else { self.first_low };
+        let statement = Statement {
             outer_lost: std::mem::replace(&mut self.lost, false),
-        }
+            outer_first_low: std::mem::replace(&mut self.first_low, first_low),
+        };
+        self.begin();
+        statement
     }
 
     /// The statement ends. What it has read says nothing about the code around
@@ -274,8 +333,10 @@ impl<P: Copy + PartialEq> Frames<P> {
             start,
             outer,
             older,
-        } = self.running.pop().expect("a statement runs");
+            ..
+        } = self.pop();
         let low = self.low.replace(outer);
+        self.first_low = statement.outer_first_low;
         if std::mem::replace(&mut self.lost, statement.outer_lost) {
             let _ = self.take(older, 0, FINAL);
             return Ended::Lost;
@@ -290,20 +351,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    /// The commit of `group` was lost. `known` says for each of its values
-    /// whether the place has a value now that all threads see. `head` is the
-    /// code of the fact that the caller needs. It is `None` when the caller
-    /// has a result that is in no place, because that one can refer to lost
-    /// values. The statement is then lost, and also when the head has no value.
-    pub fn lose(&mut self, group: Group<P>, head: Option<u64>, known: &[bool]) {
-        let values = group.values.into_iter().zip(known);
-        if (values.clone()).any(|(private, &known)| known && Some(private.code) == head) {
-            return;
-        }
+    /// The commit of `group` was lost, and the caller has no value of another
+    /// thread to go on with. Its result can refer to lost values, so the
+    /// statement is lost. `known` says for each value whether its place has a
+    /// value now that all threads see.
+    pub fn lose(&mut self, group: Group<P>, known: &[bool]) {
         self.lost = true;
         self.depends_on(0);
-        for (private, _) in values.filter(|&(_, &known)| !known) {
-            self.add(Private { low: 0, ..private });
+        for (private, known) in group.values.into_iter().zip(known) {
+            if !known {
+                self.add(Private { low: 0, ..private });
+            }
         }
     }
 
@@ -332,6 +390,13 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[must_use]
     pub fn may_have(&self, code: u64) -> bool {
         self.heads[self.chain(code)] != 0
+    }
+
+    /// True when the place with this code has a private value.
+    #[must_use]
+    pub fn has(&self, code: u64) -> bool {
+        self.find(code)
+            .is_some_and(|at| self.privates[at].value != 0)
     }
 
     /// The private value of the place with this code, or 0. The running
@@ -386,6 +451,18 @@ impl<P: Copy + PartialEq> Frames<P> {
     pub fn forget(&mut self, code: u64, place: P) {
         if self.find(code).is_some() {
             self.put_with(code, place, 0, FINAL, false);
+        }
+    }
+
+    /// All threads see a value of the place now. The private ones say nothing.
+    pub fn drop_all(&mut self, code: u64) {
+        let mut number = self.heads[self.chain(code)];
+        while number != 0 {
+            let private = &mut self.privates[number as usize - 1];
+            if private.code == code {
+                private.value = 0;
+            }
+            number = private.next;
         }
     }
 

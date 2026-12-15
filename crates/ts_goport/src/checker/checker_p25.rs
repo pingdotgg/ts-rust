@@ -391,7 +391,7 @@ impl Checker {
                     slot,
                     Call::ConditionalType(t, new_mapper, for_constraint, alias),
                 );
-                let frame = self.begin();
+                let frame = self.begin_fact(slot);
                 let check_type = root.check_type();
                 let mut distribution_type = TypeId::NIL;
                 if root.is_distributive() {

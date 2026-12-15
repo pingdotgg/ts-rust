@@ -21,6 +21,11 @@ use crate::frontend::core_nodemodules::is_node_core_module;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
+/// `CachedTypeKind::SYNTHETIC_TYPE` for the imports in ES module syntax. Only
+/// in a store.
+const SYNTHETIC_TYPE_FOR_ES_IMPORT: CachedTypeKind =
+    CachedTypeKind(CachedTypeKind::SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING.0 + 1);
+
 // PORT: Go compares `*diagnostics.Message` pointers. A nil message is `None`.
 fn message_is_p17(message: Option<&'static Message>, target: &'static Message) -> bool {
     message.is_some_and(|m| std::ptr::eq(m, target))
@@ -1530,10 +1535,17 @@ impl Checker {
         module_specifier: Node,
     ) -> TypeId {
         if t.is_some() && !self.is_error_type(t) {
-            let slot = CachedType(CachedTypeKey {
-                kind: CachedTypeKind::SYNTHETIC_TYPE,
-                type_id: t,
-            });
+            let mut kind = CachedTypeKind::SYNTHETIC_TYPE;
+            if self.has_frames() {
+                // The first importer decides in Go, but in a store it can be
+                // any thread. `can_have_synthetic_default` asks for no more
+                // of the importer than this.
+                let mode = self.get_emit_syntax_for_module_specifier_expression(module_specifier);
+                if mode == ModuleKind::ES_NEXT {
+                    kind = SYNTHETIC_TYPE_FOR_ES_IMPORT;
+                }
+            }
+            let slot = CachedType(CachedTypeKey { kind, type_id: t });
             let cached = self.get(slot);
             if cached.is_some() {
                 return cached;
@@ -1667,10 +1679,10 @@ impl Checker {
         let links = self.export_type_links(result);
         links.set_target(symbol);
         links.set_originating_import(reference_parent);
-        self.resolve_structured_type_members(module_type);
-        let members = self.get_members(module_type);
+        let resolved = self.resolve_structured_type_members(module_type);
+        let members = self.get_members(resolved);
         let resolved_type =
-            self.new_anonymous_type(result, members, &[], &[], &module_type.index_infos());
+            self.new_anonymous_type(result, members, &[], &[], &resolved.index_infos());
         self.value_symbol_links(result)
             .resolved_type()
             .init(resolved_type);

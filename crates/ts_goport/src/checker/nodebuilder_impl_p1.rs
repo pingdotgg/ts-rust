@@ -897,7 +897,8 @@ impl Checker {
         _b: &Rc<RefCell<NodeBuilderImpl>>,
         t: TypeId,
     ) -> TypeId {
-        let all = t.as_structured_type().construct_signatures();
+        let resolved = self.resolve_structured_type_members(t);
+        let all = resolved.construct_signatures();
         if all.is_empty() {
             return t;
         }
@@ -919,13 +920,13 @@ impl Checker {
                 .object_type_without_abstract_construct_signatures
                 .insert(&self.heap, t, t);
         }
-        let members = self.get_members(t);
+        let members = self.get_members(resolved);
         let type_copy = self.new_anonymous_type(
             t.symbol(),
             members,
-            &t.call_signatures(),
+            &resolved.call_signatures(),
             &construct_signatures,
-            &t.index_infos(),
+            &resolved.index_infos(),
         );
         let type_copy = self
             .tables

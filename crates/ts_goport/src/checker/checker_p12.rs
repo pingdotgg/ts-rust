@@ -710,13 +710,13 @@ impl Checker {
     ) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            let resolved_call_signatures = t.call_signatures();
+            let resolved = self.resolve_structured_type_members(t);
+            let resolved_call_signatures = resolved.call_signatures();
             let call_signatures = self.instantiation_expression_get_instantiated_signatures(
                 state,
                 &resolved_call_signatures,
             );
-            let resolved_construct_signatures = t.construct_signatures();
+            let resolved_construct_signatures = resolved.construct_signatures();
             let construct_signatures = self.instantiation_expression_get_instantiated_signatures(
                 state,
                 &resolved_construct_signatures,
@@ -744,13 +744,13 @@ impl Checker {
                     ObjectFlags::ANONYMOUS | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
                     symbol,
                 );
-                let members = self.get_members(t);
+                let members = self.get_members(resolved);
                 self.set_structured_type_members(
                     result,
                     members,
                     &call_signatures,
                     &construct_signatures,
-                    &t.index_infos(),
+                    &resolved.index_infos(),
                 );
                 result.set_node(state.node);
                 return result;

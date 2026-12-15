@@ -1,7 +1,6 @@
 //! Port of typescript-go `internal/checker/checker.go` lines 28753-29671.
 //! Read `crates/ts_goport/PORTING.md` before editing.
 
-use crate::checker::frames::NodeSignature;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -375,7 +374,6 @@ impl Checker {
             &mut too_large,
         ) {
             if too_large {
-                self.never_final();
                 let current_node = self.current_node;
                 self.error(
                     current_node,
@@ -885,10 +883,7 @@ impl Checker {
                     CheckMode::NORMAL,
                 );
             }
-            let slot = NodeSignature(iife);
-            let frame = self.begin();
-            let cached = self.get(slot);
-            self.set_unfinished(slot, self.any_signature);
+            self.open_iifes.push((iife, self.now()));
             let t;
             if index_of_parameter < args.len() as i32 {
                 let arg_type = self.check_expression(args.get(index_of_parameter as usize));
@@ -898,8 +893,7 @@ impl Checker {
             } else {
                 t = self.undefined_widening_type;
             }
-            self.put_back(slot, cached);
-            self.end(frame);
+            self.open_iifes.pop();
             return t;
         }
         let contextual_signature = self.get_contextual_signature(fn_);

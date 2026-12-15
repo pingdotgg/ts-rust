@@ -118,8 +118,8 @@ impl Checker {
     /// ids and hashes no text.
     pub fn get_property_of_object_type_key(&mut self, t: TypeId, name: TableKey<'_>) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            let symbol = self.get_member(t, name);
+            let resolved = self.resolve_structured_type_members(t);
+            let symbol = self.get_member(resolved, name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }
@@ -130,8 +130,8 @@ impl Checker {
     /// `get_property_of_object_type` as declared (`Properties::declared`).
     pub fn get_declared_property_of_object_type(&mut self, t: TypeId, name: Name) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            let symbol = t.layout_members().get(name);
+            let resolved = self.resolve_structured_type_members(t);
+            let symbol = resolved.layout_members().get(name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }
@@ -225,17 +225,17 @@ impl Checker {
                 return prop;
             }
         }
-        // The same places in the private list. A text that is no `Name` yet
-        // has no value there.
+        // The same caches in a store: they are not in the union. A text that
+        // is no `Name` yet has no value there.
         let slot = |name, without_augment| UnionProperty {
             t,
             name,
             without_augment,
         };
         if let Some(key) = key.filter(|_| self.has_frames()) {
-            let mut prop = self.get_private(slot(key, skip_object_function_property_augment));
+            let mut prop = self.get(slot(key, skip_object_function_property_augment));
             if prop.is_nil() && !skip_object_function_property_augment {
-                prop = self.get_private(slot(key, true));
+                prop = self.get(slot(key, true));
                 if prop.check_flags().intersects(CheckFlags::PARTIAL) {
                     prop = SymbolId::NIL;
                 }
@@ -280,7 +280,8 @@ impl Checker {
 
     /// Go `ast.GetSymbolTable(&t.AsUnionOrIntersectionType().propertyCache)`,
     /// or of `propertyCacheWithoutFunctionPropertyAugment` when
-    /// `without_augment`: the table, made when it is nil.
+    /// `without_augment`: the table, made when it is nil. Not in a store
+    /// (`UnionProperty`).
     pub(super) fn property_cache_table(&self, t: TypeId, without_augment: bool) -> SymbolTable {
         let u = t.as_union_or_intersection_type();
         let table = if without_augment {
