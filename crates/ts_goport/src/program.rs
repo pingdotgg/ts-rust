@@ -31,6 +31,7 @@ use std::{
 };
 
 mod fast_check;
+mod file_queue;
 pub use fast_check::OrderSigns;
 mod go_frontend;
 pub mod ls_program;

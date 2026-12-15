@@ -11,15 +11,16 @@
 //! Go's split (`PendingCheckerGroup::wait`), so the output is Go's.
 //!
 //! The workers of a store have the same types, so it does not matter who
-//! checks a file. There all files are in one queue, the heavy ones first, and
-//! each file is a job (`checker/file_job.rs`): what a worker says about it
-//! does not depend on other files. But Go's checker can enter a cycle in
-//! another file first, so the signs stay.
+//! checks a file. There all files are in one queue (`FileQueue`), and each file
+//! is a job (`checker/file_job.rs`): what a worker says about it does not
+//! depend on other files. But Go's checker can enter a cycle in another file
+//! first, so the signs stay.
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::sync::Condvar;
 
+use super::file_queue::FileQueue;
 use super::*;
 
 /// Checks one file with a checker.
@@ -34,6 +35,8 @@ pub(super) struct Split {
     kept: Vec<usize>,
     /// The work of each program file.
     weights: Vec<u64>,
+    /// The program files that each file imports.
+    imports: Vec<Vec<usize>>,
 }
 
 impl Split {
@@ -45,7 +48,7 @@ impl Split {
     // files of a program come after their imports, so neighbours have much in
     // common: on 11 projects this order needs as many instructions as groups
     // by directory or by import, and t3-server 17% fewer.
-    pub(super) fn new(weights: Vec<u64>, imports: &[Vec<usize>], count: usize) -> Split {
+    pub(super) fn new(weights: Vec<u64>, imports: Vec<Vec<usize>>, count: usize) -> Split {
         let mut queues = vec![Vec::new(); count];
         let mut kept = vec![0; count];
         if let Some(seed) = crate::fast_mode::random_split() {
@@ -59,6 +62,7 @@ impl Split {
                 queues,
                 kept,
                 weights,
+                imports,
             };
         }
         let share = weights.iter().sum::<u64>() / count as u64 + 1;
@@ -111,6 +115,7 @@ impl Split {
             queues,
             kept,
             weights,
+            imports,
         }
     }
 
@@ -135,11 +140,10 @@ fn next_random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The positions of `files` for the workers of a store. The heavy files are
-/// first, so that none of them starts late.
-fn one_queue(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> VecDeque<usize> {
+/// `queue` in the order of `store_order`, if a test has set one.
+fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<Vec<usize>> {
+    let order = crate::fast_mode::store_order()?;
     queue.sort_by_key(|&i| (Reverse(weights[i]), i));
-    let order = crate::fast_mode::store_order();
     if order == "rev" {
         queue.reverse();
     } else if let Some(list) = order.strip_prefix('@') {
@@ -150,11 +154,11 @@ fn one_queue(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> VecDeque
         };
         queue.retain(|&i| place(i).is_some());
         queue.sort_by_cached_key(|&i| place(i));
-    } else if !order.is_empty() {
+    } else {
         let mut random = order.parse().expect("a seed");
         queue.sort_by_cached_key(|_| next_random(&mut random));
     }
-    queue.into()
+    Some(queue)
 }
 
 /// The errors of a cycle or of a limit. A checker reports a cycle where it
@@ -204,9 +208,10 @@ pub(super) struct Pass {
 
 /// Files are positions in `Pass::files`.
 struct State {
-    /// The files that no checker has started, by checker. Workers have one
-    /// queue.
+    /// The files that no checker has started, by checker. Empty for workers.
     queues: Vec<VecDeque<usize>>,
+    /// The files that no worker has started.
+    queue: FileQueue,
     /// `Split::kept`, without the started files.
     kept: Vec<usize>,
     /// The weight of each queue.
@@ -256,16 +261,32 @@ impl Pass {
         let mut kept: Vec<_> = (split.queues.iter().zip(&split.kept))
             .map(|(queue, &kept)| checked(&queue[..kept]).len())
             .collect();
+        let mut queue = FileQueue::default();
         if workers {
-            let queue = one_queue(queues.into_iter().flatten().collect(), &files, &weights);
-            // A test can leave files out.
-            open = queue.len();
-            results = vec![Some(Vec::new()); files.len()];
-            for &i in &queue {
-                results[i] = None;
+            let checked = |file: Node| position[file.file_index()];
+            let mut imports = vec![Vec::new(); files.len()];
+            for (at, &file) in order.iter().enumerate() {
+                if let Some(i) = checked(file) {
+                    // A later file is part of a cycle.
+                    let before = split.imports[at].iter().filter(|&&import| import < at);
+                    imports[i] = before
+                        .filter_map(|&import| checked(order[import]))
+                        .collect();
+                }
             }
-            queues = vec![queue];
-            kept = vec![0];
+            let all: Vec<usize> = order.iter().filter_map(|&file| checked(file)).collect();
+            queue = if let Some(all) = test_order(all.clone(), &files, &weights) {
+                // A test can leave files out.
+                open = all.len();
+                results = vec![Some(Vec::new()); files.len()];
+                for &i in &all {
+                    results[i] = None;
+                }
+                FileQueue::fixed(all, files.len())
+            } else {
+                FileQueue::new(all, weights.clone(), &imports, split.queues.len())
+            };
+            queues.clear();
         }
         Pass {
             declarations: options().no_emit.is_true() && options().get_emit_declarations(),
@@ -277,6 +298,7 @@ impl Pass {
                     .map(|queue| queue.iter().map(|&i| weights[i]).sum())
                     .collect(),
                 queues,
+                queue,
                 results,
                 open,
                 has_errors: false,
@@ -298,10 +320,12 @@ impl Pass {
     /// The next file for checker `me`: the first of its own, else the last of
     /// the checker with the most work left.
     fn next(&self, me: usize) -> Option<usize> {
-        let me = if self.workers { 0 } else { me };
         let mut state = self.lock();
         if state.stopped {
             return None;
+        }
+        if self.workers {
+            return state.queue.next();
         }
         let (from, i) = if let Some(i) = state.queues[me].pop_front() {
             state.kept[me] = state.kept[me].saturating_sub(1);
@@ -408,6 +432,7 @@ impl Pass {
             state.globals.extend(found_globals);
         }
         state.results[i] = Some(diagnostics);
+        state.queue.done(i);
         state.open -= 1;
         if depends_on_order {
             self.stop(&mut state);
@@ -424,6 +449,7 @@ impl Pass {
         // Nobody starts another file.
         state.stopped |= depends_on_order;
         let waiting: usize = state.queues.iter().map(VecDeque::len).sum();
+        let waiting = waiting + state.queue.len();
         let is_last = state.open == waiting + 1 && (waiting == 0 || state.stopped);
         drop(state);
         checker.recheck_facts(is_last);
