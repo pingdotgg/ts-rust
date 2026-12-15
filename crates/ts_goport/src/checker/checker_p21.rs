@@ -205,12 +205,23 @@ impl Checker {
         let resolution_cycle_start_index =
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
-            self.note_cycle(resolution_cycle_start_index as usize);
             // A cycle was found
-            for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
+            let start = resolution_cycle_start_index as usize;
+            self.note_cycle(start);
+            for i in start..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
             return false;
+        }
+        // A call hides the resolutions around it from the search above, so a
+        // value can be asked for again in itself.
+        if !self.open_tables.is_empty()
+            && self
+                .type_resolutions
+                .iter()
+                .any(|r| r.target == target && r.property_name == property_name)
+        {
+            self.cycle_decides();
         }
         self.type_resolutions.push(TypeResolution {
             target,

@@ -237,9 +237,16 @@ fn same_output_on_every_run() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The name of a program, its files and the output of Go.
+type Program = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
+
 /// Programs for which a shortcut of a property or module lookup gave another
-/// answer than Go: the name, the files and the output of Go.
-const LOOKUPS: &[(&str, &[(&str, &str)], &str)] = &[
+/// answer than Go.
+const LOOKUPS: &[Program] = &[
     // The property list of an intersection did not keep a property with the
     // name of a member of `Object`. With 10 other object types in the union,
     // the check of `u` then found `Function & string` for `constructor`.
@@ -370,5 +377,71 @@ fn elements_add_the_counts_of_go() {
         ("Instantiations", "106"),
     ];
     assert_eq!(counts, go, "{text}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 40 times a key and an interface that need each other. Go reports the
+/// wrong value of `size` when a checker meets the key before the interface,
+/// as it does with every number of checkers. A checker of `--fast` can meet
+/// the interface first. Then it makes the key while the interface has no
+/// member yet, finds no error, and nothing reports the circle. That is a sign
+/// (`Checker::cycle_decides`), and no other file uses what it made.
+#[test]
+fn silent_circle_loses_no_error() {
+    let mut files: Vec<(String, String)> = (0..40)
+        .flat_map(|i| {
+            [
+                (
+                    format!("key{i}.ts"),
+                    format!(
+                        "import type {{ Options }} from \"./options{i}\";
+export function define<N extends string>(name: N, options?: Options): N {{ return name; }}
+export const KEY = define(\"size\", {{ size: () => 1 }});
+"
+                    ),
+                ),
+                (
+                    format!("options{i}.ts"),
+                    format!(
+                        "import {{ KEY }} from \"./key{i}\";
+export interface Options {{ [KEY]: \"small\"; }}
+"
+                    ),
+                ),
+                (
+                    format!("get{i}.ts"),
+                    format!(
+                        "import type {{ Options }} from \"./options{i}\";
+export declare const options: Options;
+export function get() {{ return options; }}
+"
+                    ),
+                ),
+            ]
+        })
+        .collect();
+    files.push((
+        "tsconfig.json".into(),
+        r#"{ "compilerOptions": { "noEmit": true, "strict": true, "skipLibCheck": true, "types": [], "lib": ["es2015"] }, "include": ["*.ts"] }"#.into(),
+    ));
+    let dir = scratch("circle", &files);
+    // Go's output with 1, 2, 3, 4, 5 and 8 checkers (`typescript@7.1.0-beta`).
+    let mut go: Vec<String> = (0..40)
+        .map(|i| format!("key{i}.ts(3,37): error TS2322: Type '() => number' is not assignable to type '\"small\"'.\n"))
+        .collect();
+    go.sort();
+    let go = go.concat();
+    let check = |args: &[&str], vars: &[(&str, &str)], label: &str| {
+        assert_eq!(stdout(&tsgo(&dir, args, vars)), go, "{label}");
+    };
+    check(&[], &[], "no --fast");
+    for run in 0..3 {
+        check(&["--fast"], &[], &format!("--fast, run {run}"));
+    }
+    for seed in ["1", "2", "3"] {
+        let split = format!("random:{seed}");
+        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+        check(&["--fast"], &vars, &format!("--fast, {split}"));
+    }
     fs::remove_dir_all(&dir).unwrap();
 }

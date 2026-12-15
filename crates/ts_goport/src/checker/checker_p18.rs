@@ -262,6 +262,7 @@ impl Checker {
             links.set_table(resolution_kind, early_symbols);
             // The early symbols can be seen while this runs.
             self.infer_memo.open();
+            self.open_tables.push((symbol, resolution_kind));
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -299,6 +300,17 @@ impl Checker {
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
             lazy::settle(|| links.set_table(resolution_kind, combined));
             self.infer_memo.close();
+            self.open_tables.pop();
+            // A merged member has more declarations than before.
+            if late_symbols.is_some()
+                && combined.len() < early_symbols.len() + late_symbols.len()
+            {
+                self.cycle_decides();
+            }
+        } else if !self.open_tables.is_empty()
+            && self.open_tables.contains(&(symbol, resolution_kind))
+        {
+            self.cycle_decides();
         }
         links.table(resolution_kind)
     }

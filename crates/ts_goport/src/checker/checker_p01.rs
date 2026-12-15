@@ -832,6 +832,9 @@ pub struct Checker {
     pub cycle_decides: bool,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
+    /// As `cycle_decides`: the tables that
+    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1330,6 +1333,7 @@ impl Checker {
             first_file_decides: false,
             cycle_decides: false,
             shared_rules: SharedRules::of_mode(),
+            open_tables: Vec::new(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
