@@ -1001,7 +1001,7 @@ impl Checker {
         let mut t = self.get(declared_type);
         if t.is_nil() {
             t = self.new_type_parameter(symbol);
-            t = self.set(declared_type, t);
+            t = self.set_final(declared_type, t);
         }
         t
     }

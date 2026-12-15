@@ -147,7 +147,7 @@ impl Checker {
         );
         t.set_target(target);
         t.resolved_type_arguments().init(self.list(type_arguments));
-        self.set(slot, t)
+        self.set_final(slot, t)
     }
 
     // Go: checker/checker.go:25701 createDeferredTypeReference
