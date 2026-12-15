@@ -295,7 +295,7 @@ impl Session {
 
         // Go: api/session.go:3402 slices.SortFunc(symbols, setup.checker.CompareSymbols)
         // PORT: `CompareSymbols` is not a total order (see
-        // `sort_symbol_sort_keys`), so this is Go's pdqsort, not std `sort_by`,
+        // `sort_ordered_symbols`), so this is Go's pdqsort, not std `sort_by`,
         // which can panic.
         {
             let mut c = setup.checker.borrow_mut();

@@ -2211,9 +2211,7 @@ mod union_subset_tests {
 
     /// `is_type_subset_of_union` gives Go's answer (each source member
     /// searched in the target) on first and repeat calls, and keeps only
-    /// the answers of long searches. The first calls from `Huge` or `Most`
-    /// (300 and 260 types) to a target of 20 types or more search on
-    /// entries (`contains_types_by_entries`).
+    /// the answers of long searches.
     #[test]
     fn kept_subset_answers_are_go_answers() {
         let literals = |r: std::ops::Range<usize>| {

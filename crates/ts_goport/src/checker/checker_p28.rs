@@ -1237,48 +1237,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
-    // PORT: the last value is true when the types were merged (`union_runs`):
-    // then `CompareTypes` is a strict total order on them.
+    // PORT: the last value is true when `CompareTypes` is a strict total
+    // order on the types (see `union_runs`).
     pub fn add_types_to_union(&mut self, source_types: &[TypeId]) -> (TypeSet, TypeFlags, bool) {
-        if let Some((types, includes)) = self.merge_types_of_union(source_types) {
-            return (types, includes, true);
-        }
         let mut types = TypeSet::with_capacity(source_types.len());
         let mut includes = TypeFlags::NONE;
-        // PORT: Go closure `addType`; it reads the checker and grows `types` and `includes`.
-        fn add_type(c: &Checker, types: &mut TypeSet, includes: &mut TypeFlags, t: TypeId) {
-            let flags = t.flags();
-            let object_flags = t.object_flags();
-            // We ignore 'never' types in unions
-            if flags.intersects(TypeFlags::NEVER) {
-                return;
-            }
-            *includes |= flags & TypeFlags::INCLUDES_MASK;
-            if flags.intersects(TypeFlags::INSTANTIABLE) {
-                *includes |= TypeFlags::INCLUDES_INSTANTIABLE;
-            }
-            if flags.intersects(TypeFlags::INTERSECTION)
-                && object_flags.intersects(ObjectFlags::IS_CONSTRAINED_TYPE_VARIABLE)
-            {
-                *includes |= TypeFlags::INCLUDES_CONSTRAINED_TYPE_VARIABLE;
-            }
-            if t == c.wildcard_type {
-                *includes |= TypeFlags::INCLUDES_WILDCARD;
-            }
-            if c.is_error_type(t) {
-                *includes |= TypeFlags::INCLUDES_ERROR;
-            }
-            if c.is_fresh_literal_type(t) {
-                *includes |= INCLUDES_FRESH_LITERAL;
-            }
-            if !c.strict_null_checks && flags.intersects(TypeFlags::NULLABLE) {
-                if !object_flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE) {
-                    *includes |= TypeFlags::INCLUDES_NON_WIDENING_TYPE;
-                }
-                return;
-            }
-            types.push(t);
-        }
+        // The places of the members of each union in `types`.
+        let mut unions: SmallVec<[(usize, usize); 4]> = SmallVec::new();
         let mut last_type = TypeId::NIL;
         for &t in source_types {
             if t != last_type {
@@ -1286,22 +1251,30 @@ impl Checker {
                     if t.alias().is_some() || t.as_union_type().origin().is_some() {
                         includes |= TypeFlags::UNION;
                     }
-                    for s in t.types() {
-                        add_type(self, &mut types, &mut includes, s);
+                    // PERF: a union has no member that Go `addType` leaves
+                    // out: its members came through here.
+                    includes |= self.includes_of_union_members(t);
+                    let start = types.len();
+                    types.extend_from_slice(&t.types());
+                    unions.push((start, types.len()));
+                } else if !t.flags().intersects(TypeFlags::NEVER) {
+                    // We ignore 'never' types in unions
+                    includes |= self.includes_of_union_member(t);
+                    if self.strict_null_checks || !t.flags().intersects(TypeFlags::NULLABLE) {
+                        types.push(t);
                     }
-                } else {
-                    add_type(self, &mut types, &mut includes, t);
                 }
                 last_type = t;
             }
         }
-        if types.len() >= 2 {
-            // Sort and deduplicate types
+        // Sort and deduplicate types
+        let ordered = self.merge_sorted_runs(&mut types, &unions);
+        if !ordered {
             // Go: checker/checker.go:26410 slices.SortStableFunc(types, CompareTypes)
-            self.sort_union_types(&mut types);
+            crate::gostd::slices::sort_stable_func(&mut types, |&a, &b| self.compare_types(a, b));
             types.dedup();
         }
-        (types, includes, false)
+        (types, includes, ordered)
     }
 
     // Go: checker/checker.go:26424 addNamedUnions

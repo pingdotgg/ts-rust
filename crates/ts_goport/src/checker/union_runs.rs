@@ -1,15 +1,15 @@
-//! The members of a union under construction, as sorted runs.
+//! The sort of the members of a union under construction.
 //!
 //! PERF: no Go file. Go `addTypesToUnion` makes one list of all members and
 //! sorts it with `slices.SortStableFunc(types, CompareTypes)`. The members
-//! of a union are sorted already, and most other lists have few runs, so
-//! this keeps the runs and merges them.
+//! of a union are sorted already, and most other lists have few sorted runs,
+//! so this merges the runs.
 //!
 //! The merge gives the list of Go's sort, and has its effects, for these
 //! reasons.
-//! - `CompareTypes` orders the types step by step. It has an effect in one
+//! - `CompareTypes` compares two types step by step. It has an effect in one
 //!   place: the last step of `compareSymbolsWorker` gives an id to a symbol
-//!   that has none. A merge does not do that: it gives up
+//!   that has none. A merge does not do that. It gives up
 //!   (`TypeOrder::needs_id`), and Go's sort runs.
 //! - The steps are transitive but in two places: two files with one index in
 //!   `compareNodes`, and an instantiation expression type against another
@@ -18,20 +18,20 @@
 //! - Two types that are equal in the steps before such a place have only
 //!   such types between them in the sorted list. All neighbors in the list
 //!   were compared: by this merge, or by the sort that made their run. So if
-//!   no compare gave up, no pair of the list reaches such a place: the order
-//!   is a strict total order, and there is one sorted list.
+//!   no compare gave up, no pair of the list reaches such a place. Then the
+//!   order is a strict total order, and there is one sorted list.
 
 use crate::checker::utilities_p1::get_sort_order_flags;
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::cell::Cell;
 
-/// What the compares of types of a checker met.
+/// What the compares of the types and symbols of a checker met.
 #[derive(Debug, Default)]
 pub(crate) struct TypeOrder {
-    /// A merge is running: a compare must not give a symbol an id.
+    /// A merge or a sort is running that must not give a symbol an id.
     pub(crate) merging: Cell<bool>,
-    /// A compare of this merge needs a symbol id.
+    /// A compare of it needs a symbol id, so its result is not valid.
     pub(crate) needs_id: Cell<bool>,
     /// A compare was at a place where Go's order is not transitive.
     pub(crate) not_transitive: Cell<bool>,
@@ -41,120 +41,79 @@ pub(crate) struct TypeOrder {
 /// looks at each member.
 pub(crate) const INCLUDES_FRESH_LITERAL: TypeFlags = TypeFlags::RESERVED3;
 
-/// Sorted runs in one list. `starts` has the start of each run but the first.
-#[derive(Default)]
-struct Runs {
-    types: TypeSet,
-    starts: SmallVec<[usize; 8]>,
-}
-
 impl Checker {
-    /// The members of `source_types` as Go `addTypesToUnion` gives them, or
-    /// `None` when only Go's sort can tell the order (see the file comment).
-    pub(crate) fn merge_types_of_union(
-        &self,
-        source_types: &[TypeId],
-    ) -> Option<(TypeSet, TypeFlags)> {
+    /// Sorts `types` and removes the repeated types, as Go `addTypesToUnion`
+    /// does at its end. `unions` has the places in `types` (start and end)
+    /// of the members of a union. False when only Go's sort can tell the
+    /// order; then `types` did not change.
+    pub(crate) fn merge_sorted_runs(&self, types: &mut TypeSet, unions: &[(usize, usize)]) -> bool {
         let order = &self.type_order;
         if order.not_transitive.get() {
-            return None;
+            return false;
         }
         order.merging.set(true);
-        let result = self.merge_runs(source_types);
+        let merged = self.merge_runs(types, unions);
         order.merging.set(false);
         if order.needs_id.replace(false) || order.not_transitive.get() {
+            return false;
+        }
+        if let Some(merged) = merged {
+            *types = merged;
+        }
+        true
+    }
+
+    /// The merged list, or `None` when `types` is one run.
+    fn merge_runs(&self, types: &[TypeId], unions: &[(usize, usize)]) -> Option<TypeSet> {
+        // The start of each run but the first.
+        let mut starts: SmallVec<[usize; 16]> = SmallVec::new();
+        let mut repeats = false;
+        let mut unions = unions.iter().peekable();
+        let mut i = 0;
+        while i < types.len() {
+            if i > 0 {
+                let c = self.order_of_types(types[i - 1], types[i]);
+                repeats |= c == 0;
+                if c > 0 {
+                    starts.push(i);
+                }
+            }
+            i = unions.next_if(|u| u.0 == i).map_or(i + 1, |u| u.1);
+        }
+        if starts.is_empty() && !repeats {
             return None;
         }
-        Some(result)
-    }
-
-    fn merge_runs(&self, source_types: &[TypeId]) -> (TypeSet, TypeFlags) {
-        let mut runs = Runs {
-            types: TypeSet::with_capacity(source_types.len()),
-            starts: SmallVec::new(),
-        };
-        let mut includes = TypeFlags::NONE;
-        let mut last_type = TypeId::NIL;
-        for &t in source_types {
-            if t == last_type {
-                continue;
-            }
-            last_type = t;
-            if t.flags().intersects(TypeFlags::UNION) {
-                if t.alias().is_some() || t.origin().is_some() {
-                    includes |= TypeFlags::UNION;
+        let mut list = TypeSet::new();
+        // Each round merges each two runs that are neighbors.
+        while !starts.is_empty() {
+            let from = if list.is_empty() { types } else { &list };
+            let mut merged = TypeSet::with_capacity(from.len());
+            let mut new_starts = SmallVec::new();
+            let mut start = 0;
+            let mut ends = starts.iter().copied().chain([from.len()]);
+            while let Some(middle) = ends.next() {
+                if start > 0 {
+                    new_starts.push(merged.len());
                 }
-                let members = t.types();
-                let added = self.member_includes_of_union(t);
-                if !added.intersects(TypeFlags::NEVER)
-                    && (self.strict_null_checks || !added.intersects(TypeFlags::NULLABLE))
-                {
-                    includes |= added;
-                    self.append_run(&mut runs, &members);
-                } else {
-                    for &s in &members {
-                        self.append_type(&mut runs, &mut includes, s);
-                    }
-                }
-            } else {
-                self.append_type(&mut runs, &mut includes, t);
+                let end = ends.next().unwrap_or(middle);
+                self.merge_two_runs(&from[start..middle], &from[middle..end], &mut merged);
+                start = end;
             }
+            list = merged;
+            starts = new_starts;
         }
-        while !runs.starts.is_empty() {
-            runs = self.merge_neighbors(&runs);
-        }
-        (runs.types, includes)
-    }
-
-    /// Adds one type that is not a union.
-    // Go: checker/checker.go:26364 addType
-    fn append_type(&self, runs: &mut Runs, includes: &mut TypeFlags, t: TypeId) {
-        // We ignore 'never' types in unions
-        if t.flags().intersects(TypeFlags::NEVER) {
-            return;
-        }
-        *includes |= self.includes_of_type(t);
-        if self.strict_null_checks || !t.flags().intersects(TypeFlags::NULLABLE) {
-            self.append_run(runs, &[t]);
-        }
-    }
-
-    /// Adds a sorted list. It continues the last run when it sorts after it.
-    fn append_run(&self, runs: &mut Runs, run: &[TypeId]) {
-        let mut run = run;
-        if let Some(&last) = runs.types.last() {
-            if last == run[0] {
-                run = &run[1..];
-            } else if self.type_order_of(last, run[0]) > 0 {
-                runs.starts.push(runs.types.len());
+        if repeats {
+            if list.is_empty() {
+                list.extend_from_slice(types);
             }
+            list.dedup();
         }
-        runs.types.extend_from_slice(run);
-    }
-
-    /// Merges each two runs that are neighbors.
-    fn merge_neighbors(&self, runs: &Runs) -> Runs {
-        let mut merged = Runs {
-            types: TypeSet::with_capacity(runs.types.len()),
-            starts: SmallVec::new(),
-        };
-        let mut start = 0;
-        let mut ends = runs.starts.iter().copied().chain([runs.types.len()]);
-        while let Some(middle) = ends.next() {
-            if start > 0 {
-                merged.starts.push(merged.types.len());
-            }
-            let first = &runs.types[start..middle];
-            let end = ends.next().unwrap_or(middle);
-            self.merge_two(first, &runs.types[middle..end], &mut merged.types);
-            start = end;
-        }
-        merged
+        Some(list)
     }
 
     /// Adds the merge of two sorted lists to `out`. A type of both lists
-    /// comes once.
-    fn merge_two(&self, a: &[TypeId], b: &[TypeId], out: &mut TypeSet) {
+    /// comes once. The last type of `a` sorts after the first type of `b`.
+    fn merge_two_runs(&self, a: &[TypeId], b: &[TypeId], out: &mut TypeSet) {
         let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
         if short.len() * 8 <= long.len() {
             // A search for each type of the short list needs fewer compares.
@@ -169,27 +128,26 @@ impl Checker {
             return;
         }
         let (mut i, mut j) = (0, 0);
+        if a.len() == 1 {
+            out.push(b[0]);
+            j = 1;
+        }
         while i < a.len() && j < b.len() {
-            let (x, y) = (a[i], b[j]);
-            if x == y {
-                i += 1;
-                j += 1;
-                out.push(x);
-            } else if self.type_order_of(x, y) < 0 {
-                i += 1;
-                out.push(x);
-            } else {
-                j += 1;
-                out.push(y);
-            }
+            let c = self.order_of_types(a[i], b[j]);
+            out.push(if c > 0 { b[j] } else { a[i] });
+            i += usize::from(c <= 0);
+            j += usize::from(c >= 0);
         }
         out.extend_from_slice(&a[i..]);
         out.extend_from_slice(&b[j..]);
     }
 
-    /// `compare_types` of two different types. The flags tell most answers.
+    /// `compare_types`. The flags tell most answers without a call.
     #[inline]
-    fn type_order_of(&self, t1: TypeId, t2: TypeId) -> i32 {
+    pub(crate) fn order_of_types(&self, t1: TypeId, t2: TypeId) -> i32 {
+        if t1 == t2 {
+            return 0;
+        }
         let (f1, f2) = (get_sort_order_flags(t1), get_sort_order_flags(t2));
         if f1 != f2 {
             return if f1 < f2 { -1 } else { 1 };
@@ -197,22 +155,22 @@ impl Checker {
         self.compare_types(t1, t2)
     }
 
-    /// The flags that the members of a union add to `includes`, kept in the
-    /// union.
-    fn member_includes_of_union(&self, union: TypeId) -> TypeFlags {
+    /// The flags that the members of a union add to `includes` in Go
+    /// `addTypesToUnion`. The union keeps them.
+    pub(crate) fn includes_of_union_members(&self, union: TypeId) -> TypeFlags {
         let mut includes = union.member_includes();
         if includes == TypeFlags::NONE {
             for t in union.types() {
-                includes |= self.includes_of_type(t);
+                includes |= self.includes_of_union_member(t);
             }
             union.set_member_includes(includes);
         }
         includes
     }
 
-    /// What Go `addType` adds to `includes` for `t`, and
+    /// The flags that `t` adds to `includes` in Go `addTypesToUnion`, and
     /// `INCLUDES_FRESH_LITERAL`.
-    fn includes_of_type(&self, t: TypeId) -> TypeFlags {
+    pub(crate) fn includes_of_union_member(&self, t: TypeId) -> TypeFlags {
         let flags = t.flags();
         let object_flags = t.object_flags();
         let mut includes = flags & TypeFlags::INCLUDES_MASK;

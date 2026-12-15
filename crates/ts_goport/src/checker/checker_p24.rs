@@ -2,7 +2,7 @@
 //! intersection properties, apparent and reduced types, type arguments and
 //! defaults, named members, and the core of type instantiation.
 
-use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
+use crate::checker::utilities_p1::NO_SYMBOL_ORDER;
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::sync::OnceLock;
@@ -40,11 +40,11 @@ pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 pub(crate) struct NamedMembersScratch {
     /// Candidate members, then the sorted result.
     symbols: Vec<SymbolId>,
-    /// Sort keys: contained members first when the container is a class or
-    /// interface, else all members.
-    keys: Vec<SymbolSortKey>,
-    /// Sort keys of the members that are not contained.
-    other_keys: Vec<SymbolSortKey>,
+    /// Members with their `symbol_order`: contained members first when the
+    /// container is a class or interface, else all members.
+    keys: Vec<(u64, SymbolId)>,
+    /// The members that are not contained.
+    other_keys: Vec<(u64, SymbolId)>,
     /// Ranges of the container's declarations, read once per call.
     container_ranges: Vec<TextRange>,
 }
@@ -1572,7 +1572,7 @@ impl Checker {
             if !self.symbol_is_value(symbol) {
                 continue;
             }
-            let key = self.symbol_sort_key(symbol, &mut last_file);
+            let key = (self.symbol_order(symbol, &mut last_file), symbol);
             if is_class_or_interface_container
                 && !self.is_declaration_contained_in(symbol, container_ranges)
             {
@@ -1587,10 +1587,10 @@ impl Checker {
             0
         };
         keys.append(other_keys);
-        self.sort_symbol_sort_keys(&mut keys[..contained_count]);
-        self.sort_symbol_sort_keys(&mut keys[contained_count..]);
+        self.sort_ordered_symbols(&mut keys[..contained_count]);
+        self.sort_ordered_symbols(&mut keys[contained_count..]);
         candidates.clear();
-        candidates.extend(keys.iter().map(|key| key.symbol));
+        candidates.extend(keys.iter().map(|key| key.1));
         let result = self.list(candidates.as_slice());
         self.named_members_scratch = scratch;
         result
@@ -1605,7 +1605,7 @@ impl Checker {
     // member, so each position of every such table has the same
     // `get_named_members` inputs, except the symbol id. When no member is an
     // alias (then `symbol_is_value` reads only the flags) and each sorted part
-    // is in strictly increasing sort order (`SymbolSortKey::order`: the
+    // is in strictly increasing sort order (`symbol_order`: the
     // packed declaration position, or for a member with no declaration the
     // name prefix; then the sort compares only those orders: no name text
     // and no `get_symbol_id`), every such table gives the same result
@@ -1682,8 +1682,8 @@ impl Checker {
         for &symbol in result {
             let contained = !is_class_or_interface_container
                 || self.is_declaration_contained_in(symbol, &container_ranges);
-            let order = self.symbol_sort_key(symbol, &mut last_file).order;
-            if order == NO_SORT_ORDER {
+            let order = self.symbol_order(symbol, &mut last_file);
+            if order == NO_SYMBOL_ORDER {
                 return None;
             }
             match previous {
