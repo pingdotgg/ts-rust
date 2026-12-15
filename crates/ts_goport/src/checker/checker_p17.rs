@@ -350,13 +350,13 @@ impl Checker {
         // resolution mode comes from `location` (`resolve_external_module`).
         // Not before all augmentations are merged: `declare module "a.vue"`
         // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
-        // The kept symbol is a merged one: `get_merged_symbol` can go one step
-        // too far.
-        let keep = import_attributes_type.is_nil() && self.names_are_final();
-        if keep
-            && let Some(&(from, module)) =
+        // And not after a later merge: `module` is what the symbol of the file
+        // was merged into, and a second lookup could go one merge too far.
+        if import_attributes_type.is_nil()
+            && let Some(&(from, module, merges)) =
                 self.resolved_specifiers.get(&module_reference_expression)
             && from == location
+            && merges == self.merge_version
         {
             return module;
         }
@@ -375,12 +375,15 @@ impl Checker {
             import_attributes_type,
         );
         if module.is_some()
-            && keep
             && !ignore_errors
+            && import_attributes_type.is_nil()
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
+            && self.globals_complete
         {
-            self.resolved_specifiers
-                .insert(module_reference_expression, (location, module));
+            self.resolved_specifiers.insert(
+                module_reference_expression,
+                (location, module, self.merge_version),
+            );
         }
         module
     }

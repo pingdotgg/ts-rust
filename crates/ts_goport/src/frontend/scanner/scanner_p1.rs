@@ -1112,9 +1112,9 @@ impl<'a> Scanner<'a> {
 
     /// The first two bytes of the next token, for a look-ahead that they
     /// answer. The first one is 0 when only a scan can tell the token: at a
-    /// comment, an escape, a byte that is not ASCII, two bytes that can start
-    /// a conflict marker, a `*` in JSDoc (no token at the start of a line) or
-    /// the end.
+    /// `/` (it can start a comment), an escape, a byte that is not ASCII, two
+    /// bytes that can start a conflict marker, a `*` in JSDoc (no token at the
+    /// start of a line) or the end.
     // PERF: no token is read two times and no state is saved.
     #[inline]
     pub(crate) fn peek(&self) -> [u8; 2] {
@@ -2208,6 +2208,57 @@ mod tests {
             .iter()
             .find(|&&(t, _)| t == text)
             .map_or(SyntaxKind::Unknown, |&(_, kind)| kind)
+    }
+
+    /// `peek` and `peek_after_name` give the first two bytes of the token that
+    /// `scan` reads, or 0 as the first one. Only a scan goes past a comment,
+    /// the `*` of a JSDoc line and a conflict marker.
+    #[test]
+    fn peek_gives_the_token_that_scan_reads() {
+        let blanks = [
+            "",
+            " ",
+            "\n",
+            "\r\n\t",
+            "/**/",
+            " // x\n",
+            "\n * ",
+            "\n*",
+            "\u{a0}",
+            "\u{2028}",
+            "\n<<<<<<< a\n",
+            "\n=======\n",
+            "\n||||||| a\n",
+            "\n>>>>>>> a\n",
+        ];
+        let tokens = [
+            "x", "import", "[", "-1", "#x", "?.", "'s'", "*", "*/", "/", "<", "<<", "=>", "==",
+            "|", "||", ">", ">>", "\\u0061", "\u{e9}", "",
+        ];
+        let mut answers = 0;
+        for js_doc in [false, true] {
+            for blank in blanks {
+                for first in tokens {
+                    for second in tokens {
+                        let text = format!("({blank}{first}{blank}{second}");
+                        let mut s = new_scanner();
+                        s.set_text(&text);
+                        s.set_skip_js_doc_leading_asterisks(js_doc);
+                        s.scan();
+                        for peeked in [s.peek(), s.peek_after_name()] {
+                            s.scan();
+                            if peeked[0] != 0 {
+                                let mut bytes = text[s.token_start() as usize..].bytes();
+                                let scanned = [(); 2].map(|()| bytes.next().unwrap_or(0));
+                                assert_eq!(peeked, scanned, "{text:?} {js_doc}");
+                                answers += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(answers > 1500, "{answers}");
     }
 
     // `text_to_keyword` is a hand-written match. Every keyword and some near
