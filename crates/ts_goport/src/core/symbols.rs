@@ -562,15 +562,6 @@ impl SymbolId {
         ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), 32))
     }
 
-    /// `publish_go_id` and `publish_links_state` in one step. False when the
-    /// symbol has an id or a checker has its links: then nothing changes.
-    // PERF: one compare-and-swap in place of two.
-    #[must_use]
-    pub fn publish_id_and_links(self, id: u32, state: u32) -> bool {
-        let both = u64::from(id) | u64::from(state) << 32;
-        goport_cell::heap::raw::swap64(self.bits(), 32, 0, both) == 0
-    }
-
     /// Go `symbol != nil`, as an `Option`.
     #[inline(always)]
     #[must_use]
