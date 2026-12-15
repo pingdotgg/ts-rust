@@ -1118,6 +1118,39 @@ impl Checker {
         }
     }
 
+    /// As `finish`, where Go keeps the value that a computation inside of this
+    /// one gave to the slot (`if links.x == nil { links.x = t }`). A value of
+    /// another thread is not that: then this computation is lost.
+    #[inline(always)]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn finish_first<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        let inner = if self.shares() {
+            self.inner_value(slot)
+        } else {
+            self.get(slot)
+        };
+        if inner.to_bits() != 0 {
+            self.end(frame);
+            return inner;
+        }
+        self.finish(frame, slot, value)
+    }
+
+    /// The private value of a slot that is not final, or nil.
+    #[inline(never)]
+    fn inner_value<S: Slot>(&self, slot: S) -> S::Value {
+        let values = &self.frames.values;
+        if values.may_have(slot.code()) && self.settled(slot).to_bits() == 0 {
+            return S::Value::from_bits(values.get(slot.code()));
+        }
+        S::Value::from_bits(0)
+    }
+
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         let has_value = value.to_bits() != 0;
@@ -1270,6 +1303,12 @@ impl Checker {
     #[inline]
     pub(crate) fn show_record<S: Slot>(&mut self, slot: S, value: S::Value, record: u32) {
         self.set_unfinished(slot, value);
+        self.open_record(record);
+    }
+
+    /// As `open_part`, for `show_record`.
+    #[inline]
+    pub(crate) fn open_record(&mut self, record: u32) {
         if !self.has_frames() {
             self.infer_memo.open_record(record);
         }
@@ -1786,6 +1825,17 @@ impl Checker {
     #[inline]
     pub(crate) fn set_unfinished_cycle<S: Slot>(&mut self, slot: S, value: S::Value) {
         self.set_mark(slot, value, true);
+    }
+
+    /// True when the slot still has the value that the running computation gave
+    /// it with `set_unfinished_cycle`: nobody has asked again. This read is
+    /// no cycle.
+    #[inline]
+    pub(crate) fn has_mark<S: Slot>(&self, slot: S, value: S::Value) -> bool {
+        if self.shares() {
+            return self.frames.values.peek(slot.code()) == value.to_bits();
+        }
+        self.get(slot).to_bits() == value.to_bits()
     }
 
     #[inline(always)]

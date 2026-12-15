@@ -660,6 +660,13 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.get_own(code)
     }
 
+    /// As `get`, for the computation that made the value: it depends on
+    /// nothing.
+    #[must_use]
+    pub fn peek(&self, code: u64) -> u32 {
+        self.find(code).map_or(0, |at| self.privates[at].value)
+    }
+
     /// The value of `keep_own`, or 0.
     #[must_use]
     pub fn get_own(&self, code: u64) -> u32 {
