@@ -24,7 +24,7 @@
 //! keeps few of them.
 
 // PERF: the tables are read-only data, so they use thin pointers: a `Field`
-// is 24 bytes and a `Shape` 32 bytes (12 and 16 on wasm32).
+// is 24 bytes and a `Shape` 40 bytes (12 and 24 on wasm32).
 #![allow(clippy::cast_possible_truncation)]
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
@@ -66,7 +66,15 @@ pub trait Custom<F: Format> {
     const NAME: &'static str;
     /// The type of the values in this one, for a container.
     const INNER: Option<ShapeRef<F>> = None;
+    /// Writes the text of the value.
+    ///
+    /// # Errors
+    /// The value has no text form.
     fn write(&self, out: &mut F::Out) -> Result<(), F::Error>;
+    /// Reads a text into the value.
+    ///
+    /// # Errors
+    /// The text is not one of this type.
     fn read(&mut self, _input: &mut F::In<'_>) -> Result<(), F::Error> {
         unreachable!("{} is never read", Self::NAME)
     }
@@ -75,6 +83,7 @@ pub trait Custom<F: Format> {
     }
     /// The clone that the shape makes. A container can use the shape of its
     /// items here, so that it needs less code.
+    #[must_use]
     fn copy(&self) -> Self
     where
         Self: Clone,
@@ -89,6 +98,8 @@ pub struct Shape<F: Format> {
     align: u8,
     /// The bytes of the type name at `name`.
     name_len: u8,
+    /// PERF: a value of numbers owns nothing, so `drop_at` does not look at it.
+    needs_drop: bool,
     kind: Kind<F>,
 }
 
@@ -235,9 +246,15 @@ impl<F: Format> CustomFns<F> {
 }
 
 impl<F: Format> Field<F> {
+    /// The name is printable ASCII with no quote and no backslash, so that a
+    /// format can write it with no look at its bytes.
+    ///
     /// # Safety
     /// `offset` is the offset of a field whose type has the shape `shape`.
     /// Only `shape_struct!` calls it.
+    ///
+    /// # Panics
+    /// Only while it compiles: the name or the offset does not fit.
     #[allow(unsafe_code)]
     #[must_use]
     pub const unsafe fn new(
@@ -247,6 +264,14 @@ impl<F: Format> Field<F> {
         flags: u8,
     ) -> Field<F> {
         assert!(offset <= u16::MAX as usize, "a struct is too large");
+        let mut rest = name.as_bytes();
+        while let [b, after @ ..] = rest {
+            assert!(
+                matches!(*b, b' '..=b'~') && *b != b'"' && *b != b'\\',
+                "a name needs an escape"
+            );
+            rest = after;
+        }
         Field {
             name: Name::new(name),
             shape,
@@ -308,6 +333,7 @@ impl<F: Format> Shape<F> {
             size: size_of::<T>() as u32,
             align: align_of::<T>() as u8,
             name_len: name.len() as u8,
+            needs_drop: std::mem::needs_drop::<T>(),
             kind,
         }
     }
@@ -328,6 +354,9 @@ impl<F: Format> Shape<F> {
     /// # Safety
     /// The first and only field of `T` has the shape `inner`, at offset 0.
     /// Only `shape_newtype!` calls it.
+    ///
+    /// # Panics
+    /// Only while it compiles: `inner` is not a number, a bool or a string.
     #[allow(unsafe_code)]
     #[must_use]
     pub const unsafe fn of_newtype<T>(name: &'static str, inner: ShapeRef<F>) -> Shape<F> {
@@ -619,6 +648,9 @@ impl<F: Format> Shape<F> {
     /// Frees what the value at `p` owns, as `drop_in_place`.
     #[allow(unsafe_code)]
     unsafe fn drop_at(&self, p: Raw) {
+        if !self.needs_drop {
+            return;
+        }
         // SAFETY: `p` is a value of this shape that nobody uses after this.
         unsafe {
             match &self.kind {
@@ -637,8 +669,10 @@ impl<F: Format> Shape<F> {
                 }
                 Kind::List { item, parts, .. } => {
                     let v = parts(p);
-                    for i in 0..v.len {
-                        item.drop_at(v.data.add(i * item.size as usize));
+                    if item.needs_drop {
+                        for i in 0..v.len {
+                            item.drop_at(v.data.add(i * item.size as usize));
+                        }
                     }
                     v.free(item);
                 }
@@ -862,13 +896,24 @@ impl<'a, F: Format> Ref<'a, F> {
         self.shape
     }
 
-    #[allow(unsafe_code)]
+    // PERF: inlined, so that the match of the caller on the parts is one with
+    // the match on the kind.
+    #[allow(unsafe_code, clippy::inline_always)]
+    #[inline(always)]
     #[must_use]
     pub fn view(self) -> View<'a, F> {
-        let Ref { p, shape, life } = self;
+        let Ref {
+            mut p,
+            mut shape,
+            life,
+        } = self;
         // SAFETY: `p` is a value of the type that `shape` describes, shared
         // for `'a`. `get` and `parts` only read it.
         unsafe {
+            while let Kind::Box(inner) = &shape.kind {
+                p = p.cast::<Raw>().read();
+                shape = inner.get();
+            }
             match &shape.kind {
                 Kind::Bool(_) => View::Bool(p.cast().read()),
                 Kind::Int(_) => View::Int(if shape.size == 4 {
@@ -895,12 +940,7 @@ impl<'a, F: Format> Ref<'a, F> {
                     item,
                     life,
                 }),
-                Kind::Box(inner) => Ref {
-                    p: p.cast::<Raw>().read(),
-                    shape: inner,
-                    life,
-                }
-                .view(),
+                Kind::Box(_) => unreachable!("the loop took the value out of the box"),
                 Kind::Custom(_, fns) => View::Custom(CustomRef { p, fns, life }),
             }
         }
@@ -915,6 +955,7 @@ impl<'a, F: Format> StructRef<'a, F> {
 
     /// The fields in the order of the declaration.
     #[allow(unsafe_code)]
+    #[must_use]
     pub fn fields(
         &self,
     ) -> impl ExactSizeIterator<Item = (&'static Field<F>, Ref<'a, F>)> + use<'a, F> {
@@ -935,7 +976,13 @@ impl<'a, F: Format> StructRef<'a, F> {
 }
 
 impl<'a, F: Format> ListRef<'a, F> {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.parts.len == 0
+    }
+
     #[allow(unsafe_code)]
+    #[must_use]
     pub fn items(&self) -> impl ExactSizeIterator<Item = Ref<'a, F>> + use<'a, F> {
         let (data, item) = (self.parts.data, self.item);
         (0..self.parts.len).map(move |i| Ref {
@@ -948,6 +995,10 @@ impl<'a, F: Format> ListRef<'a, F> {
 }
 
 impl<F: Format> CustomRef<'_, F> {
+    /// [`Custom::write`] of the value.
+    ///
+    /// # Errors
+    /// As the method.
     #[allow(unsafe_code)]
     pub fn write(&self, out: &mut F::Out) -> Result<(), F::Error> {
         // SAFETY: `fns` are the functions of the type of the value at `p`.
@@ -1220,6 +1271,10 @@ impl<F: Format> ListMut<'_, F> {
 }
 
 impl<F: Format> CustomMut<'_, F> {
+    /// [`Custom::read`] of the value.
+    ///
+    /// # Errors
+    /// As the method.
     #[allow(unsafe_code)]
     pub fn read(self, input: &mut F::In<'_>) -> Result<(), F::Error> {
         // SAFETY: `fns` are the functions of the type of the value at `p`.
@@ -1400,6 +1455,23 @@ pub fn clone_shaped<F: Format, T: Shaped<F>>(value: &T) -> T {
 ///
 /// `shape_struct!(Json, Position, "Position", &RULES, { line: ("line" 0),
 /// character: ("character" 0) });`
+///
+/// The expressions of the caller are outside the `unsafe` blocks of the
+/// macros, so they cannot do an unsafe operation:
+///
+/// ```compile_fail,E0133
+/// # use goport_cell::shape::{Format, Shaped};
+/// # enum Text {}
+/// # impl Format for Text {
+/// #     type Out = String;
+/// #     type In<'a> = &'a str;
+/// #     type Error = ();
+/// #     type Rules = ();
+/// #     type Any = String;
+/// # }
+/// struct Id(String);
+/// goport_cell::shape_newtype!(Text, Id, std::str::from_utf8_unchecked(b"Id"));
+/// ```
 #[macro_export]
 macro_rules! shape_struct {
     ($format:ty, $ty:ty, $name:expr, $rules:expr, { $($field:tt : $form:tt),* $(,)? }) => {
@@ -1416,32 +1488,36 @@ macro_rules! shape_struct {
                         &[$($crate::shape_struct!(@field $ty, $field, $form)),*],
                         $rules,
                     );
-                static SHAPE: $crate::shape::Shape<$format> =
-                    unsafe { $crate::shape::Shape::of_struct::<$ty>($name, &FIELDS) };
+                static SHAPE: $crate::shape::Shape<$format> = {
+                    const __NAME: &str = $name;
+                    unsafe { $crate::shape::Shape::of_struct::<$ty>(__NAME, &FIELDS) }
+                };
                 $crate::shape::ShapeRef::new(&SHAPE)
             };
         }
     };
-    (@field $ty:ty, $field:tt, (opaque $flags:expr)) => {
+    (@field $ty:ty, $field:tt, (opaque $flags:expr)) => {{
+        const __FLAGS: u8 = $flags;
         unsafe {
             $crate::shape::Field::new(
                 "",
                 ::std::mem::offset_of!($ty, $field),
                 $crate::shape::opaque_shape_of_field(|v: &$ty| &v.$field),
-                $flags,
+                __FLAGS,
             )
         }
-    };
-    (@field $ty:ty, $field:tt, ($text:literal $flags:expr)) => {
+    }};
+    (@field $ty:ty, $field:tt, ($text:literal $flags:expr)) => {{
+        const __FLAGS: u8 = $flags;
         unsafe {
             $crate::shape::Field::new(
                 $text,
                 ::std::mem::offset_of!($ty, $field),
                 $crate::shape::shape_of_field(|v: &$ty| &v.$field),
-                $flags,
+                __FLAGS,
             )
         }
-    };
+    }};
 }
 
 /// Implements [`Shaped`] for `struct Name(pub Inner)`, where `Inner` is a
@@ -1457,12 +1533,15 @@ macro_rules! shape_newtype {
                     type Same<T> = T;
                     let Same::<$ty> { 0: _ } = v;
                 };
-                static SHAPE: $crate::shape::Shape<$format> = unsafe {
+                static SHAPE: $crate::shape::Shape<$format> = {
+                    const __NAME: &str = $name;
                     assert!(::std::mem::offset_of!($ty, 0) == 0);
-                    $crate::shape::Shape::of_newtype::<$ty>(
-                        $name,
-                        $crate::shape::shape_of_field(|v: &$ty| &v.0),
-                    )
+                    unsafe {
+                        $crate::shape::Shape::of_newtype::<$ty>(
+                            __NAME,
+                            $crate::shape::shape_of_field(|v: &$ty| &v.0),
+                        )
+                    }
                 };
                 $crate::shape::ShapeRef::new(&SHAPE)
             };

@@ -65,7 +65,7 @@ impl LanguageService {
             trigger_character,
             false, /*includeSymbols*/
         )?;
-        let mut completion_list = CompletionList::to_lsp(completion_list_internal.as_ref());
+        let mut completion_list = CompletionList::to_lsp(completion_list_internal);
         // EFFECT HOOK (Effect-TS/tsgo patch 022): Allow Effect to add or modify completion items.
         // PORT: Go passes the list's item slice and sets the list's items to a
         // non-empty result. The hook here takes the items and gives them back;
@@ -595,22 +595,16 @@ go_enum!(GlobalsSearch, i32 {
 impl CompletionList {
     // Go: ls/completions.go:384 (*CompletionList).toLSP
     // PORT: a nil receiver is `None` (the lsproto `resolve` rule). Go shares
-    // the item pointers; the items are cloned.
-    pub fn to_lsp(l: Option<&CompletionList>) -> Option<lsproto::CompletionList> {
-        let Some(l) = l else {
-            return None;
-        };
-        let mut items: Vec<lsproto::CompletionItem> = Vec::with_capacity(l.items.len());
-        for entry in &l.items {
-            // PORT: Go skips nil entries and nil embedded items; a Rust
-            // `CompletionItem` always holds its item.
-            items.push(entry.completion_item.clone());
-        }
+    // the item pointers; the items move.
+    pub fn to_lsp(l: Option<CompletionList>) -> Option<lsproto::CompletionList> {
+        let l = l?;
         Some(lsproto::CompletionList {
             is_incomplete: l.is_incomplete,
-            item_defaults: l.item_defaults.clone(),
-            apply_kind: l.apply_kind.clone(),
-            items,
+            item_defaults: l.item_defaults,
+            apply_kind: l.apply_kind,
+            // PORT: Go skips nil entries and nil embedded items; a Rust
+            // `CompletionItem` always holds its item.
+            items: l.items.into_iter().map(|e| e.completion_item).collect(),
         })
     }
 }
