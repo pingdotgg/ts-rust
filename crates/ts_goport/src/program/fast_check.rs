@@ -135,19 +135,26 @@ fn next_random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The files for the workers of a store. The heavy ones are first, so that
-/// none of them starts late.
-fn one_queue(mut files: Vec<usize>, weights: &[u64]) -> VecDeque<usize> {
-    files.sort_by_key(|&file| (Reverse(weights[file]), file));
-    match crate::fast_mode::store_order().as_deref() {
-        None => {}
-        Some("rev") => files.reverse(),
-        Some(seed) => {
-            let mut random = seed.parse().expect("rev or a seed");
-            files.sort_by_cached_key(|_| next_random(&mut random));
-        }
+/// The positions of `files` for the workers of a store. The heavy files are
+/// first, so that none of them starts late.
+fn one_queue(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> VecDeque<usize> {
+    queue.sort_by_key(|&i| (Reverse(weights[i]), i));
+    let order = crate::fast_mode::store_order();
+    if order == "rev" {
+        queue.reverse();
+    } else if let Some(list) = order.strip_prefix('@') {
+        let list = std::fs::read_to_string(list).expect("a list of files");
+        let place = |i: usize| {
+            let file = source_file_info(files[i]);
+            list.lines().position(|line| line == file.file_name())
+        };
+        queue.retain(|&i| place(i).is_some());
+        queue.sort_by_cached_key(|&i| place(i));
+    } else if !order.is_empty() {
+        let mut random = order.parse().expect("a seed");
+        queue.sort_by_cached_key(|_| next_random(&mut random));
     }
-    files.into()
+    queue.into()
 }
 
 /// The errors of a cycle or of a limit. A checker reports a cycle where it
@@ -250,7 +257,14 @@ impl Pass {
             .map(|(queue, &kept)| checked(&queue[..kept]).len())
             .collect();
         if workers {
-            queues = vec![one_queue(queues.into_iter().flatten().collect(), &weights)];
+            let queue = one_queue(queues.into_iter().flatten().collect(), &files, &weights);
+            // A test can leave files out.
+            open = queue.len();
+            results = vec![Some(Vec::new()); files.len()];
+            for &i in &queue {
+                results[i] = None;
+            }
+            queues = vec![queue];
             kept = vec![0];
         }
         Pass {
