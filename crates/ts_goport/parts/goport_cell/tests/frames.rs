@@ -532,18 +532,20 @@ impl Thread<'_> {
             let statement = self.frames.begin_statement(self.keep);
             self.context = self.frames.now();
             let seen: Vec<_> = asks.iter().map(|&i| self.ask(i)).collect();
-            let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
-            self.count.mixed += u32::from(mixed != usize::MAX);
-            let good = match self.frames.end_statement(statement, mixed) {
-                Ended::Final => true,
-                Ended::Group(group) => {
-                    let won = self.publish(&group.values);
-                    if !won {
-                        self.frames.lose_group(&group);
+            let good = self.frames.end_quiet_statement(&statement) || {
+                let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
+                self.count.mixed += u32::from(mixed != usize::MAX);
+                match self.frames.end_statement(statement, mixed) {
+                    Ended::Final => true,
+                    Ended::Group(group) => {
+                        let won = self.publish(&group.values);
+                        if !won {
+                            self.frames.lose_group(&group);
+                        }
+                        won
                     }
-                    won
+                    Ended::Lost => false,
                 }
-                Ended::Lost => false,
             };
             // A time means nothing after the statement.
             self.lose_memos();
