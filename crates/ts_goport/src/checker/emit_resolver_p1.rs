@@ -222,14 +222,13 @@ impl EmitResolver {
         // The Go call gives the symbol its global id, so it is made too (`get_symbol_id`).
         let mut visited: FxHashSet<SymbolId> = FxHashSet::default(); // guard against circular imports
         while export_symbol.is_some() {
-            get_symbol_id(&c.symbols, export_symbol);
+            get_symbol_id(export_symbol);
             if !visited.insert(export_symbol) {
                 break;
             }
 
             let mut next_symbol = SymbolId::NIL;
-            let declarations = c.sym(export_symbol).declarations.clone();
-            for declaration in declarations {
+            for declaration in export_symbol.declarations() {
                 c.emit_resolver_links
                     .declaration_links
                     .get(declaration)
@@ -446,10 +445,7 @@ impl Checker {
         );
 
         if symbol.is_some()
-            && self
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::TYPE_PARAMETER)
+            && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER)
             && meaning.intersects(SymbolFlags::TYPE)
         {
             return SymbolAccessibilityResult {
@@ -520,9 +516,7 @@ impl Checker {
                 }
             };
 
-        let symbol_flags = self.sym(symbol).flags;
-        let declarations = self.sym(symbol).declarations.clone();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if is_identifier(declaration) {
                 continue;
             }
@@ -553,7 +547,7 @@ impl Checker {
                     continue;
                 }
                 if is_binding_element(declaration) {
-                    if symbol_flags.intersects(SymbolFlags::ALIAS)
+                    if symbol.flags().intersects(SymbolFlags::ALIAS)
                         && is_in_js_file(declaration)
                         && declaration.parent().is_some()
                         && declaration.parent().parent().is_some() // exported import-like top-level JS require statement
@@ -571,7 +565,10 @@ impl Checker {
                         );
                         continue;
                     }
-                    if symbol_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE) {
+                    if symbol
+                        .flags()
+                        .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
+                    {
                         let root_declaration = walk_up_binding_elements_and_patterns(declaration);
                         if is_parameter_declaration(root_declaration) {
                             return None;
@@ -623,7 +620,7 @@ impl Checker {
                 }
                 let t = self.get_type_of_symbol(symbol);
                 let _ = self.mapped_symbol_links.has(symbol);
-                let flags = self.sym(symbol).flags;
+                let flags = symbol.flags();
                 flags.intersects(SymbolFlags::PROPERTY)
                     && flags.intersects(SymbolFlags::OPTIONAL)
                     && is_optional_declaration(declaration)
@@ -831,9 +828,9 @@ impl crate::printer::EmitResolver for EmitResolver {
     // PORT: not in Go (Go `make(ast.SymbolTable)` in the declaration transformer).
     fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
         self.with_checker(|c| {
-            let table = c.symbols.new_table();
+            let table = SymbolTable::new(&c.heap);
             for &(name, symbol) in entries {
-                c.symbols.set(table, name, symbol);
+                table.set(&c.heap, name, symbol);
             }
             table
         })
@@ -871,7 +868,7 @@ impl crate::printer::EmitResolver for EmitResolver {
 
     // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
     fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        self.with_checker(|c| c.sym(symbol).value_declaration)
+        symbol.value_declaration()
     }
 
     // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration
@@ -1082,19 +1079,15 @@ impl crate::printer::EmitResolver for EmitResolver {
             return false;
         }
         self.with_checker(|c| {
-            let exports = c.get_exports_of_module(file_symbol);
-            for s in c.symbols.values(exports) {
+            for s in c.get_exports_of_module(file_symbol).values() {
                 let merged = c.get_merged_symbol(s);
-                if merged != s {
-                    let merged_declarations = c.sym(merged).declarations.clone();
-                    if !merged_declarations.is_empty() {
-                        for d in merged_declarations {
-                            let decl_file = get_source_file_of_node(d);
-                            if decl_file == import_target {
-                                return true;
-                            }
-                        }
-                    }
+                if merged != s
+                    && merged
+                        .declarations()
+                        .iter()
+                        .any(|&d| get_source_file_of_node(d) == import_target)
+                {
+                    return true;
                 }
             }
             false
@@ -1169,7 +1162,7 @@ impl crate::printer::EmitResolver for EmitResolver {
                     if signature == c.get_signature_of_full_signature_type(node) {
                         return false;
                     }
-                    let declaration = c.sig(signature).declaration;
+                    let declaration = signature.declaration();
                     if declaration != node && !declaration.flags().intersects(NodeFlags::JS_DOC) {
                         return true;
                     }
@@ -1210,7 +1203,7 @@ impl crate::printer::EmitResolver for EmitResolver {
             if symbol.is_nil() {
                 return false;
             }
-            c.sym(symbol).check_flags.intersects(CheckFlags::LATE)
+            symbol.check_flags().intersects(CheckFlags::LATE)
         })
     }
 

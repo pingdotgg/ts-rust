@@ -368,12 +368,11 @@ impl SemanticTokenCollector<'_> {
             let mut symbol = self.c.get_symbol_at_location_exported(node);
             if symbol.is_some() {
                 // Resolve aliases
-                if self.c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                if symbol.flags().intersects(SymbolFlags::ALIAS) {
                     symbol = self.c.get_aliased_symbol(symbol);
                 }
 
-                let (mut token_type, ok) =
-                    classify_symbol(&self.c.symbols, symbol, get_meaning_from_location(node));
+                let (mut token_type, ok) = classify_symbol(symbol, get_meaning_from_location(node));
                 if ok {
                     let mut token_modifier = TokenModifier(0);
 
@@ -398,7 +397,7 @@ impl SemanticTokenCollector<'_> {
                     token_type = reclassify_by_type(self.c, node, token_type);
 
                     // Get the value declaration to check modifiers
-                    let decl = self.c.sym(symbol).value_declaration;
+                    let decl = symbol.value_declaration();
                     if decl.is_some() {
                         let modifiers = get_combined_modifier_flags(decl);
                         let node_flags = get_combined_node_flags(decl);
@@ -412,11 +411,7 @@ impl SemanticTokenCollector<'_> {
                         if token_type != TokenType::CLASS && token_type != TokenType::INTERFACE {
                             if modifiers.intersects(ModifierFlags::READONLY)
                                 || node_flags.intersects(NodeFlags::CONST)
-                                || self
-                                    .c
-                                    .sym(symbol)
-                                    .flags
-                                    .intersects(SymbolFlags::ENUM_MEMBER)
+                                || symbol.flags().intersects(SymbolFlags::ENUM_MEMBER)
                             {
                                 token_modifier |= TokenModifier::READONLY;
                             }
@@ -435,10 +430,8 @@ impl SemanticTokenCollector<'_> {
                         {
                             token_modifier |= TokenModifier::DEFAULT_LIBRARY;
                         }
-                    } else if !self.c.sym(symbol).declarations.is_empty() {
-                        // PORT: Go `symbol.Declarations != nil`; a Rust
-                        // `Declarations` has no nil, and an empty list adds nothing.
-                        for decl in self.c.sym(symbol).declarations.clone() {
+                    } else if symbol.declarations().is_some() {
+                        for decl in symbol.declarations() {
                             let decl_source_file = get_source_file_of_node(decl);
                             if decl_source_file.is_some()
                                 && self.program.is_source_file_default_library(&tspath::Path(
@@ -468,14 +461,8 @@ impl SemanticTokenCollector<'_> {
 }
 
 // Go: ls/semantictokens.go:342 classifySymbol
-// PORT: symbols live in the checker arena, so it is a parameter (PORTING
-// "Names": functions that take a symbol get `symbols: &SymbolArena`).
-fn classify_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    meaning: SemanticMeaning,
-) -> (TokenType, bool) {
-    let flags = symbols.sym(symbol).flags;
+fn classify_symbol(symbol: SymbolId, meaning: SemanticMeaning) -> (TokenType, bool) {
+    let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS) {
         return (TokenType::CLASS, true);
     }
@@ -495,9 +482,9 @@ fn classify_symbol(
     }
 
     // Check the value declaration
-    let mut decl = symbols.sym(symbol).value_declaration;
-    if decl.is_nil() && !symbols.sym(symbol).declarations.is_empty() {
-        decl = symbols.sym(symbol).declarations[0];
+    let mut decl = symbol.value_declaration();
+    if decl.is_nil() && !symbol.declarations().is_empty() {
+        decl = symbol.declarations()[0];
     }
     if decl.is_some() {
         if is_binding_element(decl) {
@@ -551,15 +538,9 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
                 if condition(c, typ) {
                     return true;
                 }
-                if c.ty(typ).flags().intersects(TypeFlags::UNION) {
-                    let types = c
-                        .ty(typ)
-                        .as_union_type()
-                        .union_or_intersection
-                        .types()
-                        .to_vec();
+                if typ.flags().intersects(TypeFlags::UNION) {
                     // PORT: Go `slices.ContainsFunc`.
-                    if types.iter().any(|&t| condition(c, t)) {
+                    if typ.types().into_iter().any(|t| condition(c, t)) {
                         return true;
                     }
                 }
@@ -583,10 +564,9 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
                     .is_empty()
             });
             if has_call_signatures {
-                let has_no_properties = !test(c, &mut |c: &mut Checker, t: TypeId| {
-                    // PORT: Go `t.AsObjectType()` is nil for non-object type data.
-                    let obj_type = c.ty(t).data.as_object_type();
-                    obj_type.is_some_and(|o| !o.structured.properties().is_empty())
+                let has_no_properties = !test(c, &mut |_: &mut Checker, t: TypeId| {
+                    // Go: t.AsObjectType() != nil
+                    t.kind().is_object() && !t.properties().is_empty()
                 });
                 if has_no_properties || is_expression_in_call_expression(node) {
                     if tt == TokenType::PROPERTY {

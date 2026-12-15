@@ -225,12 +225,13 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             // so a later version can share the file.
             crate::program::note_parsed_source_file(&file);
             // Go: binder.BindSourceFile(file) (ts#63952). PORT: not here, see
-            // `acquire_bound`. The binder lineage gets each file when a
-            // program binds its files in file order (`program::bind_all`),
-            // or when the auto-import alias resolver reads it. A bind here
-            // would bind in parse order and change the lineage ids. There is
-            // one dispatch thread, so the Go race (two programs binding one
-            // shared file at once) does not exist here.
+            // `acquire_bound`. A file is bound when a program binds its files
+            // together (`program::bind_all`), or when the auto-import alias
+            // resolver reads it. A bind here would give the symbol ids of
+            // classes with private names in parse order, not in the order of
+            // the program files. There is one dispatch thread, so the Go race
+            // (two programs binding one shared file at once) does not exist
+            // here.
             HashedSourceFile {
                 file,
                 hash,
@@ -242,15 +243,13 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
 
 /// Go `ParseCache.Acquire` with the bind of Go `NewParseCache`
 /// (parsecache.go:80, ts#63952): the file is published with no program and
-/// bound into the binder lineage before it is returned, on a new entry and
-/// on a reused one. `current_directory` is the caller host's. Use it for a
-/// file that a caller reads outside a program load (Go
-/// `SnapshotHost.AcquireSourceFile`).
+/// bound before it is returned, on a new entry and on a reused one.
+/// `current_directory` is the caller host's. Use it for a file that a caller
+/// reads outside a program load (Go `SnapshotHost.AcquireSourceFile`).
 // PORT: a program load and the auto-import registry use `acquire`, and
-// their files bind later in the order that keeps the lineage ids (see
-// `new_parse_cache`). A file that is bound already is not bound again (Go
-// `BindOnce`), so a later program that includes the file gives the same
-// result.
+// their files bind later (see `new_parse_cache`). A file that is bound
+// already is not bound again (Go `BindOnce`), so a later program that
+// includes the file gives the same result.
 pub fn acquire_bound(
     cache: &ParseCache,
     key: ParseCacheKey,

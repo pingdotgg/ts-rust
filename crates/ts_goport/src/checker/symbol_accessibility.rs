@@ -81,10 +81,10 @@ impl Checker {
                 }
             }
             if allow_modules {
-                let decls = self.sym(symbol).declarations.clone();
-                if decls
-                    .iter()
-                    .any(|&d| has_non_global_augmentation_external_module_symbol(d))
+                if symbol
+                    .declarations()
+                    .into_iter()
+                    .any(has_non_global_augmentation_external_module_symbol)
                 {
                     if should_compute_aliases_to_make_visible {
                         early_module_bail = true;
@@ -166,9 +166,8 @@ impl Checker {
         enclosing_declaration: Node,
         meaning: SymbolFlags,
     ) -> Vec<SymbolId> {
-        let container_decls = self.sym(container).declarations.clone();
         let mut additional_containers = Vec::new();
-        for d in container_decls {
+        for d in container.declarations() {
             let s = self.get_file_symbol_if_file_symbol_export_equals_container(d, container);
             if s.is_some() {
                 additional_containers.push(s);
@@ -183,7 +182,7 @@ impl Checker {
             self.get_variable_declaration_of_object_literal(container, meaning);
         let left_meaning = get_qualified_left_meaning(meaning);
         if enclosing_declaration.is_some()
-            && self.sym(container).flags.intersects(left_meaning)
+            && container.flags().intersects(left_meaning)
             && !self
                 .get_accessible_symbol_chain(
                     container,
@@ -205,18 +204,18 @@ impl Checker {
         // we potentially have a symbol which is a member of the instance side of something - look for a variable in scope with the container's type
         // which may be acting like a namespace (eg, `Symbol` acts like a namespace when looking up `Symbol.toStringTag`)
         let mut variable_matches: Vec<SymbolId> = Vec::new();
-        let container_flags = self.sym(container).flags;
+        let container_flags = container.flags();
         if (meaning == SymbolFlags::VALUE && !container_flags.intersects(left_meaning))
             && container_flags.intersects(SymbolFlags::TYPE)
             && {
                 let declared = self.get_declared_type_of_symbol(container);
-                self.ty(declared).flags.intersects(TypeFlags::OBJECT)
+                declared.flags().intersects(TypeFlags::OBJECT)
             }
         {
             self.some_symbol_table_in_scope(enclosing_declaration, &mut |c, t, _, _, _, _| {
                 let mut found = false;
-                for s in c.symbols.values(t) {
-                    if c.sym(s).flags.intersects(left_meaning) {
+                for s in t.values() {
+                    if s.flags().intersects(left_meaning) {
                         let st = c.get_type_of_symbol(s);
                         let dt = c.get_declared_type_of_symbol(container);
                         if st == dt {
@@ -385,15 +384,12 @@ impl Checker {
             let container = self.get_symbol_of_declaration(file);
             self.external_module_container_index().add_module(container);
             let exports = self.get_exports_of_symbol(container);
-            for exported in self.symbols.values(exports) {
+            for exported in exports.values() {
                 let target = self.get_resolved_target(exported);
                 self.external_module_container_index()
                     .add(target, container);
             }
-            let export_equals = self.symbols.get(
-                self.sym(container).exports,
-                INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-            );
+            let export_equals = container.exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             if export_equals.is_some() {
                 let target = self.get_resolved_target(export_equals);
                 self.external_module_container_index()
@@ -441,7 +437,7 @@ impl Checker {
         if !meaning.intersects(SymbolFlags::VALUE) {
             return SymbolId::NIL;
         }
-        let Some(&first_decl) = self.sym(symbol).declarations.first() else {
+        let Some(&first_decl) = symbol.declarations().first() else {
             return SymbolId::NIL;
         };
         let parent = first_decl.parent();
@@ -475,13 +471,12 @@ impl Checker {
         container: SymbolId,
     ) -> SymbolId {
         let file_symbol = self.get_external_module_container(d);
-        if file_symbol.is_nil() || self.sym(file_symbol).exports.is_nil() {
+        if file_symbol.is_nil() || file_symbol.exports().is_nil() {
             return SymbolId::NIL;
         }
-        let exported = self.symbols.get(
-            self.sym(file_symbol).exports,
-            INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-        );
+        let exported = file_symbol
+            .exports()
+            .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if exported.is_nil() {
             return SymbolId::NIL;
         }
@@ -505,12 +500,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         let container = self.get_parent_of_symbol(symbol);
         // Type parameters end up in the `members` lists but are not externally visible
-        if container.is_some()
-            && !self
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::TYPE_PARAMETER)
-        {
+        if container.is_some() && !symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return self.get_with_alternative_containers(
                 container,
                 symbol,
@@ -519,8 +509,7 @@ impl Checker {
             );
         }
         let mut candidates: Vec<SymbolId> = Vec::new();
-        let decls = self.sym(symbol).declarations.clone();
-        for d in decls {
+        for d in symbol.declarations() {
             let d_parent = d.parent();
             if !is_ambient_module(d) && d_parent.is_some() {
                 // direct children of a module
@@ -611,27 +600,21 @@ impl Checker {
         }
         // Check if container is a thing with an `export=` which points directly at `symbol`, and if so, return
         // the container itself as the alias for the symbol
-        let container_exports = self.sym(container).exports;
-        if container_exports.is_some() {
-            let export_equals = self
-                .symbols
-                .get(container_exports, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
-            if export_equals.is_some()
-                && self
-                    .get_symbol_if_same_reference(export_equals, symbol)
-                    .is_some()
-            {
-                return container;
-            }
+        let export_equals = container.exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+        if export_equals.is_some()
+            && self
+                .get_symbol_if_same_reference(export_equals, symbol)
+                .is_some()
+        {
+            return container;
         }
         let exports = self.get_exports_of_symbol(container);
-        let symbol_name = self.sym(symbol).name.clone();
-        let quick = self.symbols.get_name(exports, &symbol_name);
+        let quick = exports.get(symbol.name());
         if quick.is_some() && self.get_symbol_if_same_reference(quick, symbol).is_some() {
             return quick;
         }
         let mut candidates = Vec::new();
-        for exported in self.symbols.values(exports) {
+        for exported in exports.values() {
             if self
                 .get_symbol_if_same_reference(exported, symbol)
                 .is_some()
@@ -687,7 +670,7 @@ impl Checker {
         if ctx.symbol.is_nil() {
             return Vec::new();
         }
-        if is_property_or_method_declaration_symbol(&self.symbols, ctx.symbol) {
+        if is_property_or_method_declaration_symbol(ctx.symbol) {
             return Vec::new();
         }
         // Go from enclosingDeclaration to the first scope we check, so the cache is keyed off the scope and thus shared more
@@ -748,7 +731,7 @@ impl Checker {
         // PORT: Go keys the visited map by `ast.GetSymbolId`; the `SymbolId`
         // handle has the same identity. The Go call gives the symbol its id,
         // so it is made too (`ValueSymbolLinkStore`).
-        get_symbol_id(&self.symbols, ctx.symbol);
+        get_symbol_id(ctx.symbol);
         {
             let mut visited = ctx.visited_symbol_tables_map.borrow_mut();
             let visited_symbol_tables = visited.entry(ctx.symbol).or_default();
@@ -794,12 +777,10 @@ impl Checker {
                 return aliases.clone();
             }
         }
-        let mut aliases = Vec::new();
-        for sym in self.symbols.values(symbols) {
-            if self.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
-                aliases.push(sym);
-            }
-        }
+        let aliases: Vec<SymbolId> = symbols
+            .values()
+            .filter(|sym| sym.flags().intersects(SymbolFlags::ALIAS))
+            .collect();
         if cached_kind {
             self.symbol_table_alias_cache
                 .insert(table_id, aliases.clone());
@@ -818,8 +799,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         let is_globals = table_id == SymbolTableID::KIND_GLOBALS;
         // If symbol is directly available by its name in the symbol table
-        let name = self.sym(ctx.symbol).name.clone();
-        let res = self.symbols.get_name(symbols, &name);
+        let res = symbols.get(ctx.symbol.name());
         if res.is_some() && self.is_accessible(ctx, res, SymbolId::NIL, ignore_qualification) {
             return vec![ctx.symbol];
         }
@@ -829,8 +809,8 @@ impl Checker {
         // Check for ExportSymbol by direct name lookup rather than discovering it during
         // the alias iteration below (where it would never match, since only alias-flagged
         // symbols are iterated).
-        if res.is_some() && self.sym(res).export_symbol.is_some() {
-            let merged = self.get_merged_symbol(self.sym(res).export_symbol);
+        if res.is_some() && res.export_symbol().is_some() {
+            let merged = self.get_merged_symbol(res.export_symbol());
             if self.is_accessible(ctx, merged, SymbolId::NIL, ignore_qualification) {
                 candidate_chains.push(vec![ctx.symbol]);
             }
@@ -839,19 +819,18 @@ impl Checker {
         // Iterate only alias symbols from the table (cached per tableId).
         // This avoids iterating thousands of non-alias symbols in large tables like globals.
         for symbol_from_symbol_table in self.get_symbol_table_aliases(symbols, table_id) {
-            let s_name = self.sym(symbol_from_symbol_table).name.clone();
-            let s_name = s_name.as_str();
-            let s_decls = self.sym(symbol_from_symbol_table).declarations.clone();
+            let s_name = symbol_from_symbol_table.name().as_str();
+            let s_decls = symbol_from_symbol_table.declarations();
             // for every non-default, non-export= alias symbol in scope, check if it refers to or can chain to the target symbol
-            if s_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-                && s_name != INTERNAL_SYMBOL_NAME_DEFAULT
-                && !(is_umd_export_symbol(&self.symbols, symbol_from_symbol_table)
+            if s_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+                && s_name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
+                && !(is_umd_export_symbol(symbol_from_symbol_table)
                     && ctx.enclosing_declaration.is_some()
                     && is_external_module(get_source_file_of_node(ctx.enclosing_declaration)))
                 // If `!useOnlyExternalAliasing`, we can use any type of alias to get the name
-                && (!ctx.use_only_external_aliasing || s_decls.iter().any(|&d| is_external_module_import_equals_declaration(d)))
+                && (!ctx.use_only_external_aliasing || s_decls.into_iter().any(is_external_module_import_equals_declaration))
                 // If we're looking up a local name to reference directly, omit namespace reexports, otherwise when we're trawling through an export list to make a dotted name, we can keep it
-                && (is_local_name_lookup && !s_decls.iter().any(|&d| is_namespace_reexport_declaration(d)) || !is_local_name_lookup)
+                && (is_local_name_lookup && !s_decls.into_iter().any(is_namespace_reexport_declaration) || !is_local_name_lookup)
                 // While exports are generally considered to be in scope, export-specifier declared symbols are _not_
                 // See similar comment in `resolveName` for details
                 && (ignore_qualification
@@ -920,8 +899,7 @@ impl Checker {
         if candidate_table.is_nil() {
             return Vec::new();
         }
-        let candidate_table_id =
-            SymbolTableID::from_resolved_exports(&self.symbols, resolved_imported_symbol);
+        let candidate_table_id = SymbolTableID::from_resolved_exports(resolved_imported_symbol);
         let accessible_symbols_from_exports = self.get_accessible_symbol_chain_from_symbol_table(
             ctx,
             candidate_table,
@@ -970,20 +948,14 @@ impl Checker {
         // (an `export =` of a class with a top-level `export type`).
         if !like_symbols
             && resolved_alias_symbol.is_some()
-            && self
-                .sym(resolved_alias_symbol)
-                .flags
-                .intersects(SymbolFlags::ALIAS)
+            && resolved_alias_symbol.flags().intersects(SymbolFlags::ALIAS)
         {
             let mut resolved_alias_symbol = resolved_alias_symbol;
             let mut seen_aliases: FxHashSet<SymbolId> = FxHashSet::default();
             // PORT: Go `resolveAlias` never returns nil; the `is_some` test
             // only guards the read.
             while resolved_alias_symbol.is_some()
-                && self
-                    .sym(resolved_alias_symbol)
-                    .flags
-                    .intersects(SymbolFlags::ALIAS)
+                && resolved_alias_symbol.flags().intersects(SymbolFlags::ALIAS)
                 && seen_aliases.insert(resolved_alias_symbol)
             {
                 let target = self.resolve_alias(resolved_alias_symbol);
@@ -1000,10 +972,10 @@ impl Checker {
         // if the symbolFromSymbolTable is not external module (it could be if it was determined as ambient external module and would be in globals table)
         // and if symbolFromSymbolTable or alias resolution matches the symbol,
         // check the symbol can be qualified, it is only then this symbol is accessible
-        let decls = self.sym(symbol_from_symbol_table).declarations.clone();
-        !decls
-            .iter()
-            .any(|&d| has_non_global_augmentation_external_module_symbol(d))
+        !symbol_from_symbol_table
+            .declarations()
+            .into_iter()
+            .any(has_non_global_augmentation_external_module_symbol)
             && (ignore_qualification || {
                 let merged = self.get_merged_symbol(symbol_from_symbol_table);
                 self.can_qualify_symbol(ctx, merged, ctx.meaning)
@@ -1017,13 +989,12 @@ impl Checker {
         symbol_from_symbol_table: SymbolId,
         meaning: SymbolFlags,
     ) -> bool {
-        let parent = self.sym(symbol_from_symbol_table).parent;
         // If the symbol is equivalent and doesn't need further qualification, this symbol is accessible
         !self.needs_qualification(symbol_from_symbol_table, ctx.enclosing_declaration, meaning)
             // If symbol needs qualification, make sure that parent is accessible, if it is then this symbol is accessible too
             || !self
                 .get_accessible_symbol_chain_ex(&AccessibleSymbolChainContext {
-                    symbol: parent,
+                    symbol: symbol_from_symbol_table.parent(),
                     enclosing_declaration: ctx.enclosing_declaration,
                     meaning: get_qualified_left_meaning(meaning),
                     use_only_external_aliasing: ctx.use_only_external_aliasing,
@@ -1040,12 +1011,11 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         let mut qualify = false;
-        let name = self.sym(symbol).name.clone();
         self.some_symbol_table_in_scope(
             enclosing_declaration,
             &mut |c, symbol_table, _, _, _, _| {
                 // If symbol of this name is not available in the symbol table we are ok
-                let res = c.symbols.get_name(symbol_table, &name);
+                let res = symbol_table.get(symbol.name());
                 if res.is_nil() {
                     return false;
                 }
@@ -1061,12 +1031,10 @@ impl Checker {
                 }
 
                 // Qualify if the symbol from symbol table has same meaning as expected
-                let should_resolve_alias = c
-                    .sym(symbol_from_symbol_table)
-                    .flags
+                let should_resolve_alias = symbol_from_symbol_table
+                    .flags()
                     .intersects(SymbolFlags::ALIAS)
                     && get_declaration_of_kind(
-                        &c.symbols,
                         symbol_from_symbol_table,
                         SyntaxKind::ExportSpecifier,
                     )
@@ -1074,7 +1042,7 @@ impl Checker {
                 if should_resolve_alias {
                     symbol_from_symbol_table = c.resolve_alias(symbol_from_symbol_table);
                 }
-                let mut flags = c.sym(symbol_from_symbol_table).flags;
+                let mut flags = symbol_from_symbol_table.flags();
                 if should_resolve_alias {
                     flags = c.get_symbol_flags(symbol_from_symbol_table);
                 }
@@ -1129,11 +1097,10 @@ impl Checker {
                     if !(is_source_file(location) && !is_external_or_common_js_module(location)) {
                         let sym =
                             self.get_symbol_of_declaration(get_reparsed_node_for_node(location));
-                        let exports = self.sym(sym).exports;
                         if callback(
                             self,
-                            exports,
-                            SymbolTableID::from_exports(&self.symbols, sym),
+                            sym.exports(),
+                            SymbolTableID::from_exports(sym),
                             false,
                             true,
                             location,
@@ -1151,25 +1118,22 @@ impl Checker {
                     // trigger resolving late-bound names, which we may already be in the process of doing while we're here!
                     let mut table = SymbolTable::NIL;
                     let sym = self.get_symbol_of_declaration(location);
-                    // PORT: Go builds a fresh map on each call. Here each call adds a
-                    // fresh table to the symbol arena.
-                    for (key, member_symbol) in self.symbols.entries(self.sym(sym).members) {
-                        if self
-                            .sym(member_symbol)
-                            .flags
+                    for (key, member_symbol) in sym.members() {
+                        if member_symbol
+                            .flags()
                             .intersects(SymbolFlags::TYPE.without(SymbolFlags::ASSIGNMENT))
                         {
                             if table.is_nil() {
-                                table = self.symbols.new_table();
+                                table = SymbolTable::new(&self.heap);
                             }
-                            self.symbols.set(table, key, member_symbol);
+                            table.set(&self.heap, key, member_symbol);
                         }
                     }
                     if table.is_some()
                         && callback(
                             self,
                             table,
-                            SymbolTableID::from_members(&self.symbols, sym),
+                            SymbolTableID::from_members(sym),
                             false,
                             false,
                             location,
@@ -1227,8 +1191,8 @@ impl Checker {
         if name_text.is_empty() || class_symbol.is_nil() {
             return SymbolTable::NIL;
         }
-        let table = self.symbols.new_table();
-        self.symbols.set(table, name_text, class_symbol);
+        let table = SymbolTable::new(&self.heap);
+        table.set(&self.heap, name_text, class_symbol);
         self.class_expression_name_tables.insert(location, table);
         table
     }
@@ -1276,7 +1240,7 @@ impl Checker {
             // This could be a symbol that is not exported in the external module
             // or it could be a symbol from different external module that is not aliased and hence cannot be named
             let mut symbol_external_module = SymbolId::NIL;
-            for d in self.sym(symbol).declarations.clone() {
+            for d in symbol.declarations() {
                 symbol_external_module = self.get_external_module_container(d);
                 if symbol_external_module.is_some() {
                     break;
@@ -1387,25 +1351,27 @@ impl SymbolTableID {
     // Go: checker/symbolaccessibility.go:479 symbolTableIDFromLocals
     #[must_use]
     pub fn from_locals(node: Node) -> Self {
-        Self(Self::KIND_LOCALS.0 | get_node_id(node))
+        // The file id of a synthetic node (a fake scope) has its high bits
+        // set. Without the kind bits it is still no id of a file.
+        Self(Self::KIND_LOCALS.0 | get_node_id(node) & !Self::KIND_MASK.0)
     }
 
     // Go: checker/symbolaccessibility.go:483 symbolTableIDFromExports
     #[must_use]
-    pub fn from_exports(symbols: &SymbolArena, sym: SymbolId) -> Self {
-        Self(Self::KIND_EXPORTS.0 | get_symbol_id(symbols, sym))
+    pub fn from_exports(sym: SymbolId) -> Self {
+        Self(Self::KIND_EXPORTS.0 | get_symbol_id(sym))
     }
 
     // Go: checker/symbolaccessibility.go:491 symbolTableIDFromResolvedExports
     #[must_use]
-    pub fn from_resolved_exports(symbols: &SymbolArena, sym: SymbolId) -> Self {
-        Self(Self::KIND_RESOLVED_EXPORTS.0 | get_symbol_id(symbols, sym))
+    pub fn from_resolved_exports(sym: SymbolId) -> Self {
+        Self(Self::KIND_RESOLVED_EXPORTS.0 | get_symbol_id(sym))
     }
 
     // Go: checker/symbolaccessibility.go:495 symbolTableIDFromMembers
     #[must_use]
-    pub fn from_members(symbols: &SymbolArena, sym: SymbolId) -> Self {
-        Self(Self::KIND_MEMBERS.0 | get_symbol_id(symbols, sym))
+    pub fn from_members(sym: SymbolId) -> Self {
+        Self(Self::KIND_MEMBERS.0 | get_symbol_id(sym))
     }
 
     // Go: checker/symbolaccessibility.go:499 symbolTableIDFromGlobals
@@ -1416,13 +1382,11 @@ impl SymbolTableID {
 }
 
 // Go: checker/symbolaccessibility.go:674 isUMDExportSymbol
-pub fn is_umd_export_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    symbol.is_some()
-        && symbols
-            .sym(symbol)
-            .declarations
-            .first()
-            .is_some_and(|&d| d.is_some() && is_namespace_export_declaration(d))
+pub fn is_umd_export_symbol(symbol: SymbolId) -> bool {
+    symbol
+        .declarations()
+        .first()
+        .is_some_and(|&d| d.is_some() && is_namespace_export_declaration(d))
 }
 
 // Go: checker/symbolaccessibility.go:678 isNamespaceReexportDeclaration
@@ -1431,21 +1395,18 @@ pub fn is_namespace_reexport_declaration(node: Node) -> bool {
 }
 
 // Go: checker/symbolaccessibility.go:801 isPropertyOrMethodDeclarationSymbol
-pub fn is_property_or_method_declaration_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let decls = &symbols.sym(symbol).declarations;
-    if !decls.is_empty() {
-        for declaration in decls {
-            match declaration.kind() {
+pub fn is_property_or_method_declaration_symbol(symbol: SymbolId) -> bool {
+    let decls = symbol.declarations();
+    !decls.is_empty()
+        && decls.iter().all(|declaration| {
+            matches!(
+                declaration.kind(),
                 SyntaxKind::PropertyDeclaration
-                | SyntaxKind::MethodDeclaration
-                | SyntaxKind::GetAccessor
-                | SyntaxKind::SetAccessor => continue,
-                _ => return false,
-            }
-        }
-        return true;
-    }
-    false
+                    | SyntaxKind::MethodDeclaration
+                    | SyntaxKind::GetAccessor
+                    | SyntaxKind::SetAccessor
+            )
+        })
 }
 
 // Go: checker/symbolaccessibility.go:216 externalModuleContainerIndex (ts#64469)

@@ -45,7 +45,7 @@ impl TypeParser<'_> {
                 if symbol.is_nil() {
                     return false;
                 }
-                let value_declaration = self.checker.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 if value_declaration.is_nil()
                     || value_declaration.kind() != SyntaxKind::VariableDeclaration
                 {

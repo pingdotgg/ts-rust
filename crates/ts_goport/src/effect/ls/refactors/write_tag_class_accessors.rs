@@ -93,7 +93,7 @@ fn run_write_tag_class_accessors(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
 
     // Unroll union and filter out primitives
     let services = ctx.tp.unroll_union_members(context_tag.shape);
-    let non_primitive_services = filter_non_primitive_types(ctx.tp.checker, services);
+    let non_primitive_services = filter_non_primitive_types(services);
     if non_primitive_services.is_empty() {
         return Vec::new();
     }
@@ -104,7 +104,7 @@ fn run_write_tag_class_accessors(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
     let c = &mut *ctx.tp.checker;
     for &service in &non_primitive_services {
         for property in c.get_properties_of_type_exported(service) {
-            let prop_name = c.sym(property).name.as_str();
+            let prop_name = property.name().as_str();
             if seen.contains(prop_name) {
                 continue;
             }
@@ -115,7 +115,7 @@ fn run_write_tag_class_accessors(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
             }
             let has_generics = call_signatures
                 .iter()
-                .any(|&sig| !c.sig(sig).type_parameters().is_empty());
+                .any(|&sig| !sig.type_parameters().is_empty());
             if call_signatures.len() > 1 || has_generics {
                 members.push(InvolvedMember {
                     property,
@@ -180,11 +180,11 @@ fn has_accessors_true(options: Node) -> bool {
 
 // Go: refactors/write_tag_class_accessors.go:172 filterNonPrimitiveTypes
 // filterNonPrimitiveTypes filters out primitive types (number, string, boolean, literals).
-fn filter_non_primitive_types(c: &Checker, types: Vec<TypeId>) -> Vec<TypeId> {
+fn filter_non_primitive_types(types: Vec<TypeId>) -> Vec<TypeId> {
     types
         .into_iter()
         .filter(|&t| {
-            let flags = c.ty(t).flags;
+            let flags = t.flags();
             !(flags.intersects(TypeFlags::NUMBER)
                 || flags.intersects(TypeFlags::STRING)
                 || flags.intersects(TypeFlags::BOOLEAN)
@@ -215,7 +215,7 @@ fn generate_accessors(
 
     let mut sb = String::new();
     for member in members {
-        let property_name = ctx.tp.checker.sym(member.property).name.as_str();
+        let property_name = member.property.name().as_str();
         let call_signatures = ctx
             .tp
             .checker
@@ -228,7 +228,7 @@ fn generate_accessors(
 
         // Build signature type strings
         let mut sig_type_strs: Vec<String> = Vec::new();
-        for &sig in call_signatures.iter() {
+        for sig in call_signatures {
             let sig_str = build_proxy_signature_text(
                 ctx.tp,
                 sig,
@@ -298,7 +298,7 @@ fn build_proxy_signature_text(
     let mut sb = String::new();
 
     // Type parameters
-    let type_params = tp.checker.sig(sig).type_parameters().to_vec();
+    let type_params = sig.type_parameters();
     if !type_params.is_empty() {
         sb.push('<');
         for (i, &type_param) in type_params.iter().enumerate() {
@@ -306,8 +306,7 @@ fn build_proxy_signature_text(
                 sb.push_str(", ");
             }
             let c = &mut *tp.checker;
-            let type_param_symbol = c.ty(type_param).symbol;
-            sb.push_str(c.sym(type_param_symbol).name.as_str());
+            sb.push_str(type_param.symbol().name().as_str());
             let constraint_type = c.get_constraint_of_type_parameter_exported(type_param);
             if constraint_type.is_some() {
                 sb.push_str(" extends ");
@@ -324,8 +323,8 @@ fn build_proxy_signature_text(
 
     // Parameters
     sb.push('(');
-    let params = tp.checker.sig(sig).parameters().to_vec();
-    let has_rest_parameter = tp.checker.sig(sig).has_rest_parameter();
+    let params = sig.parameters();
+    let has_rest_parameter = sig.has_rest_parameter();
     for (i, &param) in params.iter().enumerate() {
         if i > 0 {
             sb.push_str(", ");
@@ -334,7 +333,7 @@ fn build_proxy_signature_text(
             sb.push_str("...");
         }
         let c = &mut *tp.checker;
-        sb.push_str(c.sym(param).name.as_str());
+        sb.push_str(param.name().as_str());
         sb.push_str(": ");
         let param_type = c.get_type_of_symbol_at_location(param, class_node);
         sb.push_str(&c.type_to_string_ex(
@@ -376,7 +375,7 @@ fn build_wrapped_return_type_text(
         let a_str = c.type_to_string_ex(effect.a, class_node, TypeFormatFlags::NO_TRUNCATION, None);
         let e_str = c.type_to_string_ex(effect.e, class_node, TypeFormatFlags::NO_TRUNCATION, None);
 
-        let r_str = if effect.r.is_some() && c.ty(effect.r).flags.intersects(TypeFlags::NEVER) {
+        let r_str = if effect.r.is_some() && effect.r.flags().intersects(TypeFlags::NEVER) {
             class_name_text.to_string()
         } else {
             class_name_text.to_string()

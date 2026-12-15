@@ -232,7 +232,7 @@ impl Checker {
     pub fn is_initializer_simple_literal_enum_reference(&mut self, expr: Node) -> bool {
         if is_property_access_expression(expr) {
             let t = self.check_expression_cached(expr);
-            return self.ty(t).flags.intersects(TypeFlags::ENUM_LIKE);
+            return t.flags().intersects(TypeFlags::ENUM_LIKE);
         }
 
         if is_element_access_expression(expr) {
@@ -240,7 +240,7 @@ impl Checker {
                 && is_entity_name_expression(expr.expression())
                 && {
                     let t = self.check_expression_cached(expr);
-                    self.ty(t).flags.intersects(TypeFlags::ENUM_LIKE)
+                    t.flags().intersects(TypeFlags::ENUM_LIKE)
                 };
         }
 

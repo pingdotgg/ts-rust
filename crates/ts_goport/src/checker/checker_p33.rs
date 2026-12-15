@@ -97,12 +97,12 @@ impl Checker {
                 // in the type. It will just be "__computed", which does not appear in any
                 // SymbolTable.
                 let symbol = self.get_symbol_of_declaration(element);
-                let name = self.sym(symbol).name.clone();
-                let name_type = self
-                    .value_symbol_links
-                    .get_by_id(&self.symbols, symbol)
-                    .name_type;
-                return self.get_type_of_property_of_contextual_type_ex(t, &name, name_type);
+                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+                return self.get_type_of_property_of_contextual_type_ex(
+                    t,
+                    symbol.name(),
+                    name_type,
+                );
             }
             if has_dynamic_name(element) {
                 let name = get_name_of_declaration(element);
@@ -128,7 +128,7 @@ impl Checker {
                         if index_info.is_nil() {
                             return TypeId::NIL;
                         }
-                        c.index_info(index_info).value_type
+                        index_info.value_type()
                     },
                     true, /*noReductions*/
                 );
@@ -172,11 +172,11 @@ impl Checker {
                     // If index is before any spread element and within the fixed part of the contextual tuple type, return
                     // the type of the contextual tuple element.
                     if (first_spread_index < 0 || index < first_spread_index)
-                        && index < c.target_tuple_type(t).fixed_length
+                        && index < t.target_tuple_type().fixed_length()
                     {
-                        let type_arg = c.type_arguments_of(t)[index as usize];
-                        let is_optional = c.target_tuple_type(t).element_infos[index as usize]
-                            .flags
+                        let type_arg = c.get_type_arguments(t)[index as usize];
+                        let is_optional = t.target_tuple_type().element_infos()[index as usize]
+                            .flags()
                             .intersects(ElementFlags::OPTIONAL);
                         return c.remove_missing_type(type_arg, is_optional);
                     }
@@ -188,21 +188,21 @@ impl Checker {
                     }
                     let mut fixed_end_length = 0;
                     if offset > 0
-                        && c.target_tuple_type(t)
-                            .combined_flags
+                        && t.target_tuple_type()
+                            .combined_flags()
                             .intersects(ElementFlags::VARIABLE)
                     {
                         fixed_end_length =
-                            get_end_element_count(c.target_tuple_type(t), ElementFlags::FIXED);
+                            get_end_element_count(t.target_tuple_type(), ElementFlags::FIXED);
                     }
                     // If the offset is within the ending fixed part of the contextual tuple type, return the type of the contextual
                     // tuple element.
                     if offset > 0 && offset <= fixed_end_length {
                         let arity = c.get_type_reference_arity(t);
-                        return c.type_arguments_of(t)[(arity - offset) as usize];
+                        return c.get_type_arguments(t)[(arity - offset) as usize];
                     }
                     // Return a union of the possible contextual element types with no subtype reduction.
-                    let mut tuple_index = c.target_tuple_type(t).fixed_length;
+                    let mut tuple_index = t.target_tuple_type().fixed_length();
                     if first_spread_index >= 0 {
                         tuple_index = tuple_index.min(first_spread_index);
                     }
@@ -347,11 +347,9 @@ impl Checker {
                 }
                 if spread_type.is_some() && self.is_tuple_type(spread_type) {
                     let element_types = self.get_element_types(spread_type);
+                    let element_infos = spread_type.target_tuple_type().element_infos();
                     for (i, t) in element_types.into_iter().enumerate() {
-                        let flags = self.target_tuple_type(spread_type).element_infos[i].flags;
-                        let labeled_declaration = self.target_tuple_type(spread_type).element_infos
-                            [i]
-                            .labeled_declaration;
+                        let flags = element_infos[i].flags();
                         let mut synthetic_type = t;
                         if flags.intersects(ElementFlags::REST) {
                             synthetic_type = self.create_array_type(t);
@@ -360,7 +358,7 @@ impl Checker {
                             arg,
                             synthetic_type,
                             flags.intersects(ElementFlags::VARIABLE),
-                            labeled_declaration,
+                            element_infos[i].labeled_declaration(),
                         );
                         effective_args.push(synthetic_arg);
                     }
@@ -437,7 +435,7 @@ impl Checker {
         let expr = node.expression();
         let signature = self.get_decorator_call_signature(node);
         if signature.is_some() {
-            let parameters = self.sig(signature).parameters.clone();
+            let parameters = signature.parameters();
             let mut args = Vec::with_capacity(parameters.len());
             for param in parameters {
                 let param_type = self.get_type_of_symbol(param);
@@ -877,23 +875,23 @@ impl Checker {
                 return override_type;
             }
         }
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         let name_prop = self.new_property("name", name_type);
-        self.symbols.set(members, "name", name_prop);
+        members.set(&self.heap, "name", name_prop);
         let private_type = if is_private {
             self.true_type
         } else {
             self.false_type
         };
         let private_prop = self.new_property("private", private_type);
-        self.symbols.set(members, "private", private_prop);
+        members.set(&self.heap, "private", private_prop);
         let static_type = if is_static {
             self.true_type
         } else {
             self.false_type
         };
         let static_prop = self.new_property("static", static_type);
-        self.symbols.set(members, "static", static_prop);
+        members.set(&self.heap, "static", static_prop);
         let override_type = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
         self.cached_types.insert(key, override_type);
         override_type
@@ -1032,9 +1030,9 @@ impl Checker {
         self.new_signature(
             SignatureFlags::NONE,
             decl,
-            type_parameters,
+            self.list(type_parameters),
             this_parameter,
-            parameters,
+            self.list(parameters),
             return_type,
             TypePredicateId::NIL,
             parameters.len() as i32,
@@ -1099,13 +1097,12 @@ impl Checker {
         self.map_type_ex(
             t,
             &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                if c.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
+                if t.flags().intersects(TypeFlags::INTERSECTION) {
                     let mut types: Vec<TypeId> = Vec::new();
                     let mut index_info_candidates: Vec<TypeId> = Vec::new();
                     let mut ignore_index_infos = false;
-                    for i in 0..c.ty(t).types().len() {
-                        let constituent_type = c.type_at(t, i);
-                        if !c.ty(constituent_type).flags.intersects(TypeFlags::OBJECT) {
+                    for constituent_type in t.types() {
+                        if !constituent_type.flags().intersects(TypeFlags::OBJECT) {
                             continue;
                         }
                         if c.is_generic_mapped_type(constituent_type)
@@ -1155,7 +1152,7 @@ impl Checker {
                     }
                     return c.get_intersection_type(&types);
                 }
-                if !c.ty(t).flags.intersects(TypeFlags::OBJECT) {
+                if !t.flags().intersects(TypeFlags::OBJECT) {
                     return TypeId::NIL;
                 }
                 if c.is_generic_mapped_type(t)
@@ -1190,7 +1187,7 @@ impl Checker {
         }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         // special case for conditional types pretending to be negated types
-        let mapped_name_type = self.ty(t).as_mapped_type().name_type;
+        let mapped_name_type = t.as_mapped_type().name_type();
         if mapped_name_type.is_some()
             && self.is_excluded_mapped_property_name(mapped_name_type, property_name_type)
             || self.is_excluded_mapped_property_name(constraint, property_name_type)
@@ -1210,34 +1207,25 @@ impl Checker {
         t: TypeId,
         property_name_type: TypeId,
     ) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::CONDITIONAL) {
+        if t.flags().intersects(TypeFlags::CONDITIONAL) {
             let true_type = self.get_true_type_from_conditional_type(t);
             let reduced_true_type = self.get_reduced_type(true_type);
-            if !self
-                .ty(reduced_true_type)
-                .flags
-                .intersects(TypeFlags::NEVER)
-            {
+            if !reduced_true_type.flags().intersects(TypeFlags::NEVER) {
                 return false;
             }
             let false_type = self.get_false_type_from_conditional_type(t);
-            let check_type = self.ty(t).as_conditional_type().check_type;
             if self.get_actual_type_variable(false_type)
-                != self.get_actual_type_variable(check_type)
+                != self.get_actual_type_variable(t.check_type())
             {
                 return false;
             }
-            let extends_type = self.ty(t).as_conditional_type().extends_type;
-            return self.is_type_assignable_to(property_name_type, extends_type);
+            return self.is_type_assignable_to(property_name_type, t.extends_type());
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            for i in 0..self.ty(t).types().len() {
-                let t = self.type_at(t, i);
-                if self.is_excluded_mapped_property_name(t, property_name_type) {
-                    return true;
-                }
-            }
-            return false;
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_excluded_mapped_property_name(t, property_name_type));
         }
         false
     }
@@ -1256,7 +1244,7 @@ impl Checker {
             return TypeId::NIL;
         }
         let prop_type = self.get_type_of_symbol(prop);
-        let is_optional = self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL);
+        let is_optional = prop.flags().intersects(SymbolFlags::OPTIONAL);
         self.remove_missing_type(prop_type, is_optional)
     }
 
@@ -1271,10 +1259,9 @@ impl Checker {
             && is_numeric_literal_name(name)
             && crate::jsnum::from_string(name) >= Number::new(0.0)
         {
-            let fixed_length = self.target_tuple_type(t).fixed_length;
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
-                fixed_length,
+                t.target_tuple_type().fixed_length(),
                 0,     /*endSkipCount*/
                 false, /*writing*/
                 true,  /*noReductions*/
@@ -1292,16 +1279,13 @@ impl Checker {
         if index_info.is_nil() {
             return TypeId::NIL;
         }
-        self.index_info(index_info).value_type
+        index_info.value_type()
     }
 
     // Go: checker/checker.go:31307 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
-        if self.sym(symbol).check_flags.intersects(CheckFlags::MAPPED) {
-            let resolved_type = self
-                .value_symbol_links
-                .get_by_id(&self.symbols, symbol)
-                .resolved_type;
+        if symbol.check_flags().intersects(CheckFlags::MAPPED) {
+            let resolved_type = self.value_symbol_links.get_by_id(symbol).resolved_type;
             return resolved_type.is_nil()
                 && self.find_resolution_cycle_start_index(
                     TypeSystemEntity::Symbol(symbol),
@@ -1323,7 +1307,7 @@ impl Checker {
         if t.is_nil() {
             return types;
         }
-        if self.ty(t).flags.intersects(TypeFlags::ANY) {
+        if t.flags().intersects(TypeFlags::ANY) {
             types.push(self.unknown_type);
             return types;
         }
@@ -1348,27 +1332,25 @@ impl Checker {
             self.instantiate_contextual_type(contextual_type, node, context_flags);
         if instantiated_type.is_some()
             && !(context_flags.intersects(ContextFlags::NO_CONSTRAINTS)
-                && self
-                    .ty(instantiated_type)
-                    .flags
+                && instantiated_type
+                    .flags()
                     .intersects(TypeFlags::TYPE_VARIABLE))
         {
             let apparent_type = self.map_type_ex(
                 instantiated_type,
                 &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                    if c.ty(t).object_flags.intersects(ObjectFlags::MAPPED) {
+                    if t.object_flags().intersects(ObjectFlags::MAPPED) {
                         return t;
                     }
                     c.get_apparent_type(t)
                 },
                 true,
             );
-            if self.ty(apparent_type).flags.intersects(TypeFlags::UNION)
+            if apparent_type.flags().intersects(TypeFlags::UNION)
                 && is_object_literal_expression(node)
             {
                 return self.discriminate_contextual_type_by_object_members(node, apparent_type);
-            } else if self.ty(apparent_type).flags.intersects(TypeFlags::UNION)
-                && is_jsx_attributes(node)
+            } else if apparent_type.flags().intersects(TypeFlags::UNION) && is_jsx_attributes(node)
             {
                 return self.discriminate_contextual_type_by_jsx_attributes(node, apparent_type);
             } else {
@@ -1395,12 +1377,12 @@ impl Discriminator for ObjectLiteralDiscriminator {
     }
 
     // Go: checker/checker.go:31367 ObjectLiteralDiscriminator.name
-    fn name(&self, c: &Checker, index: i32) -> Name {
+    fn name(&self, _c: &Checker, index: i32) -> Name {
         let index = index as usize;
         if index < self.props.len() {
-            return c.sym(self.props[index].symbol()).name.clone();
+            return self.props[index].symbol().name();
         }
-        c.sym(self.members[index - self.props.len()]).name.clone()
+        self.members[index - self.props.len()].name()
     }
 
     // Go: checker/checker.go:31374 ObjectLiteralDiscriminator.matches
@@ -1422,12 +1404,10 @@ impl Discriminator for ObjectLiteralDiscriminator {
         } else {
             prop_type = c.undefined_type;
         }
-        for &s in c.ty(prop_type).distributed().iter() {
-            if c.is_type_assignable_to(s, t) {
-                return true;
-            }
-        }
-        false
+        prop_type
+            .distributed()
+            .into_iter()
+            .any(|s| c.is_type_assignable_to(s, t))
     }
 }
 
@@ -1456,12 +1436,16 @@ impl Checker {
                 let keep = if symbol.is_nil() {
                     false
                 } else if is_property_assignment(p) {
-                    let name = self.sym(symbol).name.clone();
                     self.is_possibly_discriminant_value(p.initializer())
-                        && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                        && self.is_discriminant_property_key(
+                            contextual_type,
+                            TableKey::Name(symbol.name()),
+                        )
                 } else if is_shorthand_property_assignment(p) {
-                    let name = self.sym(symbol).name.clone();
-                    self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                    self.is_discriminant_property_key(
+                        contextual_type,
+                        TableKey::Name(symbol.name()),
+                    )
                 } else {
                     false
                 };
@@ -1470,12 +1454,11 @@ impl Checker {
                 }
             }
             let mut discriminant_members: Vec<SymbolId> = Vec::new();
-            let node_members = self.sym(node.symbol()).members;
+            let node_members = node.symbol().members();
             for s in self.get_properties_of_type(contextual_type) {
-                let name = self.sym(s).name.clone();
-                if self.sym(s).flags.intersects(SymbolFlags::OPTIONAL)
-                    && self.symbols.get_name(node_members, &name).is_nil()
-                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                if s.flags().intersects(SymbolFlags::OPTIONAL)
+                    && node_members.get(s.name()).is_nil()
+                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(s.name()))
                 {
                     discriminant_members.push(s);
                 }
@@ -1504,7 +1487,7 @@ impl Checker {
             for p in node.properties().iter() {
                 if p.symbol().is_some()
                     && is_property_assignment(p)
-                    && self.sym(p.symbol()).name == key_property_name
+                    && p.symbol().name() == key_property_name
                     && self.is_possibly_discriminant_value(p.initializer())
                 {
                     prop_node = p;
@@ -1581,7 +1564,7 @@ impl Checker {
                             self.inference_context(inference_context).non_fixing_mapper;
                         let t =
                             self.instantiate_instantiable_types(contextual_type, non_fixing_mapper);
-                        if !self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
+                        if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                             return t;
                         }
                     }
@@ -1593,13 +1576,11 @@ impl Checker {
                     // the 'boolean' type from the contextual type such that contextually typed boolean
                     // literals actually end up widening to 'boolean' (see #48363).
                     let t = self.instantiate_instantiable_types(contextual_type, return_mapper);
-                    if !self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
-                        if self.ty(t).flags.intersects(TypeFlags::UNION) {
-                            let types = self.ty(t).types_list();
-                            let (regular_false_type, regular_true_type) =
-                                (self.regular_false_type, self.regular_true_type);
-                            if self.contains_type(&types, regular_false_type)
-                                && self.contains_type(&types, regular_true_type)
+                    if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
+                        if t.flags().intersects(TypeFlags::UNION) {
+                            let types = t.types();
+                            if self.contains_type(&types, self.regular_false_type)
+                                && self.contains_type(&types, self.regular_true_type)
                             {
                                 return self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
                                     t != c.regular_false_type && t != c.regular_true_type

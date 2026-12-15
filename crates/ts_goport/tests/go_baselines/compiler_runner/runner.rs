@@ -966,7 +966,7 @@ fn verify_parent_pointers_of(node: Node, parent: &mut Node) -> Result<(), String
 fn check_union_ordering(checker: &mut Checker) -> Vec<String> {
     let mut failures = Vec::new();
     for union in checker.union_types() {
-        let types: Vec<TypeId> = checker.ty(union).types().to_vec();
+        let types: Vec<TypeId> = union.types().to_vec();
 
         let mut reversed = types.clone();
         reversed.reverse();

@@ -473,9 +473,9 @@ impl LanguageService {
                 c.get_symbol_at_location_exported(get_expression_from_invocation(argument_info));
             if call_target_symbol.is_nil()
                 && use_full_prefix
-                && c.sig(resolved_signature).declaration.is_some()
+                && resolved_signature.declaration().is_some()
             {
-                call_target_symbol = c.sig(resolved_signature).declaration.symbol();
+                call_target_symbol = resolved_signature.declaration().symbol();
             }
         }
 
@@ -486,9 +486,8 @@ impl LanguageService {
         // no prefix (as we already do when there is no call target symbol) rather than
         // leaking the internal name.
         if call_target_symbol.is_some()
-            && !c
-                .sym(call_target_symbol)
-                .name
+            && !call_target_symbol
+                .name()
                 .starts_with(INTERNAL_SYMBOL_NAME_PREFIX)
         {
             if use_full_prefix {
@@ -712,7 +711,7 @@ impl LanguageService {
 
         // Generate documentation from the signature's declaration
         let mut documentation: Option<String> = None;
-        let declaration = c.sig(candidate).declaration;
+        let declaration = candidate.declaration();
         if declaration.is_some() {
             let doc = get_documentation_from_declaration(
                 &self.documentation_location_mapper(Feature::SIGNATURE_HELP),
@@ -739,11 +738,8 @@ impl LanguageService {
             label_dpw.borrow_mut().write_from(&info.writer.borrow());
             label_dpw.borrow_mut().write_from(&suffix_dpw.borrow());
 
-            // PORT: the display parts writer records symbol runs while the
-            // printer runs and classifies them from the checker when the runs
-            // are read.
             let label = label_dpw.borrow().string();
-            let colorized_runs = label_dpw.borrow().get_runs(c);
+            let colorized_runs = label_dpw.borrow().get_runs();
             result.push(SignatureInformation {
                 label,
                 documentation: documentation.clone(),
@@ -826,15 +822,14 @@ impl LanguageService {
             Some(emit_context.clone()),
         );
 
-        let type_parameters: Vec<TypeId> = if c.sig(candidate_signature).target.is_some() {
-            let target = c.sig(candidate_signature).target;
-            c.sig(target).type_parameters.clone()
+        let type_parameters = if candidate_signature.target().is_some() {
+            candidate_signature.target().type_parameters()
         } else {
-            c.sig(candidate_signature).type_parameters.clone()
+            candidate_signature.type_parameters()
         };
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(type_parameters.len());
-        for &type_parameter in &type_parameters {
+        for type_parameter in type_parameters {
             signature_help_type_parameters.push(
                 create_signature_help_parameter_for_type_parameter(
                     type_parameter,
@@ -848,10 +843,9 @@ impl LanguageService {
         }
 
         let mut this_parameter: Vec<SignatureHelpParameter> = Vec::new();
-        let candidate_this_parameter = c.sig(candidate_signature).this_parameter;
-        if candidate_this_parameter.is_some() {
+        if candidate_signature.this_parameter().is_some() {
             this_parameter = vec![self.create_signature_help_parameter_for_parameter(
-                candidate_this_parameter,
+                candidate_signature.this_parameter(),
                 enclosing_declaration,
                 &builder,
                 &mut p,
@@ -963,11 +957,11 @@ impl LanguageService {
             Some(emit_context.clone()),
         );
 
-        let candidate_type_parameters = c.sig(candidate_signature).type_parameters.clone();
+        let candidate_type_parameters = candidate_signature.type_parameters();
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(candidate_type_parameters.len());
         if !candidate_type_parameters.is_empty() {
-            for &type_parameter in &candidate_type_parameters {
+            for type_parameter in candidate_type_parameters {
                 signature_help_type_parameters.push(
                     create_signature_help_parameter_for_type_parameter(
                         type_parameter,
@@ -1061,10 +1055,7 @@ impl LanguageService {
             } else {
                 match parameter_list.last() {
                     Some(&last) => {
-                        last.is_some()
-                            && c.sym(last)
-                                .check_flags
-                                .intersects(CheckFlags::REST_PARAMETER)
+                        last.is_some() && last.check_flags().intersects(CheckFlags::REST_PARAMETER)
                     }
                     None => false,
                 }
@@ -1096,11 +1087,11 @@ impl LanguageService {
         c: &mut Checker,
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
-        let check_flags = c.sym(parameter).check_flags;
+        let check_flags = parameter.check_flags();
         let is_optional = check_flags.intersects(CheckFlags::OPTIONAL_PARAMETER);
         let is_rest = check_flags.intersects(CheckFlags::REST_PARAMETER);
         let mut documentation: Option<lsproto::StringOrMarkupContent> = None;
-        let value_declaration = c.sym(parameter).value_declaration;
+        let value_declaration = parameter.value_declaration();
         if value_declaration.is_some() {
             let doc = get_documentation_from_declaration(
                 &self.documentation_location_mapper(Feature::SIGNATURE_HELP),
@@ -1679,10 +1670,9 @@ pub struct ContextualSignatureLocationInfo {
 pub fn get_spread_element_count(node: Node, c: &mut Checker) -> i32 {
     let spread_type = c.get_type_at_location(node.expression());
     if c.is_tuple_type_exported(spread_type) {
-        let target = c.ty(spread_type).target();
-        // PORT: Go tests `tupleType == nil`. Its type assertion panics instead
-        // of returning nil, as the Rust accessor does, so the test is dropped.
-        let tuple_type = c.ty(target).as_tuple_type();
+        // PORT: Go tests `tupleType == nil`. The target of a tuple type is
+        // always a tuple type, so the test is dropped.
+        let tuple_type = spread_type.target().as_tuple_type();
         let element_flags = tuple_type.element_flags();
         let fixed_length = tuple_type.fixed_length();
         if fixed_length == 0 {
@@ -1921,7 +1911,7 @@ pub fn try_get_parameter_info(
         return None;
     }
 
-    let symbol = c.ty(non_nullable_contextual_type).symbol;
+    let symbol = non_nullable_contextual_type.symbol();
     if symbol.is_nil() {
         return None;
     }
@@ -1936,7 +1926,7 @@ pub fn try_get_parameter_info(
     let contextual_invocation = ContextualInvocation {
         signature,
         node: starting_token,
-        symbol: choose_better_symbol(&c.symbols, symbol),
+        symbol: choose_better_symbol(symbol),
     };
     Some(ArgumentListInfo {
         is_type_parameter_list: false,
@@ -1951,10 +1941,9 @@ pub fn try_get_parameter_info(
 }
 
 // Go: ls/signaturehelp.go:1309 chooseBetterSymbol
-// PORT: symbol data lives in the checker arena, so the arena is the first parameter.
-pub fn choose_better_symbol(symbols: &SymbolArena, s: SymbolId) -> SymbolId {
-    if symbols.sym(s).name.as_str() == INTERNAL_SYMBOL_NAME_TYPE {
-        for &d in symbols.sym(s).declarations.iter() {
+pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
+    if s.name() == INTERNAL_SYMBOL_NAME_TYPE {
+        for d in s.declarations() {
             if is_function_type_node(d) && can_have_symbol(d.parent()) {
                 return d.parent().symbol();
             }

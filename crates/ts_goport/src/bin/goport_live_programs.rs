@@ -23,9 +23,8 @@
 //!    does not import is an `import(...)` type) to `<out-dir>/<i>/checker.txt`,
 //!    in Go bytes: a type cut inside a char keeps the bytes of that char, as
 //!    in Go. The two checkers of a program must write the same text.
-//! 4. Symbol ids of those checkers: a binder symbol has one id in every
-//!    checker, and the symbols that a checker adds have ids that no other
-//!    symbol has.
+//! 4. Symbol ids: each symbol that the files of the programs and the globals
+//!    of those checkers reach has an id that no other symbol has.
 //!
 //! `release <out-dir> <tsconfig-p> <tsconfig-q>` checks (`check` mode) P on
 //! this thread and Q on a second loading thread, then releases P (and joins
@@ -175,17 +174,7 @@ fn live(out: &Path, projects: &[(Mode, String)]) {
     let checkers = check_on_this_thread(&lives);
 
     // 4.
-    let arenas: Vec<(&SymbolArena, usize)> = lives
-        .iter()
-        .zip(&checkers)
-        .flat_map(|(live, pair)| {
-            let shared = ts_goport::program::bound_symbols_of(live.program)
-                .expect("program bound")
-                .symbol_count();
-            pair.iter().map(move |checker| (&checker.symbols, shared))
-        })
-        .collect();
-    check_symbol_ids(&arenas);
+    check_symbol_ids(&lives, &checkers);
 
     drop(checkers);
     for live in &lives {
@@ -298,52 +287,44 @@ fn check_file(checker: &mut Checker, file: Node, text: &mut String) {
             // Without `UseAliasDefinedOutsideCurrentScope`, a type that the
             // file cannot name gets a module specifier.
             let printed = checker.type_to_string_ex(t, declaration, TypeFormatFlags::NONE, None);
-            let _ = writeln!(text, "{}: {printed}", checker.symbols.sym(symbol).name);
+            let _ = writeln!(text, "{}: {printed}", symbol.name());
         }
     }
 }
 
-/// Step 4 of `live`. `arenas` holds each checker arena with the symbol
-/// count of its program's binder arena. The ids of binder symbols (the
-/// even chunks below the count) must agree between arenas, and the ids of
-/// the symbols that a checker added (`SymbolArena::own_symbols`) must be
-/// unique.
-fn check_symbol_ids(arenas: &[(&SymbolArena, usize)]) {
-    let mut binder: BTreeMap<usize, u64> = BTreeMap::new();
-    for (arena, shared) in arenas {
-        for index in (1..*shared).filter(|&index| !is_own_index(symbol_at(index).0)) {
-            let id = get_symbol_id(arena, symbol_at(index));
-            let known = *binder.entry(index).or_insert(id);
-            assert!(
-                known == id,
-                "binder symbol {index} has id {known} in one checker and {id} in another"
-            );
+/// Step 4 of `live`: walks the symbols that the files of each program and
+/// the globals of its checkers reach. Each symbol must have its own id.
+fn check_symbol_ids(lives: &[Live], checkers: &[[Box<Checker>; 2]]) {
+    let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
+    let mut owners: FxHashMap<u64, SymbolId> = FxHashMap::default();
+    for (live, pair) in lives.iter().zip(checkers) {
+        let _scope = enter_program(Some(live.program));
+        let mut pending: Vec<SymbolId> = Vec::new();
+        for &file in live.program.source_file_order().iter() {
+            let root = go_file(file).root;
+            pending.push(root.symbol());
+            pending.extend(root.locals().values());
         }
-    }
-    // Who has each id: (checker, index), where checker is None for binder
-    // symbols.
-    let mut owners: BTreeMap<u64, (Option<usize>, usize)> = BTreeMap::new();
-    for (&index, &id) in &binder {
-        if let Some(other) = owners.insert(id, (None, index)) {
-            panic!("binder symbols {index} and {other:?} have id {id}");
+        for checker in pair {
+            pending.extend(checker.globals.values());
         }
-    }
-    for (checker, (arena, _)) in arenas.iter().enumerate() {
-        for symbol in arena.own_symbols() {
-            let id = get_symbol_id(arena, symbol);
-            let index = symbol.index();
-            if let Some(other) = owners.insert(id, (Some(checker), index)) {
+        while let Some(symbol) = pending.pop() {
+            if symbol.is_nil() || !seen.insert(symbol) {
+                continue;
+            }
+            let id = get_symbol_id(symbol);
+            if let Some(other) = owners.insert(id, symbol) {
                 panic!(
-                    "own symbol {index:#x} of checker {checker} has id {id}, like symbol {other:?}"
+                    "symbols {} and {} have id {id}",
+                    symbol.name(),
+                    other.name()
                 );
             }
+            pending.extend([symbol.parent(), symbol.export_symbol()]);
+            pending.extend(symbol.exports().values());
+            pending.extend(symbol.members().values());
         }
     }
-}
-
-/// The symbol handle of arena index `index`.
-fn symbol_at(index: usize) -> SymbolId {
-    SymbolId(u32::try_from(index).expect("symbol index"))
 }
 
 /// The `release` mode.

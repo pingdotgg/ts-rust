@@ -104,7 +104,7 @@ fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
             let mut seen_type_names: FxHashSet<String> = FxHashSet::default();
 
             while let Some(t) = types_to_check.pop() {
-                let flags = ctx.tp.checker.ty(t).flags;
+                let flags = t.flags();
 
                 // Unroll union types
                 if flags.intersects(TypeFlags::UNION) {

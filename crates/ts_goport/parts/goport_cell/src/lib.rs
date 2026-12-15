@@ -19,6 +19,7 @@ pub mod atom;
 pub mod heap;
 pub mod list;
 pub mod map;
+pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
 /// Only Linux has settings for huge pages.

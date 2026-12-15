@@ -284,7 +284,6 @@ impl LanguageService {
             let (display_name, _) = get_completion_entry_display_name_for_symbol(
                 file,
                 &preferences,
-                &ch.symbols,
                 symbol,
                 origin,
                 data.completion_kind,
@@ -292,11 +291,10 @@ impl LanguageService {
             );
             if display_name == item_data.name
                 && (item_data.source == COMPLETION_SOURCE_CLASS_MEMBER_SNIPPET
-                    && ch.sym(symbol).flags.intersects(SymbolFlags::CLASS_MEMBER)
+                    && symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
                     || item_data.source == COMPLETION_SOURCE_OBJECT_LITERAL_METHOD_SNIPPET
-                        && ch
-                            .sym(symbol)
-                            .flags
+                        && symbol
+                            .flags()
                             .intersects(SymbolFlags::PROPERTY | SymbolFlags::METHOD)
                     || get_source_from_origin(origin) == item_data.source
                     || item_data.source == COMPLETION_SOURCE_OBJECT_LITERAL_MEMBER_WITH_COMMA)
@@ -1068,9 +1066,8 @@ pub fn get_js_doc_param_annotation(
         } else {
             if initializer.is_some() {
                 let inferred_type = type_checker.get_type_at_location(initializer.parent());
-                if !type_checker
-                    .ty(inferred_type)
-                    .flags
+                if !inferred_type
+                    .flags()
                     .intersects(TypeFlags::ANY | TypeFlags::VOID)
                 {
                     let file = get_source_file_of_node(initializer);
@@ -1394,11 +1391,8 @@ impl LanguageService {
         let clauses = case_block.clauses().nodes().to_vec();
         let switch_type = c.get_type_at_location(case_block.parent().expression());
         if switch_type.is_some()
-            && c.ty(switch_type).is_union()
-            && c.ty(switch_type)
-                .types()
-                .iter()
-                .all(|&t| is_literal(&*c, t))
+            && switch_type.is_union()
+            && switch_type.types().iter().all(|&t| is_literal(t))
         {
             // Collect constant values in existing clauses.
             let mut tracker = new_case_clause_tracker(c, &clauses);
@@ -1425,21 +1419,20 @@ impl LanguageService {
 
             let mut elements: Vec<Node> = Vec::new();
             let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
-            let switch_types = c.ty(switch_type).types().to_vec();
-            for t in switch_types {
+            for t in switch_type.types() {
                 // Enums
-                if c.ty(t).is_enum_literal() {
+                if t.is_enum_literal() {
                     debug_assert!(
-                        c.ty(t).symbol().is_some(),
+                        t.symbol().is_some(),
                         "An enum member type should have a symbol"
                     );
                     debug_assert!(
-                        c.sym(c.ty(t).symbol()).parent.is_some(),
+                        t.symbol().parent().is_some(),
                         "An enum member type should have a parent symbol (the enum symbol)"
                     );
                     // Filter existing enums by their values
                     let mut enum_value: Option<LiteralValue> = None;
-                    let value_declaration = c.sym(c.ty(t).symbol()).value_declaration;
+                    let value_declaration = t.symbol().value_declaration();
                     if value_declaration.is_some() {
                         enum_value = c.get_constant_value(value_declaration);
                     }
@@ -1478,14 +1471,9 @@ impl LanguageService {
                     // Literals
                     // PORT: Go passes a nil value to `hasValue`, which panics
                     // with "Unsupported type"; a non-enum literal always has one.
-                    let value = c
-                        .ty(t)
-                        .as_literal_type()
-                        .value()
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            crate::core::go_panic("Unsupported type: <nil>".to_string())
-                        });
+                    let value = t.as_literal_type().literal_value().unwrap_or_else(|| {
+                        crate::core::go_panic("Unsupported type: <nil>".to_string())
+                    });
                     if !tracker.has_value(&value) {
                         match value {
                             LiteralValue::PseudoBigInt(mut v) => {

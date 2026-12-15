@@ -115,7 +115,7 @@ fn export(tp: &mut TypeParser<'_>, sf: Node, name: &str) -> SymbolId {
     assert!(module.is_some(), "no module symbol");
     c.get_exports_of_module_exported(module)
         .into_iter()
-        .find(|&symbol| symbol.is_some() && c.sym(symbol).name == name)
+        .find(|&symbol| symbol.is_some() && symbol.name() == name)
         .unwrap_or_else(|| panic!("export {name:?} not found"))
 }
 
@@ -246,8 +246,7 @@ fn test_api_stability_safety_post_budget_refusal_is_cheap() {
                         !analysis.member_table_resolution_is_safe(tp, declaration, &empty),
                         "exhausted analysis must refuse member table resolution"
                     );
-                    let type_symbol = tp.checker.ty(declaration).symbol();
-                    let first_declaration = tp.checker.sym(type_symbol).declarations[0];
+                    let first_declaration = declaration.symbol().declarations()[0];
                     assert!(
                         !analysis.annotation_resolution_is_safe(tp, first_declaration, &empty),
                         "exhausted analysis must refuse annotation resolution"
@@ -423,7 +422,7 @@ fn test_api_stability_signature_declared_cache_keeps_overloads_distinct() {
                     "unexpected overload levels"
                 );
                 for signature in signatures {
-                    let raw = raw_signature(&*tp.checker, signature);
+                    let raw = raw_signature(signature);
                     assert!(
                         tp.links()
                             .api_stability_declared_signature
@@ -482,7 +481,7 @@ fn test_api_stability_signature_surface_retains_substitution() {
 
                 // The raw target's type parameter is not an experimental
                 // dependency, so the shallow form must not report E.
-                let raw = raw_signature(&*tp.checker, instantiated);
+                let raw = raw_signature(instantiated);
                 assert_ne!(
                     raw, instantiated,
                     "expected an instantiated signature with a raw target"
@@ -695,13 +694,13 @@ fn test_api_stability_overload_tags_stay_distinct() {
                     mixed_used.minimum,
                     dependency_names(tp, &mixed_used)
                 );
-                let own = raw_signature(&*tp.checker, signatures[0]);
+                let own = raw_signature(signatures[0]);
                 let mut found_experimental = false;
                 for dependency in &mixed_used.dependencies {
                     if dependency.signature.is_some() {
                         found_experimental |= dependency.level == ApiStabilityLevel::Experimental;
                         assert_ne!(
-                            raw_signature(&*tp.checker, dependency.signature),
+                            raw_signature(dependency.signature),
                             own,
                             "the declared own overload leaked into the surface: {:?}",
                             dependency_names(tp, &mixed_used)

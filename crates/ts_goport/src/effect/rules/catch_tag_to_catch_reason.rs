@@ -311,12 +311,7 @@ fn catch_reason_literal_tags(
     if reason_type.is_nil() {
         return (FxHashSet::default(), false);
     }
-    if !tp
-        .checker
-        .ty(reason_type)
-        .flags()
-        .intersects(TypeFlags::UNION)
-    {
+    if !reason_type.flags().intersects(TypeFlags::UNION) {
         return (FxHashSet::default(), false);
     }
 
@@ -331,20 +326,13 @@ fn catch_reason_literal_tags(
         if tag_type.is_nil() {
             tag_type = tp.get_type_of_property_by_name(member, "_tag");
         }
-        if tag_type.is_nil()
-            || !tp
-                .checker
-                .ty(tag_type)
-                .flags()
-                .intersects(TypeFlags::STRING_LITERAL)
-        {
+        if tag_type.is_nil() || !tag_type.flags().intersects(TypeFlags::STRING_LITERAL) {
             return (FxHashSet::default(), false);
         }
-        let Some(LiteralValue::String(tag)) = tp.checker.ty(tag_type).as_literal_type().value()
-        else {
+        let Some(LiteralValue::String(tag)) = tag_type.as_literal_type().literal_value() else {
             return (FxHashSet::default(), false);
         };
-        tags.insert(tag.clone());
+        tags.insert(tag.to_string());
     }
     let ok = !tags.is_empty();
     (tags, ok)

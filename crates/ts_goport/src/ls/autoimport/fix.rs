@@ -1431,7 +1431,7 @@ fn get_import_kind(
             lsproto::ImportKind::DEFAULT
         }
         ExportSyntax::NAMED => {
-            if export.export_name == INTERNAL_SYMBOL_NAME_DEFAULT {
+            if export.export_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str() {
                 return lsproto::ImportKind::DEFAULT;
             }
             lsproto::ImportKind::NAMED
@@ -1441,7 +1441,7 @@ fn get_import_kind(
         }
         ExportSyntax::EQUALS | ExportSyntax::COMMON_JS_MODULE_EXPORTS | ExportSyntax::UMD => {
             // export.Syntax will be ExportSyntaxEquals for named exports/properties of an export='s target.
-            if export.export_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+            if export.export_name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str() {
                 return lsproto::ImportKind::NAMED;
             }
             // !!! cache this?
@@ -1513,10 +1513,8 @@ impl View {
                     TypeId::NIL, /*importAttributesType*/
                 );
                 if module_symbol.is_some() {
-                    let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        &ch.symbols,
-                        module_symbol,
-                    );
+                    let (module_id, _, ok) =
+                        try_get_module_id_and_file_name_of_module_symbol(module_symbol);
                     if ok {
                         result.entry(module_id).or_default().push(ExistingImport {
                             node: node.parent(),
@@ -1531,10 +1529,8 @@ impl View {
             {
                 let module_symbol = ch.get_symbol_at_location_exported(module_specifier);
                 if module_symbol.is_some() {
-                    let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        &ch.symbols,
-                        module_symbol,
-                    );
+                    let (module_id, _, ok) =
+                        try_get_module_id_and_file_name_of_module_symbol(module_symbol);
                     if ok {
                         result.entry(module_id).or_default().push(ExistingImport {
                             node,

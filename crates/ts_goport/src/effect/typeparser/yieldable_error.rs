@@ -16,11 +16,11 @@ impl TypeParser<'_> {
         }
         cached!(self, is_yieldable_error_type, t, 'compute: {
             // never is assignable to everything, so we need to exclude it
-            if self.checker.ty(t).flags().intersects(TypeFlags::NEVER) {
+            if t.flags().intersects(TypeFlags::NEVER) {
                 break 'compute false;
             }
             // any is assignable to everything, so we need to exclude it
-            if self.checker.ty(t).flags().intersects(TypeFlags::ANY) {
+            if t.flags().intersects(TypeFlags::ANY) {
                 break 'compute false;
             }
 

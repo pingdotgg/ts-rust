@@ -169,8 +169,8 @@ impl Checker {
         if yield_type.is_some() {
             return (diag::Type_0_can_only_be_iterated_through_when_using_the_downlevelIteration_flag_or_with_a_target_of_es2015_or_higher, false);
         }
-        let input_symbol = self.ty(input_type).symbol;
-        if input_symbol.is_some() && is_es2015_or_later_iterable(&self.sym(input_symbol).name) {
+        let input_symbol = input_type.symbol();
+        if input_symbol.is_some() && is_es2015_or_later_iterable(&input_symbol.name()) {
             return (diag::Type_0_can_only_be_iterated_through_when_using_the_downlevelIteration_flag_or_with_a_target_of_es2015_or_higher, true);
         }
         if allows_strings {
@@ -211,7 +211,7 @@ impl Checker {
         // Based on symbol.flags we can compute a set of excluded meanings (meaning that resolved alias should not have,
         // otherwise it will conflict with some local declaration). Note that in addition to normal flags we include matching SymbolFlags.Export*
         // in order to prevent collisions with declarations that were exported from the current module (they still contribute to local names).
-        let export_symbol = self.sym(symbol).export_symbol;
+        let export_symbol = symbol.export_symbol();
         symbol = self.get_merged_symbol(if export_symbol.is_some() {
             export_symbol
         } else {
@@ -241,20 +241,18 @@ impl Checker {
                 );
                 let source_symbol = get_source_file_of_node(node).symbol();
                 if source_symbol.is_some() {
-                    let exports = self.sym(source_symbol).exports;
-                    let already_exported_symbol = self
-                        .symbols
-                        .get(exports, node.property_name_or_name().text());
+                    let already_exported_symbol = source_symbol
+                        .exports()
+                        .get(node.property_name_or_name().text());
                     if already_exported_symbol == target {
-                        let exporting_declaration = self
-                            .sym(already_exported_symbol)
-                            .declarations
+                        let exporting_declaration = already_exported_symbol
+                            .declarations()
                             .iter()
                             .copied()
                             .find(|d| is_js_type_alias_declaration(*d))
                             .unwrap_or(Node::NIL);
                         if exporting_declaration.is_some() {
-                            let name = self.sym(already_exported_symbol).name.clone();
+                            let name = already_exported_symbol.name();
                             diagnostic.add_related_info(Some(new_diagnostic_for_node(
                                 exporting_declaration,
                                 diag::X_0_is_automatically_exported_here,
@@ -265,7 +263,7 @@ impl Checker {
                 }
                 self.add_diagnostic(diagnostic);
             } else {
-                let mut identifier_text = self.sym(symbol).name.to_string();
+                let mut identifier_text = symbol.name().to_string();
                 if is_identifier(error_node) {
                     identifier_text = error_node.text().to_string();
                 }
@@ -292,7 +290,7 @@ impl Checker {
             }
             return;
         }
-        let symbol_flags = self.sym(symbol).flags;
+        let symbol_flags = symbol.flags();
         let excluded_meanings =
             (if symbol_flags.intersects(SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE) {
                 SymbolFlags::VALUE
@@ -456,7 +454,7 @@ impl Checker {
                 && !node.flags().intersects(NodeFlags::AMBIENT)
                 && target_flags.intersects(SymbolFlags::CONST_ENUM)
             {
-                let const_enum_declaration = self.sym(target).value_declaration;
+                let const_enum_declaration = target.value_declaration();
                 if const_enum_declaration.is_some()
                     && const_enum_declaration
                         .flags()
@@ -488,12 +486,13 @@ impl Checker {
         if is_import_specifier(node) {
             let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
             // PORT: Go checks `targetSymbol.Declarations != nil`; an empty slice here.
-            if self.is_deprecated_symbol(target_symbol)
-                && !self.sym(target_symbol).declarations.is_empty()
+            if self.is_deprecated_symbol(target_symbol) && !target_symbol.declarations().is_empty()
             {
-                let declarations = self.sym(target_symbol).declarations.clone();
-                let name = self.sym(target_symbol).name.clone();
-                self.add_deprecated_suggestion(node, &declarations, &name);
+                self.add_deprecated_suggestion(
+                    node,
+                    &target_symbol.declarations(),
+                    &target_symbol.name(),
+                );
             }
         }
     }
@@ -585,20 +584,20 @@ impl Checker {
             // Local symbol is undefined => this declaration is non-exported.
             // However, symbol might contain other declarations that are exported.
             symbol = self.get_symbol_of_declaration(node);
-            if self.sym(symbol).export_symbol.is_nil() {
+            if symbol.export_symbol().is_nil() {
                 // This is a pure local symbol (all declarations are non-exported) - no need to check anything.
                 return;
             }
         }
         // ts#64566 (Go N' checker.go:7125): run the check once per merged
         // symbol, on whichever declaration is checked first.
-        if self.sym(symbol).declarations.len() < 2 || !self.merged_exports_checked.insert(symbol) {
+        if symbol.declarations().len() < 2 || !self.merged_exports_checked.insert(symbol) {
             return;
         }
         let mut exported_declaration_spaces = DeclarationSpaces::NONE;
         let mut non_exported_declaration_spaces = DeclarationSpaces::NONE;
         let mut default_exported_declaration_spaces = DeclarationSpaces::NONE;
-        let declarations = self.sym(symbol).declarations.clone();
+        let declarations = symbol.declarations();
         for &d in &declarations {
             let declaration_spaces = self.get_declaration_spaces(d);
             let effective_declaration_flags = self
@@ -694,7 +693,7 @@ impl Checker {
                 // Export assigned entity name expressions act as aliases and should fall through, otherwise they export values.
                 if !is_entity_name_expression(expression) || {
                     let s = self.get_symbol_of_declaration(node);
-                    !self.sym(s).flags.intersects(SymbolFlags::ALIAS)
+                    !s.flags().intersects(SymbolFlags::ALIAS)
                 } {
                     return DeclarationSpaces::EXPORT_VALUE;
                 }
@@ -719,8 +718,7 @@ impl Checker {
             let mut result = DeclarationSpaces::NONE;
             let s = self.get_symbol_of_declaration(node);
             let target = self.resolve_alias(s);
-            let declarations = self.sym(target).declarations.clone();
-            for d in declarations {
+            for d in target.declarations() {
                 result = DeclarationSpaces(result.0 | self.get_declaration_spaces(d).0);
             }
             return result;
@@ -773,10 +771,10 @@ impl Checker {
         fn visit(c: &mut Checker, node: Node, type_parameters: NodeSlice, index: i32) -> bool {
             if is_type_reference_node(node) {
                 let t = c.get_type_from_type_reference(node);
-                if c.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+                if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                     for i in (index as usize)..type_parameters.len() {
                         let tp_symbol = c.get_symbol_of_declaration(type_parameters.get(i));
-                        if c.ty(t).symbol == tp_symbol {
+                        if t.symbol() == tp_symbol {
                             c.error(
                                 node,
                                 diag::Type_parameter_defaults_can_only_reference_previously_declared_type_parameters,
@@ -908,9 +906,9 @@ impl Checker {
                 | SyntaxKind::GetAccessor
                 | SyntaxKind::SetAccessor => {
                     if is_set_accessor_declaration(member)
-                        && self
-                            .sym(member.symbol())
-                            .flags
+                        && member
+                            .symbol()
+                            .flags()
                             .intersects(SymbolFlags::GET_ACCESSOR)
                     {
                         continue; // Already would have reported an error on the getter.
@@ -938,7 +936,7 @@ impl Checker {
                         if !self.is_referenced(parameter.symbol())
                             && has_syntactic_modifier(parameter, ModifierFlags::PRIVATE)
                         {
-                            let name = symbol_name(&self.symbols, parameter.symbol());
+                            let name = symbol_name(parameter.symbol());
                             self.report_unused(
                                 parameter,
                                 UnusedKind::LOCAL,
@@ -968,10 +966,10 @@ impl Checker {
         // collections keep this deterministic. Diagnostics are sorted later.
         let mut variable_parents: IndexSet<Node> = IndexSet::new();
         let mut import_clauses: IndexMap<Node, Vec<Node>> = IndexMap::new();
-        for local in self.symbols.values(node.locals()) {
+        for local in node.locals().values() {
             let reference_kinds = self.symbol_reference_links.get(local).reference_kinds;
-            let local_flags = self.sym(local).flags;
-            let local_export_symbol = self.sym(local).export_symbol;
+            let local_flags = local.flags();
+            let local_export_symbol = local.export_symbol();
             if local_flags.intersects(SymbolFlags::TYPE_PARAMETER)
                 && (!local_flags.intersects(SymbolFlags::VARIABLE)
                     || reference_kinds.intersects(SymbolFlags::VARIABLE))
@@ -982,8 +980,7 @@ impl Checker {
             {
                 continue;
             }
-            let declarations = self.sym(local).declarations.clone();
-            for declaration in declarations {
+            for declaration in local.declarations() {
                 if is_variable_declaration(declaration)
                     || is_parameter_declaration(declaration)
                     || is_binding_element(declaration)
@@ -1003,7 +1000,7 @@ impl Checker {
                 } else if !is_type_parameter_declaration(declaration)
                     && !is_ambient_module(declaration)
                 {
-                    let name = symbol_name(&self.symbols, local);
+                    let name = symbol_name(local);
                     self.report_unused_local(declaration, &name);
                 }
             }
@@ -1386,7 +1383,7 @@ impl Checker {
         kind: SignatureKind,
     ) -> TypeId {
         let signature = self.get_single_signature(func_type, kind, true /*allowMembers*/);
-        if signature.is_some() && self.sig(signature).type_parameters.is_empty() {
+        if signature.is_some() && signature.type_parameters().is_empty() {
             return self.get_return_type_of_signature(signature);
         }
         TypeId::NIL
@@ -1435,7 +1432,7 @@ impl Checker {
         node: Node,
         report_error: &mut dyn FnMut(&mut Checker, Node, TypeFacts),
     ) -> TypeId {
-        if self.strict_null_checks && self.ty(t).flags.intersects(TypeFlags::UNKNOWN) {
+        if self.strict_null_checks && t.flags().intersects(TypeFlags::UNKNOWN) {
             if is_entity_name_expression(node) {
                 // PORT: checker `entityNameToString(node)` is
                 // `ast.EntityNameToString(node, scanner.GetTextOfNode)`.
@@ -1452,9 +1449,8 @@ impl Checker {
         if facts.intersects(TypeFacts::IS_UNDEFINED_OR_NULL) {
             report_error(self, node, facts);
             let non_nullable = self.get_non_nullable_type(t);
-            if self
-                .ty(non_nullable)
-                .flags
+            if non_nullable
+                .flags()
                 .intersects(TypeFlags::NULLABLE | TypeFlags::NEVER)
             {
                 return self.error_type;
@@ -1467,7 +1463,7 @@ impl Checker {
     // Go: checker/checker.go:7635 checkNonNullNonVoidType
     pub fn check_non_null_non_void_type(&mut self, t: TypeId, node: Node) -> TypeId {
         let non_null_type = self.check_non_null_type(t, node);
-        if self.ty(non_null_type).flags.intersects(TypeFlags::VOID) {
+        if non_null_type.flags().intersects(TypeFlags::VOID) {
             if is_entity_name_expression(node) {
                 // PORT: checker `entityNameToString(node)`, see above.
                 let node_text = entity_name_to_string(node, Some(&get_text_of_node));

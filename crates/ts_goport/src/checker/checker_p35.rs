@@ -10,10 +10,9 @@ impl Checker {
         {
             let key_type = self.get_literal_type_from_property_name(node);
             let object_type = self.get_type_of_expression(node.parent().expression());
-            let distributed = self.ty(object_type).distributed();
-            for t in distributed {
+            for t in object_type.distributed() {
                 for info in self.get_applicable_index_infos(t, key_type) {
-                    let declaration = self.index_info(info).declaration;
+                    let declaration = info.declaration();
                     if declaration.is_some() {
                         // Go: core.AppendIfUnique
                         if !signatures.contains(&declaration) {
@@ -286,10 +285,9 @@ impl Checker {
         if is_part_of_type_node(node) {
             let type_from_type_node = self.get_type_from_type_node(node);
             if class_type.is_some() {
-                let this_type = self.ty(class_type).as_interface_type().this_type;
                 return self.get_type_with_this_argument(
                     type_from_type_node,
-                    this_type,
+                    class_type.as_interface_type().this_type(),
                     false, /*needApparentType*/
                 );
             }
@@ -309,9 +307,10 @@ impl Checker {
                 .copied()
                 .unwrap_or(TypeId::NIL);
             if base_type.is_some() {
-                let this_type = self.ty(class_type).as_interface_type().this_type;
                 return self.get_type_with_this_argument(
-                    base_type, this_type, false, /*needApparentType*/
+                    base_type,
+                    class_type.as_interface_type().this_type(),
+                    false, /*needApparentType*/
                 );
             }
             return self.error_type;
@@ -419,9 +418,8 @@ impl Checker {
     // Go: checker/checker.go:32707 getThisTypeFromContextualType
     pub fn get_this_type_from_contextual_type(&mut self, t: TypeId) -> TypeId {
         self.map_type(t, &mut |c: &mut Checker, t: TypeId| -> TypeId {
-            if c.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-                for i in 0..c.ty(t).types().len() {
-                    let t = c.type_at(t, i);
+            if t.flags().intersects(TypeFlags::INTERSECTION) {
+                for t in t.types() {
                     let type_arg = c.get_this_type_argument(t);
                     if type_arg.is_some() {
                         return type_arg;
@@ -436,66 +434,50 @@ impl Checker {
 
     // Go: checker/checker.go:32723 getThisTypeArgument
     pub fn get_this_type_argument(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE)
-            && self.ty(t).target() == self.global_this_type
+        if t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.target() == self.global_this_type
         {
-            return self.type_arguments_of(t)[0];
+            return self.get_type_arguments(t)[0];
         }
         TypeId::NIL
     }
 
     // Go: checker/checker.go:32730 getApplicableIndexInfos
     pub fn get_applicable_index_infos(&mut self, t: TypeId, key_type: TypeId) -> Vec<IndexInfoId> {
-        // Go: core.Filter
-        let infos = self.get_index_infos_of_type(t);
-        let mut result = Vec::new();
-        for info in infos {
-            let info_key_type = self.index_info(info).key_type;
-            if self.is_applicable_index_type(key_type, info_key_type) {
-                result.push(info);
-            }
-        }
-        result
+        self.get_index_infos_of_type(t)
+            .into_iter()
+            .filter(|info| self.is_applicable_index_type(key_type, info.key_type()))
+            .collect()
     }
 
     // Go: checker/checker.go:32734 getApplicableIndexSymbol
     pub fn get_applicable_index_symbol(&mut self, t: TypeId, key_type: TypeId) -> SymbolId {
         let info = self.get_applicable_index_info(t, key_type);
         if info.is_some() && info != self.any_base_type_index_info {
-            if self.index_info(info).index_symbol.is_nil() {
+            if info.index_symbol().is_nil() {
                 let mut declarations: Vec<Node> = Vec::new();
-                let info_declaration = self.index_info(info).declaration;
-                if info_declaration.is_some() {
-                    declarations = vec![info_declaration];
+                if info.declaration().is_some() {
+                    declarations.push(info.declaration());
                 } else {
                     for info in self.get_index_infos_of_type(t) {
-                        let declaration = self.index_info(info).declaration;
-                        let info_key_type = self.index_info(info).key_type;
-                        if declaration.is_some()
-                            && self.is_applicable_index_type(key_type, info_key_type)
+                        if info.declaration().is_some()
+                            && self.is_applicable_index_type(key_type, info.key_type())
                         {
-                            declarations.push(declaration);
+                            declarations.push(info.declaration());
                         }
                     }
                 }
                 if !declarations.is_empty() {
                     let symbol = self.new_symbol(SymbolFlags::PROPERTY, INTERNAL_SYMBOL_NAME_INDEX);
-                    let type_symbol = self.ty(t).symbol;
-                    {
-                        let s = self.sym_mut(symbol);
-                        s.check_flags = s.check_flags | CheckFlags::INDEX_SYMBOL;
-                        s.value_declaration = declarations[0];
-                        s.declarations = declarations.into();
-                        s.parent = type_symbol;
-                    }
-                    let value_type = self.index_info(info).value_type;
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .resolved_type = value_type;
-                    self.index_info_mut(info).index_symbol = symbol;
+                    symbol.set_check_flags(symbol.check_flags() | CheckFlags::INDEX_SYMBOL);
+                    symbol.set_value_declaration(declarations[0]);
+                    symbol.set_declarations(self.list(&declarations));
+                    symbol.set_parent(t.symbol());
+                    self.value_symbol_links.get_by_id(symbol).resolved_type = info.value_type();
+                    info.set_index_symbol(symbol);
                 }
             }
-            return self.index_info(info).index_symbol;
+            return info.index_symbol();
         }
         SymbolId::NIL
     }
@@ -533,8 +515,7 @@ impl Checker {
         }
         match node.kind() {
             SyntaxKind::Identifier => {
-                let arguments_name = self.sym(self.arguments_symbol).name.clone();
-                return node.text() == arguments_name && {
+                return node.text() == self.arguments_symbol.name() && {
                     let resolved = self.get_resolved_symbol(node);
                     // PORT: Go c.IsArgumentsSymbol (services.go) is `symbol == c.argumentsSymbol`; inlined.
                     resolved == self.arguments_symbol

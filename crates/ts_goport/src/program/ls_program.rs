@@ -635,24 +635,6 @@ pub fn new_checker_for_version(version: &'static GoProgram) -> Checker {
     Checker::new(next_checker_index())
 }
 
-/// `new_checker` for the API's persistent checker
-/// (`project::checkerpool` `get_persistent_checker`). Its symbol arena
-/// copies the binder lineage as it is when the checker is made
-/// (`program::lineage_for_checker`), not the program's older copy
-/// (`program::bound_symbols`), which can still hold the chunks of versions
-/// that died after the program bound.
-// PORT: Go's API hands a symbol of any project to this checker
-// (api/session.go:2439 handleGetTypeOfSymbol), and a Go checker reads
-// `node.Symbol()` of every bound file. A port checker reads the lineage ids
-// of its copy, and `api::checker_symbol` catches it up to the lineage
-// (`program::catch_up_checker`) before a symbol of another checker enters
-// it. Lineage ids are global, so its reads of its own files do not change.
-pub fn new_api_checker(p: &NewProgram) -> Checker {
-    let _program = enter_version(program_version(p));
-    crate::program::bind_all();
-    Checker::with_symbols(next_checker_index(), crate::program::lineage_for_checker())
-}
-
 /// The next checker index (`Checker::new`): Go `nextCheckerID.Add(1) - 1`.
 fn next_checker_index() -> usize {
     NEXT_CHECKER_ID.with(|next| {

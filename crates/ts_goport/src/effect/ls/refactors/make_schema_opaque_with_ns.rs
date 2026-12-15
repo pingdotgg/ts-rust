@@ -28,16 +28,12 @@ fn run_make_schema_opaque_with_ns(ctx: &mut RefactorContext<'_, '_>) -> Vec<Code
     let is_v4 = version == EffectMajorVersion::V4;
 
     let sf = ctx.source_file;
-    let checker: &Checker = ctx.tp.checker;
     let action = ctx.new_refactor_action("Make Schema opaque with namespace", |tracker| {
         let schema_id = find_module_identifier(sf, "Schema");
         let orig_name = info.identifier.text().to_string();
         let new_name = orig_name.clone() + "_";
 
-        let is_e_object = checker
-            .ty(info.schema_types.e)
-            .flags()
-            .intersects(TypeFlags::OBJECT);
+        let is_e_object = info.schema_types.e.flags().intersects(TypeFlags::OBJECT);
 
         // 1. Rename the original variable identifier (append "_")
         let new_identifier = tracker.node_factory().new_identifier(new_name.as_str());

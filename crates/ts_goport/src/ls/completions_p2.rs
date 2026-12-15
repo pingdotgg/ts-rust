@@ -7,10 +7,6 @@ use crate::ls::prelude::*;
 // - Go text scanning (`utf8.DecodeRuneInString`, `utf8.DecodeLastRuneInString`,
 //   `unicode.IsSpace`, `unicode.IsDigit`) runs on byte offsets with the
 //   scanner's rune decoders. A Go `rune` is an `i32`.
-// - Go `*ast.Symbol` reads without a checker take the symbol arena as the
-//   first parameter (`symbols: &SymbolArena`), as the ast helpers do.
-// - Go `*checker.Type` is `TypeId`; its methods read the checker arena
-//   (`type_checker.ty(t)`).
 // - Go `*symbolOriginInfo` parameters are `Option<&SymbolOriginInfo>`.
 // - Go `collections.Set[string]` results are `FxHashSet<String>`.
 
@@ -94,7 +90,7 @@ impl LanguageService {
                 .iter()
                 .copied()
                 .filter(|&symbol| {
-                    let value_declaration = type_checker.sym(symbol).value_declaration;
+                    let value_declaration = symbol.value_declaration();
                     if value_declaration.is_some() && is_enum_member(value_declaration) {
                         let value = type_checker.get_constant_value(value_declaration);
                         if let Some(value) = value {
@@ -252,7 +248,6 @@ impl LanguageService {
                 get_completion_entry_display_name_for_symbol(
                     file,
                     &preferences,
-                    &type_checker.symbols,
                     symbol,
                     origin,
                     data.completion_kind,
@@ -284,7 +279,7 @@ impl LanguageService {
 
             let mut original_sort_text: SortText = data
                 .symbol_to_sort_text_map
-                .get(&get_symbol_id(&type_checker.symbols, symbol))
+                .get(&get_symbol_id(symbol))
                 .cloned()
                 .unwrap_or_default();
             if original_sort_text.is_empty() {
@@ -319,10 +314,9 @@ impl LanguageService {
             // True for locals; false for globals, module exports from other files, `this.` completions.
             let should_shadow_later_symbols = (origin.is_none()
                 || origin_is_type_only_alias(origin))
-                && !(type_checker.sym(symbol).parent.is_nil()
-                    && !type_checker
-                        .sym(symbol)
-                        .declarations
+                && !(symbol.parent().is_nil()
+                    && !symbol
+                        .declarations()
                         .iter()
                         .any(|&d| get_source_file_of_node(d) == file));
             uniques.insert(name, should_shadow_later_symbols);
@@ -752,7 +746,7 @@ impl LanguageService {
             .include_completions_with_class_member_snippets
             .is_true()
             && data.completion_kind == CompletionKind::MEMBER_LIKE
-            && is_class_like_member_completion(&type_checker.symbols, symbol, data.location, file)
+            && is_class_like_member_completion(symbol, data.location, file)
         {
             let member_completion_entry = self.get_entry_for_member_completion(
                 ctx,
@@ -816,28 +810,19 @@ impl LanguageService {
             // If is boolean like or undefined, don't return a snippet, we want to return just the completion.
             if preferences.jsx_attribute_completion_style
                 == lsutil::JsxAttributeCompletionStyle::AUTO
-                && !type_checker.ty(t).is_boolean_like()
-                && !(type_checker.ty(t).is_union()
-                    && type_checker
-                        .ty(t)
-                        .types()
-                        .iter()
-                        .any(|&t| type_checker.ty(t).is_boolean_like()))
+                && !t.is_boolean_like()
+                && !(t.is_union() && t.types().iter().any(|&t| t.is_boolean_like()))
             {
-                if type_checker.ty(t).is_string_like()
-                    || type_checker.ty(t).is_union() && {
-                        let types = type_checker.ty(t).types().to_vec();
-                        types.iter().all(|&t| {
-                            type_checker
-                                .ty(t)
-                                .flags
+                if t.is_string_like()
+                    || t.is_union()
+                        && t.types().iter().all(|&t| {
+                            t.flags()
                                 .intersects(TypeFlags::STRING_LIKE | TypeFlags::UNDEFINED)
                                 || is_string_and_empty_anonymous_object_intersection(
                                     type_checker,
                                     t,
                                 )
                         })
-                    }
                 {
                     // If type is string-like or undefined, use quotes.
                     insert_text = format!(
@@ -1016,12 +1001,7 @@ impl LanguageService {
         let factory = snippet_printer.factory();
         let emit_context = &snippet_printer.emit_context;
 
-        let declaration = type_checker
-            .sym(symbol)
-            .declarations
-            .first()
-            .copied()
-            .unwrap_or(Node::NIL);
+        let declaration = symbol.declarations().first().copied().unwrap_or(Node::NIL);
         if !is_object_literal_method_completion_candidate_declaration(declaration) {
             return Node::NIL;
         }
@@ -1029,24 +1009,14 @@ impl LanguageService {
         let type_of_symbol =
             type_checker.get_type_of_symbol_at_location(symbol, enclosing_declaration);
         let mut effective_type = type_checker.get_widened_type_exported(type_of_symbol);
-        if type_checker
-            .ty(effective_type)
-            .flags
-            .intersects(TypeFlags::UNION)
-            && type_checker.ty(effective_type).types().len() < 10
+        if effective_type.flags().intersects(TypeFlags::UNION) && effective_type.types().len() < 10
         {
-            let types = type_checker.ty(effective_type).types().to_vec();
-            effective_type =
-                type_checker.get_union_type_ex_exported(&types, UnionReduction::SUBTYPE);
+            effective_type = type_checker
+                .get_union_type_ex_exported(&effective_type.types(), UnionReduction::SUBTYPE);
         }
-        if type_checker
-            .ty(effective_type)
-            .flags
-            .intersects(TypeFlags::UNION)
-        {
+        if effective_type.flags().intersects(TypeFlags::UNION) {
             let mut function_type = TypeId::NIL;
-            let types = type_checker.ty(effective_type).types().to_vec();
-            for union_type in types {
+            for union_type in effective_type.types() {
                 if type_checker
                     .get_signatures_of_type_exported(union_type, SignatureKind::CALL)
                     .is_empty()
@@ -1160,13 +1130,12 @@ impl LanguageService {
         let preferences = self.user_preferences();
         let mut methods: Vec<ObjectLiteralMethodSymbol> = Vec::new();
         for &member in members {
-            if !is_object_literal_method_symbol(&type_checker.symbols, member) {
+            if !is_object_literal_method_symbol(member) {
                 continue;
             }
             let (display_name, _) = get_completion_entry_display_name_for_symbol(
                 file,
                 &preferences,
-                &type_checker.symbols,
                 member,
                 None, /*origin*/
                 CompletionKind::OBJECT_PROPERTY_DECLARATION,
@@ -1198,12 +1167,9 @@ impl LanguageService {
 }
 
 // Go: ls/completions.go:2623 isObjectLiteralMethodSymbol
-// PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
-// that holds `symbol`.
-pub fn is_object_literal_method_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    symbols
-        .sym(symbol)
-        .flags
+pub fn is_object_literal_method_symbol(symbol: SymbolId) -> bool {
+    symbol
+        .flags()
         .intersects(SymbolFlags::PROPERTY | SymbolFlags::METHOD)
 }
 
@@ -1349,11 +1315,7 @@ impl LanguageService {
         }
 
         let mut allowed_modifiers = modifiers | ModifierFlags::OVERRIDE | ModifierFlags::PUBLIC;
-        if type_checker
-            .sym(symbol)
-            .flags
-            .intersects(SymbolFlags::METHOD)
-        {
+        if symbol.flags().intersects(SymbolFlags::METHOD) {
             allowed_modifiers |= ModifierFlags::ASYNC;
         } else {
             allowed_modifiers |= ModifierFlags::AMBIENT | ModifierFlags::READONLY;
@@ -1605,10 +1567,7 @@ pub fn is_recommended_completion_match(
     type_checker: &mut Checker,
 ) -> bool {
     local_symbol == recommended_completion
-        || type_checker
-            .sym(local_symbol)
-            .flags
-            .intersects(SymbolFlags::EXPORT_VALUE)
+        || local_symbol.flags().intersects(SymbolFlags::EXPORT_VALUE)
             && type_checker.get_export_symbol_of_symbol(local_symbol) == recommended_completion
 }
 
@@ -1838,19 +1797,12 @@ pub fn get_line_end_of_position(file: Node, pos: i32) -> i32 {
 }
 
 // Go: ls/completions.go:3052 isClassLikeMemberCompletion
-// PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
-// that holds `symbol`.
-pub fn is_class_like_member_completion(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    location: Node,
-    file: Node,
-) -> bool {
+pub fn is_class_like_member_completion(symbol: SymbolId, location: Node, file: Node) -> bool {
     if is_in_js_file(location) {
         return false;
     }
     let member_flags = SymbolFlags::CLASS_MEMBER & SymbolFlags::ENUM_MEMBER_EXCLUDES;
-    symbols.sym(symbol).flags.intersects(member_flags)
+    symbol.flags().intersects(member_flags)
         && (is_class_like(location)
             || (location.parent().is_some()
                 && location.parent().parent().is_some()
@@ -1866,10 +1818,8 @@ pub fn is_class_like_member_completion(
 // Go: ls/completions.go:3063 symbolAppearsToBeTypeOnly
 pub fn symbol_appears_to_be_type_only(symbol: SymbolId, type_checker: &mut Checker) -> bool {
     let target = type_checker.skip_alias(symbol);
-    let flags = type_checker
-        .sym(target)
-        .combined_local_and_export_symbol_flags(&type_checker.symbols);
-    let declarations = &type_checker.sym(symbol).declarations;
+    let flags = target.combined_local_and_export_symbol_flags();
+    let declarations = symbol.declarations();
     !flags.intersects(SymbolFlags::VALUE)
         && (declarations.is_empty()
             || !is_in_js_file(declarations[0])
@@ -1885,7 +1835,7 @@ pub fn should_include_symbol(
     type_checker: &mut Checker,
     compiler_options: &CompilerOptions,
 ) -> bool {
-    let mut all_flags = type_checker.sym(symbol).flags;
+    let mut all_flags = symbol.flags();
     let location = data.location;
     // export = /**/ here we want to get all meanings, so any symbol is ok
     if location.parent().is_some() && is_export_assignment(location.parent()) {
@@ -1894,7 +1844,7 @@ pub fn should_include_symbol(
 
     // Filter out variables from their own initializers
     // `const a = /* no 'a' here */`
-    let value_declaration = type_checker.sym(symbol).value_declaration;
+    let value_declaration = symbol.value_declaration();
     if closest_symbol_declaration.is_some()
         && is_variable_declaration(closest_symbol_declaration)
         && value_declaration == closest_symbol_declaration
@@ -1908,8 +1858,8 @@ pub fn should_include_symbol(
     let mut symbol_declaration = Node::NIL;
     if value_declaration.is_some() {
         symbol_declaration = value_declaration;
-    } else if !type_checker.sym(symbol).declarations.is_empty() {
-        symbol_declaration = type_checker.sym(symbol).declarations[0];
+    } else if !symbol.declarations().is_empty() {
+        symbol_declaration = symbol.declarations()[0];
     }
 
     if closest_symbol_declaration.is_some() && symbol_declaration.is_some() {
@@ -1955,13 +1905,13 @@ pub fn should_include_symbol(
     let symbol_origin = type_checker.skip_alias(symbol);
     // We only want to filter out the global keywords.
     // Auto Imports are not available for scripts so this conditional is always false.
-    let symbol_parent = type_checker.sym(symbol).parent;
+    let symbol_parent = symbol.parent();
     if source_file_info(file).external_module_indicator.is_some()
         && compiler_options.allow_umd_global_access != Tristate::True
         && symbol != symbol_origin
         && data
             .symbol_to_sort_text_map
-            .get(&get_symbol_id(&type_checker.symbols, symbol))
+            .get(&get_symbol_id(symbol))
             .map_or("", |s| s.as_str())
             == SORT_TEXT_GLOBALS_OR_KEYWORDS
         && symbol_parent.is_some()
@@ -1970,15 +1920,8 @@ pub fn should_include_symbol(
         return false;
     }
 
-    all_flags = all_flags
-        | type_checker
-            .sym(symbol_origin)
-            .combined_local_and_export_symbol_flags(&type_checker.symbols);
-    if type_checker
-        .sym(symbol)
-        .flags
-        .intersects(SymbolFlags::ALIAS)
-    {
+    all_flags = all_flags | symbol_origin.combined_local_and_export_symbol_flags();
+    if symbol.flags().intersects(SymbolFlags::ALIAS) {
         all_flags = all_flags | type_checker.get_symbol_flags_exported(symbol);
     }
 
@@ -1997,12 +1940,12 @@ pub fn should_include_symbol(
 }
 
 // Go: ls/completions.go:3161 getCompletionEntryDisplayNameForSymbol
-// PORT: `checker.IsKnownSymbol(symbol)` is `isLateBoundName(symbol.Name)`;
-// it reads the arena directly (the port has it as a `Checker` method).
+// PORT: `checker.IsKnownSymbol(symbol)` is `isLateBoundName(symbol.Name)`
+// here: the port has it as a `Checker` method, and this function gets no
+// checker.
 pub fn get_completion_entry_display_name_for_symbol(
     file: Node,
     preferences: &lsutil::UserPreferences,
-    symbols: &SymbolArena,
     symbol: SymbolId,
     origin: Option<&SymbolOriginInfo>,
     completion_kind: CompletionKind,
@@ -2015,15 +1958,15 @@ pub fn get_completion_entry_display_name_for_symbol(
     let name: String = if origin_includes_symbol_name(origin) {
         origin.unwrap().symbol_name()
     } else {
-        symbol_name(symbols, symbol)
+        symbol_name(symbol)
     };
-    let flags = symbols.sym(symbol).flags;
+    let flags = symbol.flags();
     if name.is_empty()
         // If the symbol is external module, don't show it in the completion list
         // (i.e declare module "http" { const x; } | // <= request completion here, "http" should not be there)
         || flags.intersects(SymbolFlags::MODULE) && starts_with_quote(&name)
         // If the symbol is the internal name of an ES symbol, it is not a valid entry. Internal names for ES symbols start with "__@"
-        || crate::checker::is_late_bound_name(&symbols.sym(symbol).name)
+        || crate::checker::is_late_bound_name(&symbol.name())
     {
         return (String::new(), false);
     }
@@ -2034,7 +1977,7 @@ pub fn get_completion_entry_display_name_for_symbol(
         LanguageVariant::STANDARD
     };
     // name is a valid identifier or private identifier text
-    let value_declaration = symbols.sym(symbol).value_declaration;
+    let value_declaration = symbol.value_declaration();
     if is_identifier_text(&name, variant)
         || value_declaration.is_some()
             && is_private_identifier_class_element_declaration(value_declaration)
@@ -2331,7 +2274,7 @@ pub fn symbol_can_be_referenced_at_type_location(
     // Since an alias can be merged with a local declaration, we need to test both the alias and its target.
     // This code used to just test the result of `skipAlias`, but that would ignore any locally introduced meanings.
     non_alias_can_be_referenced_at_type_location(symbol, type_checker, seen_modules.clone()) || {
-        let export_symbol = type_checker.sym(symbol).export_symbol;
+        let export_symbol = symbol.export_symbol();
         let target = type_checker.skip_alias(if export_symbol.is_some() {
             export_symbol
         } else {
@@ -2347,14 +2290,11 @@ pub fn non_alias_can_be_referenced_at_type_location(
     type_checker: &mut Checker,
     mut seen_modules: SymbolIdSetValue,
 ) -> bool {
-    let flags = type_checker.sym(symbol).flags;
+    let flags = symbol.flags();
     flags.intersects(SymbolFlags::TYPE)
         || type_checker.is_unknown_symbol(symbol)
         || flags.intersects(SymbolFlags::MODULE)
-            && symbol_id_set_add_if_absent(
-                &mut seen_modules,
-                get_symbol_id(&type_checker.symbols, symbol),
-            )
+            && symbol_id_set_add_if_absent(&mut seen_modules, get_symbol_id(symbol))
             && type_checker
                 .get_exports_of_module_exported(symbol)
                 .into_iter()
@@ -2377,10 +2317,9 @@ fn check_each_defined(s: Vec<SymbolId>, msg: &str) -> Vec<SymbolId> {
 // Gets all properties on a type, but if that type is a union of several types,
 // excludes array-like types or callable/constructable types.
 pub fn get_properties_for_completion(t: TypeId, type_checker: &mut Checker) -> Vec<SymbolId> {
-    if type_checker.ty(t).is_union() {
-        let types = type_checker.ty(t).types().to_vec();
+    if t.is_union() {
         check_each_defined(
-            type_checker.get_all_possible_properties_of_types(&types),
+            type_checker.get_all_possible_properties_of_types(&t.types()),
             "getAllPossiblePropertiesOfTypes() should all be defined.",
         )
     } else {
@@ -2418,9 +2357,9 @@ pub fn get_first_symbol_in_chain(
     if !chain.is_empty() {
         return chain[0];
     }
-    let parent = type_checker.sym(symbol).parent;
+    let parent = symbol.parent();
     if parent.is_some() {
-        if is_module_symbol(&type_checker.symbols, parent) {
+        if is_module_symbol(parent) {
             return symbol;
         }
         return get_first_symbol_in_chain(parent, enclosing_declaration, type_checker);
@@ -2429,10 +2368,9 @@ pub fn get_first_symbol_in_chain(
 }
 
 // Go: ls/completions.go:3439 isModuleSymbol
-pub fn is_module_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    symbols
-        .sym(symbol)
-        .declarations
+pub fn is_module_symbol(symbol: SymbolId) -> bool {
+    symbol
+        .declarations()
         .iter()
         .any(|decl| decl.kind() == SyntaxKind::SourceFile)
 }
@@ -2450,8 +2388,8 @@ pub fn get_nullable_symbol_origin_info_kind(
 }
 
 // Go: ls/completions.go:3450 isStaticProperty
-pub fn is_static_property(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let value_declaration = symbols.sym(symbol).value_declaration;
+pub fn is_static_property(symbol: SymbolId) -> bool {
+    let value_declaration = symbol.value_declaration();
     value_declaration.is_some()
         && value_declaration
             .modifier_flags()
@@ -2647,9 +2585,7 @@ pub fn is_equality_operator_kind(kind: SyntaxKind) -> bool {
 
 // Go: ls/completions.go:3575 isLiteral
 // We disregard boolean literals for completion purposes.
-// PORT: Go reads the `*checker.Type`; the port reads the checker arena.
-pub fn is_literal(type_checker: &Checker, t: TypeId) -> bool {
-    let t = type_checker.ty(t);
+pub fn is_literal(t: TypeId) -> bool {
     t.is_string_literal() || t.is_number_literal() || t.is_big_int_literal()
 }
 
@@ -2659,22 +2595,21 @@ pub fn get_recommended_completion(
     contextual_type: TypeId,
     type_checker: &mut Checker,
 ) -> SymbolId {
-    let types: Vec<TypeId> = if type_checker.ty(contextual_type).is_union() {
-        type_checker.ty(contextual_type).types().to_vec()
+    let types: Vec<TypeId> = if contextual_type.is_union() {
+        contextual_type.types().to_vec()
     } else {
         vec![contextual_type]
     };
     // For a union, return the first one with a recommended completion.
     // Go: core.FirstNonNil
     for t in types {
-        let symbol = type_checker.ty(t).symbol();
+        let symbol = t.symbol();
         // Don't make a recommended completion for an abstract class.
         let result = if symbol.is_some()
-            && type_checker
-                .sym(symbol)
-                .flags
+            && symbol
+                .flags()
                 .intersects(SymbolFlags::ENUM_MEMBER | SymbolFlags::ENUM | SymbolFlags::CLASS)
-            && !is_abstract_constructor_symbol(&type_checker.symbols, symbol)
+            && !is_abstract_constructor_symbol(symbol)
         {
             get_first_symbol_in_chain(symbol, previous_token, type_checker)
         } else {
@@ -2688,9 +2623,9 @@ pub fn get_recommended_completion(
 }
 
 // Go: ls/completions.go:3602 isAbstractConstructorSymbol
-pub fn is_abstract_constructor_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    if symbols.sym(symbol).flags.intersects(SymbolFlags::CLASS) {
-        let declaration = get_class_like_declaration_of_symbol(symbols, symbol);
+pub fn is_abstract_constructor_symbol(symbol: SymbolId) -> bool {
+    if symbol.flags().intersects(SymbolFlags::CLASS) {
+        let declaration = get_class_like_declaration_of_symbol(symbol);
         return declaration.is_some()
             && has_syntactic_modifier(declaration, ModifierFlags::ABSTRACT);
     }
@@ -2769,7 +2704,7 @@ pub fn is_in_type_parameter_default(context_token: Node) -> bool {
 // Go: ls/completions.go:3672 isDeprecated
 pub fn is_deprecated(symbol: SymbolId, type_checker: &mut Checker) -> bool {
     let target = type_checker.skip_alias(symbol);
-    let declarations: Vec<Node> = type_checker.sym(target).declarations.to_vec();
+    let declarations = target.declarations();
     !declarations.is_empty()
         && declarations
             .iter()
@@ -2851,11 +2786,11 @@ pub fn is_string_and_empty_anonymous_object_intersection(
     type_checker: &mut Checker,
     t: TypeId,
 ) -> bool {
-    if !type_checker.ty(t).is_intersection() {
+    if !t.is_intersection() {
         return false;
     }
 
-    let types = type_checker.ty(t).types().to_vec();
+    let types = t.types();
     types.len() == 2
         && (are_intersected_types_avoiding_string_reduction(type_checker, types[0], types[1])
             || are_intersected_types_avoiding_string_reduction(type_checker, types[1], types[0]))
@@ -2867,7 +2802,7 @@ pub fn are_intersected_types_avoiding_string_reduction(
     t1: TypeId,
     t2: TypeId,
 ) -> bool {
-    type_checker.ty(t1).is_string() && type_checker.is_empty_anonymous_object_type(t2)
+    t1.is_string() && type_checker.is_empty_anonymous_object_type(t2)
 }
 
 // Go: ls/completions.go:3737 escapeSnippetText

@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 /// types (Stream, Layer, ...) can reuse the same conservative walk.
 // PORT: Go `map[string]bool`. The port keeps interned names, so a test
 // compares ids and reads no text (effperf3 item 6).
-pub static STRICT_EFFECT_TYPE_NAMES: LazyLock<[Name; 1]> = LazyLock::new(|| [EFFECT_NAME.clone()]);
+pub static STRICT_EFFECT_TYPE_NAMES: LazyLock<[Name; 1]> = LazyLock::new(|| [*EFFECT_NAME]);
 
 /// The symbol name "Effect".
 pub static EFFECT_NAME: LazyLock<Name> = LazyLock::new(|| Name::from("Effect"));
@@ -65,7 +65,7 @@ impl TypeParser<'_> {
                 return true;
             }
             let return_type = checker.get_return_type_of_signature_exported(signature);
-            could_be_named(checker, return_type, &*STRICT_EFFECT_TYPE_NAMES, 0)
+            could_be_named(return_type, &*STRICT_EFFECT_TYPE_NAMES, 0)
         });
         result.unwrap_or(true)
     }
@@ -95,18 +95,18 @@ impl TypeParser<'_> {
     /// name is not "Effect"). Any/unknown, type variables, unions, intersections
     /// and symbol-less types all return true.
     pub fn could_be_strict_effect(&mut self, t: TypeId) -> bool {
-        could_be_named(self.checker, t, &*STRICT_EFFECT_TYPE_NAMES, 0)
+        could_be_named(t, &*STRICT_EFFECT_TYPE_NAMES, 0)
     }
 }
 
 /// couldBeNamed reports whether flow narrowing starting from declared type t
 /// could ever produce a type whose symbol name is in names. False only on a
 /// conclusive negative.
-pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> bool {
+pub fn could_be_named(t: TypeId, names: &[Name], depth: i32) -> bool {
     if t.is_nil() {
         return true;
     }
-    let flags = c.ty(t).flags();
+    let flags = t.flags();
     if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
         return true;
     }
@@ -114,8 +114,8 @@ pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> boo
         if depth > 4 {
             return true;
         }
-        for &member in c.ty(t).types() {
-            if could_be_named(c, member, names, depth + 1) {
+        for member in t.types() {
+            if could_be_named(member, names, depth + 1) {
                 return true;
             }
         }
@@ -135,9 +135,9 @@ pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> boo
     if !flags.intersects(TypeFlags::OBJECT) {
         return true;
     }
-    let sym = c.ty(t).symbol;
+    let sym = t.symbol();
     if sym.is_nil() {
         return true;
     }
-    names.contains(&c.sym(sym).name)
+    names.contains(&sym.name())
 }

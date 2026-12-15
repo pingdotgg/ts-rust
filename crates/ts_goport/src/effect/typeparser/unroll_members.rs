@@ -11,8 +11,8 @@ impl TypeParser<'_> {
         if t.is_nil() {
             return Vec::new();
         }
-        if self.checker.ty(t).flags.intersects(TypeFlags::UNION) {
-            return self.checker.ty(t).types().to_vec();
+        if t.flags().intersects(TypeFlags::UNION) {
+            return t.types().to_vec();
         }
         vec![t]
     }

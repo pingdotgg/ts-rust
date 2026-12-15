@@ -728,7 +728,10 @@ pub struct Stats {
 #[must_use]
 pub fn stats() -> Stats {
     let mut stats = own_stats();
-    stats.bytes += crate::heap::used_bytes() as u64;
+    // On other targets the object heap uses this allocator.
+    if cfg!(target_pointer_width = "64") {
+        stats.bytes += crate::heap::live_bytes() as u64;
+    }
     stats
 }
 

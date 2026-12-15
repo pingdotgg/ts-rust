@@ -227,7 +227,7 @@ impl From<SyntaxKind> for Arg {
 /// Go `TypeId` values are ints (the type id number).
 impl From<TypeId> for Arg {
     fn from(value: TypeId) -> Self {
-        Arg::Int(i64::from(value.0))
+        Arg::Int(i64::from(value.id()))
     }
 }
 
@@ -1178,19 +1178,15 @@ fn build_type_descriptor(
     recursion_identity_map: &mut FxHashMap<RecursionId, i64>,
 ) -> TypeDescriptor {
     let (flags, object_flags, symbol) = {
-        let ty = checker.ty(t);
-        (ty.flags, ty.object_flags, ty.symbol)
+        let ty = t;
+        (ty.flags(), ty.object_flags(), ty.symbol())
     };
     // Go: checker/tracer.go:97 AliasSymbol
-    let alias_symbol = checker
-        .ty(t)
-        .alias
-        .as_ref()
-        .map_or(SymbolId::NIL, |alias| alias.symbol());
+    let alias_symbol = t.alias().symbol();
 
     // Go: checker/tracer.go:81 Id and :85 FormatFlags
     let mut desc = TypeDescriptor {
-        id: t.0,
+        id: t.id(),
         flags: format_type_flags(flags),
         ..TypeDescriptor::default()
     };
@@ -1208,16 +1204,16 @@ fn build_type_descriptor(
     // Intrinsic name
     // Go: checker/tracer.go:111 IntrinsicName
     if flags.intersects(TypeFlags::INTRINSIC) {
-        if let TypeData::Intrinsic(data) = &checker.ty(t).data {
-            desc.intrinsic_name = data.intrinsic_name.clone();
+        if t.kind() == TypeKind::Intrinsic {
+            desc.intrinsic_name = t.name().to_string();
         }
     }
 
     // Symbol name - escape the internal symbol name prefix for valid JSON
     if alias_symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&checker.sym(alias_symbol).name);
+        desc.symbol_name = escape_all_internal_symbol_names(&alias_symbol.name());
     } else if symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&checker.sym(symbol).name);
+        desc.symbol_name = escape_all_internal_symbol_names(&symbol.name());
     }
 
     // Tuple flag
@@ -1229,54 +1225,48 @@ fn build_type_descriptor(
     // Union types
     // Go: checker/tracer.go:121 UnionTypes
     if flags.intersects(TypeFlags::UNION) {
-        desc.union_types = map_type_ids(&checker.ty(t).as_union_type().union_or_intersection.types);
+        desc.union_types = map_type_ids(&t.as_union_type().types());
     }
 
     // Intersection types
     // Go: checker/tracer.go:128 IntersectionTypes
     if flags.intersects(TypeFlags::INTERSECTION) {
-        desc.intersection_types = map_type_ids(
-            &checker
-                .ty(t)
-                .as_intersection_type()
-                .union_or_intersection
-                .types,
-        );
+        desc.intersection_types = map_type_ids(&t.as_intersection_type().types());
     }
 
     // Alias type arguments
     // Go: checker/tracer.go:104 AliasTypeArguments
-    if let Some(alias) = &checker.ty(t).alias {
-        desc.alias_type_arguments = map_type_ids(alias.type_arguments());
+    if t.alias().is_some() {
+        desc.alias_type_arguments = map_type_ids(&t.alias().type_arguments());
     }
 
     // Index type (keyof)
     // Go: checker/tracer.go:135 IndexType
     if flags.intersects(TypeFlags::INDEX) {
-        desc.keyof_type = opt_id(checker.ty(t).as_index_type().target);
+        desc.keyof_type = opt_id(t.as_index_type().target());
     }
 
     // Indexed access type
     // Go: checker/tracer.go:146 IndexedAccessObjectType and :157 IndexedAccessIndexType
     if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-        let data = checker.ty(t).as_indexed_access_type();
-        desc.indexed_access_object_type = opt_id(data.object_type);
-        desc.indexed_access_index_type = opt_id(data.index_type);
+        let data = t.as_indexed_access_type();
+        desc.indexed_access_object_type = opt_id(data.object_type());
+        desc.indexed_access_index_type = opt_id(data.index_type());
     }
 
     // Conditional type
     // Go: checker/tracer.go:89 IsConditional and :168-:210 Conditional*Type
     if flags.intersects(TypeFlags::CONDITIONAL) {
-        let data = checker.ty(t).as_conditional_type();
-        desc.conditional_check_type = opt_id(data.check_type);
-        desc.conditional_extends_type = opt_id(data.extends_type);
-        desc.conditional_true_type = Some(if data.resolved_true_type.is_some() {
-            i64::from(data.resolved_true_type.0)
+        let data = t.as_conditional_type();
+        desc.conditional_check_type = opt_id(data.check_type());
+        desc.conditional_extends_type = opt_id(data.extends_type());
+        desc.conditional_true_type = Some(if data.resolved_true_type().is_some() {
+            i64::from(data.resolved_true_type().id())
         } else {
             -1
         });
-        desc.conditional_false_type = Some(if data.resolved_false_type.is_some() {
-            i64::from(data.resolved_false_type.0)
+        desc.conditional_false_type = Some(if data.resolved_false_type().is_some() {
+            i64::from(data.resolved_false_type().id())
         } else {
             -1
         });
@@ -1285,9 +1275,9 @@ fn build_type_descriptor(
     // Substitution type
     // Go: checker/tracer.go:212 SubstitutionBaseType and :223 SubstitutionConstraintType
     if flags.intersects(TypeFlags::SUBSTITUTION) {
-        let data = checker.ty(t).as_substitution_type();
-        desc.substitution_base_type = opt_id(data.base_type);
-        desc.constraint_type = opt_id(data.constraint);
+        let data = t.as_substitution_type();
+        desc.substitution_base_type = opt_id(data.base_type());
+        desc.constraint_type = opt_id(data.constraint());
     }
 
     // Reference type
@@ -1295,10 +1285,10 @@ fn build_type_descriptor(
     // and :252 ReferenceNode
     let mut reference_node = Node::NIL;
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REFERENCE) {
-        let data = checker.ty(t).as_type_reference();
-        desc.instantiated_type = opt_id(data.object.target);
-        desc.type_arguments = map_type_ids(&data.resolved_type_arguments);
-        reference_node = data.node;
+        let data = t.as_type_reference();
+        desc.instantiated_type = opt_id(data.target());
+        desc.type_arguments = map_type_ids(&data.resolved_type_arguments());
+        reference_node = data.node();
     }
     if reference_node.is_some() {
         desc.reference_location = get_location(reference_node);
@@ -1307,18 +1297,18 @@ fn build_type_descriptor(
     // Reverse mapped type
     // Go: checker/tracer.go:259-:290 ReverseMapped*Type
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
-        let data = checker.ty(t).as_reverse_mapped_type();
-        desc.reverse_mapped_source_type = opt_id(data.source);
-        desc.reverse_mapped_mapped_type = opt_id(data.mapped_type);
-        desc.reverse_mapped_constraint_type = opt_id(data.constraint_type);
+        let data = t.as_reverse_mapped_type();
+        desc.reverse_mapped_source_type = opt_id(data.source());
+        desc.reverse_mapped_mapped_type = opt_id(data.mapped_type());
+        desc.reverse_mapped_constraint_type = opt_id(data.constraint_type());
     }
 
     // Evolving array type
     // Go: checker/tracer.go:292 EvolvingArrayElementType and :303 EvolvingArrayFinalType
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::EVOLVING_ARRAY) {
-        let data = checker.ty(t).as_evolving_array_type();
-        desc.evolving_array_element_type = opt_id(data.element_type);
-        desc.evolving_array_final_type = opt_id(data.final_array_type);
+        let data = t.as_evolving_array_type();
+        desc.evolving_array_element_type = opt_id(data.element_type());
+        desc.evolving_array_final_type = opt_id(data.final_array_type());
     }
 
     // Pattern (destructuring)
@@ -1336,7 +1326,7 @@ fn build_type_descriptor(
         symbol
     };
     if first_decl_symbol.is_some() {
-        if let Some(&declaration) = checker.sym(first_decl_symbol).declarations.first() {
+        if let Some(&declaration) = first_decl_symbol.declarations().first() {
             desc.first_declaration = get_location(declaration);
         }
     }
@@ -1380,13 +1370,13 @@ fn display(
 
 // Go: tracing/tracing.go:726 mapTypeIds
 fn map_type_ids(types: &[TypeId]) -> Vec<u32> {
-    // Go: a nil type maps to 0, which is `TypeId::NIL.0`.
-    types.iter().map(|t| t.0).collect()
+    // Go: a nil type maps to 0, which is the id of nil.
+    types.iter().map(|t| t.id()).collect()
 }
 
 /// Go `if x != nil { desc.X = new(x.Id()) }`.
 fn opt_id(t: TypeId) -> Option<i64> {
-    t.is_some().then_some(i64::from(t.0))
+    t.is_some().then_some(i64::from(t.id()))
 }
 
 // Go: tracing/tracing.go:739 getLocation

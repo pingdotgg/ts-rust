@@ -111,8 +111,8 @@ fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagno
             continue;
         }
 
-        let r_flags = ctx.tp.checker.ty(r_type).flags();
-        let e_flags = ctx.tp.checker.ty(e_type).flags();
+        let r_flags = r_type.flags();
+        let e_flags = e_type.flags();
         let has_any_unknown_r = r_flags.intersects(TypeFlags::ANY | TypeFlags::UNKNOWN);
         let has_any_unknown_e = e_flags.intersects(TypeFlags::ANY | TypeFlags::UNKNOWN);
 

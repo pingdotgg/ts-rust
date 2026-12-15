@@ -351,11 +351,8 @@ pub fn get_importers_for_export(
 ) -> (Vec<Node>, Vec<Node>) {
     let mark_seen_direct_import = node_seen_tracker();
     let mark_seen_indirect_user = node_seen_tracker();
-    let is_available_through_global = is_source_file_with_global_exports(
-        checker
-            .sym(export_info.exporting_module_symbol)
-            .value_declaration,
-    );
+    let is_available_through_global =
+        is_source_file_with_global_exports(export_info.exporting_module_symbol.value_declaration());
 
     let mut state = ImportersForExport {
         source_files,
@@ -422,12 +419,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
         if module_symbol.is_nil() {
             return;
         }
-        crate::go_assert!(
-            self.checker
-                .sym(module_symbol)
-                .flags
-                .intersects(SymbolFlags::MODULE)
-        );
+        crate::go_assert!(module_symbol.flags().intersects(SymbolFlags::MODULE));
         for direct_import in self.get_direct_imports(module_symbol) {
             if !is_import_type_node(direct_import) {
                 self.add_indirect_user(
@@ -582,12 +574,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
             return self.source_files.to_vec();
         }
         // Module augmentations may use this module's exports without importing it.
-        let declarations = self
-            .checker
-            .sym(self.export_info.exporting_module_symbol)
-            .declarations
-            .clone();
-        for decl in declarations {
+        for decl in self.export_info.exporting_module_symbol.declarations() {
             if is_external_module_augmentation(decl)
                 && self
                     .source_files_set
@@ -693,8 +680,9 @@ impl SearchesFromDirectImports<'_> {
     // Go: ls/importTracker.go:358 isNameMatch (closure)
     fn is_name_match(&self, name: &str) -> bool {
         // Use name of "default" even in `export =` case because we may have allowSyntheticDefaultImports
-        name == self.checker.sym(self.export_symbol).name.as_str()
-            || self.export_kind != ExportKind::NAMED && name == INTERNAL_SYMBOL_NAME_DEFAULT
+        name == self.export_symbol.name().as_str()
+            || self.export_kind != ExportKind::NAMED
+                && name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
     // Go: ls/importTracker.go:366 handleNamespaceImportLike (closure)
@@ -732,9 +720,7 @@ impl SearchesFromDirectImports<'_> {
                 self.single_references.push(property_name);
                 // If renaming `{ foo as bar }`, don't touch `bar`, just `foo`.
                 // But do rename `foo` in ` { default as foo }` if that's the original export name.
-                if !self.is_for_rename
-                    || name.text() == self.checker.sym(self.export_symbol).name.as_str()
-                {
+                if !self.is_for_rename || name.text() == self.export_symbol.name().as_str() {
                     // Search locally for `bar`.
                     let symbol = self.checker.get_symbol_at_location_exported(name);
                     self.add_search(name, symbol);
@@ -768,8 +754,7 @@ impl SearchesFromDirectImports<'_> {
             let qualifier = decl.qualifier();
             if qualifier.is_some() {
                 let first_identifier = get_first_identifier(qualifier);
-                if first_identifier.text() == symbol_name(&self.checker.symbols, self.export_symbol)
-                {
+                if first_identifier.text() == symbol_name(self.export_symbol) {
                     self.single_references.push(first_identifier);
                 }
             } else if self.export_kind == ExportKind::EXPORT_EQUALS {
@@ -815,8 +800,7 @@ impl SearchesFromDirectImports<'_> {
                 && (self.export_kind == ExportKind::DEFAULT
                     || self.export_kind == ExportKind::EXPORT_EQUALS)
                 && (!self.is_for_rename
-                    || name.text()
-                        == symbol_name_no_default(&self.checker.symbols, self.export_symbol))
+                    || name.text() == symbol_name_no_default(self.export_symbol))
             {
                 let default_import_alias = self.checker.get_symbol_at_location_exported(name);
                 self.add_search(name, default_import_alias);
@@ -852,14 +836,9 @@ pub fn get_import_or_export_symbol(
     }
 
     // Go: ls/importTracker.go:476 getExportAssignmentExport (closure in getExport)
-    fn get_export_assignment_export(
-        checker: &mut Checker,
-        symbol: SymbolId,
-        ex: Node,
-    ) -> Option<ImportExportSymbol> {
+    fn get_export_assignment_export(symbol: SymbolId, ex: Node) -> Option<ImportExportSymbol> {
         // Get the symbol for the `export =` node; its parent is the module it's the export of.
-        let ex_symbol_parent = checker.sym(ex.symbol()).parent;
-        if ex_symbol_parent.is_nil() {
+        if ex.symbol().parent().is_nil() {
             return None;
         }
         let export_kind = if ex.is_export_equals() {
@@ -871,7 +850,7 @@ pub fn get_import_or_export_symbol(
             kind: ImpExpKind::EXPORT,
             symbol,
             export_info: Some(ExportInfo {
-                exporting_module_symbol: ex_symbol_parent,
+                exporting_module_symbol: ex.symbol().parent(),
                 export_kind,
             }),
         })
@@ -917,14 +896,12 @@ pub fn get_import_or_export_symbol(
     ) -> Option<ImportExportSymbol> {
         let parent = node.parent();
         let grandparent = parent.parent();
-        let export_symbol = checker.sym(symbol).export_symbol;
+        let export_symbol = symbol.export_symbol();
         if export_symbol.is_some() {
             if is_property_access_expression(parent) {
                 // When accessing an export of a JS module, there's no alias. The symbol will still be flagged as an export even though we're at the use.
                 // So check that we are at the declaration.
-                if is_binary_expression(grandparent)
-                    && checker.sym(symbol).declarations.contains(&parent)
-                {
+                if is_binary_expression(grandparent) && symbol.declarations().contains(&parent) {
                     return get_special_property_export(
                         checker,
                         symbol,
@@ -967,9 +944,9 @@ pub fn get_import_or_export_symbol(
             } else if is_namespace_export(parent) {
                 return export_info(checker, symbol, ExportKind::NAMED);
             } else if is_export_assignment(parent) {
-                return get_export_assignment_export(checker, symbol, parent);
+                return get_export_assignment_export(symbol, parent);
             } else if is_export_assignment(grandparent) {
-                return get_export_assignment_export(checker, symbol, grandparent);
+                return get_export_assignment_export(symbol, grandparent);
             } else if is_binary_expression(parent) {
                 return get_special_property_export(
                     checker, symbol, parent, true, /*useLhsSymbol*/
@@ -999,7 +976,7 @@ pub fn get_import_or_export_symbol(
         }
         // JS destructuring from `require(...)` is import-like for references, but the binding element
         // itself is still a local variable symbol rather than an alias.
-        let mut imported_symbol = if checker.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        let mut imported_symbol = if symbol.flags().intersects(SymbolFlags::ALIAS) {
             checker.get_immediate_aliased_symbol_exported(symbol)
         } else {
             get_property_symbol_of_object_binding_pattern_without_property_name(symbol, checker)
@@ -1013,7 +990,7 @@ pub fn get_import_or_export_symbol(
             return None;
         }
         // Similarly, skip past the symbol for 'export ='
-        if checker.sym(imported_symbol).name.as_str() == "export=" {
+        if imported_symbol.name() == "export=" {
             imported_symbol = get_export_equals_local_symbol(imported_symbol, checker);
             if imported_symbol.is_nil() {
                 return None;
@@ -1022,10 +999,10 @@ pub fn get_import_or_export_symbol(
         // If the import has a different name than the export, do not continue searching.
         // If `importedName` is undefined, do continue searching as the export is anonymous.
         // (All imports returned from this function will be ignored anyway if we are in rename and this is a not a named export.)
-        let imported_name = symbol_name_no_default(&checker.symbols, imported_symbol);
+        let imported_name = symbol_name_no_default(imported_symbol);
         if imported_name.is_empty()
-            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT
-            || imported_name == checker.sym(symbol).name.as_str()
+            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
+            || imported_name == symbol.name().as_str()
         {
             return Some(ImportExportSymbol {
                 kind: ImpExpKind::IMPORT,
@@ -1050,11 +1027,10 @@ pub fn get_export_info(
     c: &mut Checker,
 ) -> Option<ExportInfo> {
     // Parent can be nil if an `export` is not at the top-level (which is a compile error).
-    let parent = c.sym(export_symbol).parent;
-    if parent.is_some() {
-        let exporting_module_symbol = c.get_merged_symbol_exported(parent);
+    if export_symbol.parent().is_some() {
+        let exporting_module_symbol = c.get_merged_symbol_exported(export_symbol.parent());
         // `export` may appear in a namespace. In that case, just rely on global search.
-        if c.is_external_module_symbol(exporting_module_symbol) {
+        if exporting_module_symbol.is_external_module() {
             return Some(ExportInfo {
                 exporting_module_symbol,
                 export_kind,
@@ -1122,8 +1098,7 @@ pub fn is_external_module_import_equals(node: Node) -> bool {
 // If at an export specifier, go to the symbol it refers to. */
 pub fn skip_export_specifier_symbol(symbol: SymbolId, checker: &mut Checker) -> SymbolId {
     // For `export { foo } from './bar", there's nothing to skip, because it does not create a new alias. But `export { foo } does.
-    let declarations = checker.sym(symbol).declarations.clone();
-    for declaration in declarations {
+    for declaration in symbol.declarations() {
         if is_export_specifier(declaration)
             && declaration.property_name().is_nil()
             && declaration.parent().parent().module_specifier().is_nil()
@@ -1157,14 +1132,10 @@ pub fn get_export_equals_local_symbol(
     imported_symbol: SymbolId,
     checker: &mut Checker,
 ) -> SymbolId {
-    if checker
-        .sym(imported_symbol)
-        .flags
-        .intersects(SymbolFlags::ALIAS)
-    {
+    if imported_symbol.flags().intersects(SymbolFlags::ALIAS) {
         return checker.get_immediate_aliased_symbol_exported(imported_symbol);
     }
-    let decl = checker.sym(imported_symbol).value_declaration;
+    let decl = imported_symbol.value_declaration();
     crate::go_assert!(decl.is_some());
     if is_export_assignment(decl) {
         return decl.expression().symbol();
@@ -1177,12 +1148,11 @@ pub fn get_export_equals_local_symbol(
 }
 
 // Go: ls/importTracker.go:702 symbolNameNoDefault
-pub fn symbol_name_no_default(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    let s = symbols.sym(symbol);
-    if s.name.as_str() != INTERNAL_SYMBOL_NAME_DEFAULT {
-        return s.name.as_str().to_string();
+pub fn symbol_name_no_default(symbol: SymbolId) -> String {
+    if symbol.name() != INTERNAL_SYMBOL_NAME_DEFAULT {
+        return symbol.name().to_string();
     }
-    for &decl in s.declarations.iter() {
+    for decl in symbol.declarations() {
         let name = get_name_of_declaration(decl);
         if name.is_some() && is_identifier(name) {
             return name.text().to_string();
@@ -1206,7 +1176,7 @@ pub fn find_module_references<P: ProgramView>(
     let mut refs: Vec<ModuleReference> = Vec::new();
 
     for &referencing_file in source_files {
-        let search_source_file = checker.sym(search_module_symbol).value_declaration;
+        let search_source_file = search_module_symbol.value_declaration();
         if search_source_file.is_some() && search_source_file.kind() == SyntaxKind::SourceFile {
             // Check <reference path> directives, then <reference types> directives
             for ref_ in program.references_to_file(referencing_file, search_source_file) {

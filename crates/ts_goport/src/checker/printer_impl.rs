@@ -361,10 +361,7 @@ impl Checker {
         flags: TypeFormatFlags,
         vc: Option<&VerbosityContext>,
     ) -> String {
-        let is_constructor = self
-            .sig(signature)
-            .flags
-            .intersects(SignatureFlags::CONSTRUCT)
+        let is_constructor = signature.flags().intersects(SignatureFlags::CONSTRUCT)
             && !flags.intersects(TypeFormatFlags::WRITE_CALL_STYLE_SIGNATURE);
         let sig_output = if flags.intersects(TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE) {
             if is_constructor {
@@ -466,7 +463,7 @@ impl Checker {
         let mut i = 0;
         while i < types.len() {
             let t = types[i];
-            let t_flags = self.ty(t).flags;
+            let t_flags = t.flags();
             flags = flags | t_flags;
             if !t_flags.intersects(TypeFlags::NULLABLE) {
                 if t_flags.intersects(TypeFlags::BOOLEAN_LITERAL)
@@ -477,9 +474,9 @@ impl Checker {
                     } else {
                         self.get_base_type_of_enum_like_type(t)
                     };
-                    if self.ty(base_type).flags.intersects(TypeFlags::UNION) {
+                    if base_type.flags().intersects(TypeFlags::UNION) {
                         // PORT: Go reads AsUnionType().types. Type.types() returns the same slice for a union.
-                        let base_types = self.ty(base_type).types_list();
+                        let base_types = base_type.types();
                         let count = base_types.len();
                         if i + count <= types.len()
                             && self.get_regular_type_of_literal_type(types[i + count - 1])
@@ -571,7 +568,7 @@ impl Checker {
         } else {
             let emit_context = node_builder.borrow().emit_context();
             let mut p = create_printer_with_remove_comments(emit_context);
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             let source_file = if value_declaration.is_some() {
                 get_source_file_of_node(value_declaration)
             } else {
@@ -773,9 +770,9 @@ mod print_scope_tests {
         let got = with_alias_types(SOURCE, |c, types| {
             let object = *types
                 .iter()
-                .find(|&&t| c.ty(t).flags.intersects(TypeFlags::OBJECT))
+                .find(|&&t| t.flags().intersects(TypeFlags::OBJECT))
                 .expect("U has an object member");
-            let declaration = c.sym(c.ty(object).symbol).declarations[0];
+            let declaration = object.symbol().declarations()[0];
             let first = c.type_to_string_enclosing(object, declaration);
             let impl_ = c.get_node_builder().borrow().impl_.clone();
             let cached: Vec<Node> = impl_

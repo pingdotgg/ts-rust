@@ -7,10 +7,9 @@
 //! re-entered from its callbacks (Go calls `Resolve` recursively through the
 //! checker). The only mutable resolver field, `ArgumentsSymbol`, is a `Cell`.
 //!
-//! PORT: Go reads symbols through their pointers. Here `resolve` reads them
-//! through a `NameResolverHost`: the checker, or the program's binder
-//! symbols for the binder reference resolver of JS emit, which runs on
-//! threads with no checker (`transformers::reference_resolver`).
+//! PORT: `resolve` takes a `NameResolverHost`: the checker, or `BinderSymbols`
+//! for the binder reference resolver of JS emit, which runs on threads with
+//! no checker (`transformers::reference_resolver`).
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -18,7 +17,6 @@ use std::cell::Cell;
 
 // PORT: Go `ast.InternalSymbolNameDefault` ("default"). Kept private here so
 // this file does not depend on the constant's Rust name in the ast files.
-const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default";
 
 /// Go `func(location, message, args ...any) *ast.Diagnostic`.
 pub type NameResolverErrorFn =
@@ -67,30 +65,22 @@ impl NameNotFound {
     }
 }
 
-/// The symbols that `NameResolver::resolve` reads, and the checker that its
-/// callbacks take. The checker is its own host. A host with no checker
-/// (`transformers::reference_resolver::BinderSymbols`) serves a resolver
-/// with no callbacks, which never asks for it.
-// PORT: not in Go. The method names differ from `CheckerShape::symbols` so
-// that both traits can be in scope for a `Checker`.
+/// The checker that the callbacks of `NameResolver::resolve` take, and the
+/// memory for the symbol that it makes. The checker is its own host. A host
+/// with no checker (`transformers::reference_resolver::BinderSymbols`) serves
+/// a resolver with no callbacks, which never asks for it.
+// PORT: not in Go.
 pub trait NameResolverHost {
-    /// The arena that holds the symbols and tables the names resolve to.
-    fn symbol_arena(&self) -> &SymbolArena;
-    /// The same arena, for the transient `arguments` symbol.
-    fn symbol_arena_mut(&mut self) -> &mut SymbolArena;
+    /// The memory of the transient `arguments` symbol.
+    fn symbol_heap(&self) -> &Bump;
     /// The checker for a resolver callback.
     fn hook_checker(&mut self) -> &mut Checker;
 }
 
 impl NameResolverHost for Checker {
     #[inline(always)]
-    fn symbol_arena(&self) -> &SymbolArena {
-        &self.symbols
-    }
-
-    #[inline(always)]
-    fn symbol_arena_mut(&mut self) -> &mut SymbolArena {
-        &mut self.symbols
+    fn symbol_heap(&self) -> &Bump {
+        &self.heap
     }
 
     #[inline(always)]
@@ -274,7 +264,7 @@ impl NameResolver {
                         // - parameters are only in the scope of function body
                         // This restriction does not apply to JSDoc comment types because they are parented
                         // at a higher level than type parameters would normally be
-                        let result_flags = c.symbol_arena().sym(result).flags;
+                        let result_flags = result.flags();
                         if (meaning & result_flags).intersects(SymbolFlags::TYPE)
                             && last_location.kind() != SyntaxKind::JsDoc
                         {
@@ -303,8 +293,7 @@ impl NameResolver {
                                 // technically for parameter list case here we might mix parameters and variables declared in function,
                                 // however it is detected separately when checking initializers of parameters
                                 // to make sure that they reference no variables declared after them.
-                                let value_declaration =
-                                    c.symbol_arena().sym(result).value_declaration;
+                                let value_declaration = result.value_declaration();
                                 use_result = last_location.kind() == SyntaxKind::Parameter
                                     || last_location.flags().intersects(NodeFlags::SYNTHESIZED)
                                     || last_location == location.type_()
@@ -345,7 +334,7 @@ impl NameResolver {
                         if module_symbol.is_nil() {
                             break 'switch_;
                         }
-                        let module_exports = c.symbol_arena().sym(module_symbol).exports;
+                        let module_exports = module_symbol.exports();
                         if kind == SyntaxKind::SourceFile
                             || (kind == SyntaxKind::ModuleDeclaration
                                 && location.flags().intersects(NodeFlags::AMBIENT)
@@ -353,15 +342,12 @@ impl NameResolver {
                         {
                             // It's an external module. First see if the module has an export default and if the local
                             // name of that export default matches.
-                            result = c
-                                .symbol_arena()
-                                .get(module_exports, INTERNAL_SYMBOL_NAME_DEFAULT);
+                            result = module_exports.get(INTERNAL_SYMBOL_NAME_DEFAULT);
                             if result.is_some() {
-                                let local_symbol =
-                                    get_local_symbol_for_export_default(c.symbol_arena(), result);
+                                let local_symbol = get_local_symbol_for_export_default(result);
                                 if local_symbol.is_some()
-                                    && c.symbol_arena().sym(result).flags.intersects(meaning)
-                                    && c.symbol_arena().sym(local_symbol).name == name_key
+                                    && result.flags().intersects(meaning)
+                                    && local_symbol.name() == name_key
                                 {
                                     break 'loop_;
                                 }
@@ -378,18 +364,15 @@ impl NameResolver {
                             //     2. We check === SymbolFlags.Alias in order to check that the symbol is *purely*
                             //        an alias. If we used &, we'd be throwing out symbols that have non alias aspects,
                             //        which is not the desired behavior.
-                            let module_export =
-                                c.symbol_arena().get_name(module_exports, &name_key);
+                            let module_export = module_exports.get(&name_key);
                             if module_export.is_some()
-                                && c.symbol_arena().sym(module_export).flags == SymbolFlags::ALIAS
+                                && module_export.flags() == SymbolFlags::ALIAS
                                 && (get_declaration_of_kind(
-                                    c.symbol_arena(),
                                     module_export,
                                     SyntaxKind::ExportSpecifier,
                                 )
                                 .is_some()
                                     || get_declaration_of_kind(
-                                        c.symbol_arena(),
                                         module_export,
                                         SyntaxKind::NamespaceExport,
                                     )
@@ -411,11 +394,7 @@ impl NameResolver {
                                         info.common_js_module_indicator
                                     })
                                     .is_some()
-                                    && !c
-                                        .symbol_arena()
-                                        .sym(result)
-                                        .flags
-                                        .intersects(SymbolFlags::TYPE)
+                                    && !result.flags().intersects(SymbolFlags::TYPE)
                                 {
                                     result = SymbolId::NIL;
                                 } else {
@@ -429,7 +408,7 @@ impl NameResolver {
                         if enum_symbol.is_nil() {
                             break 'switch_;
                         }
-                        let enum_exports = c.symbol_arena().sym(enum_symbol).exports;
+                        let enum_exports = enum_symbol.exports();
                         result = self.lookup(
                             c,
                             enum_exports,
@@ -441,9 +420,7 @@ impl NameResolver {
                                 && self.compiler_options.get_isolated_modules()
                                 && !location.flags().intersects(NodeFlags::AMBIENT)
                                 && get_source_file_of_node(location)
-                                    != get_source_file_of_node(
-                                        c.symbol_arena().sym(result).value_declaration,
-                                    )
+                                    != get_source_file_of_node(result.value_declaration())
                             {
                                 let isolated_modules_like_flag_name =
                                     if self.compiler_options.verbatim_module_syntax
@@ -453,9 +430,8 @@ impl NameResolver {
                                     } else {
                                         "isolatedModules"
                                     };
-                                let qualified = c.symbol_arena().sym(enum_symbol).name.to_string()
-                                    + "."
-                                    + name_key.as_str();
+                                let qualified =
+                                    enum_symbol.name().to_string() + "." + name_key.as_str();
                                 self.error(
                                     c,
                                     original_location,
@@ -493,14 +469,10 @@ impl NameResolver {
                     | SyntaxKind::ClassExpression
                     | SyntaxKind::InterfaceDeclaration => {
                         let decl_symbol = self.get_symbol_of_declaration(c, location);
-                        let members = c.symbol_arena().sym(decl_symbol).members;
+                        let members = decl_symbol.members();
                         result = self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                         if result.is_some() {
-                            if !is_type_parameter_symbol_declared_in_container(
-                                c.symbol_arena(),
-                                result,
-                                location,
-                            ) {
+                            if !is_type_parameter_symbol_declared_in_container(result, location) {
                                 // ignore type parameters not declared in this container
                                 result = SymbolId::NIL;
                                 break 'switch_;
@@ -539,7 +511,7 @@ impl NameResolver {
                             let container = location.parent().parent();
                             if is_class_like(container) {
                                 let container_symbol = self.get_symbol_of_declaration(c, container);
-                                let members = c.symbol_arena().sym(container_symbol).members;
+                                let members = container_symbol.members();
                                 result =
                                     self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                                 if result.is_some() {
@@ -563,7 +535,7 @@ impl NameResolver {
                         if is_class_like(grandparent) || is_interface_declaration(grandparent) {
                             // A reference to this grandparent's type parameters would be an error
                             let grandparent_symbol = self.get_symbol_of_declaration(c, grandparent);
-                            let members = c.symbol_arena().sym(grandparent_symbol).members;
+                            let members = grandparent_symbol.members();
                             result =
                                 self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                             if result.is_some() {
@@ -791,7 +763,7 @@ impl NameResolver {
     ) -> bool {
         if is_parameter_declaration(last_location) {
             let body = location.body();
-            let value_declaration = c.symbol_arena().sym(result).value_declaration;
+            let value_declaration = result.value_declaration();
             if body.is_some()
                 && value_declaration.is_some()
                 && value_declaration.pos() >= body.pos()
@@ -914,13 +886,13 @@ impl NameResolver {
         meaning: SymbolFlags,
     ) -> SymbolId {
         if let Some(lookup) = &self.lookup {
-            return lookup(c.hook_checker(), symbols, TableKey::Name(name), meaning);
+            return lookup(c.hook_checker(), symbols, TableKey::Name(*name), meaning);
         }
         // Default implementation does not support following aliases or merged symbols
         if meaning != SymbolFlags::NONE {
-            let symbol = c.symbol_arena().get_name(symbols, name);
+            let symbol = symbols.get(name);
             if symbol.is_some() {
-                if c.symbol_arena().sym(symbol).flags.intersects(meaning) {
+                if symbol.flags().intersects(meaning) {
                     return symbol;
                 }
             }
@@ -932,11 +904,11 @@ impl NameResolver {
     pub fn arguments_symbol<H: NameResolverHost>(&self, c: &mut H) -> SymbolId {
         if self.arguments_symbol.get().is_nil() {
             // Default implementation synthesizes a transient symbol for `arguments`
-            // PORT: Go allocates a free-standing `&ast.Symbol`; here it lives in the
-            // host's arena (the checker's, or the binder copy of `BinderSymbols`).
-            let symbol = c
-                .symbol_arena_mut()
-                .new_symbol(SymbolFlags::PROPERTY | SymbolFlags::TRANSIENT, "arguments");
+            let symbol = SymbolId::new(
+                c.symbol_heap(),
+                SymbolFlags::PROPERTY | SymbolFlags::TRANSIENT,
+                "arguments",
+            );
             self.arguments_symbol.set(symbol);
         }
         self.arguments_symbol.get()
@@ -944,11 +916,11 @@ impl NameResolver {
 }
 
 // Go: binder/nameresolver.go:452 GetLocalSymbolForExportDefault
-pub fn get_local_symbol_for_export_default(symbols: &SymbolArena, symbol: SymbolId) -> SymbolId {
-    if !is_export_default_symbol(symbols, symbol) || symbols.sym(symbol).declarations.is_empty() {
+pub fn get_local_symbol_for_export_default(symbol: SymbolId) -> SymbolId {
+    if !is_export_default_symbol(symbol) || symbol.declarations().is_empty() {
         return SymbolId::NIL;
     }
-    for &decl in &symbols.sym(symbol).declarations {
+    for &decl in &symbol.declarations() {
         let local_symbol = decl.local_symbol();
         if local_symbol.is_some() {
             return local_symbol;
@@ -958,10 +930,10 @@ pub fn get_local_symbol_for_export_default(symbols: &SymbolArena, symbol: Symbol
 }
 
 // Go: binder/nameresolver.go:465 isExportDefaultSymbol
-pub fn is_export_default_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
+pub fn is_export_default_symbol(symbol: SymbolId) -> bool {
     symbol.is_some()
-        && !symbols.sym(symbol).declarations.is_empty()
-        && has_syntactic_modifier(symbols.sym(symbol).declarations[0], ModifierFlags::DEFAULT)
+        && !symbol.declarations().is_empty()
+        && has_syntactic_modifier(symbol.declarations()[0], ModifierFlags::DEFAULT)
 }
 
 // Go: binder/nameresolver.go:469 getIsDeferredContext
@@ -997,12 +969,8 @@ pub fn get_is_deferred_context(location: Node, kind: SyntaxKind, last_location: 
 }
 
 // Go: binder/nameresolver.go:487 isTypeParameterSymbolDeclaredInContainer
-pub fn is_type_parameter_symbol_declared_in_container(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    container: Node,
-) -> bool {
-    for &decl in &symbols.sym(symbol).declarations {
+pub fn is_type_parameter_symbol_declared_in_container(symbol: SymbolId, container: Node) -> bool {
+    for &decl in &symbol.declarations() {
         if decl.kind() == SyntaxKind::TypeParameter {
             let parent = decl.parent();
             if parent == container {

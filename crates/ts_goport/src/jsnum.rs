@@ -30,6 +30,8 @@ pub fn from_string(text: &str) -> Number {
 #[repr(transparent)]
 pub struct Number(pub f64);
 
+goport_cell::scalar_newtype!(Number: f64;);
+
 impl Number {
     #[must_use]
     pub const fn new(value: f64) -> Self {
