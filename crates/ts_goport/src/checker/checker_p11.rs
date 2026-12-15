@@ -2,7 +2,7 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `core.FirstOrNil` / `core.ElementOrNil` over a `NodeSlice`.
 fn node_slice_element_or_nil(nodes: NodeSlice, index: usize) -> Node {
@@ -661,7 +661,7 @@ impl Checker {
                 if implementation.is_some() {
                     let candidate = self.get_signature_from_declaration(implementation);
                     let mut local_state = s.clone();
-                    local_state.candidates = smallvec::smallvec![candidate];
+                    local_state.candidates = smallvec![candidate];
                     local_state.is_single_non_generic_candidate =
                         candidate.type_parameters().is_empty();
                     let assignable_relation = self.assignable_relation.clone();

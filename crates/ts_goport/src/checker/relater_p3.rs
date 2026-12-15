@@ -2,8 +2,9 @@
 
 use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
+use crate::gostd::strings::memmem;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 impl Checker {
@@ -1147,7 +1148,7 @@ impl Checker {
                 let mut s = seg;
                 let mut p = pos;
                 loop {
-                    if let Some(d) = memchr::memmem::find(&get_source_text(s)[p..], delim) {
+                    if let Some(d) = memmem::find(&get_source_text(s)[p..], delim) {
                         p += d;
                         break;
                     }

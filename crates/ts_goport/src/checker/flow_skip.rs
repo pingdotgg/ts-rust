@@ -45,7 +45,7 @@ use crate::gostd::slices::stable_sort_by;
 use crate::prelude::*;
 use goport_cell::map::HMap;
 use goport_cell::once::OnceLock;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::hash::Hasher;
 
 const NONE: u32 = u32::MAX;

@@ -5,7 +5,7 @@
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use goport_cell::once::OnceLock;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// `GOPORT_FAST_NEVER_ORDER=1`, read once per process: the faster name order of
 /// `some_property_reduces_to_never` (`some_property_reduces_to_never_fast`).
@@ -2070,7 +2070,7 @@ impl Checker {
             if changed.is_none() && alias.symbol() == t.alias().symbol() {
                 return t;
             }
-            let new_types: &[TypeId] = changed.as_deref().unwrap_or(&types);
+            let new_types = changed.as_ref().map_or(&types[..], |list| &list[..]);
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }

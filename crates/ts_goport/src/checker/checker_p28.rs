@@ -8,7 +8,7 @@ use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::alloc::give_back;
 use goport_cell::slots::Slots;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::hash::Hasher;
 
 impl Checker {

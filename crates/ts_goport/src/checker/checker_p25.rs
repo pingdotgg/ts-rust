@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // PORT: cross-file decisions for this range.
 // - Go `map[CacheHashKey]*Type` of each target (`ObjectType.instantiations`,

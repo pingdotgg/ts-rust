@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 use super::checker_p21::{augment_filter_bits, augment_filter_has};
 use super::member_layout::Properties;

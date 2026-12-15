@@ -3,7 +3,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 // Go: checker/checker.go:29773 maxTemplateLiteralTypeLength, maxTemplateLiteralTypeSpans
