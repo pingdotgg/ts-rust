@@ -79,7 +79,7 @@ impl SharedRules {
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").ok();
+        let names = crate::switch::var("GOPORT_SHARED_RULES");
         let mode = if crate::fast_mode::enabled() {
             "all"
         } else {
