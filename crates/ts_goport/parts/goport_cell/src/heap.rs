@@ -1195,7 +1195,23 @@ impl Drop for Pages {
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            free_chunk(chunk / PAGE_UNITS, pages);
+            {
+                let page = chunk / PAGE_UNITS;
+                // PERF: a release interrupts all threads of the process, and
+                // the next use of the pages costs faults. The small memory of
+                // one step (the nodes that the emit of a file makes) is
+                // cleared by hand, and the next step takes it again. With 16
+                // checkers the releases were a third of the CPU time of
+                // TypeORM.
+                if self.owner == 0 && pages <= FILL {
+                    zero(chunk, chunk + pages * PAGE_UNITS);
+                    if THREAD_RUN.try_with(|run| run.take_back(page, pages)) != Ok(true) {
+                        give_pages(page, pages);
+                    }
+                } else {
+                    free_chunk(page, pages);
+                }
+            }
             chunk = before;
         }
     }

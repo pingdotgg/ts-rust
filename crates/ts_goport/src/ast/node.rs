@@ -338,6 +338,17 @@ pub fn set_node_kind(node: Node, kind: SyntaxKind) {
 // ── Binder fields ─────────────────────────────────────────────────────
 
 impl Node {
+    /// `set_flow_node` for an Identifier.
+    // PERF: a third of all nodes are identifiers, so the offset is a constant.
+    #[inline(always)]
+    pub(crate) fn set_identifier_flow_node(self, flow: FlowNodeId) {
+        const CLASS_OF: usize =
+            super::ast_generated::CLASS[SyntaxKind::Identifier.0 as usize] as usize;
+        const OFFSET: usize = FLOW_NODE[CLASS_OF] as usize;
+        debug_assert_eq!(self.class(), CLASS_OF);
+        FlowNodeId::store(self.bits(), OFFSET, flow);
+    }
+
     // Go: binder/binder.go:2511 setFlowNode
     /// `set_flow_node`, but nothing for a kind without a flow node.
     pub(crate) fn try_set_flow_node(self, flow: FlowNodeId) {

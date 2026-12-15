@@ -591,12 +591,11 @@ impl Binder<'_> {
     // The binder visits every node in the syntax tree so it is a convenient place to perform a single localized
     // check for reserved words used as identifiers in strict mode code, as well as `yield` or `await` in
     // [Yield] or [Await] contexts, respectively.
+    #[cold]
     pub(super) fn check_contextual_identifier(&mut self, node: Node) {
-        // Go asks for the keyword last. Most names are none, so this asks first.
         // Report error only if there are no parse errors in file
         let flags = node.flags();
-        if !node.text_is_keyword()
-            || flags.intersects(NodeFlags::AMBIENT | NodeFlags::JS_DOC)
+        if flags.intersects(NodeFlags::AMBIENT | NodeFlags::JS_DOC)
             || !self.info.diagnostics.is_empty()
             || is_identifier_name(node)
         {
@@ -817,6 +816,7 @@ impl Binder<'_> {
     // All container nodes are kept on a linked list in declaration order. This list is used by
     // the getLocalNameOfContainer function in the type checker to validate that the local name
     // used for a container is unique.
+    #[inline(never)]
     pub(super) fn bind_container(&mut self, node: Node, container_flags: ContainerFlags) {
         let kind = node.kind();
         // Before we recurse into a node's children, we first save the existing parent, container
@@ -999,20 +999,45 @@ impl Binder<'_> {
     }
 
     // Go: binder/binder.go:1646 bindChildren
+    //
+    // PORT: every bind leaves `in_assignment_pattern` as it found it, and it is
+    // rarely set. So only a set value is saved.
+    // PERF: the calls here are tail calls. No register is saved.
     pub(super) fn bind_children(&mut self, node: Node) {
-        let save_in_assignment_pattern = self.in_assignment_pattern;
+        if self.in_assignment_pattern {
+            self.bind_children_in_assignment_pattern(node);
+        } else {
+            self.bind_children_by_kind(node);
+        }
+    }
+
+    /// `bind_children` when `in_assignment_pattern` is set.
+    #[cold]
+    fn bind_children_in_assignment_pattern(&mut self, node: Node) {
         // Most nodes aren't valid in an assignment pattern, so we clear the value here
         // and set it before we descend into nodes that could actually be part of an assignment pattern.
-        self.in_assignment_pattern = false;
+        self.in_assignment_pattern = self.current_flow != self.unreachable_flow
+            && match node.kind() {
+                SyntaxKind::ObjectLiteralExpression
+                | SyntaxKind::ArrayLiteralExpression
+                | SyntaxKind::PropertyAssignment
+                | SyntaxKind::SpreadElement => true,
+                // Carry over whether we are in an assignment pattern to
+                // binary expressions that could actually be an initializer
+                SyntaxKind::BinaryExpression => is_destructuring_assignment(node),
+                _ => false,
+            };
+        self.bind_children_by_kind(node);
+        self.in_assignment_pattern = true;
+    }
 
+    fn bind_children_by_kind(&mut self, node: Node) {
         if self.current_flow == self.unreachable_flow {
             node.try_set_flow_node(FlowNodeId::NIL);
             if is_potentially_executable_node(node) {
                 add_node_flags(node, NodeFlags::UNREACHABLE);
             }
-            self.bind_each_child(node);
-            self.in_assignment_pattern = save_in_assignment_pattern;
-            return;
+            return self.bind_each_child(node);
         }
 
         let kind = node.kind();
@@ -1044,13 +1069,10 @@ impl Binder<'_> {
             SyntaxKind::PostfixUnaryExpression => self.bind_postfix_unary_expression_flow(node),
             SyntaxKind::BinaryExpression => {
                 if is_destructuring_assignment(node) {
-                    // Carry over whether we are in an assignment pattern to
-                    // binary expressions that could actually be an initializer
-                    self.in_assignment_pattern = save_in_assignment_pattern;
                     self.bind_destructuring_assignment_flow(node);
-                    return;
+                } else {
+                    self.bind_binary_expression_flow(node);
                 }
-                self.bind_binary_expression_flow(node);
             }
             SyntaxKind::DeleteExpression => self.bind_delete_expression_flow(node),
             SyntaxKind::ConditionalExpression => self.bind_conditional_expression_flow(node),
@@ -1069,16 +1091,8 @@ impl Binder<'_> {
             }
             SyntaxKind::BindingElement => self.bind_binding_element_flow(node),
             SyntaxKind::Parameter => self.bind_parameter_flow(node),
-            SyntaxKind::ObjectLiteralExpression
-            | SyntaxKind::ArrayLiteralExpression
-            | SyntaxKind::PropertyAssignment
-            | SyntaxKind::SpreadElement => {
-                self.in_assignment_pattern = save_in_assignment_pattern;
-                self.bind_each_child(node);
-            }
             _ => self.bind_each_child(node),
         }
-        self.in_assignment_pattern = save_in_assignment_pattern;
     }
 
     // Go: binder/binder.go:1745 bindEachChild

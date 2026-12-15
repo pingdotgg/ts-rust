@@ -449,6 +449,12 @@ impl SymbolTable {
         self.0.set(heap, name.into().0, symbol);
     }
 
+    /// `set` for a name that the table does not have.
+    #[inline]
+    pub fn add(self, heap: &Bump, name: Name, symbol: SymbolId) {
+        self.0.add(heap, name.0, symbol);
+    }
+
     /// Go `delete(table, name)`.
     pub fn delete<'a>(self, name: impl Into<TableKey<'a>>) {
         if let Some(name) = name.into().name() {
