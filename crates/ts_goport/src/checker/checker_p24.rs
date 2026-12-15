@@ -202,11 +202,30 @@ impl Checker {
         name: TableKey<'_>,
         skip_object_function_property_augment: bool,
     ) -> SymbolId {
-        let cache = self.property_cache_table(t, skip_object_function_property_augment);
-        let prop = cache.get(name);
-        if prop.is_some() {
-            return prop;
+        let u = t.as_union_or_intersection_type();
+        let not_augmented = u.property_cache_without_function_property_augment();
+        // One search of a text key is enough: nothing runs between the reads.
+        let key = name.name();
+        let find = |table: SymbolTable| key.map_or(SymbolId::NIL, |key| table.get(key));
+        if skip_object_function_property_augment {
+            let prop = find(not_augmented);
+            if prop.is_some() {
+                return prop;
+            }
+        } else {
+            let prop = find(u.property_cache());
+            if prop.is_some() {
+                return prop;
+            }
+            // Complete non-augmented properties are also valid for augmented
+            // lookup. Share the entry instead of retaining it in both tables
+            // (ts#64789; Go at the pin fills both).
+            let prop = find(not_augmented);
+            if prop.is_some() && !prop.check_flags().intersects(CheckFlags::PARTIAL) {
+                return prop;
+            }
         }
+        let slots = not_augmented.slots();
         let prop = self.create_union_or_intersection_property(
             t,
             name,
@@ -214,16 +233,22 @@ impl Checker {
         );
         if prop.is_some() {
             let name = table_key_name(name);
-            cache.set(&self.heap, name, prop);
-            // Propagate an entry from the non-augmented cache to the augmented cache unless the property is partial.
-            if skip_object_function_property_augment
-                && !prop.check_flags().intersects(CheckFlags::PARTIAL)
-            {
-                let augmented_cache = self.property_cache_table(t, false);
-                if augmented_cache.get(name).is_nil() {
-                    augmented_cache.set(&self.heap, name, prop);
+            let cache = self.property_cache_table(t, skip_object_function_property_augment);
+            if skip_object_function_property_augment && cache.slots() != slots {
+                // Go at the pin keeps the property of a nested lookup of the
+                // same name for augmented lookups, also when `prop` replaces
+                // it here.
+                let nested = cache.get(name);
+                if nested.is_some()
+                    && nested != prop
+                    && !nested.check_flags().intersects(CheckFlags::PARTIAL)
+                    && u.property_cache().get(name).is_nil()
+                {
+                    self.property_cache_table(t, false)
+                        .set(&self.heap, name, nested);
                 }
             }
+            cache.set(&self.heap, name, prop);
         }
         prop
     }
@@ -688,7 +713,20 @@ impl Checker {
      * type itself.
      */
     // Go: checker/checker.go:22191 getApparentType
+    // PERF (ts#65043): an object type that is not mapped is its own apparent
+    // type. This test answers most calls without a call.
+    #[inline]
     pub fn get_apparent_type(&mut self, t: TypeId) -> TypeId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_apparent_type_worker(t)
+    }
+
+    #[inline(never)]
+    fn get_apparent_type_worker(&mut self, t: TypeId) -> TypeId {
         let original_type = t;
         let mut t = t;
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {

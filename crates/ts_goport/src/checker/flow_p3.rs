@@ -1176,11 +1176,11 @@ impl Checker {
                     if let Some(&post_super) = self.flow_node_post_super.get(&flow) {
                         return post_super;
                     }
-                    // PORT: Go computes and caches the result here, then falls
-                    // through and walks the node again; kept as is.
                     let post_super =
                         self.is_post_super_flow_node_worker(f, flow, true /*noCacheCheck*/);
                     self.flow_node_post_super.insert(flow, post_super);
+                    // ts#65471. Go at the pin walks the node again here, with the same answer.
+                    return post_super;
                 }
                 no_cache_check = false;
             }

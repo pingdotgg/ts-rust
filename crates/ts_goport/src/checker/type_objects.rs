@@ -172,6 +172,7 @@ kind_fields! {
     /// PERF: no Go field. The OR of the flags of all members and of the
     /// members of nested unions and intersections. Set with the types.
     member_mask, set_member_mask: TypeFlags = 60;
+    /// Augmented entries, except complete ones already in the non-augmented cache.
     property_cache, set_property_cache: SymbolTable = 64;
     property_cache_without_function_property_augment,
     set_property_cache_without_function_property_augment: SymbolTable = 68;

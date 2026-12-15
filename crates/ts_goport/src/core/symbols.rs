@@ -375,6 +375,14 @@ impl SymbolTable {
         self.0.len()
     }
 
+    /// The number of entries with the removed ones, read at once: it changes
+    /// when a name is added.
+    #[inline(always)]
+    #[must_use]
+    pub fn slots(self) -> usize {
+        self.0.slots()
+    }
+
     #[inline]
     #[must_use]
     pub fn is_empty(self) -> bool {
