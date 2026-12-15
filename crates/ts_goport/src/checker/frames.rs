@@ -1135,7 +1135,11 @@ impl Checker {
         // Another thread was faster. A computation of the same slot inside of
         // this one can not be the reason (`begin_fact`).
         let winner = self.settled(slot);
-        if winner.to_bits() != 0 && winner.to_bits() != value.to_bits() {
+        if winner.to_bits() != 0 {
+            // Also with an equal value. This computation can have read what
+            // the other one has left, as the types of the parameters of a
+            // lambda, and have errors that are none. And its private values
+            // can refer to an object that it has dropped for the winner.
             return self.lose_running(slot, value, winner);
         }
         if has_value && self.frames.values.is_alone(slot.code()) {
@@ -1297,6 +1301,21 @@ impl Checker {
         std::mem::forget(frame);
         if self.shares() {
             self.end_shared();
+        }
+    }
+
+    /// As `end`, for a computation that has no value for `slot`, because the
+    /// slot has one now. When that is the one of another thread, the
+    /// computation is lost.
+    #[inline]
+    pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) {
+        if self.has_frames()
+            && let known = self.settled(slot)
+            && known.to_bits() != 0
+        {
+            let _ = self.finish(frame, slot, known);
+        } else {
+            self.end(frame);
         }
     }
 
