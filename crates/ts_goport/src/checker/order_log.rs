@@ -128,12 +128,53 @@ impl Checker {
         self.log_part(t, &text, 0)
     }
 
+    fn class(&self, t: TypeId) -> &'static str {
+        let flags = t.object_flags();
+        match t.kind() {
+            TypeKind::Object if t.has_given_members() => {
+                let from = t.made_from();
+                if from.is_some() && from.pattern().is_some() {
+                    "pattern"
+                } else if from.is_some() && from.right().is_some() {
+                    "spread"
+                } else if from.is_some() && flags.intersects(ObjectFlags::OBJECT_REST_TYPE) {
+                    "rest"
+                } else if from.is_some() && flags.intersects(ObjectFlags::OBJECT_LITERAL) {
+                    "regular"
+                } else if from.is_some() {
+                    "widened"
+                } else if !t.signatures().is_empty() {
+                    "signature"
+                } else if flags.intersects(ObjectFlags::JSX_ATTRIBUTES) {
+                    "jsx"
+                } else {
+                    "literal"
+                }
+            }
+            TypeKind::Object if t.target().is_some() => "instantiated",
+            TypeKind::Object => "declared",
+            TypeKind::TypeReference if flags.intersects(ObjectFlags::ARRAY_LITERAL) => {
+                "arrayliteral"
+            }
+            TypeKind::TypeReference if self.is_tuple_type(t) => "tuple",
+            TypeKind::TypeReference if t.node().is_some() => "deferred",
+            TypeKind::TypeReference => "reference",
+            TypeKind::Literal if t.regular_type() != t => "fresh",
+            TypeKind::TypeParameter if t.is_restrictive() => "restrictive",
+            TypeKind::TypeParameter if t.is_distributed() => "distributed",
+            TypeKind::TypeParameter if t.symbol().is_nil() => "nosymbol",
+            TypeKind::TypeParameter if t.target().is_some() => "copy",
+            _ => "plain",
+        }
+    }
+
     fn log_part(&self, t: TypeId, text: &str, from: usize) -> String {
         let mut text: String = text.chars().skip(from).take(160).collect();
         let _ = write!(
             text,
-            " #{:?} f{:x} o{:x} h{} s{}",
+            " #{:?}:{} f{:x} o{:x} h{} s{}",
             t.kind(),
+            self.class(t),
             t.flags().0,
             t.object_flags().0,
             t.id(),

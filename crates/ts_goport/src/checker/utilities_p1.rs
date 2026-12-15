@@ -1338,7 +1338,9 @@ impl Checker {
         if c != 0 {
             return c;
         }
-        let c = s1.check_flags().0.cmp(&s2.check_flags().0) as i32;
+        // Other check flags can come later (`isDiscriminantProperty`).
+        let is_readonly = |s: SymbolId| s.check_flags().intersects(CheckFlags::READONLY);
+        let c = is_readonly(s1).cmp(&is_readonly(s2)) as i32;
         if c != 0 {
             return c;
         }
