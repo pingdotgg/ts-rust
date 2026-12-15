@@ -781,6 +781,13 @@ pub mod raw {
         at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
+    /// Clears `bits` in a word of `or32`.
+    #[inline(always)]
+    pub fn clear32(h: u32, offset: usize, bits: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).fetch_and(!bits, Ordering::Release);
+    }
+
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
     /// handle after it wrote them, and nothing writes them again.
     #[inline(always)]

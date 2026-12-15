@@ -2081,6 +2081,8 @@ mod tests {
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             checker.flow_skip.verify.is_on = true;
+            // A late checker of the test process has no bit of its own.
+            checker.flow_bit = crate::ast::checker_bit(19);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)
@@ -2262,5 +2264,41 @@ mod tests {
         let (codes, trace) = check_with_skip("switch_true", source, r#""strict": true"#);
         assert_eq!(codes, Vec::<i32>::new());
         assert_eq!(skipped_at(&trace, source, "return x", "x"), vec![false]);
+    }
+
+    /// `if (c)` asks whether the code after `C.fail()` is reachable. The type
+    /// of `C.fail` needs `z`, which asks the same while `C.fail` has no type
+    /// yet: yes. In Go the outer answer (no) counts, which comes last.
+    #[test]
+    fn the_last_reachability_answer_counts() {
+        let source = "declare const c: boolean;\n\
+            class Base { static fail(): never { throw 0; } }\n\
+            function early() { return z; }\n\
+            C.fail();\n\
+            if (c) { }\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = Base;\n\
+            class C extends B { }\n\
+            const q: number = z;\n\
+            early();\n";
+        let options = r#""strict": true, "allowUnreachableCode": false"#;
+        let (codes, _) = check_with_skip("last_answer", source, options);
+        assert_eq!(codes, vec![2449, 7027, 7027, 2322]);
+    }
+
+    /// The parts of an optional chain match through `satisfies`, which other
+    /// operands do not (flow.go:1620). Two names can have the same bit in
+    /// `Mentions`, so there is more than one condition.
+    #[test]
+    fn satisfies_in_an_optional_chain_narrows() {
+        let source = "declare const a: { b: { c?: { d: number } } };\n\
+            declare const k: number, l: number, m: number, n: number;\n\
+            if ((a.b satisfies object).c?.d === k) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === l) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === m) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === n) { a.b.c.d; }\n";
+        let (codes, _) = check_with_skip("satisfies_chain", source, r#""strict": true"#);
+        assert_eq!(codes, Vec::<i32>::new());
     }
 }

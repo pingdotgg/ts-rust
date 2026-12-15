@@ -15,8 +15,7 @@
 //!
 //! PERF: Go's checker has maps from a flow node to what it found out about
 //! it. Here a checker sets its own bit (`checker_bit`) in the flow node,
-//! which a walk reads anyway. A bit only saves work: it can get lost when
-//! two threads write the same flow node.
+//! which a walk reads anyway.
 
 use crate::prelude::*;
 use goport_cell::heap::{Bump, owner, raw};
@@ -32,6 +31,7 @@ heap_struct! {
     }
 }
 
+const FLAGS: usize = 0;
 const NODE: usize = 4;
 const ANTECEDENTS: usize = 4;
 const TARGET: usize = 4;
@@ -246,6 +246,16 @@ impl FlowNodeId {
         Scalar::load(self.bits(), ANTECEDENT)
     }
 
+    /// Go `c.flowNodeReachable[flow] = reachable` of the checker with this
+    /// bit, for a flow node that has the bit when it is reachable.
+    pub fn set_reachable(self, checker: FlowFlags, reachable: bool) {
+        if reachable {
+            raw::or32(self.bits(), FLAGS, checker.0);
+        } else if self.flags().intersects(checker) {
+            raw::clear32(self.bits(), FLAGS, checker.0);
+        }
+    }
+
     /// The name of the target of the assignment at this flow node.
     // PERF: a walk passes most assignments without a read of their nodes.
     #[inline(always)]
@@ -264,6 +274,8 @@ impl FlowNodeId {
         <FlowFlags as Scalar>::load(self.bits(), NOTES).intersects(checker)
     }
 
+    /// The links of the call have the answer too, so this bit can get lost
+    /// when two threads write the flow node.
     pub fn set_has_no_effects(self, checker: FlowFlags) {
         let checkers: FlowFlags = Scalar::load(self.bits(), NOTES);
         Scalar::store(self.bits(), NOTES, checkers | checker);
