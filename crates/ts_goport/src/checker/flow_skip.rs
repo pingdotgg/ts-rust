@@ -296,6 +296,8 @@ pub struct FlowSkip {
     pub trace: Option<Vec<(Node, bool)>>,
     /// Final answers of `isConstantReference` for identifier symbols.
     constant_references: FxHashMap<SymbolId, bool>,
+    /// The memory of `read_condition`.
+    events: Vec<Ev>,
 }
 
 impl Default for FlowSkip {
@@ -326,6 +328,7 @@ impl Default for FlowSkip {
             stats_flushed: FlowSkipStats::default(),
             trace: None,
             constant_references: FxHashMap::default(),
+            events: Vec::new(),
         }
     }
 }
@@ -790,6 +793,156 @@ impl Scan {
             self.out.push(Ev::Oc(expr));
         }
     }
+}
+
+impl Checker {
+    /// Keeps in the flow node of a condition what it mentions. Not while a
+    /// name in it is not resolved: Go resolves it in the first walk that
+    /// compares it, which can report an error.
+    #[inline(never)]
+    pub(crate) fn read_condition(&mut self, flow: FlowNodeId) {
+        if self.flow_bit.is_empty() {
+            return;
+        }
+        let mut scan = Scan {
+            strict: self.strict_null_checks,
+            out: std::mem::take(&mut self.flow_skip.events),
+        };
+        let assume_true = flow.flags().intersects(FlowFlags::TRUE_CONDITION);
+        scan.n(flow.node(), assume_true, 0);
+        if let Some(mentions) = self.mentions_of(&scan.out) {
+            flow.set_mentions(self.flow_bit, mentions);
+        }
+        scan.out.clear();
+        self.flow_skip.events = scan.out;
+    }
+
+    /// What `events` mention. `None` when a name is not resolved.
+    fn mentions_of(&mut self, events: &[Ev]) -> Option<Mentions> {
+        let mut mentions = Mentions::default();
+        for &event in events {
+            mentions = mentions
+                | match event {
+                    Ev::M(x, false) => self.mentions_of_operand(x, Mentions::root)?,
+                    Ev::M(x, true) => self.mentions_of_operand(x, Mentions::root)?.objects(),
+                    Ev::Cm(x) => self.mentions_of_operand(x, Mentions::inside)?,
+                    Ev::Oc(x) if is_optional_chain(x) => self.mentions_of_chain(x)?,
+                    Ev::Oc(_) => Mentions::default(),
+                    Ev::NIdent(x, assume_true, depth) => {
+                        self.mentions_of_alias(x, assume_true, depth)?
+                            | self.mentions_of_operand(x, Mentions::root)?
+                            | self.mentions_of_discriminant(x)?
+                    }
+                    Ev::DIdent(x) => self.mentions_of_discriminant(x)?,
+                    Ev::Block => Mentions::ALL,
+                };
+        }
+        Some(mentions)
+    }
+
+    /// The operand `x` compared with the reference, or with a part of it.
+    /// `alone` gives what an `x` that is only a root mentions.
+    fn mentions_of_operand(&self, x: Node, alone: fn(Name) -> Mentions) -> Option<Mentions> {
+        let mut keys = Mentions::default();
+        let mut first = None;
+        let mut node = x;
+        let root = loop {
+            node = unwrap_target(node);
+            match node.kind() {
+                SyntaxKind::PropertyAccessExpression => first = Some(node.name().text_name()),
+                SyntaxKind::ElementAccessExpression => {
+                    keys = Mentions::ACCESS;
+                    first = Some(Name::default());
+                }
+                SyntaxKind::Identifier => {
+                    if self.linked_symbol(node).is_nil() {
+                        return None;
+                    }
+                    break node.text_name();
+                }
+                SyntaxKind::ThisKeyword => break Name::default(),
+                // No reference matches it.
+                _ => return Some(keys),
+            }
+            node = node.expression();
+        };
+        Some(match first {
+            None => alone(root),
+            Some(first) => keys | Mentions::property(root, first),
+        })
+    }
+
+    /// The parts of the optional chain `x` that can be the reference.
+    fn mentions_of_chain(&self, x: Node) -> Option<Mentions> {
+        let mut mentions = Mentions::default();
+        let mut node = x;
+        while is_optional_chain(node) {
+            node = node.expression();
+            let part = unwrap_source(node);
+            // The port reads the key before it looks at the reference.
+            if is_element_access_expression(part)
+                && is_entity_name_expression(part.argument_expression())
+            {
+                return Some(Mentions::ALL);
+            }
+            mentions = mentions | self.mentions_of_operand(part, Mentions::root)?;
+        }
+        Some(mentions)
+    }
+
+    /// The identifier `x` as an alias of a condition (flow.go:386-396).
+    fn mentions_of_alias(&mut self, x: Node, assume_true: bool, depth: u8) -> Option<Mentions> {
+        let symbol = self.linked_symbol(x);
+        if symbol.is_nil() {
+            return None;
+        }
+        let declaration = symbol.value_declaration();
+        if !self.is_constant_variable(symbol)
+            || !is_variable_declaration(declaration)
+            || declaration.type_().is_some()
+            || declaration.initializer().is_nil()
+        {
+            return Some(Mentions::default());
+        }
+        let mut scan = Scan {
+            strict: self.strict_null_checks,
+            out: Vec::new(),
+        };
+        scan.n(declaration.initializer(), assume_true, depth + 1);
+        Some(Mentions::ALIAS | self.mentions_of(&scan.out)?)
+    }
+
+    /// The identifier `x` as an alias of a discriminant (flow.go:1477-1491).
+    fn mentions_of_discriminant(&mut self, x: Node) -> Option<Mentions> {
+        let symbol = self.linked_symbol(x);
+        if symbol.is_nil() {
+            return None;
+        }
+        if !self.is_constant_variable(symbol) {
+            return Some(Mentions::default());
+        }
+        let object = discriminant_object(symbol.value_declaration());
+        if object.is_nil() {
+            return Some(Mentions::default());
+        }
+        self.mentions_of(&[Ev::M(object, true)])
+    }
+}
+
+/// `o` for the declaration of `x` in `const x = o.p` and `const { p: x } = o`.
+fn discriminant_object(declaration: Node) -> Node {
+    let initializer = get_candidate_variable_declaration_initializer(declaration);
+    if initializer.is_some() && is_access_expression(initializer) {
+        return initializer.expression();
+    }
+    if is_binding_element(declaration) && declaration.initializer().is_nil() {
+        let initializer =
+            get_candidate_variable_declaration_initializer(declaration.parent().parent());
+        if is_identifier(initializer) || is_access_expression(initializer) {
+            return initializer;
+        }
+    }
+    Node::NIL
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -1492,7 +1645,7 @@ impl Checker {
 
     /// Go `isConstantReference(R)` (flow.go:1814) when it is pure: `None`
     /// when Go's call would write state (go-model-fix.md item 4).
-    fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
+    pub(crate) fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
         match node.kind() {
             SyntaxKind::ThisKeyword => Some(true),
             SyntaxKind::Identifier => {
@@ -2056,24 +2209,11 @@ impl Checker {
         if !self.is_constant_variable(symbol) {
             return Ok(());
         }
-        let declaration = symbol.value_declaration();
-        let initializer = get_candidate_variable_declaration_initializer(declaration);
-        let target = if initializer.is_some() && is_access_expression(initializer) {
-            initializer.expression()
-        } else if is_binding_element(declaration) && declaration.initializer().is_nil() {
-            let initializer =
-                get_candidate_variable_declaration_initializer(declaration.parent().parent());
-            if initializer.is_some()
-                && (is_identifier(initializer) || is_access_expression(initializer))
-            {
-                initializer
-            } else {
-                return Ok(());
-            }
-        } else {
+        let object = discriminant_object(symbol.value_declaration());
+        if object.is_nil() {
             return Ok(());
-        };
-        self.flow_skip_extras_of(&[Ev::M(target, true)], class, extras)
+        }
+        self.flow_skip_extras_of(&[Ev::M(object, true)], class, extras)
     }
 
     /// Adds the meaning of alias `events` for `class` to `extras`: its
