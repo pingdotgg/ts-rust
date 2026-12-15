@@ -46,7 +46,7 @@ pub trait Format: Sized + 'static {
     type In<'a>;
     type Error: 'static;
     /// What the format knows about a struct besides its fields.
-    type Rules: Sync + 'static;
+    type Rules: Sync + ?Sized + 'static;
     /// The type of a value whose text has no known type.
     type Any: Shaped<Self> + Send + 'static;
 }

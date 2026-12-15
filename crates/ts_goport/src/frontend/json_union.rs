@@ -1,13 +1,276 @@
-//! The parts of the generated lsproto codecs that need more than the shape of
-//! a type: the error texts (Go lsproto `lsp.go`) and the unions that a member
-//! of the object tells apart (Go lsproto `structcodec.go`). `json_shape`
-//! calls them.
+//! The generated lsproto codecs (Go lsproto `lsp_generated.go`) as `Rules` of
+//! `json_shape`: structures, unions and literals. With the error texts of
+//! Go lsproto `lsp.go`, and the unions that a member of the object tells apart
+//! (Go lsproto `structcodec.go`).
 
-use crate::frontend::json::{JsonDecoder, JsonError, json_new_decoder};
-use crate::frontend::json_ext::{ErrorPos, SemanticError, error_offset, error_pointer, quote_rune};
-use crate::frontend::json_shape::{Json, read_method};
+use crate::frontend::json::{JsonDecoder, JsonError, json_new_decoder, json_unmarshal_dyn};
+use crate::frontend::json_ext::{
+    self, ErrorPos, SemanticError, error_offset, error_pointer, quote_rune, unmarshal_kind_error,
+};
+use crate::frontend::json_shape::{Json, Rules, Shape, read, read_method, reset, write};
 use crate::gostd;
-use goport_cell::shape::Mut;
+use goport_cell::shape::{Mut, StructMut, StructRef, View, ViewMut};
+
+/// Field flag of `Message`: an error when the member is absent.
+pub const REQUIRED: u8 = 8;
+/// Field flag of `Message`: `null` is an error.
+pub const NO_NULL: u8 = 16;
+/// Field flags of `Message`: a Go map field, for which a value that is
+/// not an object or null is an error of the map type. The two high bits are
+/// the index in this list, plus 1.
+const GO_MAPS: [&str; 3] = [
+    "map[string]string",
+    "map[string]interface {}",
+    "map[string]*lsproto.ChangeAnnotation",
+];
+/// The flag of a Go map type.
+#[must_use]
+pub const fn go_map(index: u8) -> u8 {
+    (index + 1) << 6
+}
+
+/// The generated `UnmarshalJSONFrom` of a structure (Go lsp_generated.go):
+/// an object, its members in input order (unknown names are skipped), `null`
+/// rejected for `NO_NULL` members (`errNull`), then `errMissing` for the
+/// `REQUIRED` members that did not appear, in member order. The raw name is
+/// compared, so an escaped name is unknown.
+pub struct Message;
+
+impl Rules for Message {
+    fn package(&self) -> &'static str {
+        "lsproto."
+    }
+
+    fn read(
+        &self,
+        v: &mut StructMut<'_, Json>,
+        _shape: &Shape,
+        dec: &mut JsonDecoder<'_>,
+    ) -> Result<(), JsonError> {
+        let fields = v.fields();
+        let mut seen: u64 = 0;
+        let k = dec.peek_kind();
+        if k != b'{' {
+            return Err(err_not_object(k));
+        }
+        dec.read_token()?;
+        while dec.peek_kind() != b'}' {
+            let raw = dec.read_value()?;
+            let name = &raw[1..raw.len() - 1];
+            let Some(i) = fields.iter().position(|f| f.name().as_bytes() == name) else {
+                dec.skip_value()?;
+                continue;
+            };
+            seen |= 1 << i;
+            let flags = fields[i].flags;
+            if flags & NO_NULL != 0 && dec.peek_kind() == b'n' {
+                return Err(err_null(fields[i].name()));
+            }
+            if flags >> 6 != 0 && !matches!(dec.peek_kind(), b'{' | b'n') {
+                // PORT: `IndexMap<String, V>` decodes as Go
+                // `collections.OrderedMap`, whose error text differs.
+                let kind = dec.read_token()?.kind();
+                let go_type = GO_MAPS[usize::from(flags >> 6) - 1];
+                return Err(unmarshal_kind_error(kind, go_type));
+            }
+            read(v.field(i), dec)?;
+        }
+        dec.read_token()?;
+        let missing: Vec<&str> = fields
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| f.flags & REQUIRED != 0 && seen & (1 << i) == 0)
+            .map(|(_, f)| f.name())
+            .collect();
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(err_missing(&missing))
+        }
+    }
+}
+
+/// A generated lsproto literal type: this JSON text.
+pub struct Literal(pub &'static str);
+
+impl Rules for Literal {
+    fn package(&self) -> &'static str {
+        "lsproto."
+    }
+
+    fn read(
+        &self,
+        _v: &mut StructMut<'_, Json>,
+        shape: &Shape,
+        dec: &mut JsonDecoder<'_>,
+    ) -> Result<(), JsonError> {
+        let value = dec.read_value()?;
+        if value == self.0.as_bytes() {
+            return Ok(());
+        }
+        Err(err_literal_mismatch(shape.name(), self.0, value))
+    }
+
+    fn write(
+        &self,
+        _v: &StructRef<'_, Json>,
+        _shape: &Shape,
+        enc: &mut String,
+    ) -> Result<(), JsonError> {
+        enc.push_str(self.0);
+        Ok(())
+    }
+}
+
+/// The generated codec of a union (`lsp_generated.go`).
+pub struct Union {
+    pub cases: &'static [Case],
+    /// No field set is `null`.
+    pub nullable: bool,
+}
+
+/// How a union reads a value of the JSON kind in the first field
+/// (`JsonDecoder::peek_kind`; `f` is any boolean, 0 is any value). A field of
+/// the union is given by its index.
+pub enum Case {
+    /// The value is of this field.
+    Field(u8, u8),
+    Keys(u8, &'static Keys),
+    Tag(u8, &'static Tag),
+}
+
+/// The first member of the object with a name of `keys` gives the field. With
+/// no such member: `last` when it is given, else the first field of `tries`
+/// that reads the value with no error.
+pub struct Keys {
+    pub keys: &'static [(&'static str, u8)],
+    pub last: Option<u8>,
+    pub tries: &'static [u8],
+}
+
+/// The value of the member `name` gives the field.
+pub struct Tag {
+    pub name: &'static str,
+    pub values: &'static [(&'static str, u8)],
+    pub other: Option<u8>,
+}
+
+impl Case {
+    fn kind(&self) -> u8 {
+        match self {
+            Case::Field(kind, _) | Case::Keys(kind, _) | Case::Tag(kind, _) => *kind,
+        }
+    }
+}
+
+/// Decodes `data` into a field of a union with `f`. The field stays `None`
+/// when that fails.
+fn read_arm(
+    v: &mut StructMut<'_, Json>,
+    index: u8,
+    f: impl FnOnce(Mut<'_, Json>) -> Result<(), JsonError>,
+) -> Result<(), JsonError> {
+    let mut field = v.field(usize::from(index));
+    let ViewMut::Option(arm) = field.reborrow().view() else {
+        unreachable!("a union field is an Option");
+    };
+    let result = f(arm.get_or_default());
+    if result.is_err() {
+        field.reset();
+    }
+    result
+}
+
+impl Rules for Union {
+    fn package(&self) -> &'static str {
+        "lsproto."
+    }
+
+    // Go: the generated `UnmarshalJSONFrom` of a union.
+    fn read(
+        &self,
+        v: &mut StructMut<'_, Json>,
+        shape: &Shape,
+        dec: &mut JsonDecoder<'_>,
+    ) -> Result<(), JsonError> {
+        let name = shape.name();
+        reset(v);
+        let kind = match dec.peek_kind() {
+            b't' => b'f',
+            k => k,
+        };
+        let any = self.cases.first().is_some_and(|c| c.kind() == 0);
+        if self.nullable && kind == b'n' && !any {
+            dec.read_token()?;
+            return Ok(());
+        }
+        let Some(case) = self.cases.iter().find(|c| any || c.kind() == kind) else {
+            return Err(err_invalid_kind(name, dec.peek_kind()));
+        };
+        match case {
+            Case::Field(_, i) => read_arm(v, *i, |v| read(v, dec)),
+            Case::Tag(_, tag) => {
+                let state = scan_discriminated_struct(dec, name, tag.name)?;
+                let arm = tag
+                    .values
+                    .iter()
+                    .find(|(value, _)| json_key_check(&state.discriminator_value, value))
+                    .map_or(tag.other, |(_, i)| Some(*i));
+                match arm {
+                    Some(i) => read_arm(v, i, |v| unmarshal_discriminated_arm(&state, dec, v)),
+                    None => Err(state.invalid_discriminator()),
+                }
+            }
+            Case::Keys(_, Keys { keys, last, tries }) => {
+                let data = dec.read_value()?;
+                if self.nullable && data == b"null" {
+                    return Ok(());
+                }
+                let arm = json_object_has_key(data, keys).or(*last);
+                if let Some(i) = arm {
+                    return read_arm(v, i, |v| json_ext::unmarshal_read_value(data, v));
+                }
+                for i in *tries {
+                    if read_arm(v, *i, |v| json_unmarshal_dyn(data, v, &[])).is_ok() {
+                        return Ok(());
+                    }
+                }
+                Err(err_invalid_value(name, data))
+            }
+        }
+    }
+
+    // Go: the generated `MarshalJSONTo` of a union.
+    fn write(
+        &self,
+        v: &StructRef<'_, Json>,
+        shape: &Shape,
+        enc: &mut String,
+    ) -> Result<(), JsonError> {
+        let mut fields = v.fields().filter_map(|(_, v)| match v.view() {
+            View::Option(v) => v,
+            _ => unreachable!("a union field is an Option"),
+        });
+        let first = fields.next();
+        // Go: lsp.go assertOnlyOne, assertAtMostOne
+        if fields.next().is_some() || first.is_none() && !self.nullable {
+            let name = shape.unboxed().name();
+            crate::core::go_panic(if self.nullable {
+                format!("more than one element of {name} is set")
+            } else {
+                format!("exactly one element of {name} should be set")
+            });
+        }
+        match first {
+            Some(v) => write(v, enc),
+            // Go: enc.WriteToken(json.Null)
+            None => {
+                enc.push_str("null");
+                Ok(())
+            }
+        }
+    }
+}
 
 // Go `%v` of a `jsontext.Kind` (jsontext/token.go:643 Kind.String).
 fn json_kind_string(k: u8) -> String {
