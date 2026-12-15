@@ -1318,29 +1318,6 @@ pub(super) fn accepts_arguments(t: TypeId) -> bool {
     )
 }
 
-/// PORT: Go `node.FunctionLikeData() != nil`. These are the node kinds whose
-/// Go data embeds `FunctionLikeBase` (as `has_function_like_data_p4` in
-/// `ast/utilities_p4.rs`, which is private).
-pub(super) fn has_function_like_data(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::FunctionDeclaration
-            | SyntaxKind::CallSignature
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::Constructor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::FunctionType
-            | SyntaxKind::ConstructorType
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::JsDocSignature
-    )
-}
-
 // The parts of types and of type syntax.
 
 /// The types that a type is written with: the members of a union, the type
