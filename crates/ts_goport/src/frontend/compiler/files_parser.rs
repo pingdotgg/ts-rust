@@ -653,7 +653,7 @@ impl FilesParser {
         // thread that finishes its symlink cache (`HostStatCache`). A `tsc
         // -b` host keeps its own (`CompilerHost::stat_cache`).
         if loader.host.is_plain_os_fs() && shared.stats.host.get().is_none() {
-            self.load_stats = Some(HostStatCache::Load(Arc::clone(&shared.stats)));
+            self.load_stats = Some(HostStatCache::Load(shared.stats.clone()));
         }
         // PERF: the state of the workers is freed beside the rest of the
         // load, as Go's GC frees it; this thread has the last reference now.
@@ -2398,7 +2398,7 @@ struct PrefetchShared {
     closed: AtomicBool,
     config: PrefetchConfig,
     /// The stat cache of the workers' file systems (`WorkerFs`).
-    stats: Arc<SharedStatCache>,
+    stats: OfThreads<SharedStatCache>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
     /// before the loader exists by an early pool with root jobs
     /// (`start_default_lib_prefetch`), which the loader takes only with an
@@ -2574,7 +2574,7 @@ impl PrefetchShared {
             exited: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
-            stats: Arc::new(SharedStatCache::default()),
+            stats: OfThreads::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
             counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
                 Mutex::new(PrefetchStats {
@@ -4213,7 +4213,7 @@ impl SharedStatCache {
 /// shared stat cache.
 struct WorkerFs {
     fs: Rc<dyn Fs>,
-    stats: Arc<SharedStatCache>,
+    stats: OfThreads<SharedStatCache>,
     /// The file system of the worker's resolver: it keeps the text of each
     /// package.json that it reads and the load has no read of yet
     /// (`note_worker_package_json_read`, `SharedResolutionCache::has_package_json_read`).
@@ -4386,7 +4386,7 @@ impl LoaderStatFs {
 /// host does not read the pool of a host that never loaded. A flow that
 /// makes no host after it starts a pool leaves the pool to the next host
 /// on the thread, until a load takes the pool or a new pool replaces it.
-fn worker_stats(host: u64) -> Option<Arc<SharedStatCache>> {
+fn worker_stats(host: u64) -> Option<OfThreads<SharedStatCache>> {
     let shared = PREFETCH.with(|p| p.borrow().clone()).or_else(|| {
         EARLY_POOL.with(|early| {
             early
@@ -4471,7 +4471,7 @@ pub(crate) enum HostStatCache {
     /// They answer for the host: every answer is the OS answer, and the
     /// load writes no file. Empty for a load that made none that another
     /// thread can read (`empty`).
-    Load(Arc<SharedStatCache>),
+    Load(OfThreads<SharedStatCache>),
     /// The cache of the `tsc -b` host (`CompilerHost::stat_cache`).
     Build(Arc<BuildStatCache>),
 }
@@ -4482,7 +4482,7 @@ impl HostStatCache {
     /// `CachedFs`, which only the loading thread reads. A `HostStatFs` on
     /// it makes each lookup that it needs, once.
     pub(crate) fn empty() -> Self {
-        HostStatCache::Load(Arc::default())
+        HostStatCache::Load(OfThreads::default())
     }
 
     /// Lets go of these lookups. A load's lookups go to the free thread
@@ -4624,7 +4624,7 @@ mod host_stat_fs_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.to_string_lossy().replace('\\', "/");
         let gone = format!("{dir}/node_modules/gone");
-        let stats = Arc::new(SharedStatCache::default());
+        let stats = OfThreads::new(SharedStatCache::default());
         // The load found `gone`, which does not exist now: an answer from
         // the cache shows that no call was made.
         stats.nodes.insert_if_absent(&gone, Some((true, 0)));
@@ -4632,7 +4632,7 @@ mod host_stat_fs_tests {
             .own
             .realpath
             .insert_if_absent(&gone, format!("{dir}/real/gone"));
-        let fs = HostStatFs::new(HostStatCache::Load(Arc::clone(&stats)));
+        let fs = HostStatFs::new(HostStatCache::Load(stats.clone()));
         assert!(fs.directory_exists(&gone));
         assert!(!fs.file_exists(&gone));
         assert_eq!(fs.realpath(&gone), format!("{dir}/real/gone"));
@@ -5081,7 +5081,7 @@ mod stat_cache_tests {
         }
         let first = new_host();
         let later = new_host();
-        let reads = |host| worker_stats(host).is_some_and(|got| Arc::ptr_eq(&got, &stats));
+        let reads = |host| worker_stats(host).is_some_and(|got| OfThreads::ptr_eq(&got, &stats));
         let read = [reads(before), reads(first), reads(later)];
         if let Some(pool) = EARLY_POOL.with(|early| early.borrow_mut().take()) {
             pool.discard();

@@ -71,6 +71,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ── Which files are freeable ──────────────────────────────────────────
 
+/// False on wasm: all files are static there. It runs one command, and it
+/// cannot be a language server or watch the files.
+pub(super) const CAN_FREE_FILES: bool = !cfg!(target_family = "wasm");
+
 /// Marks this process as a language server or API process, where
 /// `free_file_versions` is on by default. `project::new_session` and `api::new_standalone_session` call it.
 pub fn set_editor_process() {
@@ -99,6 +103,9 @@ pub(crate) fn frees_file_versions_by_default() -> bool {
 /// is on in a language server, API or `tsc --watch` process only
 /// (`frees_file_versions_by_default`).
 pub fn free_file_versions() -> bool {
+    if !CAN_FREE_FILES {
+        return false;
+    }
     let flag = crate::read_once!(
         Option<bool>,
         match crate::switch::var("GOPORT_FREE_FILE_VERSIONS").as_deref() {
@@ -173,7 +180,7 @@ pub fn enter_freeable_parse() -> FreeableParseScope {
 /// such a file leaks nothing.
 #[must_use]
 pub fn is_freeable_parse() -> bool {
-    FREEABLE_PARSE.get()
+    CAN_FREE_FILES && FREEABLE_PARSE.get()
 }
 
 // ── The registry ──────────────────────────────────────────────────────
@@ -309,6 +316,9 @@ thread_local! {
 /// drops the pin.
 #[inline(never)]
 fn with_pinned<R>(file: usize, read: impl FnOnce(&Arc<SourceFile>) -> R) -> Option<R> {
+    if !CAN_FREE_FILES {
+        return None;
+    }
     let find = |pins: &Pins| pins.files.iter().rev().find(|f| f.id() == file).cloned();
     let epoch = PIN_EPOCH.load(Ordering::Acquire);
     let (found, old) = PINS.with(|pins| {
@@ -338,6 +348,9 @@ fn with_pinned<R>(file: usize, read: impl FnOnce(&Arc<SourceFile>) -> R) -> Opti
 /// the last call. A program release calls it (`program::ReleasedProgram`).
 /// The files that the live programs read are pinned again on their next read.
 pub fn release_file_version_pins() {
+    if !CAN_FREE_FILES {
+        return;
+    }
     let epoch = PIN_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     let pins = PINS.try_with(|pins| Some(std::mem::take(&mut pins.try_borrow_mut().ok()?.files)));
     drop(pins);
@@ -376,13 +389,13 @@ pub fn release_file_version_pins_later() {
 
 /// The live freeable files of `files` (file ids).
 pub(crate) fn live_file_versions(files: impl Iterator<Item = usize>) -> Vec<Arc<SourceFile>> {
+    if !any_freeable_published() {
+        return Vec::new();
+    }
     let weak: Vec<Weak<SourceFile>> = {
         let live = FREEABLE_FILES
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        if live.is_empty() {
-            return Vec::new();
-        }
         files.filter_map(|file| live.get(&file).cloned()).collect()
     };
     // After the lock ends: the last drop of a file locks the map.
@@ -420,7 +433,7 @@ pub(crate) fn diagnostic_file_versions<'a>(
 /// True when this process made a freeable file. False in the CLI.
 #[inline]
 pub(crate) fn any_freeable_published() -> bool {
-    file_versions_made() != 0
+    CAN_FREE_FILES && file_versions_made() != 0
 }
 
 /// A weak reference to a freeable file. The tests check with it that a file

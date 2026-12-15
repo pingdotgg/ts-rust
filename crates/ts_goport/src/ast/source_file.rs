@@ -4,7 +4,7 @@
 //! SourceFile (`NodeFactory::new_source_file`) has one too. So every
 //! `source_file_*` function works for both kinds of SourceFile node.
 
-use super::file_version::note_dead_file;
+use super::file_version::{CAN_FREE_FILES, note_dead_file};
 use super::source_file_ls::FileCaches;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::frontend::tspath::Path;
@@ -270,7 +270,7 @@ impl Deref for SourceFile {
 
 impl Drop for SourceFile {
     fn drop(&mut self) {
-        if self.freeable {
+        if CAN_FREE_FILES && self.freeable {
             let nodes = std::mem::take(&mut self.nodes);
             let memory = (nodes, self.file_bind.take(), self.caches.take());
             note_dead_file(self.id(), memory);

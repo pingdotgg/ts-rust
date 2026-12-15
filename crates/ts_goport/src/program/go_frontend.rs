@@ -19,6 +19,7 @@ use crate::frontend::tsoptions::{
 };
 use crate::frontend::tspath::{self, Path};
 use crate::frontend::vfs::{Fs, osvfs_fs};
+use crate::switch::Threads;
 
 /// The parts of the frontend program that checker code reads, for every
 /// thread. Made once on the loading thread, before any checker exists.
@@ -327,6 +328,9 @@ fn finish_symlink_seed(
 // PERF (syscut1): the cache took 62 `realpath` calls (open, readlink,
 // close) in a VS Code `--noEmit` check, where Go makes none.
 pub(super) fn build_lazy_shared_state() {
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     let id = prog().id;
     let Some(frontend) = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned()) else {
         return;
@@ -492,6 +496,7 @@ pub(super) struct SymlinkSeed {
     /// `cachedvfs`) that another thread can read. `None` when it has none
     /// (see `of`).
     stats: Option<crate::frontend::compiler::HostStatCache>,
+    threads: Threads,
 }
 
 impl SymlinkSeed {
@@ -538,6 +543,7 @@ impl SymlinkSeed {
             project_name: frontend.opts.project_name.clone(),
             current_directory: frontend.host().get_current_directory(),
             stats,
+            threads: Threads::default(),
         })
     }
 
