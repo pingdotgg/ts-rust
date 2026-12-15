@@ -425,6 +425,7 @@ impl Run {
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
             if let Some(page) = free_pages(n) {
+                region::fill(page_address(page), n as usize * PAGE);
                 return page;
             }
             self.give_back();
@@ -507,17 +508,20 @@ const STEP: u32 = if cfg!(windows) { RUN } else { 16 * RUN };
 #[cfg(target_pointer_width = "64")]
 const TAIL: u32 = 16;
 
-/// `n` new pages of the region. The first one is at a multiple of `RUN`.
+/// `n` new pages of the region. The first one is at a multiple of `RUN`, and
+/// the rest of the last run goes to `FREE`: with huge pages it has memory.
 #[cfg(target_pointer_width = "64")]
 fn region_pages(n: u32) -> u32 {
-    let n = n.next_multiple_of(RUN);
-    REGION.with(|region| {
-        if region.mapped - region.next < n + TAIL {
-            region.grow(n + TAIL);
+    let all = n.next_multiple_of(RUN);
+    let page = REGION.with(|region| {
+        if region.mapped - region.next < all + TAIL {
+            region.grow(all + TAIL);
         }
-        region.next += n;
-        region.next - n
-    })
+        region.next += all;
+        region.next - all
+    });
+    give_pages(page + n, all - n);
+    page
 }
 
 #[cfg(target_pointer_width = "64")]

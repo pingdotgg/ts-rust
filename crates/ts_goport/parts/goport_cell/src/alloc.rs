@@ -1,14 +1,15 @@
 //! The global allocator: `Vec`, `String`, `HashMap`, `Box` and all other
 //! memory that is not in the object heap (`heap.rs`).
 //!
-//! All memory is in one region of address space, cut in granules of 16 KiB.
+//! All memory is in one region of address space, cut in granules of 4 KiB.
 //! `KIND` has one byte for each granule and tells what is in it, so `free`
 //! needs only the pointer. The size of the object is not an argument: that
-//! makes each of the 36,000 free calls in the native binary shorter, and
-//! the lookup is one load, less work than the size class of a size.
+//! makes each of the 36,000 free calls in the native binary shorter (240 KB
+//! in all), and the lookup is one load, less work than the size class of a
+//! size.
 //!
 //! - Small objects, up to 32 KiB, have 40 sizes: 16 to 128 in steps of 16,
-//!   then 4 for each doubling. A span is 1 to 8 granules with objects of one
+//!   then 4 for each doubling. A span is 16 to 128 KiB with objects of one
 //!   size. Each thread has two lists of free objects for each size
 //!   (`Cache`), so most calls take no lock. A full list moves to or from the
 //!   shared lists (`Central`) in one step. wasm has one thread, so it has
@@ -23,7 +24,7 @@
 //! a system call runs.
 
 // PERF: a big check calls `malloc` and `free` about 100 million times, so
-// their parts are always inlined into them. A granule number has at most 24
+// their parts are always inlined into them. A granule number has at most 25
 // bits. All addresses here are multiples of 16.
 #![allow(
     unsafe_code,
@@ -40,9 +41,11 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 /// The allocator. Use it as `#[global_allocator]`.
 pub struct Alloc;
 
-/// log2 of the bytes of a granule. 16 KiB is also the page size of macOS on
-/// arm64.
-const SHIFT: u32 = 14;
+/// log2 of the bytes of a granule.
+// PERF: with 16 KiB, large blocks had 95 MB of rounding at the end of a VS
+// Code check, 22 MB with 4 KiB. Huge pages give memory to the rounding too.
+// Miri is 8 times slower with 4 KiB.
+const SHIFT: u32 = if cfg!(miri) { 14 } else { 12 };
 const GRANULE: usize = 1 << SHIFT;
 /// The largest small object.
 const SMALL: usize = 32 << 10;
@@ -59,25 +62,29 @@ const TAIL: usize = BINS + 2;
 const FREE: usize = BINS + 3;
 const KINDS: usize = BINS + 3;
 
-/// The granules of the region: 256 GiB. The used part of `KIND` is 1 byte
-/// for 16 KiB, the rest costs nothing.
+/// The granules of the region: 128 GiB. The used part of `KIND` is 1 byte
+/// for 4 KiB, the rest costs nothing.
 #[cfg(all(target_pointer_width = "64", not(miri)))]
-const GRANULES: usize = 1 << (38 - SHIFT);
+const GRANULES: usize = 1 << (37 - SHIFT);
 #[cfg(all(target_pointer_width = "32", not(miri)))]
 const GRANULES: usize = 1 << (32 - SHIFT);
 #[cfg(miri)]
-const GRANULES: usize = 4096;
+const GRANULES: usize = 1 << (26 - SHIFT);
+
+/// A span is 1 to 8 times this many granules: 16 to 128 KiB.
+const SPAN: usize = (16 << 10) >> SHIFT;
 
 /// The size of a bin and how it moves.
 #[derive(Clone, Copy)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[allow(dead_code)] // `batch` is only for `Cache`.
 struct Bin {
     /// Bytes of an object.
     size: u16,
     /// Objects in a full list.
     batch: u8,
-    /// Granules of a span. A size is this number times a power of 2, so a
-    /// span holds `batch` objects a whole number of times.
+    /// Granules of a span. A size is this number times a power of 2, or
+    /// divided by one, so a span holds `batch` objects a whole number of
+    /// times.
     granules: u8,
 }
 
@@ -98,7 +105,7 @@ static BIN: [Bin; BINS + 1] = {
         bins[bin] = Bin {
             size: (granules << shift) as u16,
             batch: batch as u8,
-            granules: granules as u8,
+            granules: (granules * SPAN) as u8,
         };
         bin += 1;
     }
@@ -139,7 +146,7 @@ fn address(granule: usize) -> *mut u8 {
 }
 
 /// A free object. It has at least 16 bytes.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[allow(dead_code)] // `batch` is only for `Cache`.
 struct Free {
     next: *mut Free,
     /// In a shared list of full lists: the next full list.
@@ -161,7 +168,7 @@ struct Run {
 }
 
 /// Runs of about the same length are in one list: 1 to 7 granules, then 4
-/// lists for each doubling. The last list has all runs of 1.75 GiB or more.
+/// lists for each doubling. The last list has all runs of 448 MiB or more.
 const LISTS: usize = 64;
 
 /// The granules of the region.
@@ -176,8 +183,8 @@ struct Pages {
     /// Granules in dirty runs, and how many of them start a `purge`.
     unused: usize,
     purge_at: usize,
-    /// Granules in large blocks (in wasm also in spans), and the blocks that
-    /// were ever asked for.
+    /// Granules in large blocks (without `CACHES` also in spans), and the
+    /// blocks that were ever asked for.
     large: usize,
     requests: u64,
 }
@@ -193,8 +200,8 @@ static PAGES: Shared<Pages> = Shared::new(Pages {
     requests: 0,
 });
 
-/// `purge` starts when more than 64 MiB are unused.
-const KEEP: usize = (64 << 20) >> SHIFT;
+/// `purge` starts when more than 16 MiB are unused.
+const KEEP: usize = (16 << 20) >> SHIFT;
 /// wasm cannot give memory back.
 const PURGES: bool = !cfg!(target_family = "wasm");
 
@@ -357,9 +364,10 @@ impl Pages {
 
     /// Gives the memory of long dirty runs back to the system, so that a
     /// language server does not keep the memory of its largest moment. The
-    /// next call is after another 64 MiB, or an eighth of the region, so
-    /// that a program that frees and allocates much does not wait for the
-    /// system each time.
+    /// next call is after another 16 MiB, or a sixteenth of the region.
+    // PERF: a check of a project makes at most 3 calls. A language server
+    // makes about 2 for each edit, which costs no measurable time. With 64
+    // MiB and an eighth, it held 45 MiB more.
     #[cold]
     #[inline(never)]
     fn purge(&mut self) {
@@ -372,7 +380,11 @@ impl Pages {
                 unsafe {
                     if (*run).dirty {
                         let bytes = (*run).len << SHIFT;
-                        sys::purge(run.cast::<u8>().add(GRANULE), bytes - 2 * GRANULE);
+                        let p = run
+                            .cast::<u8>()
+                            .map_addr(|p| (p + 1).next_multiple_of(PAGE));
+                        let end = (run.addr() + bytes - 1) & !(PAGE - 1);
+                        sys::purge(p, end - p.addr());
                         (*run).dirty = false;
                         self.unused -= (*run).len;
                     }
@@ -380,7 +392,7 @@ impl Pages {
                 }
             }
         }
-        self.purge_at = self.unused + KEEP.max(self.fresh / 8);
+        self.purge_at = self.unused + KEEP.max(self.fresh / 16);
     }
 
     /// Makes the block of `old` granules at `start` `new` granules long, if
@@ -409,6 +421,8 @@ impl Pages {
 
 /// Runs of at least this many granules (1 MiB) go back to the system.
 const PURGE: usize = (1 << 20) >> SHIFT;
+/// No system has larger pages than this.
+const PAGE: usize = 64 << 10;
 
 fn set_kinds(granules: std::ops::Range<usize>, value: usize) {
     for granule in granules {
@@ -722,7 +736,7 @@ pub struct Stats {
     /// thread counts as used.
     pub bytes: u64,
     /// Objects that were ever asked for. Other threads count the ones since
-    /// their last visit to the shared lists later. 0 in wasm.
+    /// their last visit to the shared lists later. 0 without `CACHES`.
     pub requests: u64,
 }
 
@@ -742,7 +756,7 @@ fn own_stats() -> Stats {
     let mut stats = small::stats();
     PAGES.with(|pages| {
         stats.bytes += (pages.large << SHIFT) as u64;
-        if !cfg!(target_family = "wasm") {
+        if small::CACHES {
             stats.requests += pages.requests;
         }
     });
@@ -755,7 +769,7 @@ fn own_stats() -> Stats {
 fn new_span(index: usize) -> Option<(*mut u8, *mut u8)> {
     let n = bin(index).granules as usize;
     let (start, _) = PAGES.with(|pages| {
-        if cfg!(target_family = "wasm") {
+        if !small::CACHES {
             pages.large += n;
         }
         pages.take(n)
@@ -781,9 +795,17 @@ unsafe fn link(p: *mut u8, size: usize, n: usize) {
     }
 }
 
-#[cfg(target_family = "wasm")]
+// wasm has one thread. On windows-gnu, which is not shipped, std allocates
+// each thread local, so an allocator cannot have one.
+#[cfg(any(
+    target_family = "wasm",
+    all(windows, target_env = "gnu", not(target_abi = "llvm"))
+))]
 mod small {
     use super::{Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span};
+
+    /// Each thread has its own lists.
+    pub const CACHES: bool = false;
 
     /// The free objects of each bin.
     static LISTS: Shared<[*mut Free; KINDS]> = Shared::new([std::ptr::null_mut(); KINDS]);
@@ -834,13 +856,23 @@ mod small {
     pub fn stats() -> Stats {
         Stats::default()
     }
+
+    /// A thread that ends has nothing to give back.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn flush() {}
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(
+    target_family = "wasm",
+    all(windows, target_env = "gnu", not(target_abi = "llvm"))
+)))]
 mod small {
     use super::{BINS, Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span, sys};
     use std::cell::Cell;
     use std::ptr::null_mut;
+
+    /// Each thread has its own lists.
+    pub const CACHES: bool = true;
 
     /// The free objects of one thread.
     ///
@@ -1267,6 +1299,7 @@ mod sys {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)] // Only `Cache` needs it.
     pub fn at_thread_end() {
         /// The loader calls this list of functions when a thread ends. std's
         /// destructors of thread locals are in `.CRT$XLB`, so they run before.
@@ -1472,40 +1505,40 @@ mod tests {
         let _one = ONE_TEST.lock();
         let before = own_stats();
         let shared: [Mutex<Vec<Block>>; 4] = Default::default();
+        let work = |seed: usize| {
+            let mut random = Random(seed as u64 * 0x9E37_79B9);
+            let mut own = Vec::new();
+            for _ in 0..STEPS {
+                match random.below(8) {
+                    0..=3 => {
+                        let most = if random.below(50) == 0 { 17 } else { 5 };
+                        let align = 1 << random.below(most);
+                        own.push(Block::new(random.size(), align, &mut random));
+                    }
+                    4 | 5 if !own.is_empty() => {
+                        own.swap_remove(random.below(own.len()));
+                    }
+                    6 if !own.is_empty() => {
+                        let i = random.below(own.len());
+                        let size = random.size();
+                        own[i].realloc(size);
+                    }
+                    _ => {
+                        let mut list = shared[random.below(4)].lock().unwrap();
+                        std::mem::swap(&mut *list, &mut own);
+                        list.truncate(1000);
+                    }
+                }
+            }
+        };
+        let work = &work;
         for round in 0..if cfg!(miri) { 2 } else { 4 } {
             std::thread::scope(|scope| {
-                let start = |thread| {
-                    let shared = &shared;
-                    scope.spawn(move || {
-                        let mut random =
-                            Random((round * THREADS + thread + 1) as u64 * 0x9E37_79B9);
-                        let mut own = Vec::new();
-                        for _ in 0..STEPS {
-                            match random.below(8) {
-                                0..=3 => {
-                                    let most = if random.below(50) == 0 { 17 } else { 5 };
-                                    let align = 1 << random.below(most);
-                                    own.push(Block::new(random.size(), align, &mut random));
-                                }
-                                4 | 5 if !own.is_empty() => {
-                                    own.swap_remove(random.below(own.len()));
-                                }
-                                6 if !own.is_empty() => {
-                                    let i = random.below(own.len());
-                                    let size = random.size();
-                                    own[i].realloc(size);
-                                }
-                                _ => {
-                                    let mut list = shared[random.below(4)].lock().unwrap();
-                                    std::mem::swap(&mut *list, &mut own);
-                                    list.truncate(1000);
-                                }
-                            }
-                        }
-                    })
-                };
-                // The end of the scope does not wait for `at_thread_end`.
-                let threads: Vec<_> = (0..THREADS).map(start).collect();
+                let threads: Vec<_> = (1..=THREADS)
+                    .map(|thread| scope.spawn(move || work(round * THREADS + thread)))
+                    .collect();
+                // `scope` alone does not wait until they gave their free
+                // objects back.
                 for thread in threads {
                     thread.join().unwrap();
                 }
@@ -1514,8 +1547,10 @@ mod tests {
         drop(shared);
         small::flush();
         let after = own_stats();
-        assert_eq!(after.bytes, before.bytes);
-        assert!(after.requests > before.requests);
+        if small::CACHES {
+            assert_eq!(after.bytes, before.bytes);
+            assert!(after.requests > before.requests);
+        }
     }
 
     /// Memory of large blocks is used again, also in other sizes: the free
@@ -1524,6 +1559,7 @@ mod tests {
     fn large() {
         let _one = ONE_TEST.lock();
         let mut random = Random(7);
+        let before = PAGES.with(|pages| pages.large);
         let mut round = || {
             let mut blocks = Vec::new();
             for _ in 0..if cfg!(miri) { 50 } else { 2000 } {
@@ -1539,7 +1575,7 @@ mod tests {
         let (first, _) = round();
         for _ in 0..5 {
             let (fresh, large) = round();
-            assert_eq!(large, 0);
+            assert_eq!(large, before);
             assert!(fresh <= first + 16 * 21, "{fresh} {first}");
         }
     }
@@ -1559,8 +1595,9 @@ mod tests {
             block.realloc(block.layout.size() * 2);
         }
         drop(blocks);
-        let unused = PAGES.with(|pages| pages.unused);
-        assert!(unused <= KEEP, "{unused}");
+        // They had 360 MiB. Short runs stay, and `purge` waits for `KEEP`.
+        let (unused, fresh) = PAGES.with(|pages| (pages.unused, pages.fresh));
+        assert!(!PURGES || unused < 2 * KEEP.max(fresh / 16), "{unused}");
         Block::new(100 * MIB, 8, &mut Random(1));
     }
 
