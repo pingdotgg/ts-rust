@@ -446,19 +446,23 @@ fn build_def_expected(p1_ids: usize) -> String {
 
 // idcarry1 (R228 reviewer item 1). Go's symbol id counters are per process,
 // so p2 counts on from the global ids that p1's checkers gave, in check and
-// d.ts emit. Each checker of the port counts on its own; the pool hands its
-// ids back to the loading thread when p1 is built
-// (`program::CheckerPool::carry_symbol_ids`). With 4 checkers Go gives
-// `SharedArrayBuffer` a block id on one checker before another names it
-// (`getNameOfSymbolAsWritten`), so p1 gives 34 global ids; with 1 or 2
-// checkers the name comes first and p1 gives 35. The expected texts are
+// d.ts emit. The port's counters are per process too. With 4 checkers one
+// checker reads the links of `SharedArrayBuffer`, which gives it a block id,
+// and another names it (`getNameOfSymbolAsWritten`), which gives it a global
+// id if it has none. The first one wins, so p1 gives 34 global ids in most
+// runs and 35 in the others; with 1 or 2 checkers the name comes first and
+// p1 gives 35. The expected texts are
 // the output of `tsgo-oracle-3e9236361fa9 -b --pretty false` (with the same
 // options) on the same files (idcarry1 `build-def`; the default printed
 // `#37 #38` in 51 of 52 runs and `#38 #39` once, `--checkers 1` and `2`
 // printed `#38 #39` in every run).
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b() {
-    assert_eq!(build_def(&[]), build_def_expected(34));
+    let output = build_def(&[]);
+    assert!(
+        [34, 35].map(build_def_expected).contains(&output),
+        "{output}"
+    );
 }
 
 #[test]
@@ -474,9 +478,10 @@ fn ids_count_on_across_watch_cycles() {
         || {
             // idcarry1 `w1`: the first build gives 36 global ids after the 2
             // ids of A and C, and the later builds check only b.ts and give
-            // none. So D gets 39 and E 40. The texts are the output of
-            // `tsgo-oracle-3e9236361fa9 -w --pretty false` on the same files
-            // (6 of 6 runs).
+            // none. So D gets 39 and E 40. As in the `tsc -b` test above, the
+            // first build can give one id more: D gets 40 and E 41. Go
+            // 7.1.0-beta (3e9236361fa9) `-w --pretty false` on the same files
+            // printed 39 and 40 in 391 of 500 runs, and 40 and 41 in 109.
             let b_ts = |class: &str, member: &str| symbol_class(class, member) + "export {};\n";
             let a_ts = symbol_class("A", "a")
                 + "type R = Record<'x' | 'y', number>;
@@ -505,6 +510,7 @@ const bad: string = obj;
             ] {
                 assert!(first.contains(&error), "first build: {first}");
             }
+            let mut more = None;
             for (class, member, id) in [("D", "d", 39), ("E", "e", 40)] {
                 sys.set_output_bytes(Vec::new());
                 let b = format!("{PROJECT}/b.ts");
@@ -515,10 +521,9 @@ const bad: string = obj;
                 }]);
                 w.do_cycle();
                 let output = sys.output_text();
-                for error in [
-                    symbol_class_error("a.ts", 1, "A", 2, "a"),
-                    symbol_class_error("b.ts", 1, class, id, member),
-                ] {
+                let error = |id| symbol_class_error("b.ts", 1, class, id, member);
+                let more = *more.get_or_insert(usize::from(output.contains(&error(id + 1))));
+                for error in [symbol_class_error("a.ts", 1, "A", 2, "a"), error(id + more)] {
                     assert!(output.contains(&error), "build of {class}: {output}");
                 }
             }
