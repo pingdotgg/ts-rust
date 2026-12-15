@@ -10,7 +10,8 @@ use std::io::Write as _;
 #[derive(Default)]
 pub struct OrderLog {
     pairs: RefCell<FxHashMap<(TypeId, TypeId), (i32, u32)>>,
-    deep: RefCell<Vec<(TypeId, &'static str, Vec<TypeId>, bool, bool)>>,
+    deep: RefCell<Vec<(TypeId, &'static str, Vec<TypeId>, bool, bool, bool)>>,
+    sums: RefCell<FxHashMap<&'static str, [u64; 6]>>,
     symbols: RefCell<FxHashSet<(SymbolId, SymbolId)>>,
     in_union: std::cell::Cell<bool>,
 }
@@ -52,20 +53,36 @@ impl Checker {
 
     fn log_deep(&self, t: TypeId, what: &'static str, matching: &[TypeId], max_depth: i32) {
         let Some(log) = &self.order_log else { return };
-        let count = |number: &dyn Fn(TypeId) -> u32| {
-            let (mut n, mut last) = (0, 0);
+        let count = |is_newer: &dyn Fn(TypeId, TypeId) -> bool| {
+            let (mut n, mut last) = (0, None);
             for &t in matching {
-                n += i32::from(number(t) >= last);
-                last = number(t);
+                n += i32::from(last.is_none_or(|last| t == last || is_newer(t, last)));
+                last = Some(t);
             }
             n >= max_depth
         };
-        let by_id = count(&|t| t.bits());
-        let by_height = count(&|t| self.type_height(t));
-        if by_id != by_height {
+        let start = |t: TypeId| t.id() != 0 && t.id() <= self.start_type_count;
+        let by_id = count(&|t, last| t.bits() > last.bits());
+        let by_height = count(&|t, last| self.type_height(t) >= self.type_height(last));
+        let by_higher = count(&|t, last| self.type_height(t) > self.type_height(last));
+        let by_part = count(&|t, last| {
+            !(start(t) && (!start(last) || t.id() < last.id())) && !self.is_part_of(t, last)
+        });
+        let by_all = matching.len() as i32 >= max_depth;
+        let mut sums = log.sums.borrow_mut();
+        let sum = sums.entry(what).or_insert([0; 6]);
+        sum[0] += 1;
+        sum[1] += u64::from(by_id);
+        for (i, answer) in [by_height, by_higher, by_part, by_all]
+            .into_iter()
+            .enumerate()
+        {
+            sum[i + 2] += u64::from(answer != by_id);
+        }
+        if by_id != by_height || by_id != by_part {
             log.deep
                 .borrow_mut()
-                .push((t, what, matching.to_vec(), by_id, by_height));
+                .push((t, what, matching.to_vec(), by_id, by_height, by_part));
         }
     }
 
@@ -162,10 +179,10 @@ impl Checker {
             );
         }
         let deep = std::mem::take(&mut *log.deep.borrow_mut());
-        for (t, what, matching, by_id, by_height) in deep {
+        for (t, what, matching, by_id, by_height, by_part) in deep {
             let _ = write!(
                 out,
-                "DEEP {what} id={by_id} height={by_height} n={} | {}",
+                "DEEP {what} id={by_id} height={by_height} part={by_part} n={} | {}",
                 matching.len(),
                 self.log_text(t)
             );
@@ -173,6 +190,9 @@ impl Checker {
                 let _ = write!(out, " <- {}", self.log_text(m));
             }
             let _ = writeln!(out, " @{file}");
+        }
+        for (what, sum) in std::mem::take(&mut *log.sums.borrow_mut()) {
+            let _ = writeln!(out, "SUM {what} {sum:?}");
         }
         let symbols = std::mem::take(&mut *log.symbols.borrow_mut());
         for (a, b) in symbols {

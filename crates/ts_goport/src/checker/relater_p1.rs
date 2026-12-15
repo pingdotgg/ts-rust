@@ -2000,100 +2000,146 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn make_type_height(&self, t: TypeId) -> u32 {
-        let height = self.highest_part(t).max(self.start_type_count) + 1;
-        t.set_id(height);
-        height
+        let mut highest = self.start_type_count;
+        self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
+        t.set_id(highest + 1);
+        highest + 1
     }
 
-    /// The height of the highest part of `t`. A part is a type that the
-    /// constructor of `t` got: it is older than `t`, and no part changes.
-    fn highest_part(&self, t: TypeId) -> u32 {
-        let highest = |types: &[TypeId]| types.iter().map(|&t| self.type_height(t)).max();
-        let of = |t: TypeId| if t.is_nil() { 0 } else { self.type_height(t) };
+    /// Calls `f` with each part of `t`. A part is a type that the
+    /// constructor of `t` got, so it is older than `t` in each run.
+    pub(crate) fn for_each_part(&self, t: TypeId, f: &mut dyn FnMut(TypeId)) {
+        let mut give = |t: TypeId| {
+            if t.is_some() {
+                f(t);
+            }
+        };
         match t.kind() {
             // A fresh literal has its regular type. A regular type has itself.
-            TypeKind::Literal if t.regular_type() != t => of(t.regular_type()),
-            // The first half of the mapper of a fresh type parameter maps the
-            // original to `t`, the second half is the mapper of its owner.
-            TypeKind::TypeParameter if t.mapper().data() == MapperData::Composite => {
-                of(t.target()).max(self.mapper_height(t.mapper().m2()))
+            TypeKind::Literal => {
+                if t.regular_type() != t {
+                    give(t.regular_type());
+                }
             }
-            TypeKind::TypeParameter | TypeKind::Index | TypeKind::StringMapping => of(t.target()),
-            TypeKind::IndexedAccess => of(t.object_type()).max(of(t.index_type())),
-            TypeKind::Substitution => of(t.base_type()).max(of(t.constraint())),
-            TypeKind::Conditional => of(t.check_type())
-                .max(of(t.extends_type()))
-                .max(self.mapper_height(t.mapper())),
+            TypeKind::TypeParameter => {
+                give(t.target());
+                // The first half of the mapper of a fresh type parameter maps
+                // the original to `t`, the second half is the mapper of its
+                // owner.
+                if t.mapper().data() == MapperData::Composite {
+                    Self::for_each_mapper_target(t.mapper().m2(), f);
+                }
+            }
+            TypeKind::Index | TypeKind::StringMapping => give(t.target()),
+            TypeKind::IndexedAccess => {
+                give(t.object_type());
+                give(t.index_type());
+            }
+            TypeKind::Substitution => {
+                give(t.base_type());
+                give(t.constraint());
+            }
+            TypeKind::Conditional => {
+                give(t.check_type());
+                give(t.extends_type());
+                Self::for_each_mapper_target(t.mapper(), f);
+            }
             TypeKind::Union | TypeKind::Intersection | TypeKind::TemplateLiteral => {
-                highest(&t.types()).unwrap_or(0)
-            }
-            // As for a type parameter: the first half maps the type parameter
-            // of the mapped type.
-            TypeKind::Mapped if t.mapper().data() == MapperData::Composite => {
-                of(t.target()).max(self.mapper_height(t.mapper().m2()))
-            }
-            // The second half is the mapper of the first caller
-            // (checker.go:22900).
-            TypeKind::Object
-                if t.object_flags()
-                    .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
-                    && t.mapper().data() == MapperData::Composite =>
-            {
-                of(t.target()).max(self.mapper_height(t.mapper().m1()))
+                t.types().into_iter().for_each(give);
             }
             // An object literal is made after the types of its properties.
             TypeKind::Object if t.has_given_members() => {
-                let properties = self.layout_properties(t).into_iter();
-                let values = properties.map(|p| self.given_type_of_property(p));
-                let infos = t.index_infos().into_iter().map(|info| info.value_type());
+                for property in self.layout_properties(t) {
+                    give(self.given_type_of_property(property));
+                }
+                for info in t.index_infos() {
+                    give(info.value_type());
+                }
                 let from = t.made_from();
-                let sources = if from.is_nil() {
-                    [TypeId::NIL; 2]
-                } else {
-                    [from.left(), from.right()]
-                };
-                let parts = values.chain(infos).chain(sources);
-                parts.map(of).max().unwrap_or(0)
+                if from.is_some() {
+                    give(from.left());
+                    give(from.right());
+                }
             }
             TypeKind::Object | TypeKind::InstantiationExpression | TypeKind::Mapped => {
-                of(t.target()).max(self.mapper_height(t.mapper()))
+                give(t.target());
+                let mapper = t.mapper();
+                if mapper.data() != MapperData::Composite {
+                    Self::for_each_mapper_target(mapper, f);
+                } else if t.kind() == TypeKind::Mapped {
+                    // As for a type parameter: the first half maps the type
+                    // parameter of the mapped type.
+                    Self::for_each_mapper_target(mapper.m2(), f);
+                } else if t.object_flags().intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) {
+                    // The second half is the mapper of the first caller
+                    // (checker.go:22900).
+                    Self::for_each_mapper_target(mapper.m1(), f);
+                } else {
+                    Self::for_each_mapper_target(mapper, f);
+                }
             }
-            TypeKind::ReverseMapped => of(t.source())
-                .max(of(t.mapped_type()))
-                .max(of(t.constraint_type())),
-            TypeKind::EvolvingArray => of(t.element_type()),
-            // The type arguments of a deferred reference are lazy.
-            TypeKind::TypeReference if t.node().is_some() => {
-                of(t.target()).max(self.mapper_height(t.mapper()))
+            TypeKind::ReverseMapped => {
+                give(t.source());
+                give(t.mapped_type());
+                give(t.constraint_type());
             }
+            TypeKind::EvolvingArray => give(t.element_type()),
             TypeKind::TypeReference => {
-                of(t.target()).max(highest(&t.resolved_type_arguments()).unwrap_or(0))
+                give(t.target());
+                if t.node().is_some() {
+                    // The type arguments of a deferred reference are lazy.
+                    Self::for_each_mapper_target(t.mapper(), f);
+                } else {
+                    t.resolved_type_arguments().into_iter().for_each(give);
+                }
             }
-            _ => 0,
+            _ => {}
         }
     }
 
-    /// The height of the highest target of a mapper.
-    fn mapper_height(&self, m: MapperId) -> u32 {
-        match m.data() {
-            MapperData::Simple | MapperData::ArrayToSingle => self.type_height(m.target()),
-            MapperData::Array => {
-                let targets = m.targets();
-                targets
-                    .iter()
-                    .map(|&t| self.type_height(t))
-                    .max()
-                    .unwrap_or(0)
-            }
-            MapperData::Merged | MapperData::Composite => {
-                self.mapper_height(m.m1()).max(self.mapper_height(m.m2()))
-            }
-            // These have no list of targets.
-            MapperData::Base
-            | MapperData::Deferred
-            | MapperData::Function
-            | MapperData::Inference => 0,
+    fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
+        if m.is_nil() {
+            return;
         }
+        match m.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => {
+                if m.target().is_some() {
+                    f(m.target());
+                }
+            }
+            MapperData::Array => {
+                for t in m.targets() {
+                    if t.is_some() {
+                        f(t);
+                    }
+                }
+            }
+            MapperData::Composite | MapperData::Merged => {
+                Self::for_each_mapper_target(m.m1(), f);
+                Self::for_each_mapper_target(m.m2(), f);
+            }
+            _ => {}
+        }
+    }
+
+    /// `part` is a part of `whole`, or a part of a part of it.
+    pub(crate) fn is_part_of(&self, part: TypeId, whole: TypeId) -> bool {
+        let low = self.type_height(part);
+        let mut seen = FxHashSet::default();
+        let mut queue = vec![whole];
+        let mut found = false;
+        while let Some(t) = queue.pop() {
+            self.for_each_part(t, &mut |p| {
+                found |= p == part;
+                if self.type_height(p) > low && seen.insert(p) {
+                    queue.push(p);
+                }
+            });
+            if found {
+                return true;
+            }
+        }
+        false
     }
 
     // PORT: perf. The recursion id kept for each entry of the relater stacks
