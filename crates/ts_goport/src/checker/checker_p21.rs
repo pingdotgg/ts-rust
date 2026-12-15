@@ -444,7 +444,9 @@ impl Checker {
                     // one constituent. That property is the property of the
                     // intersection, and a later lookup finds it again. So the
                     // property cache gets it only when a table can still
-                    // change.
+                    // change, or when a lookup with the `Object` and
+                    // `Function` members would find more
+                    // (`get_type_of_property_in_type`).
                     if has_tables
                         && !types.into_iter().enumerate().any(|(j, u)| {
                             let members = u.known_members().layout_members();
@@ -457,7 +459,11 @@ impl Checker {
                         && (!self.has_frames() || self.get(cached(prop_name)).is_nil())
                     {
                         let mut prop = self.property_at(current_props, k, declared);
-                        if self.infer_memo.partial != 0 {
+                        if self.infer_memo.partial != 0
+                            || self.augment_filters.all.as_ref().is_none_or(|all| {
+                                augment_filter_has(all, augment_filter_bits(&prop_name))
+                            })
+                        {
                             prop = self.set(cached(prop_name), prop);
                         }
                         props.push(prop);

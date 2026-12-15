@@ -31,13 +31,14 @@ impl Checker {
         let mut outer_type_parameters = if is_reference {
             List::NIL
         } else {
-            target.instantiation_parameters()
+            target.instantiation_parameters().plain()
         };
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
             if !is_reference && self.get_final(slot).is_some() {
-                target.set_instantiation_parameters(outer_type_parameters);
+                let field = target.instantiation_parameters();
+                outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
             }
         }
         if outer_type_parameters.is_empty() {

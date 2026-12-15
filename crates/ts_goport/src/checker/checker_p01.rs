@@ -914,6 +914,9 @@ pub struct Checker {
     pub type_resolutions: Vec<TypeResolution>,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Fast mode: the types whose variances the outermost computation of the
+    /// stack has found so far (`share_variances`).
+    pub variance_group: Vec<SymbolId>,
     pub call_resolution_stack: Vec<Node>,
     /// Go `*int`; nil is `None`.
     pub apparent_argument_count: Option<i32>,
@@ -1140,6 +1143,7 @@ impl Checker {
             type_resolutions: Vec::new(),
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_group: Vec::new(),
             call_resolution_stack: Vec::new(),
             apparent_argument_count: None,
             last_get_combined_node_flags_node: Node::NIL,
@@ -1278,8 +1282,9 @@ impl Checker {
         let (regular_false_type, false_type) = (c.regular_false_type, c.false_type);
         regular_false_type
             .as_literal_type()
-            .set_fresh_type(false_type);
-        false_type.as_literal_type().set_fresh_type(false_type);
+            .fresh_type()
+            .init(false_type);
+        false_type.as_literal_type().fresh_type().init(false_type);
         c.fixed.regular_true_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(true)),
@@ -1293,8 +1298,9 @@ impl Checker {
         let (regular_true_type, true_type) = (c.regular_true_type, c.true_type);
         regular_true_type
             .as_literal_type()
-            .set_fresh_type(true_type);
-        true_type.as_literal_type().set_fresh_type(true_type);
+            .fresh_type()
+            .init(true_type);
+        true_type.as_literal_type().fresh_type().init(true_type);
         c.fixed.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
         c.fixed.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
         c.fixed.void_type = c.new_intrinsic_type(TypeFlags::VOID, "void");

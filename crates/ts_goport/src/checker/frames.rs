@@ -409,7 +409,7 @@ impl Slot for Members {
 }
 
 /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode). The value
-/// is the type itself.
+/// is the type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotGeneric(pub TypeId);
 
@@ -419,7 +419,6 @@ impl Slot for NotGeneric {
     fn load(self, _: &Checker) -> Option<TypeId> {
         self.0.known_not_generic().then_some(self.0)
     }
-    #[inline(always)]
     fn store(self, c: &mut Checker, value: TypeId) {
         self.0
             .put_known_not_generic(value.is_some(), c.has_frames());
@@ -559,8 +558,12 @@ impl Flagged for SymbolId {
         self.check_flags()
     }
     #[inline(always)]
-    fn or_flags(self, _: &mut Checker, flags: CheckFlags) {
-        self.set_check_flags(self.check_flags() | flags);
+    fn or_flags(self, c: &mut Checker, flags: CheckFlags) {
+        if c.has_frames() {
+            self.mark(flags);
+        } else {
+            self.set_check_flags(self.check_flags() | flags);
+        }
     }
 }
 

@@ -481,7 +481,7 @@ impl Checker {
                 // relation in entirety because it needs to be checked in both directions.
                 let literal = source.as_literal_type();
                 let alternate_form = if source == literal.regular_type() {
-                    literal.fresh_type()
+                    literal.fresh_type().plain()
                 } else {
                     literal.regular_type()
                 };

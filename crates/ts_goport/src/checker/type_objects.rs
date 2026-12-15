@@ -84,13 +84,8 @@ kind_fields! {
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.
     literal_text, set_literal_text: Name = 24;
-    /// Fresh version of type.
-    fresh_type, set_fresh_type: TypeId = 28;
-    /// Regular version of type. KINDS: Literal, Union.
+    /// Regular version of type.
     regular_type, set_regular_type: TypeId = 32;
-    /// PORT: no Go field. The property name of a number literal, set
-    /// on first use by `get_property_name_from_type_as_name`, or empty.
-    property_name, set_property_name: Name = 36;
     /// The value of a number literal. No other literal has this field.
     literal_number, set_literal_number: Number = 40;
 
@@ -112,12 +107,6 @@ kind_fields! {
     /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
     /// InstantiationExpression.
     node, set_node: Node = 60;
-    /// PERF: no Go field. Go `typeNodeLinks.outerTypeParameters` of the
-    /// declaration, from the first instantiation of the type on
-    /// (`get_object_type_instantiation`). KINDS: Object,
-    /// InstantiationExpression, Mapped, ReverseMapped.
-    instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36;
-
     // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
     /// Type parameters (outer + local + thisType).
     all_type_parameters, set_all_type_parameters: List<TypeId> = 64;
@@ -243,6 +232,23 @@ macro_rules! kind_facts {
     };
 }
 
+// Set on first use, in no group: each thread finds the same value, or can use
+// the one of another thread. So these are read with `plain`.
+kind_facts! {
+    /// Fresh version of type. KINDS: Literal.
+    fresh_type: TypeId = 28;
+    /// Go `UnionType.regularType`. KINDS: Union.
+    regular_union_type: TypeId = 32;
+    /// PORT: no Go field. The property name of a number literal
+    /// (`get_property_name_from_type_as_name`), or empty.
+    property_name: Name = 36;
+    /// PERF: no Go field. Go `typeNodeLinks.outerTypeParameters` of the
+    /// declaration, from the first instantiation of the type on
+    /// (`get_object_type_instantiation`). KINDS: Object,
+    /// InstantiationExpression, Mapped, ReverseMapped.
+    instantiation_parameters: List<TypeId> = 36;
+}
+
 kind_facts! {
     /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
     resolved_base_constraint: TypeId = 28;
@@ -291,7 +297,7 @@ heap_bits! {
     /// a mapped type, so this can be the bit of `contains_error`.
     is_restrictive, set_is_restrictive = 2;
     // Mapped
-    contains_error, set_contains_error = 2;
+    contains_error, set_contains_error, put_contains_error = 2;
     // Tuple
     readonly, set_readonly = 3;
     // 6 and 7: see `ResolvedMembers`.
@@ -344,6 +350,17 @@ heap_bits! {
 }
 
 impl TypeId {
+    /// Adds flags to a type that is complete. `shared`: other threads can add
+    /// other flags at this time.
+    #[inline]
+    pub(super) fn add_object_flags(self, flags: ObjectFlags, shared: bool) {
+        if shared {
+            raw::or32(self.bits(), OBJECT_FLAGS, flags.0);
+        } else {
+            self.set_object_flags(self.object_flags() | flags);
+        }
+    }
+
     /// The members when they are complete for all threads, else nil. With one
     /// checker also when it resolves them now, as Go
     /// `ObjectFlagsMembersResolved`.
@@ -357,20 +374,6 @@ impl TypeId {
             ResolvedMembers::of(self.bits())
         } else {
             ResolvedMembers::NIL
-        }
-    }
-}
-
-impl TypeId {
-    /// `object_flags |= flags`, for facts that are found after the type is
-    /// made. `shared`: other threads can set other flags of it now.
-    // PERF: as `Links::add_bits`.
-    #[inline(always)]
-    pub(super) fn add_object_flags(self, flags: ObjectFlags, shared: bool) {
-        if shared {
-            raw::or32(self.bits(), OBJECT_FLAGS, flags.0);
-        } else {
-            self.set_object_flags(self.object_flags() | flags);
         }
     }
 }
