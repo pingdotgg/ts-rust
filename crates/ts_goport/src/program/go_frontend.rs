@@ -362,7 +362,7 @@ enum SeedState {
     Ready(SymlinkSeed),
     /// The finish of the seed panicked, and this is a copy of its payload.
     /// The seed is gone, so each later user of the cache raises it again.
-    Panicked(FinishPanic),
+    Panicked(PanicCopy),
 }
 
 impl SymlinkSeedSlot {
@@ -411,7 +411,7 @@ impl SymlinkSeedSlot {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finish(seed))) {
             Ok(symlinks) => symlinks,
             Err(payload) => {
-                *self.lock() = SeedState::Panicked(FinishPanic::of(&*payload));
+                *self.lock() = SeedState::Panicked(PanicCopy::of(&*payload));
                 std::panic::resume_unwind(payload)
             }
         }
@@ -432,19 +432,19 @@ impl Drop for SymlinkSeedSlot {
     }
 }
 
-/// A copy of the payload of a panic in `SymlinkSeed::finish`
-/// (`SymlinkSeedSlot::finish`): a Go panic (`GoPanic`), so that the run
-/// ends as Go ends it whichever thread reports it, or the text of any
-/// other panic.
-enum FinishPanic {
+/// A copy of the payload of a panic that more than one thread or job reports
+/// (`SymlinkSeedSlot::finish`, `program::NEW_CHECKER_PANIC`): a Go panic
+/// (`GoPanic`), so that the run ends as Go ends it whoever reports it, or
+/// the text of any other panic.
+pub(super) enum PanicCopy {
     Go(crate::core::GoPanic),
     Text(String),
 }
 
-impl FinishPanic {
-    fn of(payload: &(dyn std::any::Any + Send)) -> Self {
+impl PanicCopy {
+    pub(super) fn of(payload: &(dyn std::any::Any + Send)) -> Self {
         if let Some(panic) = payload.downcast_ref::<crate::core::GoPanic>() {
-            return FinishPanic::Go(crate::core::GoPanic {
+            return PanicCopy::Go(crate::core::GoPanic {
                 message: panic.message.clone(),
                 repanicked: panic.repanicked,
                 recovered_before: panic.recovered_before.clone(),
@@ -458,20 +458,27 @@ impl FinishPanic {
             .or_else(|| payload.downcast_ref::<String>().cloned())
             // The text that Rust prints for any other payload.
             .unwrap_or_else(|| "Box<dyn Any>".to_string());
-        FinishPanic::Text(text)
+        PanicCopy::Text(text)
     }
 
-    fn copy(&self) -> Self {
+    pub(super) fn copy(&self) -> Self {
         match self {
-            FinishPanic::Go(panic) => FinishPanic::of(panic),
-            FinishPanic::Text(text) => FinishPanic::Text(text.clone()),
+            PanicCopy::Go(panic) => PanicCopy::of(panic),
+            PanicCopy::Text(text) => PanicCopy::Text(text.clone()),
+        }
+    }
+
+    pub(super) fn into_payload(self) -> Box<dyn std::any::Any + Send> {
+        match self {
+            PanicCopy::Go(panic) => Box::new(panic),
+            PanicCopy::Text(text) => Box::new(text),
         }
     }
 
     fn raise(self) -> ! {
         match self {
-            FinishPanic::Go(panic) => std::panic::panic_any(panic),
-            FinishPanic::Text(text) => std::panic::panic_any(text),
+            PanicCopy::Go(panic) => std::panic::panic_any(panic),
+            PanicCopy::Text(text) => std::panic::panic_any(text),
         }
     }
 }
