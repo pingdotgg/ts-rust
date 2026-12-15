@@ -1032,8 +1032,11 @@ impl Checker {
         }
         // PERF: Go tests this first. It is a lookup in the program, and most nodes do not pass the
         // test before it.
-        let in_declaration_file =
-            || with_source_file_info(get_source_file_of_node(node), |info| info.is_declaration_file);
+        let in_declaration_file = || {
+            with_source_file_info(get_source_file_of_node(node), |info| {
+                info.is_declaration_file
+            })
+        };
         let mut diagnostic: Option<Diagnostic> = None;
         if self.is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/

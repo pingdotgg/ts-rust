@@ -129,10 +129,7 @@ impl Checker {
     // Go: checker/checker.go:14322 isDeprecatedSymbol
     pub fn is_deprecated_symbol(&mut self, symbol: SymbolId) -> bool {
         // PERF: nearly all symbols end here.
-        if symbol
-            .check_flags()
-            .intersects(CheckFlags::NO_DEPRECATION)
-        {
+        if symbol.check_flags().intersects(CheckFlags::NO_DEPRECATION) {
             return false;
         }
         let parent_symbol = self.get_parent_of_symbol(symbol);
