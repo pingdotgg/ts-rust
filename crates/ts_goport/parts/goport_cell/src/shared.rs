@@ -47,6 +47,7 @@
 use crate::arrays::Arrays;
 use crate::heap::{NIL, after, raw, units};
 use crate::list::Word;
+use crate::stress::{Place, pause_at};
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicI32, AtomicU64};
@@ -517,7 +518,9 @@ impl Shards {
             raw::store64_release(at, 0, u64::from(hash) << 32 | u64::from(candidate));
             return candidate;
         }
-        self.insert_slowly(m, hash, same, candidate)
+        let entry = self.insert_slowly(m, hash, same, candidate);
+        pause_at(Place::Insert);
+        entry
     }
 
     /// `insert` in all other cases.

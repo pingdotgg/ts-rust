@@ -4,8 +4,32 @@
 //! `super::<file>::<name>`.
 
 use crate::effect::rule::Rule;
+use crate::effect::typeparser::{Step, TypeParser};
+use crate::prelude::*;
 
-pub mod abort_controller_in_effect;
+/// How one function of the Effect module does the work of a flow step with
+/// less code: the callee gets another name, and a part of a node goes in the
+/// place of the node, such as `x` for `Effect.succeed(x)`.
+#[derive(Clone, Copy)]
+pub struct Renamed {
+    pub method: &'static str,
+    /// The nodes and their parts. Nil ones are not there.
+    pub parts: [(Node, Node); 2],
+}
+
+/// The same when the step becomes a new call: the function and copies of the
+/// arguments. Nil ones are not there.
+#[derive(Clone, Copy)]
+pub struct Replaced {
+    pub method: &'static str,
+    pub arguments: [Node; 2],
+}
+
+pub type FindRenamed = fn(&mut TypeParser<'_>, Step) -> Option<Renamed>;
+pub type FindReplaced = fn(&mut TypeParser<'_>, Step) -> Option<Replaced>;
+
+mod prelude;
+
 pub mod acquire_release_disposable;
 pub mod all_of_map_to_for_each;
 pub mod any_unknown_in_error_context;
@@ -23,9 +47,9 @@ pub mod catch_to_ignore;
 pub mod catch_to_or_else_succeed;
 pub mod catch_unfailable_effect;
 pub mod class_self_mismatch;
-pub mod crypto_random_uuid;
 pub mod deterministic_keys;
 pub mod duplicate_package;
+pub mod effect_catch;
 pub mod effect_do_notation;
 pub mod effect_fn_iife;
 pub mod effect_fn_implicit_any;
@@ -43,13 +67,8 @@ pub mod flat_map_to_map;
 pub mod floating_effect;
 pub mod floating_effect_in_vitest;
 pub mod generic_effect_services;
-pub mod global_console;
-pub mod global_date;
-pub mod global_error_in_effect_catch;
 pub mod global_error_in_effect_failure;
-pub mod global_fetch;
-pub mod global_random;
-pub mod global_timers;
+pub mod globals;
 pub mod instance_of_schema;
 pub mod layer_merge_all_with_dependencies;
 pub mod lazy_effect;
@@ -66,15 +85,12 @@ pub mod missing_layer_context;
 pub mod missing_pipeable_signature;
 pub mod missing_return_yield_star;
 pub mod missing_star_in_yield_effect_gen;
+pub mod module_imports;
 pub mod multiple_catch_tag;
 pub mod multiple_effect_provide;
 pub mod nested_effect_gen_yield;
-pub mod new_promise;
 pub mod new_schema_class;
-pub mod node_builtin_import;
 pub mod non_object_effect_service_type;
-pub mod obsolete_match_import;
-pub mod obsolete_schema_import;
 pub mod option_match_to_from_option;
 pub mod outdated_api;
 pub mod outdated_api_db;
@@ -84,12 +100,9 @@ pub mod prefer_schema_type_property;
 pub mod prefer_succeed_some_or_none;
 pub mod prefer_typed_schema_decoder;
 pub mod prefer_unsafe_constructor;
-pub mod process_env;
-pub mod promise_in_effect_success;
 pub mod provide_layer_succeed_to_provide_service;
 pub mod race_first_with_sleep_to_timeout;
-pub mod redundant_map_error;
-pub mod redundant_or_die;
+pub mod redundant_error_step;
 pub mod redundant_schema_tag_identifier;
 pub mod result_dispatch;
 pub mod return_effect_in_gen;
@@ -100,7 +113,6 @@ pub mod schema_number;
 pub mod schema_opaque_instance_member;
 pub mod schema_struct_with_tag;
 pub mod schema_sync;
-pub mod schema_sync_in_effect;
 pub mod schema_union_of_literals;
 pub mod scope_in_layer_effect;
 pub mod service_not_as_class;
@@ -110,7 +122,6 @@ pub mod strict_effect_provide;
 pub mod sync_to_succeed;
 pub mod timeout_catch_tag_to_timeout_or_else;
 pub mod try_catch_in_effect_gen;
-pub mod unknown_in_effect_catch;
 pub mod unnecessary_arrow_block;
 pub mod unnecessary_effect_gen;
 pub mod unnecessary_fail_yieldable_error;
@@ -155,24 +166,24 @@ pub static ALL: &[&Rule] = &[
     &unnecessary_fail_yieldable_error::UNNECESSARY_FAIL_YIELDABLE_ERROR,
     &effect_in_void_success::EFFECT_IN_VOID_SUCCESS,
     &effect_in_failure::EFFECT_IN_FAILURE,
-    &unknown_in_effect_catch::UNKNOWN_IN_EFFECT_CATCH,
-    &global_error_in_effect_catch::GLOBAL_ERROR_IN_EFFECT_CATCH,
+    &effect_catch::UNKNOWN_IN_EFFECT_CATCH,
+    &effect_catch::GLOBAL_ERROR_IN_EFFECT_CATCH,
     &global_error_in_effect_failure::GLOBAL_ERROR_IN_EFFECT_FAILURE,
-    &abort_controller_in_effect::ABORT_CONTROLLER_IN_EFFECT,
-    &crypto_random_uuid::CRYPTO_RANDOM_UUID,
-    &crypto_random_uuid::CRYPTO_RANDOM_UUID_IN_EFFECT,
-    &global_fetch::GLOBAL_FETCH,
-    &global_fetch::GLOBAL_FETCH_IN_EFFECT,
-    &process_env::PROCESS_ENV,
-    &process_env::PROCESS_ENV_IN_EFFECT,
-    &global_console::GLOBAL_CONSOLE,
-    &global_console::GLOBAL_CONSOLE_IN_EFFECT,
-    &global_date::GLOBAL_DATE,
-    &global_date::GLOBAL_DATE_IN_EFFECT,
-    &global_random::GLOBAL_RANDOM,
-    &global_random::GLOBAL_RANDOM_IN_EFFECT,
-    &global_timers::GLOBAL_TIMERS,
-    &global_timers::GLOBAL_TIMERS_IN_EFFECT,
+    &globals::ABORT_CONTROLLER_IN_EFFECT,
+    &globals::CRYPTO_RANDOM_UUID,
+    &globals::CRYPTO_RANDOM_UUID_IN_EFFECT,
+    &globals::GLOBAL_FETCH,
+    &globals::GLOBAL_FETCH_IN_EFFECT,
+    &globals::PROCESS_ENV,
+    &globals::PROCESS_ENV_IN_EFFECT,
+    &globals::GLOBAL_CONSOLE,
+    &globals::GLOBAL_CONSOLE_IN_EFFECT,
+    &globals::GLOBAL_DATE,
+    &globals::GLOBAL_DATE_IN_EFFECT,
+    &globals::GLOBAL_RANDOM,
+    &globals::GLOBAL_RANDOM_IN_EFFECT,
+    &globals::GLOBAL_TIMERS,
+    &globals::GLOBAL_TIMERS_IN_EFFECT,
     &run_effect_inside_effect::RUN_EFFECT_INSIDE_EFFECT,
     &prefer_schema_over_json::PREFER_SCHEMA_OVER_JSON,
     &effect_gen_uses_adapter::EFFECT_GEN_USES_ADAPTER,
@@ -189,7 +200,7 @@ pub static ALL: &[&Rule] = &[
     &layer_merge_all_with_dependencies::LAYER_MERGE_ALL_WITH_DEPENDENCIES,
     &schema_struct_with_tag::SCHEMA_STRUCT_WITH_TAG,
     &schema_sync::SCHEMA_SYNC,
-    &schema_sync_in_effect::SCHEMA_SYNC_IN_EFFECT,
+    &schema_sync::SCHEMA_SYNC_IN_EFFECT,
     &schema_number::SCHEMA_NUMBER,
     &schema_literal_non_finite::SCHEMA_LITERAL_NON_FINITE,
     &schema_union_of_literals::SCHEMA_UNION_OF_LITERALS,
@@ -198,10 +209,10 @@ pub static ALL: &[&Rule] = &[
     &leaking_requirements::LEAKING_REQUIREMENTS,
     &lazy_effect::LAZY_EFFECT,
     &lazy_promise_in_effect_sync::LAZY_PROMISE_IN_EFFECT_SYNC,
-    &promise_in_effect_success::PROMISE_IN_EFFECT_SUCCESS,
+    &effect_in_failure::PROMISE_IN_EFFECT_SUCCESS,
     &nested_effect_gen_yield::NESTED_EFFECT_GEN_YIELD,
-    &redundant_map_error::REDUNDANT_MAP_ERROR,
-    &redundant_or_die::REDUNDANT_OR_DIE,
+    &redundant_error_step::REDUNDANT_MAP_ERROR,
+    &redundant_error_step::REDUNDANT_OR_DIE,
     &unnecessary_arrow_block::UNNECESSARY_ARROW_BLOCK,
     &unnecessary_typeof_type::UNNECESSARY_TYPEOF_TYPE,
     &prefer_schema_type_property::PREFER_SCHEMA_TYPE_PROPERTY,
@@ -229,10 +240,10 @@ pub static ALL: &[&Rule] = &[
     &option_match_to_from_option::OPTION_MATCH_TO_FROM_OPTION,
     &sync_to_succeed::SYNC_TO_SUCCEED,
     &extends_native_error::EXTENDS_NATIVE_ERROR,
-    &node_builtin_import::NODE_BUILTIN_IMPORT,
-    &obsolete_match_import::OBSOLETE_MATCH_IMPORT,
-    &obsolete_schema_import::OBSOLETE_SCHEMA_IMPORT,
-    &new_promise::NEW_PROMISE,
+    &module_imports::NODE_BUILTIN_IMPORT,
+    &module_imports::OBSOLETE_MATCH_IMPORT,
+    &module_imports::OBSOLETE_SCHEMA_IMPORT,
+    &globals::NEW_PROMISE,
     &outdated_api::OUTDATED_API,
     &service_not_as_class::SERVICE_NOT_AS_CLASS,
     &prefer_unsafe_constructor::PREFER_UNSAFE_CONSTRUCTOR,

@@ -805,7 +805,7 @@ impl Checker {
         if result.is_some() {
             return result;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(ModuleImportAttributes(symbol));
         let module_decl = symbol
             .declarations()
             .into_iter()

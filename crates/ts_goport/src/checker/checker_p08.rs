@@ -782,13 +782,6 @@ impl Checker {
         visit(self, root, type_parameters, index);
     }
 
-    // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
-    pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
-        let source_file = get_source_file_of_node(node);
-        let links = self.source_file_links(source_file);
-        links.identifier_check_nodes.push(node);
-    }
-
     // Go: checker/checker.go:7244 checkUnusedIdentifiers
     pub fn check_unused_identifiers(&mut self, potentially_unused_identifiers: &[Node]) {
         for &node in potentially_unused_identifiers {
@@ -1296,7 +1289,7 @@ impl Checker {
             return quick_type;
         }
         // If a type has been cached for the node, return it.
-        if let Some(&(cached_type, low)) = self.flow_type_cache.get(&node) {
+        if let Some((cached_type, low)) = self.flow_type_cache.get(node) {
             if cached_type.is_some() {
                 // Some checks run with this cache empty.
                 self.sees_unfinished(low);
@@ -1308,7 +1301,8 @@ impl Checker {
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
-            self.flow_type_cache.insert(node, (t, self.low()));
+            let low = self.low_for_cache();
+            self.flow_type_cache.insert(node, t, low);
         }
         t
     }

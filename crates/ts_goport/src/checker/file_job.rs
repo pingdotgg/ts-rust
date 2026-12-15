@@ -35,9 +35,32 @@ pub struct FileJob {
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
+    /// How to take back each change of a running computation, in a store.
+    // The lists of nodes that the file must check later stay: the deferred
+    // nodes, the ones for the check of unused names and the renamed elements.
+    // A fact that has added one can be public now, so nobody computes it
+    // again. A second entry does nothing: equal errors are dropped.
+    log: Vec<Undo>,
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
     pub backwards: bool,
+}
+
+/// The step that takes back one change of a job.
+#[derive(Clone, Copy, Debug)]
+enum Undo {
+    /// A new error. In a file that is checked: `FileJob::errors`.
+    Error,
+    ErrorCount,
+    Suggestion,
+    /// The error at this place in the list has more related information. It
+    /// had this many before.
+    MoreText(usize, usize),
+    Callback,
+    UnreachableNode,
+    Check,
+    /// The requested and the missing helpers of the file.
+    Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
 }
 
 /// A check that runs once for each symbol or node.
@@ -62,19 +85,6 @@ pub(crate) enum Once {
     Node,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
-}
-
-/// The place in a job where a statement started.
-#[derive(Clone, Copy)]
-#[must_use]
-pub(crate) struct Mark {
-    diagnostics: usize,
-    suggestions: usize,
-    callbacks: usize,
-    renamed: usize,
-    unreachable: usize,
-    checked: usize,
-    helpers: ExternalEmitHelpers,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
@@ -114,6 +124,57 @@ impl FileJob {
             job.diagnostics.add(error.clone());
         }
         job
+    }
+
+    /// The number of changes that `undo` can take back. Each
+    /// computation keeps the one of its start.
+    #[inline(always)]
+    pub(super) fn changes(&self) -> u32 {
+        self.log.len() as u32
+    }
+
+    /// No computation runs, so nothing is taken back any more.
+    pub(super) fn keep_changes(&mut self) {
+        self.log.clear();
+    }
+
+    /// Takes back all changes but the first `mark` ones. Returns how many
+    /// errors these were.
+    pub(super) fn undo(&mut self, mark: u32) -> usize {
+        let mark = mark as usize;
+        if self.log.len() <= mark {
+            return 0;
+        }
+        let errors = self.diagnostics.all().len();
+        let (mut kept, mut suggestions) = (errors, self.suggestion_diagnostics.all().len());
+        for undo in self.log.split_off(mark).into_iter().rev() {
+            match undo {
+                Undo::Error => kept -= 1,
+                Undo::ErrorCount => self.errors -= 1,
+                Undo::Suggestion => suggestions -= 1,
+                Undo::MoreText(at, related) => {
+                    let error = self.diagnostics.at_mut(at);
+                    let related = error.related_information()[..related].to_vec();
+                    error.set_related_info(related);
+                }
+                Undo::Callback => {
+                    self.deferred_diagnostic_callbacks.pop();
+                }
+                Undo::UnreachableNode => {
+                    let nodes = &mut self.reported_unreachable_nodes;
+                    nodes.truncate(nodes.len() - 1);
+                }
+                Undo::Check => self.checked.truncate(self.checked.len() - 1),
+                Undo::Helpers(file, requested, missing) => {
+                    let links = self.files.entry(file).or_default();
+                    links.requested_external_emit_helpers = requested;
+                    links.missing_external_emit_helpers = missing;
+                }
+            }
+        }
+        self.diagnostics.truncate(kept);
+        self.suggestion_diagnostics.truncate(suggestions);
+        errors - kept
     }
 }
 
@@ -158,6 +219,7 @@ impl Checker {
         match job.checked.entry((check, object.to_bits())) {
             Entry::Vacant(entry) => {
                 entry.insert(job.errors);
+                self.log_change(Undo::Check);
                 true
             }
             Entry::Occupied(entry) => {
@@ -192,8 +254,82 @@ impl Checker {
         if file.is_nil() || !crate::program::skip_type_checking(file, false) {
             self.only_for_job();
             self.job.errors += 1;
+            self.log_change(Undo::ErrorCount);
         }
-        self.job.diagnostics.add(diagnostic)
+        let errors = self.job.diagnostics.all().len();
+        let at = self.job.diagnostics.add_at(diagnostic);
+        if at == errors {
+            self.log_change(Undo::Error);
+        } else {
+            self.log_more_text(at);
+        }
+        self.job.diagnostics.at_mut(at)
+    }
+
+    /// Go `c.suggestionDiagnostics.Add(diagnostic)`.
+    pub(crate) fn add_suggestion(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        let suggestions = self.job.suggestion_diagnostics.all().len();
+        let at = self.job.suggestion_diagnostics.add_at(diagnostic);
+        if at == suggestions {
+            self.log_change(Undo::Suggestion);
+        }
+        self.job.suggestion_diagnostics.at_mut(at)
+    }
+
+    /// Go `c.diagnostics.Lookup(diagnostic)`, for a caller that adds related
+    /// information.
+    pub(crate) fn find_error(&mut self, diagnostic: &Diagnostic) -> Option<&mut Diagnostic> {
+        let at = self.job.diagnostics.position(diagnostic)?;
+        self.log_more_text(at);
+        Some(self.job.diagnostics.at_mut(at))
+    }
+
+    fn log_more_text(&mut self, at: usize) {
+        let related = self.job.diagnostics.all()[at].related_information();
+        self.log_change(Undo::MoreText(at, related.len()));
+    }
+
+    #[inline]
+    fn log_change(&mut self, undo: Undo) {
+        if self.has_frames() {
+            self.job.log.push(undo);
+        }
+    }
+
+    pub(crate) fn add_callback(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
+        self.job.deferred_diagnostic_callbacks.push(callback);
+        self.log_change(Undo::Callback);
+    }
+
+    pub(crate) fn add_unreachable_node(&mut self, node: Node) {
+        if self.job.reported_unreachable_nodes.insert(node) {
+            self.log_change(Undo::UnreachableNode);
+        }
+    }
+
+    // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
+    pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
+        let file = get_source_file_of_node(node);
+        self.source_file_links(file)
+            .identifier_check_nodes
+            .push(node);
+    }
+
+    /// The file has asked for these helpers. `are_missing`: with an error.
+    pub(crate) fn add_helpers(
+        &mut self,
+        file: Node,
+        helpers: ExternalEmitHelpers,
+        are_missing: bool,
+    ) {
+        let links = self.source_file_links(file);
+        let requested = links.requested_external_emit_helpers;
+        let missing = links.missing_external_emit_helpers;
+        links.requested_external_emit_helpers |= helpers;
+        if are_missing {
+            links.missing_external_emit_helpers |= helpers;
+        }
+        self.log_change(Undo::Helpers(file, requested, missing));
     }
 
     /// Leaves `node` to the job of `file`. False when this checker does it.
@@ -227,37 +363,5 @@ impl Checker {
         let old = mine.len();
         mine.extend(nodes.iter().skip(taken).copied());
         mine.len() > old
-    }
-
-    pub(crate) fn mark_job(&mut self) -> Mark {
-        let file = self.checking_file;
-        let links = self.find_source_file_links(file);
-        let job = &self.job;
-        Mark {
-            diagnostics: job.diagnostics.all().len(),
-            suggestions: job.suggestion_diagnostics.all().len(),
-            callbacks: job.deferred_diagnostic_callbacks.len(),
-            renamed: job.renamed_binding_elements_in_types.len(),
-            unreachable: job.reported_unreachable_nodes.len(),
-            checked: job.checked.len(),
-            helpers: links.map_or(ExternalEmitHelpers::default(), |links| {
-                links.requested_external_emit_helpers
-            }),
-        }
-    }
-
-    /// Forgets what the job found since `mark`: the statement runs again.
-    // The deferred nodes and the nodes for the check of unused names stay. A
-    // fact that has found one can be public now, so nobody computes it again.
-    pub(crate) fn undo_job(&mut self, mark: Mark) {
-        let job = &mut self.job;
-        job.diagnostics.truncate(mark.diagnostics);
-        job.suggestion_diagnostics.truncate(mark.suggestions);
-        job.deferred_diagnostic_callbacks.truncate(mark.callbacks);
-        job.renamed_binding_elements_in_types.truncate(mark.renamed);
-        job.reported_unreachable_nodes.truncate(mark.unreachable);
-        job.checked.truncate(mark.checked);
-        let links = self.source_file_links(self.checking_file);
-        links.requested_external_emit_helpers = mark.helpers;
     }
 }

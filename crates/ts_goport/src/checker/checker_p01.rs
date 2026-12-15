@@ -910,7 +910,7 @@ pub struct Checker {
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
-    pub flow_type_cache: FxHashMap<Node, (TypeId, Time)>,
+    pub flow_type_cache: FlowTypeCache,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     /// PORT: has no reachable flow node with the bit of this checker.
@@ -1140,7 +1140,7 @@ impl Checker {
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
-            flow_type_cache: FxHashMap::default(),
+            flow_type_cache: FlowTypeCache::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: Default::default(),

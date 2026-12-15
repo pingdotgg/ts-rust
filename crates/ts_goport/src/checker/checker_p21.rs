@@ -126,7 +126,8 @@ impl Checker {
             // computed at each read.
             let mut name = self.get(self.find_computed_name_links(node).name());
             if name.is_empty() {
-                let frame = self.begin();
+                let slot = self.computed_name_links(node).name();
+                let frame = self.begin_fact(slot);
                 let t = self.get_type_of_expression(node.expression());
                 let (type_name, exists) = self.try_get_name_from_type(t);
                 name = if exists {
@@ -134,7 +135,6 @@ impl Checker {
                 } else {
                     INTERNAL_SYMBOL_NAME_MISSING.into()
                 };
-                let slot = self.computed_name_links(node).name();
                 name = self.finish(frame, slot, name);
             }
             if name == INTERNAL_SYMBOL_NAME_MISSING {
@@ -402,7 +402,7 @@ impl Checker {
         let d = t.as_union_or_intersection_type();
         let mut properties = self.get(d.resolved_properties());
         if properties.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.resolved_properties());
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
@@ -1751,7 +1751,7 @@ impl Checker {
         });
         let mut canonical = self.get(slot);
         if canonical.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             canonical = self.create_canonical_signature(signature);
             canonical = self.finish(frame, slot, canonical);
         }
@@ -1799,7 +1799,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         // PERF: the constraints and the passes use stack lists
         // (`base_constraints` and `scratch` swap after each pass). The calls
         // and their order are Go's.

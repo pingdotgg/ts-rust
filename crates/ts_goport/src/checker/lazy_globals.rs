@@ -129,7 +129,7 @@ impl Checker {
     fn lazy_global<T: Word>(&mut self, fact: Fact<T>, lookup: fn(&mut Self) -> T) -> T {
         let mut value = self.get(fact);
         if value.to_bits() == NIL {
-            let frame = self.begin();
+            let frame = self.begin_fact(fact);
             value = lookup(self);
             // A symbol that does not exist. Nil says that nobody asked.
             if value.to_bits() == NIL {

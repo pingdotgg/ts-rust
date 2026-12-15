@@ -4,57 +4,29 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
-    /// extractCovariantType gets the type argument from a covariant property.
-    /// Covariant<A> is encoded as () => A, so we get the return type.
-    pub fn extract_covariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        let prop_type = self.get_type_of_property_by_name(t, prop_name);
-        if prop_type.is_nil() {
-            return TypeId::NIL;
-        }
-        let c = &mut *self.checker;
-        let signatures = c.get_signatures_of_type_exported(prop_type, SignatureKind::CALL);
-
-        if signatures.len() != 1 {
-            return TypeId::NIL;
-        }
-
-        if !signatures[0].type_parameters().is_empty() {
-            return TypeId::NIL;
-        }
-
-        c.get_return_type_of_signature_exported(signatures[0])
+    /// A copy of `text` in the heap of the checker, so plain data can hold it.
+    #[must_use]
+    pub fn text(&self, text: &str) -> &'static str {
+        self.checker.heap.str(text).as_str()
     }
 
-    /// extractContravariantType gets the type argument from a contravariant property.
-    /// Contravariant<A> is encoded as (_: A) => void, so we get the first parameter type.
-    pub fn extract_contravariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        let prop_type = self.get_type_of_property_by_name(t, prop_name);
-        if prop_type.is_nil() {
-            return TypeId::NIL;
-        }
-        let c = &mut *self.checker;
-        let signatures = c.get_signatures_of_type_exported(prop_type, SignatureKind::CALL);
-
-        if signatures.len() != 1 {
-            return TypeId::NIL;
-        }
-
-        if !signatures[0].type_parameters().is_empty() {
-            return TypeId::NIL;
-        }
-
-        let params = signatures[0].parameters();
-        if params.is_empty() {
-            return TypeId::NIL;
-        }
-
-        c.get_type_of_symbol_exported(params[0])
+    /// The parts in one text.
+    #[must_use]
+    pub fn concat(&self, parts: &[&str]) -> &'static str {
+        self.text(&parts.concat())
     }
 
-    /// extractInvariantType gets the type argument from an invariant property.
-    /// Invariant<A> is encoded as (_: A) => A, so we extract the return type (same as covariant).
-    pub fn extract_invariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {
-        self.extract_covariant_type(t, prop_name)
+    /// `get_text_of_node`.
+    #[must_use]
+    pub fn text_of(&self, node: Node) -> &'static str {
+        self.text(&get_text_of_node(node))
+    }
+
+    /// Go `c.TypeToString(t)`.
+    #[must_use]
+    pub fn type_text(&mut self, t: TypeId) -> &'static str {
+        let text = self.checker.type_to_string_exported(t);
+        self.text(&text)
     }
 
     /// GetTypeOfPropertyByName returns the type of a property by name.
@@ -129,12 +101,7 @@ impl TypeParser<'_> {
     /// a global value. ReferenceSymbolAtNode follows import and const aliases, so
     /// callers do not need to constrain the source expression to property-access
     /// syntax merely to recognize the global API.
-    pub fn is_node_reference_to_global_member(
-        &mut self,
-        node: Node,
-        global_name: &str,
-        member_name: &str,
-    ) -> bool {
+    pub fn is_global_member(&mut self, node: Node, global_name: &str, member_name: &str) -> bool {
         if node.is_nil() {
             return false;
         }

@@ -1073,7 +1073,7 @@ impl Checker {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut enum_type = self.get(declared_type);
         if enum_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let mut member_type_list = Vec::new();
             for declaration in symbol.declarations() {
                 if declaration.kind() == SyntaxKind::EnumDeclaration {
@@ -1134,7 +1134,7 @@ impl Checker {
     pub fn get_declared_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         if self.get(declared_type).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let parent = self.get_parent_of_symbol(symbol);
             let enum_type = self.get_declared_type_of_enum(parent);
             if self.get(declared_type).is_nil() {
@@ -1446,7 +1446,7 @@ impl Checker {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let resolved = self.resolve_alias(symbol);
             t = self.get_declared_type_of_symbol(resolved);
             t = self.finish(frame, declared_type, t);

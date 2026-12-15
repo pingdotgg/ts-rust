@@ -50,7 +50,7 @@ impl TypeParser<'_> {
             return (node, NodeList::NIL, Node::NIL);
         }
 
-        let argument = skip_parentheses(call.arguments().get(0));
+        let argument = skip_parentheses(call.arguments().at(0));
         if argument.is_nil() || argument.kind() != SyntaxKind::Identifier {
             return (node, NodeList::NIL, Node::NIL);
         }

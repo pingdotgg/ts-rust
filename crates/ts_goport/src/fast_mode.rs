@@ -179,6 +179,20 @@ pub fn store_threads() -> Option<usize> {
     Some(threads.parse().expect("a number"))
 }
 
+/// True when a store has one thread. Then no computation of another thread can
+/// be faster.
+pub(crate) fn is_one_thread() -> bool {
+    store_threads() == Some(1)
+}
+
+/// Tests of the store: `GOPORT_STORE_PAUSE=<seed>`.
+#[cfg(feature = "stress")]
+pub(crate) fn set_store_pauses() {
+    if let Ok(seed) = std::env::var("GOPORT_STORE_PAUSE") {
+        goport_cell::stress::set_pauses(seed.parse().expect("a number"));
+    }
+}
+
 /// Tests of the store: how many workers a thread has. They take its files in
 /// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {
@@ -189,8 +203,8 @@ pub fn store_workers() -> usize {
 /// Tests of the store: how a pass takes its files. `rev`, a seed, or `@` and
 /// the path of a list: the pass checks only the files with these names, in
 /// this order.
-pub fn store_order() -> String {
-    std::env::var("GOPORT_STORE_ORDER").unwrap_or_default()
+pub fn store_order() -> Option<String> {
+    std::env::var("GOPORT_STORE_ORDER").ok()
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.
