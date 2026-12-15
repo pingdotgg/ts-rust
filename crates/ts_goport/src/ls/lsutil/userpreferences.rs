@@ -1,9 +1,7 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::flags_macros::go_enum;
-use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, json_unmarshal_decode,
-};
+use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_unmarshal_decode};
 use crate::frontend::json_shape::{Custom, Json};
 use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
