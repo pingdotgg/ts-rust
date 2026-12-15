@@ -235,7 +235,10 @@ impl Checker {
     /// of the stack. Does the file that asks first decide a type?
     #[cold]
     fn note_cycle(&mut self, start: usize) {
-        let (last, others) = self.type_resolutions.split_last().expect("cycle of nothing");
+        let (last, others) = self
+            .type_resolutions
+            .split_last()
+            .expect("cycle of nothing");
         let decides = match last.property_name {
             // All base constraints of a cycle get the same answer.
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => false,

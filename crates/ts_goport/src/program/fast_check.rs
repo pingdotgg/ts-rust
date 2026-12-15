@@ -367,8 +367,9 @@ impl Pass {
                         checked.clear();
                     }
                     let is_new = checked.is_empty();
-                    let next =
-                        with_checker_at(me, |checker| self.check_file(me, checker, i, check, is_new));
+                    let next = with_checker_at(me, |checker| {
+                        self.check_file(me, checker, i, check, is_new)
+                    });
                     if next != Next::Again {
                         ends = next == Next::End;
                         break;
@@ -422,7 +423,11 @@ impl Pass {
                 && place != i
             {
                 let error = error.clone();
-                errors.push(OtherError { file: place, by: i, error });
+                errors.push(OtherError {
+                    file: place,
+                    by: i,
+                    error,
+                });
             }
         }
         let own = checker.diagnostics.get_diagnostics_for_file(file);
@@ -440,7 +445,10 @@ impl Pass {
         state.has_errors |= !checked.diagnostics.is_empty();
         for other in errors {
             let result = &state.results[other.file];
-            if result.as_ref().is_some_and(|result| result.has(&other.error)) {
+            if result
+                .as_ref()
+                .is_some_and(|result| result.has(&other.error))
+            {
                 continue;
             }
             if result.is_none() && !state.first.contains(&other.file) {
