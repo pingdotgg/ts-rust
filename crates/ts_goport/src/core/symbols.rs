@@ -470,8 +470,8 @@ impl IntoIterator for SymbolTable {
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
-    /// made: other checkers read it.
-    pub struct SymbolId: (60) [
+    /// made, but for `merged_away`: other checkers read it.
+    pub struct SymbolId: (64) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = 32;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
@@ -488,6 +488,8 @@ heap_struct! {
         export_symbol, set_export_symbol: SymbolId = 28;
         // 32 to 56: `links`.
         value_declaration, set_value_declaration: Node = 56;
+        /// Some checker has this symbol in its `merged_symbols`.
+        merged_away, set_merged_away: bool = 60;
     }
 }
 

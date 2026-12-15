@@ -393,6 +393,14 @@ impl Checker {
             if is_source_phase_import(module_reference_expression.parent()) {
                 return SymbolId::NIL;
             }
+            // PERF: an import declaration resolves its specifier again for each name.
+            if import_attributes_type.is_nil()
+                && let Some(&module) = self
+                    .file_modules
+                    .get(&(location, module_reference_expression))
+            {
+                return self.get_merged_symbol(module);
+            }
             return self.resolve_external_module(
                 location,
                 module_reference_expression.text(),
@@ -456,6 +464,7 @@ impl Checker {
         is_for_augmentation: bool,
         import_attributes_type: TypeId,
     ) -> SymbolId {
+        let reported = self.diagnostics.count + self.suggestion_diagnostics.count;
         if error_node.is_some() && module_reference.starts_with("@types/") {
             let without_at_type_prefix = &module_reference["@types/".len()..];
             self.error(
@@ -830,6 +839,15 @@ impl Checker {
                             }
                         }
                     }
+                }
+                // A file that is found and reports nothing is the same for each later call.
+                if error_node.is_some()
+                    && self.globals_complete
+                    && self.serialization_level == 0
+                    && self.diagnostics.count + self.suggestion_diagnostics.count == reported
+                {
+                    self.file_modules
+                        .insert((location, error_node), source_file_symbol);
                 }
                 let merged = self.get_merged_symbol(source_file_symbol);
                 return self.try_resolve_pattern_ambient_module(

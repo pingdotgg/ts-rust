@@ -139,15 +139,6 @@ impl<V: Word> NameMap<V> {
         find(self.0, name).is_some_and(|i| value(self.0, i) != NIL)
     }
 
-    /// The value of the name with this text.
-    #[must_use]
-    pub fn get_str(self, name: &str) -> V {
-        match Atom::get(name) {
-            Some(name) => self.get(name),
-            None => V::from_bits(NIL),
-        }
-    }
-
     /// Puts `n` entries, each with another name, into a new map. It takes
     /// only the memory of these entries, so the next `set` of a new name
     /// copies them. The map can be the first `BYTES` of a larger object.
@@ -407,7 +398,7 @@ mod tests {
                 assert_eq!(map.len(), n as usize);
                 for i in 0..n {
                     assert_eq!(map.get(name(i)), i + 1);
-                    assert_eq!(map.get_str(&format!("n{i}")), i + 1);
+                    assert_eq!(map.get(Atom::get(&format!("n{i}")).unwrap()), i + 1);
                 }
                 assert_eq!(map.get(name(n)), 0);
                 assert!(map.values().eq(1..=n));

@@ -147,8 +147,13 @@ impl MembersAndExportsLinks {
 impl ModuleSymbolLinks {
     /// Go `links.typeOnlyExportStarMap[name]`.
     #[must_use]
-    pub fn type_only_export_star(self, name: &str) -> Node {
-        self.type_only_export_star_map().get_str(name).declaration()
+    pub fn type_only_export_star(self, name: TableKey<'_>) -> Node {
+        let stars = self.type_only_export_star_map();
+        match name.name() {
+            // Few modules have one.
+            Some(name) if stars.is_some() => stars.get(name.0).declaration(),
+            _ => Node::NIL,
+        }
     }
 }
 

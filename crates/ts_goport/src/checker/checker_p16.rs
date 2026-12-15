@@ -595,15 +595,18 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14625 getMergedSymbol
+    // PERF: few symbols merge into another, and a field of the symbol tells which can have an entry.
+    #[inline(always)]
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
-        if symbol.is_some() {
-            if let Some(&merged) = self.merged_symbols.get(&symbol) {
-                if merged.is_some() {
-                    return merged;
-                }
-            }
+        if symbol.merged_away() {
+            return self.find_merged_symbol(symbol);
         }
         symbol
+    }
+
+    #[inline(never)]
+    fn find_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
+        self.merged_symbols.get(&symbol).copied().unwrap_or(symbol)
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -619,6 +622,7 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
+        source.set_merged_away(true);
         self.merged_symbols.insert(source, target);
     }
 
@@ -1255,11 +1259,7 @@ impl Checker {
                 symbol_from_variable =
                     self.resolve_symbol_ex(symbol_from_variable, dont_resolve_alias);
                 let mut export_container = target_symbol;
-                let has_export_equals = module_symbol.is_some()
-                    && module_symbol
-                        .exports()
-                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
-                        .is_some();
+                // Only the binder gives a module its `export=`.
                 if has_export_equals {
                     // For `export =` modules, supplemental type/namespace exports live on the original module symbol.
                     export_container = module_symbol;
@@ -1418,13 +1418,12 @@ impl Checker {
     ) -> SymbolId {
         if symbol.flags().intersects(SymbolFlags::MODULE) {
             let name: TableKey<'a> = name.into();
-            let name_text = name.text();
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
             let export_star_declaration = self
                 .find_module_symbol_links(symbol)
-                .type_only_export_star(name_text);
+                .type_only_export_star(name);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }

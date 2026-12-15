@@ -485,7 +485,7 @@ impl Checker {
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && self
                         .find_module_symbol_links(t_symbol)
-                        .type_only_export_star(name.text())
+                        .type_only_export_star(name)
                         .is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
