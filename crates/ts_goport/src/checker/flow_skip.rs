@@ -45,7 +45,6 @@ use crate::prelude::*;
 use goport_cell::map::HMap;
 use smallvec::SmallVec;
 use std::hash::Hasher;
-use std::sync::OnceLock;
 
 const NONE: u32 = u32::MAX;
 
@@ -115,9 +114,11 @@ pub struct FlowSkip {
 
 impl Default for FlowSkip {
     fn default() -> Self {
-        static IS_ON: OnceLock<bool> = OnceLock::new();
         FlowSkip {
-            is_on: *IS_ON.get_or_init(|| std::env::var("GOPORT_FLOWSKIP").as_deref() != Ok("0")),
+            is_on: crate::read_once!(
+                bool,
+                crate::switch::var("GOPORT_FLOWSKIP").as_deref() != Some("0")
+            ),
             has_index: false,
             files: FxHashMap::default(),
             plain_file: None,

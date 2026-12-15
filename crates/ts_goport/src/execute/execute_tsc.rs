@@ -815,7 +815,8 @@ pub(crate) fn start_lib_prefetch(
     testing: bool,
     roots: bool,
 ) {
-    if testing {
+    // wasm has one thread, so nothing can parse ahead.
+    if testing || cfg!(target_family = "wasm") {
         return;
     }
     if roots {

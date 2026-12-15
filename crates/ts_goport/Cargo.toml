@@ -47,6 +47,8 @@ flate2 = "=1.1.10"
 # there with crates/ts_goport/scripts/copy-libs.sh (build-release.sh does
 # this).
 noembed = ["goport_core/noembed", "goport_util/noembed"]
+# See parts/goport_util/Cargo.toml.
+host-fs = ["goport_core/host-fs"]
 
 [lints]
 workspace = true

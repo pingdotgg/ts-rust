@@ -24,7 +24,7 @@ fn run_catch_to_ignore(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
             m.location,
             diag::Effect_1_expresses_ignored_failure_more_directly_than_Effect_0_returning_Effect_void_effect_catchToIgnore,
             Vec::new(),
-            args![m.catch_method_name, m.ignore_method_name],
+            args![&m.catch_method_name, &m.ignore_method_name],
         ));
     }
     diags
