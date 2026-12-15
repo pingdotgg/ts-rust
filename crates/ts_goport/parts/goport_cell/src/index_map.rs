@@ -679,20 +679,21 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
 
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
         let hash = hash_key(&key);
-        // SAFETY: `ELEM` describes the entries.
+        // SAFETY: `ELEM` describes the entries, and `find_hash` gives null or a
+        // value of the map, which the entry borrows.
         #[allow(unsafe_code)]
-        let value = unsafe { find_hash::<K, K>(&self.core, hash, &key, Self::ELEM) };
-        if value.is_null() {
-            Entry::Vacant(VacantEntry {
+        let value = unsafe {
+            find_hash::<K, K>(&self.core, hash, &key, Self::ELEM)
+                .cast::<V>()
+                .as_mut()
+        };
+        match value {
+            Some(value) => Entry::Occupied(OccupiedEntry { value }),
+            None => Entry::Vacant(VacantEntry {
                 map: self,
                 hash,
                 key,
-            })
-        } else {
-            Entry::Occupied(OccupiedEntry {
-                value: value.cast(),
-                map: self,
-            })
+            }),
         }
     }
 }
@@ -821,14 +822,12 @@ impl<'a, K, V> IntoIterator for &'a mut IndexMap<K, V> {
 // ── Entries ───────────────────────────────────────────────────────────
 
 pub enum Entry<'a, K, V> {
-    Occupied(OccupiedEntry<'a, K, V>),
+    Occupied(OccupiedEntry<'a, V>),
     Vacant(VacantEntry<'a, K, V>),
 }
 
-pub struct OccupiedEntry<'a, K, V> {
-    /// A value of `map`.
-    value: *mut V,
-    map: &'a mut IndexMap<K, V>,
+pub struct OccupiedEntry<'a, V> {
+    value: &'a mut V,
 }
 
 pub struct VacantEntry<'a, K, V> {
@@ -860,28 +859,10 @@ impl<'a, K, V> Entry<'a, K, V> {
     }
 }
 
-impl<'a, K, V> OccupiedEntry<'a, K, V> {
-    #[inline]
-    pub fn get_mut(&mut self) -> &mut V {
-        // SAFETY: a value of the map, which this struct borrows.
-        #[allow(unsafe_code)]
-        unsafe {
-            &mut *self.value
-        }
-    }
-
+impl<'a, V> OccupiedEntry<'a, V> {
     #[inline]
     pub fn into_mut(self) -> &'a mut V {
-        // SAFETY: as in `get_mut`.
-        #[allow(unsafe_code)]
-        unsafe {
-            &mut *self.value
-        }
-    }
-
-    pub fn index(&self) -> usize {
-        let elem = IndexMap::<K, V>::ELEM;
-        self.map.core.index_of(self.value.cast(), elem)
+        self.value
     }
 }
 
