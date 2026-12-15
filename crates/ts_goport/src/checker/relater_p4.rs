@@ -1873,15 +1873,14 @@ impl Checker {
                         compare_types,
                     );
                     self.infer_types(
-                        ctx,
+                        ctx.inferences(),
                         target_extends,
                         source_extends,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
                     );
-                    let ctx_mapper = self.inference_context(ctx).mapper;
-                    source_extends = self.instantiate_type(source_extends, ctx_mapper);
-                    mapper = ctx_mapper;
+                    mapper = ctx.mapper();
+                    source_extends = self.instantiate_type(source_extends, mapper);
                 }
                 if self.is_type_identical_to(source_extends, target_extends)
                     && (self.is_related_to(

@@ -536,8 +536,8 @@ impl Checker {
                                         //   type Foo<T extends string, U extends T> = [T, U];
                                         //   type Bar<T> = T extends Foo<infer X, infer X> ? Foo<X, X> : T;
                                         // the instantiated constraint for U is X, so we discard that inference.
-                                        let mapper = self
-                                            .new_deferred_type_mapper(&type_parameters, parent);
+                                        let mapper =
+                                            self.new_deferred_type_mapper(&type_parameters, parent);
                                         let constraint =
                                             self.instantiate_type(declared_constraint, mapper);
                                         if constraint != t {

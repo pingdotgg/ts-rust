@@ -90,7 +90,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `*TypePredicate` | `TypePredicateId` |
 | `*TypeMapper` | `MapperId` |
 | `*InferenceContext` | `InferenceContextId` |
-| `*InferenceInfo` | `usize` index into `inference_contexts[ctx].inferences` (pass the context id too) |
+| `*InferenceInfo` ; `[]*InferenceInfo` | `InferenceInfo` ; `Inferences` |
 | `*diagnostics.Message` | `&'static Message` (`diagnostics::Message`) |
 | `*ast.Diagnostic` | `Diagnostic` (owned, `core::Diagnostic`) |
 | `[]*T` param | `&[T]` ; `[]*T` field | `List<T>`, of nodes `NodeSlice` (Copy handle, `NIL` = nil) ; a new list as a return | `Vec<T>` |
@@ -116,9 +116,9 @@ Borrowing: types, symbols, signatures, nodes and their lists are objects of
 the compiler heap. Their handles are `Copy`, and a read or a write of a field
 borrows nothing, so a loop over a list can call `&mut self` methods. Do not
 copy a list to a `Vec` for it. Only the tables of `Checker` (the link stores,
-the caches, `inference_contexts`) are borrowed: after a call, read the links
-again (`self.value_symbol_links.get_by_id(s)`), and do not hold a reference
-across it.
+the caches) are borrowed: after a call, read the links again
+(`self.value_symbol_links.get_by_id(s)`), and do not hold a reference across
+it.
 
 ## Checker data (owned by checker_p01 and type_objects)
 
@@ -151,15 +151,17 @@ every object.
   handle. It is a good key of a map, but it depends on the memory: an order,
   a text or output never uses it.
 - Mappers (`checker/mapper.rs`): Go `*TypeMapper` is a `MapperId`, and
-  `m.Map(t)` is `self.mapper_map(m, t)`.
-- Inference contexts: `InferenceContextId` is an index into
-  `self.inference_contexts`, and entry 0 is nil. The port keeps every context
-  of a run (typebox: about 3.9 M), so `InferenceContext` is 56 bytes and
-  `InferenceInfo` is 32 bytes on a 64-bit target. A compile-time assert holds
-  each size. Keep the asserts: a field that few contexts set goes in the box
-  `rare`, and its accessor gives Go's zero value while the box is absent. The
-  first candidate of an `InferenceInfo` is inline, and the second one moves
-  both to a box (`candidates()`, `contra_candidates()`).
+  `m.Map(t)` is `self.mapper_map(m, t)`. A type can keep its mapper, and every
+  thread can read the type, so a mapper has no closure and nothing that only
+  one checker knows. Where Go passes a function, the mapper has the kind of
+  the function and its data.
+- Inference contexts (`checker/inference_context.rs`): a context, its two
+  mappers and its inferences are one object of the heap. The candidates grow
+  in lists of `self.inference_heap` (`add_candidate`), and nobody else holds
+  such a list. The comparer is a `TypeComparer`, not a function. With frames
+  a context is open until the computation that made it ends. Then it is
+  closed: nothing in it changes any more, a fixing read fixes nothing, and an
+  inferred type that is still missing is a fact.
 - Link stores: `mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>`
   etc. with the Go field names (`value_symbol_links` is a
   `ValueSymbolLinkStore`, whose reads give symbol ids; see Threads). A store

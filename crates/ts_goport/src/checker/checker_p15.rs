@@ -1350,7 +1350,7 @@ impl Checker {
                         let mut mapper = MapperId::NIL;
                         let context = self.get_inference_context(func);
                         if context.is_some() {
-                            mapper = self.inference_context(context).non_fixing_mapper;
+                            mapper = context.non_fixing_mapper();
                         }
                         let rest_param = contextual_signature.parameters()[0];
                         let rest_param_type = self.get_type_of_symbol(rest_param);

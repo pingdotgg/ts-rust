@@ -298,234 +298,6 @@ pub struct FlowLoopInfo {
     pub types: Vec<TypeId>,
 }
 
-// InferenceContext
-
-// Go: checker/checker.go:279 InferenceContext
-// PERF: 56 bytes (asserted below), not 120. The port keeps every context
-// of a run (typebox: about 3.9M, almost all from conditional types with
-// `infer`), so the fields that those contexts never set are in `rare`, a box
-// that is made on the first write. The accessors give Go's zero values while
-// it is absent.
-#[derive(Clone)]
-pub struct InferenceContext {
-    /// Inferences made for each type parameter
-    // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
-    // never changes its length after the context is made.
-    pub inferences: Box<[InferenceInfo]>,
-    /// Generic signature for which inferences are made (if any)
-    pub signature: SignatureId,
-    /// Inference flags
-    pub flags: InferenceFlags,
-    /// Type comparer function
-    pub compare_types: TypeComparer,
-    /// Mapper that fixes inferences
-    pub mapper: MapperId,
-    /// Mapper that doesn't fix inferences
-    pub non_fixing_mapper: MapperId,
-    /// When the computation began that makes inferences in it. `FINAL` after
-    /// its end.
-    pub time: Time,
-    /// The other Go fields, or `None` while all of them are Go zero values.
-    pub rare: Option<Box<InferenceContextRare>>,
-}
-
-// 32-bit targets (wasm32) have smaller pointers and do not check this.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
-
-/// The fields of Go `InferenceContext` that only signature inference sets.
-#[derive(Clone, Default)]
-pub struct InferenceContextRare {
-    /// Type mapper for inferences from return types (if any)
-    pub return_mapper: MapperId,
-    /// Type mapper for inferences from return types of outer function (if any)
-    pub outer_return_mapper: MapperId,
-    /// Inferred type parameters for function result
-    pub inferred_type_parameters: List<TypeId>,
-    pub intra_expression_inference_sites: Vec<IntraExpressionInferenceSite>,
-}
-
-impl InferenceContext {
-    /// Go `n.returnMapper`.
-    #[must_use]
-    pub fn return_mapper(&self) -> MapperId {
-        self.rare
-            .as_ref()
-            .map_or(MapperId::NIL, |r| r.return_mapper)
-    }
-
-    /// Go `n.outerReturnMapper`.
-    #[must_use]
-    pub fn outer_return_mapper(&self) -> MapperId {
-        self.rare
-            .as_ref()
-            .map_or(MapperId::NIL, |r| r.outer_return_mapper)
-    }
-
-    /// Go `n.inferredTypeParameters`.
-    #[must_use]
-    pub fn inferred_type_parameters(&self) -> List<TypeId> {
-        self.rare
-            .as_ref()
-            .map_or(List::NIL, |r| r.inferred_type_parameters)
-    }
-
-    /// Go `n.intraExpressionInferenceSites`.
-    #[must_use]
-    pub fn intra_expression_inference_sites(&self) -> &[IntraExpressionInferenceSite] {
-        self.rare
-            .as_ref()
-            .map_or(&[], |r| &r.intra_expression_inference_sites)
-    }
-
-    /// The rare fields for a write. Makes the box on the first write.
-    pub fn rare_mut(&mut self) -> &mut InferenceContextRare {
-        self.rare.get_or_insert_default()
-    }
-}
-
-// PORT: `Default` exists only for the dummy entry at index 0 of
-// `Checker::inference_contexts`. Go never has a nil `compareTypes`, so the
-// placeholder comparer panics like a call of a nil Go func.
-impl Default for InferenceContext {
-    fn default() -> Self {
-        InferenceContext {
-            inferences: Box::default(),
-            signature: SignatureId::NIL,
-            flags: InferenceFlags::NONE,
-            compare_types: TypeComparer::Assignable,
-            mapper: MapperId::NIL,
-            non_fixing_mapper: MapperId::NIL,
-            time: FINAL,
-            rare: None,
-        }
-    }
-}
-
-// Go: checker/checker.go:293 InferenceInfo
-// PORT: Go `*InferenceInfo` is an index into `InferenceContext::inferences`.
-// PERF: 32 bytes (asserted below), not 72. The two candidate
-// lists are in one box that the second candidate makes (typebox: about 6M
-// infos, under a third of them with candidates). The first candidate is
-// kept inline in `first_candidate`, so a single candidate needs no box and
-// no list. `candidates()` and `contra_candidates()` give Go's
-// lists.
-#[derive(Clone, Debug, Default)]
-pub struct InferenceInfo {
-    /// Type parameter for which inferences are being made
-    pub type_parameter: TypeId,
-    /// Go `candidates` and `contraCandidates` when they hold more than one
-    /// candidate, else `None`. Written only through `push_candidate`,
-    /// `clear_candidates` and a copy (`clone_inference_info`, `Clone`).
-    pub(super) candidate_lists: Option<Box<InferenceCandidates>>,
-    /// The one candidate while `candidate_lists` is `None` (NIL when there
-    /// is none). `first_is_contra` tells its list.
-    pub(super) first_candidate: TypeId,
-    pub(super) first_is_contra: bool,
-    /// Cache for resolved inferred type
-    pub inferred_type: TypeId,
-    /// Priority of current inference set
-    pub priority: InferencePriority,
-    /// True if all inferences are to top level occurrences
-    pub top_level: bool,
-    /// True if inferences are fixed
-    pub is_fixed: bool,
-    /// Implied arity (or -1)
-    pub implied_arity: i32,
-}
-
-// 32-bit targets (wasm32) have smaller pointers and do not check this.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceInfo>() == 32);
-
-/// The candidate lists of an `InferenceInfo`.
-#[derive(Clone, Debug, Default)]
-pub struct InferenceCandidates {
-    /// Candidates in covariant positions in decreasing depth order
-    pub candidates: Vec<TypeId>,
-    /// Candidates in contravariant positions
-    pub contra_candidates: Vec<TypeId>,
-}
-
-impl InferenceInfo {
-    /// Go `info.candidates`.
-    #[inline]
-    #[must_use]
-    pub fn candidates(&self) -> &[TypeId] {
-        match &self.candidate_lists {
-            Some(l) => &l.candidates,
-            None if self.first_candidate.is_some() && !self.first_is_contra => {
-                std::slice::from_ref(&self.first_candidate)
-            }
-            None => &[],
-        }
-    }
-
-    /// Go `info.contraCandidates`.
-    #[inline]
-    #[must_use]
-    pub fn contra_candidates(&self) -> &[TypeId] {
-        match &self.candidate_lists {
-            Some(l) => &l.contra_candidates,
-            None if self.first_candidate.is_some() && self.first_is_contra => {
-                std::slice::from_ref(&self.first_candidate)
-            }
-            None => &[],
-        }
-    }
-
-    /// Go `info.candidates = append(info.candidates, t)`, or
-    /// `info.contraCandidates` when `contra`. The first candidate goes
-    /// inline; the second moves both into the box.
-    #[inline]
-    pub fn push_candidate(&mut self, t: TypeId, contra: bool) {
-        // A nil first candidate would read as no candidate. Go appends
-        // only inferred source types, which are never nil.
-        debug_assert!(t.is_some(), "nil inference candidate");
-        if self.candidate_lists.is_none() {
-            if self.first_candidate.is_nil() {
-                self.first_candidate = t;
-                self.first_is_contra = contra;
-                return;
-            }
-            self.spill_first_candidate();
-        }
-        let lists = self.candidate_lists.as_mut().unwrap();
-        if contra {
-            lists.contra_candidates.push(t);
-        } else {
-            lists.candidates.push(t);
-        }
-    }
-
-    /// Moves the inline candidate into a new box.
-    #[cold]
-    fn spill_first_candidate(&mut self) {
-        let mut lists = Box::<InferenceCandidates>::default();
-        let first = std::mem::take(&mut self.first_candidate);
-        if self.first_is_contra {
-            lists.contra_candidates.push(first);
-        } else {
-            lists.candidates.push(first);
-        }
-        self.candidate_lists = Some(lists);
-    }
-
-    /// Go `info.candidates = nil; info.contraCandidates = nil`.
-    #[inline]
-    pub fn clear_candidates(&mut self) {
-        self.candidate_lists = None;
-        self.first_candidate = TypeId::NIL;
-    }
-}
-
-// Go: checker/checker.go:325 IntraExpressionInferenceSite
-#[derive(Clone, Copy, Debug, Default)]
-pub struct IntraExpressionInferenceSite {
-    pub node: Node,
-    pub t: TypeId,
-}
-
 // Go: checker/checker.go:364 intrinsicTypeKinds
 // PORT: Go package map var; read with `INTRINSIC_TYPE_KINDS.get(name)`.
 pub static INTRINSIC_TYPE_KINDS: LazyLock<FxHashMap<&'static str, IntrinsicTypeKind>> =
@@ -1271,9 +1043,11 @@ pub struct Checker {
     /// The memory of the types, signatures, mappers and other objects that
     /// this checker makes. Go allocates each with `new`.
     pub heap: Bump,
+    /// The memory of the candidates of the inferences. An inference walk that
+    /// only adds candidates leaves `heap` as it was (`infer_memo.rs`).
+    pub inference_heap: Bump,
     /// Which facts are final, and the maps of facts.
     pub(crate) frames: Frames,
-    pub inference_contexts: ChunkedArena<InferenceContext>,
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
     /// events and type recording (for --generateTrace). None is Go nil.
@@ -1291,19 +1065,6 @@ pub struct Checker {
     /// recursion; here it gets a frame. Empty between checks, and it keeps
     /// the memory of at most `KEEP_BINARY_FRAMES` frames (checker_p14.rs).
     pub binary_frames: Vec<CheckBinaryFrame>,
-}
-
-impl Checker {
-    #[must_use]
-    pub fn inference_context(&self, c: InferenceContextId) -> &InferenceContext {
-        debug_assert!(c.is_some(), "nil inference context dereference");
-        &self.inference_contexts[c.index()]
-    }
-
-    pub fn inference_context_mut(&mut self, c: InferenceContextId) -> &mut InferenceContext {
-        debug_assert!(c.is_some(), "nil inference context dereference");
-        &mut self.inference_contexts[c.index()]
-    }
 }
 
 // Go: checker/checker.go:936 NewChecker
@@ -1655,7 +1416,7 @@ impl Checker {
             frames: Frames::new(crate::fast_mode::store()),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
+            inference_heap: Bump::new(),
             // Go: compiler/checkerpool.go:375 makes the tracer when the pool
             // has a tracing session; NewChecker stores it (checker.go:941).
             tracer: crate::tracing::new_checker_tracer(checker_index),

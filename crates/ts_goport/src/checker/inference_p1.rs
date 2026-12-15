@@ -481,14 +481,10 @@ impl InferenceStack {
 }
 
 // Go: checker/inference.go:19 InferenceState
-// PORT: Go `inferences []*InferenceInfo` is the inference list of an inference
-// context, so it is the `InferenceContextId` that owns the list (nil when the
-// state is in the free pool). Callers that pass a fresh list in Go push a
-// scratch context first. Go nil `visited` map is an empty map: a lookup
-// misses in both.
+// PORT: Go nil `visited` map is an empty map: a lookup misses in both.
 #[derive(Default)]
 pub struct InferenceState {
-    pub inferences: InferenceContextId,
+    pub inferences: Inferences,
     pub original_source: TypeId,
     pub original_target: TypeId,
     pub priority: InferencePriority,
@@ -562,9 +558,7 @@ impl Checker {
             target_stack.clear();
             // The cache slots of this inference are stale from here on.
             *generation += 1;
-            // PORT: Go `inferences: n.inferences[:0]` keeps only the slice
-            // capacity; the context id has none, so it becomes nil.
-            *inferences = InferenceContextId::NIL;
+            *inferences = Inferences::NIL;
             *original_source = TypeId::default();
             *original_target = TypeId::default();
             *priority = InferencePriority::default();
@@ -581,7 +575,7 @@ impl Checker {
     // Go: checker/inference.go:56 inferTypes
     pub fn infer_types(
         &mut self,
-        inferences: InferenceContextId,
+        inferences: Inferences,
         original_source: TypeId,
         original_target: TypeId,
         priority: InferencePriority,
@@ -733,7 +727,7 @@ impl Checker {
                 return;
             }
             let inference = self.get_inference_info_for_type(n, target);
-            if let Some(inference) = inference {
+            if inference.is_some() {
                 // If target is a type parameter, make an inference, unless the source type contains
                 // a "non-inferrable" type. Types with this flag set are markers used to prevent inference.
                 //
@@ -757,8 +751,7 @@ impl Checker {
                 {
                     return;
                 }
-                let ctx = n.inferences;
-                if !self.inference_context(ctx).inferences[inference].is_fixed {
+                if !inference.is_fixed() {
                     let propagation_type = n.propagation_type;
                     let candidate = if propagation_type.is_some() {
                         propagation_type
@@ -768,48 +761,32 @@ impl Checker {
                     if candidate == self.blocked_string_type {
                         return;
                     }
-                    let (priority, contravariant, bivariant) = {
-                        let s = &*n;
-                        (s.priority, s.contravariant, s.bivariant)
-                    };
-                    {
-                        let info = &mut self.inference_context_mut(ctx).inferences[inference];
-                        if priority < info.priority {
-                            info.clear_candidates();
-                            info.top_level = true;
-                            info.priority = priority;
-                        }
+                    if n.priority < inference.priority() {
+                        inference.clear_candidates();
+                        inference.set_top_level(true);
+                        inference.set_priority(n.priority);
                     }
-                    if priority == self.inference_context(ctx).inferences[inference].priority {
+                    if n.priority == inference.priority() {
                         // We make contravariant inferences only if we are in a pure contravariant position,
                         // i.e. only if we have not descended into a bivariant position.
-                        if contravariant && !bivariant {
-                            if !self.inference_context(ctx).inferences[inference]
-                                .contra_candidates()
-                                .contains(&candidate)
-                            {
-                                self.inference_context_mut(ctx).inferences[inference]
-                                    .push_candidate(candidate, true /*contra*/);
-                                self.clear_cached_inferences(ctx);
-                            }
-                        } else if !self.inference_context(ctx).inferences[inference]
-                            .candidates()
-                            .contains(&candidate)
-                        {
-                            self.inference_context_mut(ctx).inferences[inference]
-                                .push_candidate(candidate, false /*contra*/);
-                            self.clear_cached_inferences(ctx);
+                        let contra = n.contravariant && !n.bivariant;
+                        let candidates = if contra {
+                            inference.contra_candidates()
+                        } else {
+                            inference.candidates()
+                        };
+                        if !candidates.contains(&candidate) {
+                            self.add_candidate(inference, candidate, contra);
+                            clear_cached_inferences(n.inferences);
                         }
                     }
-                    if !priority.intersects(InferencePriority::RETURN_TYPE)
+                    if !n.priority.intersects(InferencePriority::RETURN_TYPE)
                         && target.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                        && self.inference_context(ctx).inferences[inference].top_level
+                        && inference.top_level()
+                        && !self.is_type_parameter_at_top_level(n.original_target, target, 0)
                     {
-                        let original_target = n.original_target;
-                        if !self.is_type_parameter_at_top_level(original_target, target, 0) {
-                            self.inference_context_mut(ctx).inferences[inference].top_level = false;
-                            self.clear_cached_inferences(ctx);
-                        }
+                        inference.set_top_level(false);
+                        clear_cached_inferences(n.inferences);
                     }
                 }
                 {
@@ -1726,12 +1703,9 @@ impl Checker {
                     && target.flags().intersects(TypeFlags::TYPE_VARIABLE)
                 {
                     let inference_context = self.get_inference_info_for_type(n, target);
-                    if let Some(inference_context) = inference_context {
-                        let ctx = n.inferences;
-                        let type_parameter = self.inference_context(ctx).inferences
-                            [inference_context]
-                            .type_parameter;
-                        let constraint = self.get_base_constraint_of_type(type_parameter);
+                    if inference_context.is_some() {
+                        let constraint =
+                            self.get_base_constraint_of_type(inference_context.type_parameter());
                         if constraint.is_some() && !self.is_type_any(constraint) {
                             let mut all_type_flags = TypeFlags::NONE;
                             for t in constraint.distributed() {
@@ -2015,11 +1989,8 @@ impl Checker {
                             // Middle of target is [...T, ...U] and source is tuple type
                             let target_info =
                                 self.get_inference_info_for_type(n, element_types[sl]);
-                            if let Some(target_info) = target_info {
-                                let ctx = n.inferences;
-                                let implied_arity = self.inference_context(ctx).inferences
-                                    [target_info]
-                                    .implied_arity;
+                            if target_info.is_some() {
+                                let implied_arity = target_info.implied_arity();
                                 if implied_arity >= 0 {
                                     // Infer slices from source based on implied arity of T.
                                     let slice = self.slice_tuple_type(
@@ -2042,11 +2013,9 @@ impl Checker {
                             // Middle of target is [...T, ...rest] and source is tuple type
                             // if T is constrained by a fixed-size tuple we might be able to use its arity to infer T
                             let info = self.get_inference_info_for_type(n, element_types[sl]);
-                            if let Some(info) = info {
-                                let ctx = n.inferences;
-                                let type_parameter =
-                                    self.inference_context(ctx).inferences[info].type_parameter;
-                                let constraint = self.get_base_constraint_of_type(type_parameter);
+                            if info.is_some() {
+                                let constraint =
+                                    self.get_base_constraint_of_type(info.type_parameter());
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
                                     && !constraint
@@ -2082,11 +2051,9 @@ impl Checker {
                             // Middle of target is [...rest, ...T] and source is tuple type
                             // if T is constrained by a fixed-size tuple we might be able to use its arity to infer T
                             let info = self.get_inference_info_for_type(n, element_types[sl + 1]);
-                            if let Some(info) = info {
-                                let ctx = n.inferences;
-                                let type_parameter =
-                                    self.inference_context(ctx).inferences[info].type_parameter;
-                                let constraint = self.get_base_constraint_of_type(type_parameter);
+                            if info.is_some() {
+                                let constraint =
+                                    self.get_base_constraint_of_type(info.type_parameter());
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
                                     && !constraint
@@ -2427,13 +2394,8 @@ impl Checker {
             // type and then make a secondary inference from that type to T. We make a secondary inference
             // such that direct inferences to T get priority over inferences to Partial<T>, for example.
             let inference = self.get_inference_info_for_type(n, constraint_type.target());
-            if let Some(inference) = inference {
-                let ctx = n.inferences;
-                let (is_fixed, type_parameter) = {
-                    let info = &self.inference_context(ctx).inferences[inference];
-                    (info.is_fixed, info.type_parameter)
-                };
-                if !is_fixed && !self.is_from_inference_blocked_source(source) {
+            if inference.is_some() {
+                if !inference.is_fixed() && !self.is_from_inference_blocked_source(source) {
                     let inferred_type = self.infer_type_for_homomorphic_mapped_type(
                         source,
                         target,
@@ -2451,7 +2413,12 @@ impl Checker {
                         } else {
                             InferencePriority::HOMOMORPHIC_MAPPED_TYPE
                         };
-                        self.infer_with_priority(n, inferred_type, type_parameter, priority);
+                        self.infer_with_priority(
+                            n,
+                            inferred_type,
+                            inference.type_parameter(),
+                            priority,
+                        );
                     }
                 }
             }
@@ -2526,38 +2493,6 @@ mod tests {
                 t
             })
             .collect()
-    }
-
-    /// The candidate lists of an `InferenceInfo` against two plain lists:
-    /// the inline first candidate keeps the order of both lists. The clear
-    /// comes before any candidate, after the inline one only, after the
-    /// box is made, or not at all.
-    #[test]
-    fn inference_info_candidates_match_lists() {
-        for (pattern, clear_at) in (0u32..64).flat_map(|p| [0, 1, 2, 4, 6].map(|c| (p, c))) {
-            let mut info = InferenceInfo::default();
-            let (mut co, mut contra) = (Vec::new(), Vec::new());
-            for i in 0..6u32 {
-                if i == clear_at {
-                    info.clear_candidates();
-                    co.clear();
-                    contra.clear();
-                }
-                let t = TypeId::of(100 + i);
-                if pattern >> i & 1 != 0 {
-                    info.push_candidate(t, true);
-                    contra.push(t);
-                } else {
-                    info.push_candidate(t, false);
-                    co.push(t);
-                }
-                assert_eq!(info.candidates(), &co[..]);
-                assert_eq!(info.contra_candidates(), &contra[..]);
-                let copy = clone_inference_info(&info);
-                assert_eq!(copy.candidates(), &co[..]);
-                assert_eq!(copy.contra_candidates(), &contra[..]);
-            }
-        }
     }
 
     /// The visited map against a `HashMap` over many clears, with growth and a

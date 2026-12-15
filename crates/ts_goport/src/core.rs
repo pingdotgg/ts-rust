@@ -15,27 +15,6 @@ pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
-/// Go `*InferenceContext`: an index into `Checker::inference_contexts`. The
-/// list has a dummy entry at index 0, which is Go `nil`.
-#[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-pub struct InferenceContextId(pub u32);
-
-impl InferenceContextId {
-    pub const NIL: Self = Self(0);
-
-    pub const fn is_nil(self) -> bool {
-        self.0 == 0
-    }
-
-    pub const fn is_some(self) -> bool {
-        self.0 != 0
-    }
-
-    pub const fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
 pub use crate::ast::node::Node;
 
 mod links;

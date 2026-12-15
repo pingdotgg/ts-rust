@@ -322,16 +322,16 @@ impl Checker {
                     TypeComparer::Assignable,
                 );
                 if mapper.is_some() {
-                    let non_fixing_mapper = self.inference_context(context).non_fixing_mapper;
-                    let combined = self.combine_type_mappers(non_fixing_mapper, mapper);
-                    self.inference_context_mut(context).non_fixing_mapper = combined;
+                    context.set_non_fixing_mapper(
+                        self.combine_type_mappers(context.non_fixing_mapper(), mapper),
+                    );
                 }
                 if !check_type_deferred {
                     // We don't want inferences from constraints as they may cause us to eagerly resolve the
                     // conditional type instead of deferring resolution. Also, we always want strict function
                     // types rules (i.e. proper contravariance) for inferences.
                     self.infer_types(
-                        context,
+                        context.inferences(),
                         check_type,
                         extends_type,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
@@ -341,7 +341,7 @@ impl Checker {
                 // It's possible for 'infer T' type parameters to be given uninstantiated constraints when the
                 // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
                 // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
-                let context_mapper = self.inference_context(context).mapper;
+                let context_mapper = context.mapper();
                 if mapper.is_some() {
                     combined_mapper = self.combine_type_mappers(context_mapper, mapper);
                 } else {

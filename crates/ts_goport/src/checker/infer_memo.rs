@@ -103,14 +103,14 @@ impl Checker {
             + self.const_type_variable_memo.mark
     }
 
-    /// Appends all that a walk reads and writes of the inferences of `n`.
-    fn push_inferences(&self, n: InferenceContextId, out: &mut Vec<u32>) {
-        for info in &self.inference_context(n).inferences {
+    /// Appends all that a walk reads and writes of `inferences`.
+    fn push_inferences(inferences: Inferences, out: &mut Vec<u32>) {
+        for info in inferences.iter() {
             out.extend([
-                info.type_parameter.bits(),
-                info.priority.bits() as u32,
-                info.implied_arity as u32,
-                u32::from(info.top_level) | u32::from(info.is_fixed) << 1,
+                info.type_parameter().bits(),
+                info.priority().bits() as u32,
+                info.implied_arity() as u32,
+                u32::from(info.top_level()) | u32::from(info.is_fixed()) << 1,
             ]);
             for list in [info.candidates(), info.contra_candidates()] {
                 out.push(list.len() as u32);
@@ -139,8 +139,7 @@ impl Checker {
             }
             return;
         }
-        let n = s.inferences;
-        if self.inference_context(n).inferences.len() > MAX_INFERENCES {
+        if s.inferences.len() > MAX_INFERENCES {
             return self.infer_from_types(s, source, target);
         }
         let mut key = std::mem::take(&mut self.infer_memo.key);
@@ -153,24 +152,23 @@ impl Checker {
             self.const_type_variable_memo.overwrites,
         ]);
         let inferences = key.len();
-        self.push_inferences(n, &mut key);
+        Self::push_inferences(s.inferences, &mut key);
         if let Some(after) = self.infer_memo.walks.get(&key[..]) {
             if !after.is_empty() {
-                let infos = &mut self.inference_contexts[n.index()].inferences;
                 let mut words = after.iter().copied();
-                for info in infos.iter_mut() {
+                for info in s.inferences.iter() {
                     let mut next = || words.next().unwrap();
                     let (_, priority, _, bits) = (next(), next(), next(), next());
-                    info.priority = InferencePriority(priority as i32);
-                    info.top_level = bits & 1 != 0;
+                    info.set_priority(InferencePriority(priority as i32));
+                    info.set_top_level(bits & 1 != 0);
                     info.clear_candidates();
                     for contra in [false, true] {
                         for _ in 0..next() {
-                            info.push_candidate(TypeId::of(next()), contra);
+                            self.add_candidate(info, TypeId::of(next()), contra);
                         }
                     }
                 }
-                self.clear_cached_inferences(n);
+                clear_cached_inferences(s.inferences);
             }
             self.infer_memo.key = key;
             return;
@@ -185,7 +183,7 @@ impl Checker {
             && self.reliability_flags == RelationComparisonResult::NONE
         {
             let mut after = Vec::new();
-            self.push_inferences(n, &mut after);
+            Self::push_inferences(s.inferences, &mut after);
             if after[..] == key[inferences..] {
                 after.clear();
             }

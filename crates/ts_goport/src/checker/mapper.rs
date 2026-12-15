@@ -168,6 +168,14 @@ impl MapperId {
     }
 }
 
+// Go: checker/mapper.go:346 initInferenceTypeMapper
+/// Makes `m`, a part of the context `n`, one of its two mappers.
+pub(super) fn init_inference_type_mapper(m: MapperId, n: InferenceContextId, fixing: bool) {
+    m.set_data(MapperData::Inference);
+    m.set_a(n.bits());
+    m.set_b(u32::from(fixing));
+}
+
 impl Checker {
     /// Go `&TypeMapper{data}`.
     #[inline]
@@ -247,7 +255,7 @@ impl Checker {
             MapperData::Restrictive => self.restrictive_mapper_worker(t),
             MapperData::Permissive => self.permissive_mapper_worker(t),
             MapperData::Inference => {
-                self.inference_type_mapper_map(InferenceContextId(m.a()), m.b() != 0, t)
+                self.inference_type_mapper_map(InferenceContextId::of(m.a()), m.b() != 0, t)
             }
         }
     }
@@ -345,15 +353,14 @@ impl Checker {
     pub fn new_backreference_mapper(
         &mut self,
         context: InferenceContextId,
-        index: i32,
+        index: usize,
     ) -> MapperId {
-        let type_parameters: Vec<TypeId> = self.inference_context(context).inferences
-            [index as usize..]
-            .iter()
-            .map(|i| i.type_parameter)
-            .collect();
+        let inferences = context.inferences();
+        let forward = List::build(&self.heap, inferences.len() - index, |i| {
+            inferences.get(index + i).type_parameter()
+        });
         let unknown_type = self.unknown_type;
-        self.new_array_to_single_type_mapper(&type_parameters, unknown_type)
+        self.alloc_list_mapper(MapperData::ArrayToSingle, forward, unknown_type.bits())
     }
 
     // Go: checker/mapper.go:169 newSimpleTypeMapper
@@ -415,11 +422,6 @@ impl Checker {
         self.alloc_type_mapper(MapperData::Composite, m1.bits(), m2.bits())
     }
 
-    // Go: checker/mapper.go:307 newInferenceTypeMapper (at fed0bf24149f; ts#64796 makes it initInferenceTypeMapper, checker/mapper.go:346)
-    pub fn new_inference_type_mapper(&mut self, n: InferenceContextId, fixing: bool) -> MapperId {
-        self.alloc_type_mapper(MapperData::Inference, n.0, u32::from(fixing))
-    }
-
     // Go: checker/mapper.go:354 (*InferenceTypeMapper).Map
     // PERF: out of line, so `mapper_map` makes only tail calls.
     #[inline(never)]
@@ -429,28 +431,19 @@ impl Checker {
         fixing: bool,
         t: TypeId,
     ) -> TypeId {
-        let count = self.inference_context(n).inferences.len();
-        for i in 0..count {
-            let inference = &self.inference_context(n).inferences[i];
-            if t == inference.type_parameter {
-                let fix = fixing && !inference.is_fixed;
-                self.depends_on(self.inference_context(n).time);
+        for (i, inference) in n.inferences().iter().enumerate() {
+            if t == inference.type_parameter() {
+                self.depends_on(n.time());
                 // The inferred type can change until the inference is fixed.
                 self.infer_memo.unsettled += 1;
-                if fix {
+                if fixing && !inference.is_fixed() && !self.is_closed(n) {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.
                     self.infer_from_intra_expression_sites(n);
-                    // PORT: Go clearCachedInferences(m.n.inferences), inlined
-                    // over the context's inference list.
-                    for info in &mut self.inference_context_mut(n).inferences {
-                        if !info.is_fixed {
-                            info.inferred_type = TypeId::NIL;
-                        }
-                    }
-                    self.inference_context_mut(n).inferences[i].is_fixed = true;
+                    clear_cached_inferences(n.inferences());
+                    inference.set_is_fixed(true);
                 }
-                return self.get_inferred_type(n, i as i32);
+                return self.get_inferred_type(n, i);
             }
         }
         t

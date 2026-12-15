@@ -1450,28 +1450,23 @@ impl Checker {
             // replaced with their constraints similar to the apparent type.
             if inference_context.is_some() {
                 if context_flags.intersects(ContextFlags::SIGNATURE) {
-                    let inference_count =
-                        self.inference_context(inference_context).inferences.len();
-                    let mut has_candidates_or_default = false;
-                    for i in 0..inference_count {
-                        if self.has_inference_candidates_or_default(inference_context, i) {
-                            has_candidates_or_default = true;
-                            break;
-                        }
-                    }
-                    if has_candidates_or_default {
+                    if inference_context
+                        .inferences()
+                        .iter()
+                        .any(has_inference_candidates_or_default)
+                    {
                         // For contextual signatures we incorporate all inferences made so far, e.g. from return
                         // types as well as arguments to the left in a function call.
-                        let non_fixing_mapper =
-                            self.inference_context(inference_context).non_fixing_mapper;
-                        let t =
-                            self.instantiate_instantiable_types(contextual_type, non_fixing_mapper);
+                        let t = self.instantiate_instantiable_types(
+                            contextual_type,
+                            inference_context.non_fixing_mapper(),
+                        );
                         if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                             return t;
                         }
                     }
                 }
-                let return_mapper = self.inference_context(inference_context).return_mapper();
+                let return_mapper = inference_context.return_mapper();
                 if return_mapper.is_some() {
                     // For other purposes (e.g. determining whether to produce literal types) we only
                     // incorporate inferences made from the return type in a function call. We remove
