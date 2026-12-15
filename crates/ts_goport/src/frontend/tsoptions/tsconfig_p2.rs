@@ -947,6 +947,7 @@ pub fn parse_json_config_file_content_worker(
         validated_files_spec_before_substitution,
         validated_include_specs_before_substitution,
         is_default_include_spec,
+        ..Default::default()
     };
 
     if let Some(source_file) = source_file.as_mut() {

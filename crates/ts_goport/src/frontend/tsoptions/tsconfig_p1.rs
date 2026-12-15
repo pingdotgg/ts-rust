@@ -1,6 +1,6 @@
 use crate::frontend::prelude::*;
 use crate::gostd::strings;
-use goport_cell::once::LazyLock;
+use goport_cell::once::{LazyLock, OnceLock};
 
 // This file ports tsoptions/tsconfigparsing.go lines 1 to 900.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -134,6 +134,10 @@ pub struct ConfigFileSpecs {
     pub validated_files_spec_before_substitution: Vec<String>,
     pub validated_include_specs_before_substitution: Vec<String>,
     pub is_default_include_spec: bool,
+    /// The path of each `validated_files_spec` to its index. PORT: Go fills it
+    /// for each config. Here the first question fills it, because most runs
+    /// ask none.
+    pub(super) file_spec_by_path: OnceLock<FxHashMap<Path, usize>>,
 }
 
 impl ConfigFileSpecs {
@@ -200,22 +204,24 @@ impl ConfigFileSpecs {
         if self.validated_files_spec.is_empty() {
             return String::new();
         }
-        let file_path = to_path(
-            file_name,
-            &compare_paths_options.current_directory,
-            compare_paths_options.use_case_sensitive_file_names,
-        );
-        for (index, spec) in self.validated_files_spec.iter().enumerate() {
-            if to_path(
-                spec,
+        let path_of = |file_name: &str| {
+            to_path(
+                file_name,
                 &compare_paths_options.current_directory,
                 compare_paths_options.use_case_sensitive_file_names,
-            ) == file_path
-            {
-                return self.validated_files_spec_before_substitution[index].clone();
+            )
+        };
+        let file_spec_by_path = self.file_spec_by_path.get_or_init(|| {
+            let mut map = FxHashMap::default();
+            for (index, spec) in self.validated_files_spec.iter().enumerate() {
+                map.entry(path_of(spec)).or_insert(index);
             }
+            map
+        });
+        match file_spec_by_path.get(&path_of(file_name)) {
+            Some(&index) => self.validated_files_spec_before_substitution[index].clone(),
+            None => String::new(),
         }
-        String::new()
     }
 }
 
