@@ -300,11 +300,6 @@ pub struct Caches {
     /// (`DefaultResolver::package_json_cache_entries`).
     pub worker_package_jsons: RefCell<Vec<Arc<[PackageJsonLookup]>>>,
 
-    /// A parse worker's resolver (files_parser.rs `WorkerResolver`): the
-    /// reads of its package.json cache entries (`WorkerPackageJsonReads`).
-    /// `None` for other resolvers.
-    pub worker_package_json_reads: Option<WorkerPackageJsonReads>,
-
     /// The loader's resolver in `tsc -b`: the file system lookups of the
     /// worker answers that it took from `shared` (`SharedResolution::lookups`).
     /// The load adds them to the build host's cache at its end
@@ -704,9 +699,8 @@ pub struct SharedResolutionCache {
     /// (`DefaultResolver::publish_package_scope`), or that parse workers
     /// found for the metadata of the files they parse (`store_scope`).
     scopes: SharedMap<String, SharedResolution<Option<PackageScope>>>,
-    /// The first read of each package.json that a parse worker made in this
-    /// load, by file name (`store_package_json_read`).
-    package_json_reads: SharedMap<String, Arc<WorkerPackageJsonRead>>,
+    /// The package.json entries of the load.
+    pub package_jsons: Arc<SharedInfoCache>,
 }
 
 /// The shards of a `SharedMap`.
@@ -719,7 +713,7 @@ const SHARED_MAP_SHARDS: usize = 64;
 // lock over the whole module map made the parse workers wait for it about
 // 17,000 times in a VS Code load (syscut1, testbox: 45% of the futex calls
 // of the load).
-struct SharedMap<K, V> {
+pub(crate) struct SharedMap<K, V> {
     shards: Box<[std::sync::Mutex<FxHashMap<K, V>>]>,
 }
 
@@ -735,7 +729,7 @@ impl<K, V> Default for SharedMap<K, V> {
 
 impl<K, V> SharedMap<K, V> {
     /// The locked shard of the key whose hash is `hash` (`key_hash`).
-    fn shard(&self, hash: u64) -> std::sync::MutexGuard<'_, FxHashMap<K, V>> {
+    pub(crate) fn shard(&self, hash: u64) -> std::sync::MutexGuard<'_, FxHashMap<K, V>> {
         lock_shared(&self.shards[shard_index(hash)])
     }
 
@@ -746,18 +740,17 @@ impl<K, V> SharedMap<K, V> {
         }
     }
 
-    /// Takes every value out of the map.
-    fn take_values(&self) -> Vec<V> {
+    /// Takes all out of the map.
+    pub(crate) fn take(&self) -> impl Iterator<Item = (K, V)> {
         self.shards
             .iter()
-            .flat_map(|shard| std::mem::take(&mut *lock_shared(shard)).into_values())
-            .collect()
+            .flat_map(|shard| std::mem::take(&mut *lock_shared(shard)))
     }
 }
 
 /// The hash that picks the shard of `key` in a `SharedMap`. A borrowed
 /// key must give the hash of its owned key (`Borrow`).
-fn key_hash<Q: std::hash::Hash + ?Sized>(key: &Q) -> u64 {
+pub(crate) fn key_hash<Q: std::hash::Hash + ?Sized>(key: &Q) -> u64 {
     use std::hash::BuildHasher;
     rustc_hash::FxBuildHasher.hash_one(key)
 }
@@ -1106,117 +1099,13 @@ pub fn note_worker_lookup(kind: StatKind, path: &str) {
 }
 
 /// One Go `getPackageJsonInfo` call of a parse worker's resolution: the
-/// package.json cache entry that it read or stored. The parsed contents stay
-/// on the worker; a lookup of the metadata scope walk carries the text of
-/// the first read (`read`).
+/// package.json cache entry that it read or stored, less its contents.
 #[derive(Clone, Debug)]
 pub struct PackageJsonLookup {
     pub package_directory: String,
     pub directory_exists: bool,
     /// The package.json file exists (`InfoCacheEntry::exists`).
     pub exists: bool,
-    /// The first read of the load for the entry's package.json, which the
-    /// loader keeps in its own cache when it takes the lookup
-    /// (`Caches::adopt_worker_package_jsons`). Only the lookups of a parse
-    /// worker's package scope walk for the metadata of a file have it
-    /// (`WorkerPackageJsonReads::attach`); the loader keeps the other reads
-    /// at the end of the load (`SharedResolutionCache::end_package_json_reads`).
-    pub read: Option<Arc<WorkerPackageJsonRead>>,
-}
-
-/// A parse worker's reads of its package.json cache entries.
-// PORT: not in Go (see `WorkerPackageJsonRead`).
-#[derive(Default)]
-pub struct WorkerPackageJsonReads {
-    /// The read of the load for each entry
-    /// (`SharedResolutionCache::store_package_json_read`), by the address of
-    /// the entry. The worker's cache keeps each entry while the resolver
-    /// lives, so an address names one entry.
-    reads: RefCell<FxHashMap<usize, Arc<WorkerPackageJsonRead>>>,
-    /// True while the worker finds the package scope of a file's directory
-    /// for its metadata (Go `loadSourceFileMetaData`, which the loader runs
-    /// in Go): the lookups then carry their reads, for the loader's cache.
-    pub attach: Cell<bool>,
-}
-
-/// The first read of one package.json by the parse workers of a load (Go
-/// `getPackageJsonInfo`, module/resolver.go:1755): the parts of the
-/// package.json cache entry that it made, with the text of the file. The
-/// lookups of the file that carry a read share it. A worker's entry has `Rc`
-/// contents, which stay on the worker's thread, so the loader takes the
-/// text (`adopt`), and its cache parses the text when a lookup first asks
-/// for the entry (`InfoCache::get`).
-// PORT: not in Go. Go's parse tasks share the resolver's one package.json
-// cache, which keeps the first entry of each file (packagejson/cache.go:190
-// `Set`).
-pub struct WorkerPackageJsonRead {
-    package_directory: String,
-    directory_exists: bool,
-    /// Set when the loader has taken the read.
-    taken: std::sync::atomic::AtomicBool,
-    /// The text of the package.json, until the loader takes it. `None`:
-    /// the package.json does not exist.
-    text: std::sync::Mutex<Option<Box<str>>>,
-}
-
-impl std::fmt::Debug for WorkerPackageJsonRead {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WorkerPackageJsonRead")
-    }
-}
-
-impl WorkerPackageJsonRead {
-    /// The text of the read, the first time: `Some(None)` when the
-    /// package.json does not exist. `None` after the first time.
-    fn take(&self) -> Option<Option<Box<str>>> {
-        use std::sync::atomic::Ordering;
-        if self.taken.load(Ordering::Relaxed) || self.taken.swap(true, Ordering::Relaxed) {
-            return None;
-        }
-        Some(lock_shared(&self.text).take())
-    }
-
-    /// Gives the read to `cache`, the loader's package.json cache, the
-    /// first time: the cache keeps it unless it has the entry
-    /// (`InfoCache::add_pending`), and parses the text only when a lookup
-    /// asks for the entry.
-    fn adopt(&self, cache: &InfoCache) {
-        let Some(text) = self.take() else {
-            return;
-        };
-        cache.add_pending(
-            &combine_paths(&self.package_directory, &["package.json"]),
-            PendingInfo {
-                package_directory: self.package_directory.clone(),
-                directory_exists: self.directory_exists,
-                text,
-            },
-        );
-        #[cfg(test)]
-        ADOPTED_PACKAGE_JSONS.with(|count| count.set(count.get() + 1));
-    }
-}
-
-thread_local! {
-    /// The last package.json that the resolver of the parse worker on this
-    /// thread read (`note_worker_package_json_read`): its file name and
-    /// text. `log_package_json` takes it for the entry that the read makes.
-    static WORKER_PACKAGE_JSON_READ: RefCell<Option<(String, Box<str>)>> =
-        const { RefCell::new(None) };
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The reads that loaders on this thread took from parse workers
-    /// (`WorkerPackageJsonRead::adopt`), for tests.
-    static ADOPTED_PACKAGE_JSONS: Cell<usize> = const { Cell::new(0) };
-}
-
-/// The reads that loaders on this thread took from parse workers so far
-/// (`WorkerPackageJsonRead::adopt`), for tests.
-#[cfg(test)]
-pub(crate) fn adopted_package_jsons() -> usize {
-    ADOPTED_PACKAGE_JSONS.with(Cell::get)
 }
 
 #[cfg(test)]
@@ -1234,15 +1123,6 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn set_answer_wait(on: bool) {
     ANSWER_WAIT.with(|wait| wait.set(on));
-}
-
-/// Keeps `text`, the text of the package.json `file_name` that the
-/// resolver of the parse worker on this thread just read, for the entry
-/// that the read makes (`Caches::worker_package_json_read`).
-// PORT: not in Go (see `WorkerPackageJsonRead`).
-pub fn note_worker_package_json_read(file_name: &str, text: &str) {
-    WORKER_PACKAGE_JSON_READ
-        .with(|read| *read.borrow_mut() = Some((file_name.to_string(), text.into())));
 }
 
 /// One entry of `DefaultResolver::package_json_cache_entries`: the parts
@@ -1337,57 +1217,6 @@ impl SharedResolutionCache {
             .or_insert(value);
     }
 
-    /// Stores `read()`, a parse worker's read of the package.json
-    /// `file_name`, unless the load has one, and returns the one that the
-    /// cache keeps: the first, as Go `InfoCache.Set` keeps the first entry.
-    // PORT: not in Go (see `WorkerPackageJsonRead`).
-    pub fn store_package_json_read(
-        &self,
-        file_name: &str,
-        read: impl FnOnce() -> WorkerPackageJsonRead,
-    ) -> Arc<WorkerPackageJsonRead> {
-        self.package_json_reads
-            .shard(key_hash(file_name))
-            .entry(file_name.to_string())
-            .or_insert_with(|| Arc::new(read()))
-            .clone()
-    }
-
-    /// The read of the package.json `file_name` that the load keeps
-    /// (`store_package_json_read`).
-    // PORT: not in Go (see `WorkerPackageJsonRead`).
-    #[must_use]
-    pub fn package_json_read(&self, file_name: &str) -> Option<Arc<WorkerPackageJsonRead>> {
-        self.package_json_reads
-            .shard(key_hash(file_name))
-            .get(file_name)
-            .cloned()
-    }
-
-    /// True when the load has a read of the package.json `file_name`, so a
-    /// worker that reads the file again need not keep its text.
-    // PORT: not in Go (see `WorkerPackageJsonRead`).
-    #[must_use]
-    pub fn has_package_json_read(&self, file_name: &str) -> bool {
-        self.package_json_reads
-            .shard(key_hash(file_name))
-            .contains_key(file_name)
-    }
-
-    /// Gives the package.json reads of the load that the loader did not
-    /// take to `cache`, the program resolver's package.json cache, when the
-    /// load ends: the reads of the worker module and type reference
-    /// answers. Go's parse tasks put them into the program resolver's one
-    /// cache, so a later lookup (Go `Program.GetPackageJsonInfo`) finds
-    /// what the load read. The cache parses a text only when a lookup asks
-    /// for it (`InfoCache::get`).
-    // PORT: not in Go (see `WorkerPackageJsonRead`).
-    pub fn end_package_json_reads(&self, cache: &InfoCache) {
-        for read in self.package_json_reads.take_values() {
-            read.adopt(cache);
-        }
-    }
-
     /// Publishes the package scope of `directory` (the first value wins),
     /// and returns the value that the cache keeps. A parse worker finds
     /// the metadata of a file with it, so every file of a directory gets
@@ -1465,7 +1294,6 @@ impl Caches {
                 package_directory: entry.package_directory.clone(),
                 directory_exists: entry.directory_exists,
                 exists: entry.exists(),
-                read: self.worker_package_json_read(entry),
             });
             if WORKER_LOOKUPS.with(|log| log.borrow().is_some()) {
                 note_worker_lookup(StatKind::DirectoryExists, &entry.package_directory);
@@ -1478,74 +1306,6 @@ impl Caches {
             }
             log_ahead_package_json(entry);
         }
-    }
-
-    /// The load's read of the package.json of `entry`, an entry of this
-    /// parse worker's package.json cache (`worker_package_json_reads`), for
-    /// a lookup of the package scope walk (`WorkerPackageJsonReads::attach`).
-    /// The lookup that made an entry of a package.json file comes right
-    /// after the worker read the file, in any resolution: when the worker
-    /// kept the text (`note_worker_package_json_read`), the read goes into
-    /// the shared cache, which keeps the first read of the load. Else the
-    /// load had a read of the file already, and the scope walk takes that
-    /// one. An entry of a missing package.json needs no text, so the scope
-    /// walk stores its read when it first meets it. `None` for another
-    /// lookup or resolver.
-    fn worker_package_json_read(
-        &self,
-        entry: &InfoCacheEntry,
-    ) -> Option<Arc<WorkerPackageJsonRead>> {
-        let reads = self.worker_package_json_reads.as_ref()?;
-        let address = std::ptr::from_ref(entry) as usize;
-        let made = WORKER_PACKAGE_JSON_READ.with(|read| {
-            let mut read = read.borrow_mut();
-            if read.is_none() || !entry.exists() {
-                return None;
-            }
-            let file_name = combine_paths(&entry.package_directory, &["package.json"]);
-            read.take_if(|(read_name, _)| *read_name == file_name)
-        });
-        let read = match made {
-            Some((file_name, text)) => self.store_package_json_read(entry, &file_name, Some(text)),
-            None if !reads.attach.get() => return None,
-            None => match reads.reads.borrow().get(&address) {
-                Some(read) => return Some(read.clone()),
-                None => {
-                    let file_name = combine_paths(&entry.package_directory, &["package.json"]);
-                    if entry.exists() {
-                        self.shared
-                            .as_ref()
-                            .and_then(|shared| shared.cache.package_json_read(&file_name))
-                    } else {
-                        self.store_package_json_read(entry, &file_name, None)
-                    }
-                }
-            },
-        }?;
-        reads.reads.borrow_mut().insert(address, read.clone());
-        reads.attach.get().then_some(read)
-    }
-
-    /// Stores the read of `entry`, an entry of this parse worker's
-    /// package.json cache for `file_name`, in the shared cache, and returns
-    /// the read that the shared cache keeps.
-    fn store_package_json_read(
-        &self,
-        entry: &InfoCacheEntry,
-        file_name: &str,
-        text: Option<Box<str>>,
-    ) -> Option<Arc<WorkerPackageJsonRead>> {
-        let shared = self.shared.as_ref()?;
-        Some(
-            shared
-                .cache
-                .store_package_json_read(file_name, || WorkerPackageJsonRead {
-                    package_directory: entry.package_directory.clone(),
-                    directory_exists: entry.directory_exists,
-                    taken: std::sync::atomic::AtomicBool::new(false),
-                    text: std::sync::Mutex::new(text),
-                }),
-        )
     }
 
     /// Starts the package.json log of a parse worker's resolution. The
@@ -1752,35 +1512,6 @@ impl Caches {
     }
 }
 
-// PORT: the loader's resolver; the package.json cache is in its
-// `ResolutionData` (ts#64519).
-impl DefaultResolver {
-    /// The loader's resolver: keeps the read of each lookup of
-    /// `package_jsons` that has one, the lookups of the package scope walk
-    /// of a file's metadata that a parse worker made, in its package.json
-    /// cache, as the first read of the load made it
-    /// (`PackageJsonLookup::read`), unless the cache has the entry: Go
-    /// `InfoCache.Set` keeps the first. In Go the loader finds the metadata
-    /// (fileloader.go:389 `loadSourceFileMetaData`) with the program's
-    /// resolver, so a later lookup on the loading thread (the loader's own
-    /// resolutions, Go `Program.GetPackageJsonInfo`) finds what the load
-    /// read and does not read the file again. The cache parses a text only
-    /// when a lookup asks for it (`InfoCache::get`), so the load does no
-    /// extra parse.
-    // PORT: not in Go (see `WorkerPackageJsonRead`). The reads of the other
-    // worker answers go into the cache at the end of the load
-    // (`SharedResolutionCache::end_package_json_reads`). Until then the
-    // loader's own lookup of such a file reads it, and that read stays.
-    pub fn adopt_worker_package_jsons(&self, package_jsons: &[PackageJsonLookup]) {
-        for read in package_jsons
-            .iter()
-            .filter_map(|lookup| lookup.read.as_ref())
-        {
-            read.adopt(&self.package_json_info_cache);
-        }
-    }
-}
-
 // Go: module/cache.go:74 newCaches (at 673a5f17d713; removed by ts#64519,
 // which makes it newResolutionData, module/cache.go:72 `new_resolution_data`)
 
@@ -1961,11 +1692,9 @@ mod tests {
 
     /// Go `InfoCache.Set` keeps the first entry of each package.json
     /// (packagejson/cache.go:190), and Go's parse tasks and loader share
-    /// that one cache. The parse workers' shared cache keeps the first read
-    /// of each file (`store_package_json_read`). The loader's cache keeps the
-    /// entry that it has when it takes worker reads
-    /// (`adopt_worker_package_jsons`): its own earlier read, or the first
-    /// worker read that it took, in lookup order.
+    /// that one cache. The caches of the threads of a load give the first
+    /// entry of each file too (`InfoCache::share`), whichever thread read it.
+    /// A cache keeps the entry that it had before the load.
     #[test]
     fn package_json_reads_keep_the_first() {
         let root = std::env::temp_dir().join(format!(
@@ -1975,27 +1704,29 @@ mod tests {
         std::fs::create_dir_all(root.join("b")).unwrap();
         std::fs::write(root.join("b/package.json"), r#"{ "name": "b-loader" }"#).unwrap();
         let dir = root.to_string_lossy().replace('\\', "/");
-        let read = |package: &str, name: &str| WorkerPackageJsonRead {
-            package_directory: format!("{dir}/{package}"),
-            directory_exists: true,
-            taken: std::sync::atomic::AtomicBool::new(false),
-            text: std::sync::Mutex::new(Some(format!(r#"{{ "name": "{name}" }}"#).into())),
+        let shared = Arc::new(SharedInfoCache::default());
+        let worker = || {
+            let cache = new_info_cache(&dir, true);
+            cache.share(shared.clone());
+            cache
         };
-        let lookup = |read: Arc<WorkerPackageJsonRead>| PackageJsonLookup {
-            package_directory: read.package_directory.clone(),
-            directory_exists: true,
-            exists: true,
-            read: Some(read),
+        let read = |cache: &InfoCache, package: &str, name: &str| {
+            let package_directory = format!("{dir}/{package}");
+            let file_name = format!("{package_directory}/package.json");
+            let fields = crate::frontend::packagejson::parse(
+                format!(r#"{{ "name": "{name}" }}"#).as_bytes(),
+            );
+            let entry = InfoCacheEntry {
+                package_directory,
+                directory_exists: true,
+                contents: Some(Arc::new(PackageJson {
+                    fields: fields.unwrap(),
+                    parseable: true,
+                    ..Default::default()
+                })),
+            };
+            cache.set(&file_name, Arc::new(entry))
         };
-
-        let shared = SharedResolutionCache::default();
-        let a = format!("{dir}/a/package.json");
-        let first = shared.store_package_json_read(&a, || read("a", "a-first"));
-        let second = shared.store_package_json_read(&a, || read("a", "a-second"));
-        assert!(
-            Arc::ptr_eq(&first, &second),
-            "the workers keep the first read"
-        );
 
         let loader = test_resolver(&dir, None);
         let name = |package: &str| {
@@ -2004,16 +1735,22 @@ mod tests {
                 .and_then(|entry| entry.contents.clone())
                 .map(|contents| contents.fields.header_fields.name.get_value().0)
         };
-        // The loader's own read of b comes before the adoption.
+        // The loader's own read of b comes before the load.
         assert_eq!(name("b").as_deref(), Some("b-loader"));
         std::fs::remove_dir_all(&root).unwrap();
-        loader.adopt_worker_package_jsons(&[
-            lookup(first),
-            lookup(second),
-            lookup(Arc::new(read("b", "b-worker"))),
-            lookup(Arc::new(read("c", "c-first"))),
-            lookup(Arc::new(read("c", "c-second"))),
-        ]);
+        loader.package_json_info_cache.share(shared.clone());
+        let (one, two) = (worker(), worker());
+        let first = read(&one, "a", "a-first");
+        let second = read(&two, "a", "a-second");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "the workers keep the first read"
+        );
+        read(&one, "b", "b-worker");
+        read(&two, "c", "c-first");
+        read(&one, "c", "c-second");
+        assert_eq!(name("a").as_deref(), Some("a-first"));
+        loader.package_json_info_cache.end_load();
         assert_eq!(
             [name("a"), name("b"), name("c")],
             [

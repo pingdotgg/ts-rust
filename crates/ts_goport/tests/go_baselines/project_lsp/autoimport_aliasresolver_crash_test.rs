@@ -1,6 +1,7 @@
 //! Port of Go `internal/ls/autoimport/aliasresolver_crash_test.go`.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use ts_goport::core::Node;
@@ -42,7 +43,7 @@ impl RegistryCloneHost for FakeCloneHost {
     fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Rc<NewProgram>> {
         None
     }
-    fn get_package_json(&self, _file_name: &str) -> Option<Rc<InfoCacheEntry>> {
+    fn get_package_json(&self, _file_name: &str) -> Option<Arc<InfoCacheEntry>> {
         None
     }
     fn get_source_file(&self, _file_name: &str, _path: &Path) -> Node {

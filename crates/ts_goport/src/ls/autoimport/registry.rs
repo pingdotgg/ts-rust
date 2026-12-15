@@ -26,7 +26,7 @@ use crate::ls::autoimport::prelude::*;
 // - Go `*collections.Set[string]` is `Option<FxHashSet<String>>` (`None` is
 //   nil; the nil-safe Go methods are the `set_*` helpers below). Buckets hold
 //   shared sets and maps behind `Rc`, as Go shares the pointers.
-// - Go `*packagejson.InfoCacheEntry` is `Option<Rc<packagejson::InfoCacheEntry>>`;
+// - Go `*packagejson.InfoCacheEntry` is `Option<Arc<packagejson::InfoCacheEntry>>`;
 //   a Go dereference of nil panics with the Go runtime text.
 // - Go `*logging.LogTree` is `Option<Rc<logging::LogTree>>`. Log text uses
 //   `{:?}` for Go `%v` durations (log text is not compared).
@@ -484,7 +484,7 @@ impl dirty::Cloneable for Rc<RegistryBucket> {
 #[derive(Clone, Debug, Default)]
 pub struct Directory {
     pub name: String,
-    pub package_json: Option<Rc<packagejson::InfoCacheEntry>>,
+    pub package_json: Option<Arc<packagejson::InfoCacheEntry>>,
     pub has_node_modules: bool,
 }
 
@@ -791,7 +791,7 @@ pub trait RegistryCloneHost: module::ResolutionHost {
         path: &tspath::Path,
     ) -> (Option<ProjectID>, Option<Rc<compiler::NewProgram>>);
     fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Rc<compiler::NewProgram>>;
-    fn get_package_json(&self, file_name: &str) -> Option<Rc<packagejson::InfoCacheEntry>>;
+    fn get_package_json(&self, file_name: &str) -> Option<Arc<packagejson::InfoCacheEntry>>;
     fn get_source_file(&self, file_name: &str, path: &tspath::Path) -> Node;
     fn dispose(&self);
 }
@@ -2204,9 +2204,9 @@ impl RegistryBuilder {
 #[derive(Clone, Debug, Default)]
 pub struct DiscoveredPackage {
     pub package_name: String,
-    pub package_json: Option<Rc<packagejson::InfoCacheEntry>>,
+    pub package_json: Option<Arc<packagejson::InfoCacheEntry>>,
     pub realpath: String,
-    pub types_package_json: Option<Rc<packagejson::InfoCacheEntry>>,
+    pub types_package_json: Option<Arc<packagejson::InfoCacheEntry>>,
     pub types_realpath: String,
     pub dir_path: tspath::Path, // bucket directory path (used as extraction context)
     pub is_local: bool,         // true if realpath is within the workspace root
@@ -2271,7 +2271,7 @@ impl RegistryBuilder {
                 dir_name,
                 &["node_modules", package_name.as_str(), "package.json"],
             ));
-            let mut types_package_json: Option<Rc<packagejson::InfoCacheEntry>> = None;
+            let mut types_package_json: Option<Arc<packagejson::InfoCacheEntry>> = None;
             if *package_name != types_package_name {
                 let types_json = self.host.get_package_json(&tspath::combine_paths(
                     dir_name,
@@ -2337,7 +2337,7 @@ impl RegistryBuilder {
     pub fn extract_package(
         &self,
         ctx: &Context,
-        package_json: &Option<Rc<packagejson::InfoCacheEntry>>,
+        package_json: &Option<Arc<packagejson::InfoCacheEntry>>,
         package_name: &str,
         project_reference_outputs: &FxHashMap<tspath::Path, String>,
         file_exclude_patterns: Option<&vfs::SpecMatcher>,
