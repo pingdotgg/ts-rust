@@ -9,6 +9,8 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
+use crate::checker::member_layout::MemberLayouts;
+use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
@@ -812,6 +814,8 @@ pub struct Checker {
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
+    pub(super) type_ids: ObjectIds,
+    pub(super) signature_ids: ObjectIds,
     /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
     pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
     pub total_instantiation_count: u32,
@@ -872,7 +876,7 @@ pub struct Checker {
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
     /// The errors, and what is checked.
-    pub(crate) job: FileJob,
+    pub job: FileJob,
     /// What the start of this checker found, for the jobs of the files.
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
@@ -880,6 +884,9 @@ pub struct Checker {
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
+    /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
+    /// tells what this checker does, so it is not in the links of the node.
+    pub in_check_identifier: Vec<Node>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -970,7 +977,7 @@ pub struct Checker {
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
-    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    pub(crate) member_layouts: MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
     pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
@@ -1050,6 +1057,9 @@ impl Checker {
             tables,
             frames,
             links,
+            type_ids,
+            signature_ids,
+            member_layouts,
             relations,
             augment_filters,
             weak_bits_off,
@@ -1062,7 +1072,7 @@ impl Checker {
             assignable_relation,
             comparable_relation,
             identity_relation,
-        ] = relations;
+        ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
         let job = FileJob::with_errors(errors.iter());
         let flow_bit = crate::ast::checker_bit(links.number());
         Checker {
@@ -1072,6 +1082,8 @@ impl Checker {
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
+            type_ids,
+            signature_ids,
             constituent_maps: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
@@ -1108,6 +1120,7 @@ impl Checker {
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
+            in_check_identifier: Vec::new(),
             external_module_containers: None,
             reliability_flags: RelationComparisonResult::default(),
             cached_arguments_referenced: FxHashMap::default(),
@@ -1168,7 +1181,7 @@ impl Checker {
             within_unreachable_code: false,
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            member_layouts: Default::default(),
+            member_layouts,
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),

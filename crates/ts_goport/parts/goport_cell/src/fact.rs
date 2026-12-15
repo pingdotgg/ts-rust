@@ -103,6 +103,33 @@ impl<'a, T: Word> FactIn<'a, T> {
         (value.wrapping_add(1) > 1).then(|| T::from_bits(value))
     }
 
+    /// The value of a field that is in no `commit`: a read without a test.
+    #[inline(always)]
+    #[must_use]
+    pub fn plain(self) -> T {
+        T::from_bits(self.load())
+    }
+
+    /// Sets the bits of `value` too, for a word of flags. Other threads can
+    /// set other bits at the same time. It is in no `commit`.
+    #[inline]
+    pub fn add_bits(self, value: T) {
+        raw::or32(self.object, usize::from(self.offset), value.to_bits());
+    }
+
+    /// Changes `old` to `new`. Returns the value before: `old`, or the value
+    /// of another thread, which the field then keeps. For a field that is no
+    /// fact, as the first record of a list that grows. It is in no `commit`.
+    #[inline]
+    pub fn replace(self, old: T, new: T) -> T {
+        T::from_bits(raw::swap32(
+            self.object,
+            usize::from(self.offset),
+            old.to_bits(),
+            new.to_bits(),
+        ))
+    }
+
     /// Sets the value when it is still nil. Returns the value that the fact
     /// then has: all threads get the first one.
     ///
@@ -113,6 +140,19 @@ impl<'a, T: Word> FactIn<'a, T> {
     #[must_use]
     pub fn publish(self, value: T) -> T {
         T::from_bits(self.untyped().publish_first(value.to_bits()))
+    }
+
+    /// `publish` when other threads can write this field now, else `init`.
+    // PERF: a locked instruction waits for all stores before it: about 80
+    // cycles in the checker.
+    #[inline]
+    #[must_use]
+    pub fn put(self, value: T, shared: bool) -> T {
+        if shared {
+            return self.publish(value);
+        }
+        self.init(value);
+        value
     }
 
     /// Sets the value with one store, also to nil or when there is one, but

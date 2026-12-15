@@ -1145,7 +1145,7 @@ impl Checker {
                     Some(LiteralValue::Number(value)) => Some(*value),
                     _ => None,
                 };
-                self.set_enum_member_value(member, result);
+                self.set_enum_member_value(member, &result);
                 if let Some(value) = number_value {
                     let next_value = value + Number::new(1.0);
                     auto_value = Some(next_value);

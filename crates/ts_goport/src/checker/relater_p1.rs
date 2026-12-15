@@ -3,8 +3,11 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
+use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::shared::{PairMap, pair};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
 // `IntersectionState`, `RecursionFlags`, `ExpandingFlags` and
@@ -335,12 +338,12 @@ fn empty_slots(len: usize) -> Box<[u64]> {
 // PORT: Go has one map of xxh3 keys. Here plain keys are in `plain` (or in
 // `plain_wide` when they do not pack) and generic keys in `generic` (see
 // `RelationKey`). There is no iteration, so this cannot change any output.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct Relation {
-    pub plain: PlainResultTable,
+    plain: PlainResultTable,
     /// Plain keys with an id of 2^28 or more.
-    pub plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
-    pub generic: FlatMap<CacheHashKey, RelationComparisonResult>,
+    plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
+    generic: Table<FlatMap<CacheHashKey, RelationComparisonResult>>,
     /// The results of a string or template literal type and the template
     /// literal types of 64 ids, by source id and target id / 64.
     // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
@@ -349,6 +352,17 @@ pub struct Relation {
     templates: FxHashMap<(u32, u32), TemplateResults>,
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
+    /// In a store, instead of `plain`, `plain_wide` and `templates`.
+    store: Option<Arc<StoreResults>>,
+    /// The results of this checker that `StoreResults::size` does not have.
+    new_results: usize,
+}
+
+/// The plain results that all checkers of a store have together.
+struct StoreResults {
+    /// By intersection state.
+    plain: [PairMap<RelationComparisonResult>; 4],
+    size: AtomicUsize,
 }
 
 /// A bit for each target.
@@ -360,15 +374,39 @@ struct TemplateResults {
     compared: u64,
 }
 
-fn template_key(source: TypeId, target: TypeId) -> RelationKey {
-    RelationKey::Plain(PlainRelationKey {
+fn template_key(source: TypeId, target: TypeId) -> PlainRelationKey {
+    PlainRelationKey {
         source: source.id(),
         target: target.id(),
         intersection_state: 0,
-    })
+    }
 }
 
 impl Relation {
+    /// `shared`: a relation of a store.
+    #[must_use]
+    pub fn new(shared: bool) -> Self {
+        let store = || StoreResults {
+            plain: [const { PairMap::shared() }; 4],
+            size: AtomicUsize::new(0),
+        };
+        Self {
+            generic: Table::new(shared),
+            store: shared.then(|| Arc::new(store())),
+            ..Self::default()
+        }
+    }
+
+    /// The relation for another checker of the same store.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            generic: self.generic.share(),
+            store: self.store.clone(),
+            ..Self::default()
+        }
+    }
+
     #[inline]
     fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
         let word = (source.id(), target.id() / 64);
@@ -389,21 +427,25 @@ impl Relation {
             return true;
         }
         let key = template_key(source, target);
-        let is_new = self.get(key) == RelationComparisonResult::NONE;
+        let is_new = self.get_plain(key) == RelationComparisonResult::NONE;
         if is_new {
-            self.set(key, RelationComparisonResult::FAILED);
+            self.set_plain(key, RelationComparisonResult::FAILED);
         }
         is_new
     }
 
     /// A relater compares this pair now, so its result goes to `plain`.
     pub fn compare_template(&mut self, source: TypeId, target: TypeId) {
+        // Fast mode does not use `fail_template`.
+        if self.store.is_some() {
+            return;
+        }
         let (results, bit) = self.template_results(source, target);
         results.compared |= bit;
         if results.failed & bit != 0 {
             results.failed &= !bit;
             self.failed_templates -= 1;
-            self.set(
+            self.set_plain(
                 template_key(source, target),
                 RelationComparisonResult::FAILED,
             );
@@ -414,34 +456,93 @@ impl Relation {
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
         match key {
-            RelationKey::Plain(key) => match key.packed() {
-                Some(packed) => self.plain.get(packed),
-                None => self.plain_wide.get(&key).copied().unwrap_or_default(),
-            },
-            RelationKey::Generic(key) => self.generic.get(&key).copied().unwrap_or_default(),
+            RelationKey::Plain(key) => self.get_plain(key),
+            RelationKey::Generic(key) => self.generic.get(key).unwrap_or_default(),
+        }
+    }
+
+    #[inline]
+    fn get_plain(&self, key: PlainRelationKey) -> RelationComparisonResult {
+        if let Some(store) = &self.store {
+            return store.plain[key.intersection_state as usize]
+                .get(pair(key.source, key.target))
+                .unwrap_or_default();
+        }
+        match key.packed() {
+            Some(packed) => self.plain.get(packed),
+            None => self.plain_wide.get(&key).copied().unwrap_or_default(),
         }
     }
 
     // Go: checker/relater.go:106 Relation.set
+    /// Returns the result that the key then has: in a store the first one,
+    /// else `result`.
     #[inline]
-    pub fn set(&mut self, key: RelationKey, result: RelationComparisonResult) {
+    pub fn set(
+        &mut self,
+        heap: &Bump,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) -> RelationComparisonResult {
         match key {
-            RelationKey::Plain(key) => match key.packed() {
-                Some(packed) => self.plain.insert(packed, result),
-                None => {
-                    self.plain_wide.insert(key, result);
-                }
-            },
+            RelationKey::Plain(key) => self.set_plain(key, result),
             RelationKey::Generic(key) => {
-                self.generic.insert(key, result);
+                if let Some(store) = &self.store {
+                    store.count(&mut self.new_results);
+                }
+                self.generic.insert(heap, key, result)
             }
         }
     }
 
+    #[inline]
+    fn set_plain(
+        &mut self,
+        key: PlainRelationKey,
+        result: RelationComparisonResult,
+    ) -> RelationComparisonResult {
+        if let Some(store) = &self.store {
+            store.count(&mut self.new_results);
+            let map = &store.plain[key.intersection_state as usize];
+            return map.insert(pair(key.source, key.target), result);
+        }
+        match key.packed() {
+            Some(packed) => self.plain.insert(packed, result),
+            None => {
+                self.plain_wide.insert(key, result);
+            }
+        }
+        result
+    }
+
     // Go: checker/relater.go:113 Relation.size
+    /// In a store: how often its checkers called `set`, without the last
+    /// calls of the others (`StoreResults::count`).
     pub fn size(&self) -> i32 {
-        (self.plain.used + self.plain_wide.len() + self.generic.len() + self.failed_templates)
-            as i32
+        let size = match &self.store {
+            Some(store) => store.size.load(Ordering::Relaxed) + self.new_results,
+            None => {
+                self.plain.used
+                    + self.plain_wide.len()
+                    + self.generic.own().len()
+                    + self.failed_templates
+            }
+        };
+        size as i32
+    }
+}
+
+impl StoreResults {
+    /// Counts a result of a checker. `new` is what `size` does not have.
+    // PERF: a write to `size` for each result makes the checkers wait for
+    // each other.
+    #[inline]
+    fn count(&self, new: &mut usize) {
+        *new += 1;
+        if *new == 1024 {
+            self.size.fetch_add(*new, Ordering::Relaxed);
+            *new = 0;
+        }
     }
 }
 
@@ -2409,12 +2510,14 @@ pub fn is_hyphenated_jsx_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::tables::tests::{THREADS, threads};
 
     /// `Relation` against a `HashMap`, with plain keys that pack, plain keys
     /// that do not, and generic keys, so all three tables grow and overwrite.
     #[test]
     fn relation_matches_hash_map() {
-        let mut relation = Relation::default();
+        let heap = Bump::new();
+        let mut relation = Relation::new(false);
         let mut want = std::collections::HashMap::new();
         let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
@@ -2449,12 +2552,56 @@ mod tests {
             };
             if n % 3 == 0 {
                 let result = results[(v >> 32) as usize % results.len()];
-                relation.set(key, result);
+                assert_eq!(relation.set(&heap, key, result), result);
                 want.insert(key, result);
                 assert_eq!(relation.size() as usize, want.len());
             }
             let got = relation.get(key);
             assert_eq!(got, want.get(&key).copied().unwrap_or_default());
         }
+    }
+    /// Many threads use one relation of a store. The first result of a key
+    /// stays, for all kinds of keys.
+    #[test]
+    fn checkers_of_a_store_have_one_relation() {
+        const COUNT: u32 = if cfg!(miri) { 40 } else { 6000 };
+        let key = |i: u32| {
+            let (source, target) = (i / 40 + 1, u32::MAX - i % 40);
+            match i % 5 {
+                4 => RelationKey::Generic(CacheHashKey {
+                    hi: source.into(),
+                    lo: (i % 3).into(),
+                }),
+                state => RelationKey::Plain(PlainRelationKey {
+                    source,
+                    target,
+                    intersection_state: state,
+                }),
+            }
+        };
+        let results = [
+            RelationComparisonResult::SUCCEEDED,
+            RelationComparisonResult::FAILED,
+        ];
+        let store = Relation::new(true);
+        let found = threads(|thread, heap| {
+            let mut relation = store.share();
+            let mut found = vec![RelationComparisonResult::NONE; COUNT as usize];
+            for i in 0..COUNT {
+                let i = if thread % 2 == 0 { i } else { COUNT - 1 - i };
+                let before = relation.get(key(i));
+                let own = results[(i + thread / 2) as usize % 2];
+                let result = relation.set(heap, key(i), own);
+                assert!(before == RelationComparisonResult::NONE || before == result);
+                assert!(relation.get(key(i)) == result);
+                found[i as usize] = result;
+            }
+            assert!(relation.size() >= COUNT as i32 / 1024 * 1024);
+            found
+        });
+        for (results, _) in &found {
+            assert!(*results == found[0].0, "a thread has another result");
+        }
+        assert_eq!(store.size() as u32, COUNT / 1024 * 1024 * THREADS);
     }
 }

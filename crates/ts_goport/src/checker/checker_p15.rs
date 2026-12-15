@@ -1300,14 +1300,11 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        let is_in_check = self
-                            .find_node_links(parent)
-                            .flags()
-                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                        let is_in_check = self.in_check_identifier.contains(&parent);
                         // Another check can narrow here.
                         self.infer_memo.unsettled += u32::from(is_in_check);
                         if !is_in_check {
-                            self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                            self.in_check_identifier.push(parent);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1320,10 +1317,7 @@ impl Checker {
                                 );
                             }
                             // Guard parent-type resolution only; flow analysis should allow re-entrant narrowing
-                            let links = self.node_links(parent);
-                            links.set_flags(
-                                links.flags().without(NodeCheckFlags::IN_CHECK_IDENTIFIER),
-                            );
+                            self.in_check_identifier.pop();
                             if parent_type_constraint.is_some()
                                 && parent_type_constraint.flags().intersects(TypeFlags::UNION)
                                 && !(is_parameter_declaration(root_declaration)

@@ -10,7 +10,8 @@
 //! live as long as any worker runs.
 
 use crate::checker::checker_p21::AugmentFilters;
-use crate::checker::tables::Table;
+use crate::checker::member_layout::MemberLayouts;
+use crate::checker::tables::{ObjectIds, Table};
 use crate::prelude::*;
 use goport_cell::map::HMap;
 
@@ -20,7 +21,10 @@ pub(crate) struct Start {
     pub tables: Tables,
     pub frames: Frames,
     pub links: Links,
-    pub relations: [Rc<RefCell<Relation>>; 5],
+    pub type_ids: ObjectIds,
+    pub signature_ids: ObjectIds,
+    pub member_layouts: MemberLayouts,
+    pub relations: [Relation; 5],
     pub augment_filters: AugmentFilters,
     pub weak_bits_off: bool,
     pub errors: Arc<Vec<Diagnostic>>,
@@ -35,8 +39,11 @@ impl Start {
             fixed,
             tables: Tables::new(store),
             frames: Frames::new(store),
-            links: Links::default(),
-            relations: Default::default(),
+            links: Links::new(store),
+            type_ids: ObjectIds::new(store),
+            signature_ids: ObjectIds::new(store),
+            member_layouts: MemberLayouts::new(store),
+            relations: std::array::from_fn(|_| Relation::new(store)),
             augment_filters: AugmentFilters::default(),
             weak_bits_off: false,
             errors: Arc::default(),
@@ -95,17 +102,20 @@ tables! {
 
 impl Checker {
     /// Another checker with the same start and the same tables.
-    pub(crate) fn worker(&mut self) -> Checker {
+    pub(crate) fn worker(&self) -> Checker {
         Checker::with_start(self.id as usize - 1, self.start())
     }
 
-    fn start(&mut self) -> Start {
+    /// The start for one more checker.
+    pub(crate) fn start(&self) -> Start {
         Start {
             fixed: self.fixed.clone(),
             tables: self.tables.share(),
             frames: self.frames.share(),
-            // Until the links are for all workers, the new one takes them.
-            links: std::mem::take(&mut self.links),
+            links: self.links.share(),
+            type_ids: self.type_ids.share(),
+            signature_ids: self.signature_ids.share(),
+            member_layouts: self.member_layouts.share(),
             relations: [
                 &self.subtype_relation,
                 &self.strict_subtype_relation,
@@ -113,7 +123,7 @@ impl Checker {
                 &self.comparable_relation,
                 &self.identity_relation,
             ]
-            .map(Rc::clone),
+            .map(|relation| relation.borrow().share()),
             augment_filters: self.augment_filters,
             weak_bits_off: self.weak_bits_off,
             errors: Arc::clone(&self.start_errors),
