@@ -1045,6 +1045,9 @@ impl Frames {
         if self.has_own_kinds {
             self.values.drop_own();
         }
+        // Only this checker has them, and a loop can have another type when
+        // the job of another file asks for it in another order.
+        self.maps.flow_loop_types = Table::default();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -1130,6 +1133,9 @@ impl Checker {
                 }
                 Err(winner) => self.lose_running(slot, value, winner),
             };
+        }
+        if self.frames.values.is_from_loop() {
+            self.never_final();
         }
         self.close_inference_contexts(self.frames.values.start());
         // Another thread was faster. A computation of the same slot inside of
@@ -1591,6 +1597,21 @@ impl Checker {
         self.frames.values.depends_on(time);
     }
 
+    /// The running computation has read the type that a loop has so far. A
+    /// fact that comes from it is never final: it has another value when it is
+    /// asked for before the loop, or after it. `time`: see `ends_loop`.
+    #[inline]
+    pub(crate) fn reads_loop(&self, time: Time) {
+        self.frames.values.read_loop(time);
+    }
+
+    /// The flow analysis has walked a path that leads back to a loop. It has
+    /// begun at `time` (`now`).
+    #[inline]
+    pub(crate) fn ends_loop(&self, time: Time) {
+        self.frames.values.end_loop(time);
+    }
+
     /// As `depends_on`, for a read that the memos of exact mode must know too
     /// (`touches`).
     #[inline]
@@ -1658,6 +1679,31 @@ impl Checker {
         value
     }
 
+    /// As `get`, but a value that this thread has made for itself comes first.
+    /// With `get` the value of another thread hides it.
+    #[inline(always)]
+    pub(crate) fn get_own<S: Slot>(&self, slot: S) -> S::Value {
+        if self.shares() && self.frames.values.may_have(slot.code()) {
+            let own = self.frames.values.get(slot.code());
+            if own != 0 {
+                return S::Value::from_bits(own);
+            }
+        }
+        self.get(slot)
+    }
+
+    /// What the running computation finds in its slot before it ends: its own
+    /// mark (`set_unfinished`), or what a computation inside has written there.
+    /// Not `get`: another thread can have the slot by now, and then `finish`
+    /// must know that this result is another one.
+    #[inline(always)]
+    pub(crate) fn get_result<S: Slot>(&self, slot: S) -> S::Value {
+        if self.shares() {
+            return S::Value::from_bits(self.frames.values.get_result(slot.code()));
+        }
+        self.get(slot)
+    }
+
     /// As `get`, when the slot was nil a moment ago.
     #[inline(always)]
     pub(crate) fn get_private<S: Slot>(&self, slot: S) -> S::Value {
@@ -1712,6 +1758,9 @@ impl Checker {
     fn set_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         if self.low() == FINAL && value.to_bits() != 0 {
             return either(self.publish_one(slot, value));
+        }
+        if self.frames.values.is_from_loop() {
+            self.never_final();
         }
         // Another thread was faster, or a computation inside of this one. The
         // caller can take that value, because nobody has seen the own one.
@@ -1849,5 +1898,18 @@ impl Checker {
     #[must_use = "the slot can have another value"]
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) -> SymbolId {
         self.set(NodeSymbol(node), symbol)
+    }
+
+    /// As `link_symbol`, for the property that an access names. In a loop that
+    /// is not complete it can be one of fewer types than at the end. In Go the
+    /// last one stays. Here only the running computation sees it, and the
+    /// check of the node after the loop links the right one.
+    #[inline]
+    pub(crate) fn link_property(&mut self, node: Node, property: SymbolId) {
+        if self.shares() && self.frames.values.is_from_loop() {
+            self.set_unfinished(NodeSymbol(node), property);
+        } else {
+            let _ = self.link_symbol(node, property);
+        }
     }
 }

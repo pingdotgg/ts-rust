@@ -61,6 +61,14 @@
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
 //!
+//! # Loops
+//!
+//! The flow analysis of a loop reads the type that it has found so far
+//! (`read_loop`). A value that comes from it is another one than after the
+//! loop. So it says who has asked first: a thread that asks for the value, or
+//! one that asks for the loop. No other thread may have it, also not when the
+//! loop is complete. `is_from_loop` tells which values can be like that.
+//!
 //! # Without threads
 //!
 //! `Frames::new(false)` is for a thread that shares nothing. All its times are
@@ -162,6 +170,9 @@ pub struct Frames<P> {
     /// one, when it is older than they are.
     mixed: usize,
     low: Cell<Time>,
+    /// The start of the oldest loop that runs and was read (`read_loop`), or
+    /// `FINAL`.
+    read_loop: Cell<Time>,
     /// `low` of a computation that has read nothing.
     first_low: Time,
     /// See `reads`.
@@ -200,6 +211,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             lost: FINAL,
             mixed: NONE,
             low: Cell::new(FINAL),
+            read_loop: Cell::new(FINAL),
             first_low: FINAL,
             reads: Cell::new(0),
             time: if on { 0 } else { FINAL },
@@ -261,6 +273,33 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.low.set(self.low.get().min(time));
             self.reads.set(self.reads.get() + 1);
         }
+    }
+
+    /// The running computation has read what a loop has found so far. The path
+    /// that leads back to the loop is walked since `time`.
+    #[inline]
+    pub fn read_loop(&self, time: Time) {
+        self.read_loop.set(self.read_loop.get().min(time));
+        self.depends_on(time);
+    }
+
+    /// The path of a loop that is walked since `time` has ended.
+    #[inline]
+    pub fn end_loop(&self, time: Time) {
+        if self.read_loop.get() >= time {
+            self.read_loop.set(FINAL);
+        }
+    }
+
+    /// True when the running computation has begun inside of a loop that was
+    /// read, and depends on something older than itself. That can be the loop,
+    /// or a computation that has read it. So no other thread may have the
+    /// value.
+    #[inline]
+    #[must_use]
+    pub fn is_from_loop(&self) -> bool {
+        let running = self.running.last();
+        running.is_some_and(|running| self.read_loop.get().max(self.low()) < running.start)
     }
 
     /// Moves when unfinished state is read.
@@ -658,6 +697,16 @@ impl<P: Copy + PartialEq> Frames<P> {
             return private.value;
         }
         self.get_own(code)
+    }
+
+    /// As `get`, for the computation that has set the mark of the place. It
+    /// does not depend on the mark.
+    #[must_use]
+    pub fn get_result(&self, code: u64) -> u32 {
+        match self.find(code).map(|at| &self.privates[at]) {
+            Some(private) if private.unfinished => private.value,
+            _ => self.get(code),
+        }
     }
 
     /// The value of `keep_own`, or 0.
