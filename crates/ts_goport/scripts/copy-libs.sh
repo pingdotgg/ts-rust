@@ -4,8 +4,8 @@
 # puts them next to a noembed tsgo, and as the npm packages ship them.
 #
 # The set is the one that the default build embeds
-# (src/frontend/bundled/embed.rs): crates/ts_goport/libs. Its texts equal the
-# pin's internal/bundled/libs, so the lib parse and bind snapshots load them.
+# (src/frontend/bundled/embed.rs): crates/ts_goport/libs, the texts of the
+# pin's internal/bundled/libs.
 #
 # It also copies the localized message catalogs (crates/ts_goport/data/loc,
 # the pin's internal/diagnostics/loc/*.json.gz) into <dir>/loc. A noembed
