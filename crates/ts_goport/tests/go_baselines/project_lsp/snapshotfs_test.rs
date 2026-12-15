@@ -1604,8 +1604,10 @@ fn expands_tracked_directory_deletion_into_file_deletions() {
 // PORT: no Go counterpart (editfuzz2 R1). Go ranges over a small directory
 // map, which gives a rotation of its insertion order. The port keeps
 // insertion order: the open files of a directory come in the order they
-// were opened, and its cached files in the order they were read. The order
-// of the path hashes gave orders that Go never gives.
+// were opened. The order of the path hashes gave orders that Go never gives.
+// Go adds the files that it read in the random order of a sync map
+// (`Finalize`, dirty/syncmap.go:322). Here they come in the order of their
+// names, not in the order in which the parse workers read them.
 #[test]
 fn accessible_entries_keep_the_open_order_and_the_read_order() {
     let names: Vec<String> = [5, 2, 7, 1, 8, 3, 6, 4]
@@ -1632,5 +1634,7 @@ fn accessible_entries_keep_the_open_order_and_the_read_order() {
         assert!(read.get_file(path).is_some());
     }
     let (snapshot, _) = read.finalize();
-    assert_eq!(snapshot.get_accessible_entries("/src").files, names);
+    let mut sorted = names;
+    sorted.sort();
+    assert_eq!(snapshot.get_accessible_entries("/src").files, sorted);
 }

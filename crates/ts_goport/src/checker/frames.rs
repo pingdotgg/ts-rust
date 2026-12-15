@@ -1793,13 +1793,6 @@ impl Checker {
         }
     }
 
-    /// The fact is computed again.
-    pub(crate) fn forget_private<S: Slot>(&mut self, slot: S) {
-        if self.shares() {
-            self.frames.values.forget(slot.code(), slot.place());
-        }
-    }
-
     /// Gives a fact a value that says "this is being computed", until `set`
     /// changes it. Who reads it depends on the running computation.
     #[inline]

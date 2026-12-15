@@ -30,7 +30,7 @@ pub struct FileJob {
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors the job has given in all files that are checked.
-    errors: usize,
+    pub(crate) errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
