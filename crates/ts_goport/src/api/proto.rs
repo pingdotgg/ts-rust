@@ -1185,6 +1185,8 @@ json_struct!("api" ProjectFileChanges {
 pub struct SnapshotChanges {
     // ChangedProjects maps project handles to the file changes within that project.
     // Projects not listed here (and not in RemovedProjects) are unchanged.
+    // PORT: Go map order is random; the port writes insertion order. Go values
+    // are never nil pointers, so the map holds values.
     pub changed_projects: IndexMap<project::ID, ProjectFileChanges>,
     // RemovedProjects lists project handles that were present in the previous
     // snapshot but absent from the new one.
@@ -1196,10 +1198,6 @@ json_struct!("api" SnapshotChanges {
     removed_projects: "removedProjects" omitempty,
 });
 
-// Go v2 map marshal of `map[project.ID]*ProjectFileChanges`: an object with
-// the handles as names.
-// PORT: Go map order is random; the port writes insertion order. Go values
-// are never nil pointers, so the map holds values.
 // CreateSnapshotResponse is returned by createSnapshot.
 // Go: proto.go CreateSnapshotResponse (ts#64204; was UpdateSnapshotResponse)
 #[derive(Clone, Debug, Default, PartialEq)]
