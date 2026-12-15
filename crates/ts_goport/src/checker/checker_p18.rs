@@ -951,7 +951,7 @@ impl Checker {
         let deferred = self.find_deferred_symbol_links(symbol);
         let parent = deferred.parent();
         if parent.is_nil() {
-            // Go reads `deferred.parent().flags`: a symbol of another checker
+            // Go reads `deferred.parent.flags`: a symbol of another checker
             // has no links here.
             // Go loads `parent.flags` (offset 0): addr=0x0 (checker.go:16813).
             crate::core::go_nil_dereference_at(0x0);
@@ -1093,6 +1093,18 @@ impl Checker {
             crate::core::go_nil_dereference_at(0x4);
         }
         let (check_flags, flags) = (symbol.check_flags(), symbol.flags());
+        // PERF: each branch below starts with this read, and most calls end
+        // here. A symbol of another kind has the error type, also when its
+        // links have a type.
+        const TYPED: SymbolFlags = SymbolFlags(
+            (SymbolFlags::VALUE.0 | SymbolFlags::ALIAS.0) & !SymbolFlags::OBJECT_LITERAL.0,
+        );
+        if flags.intersects(TYPED) {
+            let t = self.value_symbol_links(symbol).resolved_type();
+            if t.is_some() {
+                return t;
+            }
+        }
         if check_flags.intersects(CheckFlags::DEFERRED_TYPE) {
             return self.get_type_of_symbol_with_deferred_type(symbol);
         }
