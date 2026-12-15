@@ -350,12 +350,15 @@ impl Checker {
         // resolution mode comes from `location` (`resolve_external_module`).
         // Not before all augmentations are merged: `declare module "a.vue"`
         // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
+        // And not after a later merge: `module` is what the symbol of the file
+        // was merged into, and a second lookup could go one merge too far.
         if import_attributes_type.is_nil()
-            && let Some(&(from, module)) =
+            && let Some(&(from, module, merges)) =
                 self.resolved_specifiers.get(&module_reference_expression)
             && from == location
+            && merges == self.merge_version
         {
-            return self.get_merged_symbol(module);
+            return module;
         }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
@@ -377,8 +380,10 @@ impl Checker {
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
             && self.globals_complete
         {
-            self.resolved_specifiers
-                .insert(module_reference_expression, (location, module));
+            self.resolved_specifiers.insert(
+                module_reference_expression,
+                (location, module, self.merge_version),
+            );
         }
         module
     }
@@ -588,7 +593,7 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             }
 
@@ -877,7 +882,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::File_0_is_not_a_module,
-                    args![rm.resolved_file_name],
+                    args![&rm.resolved_file_name],
                 );
             }
             return SymbolId::NIL;
@@ -910,7 +915,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::Invalid_module_name_in_augmentation_Module_0_resolves_to_an_untyped_module_at_1_which_cannot_be_augmented,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             } else {
                 self.error_on_implicit_any_module(
@@ -934,7 +939,7 @@ impl Checker {
                     self.error(
                         error_node,
                         diag::Output_file_0_has_not_been_built_from_source_file_1,
-                        args![redirect.output_dts, rm.resolved_file_name],
+                        args![&redirect.output_dts, &rm.resolved_file_name],
                     );
                     return SymbolId::NIL;
                 }
@@ -946,7 +951,7 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             } else {
                 let is_extensionless_relative_path_import =
@@ -1223,7 +1228,7 @@ impl Checker {
                 error_info,
                 error_node,
                 diag::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type,
-                args![module_reference, resolved_module.resolved_file_name],
+                args![module_reference, &resolved_module.resolved_file_name],
             ),
         );
     }

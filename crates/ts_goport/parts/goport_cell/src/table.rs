@@ -177,6 +177,10 @@ impl<V: Word> NameMap<V> {
     /// Puts `n` entries, each with another name, into a new map. It takes
     /// only the memory of these entries, so the next `set` of a new name
     /// copies them. The map can be the first `BYTES` of a larger object.
+    ///
+    /// # Panics
+    ///
+    /// When the map is not new.
     pub fn fill(self, heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) {
         let map = self.0;
         assert!(raw::load64(map, LEN) == 0, "the map is not new");
@@ -374,7 +378,7 @@ fn index_mask(cap: u32) -> u32 {
 
 /// The size of the index of a map with this room, for `Bump::block`.
 fn index_size(cap: u32) -> u32 {
-    let slot = if cap <= u32::from(u8::MAX) { 1 } else { 4 };
+    let slot = if cap < 256 { 1 } else { 4 };
     ((index_mask(cap) + 1) * slot / 8).trailing_zeros()
 }
 
@@ -385,7 +389,7 @@ fn index_size(cap: u32) -> u32 {
 #[inline(always)]
 fn number_at(index: u32, cap: u32, slot: u32) -> u32 {
     let slot = (slot & index_mask(cap)) as usize;
-    if cap <= u32::from(u8::MAX) {
+    if cap < 256 {
         raw::load8(index, slot).into()
     } else {
         raw::load32(index, slot * 4)
