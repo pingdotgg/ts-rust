@@ -10,6 +10,14 @@
 /// The identifier and case tables of `scanner_util.rs`, packed.
 pub static SCANNER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scanner.bin"));
 
+/// The tables of `locale/tables.rs` that parse a language tag, packed.
+pub static LOCALE_PARSE_TABLES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/locale_parse.bin"));
+
+/// The tables of `locale/tables.rs` that match a language tag, packed.
+pub static LOCALE_MATCH_TABLES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/locale_match.bin"));
+
 /// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
 pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
 
@@ -49,7 +57,7 @@ pub fn unpack(packed: &[u8]) -> String {
 }
 
 /// Reads the packed tables: what the writers of build.rs wrote (`write_int`,
-/// `write_ranges`, `write_text`).
+/// `write_ranges`, `write_rows`, `write_bytes`).
 pub struct Reader(pub &'static [u8]);
 
 impl Reader {
@@ -87,11 +95,27 @@ impl Reader {
             .collect()
     }
 
-    /// A text: its length and its bytes.
-    pub fn text(&mut self) -> &'static str {
+    /// The rows of a table of numbers: their number, and then the columns.
+    pub fn rows<const N: usize, T>(&mut self, row: impl FnMut([u16; N]) -> T) -> Vec<T> {
+        let mut rows = vec![[0; N]; self.int() as usize];
+        for column in 0..N {
+            for row in &mut rows {
+                row[column] = self.int() as u16;
+            }
+        }
+        rows.into_iter().map(row).collect()
+    }
+
+    /// Bytes, after their number.
+    pub fn bytes(&mut self) -> &'static [u8] {
         let len = self.int() as usize;
-        let (text, rest) = self.0.split_at(len);
+        let (bytes, rest) = self.0.split_at(len);
         self.0 = rest;
-        std::str::from_utf8(text).expect("a packed text is UTF-8")
+        bytes
+    }
+
+    /// A text, in the form of `bytes`.
+    pub fn text(&mut self) -> &'static str {
+        std::str::from_utf8(self.bytes()).expect("a packed text is UTF-8")
     }
 }

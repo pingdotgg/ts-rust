@@ -7,6 +7,8 @@
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `scanner.bin`: the tables of `src/scanner_util/identifier_tables.rs` and
 //!   `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `locale_parse.bin` and `locale_match.bin`: the tables of
+//!   `src/locale/tables.rs`, for `src/locale.rs`.
 //! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
 //!   `src/effect/rules/outdated_api_db.rs`.
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
@@ -31,6 +33,8 @@ mod identifier_tables;
 #[allow(dead_code)]
 #[path = "../../src/scanner_util/js_case_tables.rs"]
 mod js_case_tables;
+#[path = "../../src/locale/tables.rs"]
+mod locale_tables;
 #[allow(dead_code)]
 #[path = "../../src/gostd/unicode_tables.rs"]
 mod unicode_tables;
@@ -47,6 +51,7 @@ fn main() {
     pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
     pack_unicode_tables();
     pack_scanner_tables();
+    pack_locale_tables();
     pack_outdated_apis();
     pack_norm_tables();
     if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
@@ -192,6 +197,46 @@ fn pack_scanner_tables() {
     write_out("scanner.bin", &pack(&out));
 }
 
+fn pack_locale_tables() {
+    use locale_tables::*;
+    rerun_if_changed("locale/tables.rs");
+    let mut out = Vec::new();
+    for table in [LANG, SCRIPT, REGION_ISO, LANG_NO_INDEX, SUPPRESS_SCRIPT] {
+        write_bytes(&mut out, table);
+    }
+    write_rows(&mut out, ALIAS_MAP, |&(from, to)| [from, to]);
+    write_rows(&mut out, ALIAS_TYPES, |&kind| [kind as u16]);
+    write_rows(&mut out, M49, |&code| [code as u16]);
+    write_rows(&mut out, FROM_M49, |&code| [code]);
+    write_int(&mut out, VARIANT_INDEX.len());
+    for &(variant, index) in VARIANT_INDEX {
+        write_text(&mut out, variant);
+        write_int(&mut out, index);
+    }
+    write_out("locale_parse.bin", &pack(&out));
+
+    let mut out = Vec::new();
+    write_bytes(&mut out, REGION_INCLUSION);
+    write_bytes(&mut out, REGION_TO_GROUPS);
+    write_rows(&mut out, LIKELY_SCRIPT, |&(a, b)| [a, b]);
+    for table in [
+        LIKELY_LANG,
+        LIKELY_LANG_LIST,
+        LIKELY_REGION,
+        LIKELY_REGION_LIST,
+    ] {
+        write_rows(&mut out, table, |&(a, b, flags)| [a, b, flags.into()]);
+    }
+    write_rows(&mut out, LIKELY_REGION_GROUP, |&(a, b, c)| [a, b, c]);
+    write_rows(&mut out, MATCH_LANG, |&(a, b, distance, oneway)| {
+        [a, b, distance.into(), oneway.into()]
+    });
+    write_rows(&mut out, MATCH_SCRIPT, |&(a, b, c, d, distance)| {
+        [a, b, c.into(), d.into(), distance.into()]
+    });
+    write_out("locale_match.bin", &pack(&out));
+}
+
 /// The entries `(lo, hi, stride)` of a Go `RangeTable`.
 fn range_table(table: &RangeTable) -> impl Iterator<Item = (u32, u32, u32)> {
     let r16 = table.r16.iter();
@@ -271,10 +316,25 @@ fn write_signed(out: &mut Vec<u8>, n: i32) {
     write_int(out, n.unsigned_abs() << 1 | u32::from(n < 0));
 }
 
+/// Writes a table as `packed::Reader::rows` reads it.
+fn write_rows<T, const N: usize>(out: &mut Vec<u8>, table: &[T], row: impl Fn(&T) -> [u16; N]) {
+    write_int(out, table.len());
+    for column in 0..N {
+        for entry in table {
+            write_int(out, row(entry)[column]);
+        }
+    }
+}
+
 /// Writes a text as `packed::Reader::text` reads it.
 fn write_text(out: &mut Vec<u8>, text: &str) {
-    write_int(out, text.len());
-    out.extend(text.as_bytes());
+    write_bytes(out, text.as_bytes());
+}
+
+/// Writes bytes as `packed::Reader::bytes` reads them.
+fn write_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    write_int(out, bytes.len());
+    out.extend(bytes);
 }
 
 /// Writes sorted ranges (first, last) as `packed::Reader::ranges` reads them.
