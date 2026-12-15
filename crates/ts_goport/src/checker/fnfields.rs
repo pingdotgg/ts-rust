@@ -15,50 +15,6 @@ impl Checker {
         f(self, a, b)
     }
 
-    // PORT: takes the plain Go message. A caller that defers the "cannot
-    // find name" message calls the `resolve_name` field with a `NameNotFound`.
-    pub fn resolve_name(
-        &mut self,
-        location: Node,
-        name: impl Into<Name>,
-        meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
-        is_use: bool,
-        exclude_globals: bool,
-    ) -> SymbolId {
-        let f = self.resolve_name.clone();
-        f(
-            self,
-            location,
-            name.into(),
-            meaning,
-            name_not_found_message.map(NameNotFound::Message),
-            is_use,
-            exclude_globals,
-        )
-    }
-
-    pub fn resolve_name_for_symbol_suggestion(
-        &mut self,
-        location: Node,
-        name: impl Into<Name>,
-        meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
-        is_use: bool,
-        exclude_globals: bool,
-    ) -> SymbolId {
-        let f = self.resolve_name_for_symbol_suggestion.clone();
-        f(
-            self,
-            location,
-            name.into(),
-            meaning,
-            name_not_found_message.map(NameNotFound::Message),
-            is_use,
-            exclude_globals,
-        )
-    }
-
     pub fn get_global_es_symbol_type(&mut self) -> TypeId {
         let f = self.get_global_es_symbol_type.clone();
         f(self)

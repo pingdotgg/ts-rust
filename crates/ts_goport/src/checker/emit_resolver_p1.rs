@@ -44,7 +44,7 @@ goport_cell::heap_struct! {
 // PORT: Go `isValueAliasDeclaration` and `aliasMarkingVisitor` are method
 // values cached to avoid closure allocation. Here they are plain calls to
 // `is_value_alias_declaration_worker` and `alias_marking_visitor_worker`.
-// PORT: Go caches referenceResolver binder.ReferenceResolver; part 2 builds one per call in get_reference_resolver (it has no state when all hooks are set).
+// PORT: Go caches a `referenceResolver`. Here the checker is one (`binder::reference_resolver`).
 pub struct EmitResolver {
     /// Index of the owning checker in the program checker pool.
     pub checker_index: usize,
@@ -1004,7 +1004,7 @@ impl crate::printer::EmitResolver for EmitResolver {
 
     // Go: checker/emitresolver.go:590 EmitResolver.GetReferencedValueDeclarationUnsafe
     // PORT: see `requires_adding_implicit_undefined_unsafe`. Callers that
-    // hold the checker use `get_referenced_value_declaration_unsafe_worker`.
+    // hold the checker ask it.
     fn get_referenced_value_declaration_unsafe(&self, node: Node) -> Node {
         EmitResolver::get_referenced_value_declaration_unsafe(self, node)
     }
