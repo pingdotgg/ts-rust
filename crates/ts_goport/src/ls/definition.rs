@@ -158,9 +158,9 @@ impl LanguageService {
             let symbol = c.get_symbol_at_location_exported(get_declaration_name_for_keyword(node));
             let matches = symbol.is_some() && {
                 let root_symbols = c.get_root_symbols(symbol);
-                root_symbols.iter().any(|&root_symbol| {
-                    symbol_matches_signature(root_symbol, called_declaration)
-                })
+                root_symbols
+                    .iter()
+                    .any(|&root_symbol| symbol_matches_signature(root_symbol, called_declaration))
             };
             if matches {
                 if !is_constructor_declaration(called_declaration) {
@@ -699,17 +699,12 @@ pub fn is_jsx_constructor_like(node: Node) -> bool {
 // Go: ls/definition.go:450 symbolMatchesSignature
 // PORT: Go reads symbol fields without a checker; the symbol arena is the
 // first parameter, as for ast helpers that take a symbol.
-pub fn symbol_matches_signature(
-    symbol: SymbolId,
-    called_declaration: Node,
-) -> bool {
+pub fn symbol_matches_signature(symbol: SymbolId, called_declaration: Node) -> bool {
     if symbol.is_nil() || called_declaration.is_nil() {
         return false;
     }
     let called_symbol = called_declaration.symbol();
-    if symbol == called_symbol
-        || called_symbol.is_some() && symbol == called_symbol.parent()
-    {
+    if symbol == called_symbol || called_symbol.is_some() && symbol == called_symbol.parent() {
         return true;
     }
     let parent = called_declaration.parent();

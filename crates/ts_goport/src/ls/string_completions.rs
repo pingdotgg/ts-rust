@@ -214,9 +214,7 @@ impl LanguageService {
                 .types
                 .iter()
                 .map(|&t| {
-                    let Some(LiteralValue::String(value)) =
-                        t.as_literal_type().value()
-                    else {
+                    let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
                         panic!("interface conversion: interface {{}} is not string");
                     };
                     let name = escape_string(value, quote_char);
@@ -506,13 +504,9 @@ impl LanguageService {
                     .filter(|&t| {
                         // PORT: Go passes the `any` value; nil makes `hasValue`
                         // panic with this text.
-                        let value =
-                            t
-                                .as_literal_type()
-                                .value()
-                                .unwrap_or_else(|| {
-                                    crate::core::go_panic("Unsupported type: <nil>".to_string())
-                                });
+                        let value = t.as_literal_type().value().unwrap_or_else(|| {
+                            crate::core::go_panic("Unsupported type: <nil>".to_string())
+                        });
                         !tracker.has_value(value)
                     })
                     .collect();
@@ -726,8 +720,7 @@ fn from_unionable_literal_type(
                             .types
                             .into_iter()
                             .filter(|&t| {
-                                let Some(LiteralValue::String(value)) =
-                                    t.as_literal_type().value()
+                                let Some(LiteralValue::String(value)) = t.as_literal_type().value()
                                 else {
                                     panic!("interface conversion: interface {{}} is not string");
                                 };
@@ -1326,7 +1319,7 @@ fn get_ambient_module_completions(
 // Go: ls/string_completions.go:927 getAmbientModuleName
 // PORT: reading the symbol takes the symbol arena (as for Go `ast`
 // functions that take a symbol).
-fn get_ambient_module_name( symbol: SymbolId) -> String {
+fn get_ambient_module_name(symbol: SymbolId) -> String {
     let declaration = get_non_augmentation_declaration(symbol);
     if declaration.is_some() && is_module_with_string_literal_name(declaration) {
         return declaration.name().text().to_string();
@@ -2834,8 +2827,7 @@ impl LanguageService {
             }
         } else if let Some(types) = &completion.from_types {
             for &t in &types.types {
-                let Some(LiteralValue::String(value)) = t.as_literal_type().value()
-                else {
+                let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
                     panic!("interface conversion: interface {{}} is not string");
                 };
                 if value == name {

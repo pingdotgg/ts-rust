@@ -1029,12 +1029,8 @@ impl InlayHintState<'_> {
         pos: i32,
     ) -> Option<ParameterInfo> {
         let parameters = signature.parameters().to_vec();
-        let param_count = parameters.len() as i32
-            - if signature.has_rest_parameter() {
-                1
-            } else {
-                0
-            };
+        let param_count =
+            parameters.len() as i32 - if signature.has_rest_parameter() { 1 } else { 0 };
         if pos < param_count {
             let param = parameters[pos as usize];
             let param_id = get_parameter_declaration_identifier(param);
@@ -1061,10 +1057,7 @@ impl InlayHintState<'_> {
         let rest_type = self.checker.get_type_of_symbol_exported(rest_parameter);
         if self.checker.is_tuple_type(rest_type) {
             let target = rest_type.target();
-            let element_infos = target
-                .as_tuple_type()
-                .element_infos()
-                .to_vec();
+            let element_infos = target.as_tuple_type().element_infos().to_vec();
             let mut associated_names: Vec<Node> = Vec::with_capacity(element_infos.len());
             for element_info in &element_infos {
                 let labeled_element = element_info.labeled_declaration();
@@ -1221,7 +1214,7 @@ fn is_module_reference_type(c: &Checker, t: TypeId) -> bool {
 // Go: ls/inlay_hints.go:901 getParameterDeclarationIdentifier
 // PORT: symbols live in the checker arena, so it is a parameter (PORTING
 // "Names": functions that take a symbol get `symbols: &SymbolArena`).
-fn get_parameter_declaration_identifier( symbol: SymbolId) -> Node {
+fn get_parameter_declaration_identifier(symbol: SymbolId) -> Node {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()
         && is_parameter_declaration(value_declaration)

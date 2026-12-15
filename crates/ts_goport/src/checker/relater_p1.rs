@@ -286,11 +286,10 @@ impl PlainResultTable {
     }
 
     /// Doubles the slot count and puts every entry back.
-    // PERF: `zeroed_vec`, as the probe reads a slot before it writes one.
     #[cold]
     fn grow(&mut self) {
         let len = (self.slots.len() * 2).max(16);
-        let old = std::mem::replace(&mut self.slots, zeroed_vec(len).into_boxed_slice());
+        let old = std::mem::replace(&mut self.slots, empty_slots(len));
         for &entry in &*old {
             if entry != 0 {
                 self.insert_absent(entry);
@@ -308,6 +307,28 @@ impl PlainResultTable {
         }
         self.slots[i] = entry;
     }
+}
+
+/// `len` empty slots of a `PlainResultTable`.
+///
+/// PERF: prefault1. The probe reads a slot before it writes one, and
+/// `vec![0; len]` is calloc, where jemalloc does not write a fresh extent. A
+/// read first maps the huge zero page over its 2 MiB block. On Linux up to
+/// 6.12 (6.13: "Do not shatter hugezeropage on wp-fault") the first write
+/// splits it, and each 4 KiB page then takes a copy-on-write fault with a
+/// TLB shootdown to the other checker threads (zod MT: about 3,200 such
+/// faults per run). One store per 4 KiB page, and one on the last slot,
+/// makes the first touch a write. Linux only: it was measured only there,
+/// and wasm has no page faults.
+fn empty_slots(len: usize) -> Box<[u64]> {
+    let mut slots = vec![0_u64; len].into_boxed_slice();
+    if cfg!(target_os = "linux") && size_of_val(&*slots) >= 16 << 10 {
+        for i in (0..len).step_by(4096 / size_of::<u64>()).chain([len - 1]) {
+            // black_box: LLVM removes a plain store of 0 into calloc memory.
+            slots[i] = std::hint::black_box(0);
+        }
+    }
+    slots
 }
 
 // Go: checker/relater.go:98 Relation
@@ -692,9 +713,7 @@ impl Checker {
             && t.intersects(TypeFlags::NON_PRIMITIVE)
             && !(kind == RelationKind::StrictSubtype
                 && self.is_empty_anonymous_object_type(source)
-                && !source
-                    .object_flags()
-                    .intersects(ObjectFlags::FRESH_LITERAL))
+                && !source.object_flags().intersects(ObjectFlags::FRESH_LITERAL))
         {
             return true;
         }
@@ -751,12 +770,8 @@ impl Checker {
             return true;
         }
         if source_symbol.name() != target_symbol.name()
-            || !source_symbol
-                .flags()
-                .intersects(SymbolFlags::REGULAR_ENUM)
-            || !target_symbol
-                .flags()
-                .intersects(SymbolFlags::REGULAR_ENUM)
+            || !source_symbol.flags().intersects(SymbolFlags::REGULAR_ENUM)
+            || !target_symbol.flags().intersects(SymbolFlags::REGULAR_ENUM)
         {
             return false;
         }
@@ -778,17 +793,11 @@ impl Checker {
         let target_enum_type = self.get_type_of_symbol(target_symbol);
         let source_enum_type = self.get_type_of_symbol(source_symbol);
         for source_property in self.get_properties_of_type(source_enum_type) {
-            if source_property
-                .flags()
-                .intersects(SymbolFlags::ENUM_MEMBER)
-            {
-                let source_property_name = source_property.name();
+            if source_property.flags().intersects(SymbolFlags::ENUM_MEMBER) {
                 let target_property =
-                    self.get_property_of_type(target_enum_type, &source_property_name);
+                    self.get_property_of_type(target_enum_type, source_property.name());
                 if target_property.is_nil()
-                    || !target_property
-                        .flags()
-                        .intersects(SymbolFlags::ENUM_MEMBER)
+                    || !target_property.flags().intersects(SymbolFlags::ENUM_MEMBER)
                 {
                     if let Some(reporter) = error_reporter.as_mut() {
                         let property_string = self.symbol_to_string(source_property);
@@ -1278,11 +1287,10 @@ impl Checker {
     // Go: checker/relater.go:474 isOrHasGenericConditional
     pub fn is_or_has_generic_conditional(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::CONDITIONAL)
-            || (t.flags().intersects(TypeFlags::INTERSECTION)
-                && t
-                    .types()
-                    .iter()
-                    .any(|&t| self.is_or_has_generic_conditional(t)))
+            || t.flags().intersects(TypeFlags::INTERSECTION)
+                && t.types()
+                    .into_iter()
+                    .any(|t| self.is_or_has_generic_conditional(t))
     }
 
     // Go: checker/relater.go:478 elaborateDidYouMeanToCallOrConstruct
@@ -1548,16 +1556,12 @@ impl Checker {
             if target_prop.is_nil() {
                 target_prop = self.unknown_symbol;
             }
-            let target_is_optional = target_prop
-                .flags()
-                .intersects(SymbolFlags::OPTIONAL);
+            let target_is_optional = target_prop.flags().intersects(SymbolFlags::OPTIONAL);
             let mut source_prop = self.get_property_of_type(source, &prop_name);
             if source_prop.is_nil() {
                 source_prop = self.unknown_symbol;
             }
-            let source_is_optional = source_prop
-                .flags()
-                .intersects(SymbolFlags::OPTIONAL);
+            let source_is_optional = source_prop.flags().intersects(SymbolFlags::OPTIONAL);
             target_prop_type = self.remove_missing_type(target_prop_type, target_is_optional);
             source_prop_type = self
                 .remove_missing_type(source_prop_type, target_is_optional && source_is_optional);
@@ -1618,16 +1622,12 @@ impl Checker {
             && (target_prop.is_some() && !target_prop.declarations().is_empty()
                 || target_symbol.is_some() && !target_symbol.declarations().is_empty())
         {
-            let target_node =
-                if target_prop.is_some() && !target_prop.declarations().is_empty() {
-                    target_prop.declarations()[0]
-                } else {
-                    target_symbol.declarations()[0]
-                };
-            if property_name.is_empty()
-                || name_type
-                    .flags()
-                    .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
+            let target_node = if target_prop.is_some() && !target_prop.declarations().is_empty() {
+                target_prop.declarations()[0]
+            } else {
+                target_symbol.declarations()[0]
+            };
+            if property_name.is_empty() || name_type.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
             {
                 property_name = self.type_to_string(name_type);
             }
@@ -1720,7 +1720,7 @@ impl Checker {
         let return_expression = node.body();
         let source_return = self.get_return_type_of_signature(source_sig);
         let mut target_return_types: Vec<TypeId> = Vec::with_capacity(target_signatures.len());
-        for &sig in &target_signatures {
+        for sig in target_signatures {
             target_return_types.push(self.get_return_type_of_signature(sig));
         }
         let target_return = self.get_union_type(&target_return_types);
@@ -1793,39 +1793,31 @@ impl Checker {
     // A type is 'weak' if it is an object type with at least one optional property
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
-        let ty = t;
-        if ty.flags().intersects(TypeFlags::OBJECT) {
+        if t.flags().intersects(TypeFlags::OBJECT) {
             // PERF: a resolved type reads its members here; the rest is out
             // of line (with the switch on, the Go body of #64475).
-            let object_flags = ty.object_flags();
-            if !object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
+            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
                 return self.is_weak_unresolved_object_type(t);
             }
             // PERF: memberflags1. A resolved type keeps its answer in
-            // `ObjectFlags::WEAK_BITS`. The answer reads the properties, the
+            // `TypeId::is_weak`. The answer reads the properties, the
             // signatures, the index infos and each property's `OPTIONAL`
             // symbol flag. Each write of the properties, signatures or index
-            // infos clears the bits, and an in-place change of `OPTIONAL`
-            // (`merge_symbol`) sets `weak_bits_off`, so a stored answer is
-            // Go's answer on the current members. On a resolved type, Go's
-            // `resolveStructuredTypeMembers` does nothing, so a hit skips
-            // nothing else.
-            if object_flags.intersects(ObjectFlags::WEAK_COMPUTED) && !self.weak_bits_off {
-                return object_flags.intersects(ObjectFlags::IS_WEAK);
+            // infos clears `weak_known`, and an in-place change of
+            // `OPTIONAL` (`merge_symbol`) sets `weak_bits_off`, so a stored
+            // answer is Go's answer on the current members. On a resolved
+            // type, Go's `resolveStructuredTypeMembers` does nothing, so a
+            // hit skips nothing else.
+            if t.weak_known() && !self.weak_bits_off {
+                return t.is_weak();
             }
             return self.is_weak_resolved_object_type_stored(t);
         }
         if t.flags().intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = t.as_substitution_type().base_type();
-            return self.is_weak_type(base_type);
+            return self.is_weak_type(t.as_substitution_type().base_type());
         }
         if t.flags().intersects(TypeFlags::INTERSECTION) {
-            for i in 0..t.types().len() {
-                if !self.is_weak_type(self.type_at(t, i)) {
-                    return false;
-                }
-            }
-            return true;
+            return t.types().into_iter().all(|t| self.is_weak_type(t));
         }
         false
     }
@@ -1843,26 +1835,19 @@ impl Checker {
         self.is_weak_resolved_object_type(t)
     }
 
-    /// `is_weak_resolved_object_type`, and keep the answer in the type's
-    /// `ObjectFlags::WEAK_BITS` (unless `weak_bits_off` is set).
+    /// `is_weak_resolved_object_type`, and keep the answer in the type
+    /// (`TypeId::is_weak`), unless `weak_bits_off` is set.
     #[inline(never)]
-    fn is_weak_resolved_object_type_stored(&mut self, t: TypeId) -> bool {
+    fn is_weak_resolved_object_type_stored(&self, t: TypeId) -> bool {
         let weak = self.is_weak_resolved_object_type(t);
         if !self.weak_bits_off {
-            let ty = t;
-            ty.set_object_flags(ty.object_flags().without(ObjectFlags::WEAK_BITS)
-                | ObjectFlags::WEAK_COMPUTED
-                | if weak {
-                    ObjectFlags::IS_WEAK
-                } else {
-                    ObjectFlags::NONE
-                });
+            t.set_is_weak(weak);
+            t.set_weak_known(true);
         }
         weak
     }
 
     /// `is_weak_type` of a resolved object type.
-    // PORT: the resolved members are read in place, not copied.
     #[inline(always)]
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
         let resolved = t.as_structured_type();
@@ -1871,8 +1856,8 @@ impl Checker {
             && !resolved.properties().is_empty()
             && resolved
                 .properties()
-                .iter()
-                .all(|&p| p.flags().intersects(SymbolFlags::OPTIONAL))
+                .into_iter()
+                .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
     // Go: checker/relater.go:695 hasCommonProperties
@@ -1883,8 +1868,7 @@ impl Checker {
         is_comparing_jsx_attributes: bool,
     ) -> bool {
         for prop in self.get_properties_of_type(source) {
-            let name = prop.name();
-            if self.is_known_property(target, &name, is_comparing_jsx_attributes) {
+            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
                 return true;
             }
         }
@@ -1910,7 +1894,7 @@ impl Checker {
     pub fn is_known_property(
         &mut self,
         target_type: TypeId,
-        name: &Name,
+        name: Name,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
         if target_type.flags().intersects(TypeFlags::OBJECT) {
@@ -1921,23 +1905,19 @@ impl Checker {
                 .get_property_of_object_type_key(target_type, TableKey::Name(name))
                 .is_some()
                 || self
-                    .get_applicable_index_info_for_name(target_type, name)
+                    .get_applicable_index_info_for_name(target_type, &name)
                     .is_some()
-                || is_late_bound_name(name) && {
-                    let string_type = self.string_type;
-                    self.get_index_info_of_type(target_type, string_type)
+                || is_late_bound_name(&name)
+                    && self
+                        .get_index_info_of_type(target_type, self.string_type)
                         .is_some()
-                }
-                || is_comparing_jsx_attributes && is_hyphenated_jsx_name(name)
+                || is_comparing_jsx_attributes && is_hyphenated_jsx_name(&name)
             {
                 // For JSXAttributes, if the attribute has a hyphenated name, consider that the attribute to be known.
                 return true;
             }
         }
-        if target_type
-            .flags()
-            .intersects(TypeFlags::SUBSTITUTION)
-        {
+        if target_type.flags().intersects(TypeFlags::SUBSTITUTION) {
             let base_type = target_type.as_substitution_type().base_type();
             return self.is_known_property(base_type, name, is_comparing_jsx_attributes);
         }
@@ -1946,8 +1926,7 @@ impl Checker {
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
             && self.is_excess_property_check_target(target_type)
         {
-            for i in 0..target_type.types().len() {
-                let t = self.type_at(target_type, i);
+            for t in target_type.types() {
                 if self.is_known_property(t, name, is_comparing_jsx_attributes) {
                     return true;
                 }
@@ -1958,24 +1937,22 @@ impl Checker {
 
     // Go: checker/relater.go:747 isExcessPropertyCheckTarget
     pub fn is_excess_property_check_target(&self, t: TypeId) -> bool {
-        let ty = t;
-        ty.flags().intersects(TypeFlags::OBJECT)
-            && !ty
+        let flags = t.flags();
+        flags.intersects(TypeFlags::OBJECT)
+            && !t
                 .object_flags()
                 .intersects(ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES)
-            || ty.flags().intersects(TypeFlags::NON_PRIMITIVE)
-            || ty.flags().intersects(TypeFlags::SUBSTITUTION)
-                && self.is_excess_property_check_target(ty.as_substitution_type().base_type())
-            || ty.flags().intersects(TypeFlags::UNION)
-                && ty
-                    .types()
-                    .iter()
-                    .any(|&t| self.is_excess_property_check_target(t))
-            || ty.flags().intersects(TypeFlags::INTERSECTION)
-                && ty
-                    .types()
-                    .iter()
-                    .all(|&t| self.is_excess_property_check_target(t))
+            || flags.intersects(TypeFlags::NON_PRIMITIVE)
+            || flags.intersects(TypeFlags::SUBSTITUTION)
+                && self.is_excess_property_check_target(t.as_substitution_type().base_type())
+            || flags.intersects(TypeFlags::UNION)
+                && t.types()
+                    .into_iter()
+                    .any(|t| self.is_excess_property_check_target(t))
+            || flags.intersects(TypeFlags::INTERSECTION)
+                && t.types()
+                    .into_iter()
+                    .all(|t| self.is_excess_property_check_target(t))
     }
 
     // Go: checker/relater.go:766 isDeeplyNestedType
@@ -1994,20 +1971,20 @@ impl Checker {
         if stack.len() as i32 >= max_depth {
             let target = self.get_recursion_identity_target(t);
             if target.flags().intersects(TypeFlags::INTERSECTION) {
-                for i in 0..target.types().len() {
-                    if self.is_deeply_nested_type(self.type_at(target, i), stack, max_depth) {
+                for t in target.types() {
+                    if self.is_deeply_nested_type(t, stack, max_depth) {
                         return true;
                     }
                 }
             } else {
                 let identity = self.get_recursion_identity_from_target(target);
                 let mut count: i32 = 0;
-                let mut last_type_id = TypeId(0);
+                let mut last_type_id = 0;
                 for &t in stack {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = t;
+                        let id = t.id();
                         if id >= last_type_id {
                             count += 1;
                             if count >= max_depth {
@@ -2035,10 +2012,8 @@ impl Checker {
     // (`RecursionKey::new`) also gives `NONE`, and its entry runs the Go call.
     #[inline]
     pub fn stack_recursion_key(&self, t: TypeId) -> RecursionKey {
-        let ty = t;
-        if ty.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
-            || ty
-                .flags()
+        if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
+            || t.flags()
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::INDEXED_ACCESS)
         {
             return RecursionKey::NONE;
@@ -2074,9 +2049,9 @@ impl Checker {
             } else {
                 let target = self.get_recursion_identity_target(t);
                 if target.flags().intersects(TypeFlags::INTERSECTION) {
-                    for i in 0..target.types().len() {
+                    for t in target.types() {
                         if self.is_deeply_nested_type_with_ids(
-                            self.type_at(target, i),
+                            t,
                             RecursionKey::NONE,
                             stack,
                             ids,
@@ -2093,7 +2068,7 @@ impl Checker {
                 (identity, RecursionKey::new(Some(identity)))
             };
             let mut count: i32 = 0;
-            let mut last_type_id = TypeId(0);
+            let mut last_type_id = 0;
             for (&t, &entry_key) in stack.iter().zip(ids) {
                 let matching = if entry_key != RecursionKey::NONE {
                     entry_key == key
@@ -2103,7 +2078,7 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = t;
+                    let id = t.id();
                     if id >= last_type_id {
                         count += 1;
                         if count >= max_depth {
@@ -2167,8 +2142,8 @@ impl Checker {
     pub fn has_matching_recursion_identity(&mut self, t: TypeId, identity: RecursionId) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
-            for i in 0..target.types().len() {
-                if self.has_matching_recursion_identity(self.type_at(target, i), identity) {
+            for t in target.types() {
+                if self.has_matching_recursion_identity(t, identity) {
                     return true;
                 }
             }
@@ -2195,18 +2170,12 @@ impl Checker {
             let object_type = t.as_indexed_access_type().object_type();
             return self.get_recursion_identity_target(object_type);
         }
-        if t
-            .object_flags()
-            .contains(ObjectFlags::INSTANTIATED_MAPPED)
-        {
+        if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
             let target = self.get_modifiers_type_from_mapped_type(t);
             if target.is_some()
                 && (target.symbol().is_some()
                     || target.flags().intersects(TypeFlags::INTERSECTION)
-                        && target
-                            .types()
-                            .iter()
-                            .any(|&t| t.symbol().is_some()))
+                        && target.types().into_iter().any(|t| t.symbol().is_some()))
             {
                 return self.get_recursion_identity_target(target);
             }
@@ -2303,7 +2272,7 @@ impl Checker {
         if source_object_flags.intersects(ObjectFlags::REFERENCE | ObjectFlags::ANONYMOUS)
             && union_target.flags().intersects(TypeFlags::UNION)
         {
-            for *&target in union_target.types() {
+            for target in union_target.types() {
                 if target.flags().intersects(TypeFlags::OBJECT) {
                     let overlap_obj_flags = source_object_flags & target.object_flags();
                     if overlap_obj_flags.intersects(ObjectFlags::REFERENCE)
@@ -2311,14 +2280,12 @@ impl Checker {
                     {
                         return target;
                     }
-                    if overlap_obj_flags.intersects(ObjectFlags::ANONYMOUS) {
-                        if let (source_alias, Some(target_alias)) =
-                            (&source.alias(), &target.alias())
-                        {
-                            if source_alias.symbol == target_alias.symbol {
-                                return target;
-                            }
-                        }
+                    if overlap_obj_flags.intersects(ObjectFlags::ANONYMOUS)
+                        && source.alias().is_some()
+                        && target.alias().is_some()
+                        && source.alias().symbol() == target.alias().symbol()
+                    {
+                        return target;
                     }
                 }
             }

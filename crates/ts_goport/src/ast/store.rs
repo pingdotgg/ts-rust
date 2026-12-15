@@ -9348,17 +9348,10 @@ mod tests {
         let x = NodeFactory::for_file(file).new_identifier("x");
         freeze_file_store(file);
         crate::program::publish_parsed_files("/");
-        let data = NodeBindData {
-            added_flags: NodeFlags(NodeRecord::SOURCE_FILE_ROOT),
-            ..NodeBindData::default()
-        };
         let record = || &file_block(file).expect("a is published").records[slot_index(x)];
         let bits = record().bits();
         let bind = || {
-            bind_store_records(
-                file,
-                std::iter::once((slot_index(x), 0, Some(&data), FlowNodeId::NIL)),
-            )
+            bind_records(file).add_flags(slot_index(x), NodeFlags(NodeRecord::SOURCE_FILE_ROOT));
         };
         let payload = catch_unwind(AssertUnwindSafe(bind)).expect_err("the bind must panic");
         let message = payload
@@ -9409,11 +9402,11 @@ mod tests {
         let c_block = addr(cy);
         assert!(node_block_is_owned(cy));
         file_block(c_file).expect("c is published").records[slot_index(cy)].write_bind(
-            SymbolId(7),
+            SymbolId::of(7),
             NodeFlags::NONE,
             3,
         );
-        assert_eq!(frozen_store_symbol(cy), Some(SymbolId(7)));
+        assert_eq!(frozen_store_symbol(cy), Some(SymbolId::of(7)));
         assert_eq!(Arc::strong_count(&c), 1, "no pin holds the version");
         drop(c);
         assert!(node_block_is_owned(cy), "the block of a dead version waits");

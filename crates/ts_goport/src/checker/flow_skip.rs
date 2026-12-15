@@ -1483,10 +1483,8 @@ impl Checker {
                 if self.is_parameter_or_mutable_local_variable(symbol) {
                     // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2674)
                     // writes nothing when its function is marked already.
-                    let parent = find_ancestor(
-                        symbol.value_declaration(),
-                        is_function_or_source_file,
-                    );
+                    let parent =
+                        find_ancestor(symbol.value_declaration(), is_function_or_source_file);
                     if parent.is_some()
                         && !self.node_links.try_get(parent).is_some_and(|links| {
                             links.flags.intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
@@ -1517,11 +1515,7 @@ impl Checker {
                     return Some(false);
                 }
                 // isReadonlyAssignmentDeclaration checks expressions: not pure.
-                if symbol
-                    .declarations()
-                    .iter()
-                    .any(|&d| is_call_expression(d))
-                {
+                if symbol.declarations().iter().any(|&d| is_call_expression(d)) {
                     return None;
                 }
                 Some(self.is_readonly_symbol(symbol))
@@ -2359,6 +2353,45 @@ mod tests {
             .filter(|(t, e, _)| t == text && *e == end)
             .map(|(_, _, skipped)| *skipped)
             .collect()
+    }
+
+    /// A flow node that the checker made is in no file. The test refuses it
+    /// and does not take it for a node of the hot file, also while there is
+    /// no hot file.
+    #[test]
+    fn synthetic_flow_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!(
+            "ts_goport_flowskip_synthetic_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            r#"{ "compilerOptions": { "types": [] }, "files": ["a.ts"] }"#,
+        )
+        .unwrap();
+        let config = dir.join("tsconfig.json");
+        let program = crate::program::try_load_version(&config.to_string_lossy(), |_| {})
+            .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let scope = crate::core::enter_program(Some(program));
+        let file = program
+            .source_files()
+            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .expect("a.ts is not in the program")
+            .root;
+        let (result, files) = crate::program::with_type_checker_for_file(file, move |checker| {
+            checker.flow_skip.build_steps = 0;
+            let flow =
+                checker.new_synthetic_flow_node(FlowFlags::START, Node::NIL, FlowNodeId::NIL);
+            let result = checker.flow_skip_test(file, checker.any_type, file, flow);
+            (result, checker.flow_skip.files.len())
+        });
+        drop(scope);
+        crate::program::release_program(program);
+        assert_eq!(result, None);
+        assert_eq!(files, 0);
     }
 
     /// Plain walks through conditions on other names are skipped, and

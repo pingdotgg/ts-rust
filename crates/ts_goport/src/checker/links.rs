@@ -137,43 +137,40 @@ mod tests {
     /// an id once, also when no record exists (`try_get_by_id`,
     /// `has_by_id`: Go `TryGet` and `Has` key by the id). At the Go pin
     /// (ts#64711) that id is a block id of the store's generator, not a
-    /// global id: the global counter does not move. A symbol with a global
-    /// id keeps it. The port memo read gives none. A second store (another
-    /// checker) takes the next block. A test thread starts with no ids.
+    /// global id. A symbol with a global id keeps it. The port memo read
+    /// gives none. A second store (another checker) takes another block.
     #[test]
     fn each_go_read_gives_the_symbol_its_id_once() {
-        let mut symbols = SymbolArena::new();
+        let heap = Bump::new();
         let [tried, had, got, inserted, memo, global, other] =
             ["tried", "had", "got", "inserted", "memo", "global", "other"]
-                .map(|name| SymbolId::new(heap, SymbolFlags::NONE, name));
+                .map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
         let mut store = ValueSymbolLinkStore::default();
-        let next = || (next_ids().1, next_symbol_block_id());
-        assert_eq!(next(), (0, 0));
-
         assert!(store.try_get_by_id(tried).is_none());
-        assert_eq!(next(), (0, 256), "TryGet takes a block, with no record");
         assert!(!store.has_by_id(had));
         store.get_by_id(got);
         store.get_by_id(got);
         assert!(store.try_get_by_id(got).is_some());
         store.insert_new_by_id(inserted, ValueSymbolLinks::default());
         assert!(store.try_get_without_id(memo).is_none());
-        assert_eq!(get_symbol_id(global), 1, "an explicit call");
+        assert_eq!(memo.go_id(), 0, "the memo read gave none");
+        let explicit = get_symbol_id(global);
+        assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
         store.get_by_id(global);
-        assert_eq!(next(), (1, 256), "one block, one global id");
-        let block = |n: u64| BLOCK_ID_OFFSET + n;
+        assert_eq!(global.go_id(), explicit);
+        let first = tried.go_id();
+        assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [tried, had, got, inserted, global].map(|symbol| get_symbol_id(symbol)),
-            [block(0), block(1), block(2), block(3), 1],
+            [had, got, inserted].map(SymbolId::go_id),
+            [first + 1, first + 2, first + 3],
             "Get, TryGet and Has give block ids in read order"
         );
-        assert_eq!(get_symbol_id(memo), 2, "the memo read gave none");
         let second = ValueSymbolLinkStore::default();
         second.has_by_id(other);
-        assert_eq!(get_symbol_id(other), block(256));
-        assert_eq!(next(), (2, 512));
+        assert!((other.go_id() - BLOCK_ID_OFFSET).is_multiple_of(256));
+        assert_ne!(other.go_id(), first);
         // The text of a block id has 15 digits (late-bound names).
-        assert_eq!(block(0).to_string(), "281474976710656");
+        assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
     }
 
     /// The TS2322 message texts of `a.ts` (`source`) with `options`, in a

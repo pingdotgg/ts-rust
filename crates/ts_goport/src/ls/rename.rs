@@ -274,11 +274,7 @@ impl<P: ProgramView> LanguageService<P> {
                 let typ = get_contextual_type_from_parent_or_ancestor_type_node(node, ch);
                 if typ.is_some()
                     && (typ.is_string_literal()
-                        || (typ.is_union()
-                            && typ
-                                .types()
-                                .iter()
-                                .all(|&t| t.is_string_literal())))
+                        || (typ.is_union() && typ.types().iter().all(|&t| t.is_string_literal())))
                 {
                     return (
                         get_rename_info_success(node, source_file, node.text(), &self.converters),
@@ -310,13 +306,7 @@ impl<P: ProgramView> LanguageService<P> {
                 .allow_rename_of_import_path
                 .is_true()
             {
-                return self.get_rename_info_for_module(
-                    ctx,
-                    new_name,
-                    node,
-                    source_file,
-                    symbol,
-                );
+                return self.get_rename_info_for_module(ctx, new_name, node, source_file, symbol);
             }
             return (RenameInfo::default(), false);
         }
@@ -688,9 +678,7 @@ impl<P: ProgramView> LanguageService<P> {
                 } else {
                     ch.get_symbol_at_location_exported(original_node)
                 };
-                if original_symbol.is_some()
-                    && original_symbol.declarations().contains(&parent)
-                {
+                if original_symbol.is_some() && original_symbol.declarations().contains(&parent) {
                     return format!("{name} as {new_text}");
                 }
                 return new_text.to_string();

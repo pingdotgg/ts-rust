@@ -377,7 +377,7 @@ fn get_umd_symbol(token: Node, ch: &mut Checker) -> SymbolId {
 
 // Go: ls/codeactions_importfixes.go:297 isUMDExportSymbol
 // PORT: Go reads the symbol through its pointer; here through the arena.
-fn is_umd_export_symbol( symbol: SymbolId) -> bool {
+fn is_umd_export_symbol(symbol: SymbolId) -> bool {
     symbol.is_some()
         && !symbol.declarations().is_empty()
         && symbol.declarations()[0].is_some()
@@ -585,9 +585,7 @@ fn needs_jsx_namespace_fix(jsx_namespace: &str, symbol_token: Node, ch: &mut Che
         .iter()
         .any(|&d| is_type_only_import_or_export_declaration(d))
     {
-        return !namespace_symbol
-            .flags()
-            .intersects(SymbolFlags::VALUE);
+        return !namespace_symbol.flags().intersects(SymbolFlags::VALUE);
     }
     false
 }

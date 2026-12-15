@@ -1216,10 +1216,10 @@ impl Checker {
         ) = {
             let resolved = self.resolve_declared_members(source);
             (
-                resolved.declared_members,
-                resolved.declared_call_signatures.clone(),
-                resolved.declared_construct_signatures.clone(),
-                resolved.declared_index_infos.clone(),
+                resolved.declared_members(),
+                resolved.declared_call_signatures(),
+                resolved.declared_construct_signatures(),
+                resolved.declared_index_infos(),
             )
         };
         if type_parameters == type_arguments {

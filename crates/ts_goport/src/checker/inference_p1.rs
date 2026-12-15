@@ -921,7 +921,7 @@ impl Checker {
             }
         } else if target_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let template_literal = target.as_template_literal_type().clone();
-            self.infer_to_template_literal_type(n, source, &template_literal);
+            self.infer_to_template_literal_type(n, source, *&template_literal);
         } else {
             source = self.get_reduced_type(source);
             if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {

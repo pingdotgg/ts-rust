@@ -1329,9 +1329,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         if (is_variable_declaration(node)
             || (is_property_declaration(node)
                 && has_syntactic_modifier(node, ModifierFlags::STATIC | ModifierFlags::READONLY)))
-            && t
-                .flags()
-                .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
+            && t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
         {
             return NodeBuilderFlags::ALLOW_UNIQUE_ES_SYMBOL_TYPE;
         }
@@ -1673,10 +1671,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         if type_node.is_nil() {
             return Node::NIL;
         }
-        if is_type_reference_node(type_node)
-            && t
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
+        if is_type_reference_node(type_node) && t.object_flags().intersects(ObjectFlags::REFERENCE)
         {
             let type_args = self.checker.get_type_arguments_exported(t);
             let node_type_args = type_node.type_arguments();
@@ -1698,10 +1693,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         // Convert import type references (e.g. import("./path").Name) to simple type references
         // and collect symbols that need to be imported
         let (reference_type_node, importable_symbols) =
-            autoimport::try_get_auto_importable_reference_from_type_node(
-                type_node,
-                &id_to_symbol,
-            );
+            autoimport::try_get_auto_importable_reference_from_type_node(type_node, &id_to_symbol);
         if reference_type_node.is_some() {
             type_node = reference_type_node;
             self.symbols_to_import.extend(importable_symbols);
@@ -1726,10 +1718,7 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
         return type_args.len() as i32;
     }
     let (type_params, local_type_params) = {
-        let interface_type = target
-            .data()
-            .as_interface_type()
-            .expect("interface type");
+        let interface_type = target.data().as_interface_type().expect("interface type");
         (
             interface_type.type_parameters().to_vec(),
             interface_type.local_type_parameters().to_vec(),

@@ -1392,10 +1392,7 @@ impl LanguageService {
         let switch_type = c.get_type_at_location(case_block.parent().expression());
         if switch_type.is_some()
             && switch_type.is_union()
-            && switch_type
-                .types()
-                .iter()
-                .all(|&t| is_literal(&*c, t))
+            && switch_type.types().iter().all(|&t| is_literal(&*c, t))
         {
             // Collect constant values in existing clauses.
             let mut tracker = new_case_clause_tracker(c, &clauses);
@@ -1475,13 +1472,9 @@ impl LanguageService {
                     // Literals
                     // PORT: Go passes a nil value to `hasValue`, which panics
                     // with "Unsupported type"; a non-enum literal always has one.
-                    let value = t
-                        .as_literal_type()
-                        .value()
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            crate::core::go_panic("Unsupported type: <nil>".to_string())
-                        });
+                    let value = t.as_literal_type().value().cloned().unwrap_or_else(|| {
+                        crate::core::go_panic("Unsupported type: <nil>".to_string())
+                    });
                     if !tracker.has_value(&value) {
                         match value {
                             LiteralValue::PseudoBigInt(mut v) => {

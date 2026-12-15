@@ -1060,10 +1060,7 @@ impl LanguageService {
             } else {
                 match parameter_list.last() {
                     Some(&last) => {
-                        last.is_some()
-                            && last
-                                .check_flags()
-                                .intersects(CheckFlags::REST_PARAMETER)
+                        last.is_some() && last.check_flags().intersects(CheckFlags::REST_PARAMETER)
                     }
                     None => false,
                 }
@@ -1951,7 +1948,7 @@ pub fn try_get_parameter_info(
 
 // Go: ls/signaturehelp.go:1309 chooseBetterSymbol
 // PORT: symbol data lives in the checker arena, so the arena is the first parameter.
-pub fn choose_better_symbol( s: SymbolId) -> SymbolId {
+pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
     if s.name().as_str() == INTERNAL_SYMBOL_NAME_TYPE {
         for &d in s.declarations().iter() {
             if is_function_type_node(d) && can_have_symbol(d.parent()) {

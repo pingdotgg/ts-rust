@@ -1250,12 +1250,8 @@ impl LanguageService {
         let mut literals: Vec<LiteralValue> = Vec::new();
         if is_literal_expected {
             let mut types: Vec<TypeId> = Vec::new();
-            if contextual_type_or_constraint.is_some()
-                && contextual_type_or_constraint.is_union()
-            {
-                types = contextual_type_or_constraint
-                    .types()
-                    .to_vec();
+            if contextual_type_or_constraint.is_some() && contextual_type_or_constraint.is_union() {
+                types = contextual_type_or_constraint.types().to_vec();
             } else if contextual_type_or_constraint.is_some() {
                 types = vec![contextual_type_or_constraint];
             }
@@ -1424,8 +1420,7 @@ impl GetCompletionDataState<'_> {
             }
             let mut first_accessible_symbol_id: u64 = 0;
             if first_accessible_symbol.is_some() {
-                first_accessible_symbol_id =
-                    get_symbol_id(first_accessible_symbol);
+                first_accessible_symbol_id = get_symbol_id(first_accessible_symbol);
             }
             if first_accessible_symbol_id != 0
                 && self
@@ -1632,14 +1627,11 @@ impl GetCompletionDataState<'_> {
                     // If the module is merged with a value, we must get the type of the class and add its properties (for inherited static methods).
                     if !is_type_location
                         && !self.inside_js_doc_tag_type_expression
-                        && symbol
-                            .declarations()
-                            .iter()
-                            .any(|decl| {
-                                decl.kind() != SyntaxKind::SourceFile
-                                    && decl.kind() != SyntaxKind::ModuleDeclaration
-                                    && decl.kind() != SyntaxKind::EnumDeclaration
-                            })
+                        && symbol.declarations().iter().any(|decl| {
+                            decl.kind() != SyntaxKind::SourceFile
+                                && decl.kind() != SyntaxKind::ModuleDeclaration
+                                && decl.kind() != SyntaxKind::EnumDeclaration
+                        })
                     {
                         let symbol_type = self
                             .type_checker
@@ -1927,10 +1919,7 @@ impl GetCompletionDataState<'_> {
                         SORT_TEXT_MEMBER_DECLARED_BY_SPREAD_ASSIGNMENT.to_string(),
                     );
                 }
-                if member
-                    .flags()
-                    .intersects(SymbolFlags::OPTIONAL)
-                {
+                if member.flags().intersects(SymbolFlags::OPTIONAL) {
                     if !self.symbol_to_sort_text_map.contains_key(&symbol_id) {
                         self.symbol_to_sort_text_map
                             .insert(symbol_id, SORT_TEXT_OPTIONAL_MEMBER.to_string());
@@ -2251,9 +2240,7 @@ impl GetCompletionDataState<'_> {
         // PORT: Go map order is random; the table keeps insertion order.
         for (name, symbol) in locals_container.locals().iter() {
             self.symbols.push(symbol);
-            if local_exports.get(&name)
-                .is_some()
-            {
+            if local_exports.get(&name).is_some() {
                 let symbol_id = get_symbol_id(symbol);
                 self.symbol_to_sort_text_map
                     .insert(symbol_id, SORT_TEXT_OPTIONAL_MEMBER.to_string());
@@ -2440,18 +2427,13 @@ impl GetCompletionDataState<'_> {
         // Set sort texts.
         for symbol in filtered_symbols {
             let symbol_id = get_symbol_id(symbol);
-            if spread_member_names
-                .contains(symbol_name(symbol).as_str())
-            {
+            if spread_member_names.contains(symbol_name(symbol).as_str()) {
                 self.symbol_to_sort_text_map.insert(
                     symbol_id,
                     SORT_TEXT_MEMBER_DECLARED_BY_SPREAD_ASSIGNMENT.to_string(),
                 );
             }
-            if symbol
-                .flags()
-                .intersects(SymbolFlags::OPTIONAL)
-            {
+            if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
                 if !self.symbol_to_sort_text_map.contains_key(&symbol_id) {
                     self.symbol_to_sort_text_map
                         .insert(symbol_id, SORT_TEXT_OPTIONAL_MEMBER.to_string());
@@ -2560,11 +2542,7 @@ impl GetCompletionDataState<'_> {
                 self.symbol_to_sort_text_map
                     .insert(symbol_id, SORT_TEXT_GLOBALS_OR_KEYWORDS.to_string());
             }
-            if type_only_alias_needs_promotion
-                && !symbol
-                    .flags()
-                    .intersects(SymbolFlags::VALUE)
-            {
+            if type_only_alias_needs_promotion && !symbol.flags().intersects(SymbolFlags::VALUE) {
                 // Go: core.Find
                 let type_only_alias_declaration = symbol
                     .declarations()

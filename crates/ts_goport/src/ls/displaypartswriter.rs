@@ -101,8 +101,7 @@ impl DisplayPartsWriter {
     pub fn get_runs(&self, c: &Checker) -> Vec<lsproto::VSClassifiedTextRun> {
         let mut runs = self.runs.clone();
         for &(index, symbol) in &self.symbol_runs {
-            runs[index].classification_type_name =
-                classification_for_symbol(symbol).0.to_string();
+            runs[index].classification_type_name = classification_for_symbol(symbol).0.to_string();
         }
         runs
     }
@@ -266,9 +265,7 @@ impl EmitTextWriter for DisplayPartsWriter {
 // Matches the Strada translation chain: displayPartKind() → GetClassificationName().
 // PORT: Go reads the symbol through its pointer; `symbols` is the arena that
 // holds it (the checker's).
-pub fn classification_for_symbol(
-    symbol: SymbolId,
-) -> lsproto::ClassificationTypeName {
+pub fn classification_for_symbol(symbol: SymbolId) -> lsproto::ClassificationTypeName {
     if symbol.is_nil() {
         return lsproto::ClassificationTypeName::TEXT;
     }
@@ -311,7 +308,7 @@ pub fn classification_for_symbol(
 
 // Go: ls/displaypartswriter.go:211 isFirstDeclarationOfSymbolParameter
 // isFirstDeclarationOfSymbolParameter checks if the symbol's first declaration is a parameter.
-pub fn is_first_declaration_of_symbol_parameter( symbol: SymbolId) -> bool {
+pub fn is_first_declaration_of_symbol_parameter(symbol: SymbolId) -> bool {
     let declarations = &symbol.declarations();
     if declarations.is_empty() {
         return false;

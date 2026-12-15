@@ -203,11 +203,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     }
 
     // Go: core.FirstOrNil(symbol.Declarations)
-    let declaration = symbol
-        .declarations()
-        .first()
-        .copied()
-        .unwrap_or(Node::NIL);
+    let declaration = symbol.declarations().first().copied().unwrap_or(Node::NIL);
     if declaration.is_nil() {
         return None;
     }

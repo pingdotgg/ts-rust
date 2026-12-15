@@ -1082,9 +1082,7 @@ impl QuickInfoWriter<'_> {
     // Go: ls/hover.go:661 writeSymbol (closure)
     fn write_symbol(&mut self, symbol: SymbolId) {
         // Recursively write all meanings of alias
-        if symbol.flags().intersects(SymbolFlags::ALIAS)
-            && self.visited_aliases.insert(symbol)
-        {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) && self.visited_aliases.insert(symbol) {
             let aliased_symbol = self.c.get_aliased_symbol(symbol);
             if aliased_symbol != self.c.get_unknown_symbol() {
                 self.alias_level += 1;
@@ -1130,10 +1128,7 @@ impl QuickInfoWriter<'_> {
         let node = self.node;
         if flags.intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY | SymbolFlags::ACCESSOR) {
             self.write_new_line();
-            if !symbol
-                .check_flags()
-                .intersects(CheckFlags::INDEX_SYMBOL)
-            {
+            if !symbol.check_flags().intersects(CheckFlags::INDEX_SYMBOL) {
                 if flags.intersects(SymbolFlags::PROPERTY) {
                     self.dpw.borrow_mut().write_punctuation("(");
                     self.dpw.borrow_mut().write("property");
@@ -1168,9 +1163,7 @@ impl QuickInfoWriter<'_> {
                 let symbol_parent = symbol.parent();
                 if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     && symbol_parent.is_some()
-                    && symbol_parent
-                        .flags()
-                        .intersects(SymbolFlags::MODULE)
+                    && symbol_parent.flags().intersects(SymbolFlags::MODULE)
                 {
                     self.dpw.borrow_mut().write("exports");
                 } else {
@@ -1204,9 +1197,7 @@ impl QuickInfoWriter<'_> {
                 // PORT: Go also tests `vc != nil`; vc is never nil here.
                 let t_symbol = t.symbol();
                 if t_symbol.is_some()
-                    && t_symbol
-                        .flags()
-                        .intersects(SymbolFlags::TYPE_PARAMETER)
+                    && t_symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER)
                     && self
                         .c
                         .get_constraint_of_type_parameter_exported(t)
@@ -1238,11 +1229,7 @@ impl QuickInfoWriter<'_> {
             let declaration = if value_declaration.is_some() {
                 value_declaration
             } else {
-                symbol
-                    .declarations()
-                    .first()
-                    .copied()
-                    .unwrap_or(Node::NIL)
+                symbol.declarations().first().copied().unwrap_or(Node::NIL)
             };
             self.set_declaration(declaration);
         }
@@ -1319,10 +1306,8 @@ impl QuickInfoWriter<'_> {
                 } else {
                     self.write_new_line();
                     if flags.intersects(SymbolFlags::CLASS) {
-                        let class_expression = get_declaration_of_kind(
-                            symbol,
-                            SyntaxKind::ClassExpression,
-                        );
+                        let class_expression =
+                            get_declaration_of_kind(symbol, SyntaxKind::ClassExpression);
                         if class_expression.is_some() {
                             // Local class expression: show "(local class)" prefix
                             self.dpw.borrow_mut().write_punctuation("(");
@@ -1477,8 +1462,7 @@ impl QuickInfoWriter<'_> {
                 }
             } else {
                 // Method/function type parameter
-                let decl =
-                    get_declaration_of_kind(symbol, SyntaxKind::TypeParameter);
+                let decl = get_declaration_of_kind(symbol, SyntaxKind::TypeParameter);
                 if decl.is_some() && decl.parent().is_some() {
                     let declaration = decl.parent();
                     if is_function_like(declaration) {
@@ -1696,8 +1680,7 @@ pub fn get_signatures_at_location(
     let type_of_symbol = c.get_type_of_symbol_exported(symbol);
     let t = c.remove_missing_or_undefined_type_exported(type_of_symbol);
     let signatures = c.get_signatures_of_type_exported(t, kind);
-    if signatures.len() > 1
-        || signatures.len() == 1 && !signatures[0].type_parameters().is_empty()
+    if signatures.len() > 1 || signatures.len() == 1 && !signatures[0].type_parameters().is_empty()
     {
         let call_node = get_call_or_new_expression(node);
         if call_node.is_some() {

@@ -173,7 +173,6 @@ fn try_get_module_name_from_ambient_module(
             continue;
         }
 
-        let symbols = checker.symbols();
         let sym = possible_container.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if sym.is_nil() {
             continue;

@@ -92,9 +92,7 @@ impl<'a> MissingMemberFixer<'a> {
         let quote_preference = lsutil::get_quote_preference(source_file, &self.preferences);
         let ambient = enclosing_declaration.flags().intersects(NodeFlags::AMBIENT);
         let signature_only = ambient || abstract_;
-        let optional = symbol
-            .flags()
-            .intersects(SymbolFlags::OPTIONAL);
+        let optional = symbol.flags().intersects(SymbolFlags::OPTIONAL);
         let mut kind = SyntaxKind::PropertySignature;
         if declaration.is_some() {
             kind = declaration.kind();
@@ -783,10 +781,7 @@ impl<'a> MissingMemberFixer<'a> {
         };
 
         let (imported_type_node, symbols) =
-            autoimport::try_get_auto_importable_reference_from_type_node(
-                type_node,
-                id_to_symbol,
-            );
+            autoimport::try_get_auto_importable_reference_from_type_node(type_node, id_to_symbol);
         if imported_type_node.is_some() {
             for symbol in symbols {
                 let export_symbol = Self::get_exported_symbol(self.type_checker, symbol);
@@ -969,11 +964,7 @@ fn create_declaration_name(
     symbol: SymbolId,
     declaration: Node,
 ) -> Node {
-    if symbol.is_some()
-        && symbol
-            .check_flags()
-            .intersects(CheckFlags::MAPPED)
-    {
+    if symbol.is_some() && symbol.check_flags().intersects(CheckFlags::MAPPED) {
         let name_type = type_checker.get_name_type_of_symbol(symbol);
         if name_type.is_some() && type_checker.is_type_usable_as_property_name_exported(name_type) {
             return factory

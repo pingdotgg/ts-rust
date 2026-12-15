@@ -1,10 +1,7 @@
 //! Port of Go `ls/lsutil/symbol_display.go`.
 //!
-//! PORT: Go passes a `*checker.Checker` that may be nil and reads symbol
-//! fields through the symbol pointer. Rust reads them from an arena, so the
-//! checker parameter is `TypeChecker`: a checker (its arena is
-//! `Checker.symbols`), or a nil checker with the arena that holds the
-//! caller's symbols.
+//! PORT: Go passes a `*checker.Checker` that may be nil. Here it is an
+//! `Option<&mut Checker>`.
 
 use crate::ls::lsutil::prelude::*;
 
@@ -235,67 +232,21 @@ pub const FILE_EXTENSION_KIND_MODIFIERS: ScriptElementKindModifier = ScriptEleme
     .union(ScriptElementKindModifier::CTS)
     .union(ScriptElementKindModifier::CJS);
 
-/// Go `typeChecker *checker.Checker` in this file, which can be nil.
-// PORT: see the module comment. `Nil` carries the arena that Go's symbol
-// pointers read. The autoimport extractor passes its checker's arena: its
-// symbols can be checker symbols (for example a merged module augmentation),
-// which the program's binder arena does not hold.
-pub enum TypeChecker<'a> {
-    Checker(&'a mut Checker),
-    Nil(&'a SymbolArena),
-    /// Nil, with the current program's binder symbols
-    /// (`program::bound_symbols`), which the guard holds.
-    Bound(crate::program::BoundSymbols),
-}
-
-/// Go `typeChecker` that is a checker or nil. Nil reads the current
-/// program's binder arena (`program::bound_symbols`).
-impl<'a> From<Option<&'a mut Checker>> for TypeChecker<'a> {
-    fn from(type_checker: Option<&'a mut Checker>) -> Self {
-        match type_checker {
-            Some(c) => TypeChecker::Checker(c),
-            None => TypeChecker::Bound(crate::program::bound_symbols()),
-        }
-    }
-}
-
-impl TypeChecker<'_> {
-    /// The arena that holds the symbols Go reads through its pointers.
-    fn symbols(&self) -> &SymbolArena {
-        match self {
-            TypeChecker::Checker(c) => &c.symbols,
-            TypeChecker::Nil(symbols) => *symbols,
-            TypeChecker::Bound(symbols) => &**symbols,
-        }
-    }
-
-    /// Go `typeChecker`: `None` is nil.
-    fn checker(&mut self) -> Option<&mut Checker> {
-        match self {
-            TypeChecker::Checker(c) => Some(&mut **c),
-            TypeChecker::Nil(_) | TypeChecker::Bound(_) => None,
-        }
-    }
-}
-
 // Go: ls/lsutil/symbol_display.go:162 GetSymbolKind
-pub fn get_symbol_kind<'a>(
-    type_checker: impl Into<TypeChecker<'a>>,
+pub fn get_symbol_kind(
+    type_checker: Option<&mut Checker>,
     symbol: SymbolId,
     location: Node,
 ) -> ScriptElementKind {
-    let mut type_checker = type_checker.into();
     let result = get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
-        &mut type_checker,
+        type_checker,
         symbol,
         location,
     );
     if result != ScriptElementKind::UNKNOWN {
         return result;
     }
-    let symbols = type_checker.symbols();
-    let flags = symbol
-        .combined_local_and_export_symbol_flags();
+    let flags = symbol.combined_local_and_export_symbol_flags();
     if flags.intersects(SymbolFlags::CLASS) {
         let decl = get_declaration_of_kind(symbol, SyntaxKind::ClassExpression);
         if decl.is_some() {
@@ -330,11 +281,11 @@ pub fn get_symbol_kind<'a>(
 
 // Go: ls/lsutil/symbol_display.go:200 getSymbolKindOfConstructorPropertyMethodAccessorFunctionOrVar
 fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
-    type_checker: &mut TypeChecker<'_>,
+    mut type_checker: Option<&mut Checker>,
     symbol: SymbolId,
     location: Node,
 ) -> ScriptElementKind {
-    let roots: Vec<SymbolId> = match type_checker.checker() {
+    let roots: Vec<SymbolId> = match type_checker.as_deref_mut() {
         Some(c) => c.get_root_symbols(symbol),
         None => vec![symbol],
     };
@@ -342,10 +293,8 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
     // If this is a method from a mapped type, leave as a method so long as it still has a call signature, as opposed to e.g.
     // `{ [K in keyof I]: number }`.
     if roots.len() == 1
-        && roots[0]
-            .flags()
-            .intersects(SymbolFlags::METHOD)
-        && match type_checker.checker() {
+        && roots[0].flags().intersects(SymbolFlags::METHOD)
+        && match type_checker.as_deref_mut() {
             None => true,
             Some(c) => {
                 let t = c.get_type_of_symbol_at_location(symbol, location);
@@ -357,7 +306,7 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
         return ScriptElementKind::MEMBER_FUNCTION_ELEMENT;
     }
 
-    if let Some(c) = type_checker.checker() {
+    if let Some(c) = type_checker.as_deref_mut() {
         if c.is_undefined_symbol(symbol) {
             return ScriptElementKind::VARIABLE_ELEMENT;
         }
@@ -371,9 +320,7 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
         }
     }
 
-    let symbols = type_checker.symbols();
-    let flags = symbol
-        .combined_local_and_export_symbol_flags();
+    let flags = symbol.combined_local_and_export_symbol_flags();
     if flags.intersects(SymbolFlags::VARIABLE) {
         let value_declaration = symbol.value_declaration();
         if is_first_declaration_of_symbol_parameter(symbol) {
@@ -417,11 +364,9 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
     }
 
     if flags.intersects(SymbolFlags::PROPERTY) {
-        if matches!(type_checker, TypeChecker::Checker(_))
+        if let Some(c) = type_checker
             && flags.intersects(SymbolFlags::TRANSIENT)
-            && symbol
-                .check_flags()
-                .intersects(CheckFlags::SYNTHETIC)
+            && symbol.check_flags().intersects(CheckFlags::SYNTHETIC)
         {
             // If union property is result of union of non method (property/accessors/variables), it is labeled as property
             let mut union_property_kind = ScriptElementKind::UNKNOWN;
@@ -437,9 +382,6 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
             if union_property_kind == ScriptElementKind::UNKNOWN {
                 // If this was union of all methods,
                 // make sure it has call signatures before we can label it as method.
-                let c = type_checker
-                    .checker()
-                    .expect("checked TypeChecker::Checker above");
                 let type_of_union_property = c.get_type_of_symbol_at_location(symbol, location);
                 if c.get_call_signatures(type_of_union_property).len() > 0 {
                     return ScriptElementKind::MEMBER_FUNCTION_ELEMENT;
@@ -456,9 +398,9 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
 }
 
 // Go: ls/lsutil/symbol_display.go:299 isFirstDeclarationOfSymbolParameter
-fn is_first_declaration_of_symbol_parameter( symbol: SymbolId) -> bool {
+fn is_first_declaration_of_symbol_parameter(symbol: SymbolId) -> bool {
     let mut declaration = Node::NIL;
-    let declarations = &symbol.declarations();
+    let declarations = symbol.declarations();
     if !declarations.is_empty() {
         declaration = declarations[0];
     }
@@ -476,13 +418,12 @@ fn is_first_declaration_of_symbol_parameter( symbol: SymbolId) -> bool {
 }
 
 // Go: ls/lsutil/symbol_display.go:317 isLocalVariableOrFunction
-fn is_local_variable_or_function( symbol: SymbolId) -> bool {
-    let s = symbol;
-    if s.parent.is_some() {
+fn is_local_variable_or_function(symbol: SymbolId) -> bool {
+    if symbol.parent().is_some() {
         return false; // This is exported symbol
     }
 
-    for &decl in s.declarations.iter() {
+    for decl in symbol.declarations() {
         // Function expressions are local
         if decl.kind() == SyntaxKind::FunctionExpression {
             return true;
@@ -513,33 +454,24 @@ fn is_local_variable_or_function( symbol: SymbolId) -> bool {
 }
 
 // Go: ls/lsutil/symbol_display.go:349 GetSymbolModifiers
-pub fn get_symbol_modifiers<'a>(
-    type_checker: impl Into<TypeChecker<'a>>,
+pub fn get_symbol_modifiers(
+    mut type_checker: Option<&mut Checker>,
     symbol: SymbolId,
 ) -> ScriptElementKindModifier {
     if symbol.is_nil() {
         return ScriptElementKindModifier::NONE;
     }
 
-    let mut type_checker = type_checker.into();
-    let mut modifiers = get_normalized_symbol_modifiers(&mut type_checker, symbol);
-    if symbol
-        .flags()
-        .intersects(SymbolFlags::ALIAS)
-        && matches!(type_checker, TypeChecker::Checker(_))
+    let mut modifiers = get_normalized_symbol_modifiers(type_checker.as_deref_mut(), symbol);
+    if symbol.flags().intersects(SymbolFlags::ALIAS)
+        && let Some(c) = type_checker
     {
-        let resolved_symbol = type_checker
-            .checker()
-            .expect("checked TypeChecker::Checker above")
-            .get_aliased_symbol(symbol);
+        let resolved_symbol = c.get_aliased_symbol(symbol);
         if resolved_symbol != symbol {
-            modifiers |= get_normalized_symbol_modifiers(&mut type_checker, resolved_symbol);
+            modifiers |= get_normalized_symbol_modifiers(Some(c), resolved_symbol);
         }
     }
-    if symbol
-        .flags()
-        .intersects(SymbolFlags::OPTIONAL)
-    {
+    if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
         modifiers |= ScriptElementKindModifier::OPTIONAL;
     }
 
@@ -548,27 +480,27 @@ pub fn get_symbol_modifiers<'a>(
 
 // Go: ls/lsutil/symbol_display.go:368 getNormalizedSymbolModifiers
 fn get_normalized_symbol_modifiers(
-    type_checker: &mut TypeChecker<'_>,
+    mut type_checker: Option<&mut Checker>,
     symbol: SymbolId,
 ) -> ScriptElementKindModifier {
     let mut modifier_set = ScriptElementKindModifier::NONE;
-    let symbol_declarations: Vec<Node> = symbol.declarations().to_vec();
+    let symbol_declarations = symbol.declarations();
     if !symbol_declarations.is_empty() {
         let declaration = symbol_declarations[0];
         let declarations = &symbol_declarations[1..];
         // omit deprecated flag if some declarations are not deprecated
         let exclude_flags;
         if !declarations.is_empty()
-            && is_deprecated_declaration(type_checker.checker(), declaration) // !!! include jsdoc node flags
+            && is_deprecated_declaration(type_checker.as_deref_mut(), declaration) // !!! include jsdoc node flags
             && declarations
                 .iter()
-                .any(|&d| !is_deprecated_declaration(type_checker.checker(), d))
+                .any(|&d| !is_deprecated_declaration(type_checker.as_deref_mut(), d))
         {
             exclude_flags = ModifierFlags::DEPRECATED;
         } else {
             exclude_flags = ModifierFlags::NONE;
         }
-        modifier_set = get_node_modifiers(type_checker.checker(), declaration, exclude_flags);
+        modifier_set = get_node_modifiers(type_checker, declaration, exclude_flags);
     }
 
     modifier_set

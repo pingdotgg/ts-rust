@@ -815,18 +815,13 @@ impl LanguageService {
             if preferences.jsx_attribute_completion_style
                 == lsutil::JsxAttributeCompletionStyle::AUTO
                 && !t.is_boolean_like()
-                && !(t.is_union()
-                    && t
-                        .types()
-                        .iter()
-                        .any(|&t| t.is_boolean_like()))
+                && !(t.is_union() && t.types().iter().any(|&t| t.is_boolean_like()))
             {
                 if t.is_string_like()
                     || t.is_union() && {
                         let types = t.types().to_vec();
                         types.iter().all(|&t| {
-                            t
-                                .flags()
+                            t.flags()
                                 .intersects(TypeFlags::STRING_LIKE | TypeFlags::UNDEFINED)
                                 || is_string_and_empty_anonymous_object_intersection(
                                     type_checker,
@@ -1012,11 +1007,7 @@ impl LanguageService {
         let factory = snippet_printer.factory();
         let emit_context = &snippet_printer.emit_context;
 
-        let declaration = symbol
-            .declarations()
-            .first()
-            .copied()
-            .unwrap_or(Node::NIL);
+        let declaration = symbol.declarations().first().copied().unwrap_or(Node::NIL);
         if !is_object_literal_method_completion_candidate_declaration(declaration) {
             return Node::NIL;
         }
@@ -1024,19 +1015,13 @@ impl LanguageService {
         let type_of_symbol =
             type_checker.get_type_of_symbol_at_location(symbol, enclosing_declaration);
         let mut effective_type = type_checker.get_widened_type_exported(type_of_symbol);
-        if effective_type
-            .flags()
-            .intersects(TypeFlags::UNION)
-            && effective_type.types().len() < 10
+        if effective_type.flags().intersects(TypeFlags::UNION) && effective_type.types().len() < 10
         {
             let types = effective_type.types().to_vec();
             effective_type =
                 type_checker.get_union_type_ex_exported(&types, UnionReduction::SUBTYPE);
         }
-        if effective_type
-            .flags()
-            .intersects(TypeFlags::UNION)
-        {
+        if effective_type.flags().intersects(TypeFlags::UNION) {
             let mut function_type = TypeId::NIL;
             let types = effective_type.types().to_vec();
             for union_type in types {
@@ -1192,7 +1177,7 @@ impl LanguageService {
 // Go: ls/completions.go:2623 isObjectLiteralMethodSymbol
 // PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
 // that holds `symbol`.
-pub fn is_object_literal_method_symbol( symbol: SymbolId) -> bool {
+pub fn is_object_literal_method_symbol(symbol: SymbolId) -> bool {
     symbol
         .flags()
         .intersects(SymbolFlags::PROPERTY | SymbolFlags::METHOD)
@@ -1340,10 +1325,7 @@ impl LanguageService {
         }
 
         let mut allowed_modifiers = modifiers | ModifierFlags::OVERRIDE | ModifierFlags::PUBLIC;
-        if symbol
-            .flags()
-            .intersects(SymbolFlags::METHOD)
-        {
+        if symbol.flags().intersects(SymbolFlags::METHOD) {
             allowed_modifiers |= ModifierFlags::ASYNC;
         } else {
             allowed_modifiers |= ModifierFlags::AMBIENT | ModifierFlags::READONLY;
@@ -1595,9 +1577,7 @@ pub fn is_recommended_completion_match(
     type_checker: &mut Checker,
 ) -> bool {
     local_symbol == recommended_completion
-        || local_symbol
-            .flags()
-            .intersects(SymbolFlags::EXPORT_VALUE)
+        || local_symbol.flags().intersects(SymbolFlags::EXPORT_VALUE)
             && type_checker.get_export_symbol_of_symbol(local_symbol) == recommended_completion
 }
 
@@ -1829,11 +1809,7 @@ pub fn get_line_end_of_position(file: Node, pos: i32) -> i32 {
 // Go: ls/completions.go:3052 isClassLikeMemberCompletion
 // PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
 // that holds `symbol`.
-pub fn is_class_like_member_completion(
-    symbol: SymbolId,
-    location: Node,
-    file: Node,
-) -> bool {
+pub fn is_class_like_member_completion(symbol: SymbolId, location: Node, file: Node) -> bool {
     if is_in_js_file(location) {
         return false;
     }
@@ -1854,8 +1830,7 @@ pub fn is_class_like_member_completion(
 // Go: ls/completions.go:3063 symbolAppearsToBeTypeOnly
 pub fn symbol_appears_to_be_type_only(symbol: SymbolId, type_checker: &mut Checker) -> bool {
     let target = type_checker.skip_alias(symbol);
-    let flags = target
-        .combined_local_and_export_symbol_flags();
+    let flags = target.combined_local_and_export_symbol_flags();
     let declarations = &symbol.declarations();
     !flags.intersects(SymbolFlags::VALUE)
         && (declarations.is_empty()
@@ -1957,13 +1932,8 @@ pub fn should_include_symbol(
         return false;
     }
 
-    all_flags = all_flags
-        | symbol_origin
-            .combined_local_and_export_symbol_flags();
-    if symbol
-        .flags()
-        .intersects(SymbolFlags::ALIAS)
-    {
+    all_flags = all_flags | symbol_origin.combined_local_and_export_symbol_flags();
+    if symbol.flags().intersects(SymbolFlags::ALIAS) {
         all_flags = all_flags | type_checker.get_symbol_flags_exported(symbol);
     }
 
@@ -2335,10 +2305,7 @@ pub fn non_alias_can_be_referenced_at_type_location(
     flags.intersects(SymbolFlags::TYPE)
         || type_checker.is_unknown_symbol(symbol)
         || flags.intersects(SymbolFlags::MODULE)
-            && symbol_id_set_add_if_absent(
-                &mut seen_modules,
-                get_symbol_id(symbol),
-            )
+            && symbol_id_set_add_if_absent(&mut seen_modules, get_symbol_id(symbol))
             && type_checker
                 .get_exports_of_module_exported(symbol)
                 .into_iter()
@@ -2413,7 +2380,7 @@ pub fn get_first_symbol_in_chain(
 }
 
 // Go: ls/completions.go:3439 isModuleSymbol
-pub fn is_module_symbol( symbol: SymbolId) -> bool {
+pub fn is_module_symbol(symbol: SymbolId) -> bool {
     symbol
         .declarations()
         .iter()
@@ -2433,7 +2400,7 @@ pub fn get_nullable_symbol_origin_info_kind(
 }
 
 // Go: ls/completions.go:3450 isStaticProperty
-pub fn is_static_property( symbol: SymbolId) -> bool {
+pub fn is_static_property(symbol: SymbolId) -> bool {
     let value_declaration = symbol.value_declaration();
     value_declaration.is_some()
         && value_declaration
@@ -2670,7 +2637,7 @@ pub fn get_recommended_completion(
 }
 
 // Go: ls/completions.go:3602 isAbstractConstructorSymbol
-pub fn is_abstract_constructor_symbol( symbol: SymbolId) -> bool {
+pub fn is_abstract_constructor_symbol(symbol: SymbolId) -> bool {
     if symbol.flags().intersects(SymbolFlags::CLASS) {
         let declaration = get_class_like_declaration_of_symbol(symbol);
         return declaration.is_some()

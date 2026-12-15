@@ -640,8 +640,7 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     // it can't refer to reserved internal symbol names and such
                     return node.visit_each_child(visitor);
                 }
-                let name =
-                    get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
+                let name = get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
                 let qualifier = if name != first_identifier.text() {
                     let new_identifier = factory.new_identifier(name);
                     replace_first_identifier_of_entity_name(
@@ -675,10 +674,7 @@ pub fn try_get_auto_importable_reference_from_type_node(
 // Go: ls/autoimport/import_adder.go:465 getNameForExportedSymbol
 // If a type checker and multiple files are available, consider using `forEachNameOfDefaultExport`
 // instead, which searches for names of re-exported defaults/namespaces in target files.
-fn get_name_for_exported_symbol(
-    symbol: SymbolId,
-    prefer_capitalized: bool,
-) -> String {
+fn get_name_for_exported_symbol(symbol: SymbolId, prefer_capitalized: bool) -> String {
     let symbol_name = symbol.name().as_str();
     if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
         || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT
@@ -695,10 +691,7 @@ fn get_name_for_exported_symbol(
             symbol.parent().is_some(),
             "Expected exported symbol to have module symbol as parent"
         );
-        return lsutil::module_symbol_to_valid_identifier(
-            symbol.parent(),
-            prefer_capitalized,
-        );
+        return lsutil::module_symbol_to_valid_identifier(symbol.parent(), prefer_capitalized);
     }
     symbol_name.to_string()
 }

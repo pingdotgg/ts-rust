@@ -151,9 +151,7 @@ impl<P: ProgramView> LanguageService<P> {
             source_files_set,
         );
         if export_equals.is_nil()
-            || !export_equals
-                .flags()
-                .intersects(SymbolFlags::ALIAS)
+            || !export_equals.flags().intersects(SymbolFlags::ALIAS)
             || !source_files_set.contains(module_source_file_name)
         {
             return Some(module_references);
@@ -807,11 +805,8 @@ pub fn get_referenced_symbols_for_symbol<P: ProgramView>(
     // Compute the meaning from the location and the symbol it references
     let mut search_meaning = SemanticMeaning::ALL;
     if options.use_ != ReferenceUse::RENAME {
-        search_meaning = get_intersecting_meaning_from_declarations(
-            node,
-            symbol,
-            SemanticMeaning::ALL,
-        );
+        search_meaning =
+            get_intersecting_meaning_from_declarations(node, symbol, SemanticMeaning::ALL);
     }
     let mut state = new_state(
         ctx,
@@ -825,9 +820,7 @@ pub fn get_referenced_symbols_for_symbol<P: ProgramView>(
     );
 
     let mut export_specifier = Node::NIL;
-    if is_for_rename_with_prefix_and_suffix_text(options)
-        && !symbol.declarations().is_empty()
-    {
+    if is_for_rename_with_prefix_and_suffix_text(options) && !symbol.declarations().is_empty() {
         // core.Find
         export_specifier = symbol
             .declarations()
@@ -1148,7 +1141,7 @@ pub fn try_get_class_by_extending_identifier(node: Node) -> Node /*ClassLikeDecl
 
 // Go: ls/findallreferences.go:2040 getClassConstructorSymbol
 // PORT: Go reads the symbol fields directly; they are in the checker's arena.
-pub fn get_class_constructor_symbol( class_symbol: SymbolId) -> SymbolId {
+pub fn get_class_constructor_symbol(class_symbol: SymbolId) -> SymbolId {
     let members = class_symbol.members();
     if members.is_nil() {
         return SymbolId::NIL;
@@ -1157,9 +1150,7 @@ pub fn get_class_constructor_symbol( class_symbol: SymbolId) -> SymbolId {
 }
 
 // Go: ls/findallreferences.go:2047 hasOwnConstructor
-pub fn has_own_constructor(
-    class_declaration: Node, /*ClassLikeDeclaration*/
-) -> bool {
+pub fn has_own_constructor(class_declaration: Node /*ClassLikeDeclaration*/) -> bool {
     get_class_constructor_symbol(class_declaration.symbol()).is_some()
 }
 
@@ -1522,11 +1513,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             // This is the class declaration containing the constructor.
             let source_file = get_source_file_of_node(reference_location);
             let mut nodes: Vec<Node> = Vec::new();
-            find_own_constructor_references(
-                search.symbol,
-                source_file,
-                &mut |n| nodes.push(n),
-            );
+            find_own_constructor_references(search.symbol, source_file, &mut |n| nodes.push(n));
             for n in nodes {
                 pusher(&mut *self)(n, EntryKind::NODE);
             }
@@ -1535,9 +1522,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             let class_extending = try_get_class_by_extending_identifier(reference_location);
             if class_extending.is_some() {
                 let mut nodes: Vec<Node> = Vec::new();
-                find_super_constructor_accesses(class_extending, &mut |n| {
-                    nodes.push(n)
-                });
+                find_super_constructor_accesses(class_extending, &mut |n| nodes.push(n));
                 for n in nodes {
                     pusher(&mut *self)(n, EntryKind::NODE);
                 }
@@ -1896,9 +1881,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             !(is_for_rename && provide_prefix_and_suffix_text),
             &mut |c: &mut Checker, sym: SymbolId, root: SymbolId, mut base: SymbolId| -> SymbolId {
                 // static method/property and instance method/property might have the same name. Only include static or only include instance.
-                if base.is_some()
-                    && is_static_symbol(symbol) != is_static_symbol(base)
-                {
+                if base.is_some() && is_static_symbol(symbol) != is_static_symbol(base) {
                     base = SymbolId::NIL;
                 }
                 // core.OrElse(base, core.OrElse(root, sym))
@@ -1939,9 +1922,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 // check whether the symbol used to search itself is just the searched one.
                 if base_symbol.is_some() {
                     // static method/property and instance method/property might have the same name. Only check static or only check instance.
-                    if is_static_symbol(reference_symbol)
-                        != is_static_symbol(base_symbol)
-                    {
+                    if is_static_symbol(reference_symbol) != is_static_symbol(base_symbol) {
                         base_symbol = SymbolId::NIL;
                     }
                 }
@@ -1954,8 +1935,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                     sym
                 };
                 if search_sym.is_some() && (search.includes)(search_sym) {
-                    if root_symbol.is_some()
-                        && !sym.check_flags().intersects(CheckFlags::SYNTHETIC)
+                    if root_symbol.is_some() && !sym.check_flags().intersects(CheckFlags::SYNTHETIC)
                     {
                         return root_symbol;
                     }
@@ -2158,9 +2138,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 param_prop1
                     .flags()
                     .intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
-                    && param_prop2
-                        .flags()
-                        .intersects(SymbolFlags::CLASS_MEMBER),
+                    && param_prop2.flags().intersects(SymbolFlags::CLASS_MEMBER),
                 "GetSymbolsOfParameterPropertyDeclaration must return (parameter, member) pair"
             );
             // core.IfElse
@@ -2182,8 +2160,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             );
         }
 
-        let export_specifier =
-            get_declaration_of_kind(symbol, SyntaxKind::ExportSpecifier);
+        let export_specifier = get_declaration_of_kind(symbol, SyntaxKind::ExportSpecifier);
         if export_specifier.is_some()
             && (!is_for_rename_populate_search_symbol_set
                 || export_specifier.property_name().is_nil())

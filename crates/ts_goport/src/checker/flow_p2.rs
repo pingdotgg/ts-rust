@@ -151,8 +151,7 @@ impl Checker {
             })
             || equals_operator == assume_true
                 && self.every_type(value_type, &mut |c: &mut Checker, t: TypeId| {
-                    !t
-                        .flags()
+                    !t.flags()
                         .intersects(TypeFlags::ANY_OR_UNKNOWN | nullable_flags)
                 });
         if remove_nullable {
@@ -162,11 +161,7 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1059 getTypeAtSwitchClause
-    pub fn get_type_at_switch_clause(
-        &mut self,
-        f: &mut FlowState,
-        flow: FlowNodeId,
-    ) -> FlowType {
+    pub fn get_type_at_switch_clause(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let data = flow.as_flow_switch_clause_data();
         let expr = skip_parentheses(data.switch_statement.expression());
         let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
@@ -187,8 +182,7 @@ impl Checker {
                         t,
                         &data,
                         &mut |c: &mut Checker, t: TypeId| {
-                            !t
-                                .flags()
+                            !t.flags()
                                 .intersects(TypeFlags::UNDEFINED | TypeFlags::NEVER)
                         },
                     );
@@ -261,15 +255,10 @@ impl Checker {
         }
         let discriminant_type = self.get_union_type(&clause_types);
         let mut case_type = TypeId::NIL;
-        if discriminant_type
-            .flags()
-            .intersects(TypeFlags::NEVER)
-        {
+        if discriminant_type.flags().intersects(TypeFlags::NEVER) {
             case_type = self.never_type;
         } else {
-            if discriminant_type
-                .flags()
-                .intersects(TypeFlags::PRIMITIVE)
+            if discriminant_type.flags().intersects(TypeFlags::PRIMITIVE)
                 && self.is_uniform_union_type(t)
             {
                 let regular_type = self.get_regular_type_of_literal_type(discriminant_type);
@@ -522,9 +511,7 @@ impl Checker {
             if !flow_type.t.flags().intersects(TypeFlags::NEVER)
                 && !self.antecedent_types[antecedent_start..].contains(&flow_type.t)
                 && !self.is_exhaustive_switch_statement(
-                    bypass_flow
-                        .as_flow_switch_clause_data()
-                        .switch_statement,
+                    bypass_flow.as_flow_switch_clause_data().switch_statement,
                 )
             {
                 let (declared_type, initial_type) = (f.declared_type, f.initial_type);
@@ -581,12 +568,13 @@ impl Checker {
         for &t in types {
             finalized.push(self.finalize_evolving_array_type(t));
         }
-        let union = self.get_union_type_ex(&finalized, subtype_reduction, TypeAliasId::NIL, TypeId::NIL);
+        let union =
+            self.get_union_type_ex(&finalized, subtype_reduction, TypeAliasId::NIL, TypeId::NIL);
         let result = self.recombine_unknown_type(union);
         let declared_type = f.declared_type;
         if result != declared_type
             && (result.flags() & declared_type.flags()).intersects(TypeFlags::UNION)
-            && result.types() == declared_type.types()
+            && *result.types() == *declared_type.types()
         {
             return declared_type;
         }
@@ -594,11 +582,7 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1325 getTypeAtFlowLoopLabel
-    pub fn get_type_at_flow_loop_label(
-        &mut self,
-        f: &mut FlowState,
-        flow: FlowNodeId,
-    ) -> FlowType {
+    pub fn get_type_at_flow_loop_label(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         if f.ref_key.is_zero() {
             let ref_key = self.get_flow_reference_key(f);
             f.ref_key = ref_key;
@@ -745,7 +729,8 @@ impl Checker {
             let candidate = self.get_reference_candidate(expr);
             if self.is_matching_flow_reference(f, candidate) {
                 let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
-                if flow_type.t
+                if flow_type
+                    .t
                     .object_flags()
                     .intersects(ObjectFlags::EVOLVING_ARRAY)
                 {
@@ -897,7 +882,7 @@ impl Checker {
     pub fn get_evolving_array_type(&mut self, element_type: TypeId) -> TypeId {
         let key = CachedTypeKey {
             kind: CachedTypeKind::EVOLVING_ARRAY_TYPE,
-            type_id: element_type.id(),
+            type_id: element_type,
         };
         let mut result = self.cached_types.get(&key).copied().unwrap_or_default();
         if result.is_nil() {
@@ -912,10 +897,7 @@ impl Checker {
 
     // Go: checker/flow.go:1520 getElementTypeOfEvolvingArrayType
     pub fn get_element_type_of_evolving_array_type(&mut self, t: TypeId) -> TypeId {
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::EVOLVING_ARRAY)
-        {
+        if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return t.as_evolving_array_type().element_type();
         }
         self.never_type
@@ -927,10 +909,7 @@ impl Checker {
         let mut has_evolving_array_type = false;
         for &t in types {
             if !t.flags().intersects(TypeFlags::NEVER) {
-                if !t
-                    .object_flags()
-                    .intersects(ObjectFlags::EVOLVING_ARRAY)
-                {
+                if !t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
                     return false;
                 }
                 has_evolving_array_type = true;
@@ -984,9 +963,7 @@ impl Checker {
         let context_free = self.get_context_free_type_of_expression(node);
         let base = self.get_base_type_of_literal_type(context_free);
         let new_element_type = self.get_regular_type_of_object_literal(base);
-        let element_type = evolving_array_type
-            .as_evolving_array_type()
-            .element_type();
+        let element_type = evolving_array_type.as_evolving_array_type().element_type();
         if self.is_type_subset_of(new_element_type, element_type) {
             return evolving_array_type;
         }
@@ -996,10 +973,7 @@ impl Checker {
 
     // Go: checker/flow.go:1566 finalizeEvolvingArrayType
     pub fn finalize_evolving_array_type(&mut self, t: TypeId) -> TypeId {
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::EVOLVING_ARRAY)
-        {
+        if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return self.get_final_array_type(t);
         }
         t
@@ -1008,14 +982,11 @@ impl Checker {
     // Go: checker/flow.go:1573 getFinalArrayType
     // PORT: Go takes `*EvolvingArrayType`; this takes the evolving array `TypeId`.
     pub fn get_final_array_type(&mut self, t: TypeId) -> TypeId {
-        if t
-            .as_evolving_array_type()
-            .final_array_type()
-            .is_nil()
-        {
+        if t.as_evolving_array_type().final_array_type().is_nil() {
             let element_type = t.as_evolving_array_type().element_type();
             let final_array_type = self.create_final_array_type(element_type);
-            t.as_evolving_array_type().set_final_array_type(final_array_type);
+            t.as_evolving_array_type()
+                .set_final_array_type(final_array_type);
         }
         t.as_evolving_array_type().final_array_type()
     }
@@ -1028,7 +999,12 @@ impl Checker {
         }
         if flags.intersects(TypeFlags::UNION) {
             let types = element_type.types();
-            let union = self.get_union_type_ex(&types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+            let union = self.get_union_type_ex(
+                &types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
             return self.create_array_type(union);
         }
         self.create_array_type(element_type)
@@ -1262,9 +1238,7 @@ impl Checker {
                     // declarations of `export_symbol`. Any other target gives
                     // false with no read of its symbol and no merge lookup.
                     // Debug builds check the rule (`merge_rule_holds`).
-                    if export_symbol.is_some()
-                        && !export_symbol.declarations().contains(&target)
-                    {
+                    if export_symbol.is_some() && !export_symbol.declarations().contains(&target) {
                         debug_assert!(self.merge_rule_holds(export_symbol, target));
                         return false;
                     }
@@ -1686,9 +1660,9 @@ impl Checker {
         }
         let t = self.try_get_type_from_type_node(declaration);
         if t.is_some() {
-            let (name, ok) = try_get_name_from_type(self, t);
+            let (name, ok) = try_get_name_from_type(t);
             if ok {
-                return (Cow::Owned(name), true);
+                return (name, true);
             }
         }
         // We exclude binding elements because their initializers don't solely determine their types and resolving
@@ -1701,8 +1675,7 @@ impl Checker {
             if initializer.is_some() {
                 let initializer_type = self.get_type_of_expression(initializer);
                 if initializer_type.is_some() {
-                    let (name, ok) = try_get_name_from_type(self, initializer_type);
-                    return (Cow::Owned(name), ok);
+                    return try_get_name_from_type(initializer_type);
                 }
             } else if is_enum_member(declaration) {
                 let (name, ok) = try_get_text_of_property_name(declaration.name());
@@ -1714,25 +1687,29 @@ impl Checker {
 }
 
 // Go: checker/flow.go:1782 tryGetNameFromType
-// PORT: Go package function that reads type data. The contract makes such
-// functions `Checker` methods, but `Checker::try_get_name_from_type` already
-// exists (Go method `(*Checker).tryGetNameFromType`, checker.go:19158, which
-// behaves differently). This stays a free function that takes the checker.
-pub fn try_get_name_from_type(c: &Checker, t: TypeId) -> (String, bool) {
+// PORT: `Checker::try_get_name_from_type` is the Go method
+// `(*Checker).tryGetNameFromType` (checker.go:19158), which behaves
+// differently.
+pub fn try_get_name_from_type(t: TypeId) -> (Cow<'static, str>, bool) {
     let flags = t.flags();
     if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-        return (t.as_unique_es_symbol_type().name(), true);
+        let name = t.as_unique_es_symbol_type().name();
+        return (Cow::Borrowed(name.as_str()), true);
     }
     if flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
-        // PORT: Go passes the `any` value; a nil value panics in `AnyToString`.
-        let value = t
-            .as_literal_type()
-            .literal_value()
-            .as_ref()
-            .expect("Unhandled case in AnyToString");
-        return (any_to_string(value), true);
+        return (literal_type_text(t), true);
     }
-    (String::new(), false)
+    (Cow::Borrowed(""), false)
+}
+
+/// Go `evaluator.AnyToString(t.AsLiteralType().value)`.
+// PORT: Go passes the `any` value; a nil value panics in `AnyToString`.
+fn literal_type_text(t: TypeId) -> Cow<'static, str> {
+    match t.as_literal_type().literal_value() {
+        Some(LiteralValue::String(value)) => Cow::Borrowed(value.as_str()),
+        Some(value) => Cow::Owned(any_to_string(&value)),
+        None => panic!("Unhandled case in AnyToString"),
+    }
 }
 
 impl Checker {
@@ -1760,30 +1737,10 @@ impl Checker {
     // Go: checker/flow.go:1806 getLiteralPropertyNameText
     pub fn get_literal_property_name_text(&mut self, name: Node) -> (Cow<'static, str>, bool) {
         let t = self.get_literal_type_from_property_name(name);
-        if t
-            .flags()
+        if t.flags()
             .intersects(TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL)
         {
-            let value = t
-                .as_literal_type()
-                .literal_value()
-                .as_ref()
-                .expect("Unhandled case in AnyToString");
-            // PERF: an identifier or string literal name gives a string literal
-            // type of its own text. When the value is that text, borrow the node
-            // text (it lives for the program) instead of copying the value.
-            if let LiteralValue::String(value) = value
-                && matches!(
-                    name.kind(),
-                    SyntaxKind::Identifier
-                        | SyntaxKind::StringLiteral
-                        | SyntaxKind::NoSubstitutionTemplateLiteral
-                )
-                && name.text() == value.as_str()
-            {
-                return (Cow::Borrowed(name.text()), true);
-            }
-            return (Cow::Owned(any_to_string(value)), true);
+            return (literal_type_text(t), true);
         }
         (Cow::Borrowed(""), false)
     }

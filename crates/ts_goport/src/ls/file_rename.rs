@@ -714,7 +714,7 @@ pub fn relative_import_path_from_directory(
 // Go: ls/file_rename.go:399 isAmbientModuleSymbol
 // PORT: Go reads `symbol.Declarations` without a checker; the symbol arena
 // is the first parameter, as for ast helpers that take a symbol.
-pub fn is_ambient_module_symbol( symbol: SymbolId) -> bool {
+pub fn is_ambient_module_symbol(symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }

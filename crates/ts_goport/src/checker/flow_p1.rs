@@ -46,7 +46,7 @@ pub struct SharedFlow {
 // which starts as Go's reset state, so there is no free list and no `next`.
 // PERF: flowcost1. The `Rc<RefCell<FlowState>>` before it paid a borrow
 // flag test at each field read of each flow step and the free list moves.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct FlowState {
     pub reference: Node,
     /// PERF: flowcost1. Not in Go. `reference.kind()`, read once per walk
@@ -345,11 +345,7 @@ pub fn get_branch_label_antecedents(
 
 impl Checker {
     // Go: checker/flow.go:220 getTypeAtFlowAssignment
-    pub fn get_type_at_flow_assignment(
-        &mut self,
-        f: &mut FlowState,
-        flow: FlowNodeId,
-    ) -> FlowType {
+    pub fn get_type_at_flow_assignment(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let node = flow.node();
         let (reference, reference_kind, declared_type) =
             (f.reference, f.reference_kind, f.declared_type);
@@ -499,12 +495,9 @@ impl Checker {
             {
                 let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
                 let t = self.finalize_evolving_array_type(flow_type.t);
-                let (pred_kind, pred_t, pred_parameter_index) = {
-                    let p = predicate;
-                    (p.kind(), p.type_(), p.parameter_index())
-                };
+                let parameter_index = predicate.parameter_index();
                 let arguments = flow.node().arguments();
-                let narrowed_type = if pred_t.is_some() {
+                let narrowed_type = if predicate.type_().is_some() {
                     self.narrow_type_by_type_predicate(
                         f,
                         t,
@@ -512,15 +505,11 @@ impl Checker {
                         flow.node(),
                         true, /*assumeTrue*/
                     )
-                } else if pred_kind == TypePredicateKind::ASSERTS_IDENTIFIER
-                    && pred_parameter_index >= 0
-                    && (pred_parameter_index as usize) < arguments.len()
+                } else if predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
+                    && parameter_index >= 0
+                    && (parameter_index as usize) < arguments.len()
                 {
-                    self.narrow_type_by_assertion(
-                        f,
-                        t,
-                        arguments.get(pred_parameter_index as usize),
-                    )
+                    self.narrow_type_by_assertion(f, t, arguments.get(parameter_index as usize))
                 } else {
                     t
                 };
@@ -613,11 +602,7 @@ impl Checker {
     }
 
     // Go: checker/flow.go:354 getTypeAtFlowCondition
-    pub fn get_type_at_flow_condition(
-        &mut self,
-        f: &mut FlowState,
-        flow: FlowNodeId,
-    ) -> FlowType {
+    pub fn get_type_at_flow_condition(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
         if flow_type.t.flags().intersects(TypeFlags::NEVER) {
             return flow_type;
@@ -1435,20 +1420,12 @@ impl Checker {
         // This is because you may have a class `A` that defines some set of properties, and another class `B`
         // that defines the same set of properties as class `A`, in that case they are structurally the same
         // type, but when you do something like `instanceOfA.constructor === B` it will return false.
-        let (source_flags, source_object_flags, source_symbol) = {
-            let s = source;
-            (s.flags(), s.object_flags(), s.symbol())
-        };
-        let (target_flags, target_object_flags, target_symbol) = {
-            let t = target;
-            (t.flags(), t.object_flags(), t.symbol())
-        };
-        if source_flags.intersects(TypeFlags::OBJECT)
-            && source_object_flags.intersects(ObjectFlags::CLASS)
-            || target_flags.intersects(TypeFlags::OBJECT)
-                && target_object_flags.intersects(ObjectFlags::CLASS)
+        if source.flags().intersects(TypeFlags::OBJECT)
+            && source.object_flags().intersects(ObjectFlags::CLASS)
+            || target.flags().intersects(TypeFlags::OBJECT)
+                && target.object_flags().intersects(ObjectFlags::CLASS)
         {
-            return source_symbol == target_symbol;
+            return source.symbol() == target.symbol();
         }
         // For all other types just check that the `source` type is a subtype of the `target` type.
         self.is_type_subtype_of(source, target)
@@ -1589,10 +1566,11 @@ impl Checker {
         }
         // We first attempt to filter the current type, narrowing constituents as appropriate and removing
         // constituents that are unrelated to the candidate.
-        let mut key_property_name = String::new();
-        if t.flags().intersects(TypeFlags::UNION) {
-            key_property_name = self.get_key_property_name(t);
-        }
+        let key_property_name = if t.flags().intersects(TypeFlags::UNION) {
+            self.get_key_property_name(t)
+        } else {
+            Default::default()
+        };
         let outer_t = t;
         let narrowed_type = self.map_type(candidate, &mut |c, n| {
             // If a discriminant property is available, use that to reduce the type.

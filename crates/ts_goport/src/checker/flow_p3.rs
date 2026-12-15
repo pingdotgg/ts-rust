@@ -140,8 +140,7 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1928 isCoercibleUnderDoubleEquals
-    // PORT: Go package function on `*Type`; a `Checker` method here so it can
-    // read the type arena.
+    // PORT: a Go package function.
     pub fn is_coercible_under_double_equals(&self, source: TypeId, target: TypeId) -> bool {
         source
             .flags()
@@ -850,8 +849,8 @@ impl Checker {
             return assigned_type;
         }
         let key = AssignmentReducedKey {
-            id1: declared_type.id(),
-            id2: assigned_type.id(),
+            id1: declared_type,
+            id2: assigned_type,
         };
         let mut result = self
             .assignment_reduced_types
@@ -877,9 +876,7 @@ impl Checker {
             });
         // Ensure that we narrow to fresh types if the assignment is a fresh boolean literal type.
         let mut reduced_type = filtered_type;
-        if assigned_type
-            .flags()
-            .intersects(TypeFlags::BOOLEAN_LITERAL)
+        if assigned_type.flags().intersects(TypeFlags::BOOLEAN_LITERAL)
             && self.is_fresh_literal_type(assigned_type)
         {
             reduced_type = self.map_type(filtered_type, &mut |c: &mut Checker, t: TypeId| {
@@ -1261,10 +1258,7 @@ impl Checker {
 
     // Go: checker/flow.go:2674 ensureAssignmentsMarked
     pub fn ensure_assignments_marked(&mut self, symbol: SymbolId) {
-        let parent = find_ancestor(
-            symbol.value_declaration(),
-            is_function_or_source_file,
-        );
+        let parent = find_ancestor(symbol.value_declaration(), is_function_or_source_file);
         if parent.is_nil() {
             return;
         }

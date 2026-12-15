@@ -1513,9 +1513,8 @@ impl View {
                     TypeId::NIL, /*importAttributesType*/
                 );
                 if module_symbol.is_some() {
-                    let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        module_symbol,
-                    );
+                    let (module_id, _, ok) =
+                        try_get_module_id_and_file_name_of_module_symbol(module_symbol);
                     if ok {
                         result.entry(module_id).or_default().push(ExistingImport {
                             node: node.parent(),
@@ -1530,9 +1529,8 @@ impl View {
             {
                 let module_symbol = ch.get_symbol_at_location_exported(module_specifier);
                 if module_symbol.is_some() {
-                    let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        module_symbol,
-                    );
+                    let (module_id, _, ok) =
+                        try_get_module_id_and_file_name_of_module_symbol(module_symbol);
                     if ok {
                         result.entry(module_id).or_default().push(ExistingImport {
                             node,

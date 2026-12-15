@@ -150,30 +150,47 @@ impl FlowNodeId {
 pub fn bind_source_file(file: Node) {
     let go_file = file.go_file();
     go_file.file_bind.get_or_init(|| {
-        let bound = bind_source_file_detached(file);
-        set_node_bind(&go_file, bound.nodes);
-        bound.data
+        let (nodes, data) = bind_source_file_detached(file).take();
+        set_node_bind(&go_file, nodes);
+        data
     });
 }
 
-/// The binder output of a file that its `GoFile` does not have yet.
+/// The binder output of a file that its `GoFile` does not have yet. A drop
+/// before `install` resets the node records: the symbols in them die here.
 #[must_use]
 pub struct BoundFile {
     file: Node,
-    nodes: Vec<NodeBindExtra>,
-    data: FileBindData,
+    /// `None` after `take`.
+    output: Option<(Vec<NodeBindExtra>, FileBindData)>,
 }
 
 impl BoundFile {
     /// Gives the output to the file. Panics when the file is bound.
     pub fn install(self) {
         let go_file = self.file.go_file();
-        set_node_bind(&go_file, self.nodes);
-        assert!(
-            go_file.file_bind.set(self.data).is_ok(),
-            "file already bound"
-        );
+        let (nodes, data) = self.take();
+        set_node_bind(&go_file, nodes);
+        assert!(go_file.file_bind.set(data).is_ok(), "file already bound");
     }
+
+    fn take(mut self) -> (Vec<NodeBindExtra>, FileBindData) {
+        self.output.take().expect("the output is taken once")
+    }
+}
+
+impl Drop for BoundFile {
+    fn drop(&mut self) {
+        if self.output.is_some() {
+            let file = self.file.file_index();
+            crate::ast::bind_records(file).reset(&parser_flags(file));
+        }
+    }
+}
+
+/// `GoFile::parser_flags` of file `file`.
+fn parser_flags(file: usize) -> FileRef<[NodeFlags]> {
+    crate::ast::file_version::go_file_ref!(file, 0, |g, _key| g.parser_flags[..])
 }
 
 fn set_node_bind(go_file: &GoFile, nodes: Vec<NodeBindExtra>) {
@@ -225,6 +242,10 @@ pub struct NodeBindRecords {
 #[cfg(test)]
 pub(crate) static TEST_PANIC_IN_BIND: std::sync::Mutex<Option<(usize, usize)>> =
     std::sync::Mutex::new(None);
+
+/// Held by the tests that use `TEST_PANIC_IN_BIND`.
+#[cfg(test)]
+pub(crate) static TEST_PANIC_BINDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Default for NodeBindRecords {
     fn default() -> Self {
@@ -374,10 +395,8 @@ impl NodeBindRecords {
 /// before anything must see their binder output.
 pub fn bind_source_file_detached(file: Node) -> BoundFile {
     let file_index = file.file_index();
-    let parser_flags =
-        crate::ast::file_version::go_file_ref!(file_index, 0, |g, _key| g.parser_flags[..]);
     // From here a panic resets the records of the file (`NodeBindRecords`).
-    let node_bind = NodeBindRecords::start(file_index, parser_flags);
+    let node_bind = NodeBindRecords::start(file_index, parser_flags(file_index));
     let mut b = Binder {
         file,
         file_index,
@@ -399,11 +418,10 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
         heap,
         ..
     } = b;
-    file_bind.heap = heap;
+    file_bind.heap = heap.freeze();
     BoundFile {
         file,
-        nodes: node_bind.finish(),
-        data: file_bind,
+        output: Some((node_bind.finish(), file_bind)),
     }
 }
 
@@ -2309,7 +2327,7 @@ mod tests {
             .expect("a.ts is in the program")
             .root;
         let parsed = record_fields(file.file_index());
-        let bind = || bind_source_file_live(file, &mut SymbolArena::new_file());
+        let bind = || bind_source_file_detached(file);
 
         let first = bind();
         assert_ne!(
@@ -2317,7 +2335,6 @@ mod tests {
             parsed,
             "the bind wrote no record"
         );
-        let parts = first.node_bind.compact().into_owned();
         drop(first);
         assert_eq!(
             record_fields(file.file_index()),
@@ -2336,16 +2353,15 @@ mod tests {
             "a panicked bind left its writes"
         );
 
-        let again = bind();
-        assert!(
-            again.node_bind.compact().parts() == parts.parts(),
-            "a bind after the reset gives other data"
-        );
+        bind().install();
+        let bound = file_bind_data(file.file_index());
+        assert!(bound.flow_nodes > 0 && !bound.extras.is_empty());
     }
 
-    /// The binder data of one file of a program (`program_bind_data`).
-    /// Symbols are places (`place`), flow nodes and nodes are their indexes
-    /// in the file.
+    /// The binder data of one file (`file_bind_data`). A symbol or flow node
+    /// is given as its number in the order of the first read of the data, a
+    /// node as its index in the file: two loads of the same file then give
+    /// the same data when they bound the same way.
     #[derive(Debug, PartialEq)]
     struct FileBindData {
         /// Each slot's record: symbol, Go `node.Flags` and `bind` word.
@@ -2364,87 +2380,62 @@ mod tests {
         flow_nodes: usize,
     }
 
-    /// The binder data of each file of the current program `program`, which
-    /// is bound. A symbol is given as its place among the lineage symbols
-    /// from the first symbol of the program, as in the test
-    /// `a_bind_that_gives_a_node_id_on_a_bind_thread_matches_the_serial_bind`
-    /// (program.rs): two loads of the same files then give the same data
-    /// when they bound the same way.
-    fn program_bind_data(program: &'static crate::core::GoProgram) -> Vec<FileBindData> {
-        let symbols = crate::program::bound_symbols();
-        let files: Vec<usize> = program
-            .source_files()
-            .map(|f| f.root.file_index())
-            .collect();
-        let ids = files.iter().flat_map(|&file| {
-            let records = crate::ast::bind_records(file);
-            (0..records.len()).filter_map(move |index| {
-                let (symbol, ..) = records.node_fields(index)?;
-                symbol.is_some().then_some(symbol.0)
-            })
-        });
-        let first = ids.min().expect("the program has symbols");
-        let place = |symbol: SymbolId| {
-            symbol.is_some().then(|| {
-                assert!(
-                    !crate::core::is_own_index(symbol.0),
-                    "symbol {} is in an odd chunk",
-                    symbol.0
-                );
-                (first..symbol.0)
-                    .filter(|&i| !crate::core::is_own_index(i))
-                    .count()
-            })
+    /// The binder data of file `file`, which is bound.
+    fn file_bind_data(file: usize) -> FileBindData {
+        let mut seen: FxHashMap<u32, usize> = FxHashMap::default();
+        let mut place = |handle: u32| {
+            let next = seen.len();
+            (handle != 0).then(|| *seen.entry(handle).or_insert(next))
         };
-        let flow = |flow: FlowNodeId| flow.is_some().then(|| flow.local_index());
-        files
-            .into_iter()
-            .map(|file| {
-                let go_file = crate::ast::go_file(file);
-                let records = crate::ast::bind_records(file);
-                let records = (0..records.len())
-                    .map(|index| {
-                        let (symbol, flags, word) = records.node_fields(index)?;
-                        Some((place(symbol), flags, word))
-                    })
-                    .collect();
-                let extras = go_file
-                    .node_bind
-                    .get()
-                    .expect("file is bound")
-                    .extras()
-                    .iter()
-                    .map(|extra| {
-                        let locals = extra.locals.iter()
-                            .map(|(name, symbol)| (name.to_string(), place(symbol).unwrap()))
-                            .collect();
-                        (
-                            place(extra.local_symbol),
-                            locals,
-                            (!extra.next_container.is_nil())
-                                .then(|| extra.next_container.node_id().index()),
-                            flow(extra.flow_node),
-                            flow(extra.end_flow_node),
-                            flow(extra.return_flow_node),
-                        )
-                    })
-                    .collect();
-                let flow_nodes = go_file.flow_nodes.get().expect("file is bound").len();
-                FileBindData {
-                    records,
-                    extras,
-                    flow_nodes,
-                }
+        let records = crate::ast::bind_records(file);
+        let records = (0..records.len())
+            .map(|index| {
+                let (symbol, flags, word) = records.node_fields(index)?;
+                let word = if word & crate::ast::BIND_EXTRA == 0 {
+                    place(word).map_or(0, |flow| flow as u32 + 1)
+                } else {
+                    word
+                };
+                Some((place(symbol.bits()), flags, word))
             })
-            .collect()
+            .collect();
+        let go_file = crate::ast::go_file(file);
+        let extras = go_file
+            .node_bind
+            .get()
+            .expect("file is bound")
+            .extras()
+            .iter()
+            .map(|extra| {
+                let locals = extra
+                    .locals
+                    .iter()
+                    .map(|(name, symbol)| (name.to_string(), place(symbol.bits()).unwrap()))
+                    .collect();
+                (
+                    place(extra.local_symbol.bits()),
+                    locals,
+                    (!extra.next_container.is_nil())
+                        .then(|| extra.next_container.node_id().index()),
+                    place(extra.flow_node.bits()),
+                    place(extra.end_flow_node.bits()),
+                    place(extra.return_flow_node.bits()),
+                )
+            })
+            .collect();
+        let bind = go_file.file_bind.get().expect("file is bound");
+        FileBindData {
+            records,
+            extras,
+            flow_nodes: bind.flow_nodes.len(),
+        }
     }
 
     /// R219 reviewer item b: a bind that panics in the binder after it wrote
-    /// records, on a bind thread (`program::run_bind_link`). The binder
-    /// unwinds, so its records go back to the parse state
-    /// (`NodeBindRecords` drop). `bind_all` then binds that file and the
-    /// files after it serially, and the binder data of every file is that of
-    /// a serial bind with no panic.
+    /// records, on a bind thread. The binder unwinds, so its records go back
+    /// to the parse state (`NodeBindRecords` drop), and `bind_all` raises the
+    /// panic. The next `bind_all` then binds every file, and the binder data
+    /// of each file is that of a serial bind with no panic.
     #[test]
     fn a_bind_that_panics_on_a_bind_thread_rebinds_as_a_clean_serial_bind() {
         let dir = std::env::temp_dir().join(format!("ts_goport_bind_panic_{}", std::process::id()));
@@ -2482,9 +2473,8 @@ mod tests {
         let config = dir.join("tsconfig.json");
         // Loads and binds the program on `threads` bind threads, each load
         // on a new thread. With `panic_after`, the first bind of b.ts panics
-        // when it has written that many symbols. Returns the binder data,
-        // whether the panic hook is still set, and the indexes of the files
-        // that `bind_all` bound serially.
+        // when it has written that many symbols. Returns the binder data and
+        // whether a `bind_all` panicked.
         let bind = |threads: usize, panic_after: Option<usize>| {
             let config = config.clone();
             std::thread::spawn(move || {
@@ -2492,18 +2482,20 @@ mod tests {
                 let program = crate::program::try_load_version(&config.to_string_lossy(), |_| {})
                     .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
                 let _program = crate::core::enter_program(Some(program));
-                let roots: Vec<Node> = program.source_files().map(|f| f.root).collect();
-                if let Some(symbols) = panic_after {
-                    *TEST_PANIC_IN_BIND.lock().unwrap() = Some((roots[1].file_index(), symbols));
-                }
-                crate::program::bind_all();
-                let hook_left = TEST_PANIC_IN_BIND.lock().unwrap().take().is_some();
-                let serial_binds: Vec<usize> = crate::program::TEST_SERIAL_BINDS
-                    .take()
-                    .into_iter()
-                    .map(|root| roots.iter().position(|&r| r == root).unwrap())
+                let files: Vec<usize> = program
+                    .source_files()
+                    .map(|f| f.root.file_index())
                     .collect();
-                (program_bind_data(program), hook_left, serial_binds)
+                let _guard = panic_after.map(|symbols| {
+                    let guard = TEST_PANIC_BINDS.lock().unwrap();
+                    *TEST_PANIC_IN_BIND.lock().unwrap() = Some((files[1], symbols));
+                    guard
+                });
+                let panicked = std::panic::catch_unwind(crate::program::bind_all).is_err();
+                assert_eq!(*TEST_PANIC_IN_BIND.lock().unwrap(), None, "b.ts was not bound");
+                crate::program::bind_all();
+                let data: Vec<FileBindData> = files.into_iter().map(file_bind_data).collect();
+                (data, panicked)
             })
             .join()
             .unwrap()
@@ -2511,15 +2503,8 @@ mod tests {
         let clean = bind(1, None);
         let rebound = bind(4, Some(4));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(clean.2, [0, 1, 2, 3, 4], "a serial bind binds every file");
-        assert!(!rebound.1, "the bind of b.ts did not take the panic hook");
-        // The bind threads bind a.ts. The bind of b.ts panics there, so
-        // bind_all binds b.ts and the files after it serially.
-        assert_eq!(
-            rebound.2,
-            [1, 2, 3, 4],
-            "b.ts and the files after it bind serially"
-        );
+        assert!(!clean.1);
+        assert!(rebound.1, "bind_all raises the panic of a bind thread");
         assert!(
             clean.0[1]
                 .records

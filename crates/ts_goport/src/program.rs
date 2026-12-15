@@ -5797,7 +5797,7 @@ mod tests {
     // thread.
     #[test]
     fn a_bind_chain_link_that_panics_leaves_the_binders() {
-        let _guard = TEST_PANIC_BINDS.lock().unwrap();
+        let _guard = crate::binder::TEST_PANIC_BINDS.lock().unwrap();
         assert_eq!(failed_binds("goport-bind-chain", 4, &[2]), 1);
         assert_eq!(failed_binds("goport-bind-chain", 3, &[0]), 1);
         assert_eq!(failed_binds("goport-bind-chain", 1, &[1]), 1);
@@ -5808,12 +5808,9 @@ mod tests {
     // threads bound before, and the last one binds the rest.
     #[test]
     fn a_bind_chain_link_whose_bind_failed_leaves_the_binders_once() {
-        let _guard = TEST_PANIC_BINDS.lock().unwrap();
+        let _guard = crate::binder::TEST_PANIC_BINDS.lock().unwrap();
         assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 2, 1]), 3);
     }
-
-    /// Held by the tests that use `TEST_PANIC_IN_BIND`.
-    static TEST_PANIC_BINDS: Mutex<()> = Mutex::new(());
 
     // bindgap1: the threads of an early bind (`start_early_bind`) bind every
     // file, and no file has its binder output until the join

@@ -509,9 +509,7 @@ pub fn get_apparent_properties(t: TypeId, node: Node, type_checker: &mut Checker
     let member_types = t.types().to_vec();
     let mut filtered: Vec<TypeId> = Vec::new();
     for member_type in member_types {
-        let excluded = member_type
-            .flags()
-            .intersects(TypeFlags::PRIMITIVE)
+        let excluded = member_type.flags().intersects(TypeFlags::PRIMITIVE)
             || type_checker.is_array_like_type_exported(member_type)
             || type_checker.is_type_invalid_due_to_union_discriminant(member_type, node)
             || type_checker.type_has_call_or_construct_signatures_exported(member_type)
@@ -628,15 +626,8 @@ pub fn set_member_declared_by_spread_assignment(
         t = type_checker.get_type_of_symbol_at_location(symbol, expression);
     }
     let mut properties: Vec<SymbolId> = Vec::new();
-    if t.is_some()
-        && t
-            .flags()
-            .intersects(TypeFlags::STRUCTURED_TYPE)
-    {
-        properties = t
-            .as_structured_type()
-            .properties()
-            .to_vec();
+    if t.is_some() && t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
+        properties = t.as_structured_type().properties().to_vec();
     }
     for property in properties {
         members.insert(property.name().as_str().to_string());
@@ -858,9 +849,7 @@ pub fn filter_class_members_list(
                 && !type_checker
                     .get_declaration_modifier_flags_from_symbol_exported(property_symbol)
                     .intersects(ModifierFlags::PRIVATE)
-                && !(property_symbol
-                    .value_declaration()
-                    .is_some()
+                && !(property_symbol.value_declaration().is_some()
                     && is_private_identifier_class_element_declaration(
                         property_symbol.value_declaration(),
                     ))

@@ -15,10 +15,7 @@ use super::types::*;
 // true.
 impl PseudoChecker {
     // Go: pseudochecker/lookup.go:11 GetReturnTypeOfSignature
-    pub fn get_return_type_of_signature(
-        &self,
-        signature_node: Node,
-    ) -> Rc<PseudoType> {
+    pub fn get_return_type_of_signature(&self, signature_node: Node) -> Rc<PseudoType> {
         match signature_node.kind() {
             SyntaxKind::GetAccessor => self.get_type_of_accessor(signature_node),
             SyntaxKind::MethodDeclaration
@@ -33,9 +30,7 @@ impl PseudoChecker {
             | SyntaxKind::ConstructorType
             | SyntaxKind::FunctionExpression
             | SyntaxKind::ArrowFunction
-            | SyntaxKind::JsDocSignature => {
-                self.create_return_from_signature(signature_node)
-            }
+            | SyntaxKind::JsDocSignature => self.create_return_from_signature(signature_node),
             _ => crate::gostd::debug::fail_bad_syntax_kind(
                 signature_node.kind(),
                 Some("Node needs to be an inferrable node"),
@@ -199,8 +194,7 @@ impl PseudoChecker {
             return new_pseudo_type_direct(accessor_type);
         }
         if accessor_declarations.get_accessor.is_some() {
-            let mut res =
-                self.create_return_from_signature(accessor_declarations.get_accessor);
+            let mut res = self.create_return_from_signature(accessor_declarations.get_accessor);
             if res.kind == PseudoTypeKind::INFERRED
                 && res.as_pseudo_type_inferred().error_nodes.is_empty()
             {
@@ -278,10 +272,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:216 typeFromSingleReturnExpression
-    fn type_from_single_return_expression(
-        &self,
-        fn_: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_single_return_expression(&self, fn_: Node) -> Rc<PseudoType> {
         let mut candidate_expr = Node::NIL;
         if fn_.is_some() && !node_is_missing(fn_.body()) {
             let flags = get_function_flags(fn_);
@@ -486,11 +477,7 @@ impl PseudoChecker {
     // Go: pseudochecker/lookup.go:363 getAccessorMember
     /// roughly analogous to typeFromObjectLiteralAccessor in strada
     // PORT: Go returns nil for "no member"; here that is `None`.
-    fn get_accessor_member(
-        &self,
-        accessor: Node,
-        name: Node,
-    ) -> Option<Rc<PseudoObjectElement>> {
+    fn get_accessor_member(&self, accessor: Node, name: Node) -> Option<Rc<PseudoObjectElement>> {
         let all_accessors = get_all_accessor_declarations_for_declaration(
             accessor,
             &accessor.symbol().declarations(),
@@ -645,11 +632,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:510 typeFromTypeAssertion
-    fn type_from_type_assertion(
-        &self,
-        expression: Node,
-        type_node: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_type_assertion(&self, expression: Node, type_node: Node) -> Rc<PseudoType> {
         if is_const_type_reference(type_node) {
             return self.type_from_expression(expression);
         }
@@ -657,10 +640,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:517 typeFromFunctionLikeExpression
-    fn type_from_function_like_expression(
-        &self,
-        node: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_function_like_expression(&self, node: Node) -> Rc<PseudoType> {
         if node.full_signature().is_some() {
             return new_pseudo_type_direct(node.full_signature());
         }

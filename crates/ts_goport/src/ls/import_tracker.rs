@@ -351,10 +351,8 @@ pub fn get_importers_for_export(
 ) -> (Vec<Node>, Vec<Node>) {
     let mark_seen_direct_import = node_seen_tracker();
     let mark_seen_indirect_user = node_seen_tracker();
-    let is_available_through_global = is_source_file_with_global_exports(
-        export_info.exporting_module_symbol
-            .value_declaration(),
-    );
+    let is_available_through_global =
+        is_source_file_with_global_exports(export_info.exporting_module_symbol.value_declaration());
 
     let mut state = ImportersForExport {
         source_files,
@@ -421,11 +419,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
         if module_symbol.is_nil() {
             return;
         }
-        crate::go_assert!(
-            module_symbol
-                .flags()
-                .intersects(SymbolFlags::MODULE)
-        );
+        crate::go_assert!(module_symbol.flags().intersects(SymbolFlags::MODULE));
         for direct_import in self.get_direct_imports(module_symbol) {
             if !is_import_type_node(direct_import) {
                 self.add_indirect_user(
@@ -580,8 +574,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
             return self.source_files.to_vec();
         }
         // Module augmentations may use this module's exports without importing it.
-        let declarations = self.export_info.exporting_module_symbol
-            .declarations();
+        let declarations = self.export_info.exporting_module_symbol.declarations();
         for decl in declarations {
             if is_external_module_augmentation(decl)
                 && self
@@ -727,9 +720,7 @@ impl SearchesFromDirectImports<'_> {
                 self.single_references.push(property_name);
                 // If renaming `{ foo as bar }`, don't touch `bar`, just `foo`.
                 // But do rename `foo` in ` { default as foo }` if that's the original export name.
-                if !self.is_for_rename
-                    || name.text() == self.export_symbol.name().as_str()
-                {
+                if !self.is_for_rename || name.text() == self.export_symbol.name().as_str() {
                     // Search locally for `bar`.
                     let symbol = self.checker.get_symbol_at_location_exported(name);
                     self.add_search(name, symbol);
@@ -763,8 +754,7 @@ impl SearchesFromDirectImports<'_> {
             let qualifier = decl.qualifier();
             if qualifier.is_some() {
                 let first_identifier = get_first_identifier(qualifier);
-                if first_identifier.text() == symbol_name(self.export_symbol)
-                {
+                if first_identifier.text() == symbol_name(self.export_symbol) {
                     self.single_references.push(first_identifier);
                 }
             } else if self.export_kind == ExportKind::EXPORT_EQUALS {
@@ -810,8 +800,7 @@ impl SearchesFromDirectImports<'_> {
                 && (self.export_kind == ExportKind::DEFAULT
                     || self.export_kind == ExportKind::EXPORT_EQUALS)
                 && (!self.is_for_rename
-                    || name.text()
-                        == symbol_name_no_default(self.export_symbol))
+                    || name.text() == symbol_name_no_default(self.export_symbol))
             {
                 let default_import_alias = self.checker.get_symbol_at_location_exported(name);
                 self.add_search(name, default_import_alias);
@@ -917,9 +906,7 @@ pub fn get_import_or_export_symbol(
             if is_property_access_expression(parent) {
                 // When accessing an export of a JS module, there's no alias. The symbol will still be flagged as an export even though we're at the use.
                 // So check that we are at the declaration.
-                if is_binary_expression(grandparent)
-                    && symbol.declarations().contains(&parent)
-                {
+                if is_binary_expression(grandparent) && symbol.declarations().contains(&parent) {
                     return get_special_property_export(
                         checker,
                         symbol,
@@ -1152,10 +1139,7 @@ pub fn get_export_equals_local_symbol(
     imported_symbol: SymbolId,
     checker: &mut Checker,
 ) -> SymbolId {
-    if imported_symbol
-        .flags()
-        .intersects(SymbolFlags::ALIAS)
-    {
+    if imported_symbol.flags().intersects(SymbolFlags::ALIAS) {
         return checker.get_immediate_aliased_symbol_exported(imported_symbol);
     }
     let decl = imported_symbol.value_declaration();
@@ -1171,7 +1155,7 @@ pub fn get_export_equals_local_symbol(
 }
 
 // Go: ls/importTracker.go:702 symbolNameNoDefault
-pub fn symbol_name_no_default( symbol: SymbolId) -> String {
+pub fn symbol_name_no_default(symbol: SymbolId) -> String {
     let s = symbol;
     if s.name.as_str() != INTERNAL_SYMBOL_NAME_DEFAULT {
         return s.name.as_str().to_string();

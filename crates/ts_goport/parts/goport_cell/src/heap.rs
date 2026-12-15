@@ -593,6 +593,15 @@ pub mod raw {
 /// The start of a chunk: the handle of the chunk before it, and its pages.
 const HEAD: u32 = units(8);
 
+/// The memory of an owner that allocates no more (`Bump::freeze`). Threads
+/// can share it. Dropping it frees the objects, as with `Bump`.
+#[derive(Default)]
+pub struct Pages {
+    /// The newest chunk (see `HEAD`).
+    chunks: u32,
+    owner: u32,
+}
+
 /// Allocates objects of one owner: a parsed file, a program or a checker.
 /// The memory is zero. Dropping the `Bump` frees all its objects at once, so
 /// the owner must live as long as any handle to them is used. `leak` keeps
@@ -684,6 +693,15 @@ impl Bump {
         std::mem::forget(self);
     }
 
+    /// Ends the allocation. The result owns the objects.
+    #[must_use]
+    pub fn freeze(self) -> Pages {
+        Pages {
+            chunks: self.chunks.replace(NIL),
+            owner: self.owner,
+        }
+    }
+
     /// A string object with the text of `s`.
     ///
     /// # Panics
@@ -706,7 +724,16 @@ impl Bump {
 
 impl Drop for Bump {
     fn drop(&mut self) {
-        let mut chunk = self.chunks.get();
+        drop(Pages {
+            chunks: self.chunks.get(),
+            owner: self.owner,
+        });
+    }
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        let mut chunk = self.chunks;
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
             let at = address(chunk);

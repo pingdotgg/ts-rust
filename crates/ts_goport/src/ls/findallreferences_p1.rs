@@ -170,7 +170,7 @@ impl SymbolAndEntries {
     // Go: ls/findallreferences.go:130 DefinitionNode
     // DefinitionNode returns the defining AST node for this symbol, if any.
     // PORT: reading `symbol.Declarations` takes the symbol arena.
-    pub fn definition_node(&self,) -> Node {
+    pub fn definition_node(&self) -> Node {
         let Some(definition) = &self.definition else {
             return Node::NIL;
         };
@@ -1362,10 +1362,7 @@ impl LanguageService {
                 };
                 // Skip the declaration itself (already represented by the definition item)
                 if definition.symbol.is_some()
-                    && is_declaration_of_symbol(
-                        ref_node,
-                        definition.symbol,
-                    )
+                    && is_declaration_of_symbol(ref_node, definition.symbol)
                 {
                     continue;
                 }
@@ -1656,11 +1653,8 @@ impl LanguageService {
         let (c, _done) = ls_program::get_type_checker(program, ctx);
         let c = &mut *c.borrow_mut();
 
-        let meaning = get_intersecting_meaning_from_declarations(
-            original_node,
-            symbol,
-            SemanticMeaning::ALL,
-        );
+        let meaning =
+            get_intersecting_meaning_from_declarations(original_node, symbol, SemanticMeaning::ALL);
 
         let info = get_quick_info_and_declaration_at_location(
             c,
@@ -1821,9 +1815,8 @@ impl<P: ProgramView> LanguageService<P> {
         if !include_declarations && let Some(definition) = &definition {
             let (checker, _done) = self.get_program().get_type_checker(ctx);
             let checker = checker.borrow();
-            references.retain(|entry| {
-                !is_declaration_of_symbol(entry.borrow().node, definition.symbol)
-            });
+            references
+                .retain(|entry| !is_declaration_of_symbol(entry.borrow().node, definition.symbol));
         }
 
         self.convert_entries_to_locations(&references, feature)
@@ -1832,7 +1825,7 @@ impl<P: ProgramView> LanguageService<P> {
 
 // Go: ls/findallreferences.go:1081 isDeclarationOfSymbol
 // PORT: reading `target.Declarations` takes the symbol arena.
-pub fn is_declaration_of_symbol( node: Node, target: SymbolId) -> bool {
+pub fn is_declaration_of_symbol(node: Node, target: SymbolId) -> bool {
     if node.is_nil() || target.is_nil() {
         return false;
     }
@@ -1856,11 +1849,7 @@ pub fn is_declaration_of_symbol( node: Node, target: SymbolId) -> bool {
     // !!!
     // const commonjsSource = source && isBinaryExpression(source) ? source.left as unknown as Declaration : undefined;
 
-    source.is_some()
-        && target
-            .declarations()
-            .iter()
-            .any(|&decl| decl == source)
+    source.is_some() && target.declarations().iter().any(|&decl| decl == source)
 }
 
 impl<P: ProgramView> LanguageService<P> {
@@ -2270,9 +2259,7 @@ impl<P: ProgramView> LanguageService<P> {
             &source_files_set,
         );
         if let Some(module_references) = &module_references
-            && !symbol
-                .flags()
-                .intersects(SymbolFlags::TRANSIENT)
+            && !symbol.flags().intersects(SymbolFlags::TRANSIENT)
         {
             return module_references.clone();
         }

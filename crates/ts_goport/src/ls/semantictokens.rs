@@ -372,8 +372,7 @@ impl SemanticTokenCollector<'_> {
                     symbol = self.c.get_aliased_symbol(symbol);
                 }
 
-                let (mut token_type, ok) =
-                    classify_symbol(symbol, get_meaning_from_location(node));
+                let (mut token_type, ok) = classify_symbol(symbol, get_meaning_from_location(node));
                 if ok {
                     let mut token_modifier = TokenModifier(0);
 
@@ -412,9 +411,7 @@ impl SemanticTokenCollector<'_> {
                         if token_type != TokenType::CLASS && token_type != TokenType::INTERFACE {
                             if modifiers.intersects(ModifierFlags::READONLY)
                                 || node_flags.intersects(NodeFlags::CONST)
-                                || symbol
-                                    .flags()
-                                    .intersects(SymbolFlags::ENUM_MEMBER)
+                                || symbol.flags().intersects(SymbolFlags::ENUM_MEMBER)
                             {
                                 token_modifier |= TokenModifier::READONLY;
                             }
@@ -468,10 +465,7 @@ impl SemanticTokenCollector<'_> {
 // Go: ls/semantictokens.go:342 classifySymbol
 // PORT: symbols live in the checker arena, so it is a parameter (PORTING
 // "Names": functions that take a symbol get `symbols: &SymbolArena`).
-fn classify_symbol(
-    symbol: SymbolId,
-    meaning: SemanticMeaning,
-) -> (TokenType, bool) {
+fn classify_symbol(symbol: SymbolId, meaning: SemanticMeaning) -> (TokenType, bool) {
     let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS) {
         return (TokenType::CLASS, true);
@@ -549,10 +543,7 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
                     return true;
                 }
                 if typ.flags().intersects(TypeFlags::UNION) {
-                    let types = typ
-                        .as_union_type()
-                        .types()
-                        .to_vec();
+                    let types = typ.as_union_type().types().to_vec();
                     // PORT: Go `slices.ContainsFunc`.
                     if types.iter().any(|&t| condition(c, t)) {
                         return true;

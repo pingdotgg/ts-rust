@@ -86,9 +86,7 @@ pub fn is_module_specifier_like(node: Node) -> bool {
 }
 
 // Go: ls/utilities.go:62 getNonModuleSymbolOfMergedModuleSymbol
-pub fn get_non_module_symbol_of_merged_module_symbol(
-    symbol: SymbolId,
-) -> SymbolId {
+pub fn get_non_module_symbol_of_merged_module_symbol(symbol: SymbolId) -> SymbolId {
     let s = symbol;
     if s.declarations.is_empty()
         || !s
@@ -547,7 +545,7 @@ pub fn is_right_side_of_property_access(node: Node) -> bool {
 }
 
 // Go: ls/utilities.go:388 isStaticSymbol
-pub fn is_static_symbol( symbol: SymbolId) -> bool {
+pub fn is_static_symbol(symbol: SymbolId) -> bool {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_nil() {
         return false;
@@ -1379,8 +1377,7 @@ pub fn get_property_symbol_of_object_binding_pattern_without_property_name(
     symbol: SymbolId,
     checker: &mut Checker,
 ) -> SymbolId {
-    let binding_element =
-        get_declaration_of_kind(symbol, SyntaxKind::BindingElement);
+    let binding_element = get_declaration_of_kind(symbol, SyntaxKind::BindingElement);
     if binding_element.is_some() && is_object_binding_element_without_property_name(binding_element)
     {
         return get_property_symbol_from_binding_element(checker, binding_element);
