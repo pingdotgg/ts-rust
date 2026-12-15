@@ -998,12 +998,11 @@ impl Checker {
             return self.global_array_type;
         }
         let key = get_tuple_key(element_infos, readonly);
-        let mut t = self.tuple_types.get(&key).copied().unwrap_or_default();
-        if t.is_nil() {
-            t = self.create_tuple_target_type(element_infos, readonly);
-            self.tuple_types.insert(key, t);
+        if let Some(t) = self.tuple_types.get(key) {
+            return t;
         }
-        t
+        let t = self.create_tuple_target_type(element_infos, readonly);
+        self.tuple_types.insert(&self.heap, key, t)
     }
 
     // We represent tuple types as type references to synthesized generic interface types created by

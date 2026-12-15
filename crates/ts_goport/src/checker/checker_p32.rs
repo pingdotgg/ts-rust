@@ -243,7 +243,7 @@ impl Checker {
             // calls can be kept without a count (`UnionCalls`). No other
             // entry of the map has a union in its key.
             let key = get_template_type_key(texts, types);
-            if let Some(&t) = self.template_literal_types.get(&key) {
+            if let Some(t) = self.template_literal_types.get(key) {
                 return t;
             }
             let effects = |c: &Checker| (c.union_calls.mark, c.union_calls.origins);
@@ -258,7 +258,7 @@ impl Checker {
                 c.get_template_literal_type(texts, &replaced)
             });
             if effects(self) == before && t != self.error_type {
-                self.template_literal_types.insert(key, t);
+                return self.template_literal_types.insert(&self.heap, key, t);
             }
             return t;
         }
@@ -408,26 +408,21 @@ impl Checker {
             }
         }
         let key = get_template_type_key_of_buffer(&buf, &ends, &new_types);
-        let mut t = self
-            .template_literal_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
-        if t.is_nil() {
-            let mut start = 0;
-            let new_texts: Vec<Name> = ends
-                .iter()
-                .map(|&end| {
-                    let text = Name::from(&buf[start..end]);
-                    start = end;
-                    text
-                })
-                .collect();
-            debug_assert_eq!(key, get_template_type_key(&new_texts, &new_types));
-            t = self.new_template_literal_type(&new_texts, &new_types);
-            self.template_literal_types.insert(key, t);
+        if let Some(t) = self.template_literal_types.get(key) {
+            return t;
         }
-        t
+        let mut start = 0;
+        let new_texts: Vec<Name> = ends
+            .iter()
+            .map(|&end| {
+                let text = Name::from(&buf[start..end]);
+                start = end;
+                text
+            })
+            .collect();
+        debug_assert_eq!(key, get_template_type_key(&new_texts, &new_types));
+        let t = self.new_template_literal_type(&new_texts, &new_types);
+        self.template_literal_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:29856 getTemplateStringForType
@@ -558,16 +553,11 @@ impl Checker {
         t: TypeId,
     ) -> TypeId {
         let key = StringMappingKey { s: symbol, t };
-        let mut result = self
-            .string_mapping_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
-        if result.is_nil() {
-            result = self.new_string_mapping_type(symbol, t);
-            self.string_mapping_types.insert(key, result);
+        if let Some(result) = self.string_mapping_types.get(key) {
+            return result;
         }
-        result
+        let result = self.new_string_mapping_type(symbol, t);
+        self.string_mapping_types.insert(&self.heap, key, result)
     }
 
     // Go: checker/checker.go:29934 substituteIndexedMappedType
@@ -1538,14 +1528,7 @@ impl Checker {
                 // by the type of the left operand, except for the special case of Javascript declarations of the form
                 // `namespace.prop = namespace.prop || {}`.
                 let t = self.get_contextual_type(binary, context_flags);
-                if node == binary.right()
-                    && (t.is_nil()
-                        || self
-                            .pattern_for_type
-                            .get(&t)
-                            .copied()
-                            .unwrap_or_default()
-                            .is_some())
+                if node == binary.right() && (t.is_nil() || self.pattern_for_type.get(t).is_some())
                 {
                     return self.get_type_of_expression(binary.left());
                 }

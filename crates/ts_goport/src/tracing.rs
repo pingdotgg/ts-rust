@@ -1317,10 +1317,8 @@ fn build_type_descriptor(
 
     // Pattern (destructuring)
     // Go: checker/tracer.go:318 Pattern
-    if let Some(&pattern) = checker.pattern_for_type.get(&t) {
-        if pattern.is_some() {
-            desc.destructuring_pattern = get_location(pattern);
-        }
+    if let Some(pattern) = checker.pattern_for_type.get(t) {
+        desc.destructuring_pattern = get_location(pattern);
     }
 
     // First declaration - prefer aliasSymbol, matching TypeScript's `aliasSymbol ?? symbol`

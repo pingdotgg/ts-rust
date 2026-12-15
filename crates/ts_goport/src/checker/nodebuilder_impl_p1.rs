@@ -902,9 +902,9 @@ impl Checker {
             return t;
         }
         // PORT: Go keeps the answer in `StructuredType.extra`.
-        if let Some(&cached) = self
+        if let Some(cached) = self
             .object_type_without_abstract_construct_signatures
-            .get(&t)
+            .get(t)
         {
             return cached;
         }
@@ -913,9 +913,9 @@ impl Checker {
             .filter(|signature| !signature.flags().intersects(SignatureFlags::ABSTRACT))
             .collect();
         if construct_signatures.len() == all.len() {
-            self.object_type_without_abstract_construct_signatures
-                .insert(t, t);
-            return t;
+            return self
+                .object_type_without_abstract_construct_signatures
+                .insert(&self.heap, t, t);
         }
         let members = self.get_members(t);
         let type_copy = self.new_anonymous_type(
@@ -925,11 +925,11 @@ impl Checker {
             &construct_signatures,
             &t.index_infos(),
         );
+        let type_copy = self
+            .object_type_without_abstract_construct_signatures
+            .insert(&self.heap, t, type_copy);
         self.object_type_without_abstract_construct_signatures
-            .insert(t, type_copy);
-        self.object_type_without_abstract_construct_signatures
-            .insert(type_copy, type_copy);
-        type_copy
+            .insert(&self.heap, type_copy, type_copy)
     }
 
     // Go: checker/nodebuilderimpl.go:585 symbolToNode
