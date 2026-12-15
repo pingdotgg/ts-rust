@@ -11,7 +11,7 @@ use crate::prelude::*;
 use goport_cell::heap::Pages;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 
 /// Go `ast.PragmaArgument`.
 #[derive(Clone, Debug, Default)]
@@ -133,6 +133,18 @@ impl SourceFileInfo {
                 || own.external_module_indicator_options == opts.external_module_indicator_options)
     }
 
+    // Go: ast.go:2461 (*SourceFile).ParseOptions
+    #[must_use]
+    pub fn parse_options(&self) -> &SourceFileParseOptions {
+        &self.parse_options
+    }
+
+    // Go: ast.go:2465 (*SourceFile).Text
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     // Go: ast.go:2715 (*SourceFile).IsJS
     #[must_use]
     pub fn is_js(&self) -> bool {
@@ -152,6 +164,7 @@ pub struct SourceFile {
     /// Go `SourceFile.Hash`, for the parse caches of the language server.
     pub hash: OnceLock<u128>,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
+    content_mapper_links: OnceLock<ContentMapperLinks>,
     line_map: OnceLock<Vec<i32>>,
     name_table: OnceLock<FxHashMap<String, i32>>,
     position_map: OnceLock<PositionMap>,
@@ -171,6 +184,7 @@ impl SourceFile {
             file_bind: OnceLock::new(),
             hash: OnceLock::new(),
             content_mapper: OnceLock::new(),
+            content_mapper_links: OnceLock::new(),
             line_map: OnceLock::new(),
             name_table: OnceLock::new(),
             position_map: OnceLock::new(),
@@ -186,6 +200,12 @@ impl SourceFile {
     #[must_use]
     pub fn id(&self) -> usize {
         self.root.file_index()
+    }
+
+    /// Go `file.Statements`.
+    #[must_use]
+    pub fn statements(&self) -> NodeList {
+        self.root.statement_list()
     }
 
     /// Go `file.Hash`, or the hash of the text when no parse cache set it.
@@ -709,6 +729,14 @@ pub struct ContentMapperFileInfo {
     pub canonical_source_file: Node,
 }
 
+/// The files that Go `ContentMapperSourceFileInfo` points at. A canonical
+/// file keeps its supplemental files.
+#[derive(Debug)]
+struct ContentMapperLinks {
+    supplemental: Vec<Arc<SourceFile>>,
+    canonical: Weak<SourceFile>,
+}
+
 /// True once any file has content mapper info.
 static HAS_CONTENT_MAPPER_INFO: AtomicBool = AtomicBool::new(false);
 
@@ -729,6 +757,8 @@ impl SourceFile {
     ///
     /// When the info is already set, as Go.
     pub fn set_content_mapper_info(&self, info: ContentMapperSourceFileInfo) {
+        let (supplemental, canonical) =
+            (info.supplemental_source_files, info.canonical_source_file);
         let info = ContentMapperFileInfo {
             content_mapper: info.content_mapper,
             transform_identity: info.transform_identity,
@@ -737,19 +767,82 @@ impl SourceFile {
             original_text: info.original_text,
             span_map: info.span_map,
             diagnostic_directives: info.diagnostic_directives,
-            supplemental_source_files: info
-                .supplemental_source_files
-                .iter()
-                .map(|file| file.root)
-                .collect(),
-            canonical_source_file: info
-                .canonical_source_file
-                .map_or(Node::NIL, |file| file.root),
+            supplemental_source_files: supplemental.iter().map(|file| file.root).collect(),
+            canonical_source_file: canonical.as_ref().map_or(Node::NIL, |file| file.root),
         };
-        if self.content_mapper.set(Box::leak(Box::new(info))).is_err() {
+        let links = ContentMapperLinks {
+            supplemental,
+            canonical: canonical.map_or_else(Weak::new, |file| Arc::downgrade(&file)),
+        };
+        if self.content_mapper_links.set(links).is_err() {
             panic!("content mapper source file info already set");
         }
+        self.content_mapper
+            .get_or_init(|| Box::leak(Box::new(info)));
         HAS_CONTENT_MAPPER_INFO.store(true, Ordering::Release);
+    }
+
+    // Go: ast/ast.go:2581 (*SourceFile).SupplementalSourceFiles
+    #[must_use]
+    pub fn supplemental_source_files(&self) -> &[Arc<SourceFile>] {
+        self.content_mapper_links
+            .get()
+            .map_or(&[], |links| &links.supplemental)
+    }
+
+    // Go: ast/ast.go:2589 (*SourceFile).CanonicalSourceFile
+    /// `None` also after the canonical file is dropped. A reader has the
+    /// canonical file or a program that holds both files.
+    #[must_use]
+    pub fn canonical_source_file(&self) -> Option<Arc<SourceFile>> {
+        self.content_mapper_links.get()?.canonical.upgrade()
+    }
+
+    // Go: ast/ast.go:2470 (*SourceFile).OriginalText
+    #[must_use]
+    pub fn original_text(&self) -> &str {
+        match self.content_mapper.get() {
+            Some(info) if !info.content_mapper.is_empty() => &info.original_text,
+            _ => &self.text,
+        }
+    }
+
+    // The next methods are the `source_file_*` functions of the same name.
+    #[must_use]
+    pub fn original_file_name(&self) -> &str {
+        source_file_original_file_name(self.root)
+    }
+    #[must_use]
+    pub fn span_map(&self) -> Option<&'static crate::spanmap::SpanMap> {
+        source_file_span_map(self.root)
+    }
+    #[must_use]
+    pub fn content_mapper(&self) -> &'static str {
+        source_file_content_mapper(self.root)
+    }
+    #[must_use]
+    pub fn is_content_mapper_failure_stub(&self) -> bool {
+        source_file_is_content_mapper_failure_stub(self.root)
+    }
+    #[must_use]
+    pub fn content_mapper_transform_identity(&self) -> &'static str {
+        source_file_content_mapper_transform_identity(self.root)
+    }
+    #[must_use]
+    pub fn virtual_file_name(&self) -> &'static str {
+        source_file_virtual_file_name(self.root)
+    }
+    #[must_use]
+    pub fn content_mapper_parse_options(&self) -> &'static SourceFileParseOptions {
+        source_file_content_mapper_parse_options(self.root)
+    }
+    #[must_use]
+    pub fn diagnostic_directives(&self) -> &'static [MappedDiagnosticDirective] {
+        source_file_diagnostic_directives(self.root)
+    }
+    #[must_use]
+    pub fn is_content_mapper_supplemental(&self) -> bool {
+        source_file_is_content_mapper_supplemental(self.root)
     }
 }
 

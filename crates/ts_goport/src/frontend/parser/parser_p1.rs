@@ -13,8 +13,8 @@ use crate::frontend::prelude::*;
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
-use smallvec::SmallVec;
 use goport_cell::heap::Pages;
+use smallvec::SmallVec;
 use std::cell::OnceCell;
 use std::sync::{Arc, LazyLock};
 
@@ -271,13 +271,15 @@ pub struct ParsedFile {
     pub root: Node,
     pub info: SourceFileInfo,
     nodes: Pages,
+    /// `enter_freeable_parse` was open.
+    freeable: bool,
 }
 
 impl ParsedFile {
     /// Makes the file readable by its nodes (`source_file`).
     #[must_use]
     pub fn register(self) -> Arc<SourceFile> {
-        register_source_file(self.root, self.info, self.nodes)
+        register_source_file(self.root, self.info, self.nodes, self.freeable)
     }
 }
 
@@ -314,7 +316,12 @@ pub fn parse_file(
     let nodes = p.factory.take_file_heap().freeze();
     drop(p);
     info.text = source_text;
-    ParsedFile { root, info, nodes }
+    ParsedFile {
+        root,
+        info,
+        nodes,
+        freeable: is_freeable_parse(),
+    }
 }
 
 impl<'a> Parser<'a> {
@@ -729,7 +736,6 @@ impl<'a> Parser<'a> {
         }
         (root, info)
     }
-
 
     // Go: parser.go:466 finishSourceFile
     fn finish_source_file(&mut self, root: Node, is_declaration_file: bool) -> SourceFileInfo {

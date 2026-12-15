@@ -183,11 +183,16 @@ pub fn new_file_id() -> usize {
 }
 
 /// Adds the parsed file whose SourceFile node is `root`. `nodes` is the
-/// memory of its nodes (`NodeFactory::take_file_heap`).
+/// memory of its nodes (`NodeFactory::take_file_heap`). `freeable`: the last
+/// holder frees the file, else it lives until the process ends.
 #[must_use]
-pub fn register_source_file(root: Node, info: SourceFileInfo, nodes: Pages) -> Arc<SourceFile> {
+pub fn register_source_file(
+    root: Node,
+    info: SourceFileInfo,
+    nodes: Pages,
+    freeable: bool,
+) -> Arc<SourceFile> {
     let id = root.file_index();
-    let freeable = is_freeable_parse();
     let file = Arc::new(SourceFile::new(root, Arc::new(info), nodes, freeable));
     if freeable {
         MADE.fetch_add(1, Ordering::Relaxed);
