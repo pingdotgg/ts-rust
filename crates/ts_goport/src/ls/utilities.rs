@@ -1215,7 +1215,7 @@ pub fn get_intersecting_meaning_from_declarations(
 // or TypeReference nodes, tsgo#4797).
 pub fn get_all_super_type_nodes(node: Node) -> Vec<Node> {
     if is_interface_declaration(node) {
-        return get_heritage_elements(node, SyntaxKind::ExtendsKeyword);
+        return get_heritage_elements(node, SyntaxKind::ExtendsKeyword).to_vec();
     }
     if is_class_like(node) {
         // Go: append(core.SingleElementSlice(extends), implements...)

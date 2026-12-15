@@ -22,9 +22,9 @@ use ts_goport::api::encoder::{
     decode_source_file, encode_node, encode_source_file, go_kind_string,
 };
 use ts_goport::ast::{
-    ContentMapperSourceFileInfo, MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy,
-    NodeVisitor, NodeVisitorHooks, SourceFile, TextRange, go_data_name, new_node_visitor,
-    source_file_file_name, source_file_info, source_file_text,
+    ContentMapperSourceFileInfo, FileText, MappedDiagnosticDirective,
+    MappedDiagnosticDirectivePolicy, NodeVisitor, NodeVisitorHooks, SourceFile, TextRange,
+    go_data_name, new_node_visitor, source_file_file_name, source_file_info, source_file_text,
 };
 use ts_goport::astdata::SyntaxKind;
 use ts_goport::core::Node;
@@ -50,14 +50,14 @@ fn as_kind(node: Node, kind: SyntaxKind) -> Node {
 
 /// Go `parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: name,
 /// Path: name}, code, kind)`.
-fn parse(name: &str, code: &'static str, kind: ScriptKind) -> Arc<SourceFile> {
+fn parse(name: &str, code: &str, kind: ScriptKind) -> Arc<SourceFile> {
     parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name),
             ..Default::default()
         },
-        code,
+        FileText::Shared(code.into()),
         kind,
     )
 }
@@ -304,8 +304,7 @@ fn test_encode_source_file_jsdoc_cut_inside_a_char() {
     for (name, script_kind, comment, want) in cases {
         let mut bytes = b"function f(a, b) { return a; }\n".to_vec();
         bytes.extend_from_slice(comment);
-        let text: &'static str = Box::leak(go_string_from_bytes(bytes).into_boxed_str());
-        let file = parse(name, text, script_kind);
+        let file = parse(name, &go_string_from_bytes(bytes), script_kind);
         let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
         assert_eq!(encoded_nodes_from_end_of_file(&buf), want, "{name}");
     }
@@ -377,8 +376,7 @@ fn test_encode_source_file_position_inside_a_wtf8_surrogate() {
     for (name, script_kind, comment, want) in cases {
         let mut bytes = b"function f(a, b) { return a; }\n".to_vec();
         bytes.extend_from_slice(comment);
-        let text: &'static str = Box::leak(go_string_from_bytes(bytes).into_boxed_str());
-        let file = parse(name, text, script_kind);
+        let file = parse(name, &go_string_from_bytes(bytes), script_kind);
         let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
         assert_eq!(encoded_nodes_from_end_of_file(&buf), want, "{name}");
     }
@@ -586,7 +584,7 @@ fn test_decode_source_file_rejects_invalid_file_name() {
     let file = parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/Test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         "",

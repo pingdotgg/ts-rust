@@ -206,6 +206,12 @@ impl From<&'static str> for Arg {
     }
 }
 
+impl From<&crate::frontend::tspath::Path> for Arg {
+    fn from(value: &crate::frontend::tspath::Path) -> Self {
+        Arg::Str(Cow::Borrowed(value.as_str()))
+    }
+}
+
 impl From<String> for Arg {
     fn from(value: String) -> Self {
         Arg::Str(Cow::Owned(value))
@@ -1209,9 +1215,9 @@ fn build_type_descriptor(
 
     // Symbol name - escape the internal symbol name prefix for valid JSON
     if alias_symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&alias_symbol.name());
+        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(alias_symbol));
     } else if symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&symbol.name());
+        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(symbol));
     }
 
     // Tuple flag
@@ -1392,7 +1398,8 @@ fn get_location(node: Node) -> Option<Location> {
     let (end_line, end_char) = get_ecma_line_and_utf16_character_of_position(file, node.end());
 
     Some(Location {
-        path: crate::frontend::tspath::to_path(source_file_file_name(file), "", false).0,
+        path: crate::frontend::tspath::to_path(source_file_file_name(file), "", false)
+            .into_string(),
         start: Some(LineAndChar {
             line: start_line + 1,
             character: start_char + 1,

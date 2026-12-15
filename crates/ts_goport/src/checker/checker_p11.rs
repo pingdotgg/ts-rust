@@ -1542,13 +1542,24 @@ impl Checker {
                         signature.set_resolved_return_type(return_type);
                     }
                 }
-                self.check_signature_declaration(node);
+                if self.is_foreign_file_node(node) {
+                    self.add_node_check_flags(node, NodeCheckFlags::SIGNATURE_DEFERRED);
+                } else {
+                    self.check_signature_declaration(node);
+                }
             }
         }
     }
 
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
+        if self
+            .find_node_links(node)
+            .flags()
+            .intersects(NodeCheckFlags::SIGNATURE_DEFERRED)
+        {
+            self.check_signature_declaration(node);
+        }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);
         self.check_all_code_paths_in_non_void_function_return_or_throw(node, return_type);

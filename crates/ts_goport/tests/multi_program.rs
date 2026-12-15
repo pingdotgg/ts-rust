@@ -225,9 +225,9 @@ fn version_answers(version: &'static GoProgram) -> Vec<String> {
         format!(
             "{} {:?} {:?} {} {} {:?} {:?}",
             info.file_name(),
-            program::get_source_file_meta_data(info.path().as_str()),
+            program::get_source_file_meta_data(info.path()),
             program::get_emit_module_format_of_file(file),
-            program::is_source_file_default_library(info.path().as_str()),
+            program::is_source_file_default_library(info.path()),
             program::is_source_file_from_external_library(file),
             program::get_redirect_targets(info.path()),
             imports.collect::<Vec<_>>(),

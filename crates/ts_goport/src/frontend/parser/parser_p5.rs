@@ -551,7 +551,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.node_pos()
             };
-            let text = self.scanner.token_value();
+            let text = self.scanner.token_value_name();
             self.next_token_without_check();
             let node = self.new_identifier(text);
             return self.finish_node(node, pos);
@@ -602,8 +602,8 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:5947 newNodeList
-    // PORT: Go sets `list.Loc` after `NewNodeList`. Rust lists are immutable
-    // once created, so the factory takes the range at creation.
+    // PORT: Go sets `list.Loc` after `NewNodeList`. Here the factory takes
+    // the range.
     pub fn new_node_list(&mut self, loc: TextRange, nodes: &[Node]) -> NodeList {
         let loc = self.jsdoc_tail_range(loc);
         self.factory.new_node_list_with_loc(nodes, loc)
@@ -646,7 +646,9 @@ impl<'a> Parser<'a> {
         }
         set_node_loc(node, loc);
         set_node_flags(node, node.flags() | flags);
-        self.override_parent_in_immediate_children(node);
+        if !self.factory.sets_parents() {
+            self.override_parent_in_immediate_children(node);
+        }
         node
     }
 
@@ -696,6 +698,47 @@ impl<'a> Parser<'a> {
                 || self.can_parse_semicolon();
         }
         false
+    }
+
+    /// True for most type members, `false` when only `scan_type_member_start`
+    /// can tell it.
+    // PERF: the text after the name tells it.
+    pub(super) fn is_plain_type_member(&self) -> bool {
+        let next = match self.token {
+            SyntaxKind::OpenBracketToken
+            | SyntaxKind::OpenParenToken
+            | SyntaxKind::LessThanToken
+            | SyntaxKind::GetKeyword
+            | SyntaxKind::SetKeyword => return true,
+            SyntaxKind::ReadonlyKeyword => self.scanner.peek_after_name(),
+            _ if self.is_literal_property_name() => self.scanner.peek(),
+            _ => return false,
+        };
+        match next {
+            [b':' | b'(' | b',' | b';' | b'}', _] => true,
+            // Not `?.` and not `??`.
+            [b'?', second] => second != b'.' && second != b'?',
+            _ => false,
+        }
+    }
+
+    /// True for most class members, `false` when only
+    /// `scan_class_member_start` can tell it.
+    // PERF: the first token tells it, or the text after a keyword.
+    pub(super) fn is_plain_class_member(&self) -> bool {
+        matches!(
+            self.token,
+            SyntaxKind::Identifier
+                | SyntaxKind::StringLiteral
+                | SyntaxKind::NumericLiteral
+                | SyntaxKind::OpenBracketToken
+                | SyntaxKind::AsteriskToken
+                | SyntaxKind::AtToken
+                | SyntaxKind::GetKeyword
+                | SyntaxKind::SetKeyword
+        ) || is_class_member_modifier(self.token)
+            || token_is_identifier_or_keyword(self.token)
+                && matches!(self.scanner.peek()[0], b'(' | b':' | b';' | b'}')
     }
 
     // Go: parser/parser.go:6012 scanClassMemberStart
@@ -861,7 +904,35 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6125 isStartOfDeclaration
     pub fn is_start_of_declaration(&mut self) -> bool {
-        self.look_ahead(Parser::scan_start_of_declaration)
+        match self.token {
+            // PERF: the first token is enough for these, so no state is saved.
+            SyntaxKind::VarKeyword
+            | SyntaxKind::LetKeyword
+            | SyntaxKind::ConstKeyword
+            | SyntaxKind::FunctionKeyword
+            | SyntaxKind::ClassKeyword
+            | SyntaxKind::EnumKeyword => return true,
+            // PERF: most imports: a name, a string, `{` or `* as`.
+            SyntaxKind::ImportKeyword => match self.scanner.peek() {
+                [
+                    b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'"' | b'\'' | b'{',
+                    _,
+                ]
+                | [b'*', b' '] => return true,
+                _ => {}
+            },
+            _ => {}
+        }
+        // PERF: the parse of a statement asks two times.
+        let key = (self.scanner.token_start(), self.context_flags);
+        if self.declaration_start == key {
+            return true;
+        }
+        let result = self.look_ahead(Parser::scan_start_of_declaration);
+        if result {
+            self.declaration_start = key;
+        }
+        result
     }
 
     // Go: parser/parser.go:6160 scanStartOfDeclaration
@@ -1273,7 +1344,9 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6395 isAwaitUsingDeclaration
     pub fn is_await_using_declaration(&mut self) -> bool {
-        self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
+        // PERF: most tokens after `await` do not start with the `u` of `using`.
+        matches!(self.scanner.peek()[0], 0 | b'u')
+            && self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
     }
 
     // Go: parser/parser.go:6399 nextIsUsingKeywordThenBindingIdentifierOrStartOfObjectDestructuringOnSameLine
@@ -1358,11 +1431,18 @@ pub fn is_reserved_word(token: SyntaxKind) -> bool {
 // Go: parser/parser.go:6451 attachFileToDiagnostics
 // PORT: Go sets the file on shared diagnostic pointers and returns the same
 // slice. Rust diagnostics are owned, so the vector is taken and returned.
-pub fn attach_file_to_diagnostics(mut diagnostics: Vec<Diagnostic>, file: Node) -> Vec<Diagnostic> {
-    for d in &mut diagnostics {
-        d.set_file(file);
-        for r in &mut d.related_information {
-            r.set_file(file);
+pub fn attach_file_to_diagnostics(
+    mut diagnostics: Vec<Diagnostic>,
+    file: Node,
+    file_name: &str,
+) -> Vec<Diagnostic> {
+    if !diagnostics.is_empty() {
+        let name = Name::from(file_name).as_str();
+        for d in &mut diagnostics {
+            d.set_file(file, name);
+            for r in &mut d.related_information {
+                r.set_file(file, name);
+            }
         }
     }
     diagnostics
@@ -1774,30 +1854,20 @@ impl<'a> Parser<'a> {
     // PORT: Go `fallthrough` from the Parameter, PropertyDeclaration and
     // MethodDeclaration case (first switch) and from the class and function
     // case (second switch) is written as a shared follow-up block.
-    // PERF: parsefast2. A node flag read is a store access here. A node
-    // gets JAVA_SCRIPT_FILE only from the context flags, which have it for
-    // the whole parse of a JS file (`initialize_state`) and never in another
-    // parse, so a non-JS parse returns with no read. That test is inline;
-    // the rest of the check is out of line.
     #[inline]
     pub fn check_js_syntax(&mut self, node: Node) -> Node {
-        if !self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE) {
-            debug_assert!(!node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE));
-            return node;
-        }
-        self.check_js_syntax_in_js_file(node)
-    }
-
-    /// `check_js_syntax` in the parse of a JS file.
-    #[inline(never)]
-    fn check_js_syntax_in_js_file(&mut self, node: Node) -> Node {
-        if !node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
-            || node
+        if node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
+            && !node
                 .flags()
                 .intersects(NodeFlags::JS_DOC | NodeFlags::REPARSED)
         {
-            return node;
+            self.check_js_node_syntax(node);
         }
+        node
+    }
+
+    /// `check_js_syntax` of a node that was written in a JS file.
+    fn check_js_node_syntax(&mut self, node: Node) {
         let kind = node.kind();
         let mut check_signature_or_type = false;
         match kind {
@@ -2034,7 +2104,6 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        node
     }
 }
 

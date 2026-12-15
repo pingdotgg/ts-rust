@@ -34,7 +34,7 @@ pub fn stable_sort_by_hot<T, F: FnMut(&T, &T) -> std::cmp::Ordering>(x: &mut [T]
 
 /// `sort_func`, `sort_stable_func`, `sort_slice` and `stable_sort_by` with
 /// one copy of each algorithm for all element types. Each sorts the indexes
-/// of `x` (`u32`) with a `dyn` comparator, then puts `x` in that order. The
+/// of `x` (`u32`) with `dyn Items`, then puts `x` in that order. The
 /// Go algorithms make the same comparisons, in the same order, and the same
 /// swaps on the indexes as on `x`, so the result is the same (for
 /// `stable_sort_by`, see there). A copy per element and comparator type is
@@ -47,39 +47,19 @@ mod by_index {
     use std::cmp::Ordering;
 
     /// Go `slices.SortFunc` (see `sort_func_hot`).
-    pub fn sort_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
-        if x.len() < 2 {
-            return;
-        }
-        let mut order = indexes(x.len());
-        sort_indexes_cmp(&mut order, &mut |a, b| {
-            cmp(&x[*a as usize], &x[*b as usize])
-        });
-        put_in_order(&mut order, &mut |i, j| x.swap(i, j));
+    pub fn sort_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], cmp: F) {
+        sort(x.len(), &mut SliceBy(x, cmp), sort_indexes);
     }
 
     /// Go `slices.SortStableFunc` (see `sort_stable_func_hot`).
-    pub fn sort_stable_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
-        if x.len() < 2 {
-            return;
-        }
-        let mut order = indexes(x.len());
-        stable_sort_indexes_cmp(&mut order, &mut |a, b| {
-            cmp(&x[*a as usize], &x[*b as usize])
-        });
-        put_in_order(&mut order, &mut |i, j| x.swap(i, j));
+    pub fn sort_stable_func<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], cmp: F) {
+        sort(x.len(), &mut SliceBy(x, cmp), stable_sort_indexes);
     }
 
     /// Go `sort.Slice` (`sort/slice.go:24`; the algorithm is `pdqsort_func`).
     pub fn sort_slice<T, F: FnMut(&T, &T) -> bool>(x: &mut [T], mut less: F) {
-        if x.len() < 2 {
-            return;
-        }
-        let mut order = indexes(x.len());
-        sort_indexes_less(&mut order, &mut |a, b| {
-            less(&x[*a as usize], &x[*b as usize])
-        });
-        put_in_order(&mut order, &mut |i, j| x.swap(i, j));
+        let less = |a: &T, b: &T| i32::from(less(a, b));
+        sort(x.len(), &mut SliceBy(x, less), sort_indexes_less);
     }
 
     /// Rust's stable `x.sort_by(cmp)`, for a `cmp` that is a strict weak
@@ -88,58 +68,71 @@ mod by_index {
     /// other comparisons on the indexes than on `x`. But with a strict weak
     /// order, a stable sort has one correct result, so it is the same.
     pub fn stable_sort_by<T, F: FnMut(&T, &T) -> Ordering>(x: &mut [T], mut cmp: F) {
-        if x.len() < 2 {
-            return;
-        }
-        let mut order = indexes(x.len());
-        sort_indexes(&mut order, &mut |a, b| {
-            cmp(&x[*a as usize], &x[*b as usize])
-        });
-        put_in_order(&mut order, &mut |i, j| x.swap(i, j));
+        let cmp = |a: &T, b: &T| cmp(a, b) as i32;
+        sort(x.len(), &mut SliceBy(x, cmp), std_sort_indexes);
     }
 
-    // The sorts of `order`, each in one function: without `inline(never)`
-    // the callers could inline a copy (std's `sort_by` inlines its insertion
-    // sort for short slices into the caller).
+    // The sorts of the indexes. They are not generic, so there is one copy.
 
-    #[inline(never)]
-    fn sort_indexes_cmp(order: &mut [u32], mut cmp: &mut dyn FnMut(&u32, &u32) -> i32) {
+    fn sort_indexes(order: &mut [u32], items: &mut dyn Items) {
         let n = order.len() as isize;
-        pdqsort_cmp_func(order, 0, n, bits_len(n as usize), &mut cmp);
+        pdqsort_cmp_func(order, 0, n, bits_len(n as usize), &mut compare(items));
     }
 
-    #[inline(never)]
-    fn stable_sort_indexes_cmp(order: &mut [u32], mut cmp: &mut dyn FnMut(&u32, &u32) -> i32) {
+    fn stable_sort_indexes(order: &mut [u32], items: &mut dyn Items) {
         let n = order.len() as isize;
-        stable_cmp_func(order, n, &mut cmp);
+        stable_cmp_func(order, n, &mut compare(items));
     }
 
-    #[inline(never)]
-    fn sort_indexes_less(order: &mut [u32], less: &mut dyn FnMut(&u32, &u32) -> bool) {
+    /// `items.compare` as a function. It has one type, so the two sorts
+    /// above share their parts.
+    fn compare(items: &mut dyn Items) -> impl FnMut(&u32, &u32) -> i32 {
+        |a, b| items.compare(a, b)
+    }
+
+    fn sort_indexes_less(order: &mut [u32], items: &mut dyn Items) {
         let n = order.len() as isize;
         let mut data = LessSwap {
             data: order,
-            less_fn: less,
+            less_fn: |a: &u32, b: &u32| items.compare(a, b) != 0,
         };
         pdqsort_func(&mut data, 0, n, bits_len(n as usize));
     }
 
-    #[inline(never)]
-    fn sort_indexes(order: &mut [u32], cmp: &mut dyn FnMut(&u32, &u32) -> Ordering) {
-        order.sort_by(cmp);
+    fn std_sort_indexes(order: &mut [u32], items: &mut dyn Items) {
+        order.sort_by(|a, b| items.compare(a, b).cmp(&0));
     }
 
-    /// The indexes `0..len`, in order.
-    #[inline(never)]
-    fn indexes(len: usize) -> Vec<u32> {
-        (0..u32::try_from(len).expect("a slice of under 4G elements")).collect()
+    /// The elements to sort.
+    trait Items {
+        /// Compares the elements at two indexes.
+        fn compare(&mut self, a: &u32, b: &u32) -> i32;
+        fn swap(&mut self, i: usize, j: usize);
     }
 
-    /// Moves the element at `order[i]` of `x` to `i`, for each `i`, by
-    /// following each cycle of `order` with swaps. Leaves `order` as `0..n`.
-    /// `swap(i, j)` swaps elements `i` and `j` of `x`.
-    #[inline(never)]
-    fn put_in_order(order: &mut [u32], swap: &mut dyn FnMut(usize, usize)) {
+    /// A slice and its comparator.
+    struct SliceBy<'a, T, F>(&'a mut [T], F);
+
+    impl<T, F: FnMut(&T, &T) -> i32> Items for SliceBy<'_, T, F> {
+        fn compare(&mut self, a: &u32, b: &u32) -> i32 {
+            (self.1)(&self.0[*a as usize], &self.0[*b as usize])
+        }
+
+        fn swap(&mut self, i: usize, j: usize) {
+            self.0.swap(i, j);
+        }
+    }
+
+    /// Sorts the indexes `0..len` with `sort_indexes`, then puts `items` in
+    /// that order by following each cycle of `order` with swaps.
+    #[inline(never)] // one copy
+    fn sort(len: usize, items: &mut dyn Items, sort_indexes: fn(&mut [u32], &mut dyn Items)) {
+        if len < 2 {
+            return;
+        }
+        let len = u32::try_from(len).expect("a slice of under 4G elements");
+        let mut order: Vec<u32> = (0..len).collect();
+        sort_indexes(&mut order, items);
         for start in 0..order.len() {
             let mut current = start;
             loop {
@@ -148,7 +141,7 @@ mod by_index {
                 if next == start {
                     break;
                 }
-                swap(current, next);
+                items.swap(current, next);
                 current = next;
             }
         }
@@ -167,8 +160,8 @@ mod by_index {
 /// The function should return 0 for incomparable items.
 ///
 /// PORT: `sort_func` (`by_index`) is this sort with one copy for all element
-/// types. This one is for hot sites: its copy per element and comparator
-/// type saves the index vector and the `dyn` calls.
+/// types. The tests compare it with this one, which has one copy per element
+/// and comparator type.
 #[cfg(test)]
 pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
@@ -180,8 +173,8 @@ pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
 /// equal elements, using cmp to compare elements in the same way as
 /// [SortFunc].
 ///
-/// PORT: for hot sites, as `sort_func_hot`; `sort_stable_func` is the copy
-/// for all element types.
+/// PORT: one copy per element and comparator type. The tests compare
+/// `sort_stable_func` with it.
 #[cfg(test)]
 pub fn sort_stable_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;

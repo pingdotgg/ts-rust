@@ -711,12 +711,17 @@ impl Checker {
     pub fn is_empty_anonymous_object_type(&mut self, t: TypeId) -> bool {
         let object_flags = t.object_flags();
         let symbol = t.symbol();
-        object_flags.intersects(ObjectFlags::ANONYMOUS)
-            && (object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED)
-                && self.is_empty_resolved_type(t)
-                || symbol.is_some()
-                    && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
-                    && self.get_members_of_symbol(symbol).is_empty())
+        if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
+            return false;
+        }
+        let resolved = object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED);
+        let empty = resolved && self.is_empty_resolved_type(t)
+            || symbol.is_some()
+                && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
+                && self.get_members_of_symbol(symbol).is_empty();
+        // The answer can be another one after the members are resolved.
+        self.infer_memo.unsettled += u32::from(!resolved && !empty);
+        empty
     }
 
     // Go: checker/checker.go:27082 isEmptyResolvedType
@@ -726,7 +731,7 @@ impl Checker {
     // reads its `StructuredType`. Callers resolve members first as Go does.
     pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
         t != self.any_function_type
-            && !t.has_properties()
+            && t.properties().is_empty()
             && t.signatures().is_empty()
             && t.index_infos().is_empty()
     }
@@ -958,7 +963,7 @@ impl Checker {
             }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
-            // measured slower than this `Vec` on most perf cells (typeset1).
+            // measured slower than this `Vec` on most perf cells.
             let mut filtered = Vec::with_capacity(types.len() - 1);
             filtered.extend_from_slice(&types[..i]);
             filtered.extend_from_slice(&types[i + 1..]);
@@ -1196,10 +1201,10 @@ impl Checker {
         {
             origin = self.new_index_type(t, IndexFlags::NONE);
         }
-        let props = self.get_properties_of_type(t);
+        let props = self.lazy_properties_of_type(t);
         let index_infos = self.get_index_infos_of_type(t);
         let mut types: Vec<TypeId> = Vec::with_capacity(props.len() + index_infos.len());
-        for prop in props {
+        for prop in props.declared() {
             let prop_type = self.get_literal_type_from_property(prop, include, false);
             types.push(prop_type);
         }
@@ -1228,7 +1233,7 @@ impl Checker {
     ) -> TypeId {
         if include_non_public
             || !self
-                .get_declaration_modifier_flags_from_symbol(prop)
+                .get_accessibility_from_symbol(prop)
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);
@@ -1243,8 +1248,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        let prop_name = symbol_name(prop);
-                        t = self.get_string_literal_type(&prop_name);
+                        t = self.get_string_literal_type(symbol_name(prop));
                     }
                 }
             }
@@ -1268,7 +1272,12 @@ impl Checker {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
         }
-        let property_name = property_name_text(name);
+        if is_identifier(name) {
+            // PERF: an identifier has its name, so this hashes no text. It is
+            // never `INTERNAL_SYMBOL_NAME_MISSING`.
+            return self.get_string_literal_type(name.text_name());
+        }
+        let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);
         }

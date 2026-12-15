@@ -72,7 +72,7 @@ pub fn analyze_new_schema_class(tp: &mut TypeParser<'_>, sf: Node) -> Vec<NewSch
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, n, &mut matches);
     }

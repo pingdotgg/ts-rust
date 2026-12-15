@@ -5,6 +5,7 @@ pub mod content_mappers;
 pub mod decls;
 pub mod enum_maps;
 pub mod errors;
+mod option_fields;
 pub mod parsed_command_line;
 pub mod parsed_options;
 pub mod parsing_helpers;

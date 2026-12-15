@@ -26,7 +26,7 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

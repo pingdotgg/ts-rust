@@ -125,11 +125,9 @@ impl JsxTransformer {
         let d = f.new_variable_declaration(
             f.new_unique_name_ex(
                 "_jsxFileName",
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::OPTIMISTIC
-                        | GeneratedIdentifierFlags::FILE_LEVEL,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+                ),
             ),
             Node::NIL,
             Node::NIL,
@@ -186,12 +184,11 @@ impl JsxTransformer {
         let f = ec.factory();
         let generated_name = f.new_unique_name_ex(
             &format!("_{name}"),
-            AutoGenerateOptions {
-                flags: GeneratedIdentifierFlags::OPTIMISTIC
+            AutoGenerateOptions::of(
+                GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::FILE_LEVEL
                     | GeneratedIdentifierFlags::ALLOW_NAME_SUBSTITUTION,
-                ..Default::default()
-            },
+            ),
         );
         let specifier = f.new_import_specifier(false, f.new_identifier(name), generated_name);
         self.emit_resolver

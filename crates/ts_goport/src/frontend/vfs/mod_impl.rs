@@ -480,7 +480,7 @@ impl Common {
 // the bytes unchanged, so a Go string can hold invalid UTF-8. A Rust String
 // cannot, so the text is the port form of the Go string
 // (`scanner_util::go_string_from_bytes`, see `scanner_util::GO_STRING_MARKER`).
-fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
+pub(super) fn decode_bytes(mut s: Vec<u8>) -> (String, bool) {
     if s.len() >= 2 {
         match [s[0], s[1]] {
             [0xFF, 0xFE] => {

@@ -809,7 +809,7 @@ J2 7 true 2 - 7,true,false 7\n\
             let file = parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: tspath::Path("/a.ts".to_string()),
+                    path: tspath::Path::from("/a.ts"),
                     ..Default::default()
                 },
                 *line,

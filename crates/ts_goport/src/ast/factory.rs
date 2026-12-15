@@ -6,7 +6,7 @@
 //! of an emit (`NodeFactory::with_memory`), else to the memory of the thread
 //! (`heaps.rs`).
 
-use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST};
+use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
 use super::heaps;
 use super::node::{HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
@@ -118,12 +118,6 @@ impl NodeFactory {
         memory.nodes.take()
     }
 
-    /// The memory of the file, for a parser that rewinds a failed try.
-    #[must_use]
-    pub fn file_heap(&self) -> Option<&Bump> {
-        self.memory.as_ref().map(|memory| &memory.nodes)
-    }
-
     /// The new nodes of a to-string call of the checker go to the print
     /// memory of the thread: the end of the call frees them
     /// (`heaps::enter_print_scope`).
@@ -166,6 +160,56 @@ fn add(count: &Cell<usize>, n: usize) {
     count.set(count.get().wrapping_add(n));
 }
 
+/// The kinds that a parse makes most. With the tokens they are 90% of the
+/// nodes.
+const fn is_frequent(kind: SyntaxKind) -> bool {
+    use SyntaxKind as K;
+    matches!(
+        kind,
+        K::Identifier
+            | K::PropertyAccessExpression
+            | K::StringLiteral
+            | K::CallExpression
+            | K::TypeReference
+            | K::PropertyAssignment
+            | K::ExpressionStatement
+            | K::BinaryExpression
+            | K::Parameter
+            | K::VariableDeclaration
+            | K::NumericLiteral
+            | K::VariableDeclarationList
+            | K::VariableStatement
+            | K::Block
+            | K::PropertySignature
+            | K::ObjectLiteralExpression
+            | K::LiteralType
+            | K::ImportSpecifier
+            | K::ArrayLiteralExpression
+            | K::UnionType
+            | K::ReturnStatement
+            | K::ImportDeclaration
+            | K::ImportClause
+            | K::NamedImports
+            | K::JsxAttribute
+            | K::JsxExpression
+            | K::QualifiedName
+            | K::IfStatement
+    )
+}
+
+/// A node with a header and empty slots.
+#[inline(always)]
+fn new_node(heap: &Bump, kind: SyntaxKind, class: u8, bits: NodeBits, flags: NodeFlags) -> Node {
+    let slots = SLOTS[usize::from(class) % SLOTS.len()];
+    let h = heap.alloc_bytes(HEADER + 4 * usize::from(slots));
+    let head = u32::from(kind.0) | u32::from(class) << 16 | u32::from(bits.0) << 24;
+    raw::store32(h, 0, head);
+    let node = Node::of(h);
+    node.set_flags(flags);
+    set_node_loc(node, TextRange::undefined());
+    node
+}
+
 // ── Make and update ───────────────────────────────────────────────────
 
 impl NodeFactory {
@@ -183,6 +227,12 @@ impl NodeFactory {
     /// Counts a text (Go `f.textCount++`).
     pub(super) fn count_text(&self) {
         add(&self.text_count, 1);
+    }
+
+    /// `new_identifier` of an interned text.
+    pub fn new_identifier_of(&self, text: Name) -> Node {
+        self.count_text();
+        self.make(SyntaxKind::Identifier, &[text.id()])
     }
 
     /// The word of a new text.
@@ -220,18 +270,79 @@ impl NodeFactory {
 
     // Go: ast.go:85 newNode
     /// A node of `kind` whose first slots are `slots`.
-    pub(super) fn make(&self, kind: SyntaxKind, slots: &[u32]) -> Node {
+    #[inline(always)]
+    pub(super) fn make<const N: usize>(&self, kind: SyntaxKind, slots: &[u32; N]) -> Node {
         self.make_with(kind, NodeBits::NONE, NodeFlags::NONE, slots)
     }
 
-    pub(super) fn make_with(
+    #[inline(always)]
+    pub(super) fn make_with<const N: usize>(
         &self,
         kind: SyntaxKind,
         bits: NodeBits,
         flags: NodeFlags,
+        slots: &[u32; N],
+    ) -> Node {
+        self.make_as(kind, CLASS[usize::from(kind.0)], bits, flags, slots)
+    }
+
+    /// A new node. A node of the parser gets its parent links here, in one
+    /// step with its fields: Go's `finishNode` sets them just after this.
+    // PERF: for the most frequent kinds the size, the walk and the loop are
+    // constants: a node is a few stores in a row. With that for all kinds
+    // the constructors were 70 KB of code.
+    #[inline(always)]
+    fn make_as<const N: usize>(
+        &self,
+        kind: SyntaxKind,
+        class: u8,
+        bits: NodeBits,
+        flags: NodeFlags,
+        slots: &[u32; N],
+    ) -> Node {
+        if N != 0 && !is_frequent(kind) {
+            return self.make_class(kind, class, bits, flags, slots);
+        }
+        match self.parse_heap() {
+            Some(heap) => self.make_linked(heap, kind, class, bits, flags, slots),
+            None => self.make_class(kind, class, bits, flags, slots),
+        }
+    }
+
+    /// A node of a parsed file, with the parent links of its children.
+    #[inline(always)]
+    fn make_linked(
+        &self,
+        heap: &Bump,
+        kind: SyntaxKind,
+        class: u8,
+        bits: NodeBits,
+        flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
-        self.make_class(kind, CLASS[usize::from(kind.0)], bits, flags, slots)
+        let node = new_node(heap, kind, class, bits, flags);
+        let mut walk = WALK[usize::from(class) % WALK.len()];
+        for (i, &word) in slots.iter().enumerate() {
+            raw::store32(node.bits(), HEADER + 4 * i, word);
+            node.adopt((walk & 15) as u32, word);
+            walk >>= 4;
+        }
+        add(&self.node_count, 1);
+        node
+    }
+
+    /// The memory of a parsed file (`for_file`). Its factory has no hooks.
+    #[inline(always)]
+    fn parse_heap(&self) -> Option<&Bump> {
+        let nodes = &self.memory.as_ref()?.nodes;
+        (nodes.owner() != 0).then_some(nodes)
+    }
+
+    /// True when the constructors set the parent of the children.
+    #[inline(always)]
+    #[must_use]
+    pub fn sets_parents(&self) -> bool {
+        self.parse_heap().is_some()
     }
 
     #[inline(never)]
@@ -243,22 +354,16 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
-        let bytes = HEADER + 4 * usize::from(SLOTS[usize::from(class) % SLOTS.len()]);
-        let h = self.with_heap(|heap| heap.alloc_bytes(bytes));
-        raw::store32(
-            h,
-            0,
-            u32::from(kind.0) | u32::from(class) << 16 | u32::from(bits.0) << 24,
-        );
-        for (i, &word) in slots.iter().enumerate() {
-            raw::store32(h, HEADER + 4 * i, word);
+        if let Some(heap) = self.parse_heap() {
+            return self.make_linked(heap, kind, class, bits, flags, slots);
         }
-        let node = Node::of(h);
+        let node = self.with_heap(|heap| new_node(heap, kind, class, bits, flags));
+        for (i, &word) in slots.iter().enumerate() {
+            raw::store32(node.bits(), HEADER + 4 * i, word);
+        }
         if self.print_owned.get() {
             heaps::note_print_node(node);
         }
-        node.set_flags(flags);
-        set_node_loc(node, TextRange::undefined());
         add(&self.node_count, 1);
         if let Some(on_create) = &self.hooks.on_create {
             on_create(node);
@@ -589,46 +694,19 @@ impl NodeFactory {
         is_name_first: bool,
         comment: NodeList,
     ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        self.make_class(kind, class, bits, NodeFlags::NONE, &slots)
-    }
-
-    // Go: ast/ast_generated.go:8734 UpdateJSDocParameterOrPropertyTag
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_js_doc_parameter_or_property_tag(
-        &self,
-        node: Node,
-        tag_name: Node,
-        name: Node,
-        is_bracketed: bool,
-        type_expression: Node,
-        is_name_first: bool,
-        comment: NodeList,
-    ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        if class == node.class_byte() {
-            return self.update_with(node, bits, node.flags(), &slots);
-        }
-        self.updated(node, class, bits, &slots)
-    }
-}
-
-/// The class and the slots of a JSDoc parameter or property tag: its children
-/// in Go's order.
-fn tag_slots(
-    tag_name: Node,
-    name: Node,
-    type_expression: Node,
-    is_name_first: bool,
-    comment: NodeList,
-) -> (u8, [u32; 4]) {
-    let (name, ty) = (name.bits(), type_expression.bits());
-    if is_name_first {
-        (NAME_FIRST, [tag_name.bits(), name, ty, comment.bits()])
-    } else {
-        (TYPE_FIRST, [tag_name.bits(), ty, name, comment.bits()])
+        // The slots are the children in Go's order.
+        let (class, first, second) = if is_name_first {
+            (NAME_FIRST, name, type_expression)
+        } else {
+            (TYPE_FIRST, type_expression, name)
+        };
+        self.make_as(
+            kind,
+            class,
+            NodeBits::IS_BRACKETED.when(is_bracketed),
+            NodeFlags::NONE,
+            &[tag_name.bits(), first.bits(), second.bits(), comment.bits()],
+        )
     }
 }
 
@@ -709,7 +787,7 @@ mod tests {
         assert!(new != old && new.expression() == y && old.expression() == x);
         assert_eq!((new.loc(), new.flags()), (old.loc(), old.flags()));
         // An update of an empty text list compares the texts.
-        let link = f.new_js_doc_link(x, vec!["a".to_string()]);
+        let link = f.new_js_doc_link(x, "a");
         assert_eq!(f.update_js_doc_link(link, x, "a"), link);
         assert_ne!(f.update_js_doc_link(link, x, "b"), link);
     }

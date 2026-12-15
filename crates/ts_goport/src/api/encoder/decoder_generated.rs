@@ -25,14 +25,10 @@ impl AstDecoder<'_> {
                     .factory
                     .new_jsx_text(text, contains_only_trivia_white_spaces))
             }
-            SyntaxKind::JsDocText => Ok(self.factory.new_js_doc_text(vec![text])),
-            SyntaxKind::JsDocLink => Ok(self.factory.new_js_doc_link(Node::NIL, vec![text])),
-            SyntaxKind::JsDocLinkPlain => {
-                Ok(self.factory.new_js_doc_link_plain(Node::NIL, vec![text]))
-            }
-            SyntaxKind::JsDocLinkCode => {
-                Ok(self.factory.new_js_doc_link_code(Node::NIL, vec![text]))
-            }
+            SyntaxKind::JsDocText => Ok(self.factory.new_js_doc_text(text)),
+            SyntaxKind::JsDocLink => Ok(self.factory.new_js_doc_link(Node::NIL, text)),
+            SyntaxKind::JsDocLinkPlain => Ok(self.factory.new_js_doc_link_plain(Node::NIL, text)),
+            SyntaxKind::JsDocLinkCode => Ok(self.factory.new_js_doc_link_code(Node::NIL, text)),
             _ => Err(errors::errorf(
                 format!("unknown string node kind {}", go_kind_string(kind.0 as i16)),
                 Vec::new(),

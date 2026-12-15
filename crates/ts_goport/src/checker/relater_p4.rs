@@ -721,6 +721,7 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
+                    self.order_signs.nested_error |= report_errors;
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -734,6 +735,7 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
+                    self.order_signs.nested_error |= report_errors;
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)

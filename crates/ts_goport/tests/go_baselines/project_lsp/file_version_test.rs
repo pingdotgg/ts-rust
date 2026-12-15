@@ -596,9 +596,9 @@ child_test! {
         assert_eq!(imports(edited), imports(twin));
         assert_eq!(*source_file_ecma_line_map(edited), *source_file_ecma_line_map(twin));
         assert_eq!(*source_file_get_name_table(edited), *source_file_get_name_table(twin));
-        let declarations = |root: Node| -> Vec<String> {
-            let mut names: Vec<String> =
-                source_file_get_declaration_map(root).keys().cloned().collect();
+        let declarations = |root: Node| -> Vec<&str> {
+            let mut names: Vec<&str> =
+                source_file_get_declaration_map(root).keys().copied().collect();
             names.sort();
             names
         };

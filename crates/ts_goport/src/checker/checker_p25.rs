@@ -379,9 +379,17 @@ impl Checker {
                         .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
+                    let tag = if for_constraint {
+                        None
+                    } else {
+                        self.tag_of_extends_type(root, new_mapper)
+                    };
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
+                            if tag.is_some_and(|tag| c.has_other_tag(t, tag)) {
+                                return c.never_type;
+                            }
                             let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
                             c.get_conditional_type(
                                 root,
@@ -400,6 +408,65 @@ impl Checker {
             return result;
         }
         t
+    }
+
+    /// For `T extends I<.., "a", ..> ? X : never` with an interface `I`: `I`,
+    /// the place of the literal, and the literal.
+    // PERF (fast mode only, not in Go): when `I` has a required property of
+    // that type parameter, a member `I<.., "b", ..>` of a union `T` is not
+    // assignable, whatever is inferred for the other arguments. So
+    // `get_conditional_type_instantiation_combined` takes `never` for it and
+    // makes no types (an RPC group of n members asks n * n such pairs). The
+    // default mode makes them, because Go counts them.
+    fn tag_of_extends_type(
+        &mut self,
+        root: ConditionalRootId,
+        mapper: MapperId,
+    ) -> Option<(TypeId, usize, TypeId)> {
+        let extends_type = root.extends_type();
+        let never = skip_type_parentheses(root.node().false_type()).kind();
+        if !crate::fast_mode::enabled()
+            || never != SyntaxKind::NeverKeyword
+            || !extends_type
+                .object_flags()
+                .intersects(ObjectFlags::REFERENCE)
+        {
+            return None;
+        }
+        let target = extends_type.target();
+        if !target
+            .object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE)
+        {
+            return None;
+        }
+        let arguments = self.get_type_arguments(extends_type);
+        for (i, tp) in target
+            .as_interface_type()
+            .type_parameters()
+            .into_iter()
+            .enumerate()
+        {
+            let tag = self.get_mapped_type(arguments[i], mapper);
+            if is_tag(tag)
+                && self.get_properties_of_type(target).into_iter().any(|p| {
+                    !p.flags().intersects(SymbolFlags::OPTIONAL) && self.get_type_of_symbol(p) == tp
+                })
+            {
+                return Some((target, i, self.get_regular_type_of_literal_type(tag)));
+            }
+        }
+        None
+    }
+
+    /// Whether `t` is a reference to the interface of `tag`
+    /// (`tag_of_extends_type`) with another literal.
+    fn has_other_tag(&mut self, t: TypeId, tag: (TypeId, usize, TypeId)) -> bool {
+        let (target, i, tag) = tag;
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target && {
+            let other = self.get_type_arguments(t)[i];
+            is_tag(other) && self.get_regular_type_of_literal_type(other) != tag
+        }
     }
 
     // Go: checker/checker.go:23044 cloneTypeParameter
@@ -660,6 +727,12 @@ impl Checker {
     }
 }
 
+/// Whether `t` can be a tag of `Checker::tag_of_extends_type`. An enum member
+/// cannot: `E.A` with the value "a" is assignable to "a".
+fn is_tag(t: TypeId) -> bool {
+    t.flags() & (TypeFlags::STRING_LITERAL | TypeFlags::ENUM_LITERAL) == TypeFlags::STRING_LITERAL
+}
+
 // Go: checker/checker.go:23186 getModifiedReadonlyState
 pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) -> bool {
     if modifiers.intersects(MappedTypeModifiers::INCLUDE_READONLY) {
@@ -782,7 +855,7 @@ impl Checker {
         strings_only: bool,
         cb: &mut dyn FnMut(&mut Checker, TypeId),
     ) {
-        for prop in self.get_properties_of_type(t) {
+        for prop in self.lazy_properties_of_type(t).declared() {
             let key_type = self.get_literal_type_from_property(prop, include, false);
             cb(self, key_type);
         }

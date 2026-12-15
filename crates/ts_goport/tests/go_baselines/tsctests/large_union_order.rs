@@ -1,11 +1,10 @@
-//! Port-only test of the member order of a union over 4,096 members
-//! (bigsort1, `Checker::sort_large_union_types` in checker/utilities_p1.rs).
+//! Port-only test of the member order of a large union
+//! (checker/union_runs.rs).
 //!
 //! Go sorts the members of each union with `slices.SortStableFunc(types,
 //! CompareTypes)` (checker/checker.go:26344 addTypesToUnion,
-//! checker/utilities.go:414 CompareTypes). The port sorts a list over
-//! `KEYED_SORT_MAX` (4,096) types with a table of keys, which must give
-//! Go's order. Here a tuple of 5,729 members in a shuffled order (string
+//! checker/utilities.go:414 CompareTypes). The port merges sorted runs, which
+//! must give Go's order. Here a tuple of 5,729 members in a shuffled order (string
 //! literals, interfaces, 5,120 intersections of two interfaces, and 569
 //! repeats) is indexed with `number`, and the error prints the union with
 //! `noErrorTruncation`. The expected text is the output of

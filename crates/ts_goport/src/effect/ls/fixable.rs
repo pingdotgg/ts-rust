@@ -103,6 +103,19 @@ impl FixableContext<'_, '_> {
         description: String,
         run: impl FnOnce(&mut Tracker),
     ) -> Option<CodeAction> {
+        let mut run = Some(run);
+        self.new_fix_action_dyn(description, &mut |tracker| {
+            (run.take().expect("the edit runs once"))(tracker);
+        })
+    }
+
+    /// `new_fix_action` with one copy for all fixes.
+    #[inline(never)]
+    fn new_fix_action_dyn(
+        &self,
+        description: String,
+        run: &mut dyn FnMut(&mut Tracker),
+    ) -> Option<CodeAction> {
         let raw_tracker = change::new_tracker(
             self.context,
             self.program.options(),

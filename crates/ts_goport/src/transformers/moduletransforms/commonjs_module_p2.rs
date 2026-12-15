@@ -887,10 +887,7 @@ impl CommonJSModuleTransformer {
 
                 let value = f.new_unique_name_ex(
                     "value",
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::OPTIMISTIC,
-                        ..Default::default()
-                    },
+                    AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
                 expression = f.new_assignment_expression(expression, value);
 

@@ -302,7 +302,7 @@ fn handle_cross_project_dyn(
             let mut requested_project_trees: FxHashSet<tspath::Path> = FxHashSet::default();
             for (key, response) in state.results.borrow().iter() {
                 if response.borrow().result.is_some() {
-                    requested_project_trees.insert(tspath::Path(key.clone()));
+                    requested_project_trees.insert(tspath::Path::from(key.as_str()));
                 }
             }
 

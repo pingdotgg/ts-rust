@@ -128,9 +128,9 @@ impl Checker {
             }
         }
         self.flow_invocation_count += 1;
-        // flowskip1: a walk that can only return the declared type and
-        // makes nothing is skipped (flow_skip.rs). P1: no explicit flow node.
-        // P3: declared == initial, not auto (go-model.md 2.4).
+        // PERF: a walk that can only return the declared type and makes
+        // nothing is skipped (flow_skip.rs). P1: no explicit flow node.
+        // P3: declared == initial, not auto.
         let evolved_type = if !explicit_flow_node
             && (initial_type.is_nil() || initial_type == declared_type)
             && declared_type != self.auto_type

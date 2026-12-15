@@ -70,7 +70,7 @@ pub fn analyze_acquire_release_disposable(
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, disposable, global_symbol, &mut matches, n);
     }

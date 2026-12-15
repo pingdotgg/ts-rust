@@ -362,6 +362,11 @@ impl Checker {
 
     // Go: checker/grammarchecks.go:2059 checkGrammarNumericLiteral
     pub fn check_grammar_numeric_literal(&mut self, node: Node) {
+        // PERF: a value of at most 15 digits is below 2 ** 53, with a fraction or not.
+        let text = node.text();
+        if text.len() <= 15 && text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return;
+        }
         let node_text = get_text_of_node(node);
 
         // Realism (size) checking
@@ -463,7 +468,7 @@ impl Checker {
                     );
                 }
                 // ts#63915, Go N' grammarchecks.go:2119
-                if module_kind_supports_deferred_imports(self.module_kind) {
+                if self.module_kind.supports_deferred_imports() {
                     return false;
                 }
                 return self.grammar_error_on_node(
@@ -488,7 +493,7 @@ impl Checker {
                         args![],
                     );
                 }
-                if module_kind_supports_source_phase_imports(self.module_kind) {
+                if self.module_kind.supports_source_phase_imports() {
                     let module_specifier = get_module_specifier_from_node(node.parent());
                     if self.get_emit_syntax_for_module_specifier_expression(module_specifier)
                         == ModuleKind::COMMON_JS
@@ -551,7 +556,7 @@ impl Checker {
 
         // ts#63915, Go N' grammarchecks.go:2181
         if is_import_source_meta_property(node.expression()) {
-            if !module_kind_supports_source_phase_imports(self.module_kind) {
+            if !self.module_kind.supports_source_phase_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Source_phase_imports_are_only_supported_when_the_module_option_is_set_to_esnext_nodenext_or_preserve,
@@ -559,7 +564,7 @@ impl Checker {
                 );
             }
         } else if is_import_defer_meta_property(node.expression()) {
-            if !module_kind_supports_deferred_imports(self.module_kind) {
+            if !self.module_kind.supports_deferred_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Deferred_imports_are_only_supported_when_the_module_flag_is_set_to_esnext_or_preserve,
@@ -638,20 +643,4 @@ impl Checker {
         }
         false
     }
-}
-
-// Go: core/compileroptions.go:217 ModuleKind.SupportsDeferredImports (ts#63915)
-// PORT: Go's method is in `core`; the port of `core/compileroptions.go`
-// (`src/options.rs`) belongs to the program lane. This local copy is used
-// until that lane adds the method.
-fn module_kind_supports_deferred_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT || module_kind == ModuleKind::PRESERVE
-}
-
-// Go: core/compileroptions.go:221 ModuleKind.SupportsSourcePhaseImports (ts#63915)
-// PORT: see `module_kind_supports_deferred_imports`.
-fn module_kind_supports_source_phase_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT
-        || module_kind == ModuleKind::NODE_NEXT
-        || module_kind == ModuleKind::PRESERVE
 }

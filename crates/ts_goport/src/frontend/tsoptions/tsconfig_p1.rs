@@ -1307,12 +1307,20 @@ pub trait ParseConfigHost {
         options: Option<&CompilerOptions>,
         extra_extensions: &[String],
     ) -> (Vec<String>, i32) {
+        let fs = self.fs();
+        let single_threaded = options.is_some_and(|options| options.single_threaded.is_true());
+        let threads = if single_threaded || !crate::frontend::bundled::is_wrapped_os_fs(&fs) {
+            1
+        } else {
+            crate::program::ThreadBudget::current().threads(false)
+        };
         get_file_names_from_config_specs(
             config_file_specs,
             base_path,
             options,
-            &*self.fs(),
+            &*fs,
             extra_extensions,
+            threads,
         )
     }
 }
@@ -1405,17 +1413,16 @@ pub fn convert_object_literal_expression_to_json(
                 args!["?"],
             ));
         }
-        let mut text_of_key = String::new();
+        let mut key_text = "";
         if !is_computed_non_literal_name(element.name()) {
-            (text_of_key, _) = try_get_text_of_property_name(element.name());
+            key_text = get_text_of_property_name(element.name());
         }
-        let key_text = text_of_key;
         let mut option: Option<&'static CommandLineOption> = None;
         if !key_text.is_empty()
             && let Some(object_option) = object_option
             && !object_option.element_options.is_nil()
         {
-            option = object_option.element_options.get(&key_text);
+            option = object_option.element_options.get(key_text);
             if option.is_some_and(|o| o.name != key_text) {
                 option = None;
             }
@@ -1436,11 +1443,11 @@ pub fn convert_object_literal_expression_to_json(
             // Notify key value set, if user asked for it
             if let Some(notifier) = json_conversion_notifier.as_deref_mut() {
                 let err =
-                    (notifier.on_property_set)(&key_text, &value, element, object_option, option);
+                    (notifier.on_property_set)(key_text, &value, element, object_option, option);
                 errors.extend(err);
             }
             if let Some(result) = &mut result {
-                result.insert(key_text, value);
+                result.insert(key_text.to_string(), value);
             }
         }
     }
@@ -1664,13 +1671,10 @@ pub fn get_default_compiler_options(config_file_name: &str) -> CompilerOptions {
     let mut options = CompilerOptions::default();
     if !config_file_name.is_empty() && get_base_file_name(config_file_name) == "jsconfig.json" {
         let depth = 2;
-        options = CompilerOptions {
-            allow_js: Tristate::True,
-            max_node_module_js_depth: Some(depth),
-            skip_lib_check: Tristate::True,
-            no_emit: Tristate::True,
-            ..Default::default()
-        };
+        options.allow_js = Tristate::True;
+        options.max_node_module_js_depth = Some(depth);
+        options.skip_lib_check = Tristate::True;
+        options.no_emit = Tristate::True;
     }
     options
 }

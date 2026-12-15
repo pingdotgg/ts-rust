@@ -114,6 +114,9 @@ pub struct SourceFileInfo {
     /// True when the parse made an enum declaration
     /// (`emitter::js_emit_needs_checker`). Not in Go.
     pub has_enum_declaration: bool,
+    /// True when the parse made an identifier with the text `arguments`
+    /// (`Checker::check_unmatched_js_doc_parameters`). Not in Go.
+    pub has_arguments_identifier: bool,
 }
 
 impl SourceFileInfo {
@@ -175,9 +178,9 @@ pub struct SourceFile {
     copied_common_js_module_indicator: Node,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
     content_mapper_links: OnceLock<ContentMapperLinks>,
-    name_table: OnceLock<FxHashMap<String, i32>>,
+    name_table: OnceLock<FxHashMap<&'static str, i32>>,
     position_map: OnceLock<PositionMap>,
-    declaration_map: OnceLock<FxHashMap<String, Vec<Node>>>,
+    declaration_map: OnceLock<FxHashMap<&'static str, Vec<Node>>>,
     identifiers: OnceLock<FxHashSet<&'static str>>,
     /// Made by the first reader that caches something.
     pub(super) caches: OnceLock<Box<Mutex<FileCaches>>>,
@@ -416,34 +419,6 @@ pub fn source_file_diagnostics(file: Node) -> FileRef<[Diagnostic]> {
     source_file(file).part(0, |file, _| &file.diagnostics)
 }
 
-// Go: ast.go:2648 (*SourceFile).JSDiagnostics
-#[must_use]
-pub fn source_file_js_diagnostics(file: Node) -> FileRef<[Diagnostic]> {
-    source_file(file).part(0, |file, _| &file.js_diagnostics)
-}
-
-// Go: ast.go:2656 (*SourceFile).JSDocDiagnostics
-#[must_use]
-pub fn source_file_jsdoc_diagnostics(file: Node) -> FileRef<[Diagnostic]> {
-    source_file(file).part(0, |file, _| &file.jsdoc_diagnostics)
-}
-
-// Go: ast.go:2699 (*SourceFile).BindDiagnostics
-// PORT: panics before the file is bound. Go returns nil there.
-#[must_use]
-pub fn source_file_bind_diagnostics(file: Node) -> FileRef<[Diagnostic]> {
-    source_file(file).part(0, |file, _| {
-        let bind = file.file_bind.get().expect("source file is not bound");
-        &bind.bind_diagnostics
-    })
-}
-
-// Go: ast.go:2715 (*SourceFile).IsJS
-#[must_use]
-pub fn source_file_is_js(file: Node) -> bool {
-    is_source_file_js(file)
-}
-
 // Go: ast.go:2810 (*SourceFile).IsBound
 #[must_use]
 pub fn source_file_is_bound(file: Node) -> bool {
@@ -460,7 +435,7 @@ pub fn source_file_ecma_line_map(file: Node) -> FileRef<[i32]> {
 /// All names in the file mapped to their position. A name that appears
 /// more than once maps to -1.
 #[must_use]
-pub fn source_file_get_name_table(file: Node) -> FileRef<FxHashMap<String, i32>> {
+pub fn source_file_get_name_table(file: Node) -> FileRef<FxHashMap<&'static str, i32>> {
     source_file(file).part(0, |file, _| {
         file.name_table
             .get_or_init(|| compute_name_table(file.root))
@@ -468,8 +443,8 @@ pub fn source_file_get_name_table(file: Node) -> FileRef<FxHashMap<String, i32>>
 }
 
 /// Go `(*SourceFile).GetNameTable` without the cache.
-fn compute_name_table(file: Node) -> FxHashMap<String, i32> {
-    fn walk(file: Node, node: Node, name_table: &mut FxHashMap<String, i32>) -> bool {
+fn compute_name_table(file: Node) -> FxHashMap<&'static str, i32> {
+    fn walk(file: Node, node: Node, name_table: &mut FxHashMap<&'static str, i32>) -> bool {
         if is_identifier(node) && !is_tag_name(node) && !node.text().is_empty()
             || is_string_or_numeric_literal_like(node) && literal_is_name(node)
             || is_private_identifier(node)
@@ -478,7 +453,7 @@ fn compute_name_table(file: Node) -> FxHashMap<String, i32> {
             if let Some(pos) = name_table.get_mut(text) {
                 *pos = -1;
             } else {
-                name_table.insert(text.to_string(), node.pos());
+                name_table.insert(text, node.pos());
             }
         }
         node.for_each_child(|child| walk(file, child, name_table));
@@ -535,7 +510,7 @@ fn collect_identifiers_for_source_file(source_file: Node) -> FxHashSet<&'static 
 
 // Go: ast.go:2895 (*SourceFile).GetDeclarationMap
 #[must_use]
-pub fn source_file_get_declaration_map(file: Node) -> FileRef<FxHashMap<String, Vec<Node>>> {
+pub fn source_file_get_declaration_map(file: Node) -> FileRef<FxHashMap<&'static str, Vec<Node>>> {
     source_file(file).part(0, |file, _| {
         file.declaration_map
             .get_or_init(|| compute_declaration_map(file.root))
@@ -543,14 +518,14 @@ pub fn source_file_get_declaration_map(file: Node) -> FileRef<FxHashMap<String, 
 }
 
 // Go: ast.go:2904 (*SourceFile).computeDeclarationMap
-fn compute_declaration_map(file: Node) -> FxHashMap<String, Vec<Node>> {
-    fn add_declaration(result: &mut FxHashMap<String, Vec<Node>>, declaration: Node) {
+fn compute_declaration_map(file: Node) -> FxHashMap<&'static str, Vec<Node>> {
+    fn add_declaration(result: &mut FxHashMap<&'static str, Vec<Node>>, declaration: Node) {
         let name = get_declaration_name(declaration);
         if !name.is_empty() {
             result.entry(name).or_default().push(declaration);
         }
     }
-    fn visit(result: &mut FxHashMap<String, Vec<Node>>, node: Node) -> bool {
+    fn visit(result: &mut FxHashMap<&'static str, Vec<Node>>, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::FunctionDeclaration
             | SyntaxKind::FunctionExpression
@@ -683,21 +658,21 @@ fn compute_declaration_map(file: Node) -> FxHashMap<String, Vec<Node>> {
 // Go: ast.go:3014 GetDeclarationName
 /// The plain text name of a declaration, or "" when it has none.
 #[must_use]
-pub fn get_declaration_name(declaration: Node) -> String {
+pub fn get_declaration_name(declaration: Node) -> &'static str {
     let name = get_non_assigned_name_of_declaration(declaration);
     if name.is_some() {
         if is_computed_property_name(name) {
             if is_string_or_numeric_literal_like(name.expression()) {
-                return name.expression().text().to_string();
+                return name.expression().text();
             }
             if is_property_access_expression(name.expression()) {
-                return name.expression().name().text().to_string();
+                return name.expression().name().text();
             }
         } else if is_property_name(name) {
-            return name.text().to_string();
+            return name.text();
         }
     }
-    String::new()
+    ""
 }
 
 // ---------------------------------------------------------------------------
@@ -769,7 +744,7 @@ static HAS_CONTENT_MAPPER_INFO: AtomicBool = AtomicBool::new(false);
 /// for a file with no content mapper info.
 static EMPTY_PARSE_OPTIONS: SourceFileParseOptions = SourceFileParseOptions {
     file_name: String::new(),
-    path: crate::frontend::tspath::Path(String::new()),
+    path: Path::EMPTY,
     external_module_indicator_options: crate::frontend::parser::ExternalModuleIndicatorOptions {
         jsx: false,
         force: false,

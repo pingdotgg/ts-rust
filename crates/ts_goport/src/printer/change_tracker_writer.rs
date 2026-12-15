@@ -136,16 +136,6 @@ impl ChangeTrackerWriter {
         }
     }
 
-    // Go: printer/changetrackerwriter.go:74 setPos
-    fn set_pos(&self, node: TriviaPositionKey) {
-        self.positions.borrow_mut().set_pos(node);
-    }
-
-    // Go: printer/changetrackerwriter.go:78 setEnd
-    fn set_end(&self, node: TriviaPositionKey) {
-        self.positions.borrow_mut().set_end(node);
-    }
-
     // Go: printer/changetrackerwriter.go:82 getPos
     fn get_pos(&self, node: TriviaPositionKey) -> i32 {
         self.positions.borrow().get_pos(node)

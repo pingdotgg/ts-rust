@@ -292,8 +292,7 @@ mod tests {
     // valid UTF-8 as `\x..` (strconv/quote.go:42). The port form holds
     // such bytes as marker units (`go_string_from_bytes`, as an OS argument
     // gets them), and a real U+FDD0 as two markers. Texts from Go N:
-    // `--lsp -clientProcessId=$'\xff\xfe'` gives `invalid value "\xff\xfe"`
-    // (followups24 skeptic).
+    // `--lsp -clientProcessId=$'\xff\xfe'` gives `invalid value "\xff\xfe"`.
     #[test]
     fn quote_writes_the_go_bytes_of_marker_units() {
         use crate::scanner_util::go_string_from_bytes;

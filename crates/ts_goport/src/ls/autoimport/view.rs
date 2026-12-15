@@ -362,7 +362,7 @@ impl View {
                     e.package_name.clone(),
                 ]),
             };
-            if e.package_name == "@types/node" || e.path.0.contains("/node_modules/@types/node/") {
+            if e.package_name == "@types/node" || e.path.contains("/node_modules/@types/node/") {
                 if UNPREFIXED_NODE_CORE_MODULES
                     .contains(&key.ambient_module_or_package_name.as_str())
                 {

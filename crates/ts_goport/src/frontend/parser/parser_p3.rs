@@ -11,13 +11,14 @@
 //! because `self.factory` cannot stay borrowed while a child parse runs.
 
 use crate::frontend::prelude::*;
+
+use super::tokens::{ASSIGNMENT, OPERAND, has_use};
 use smallvec::SmallVec;
 
 // PORT: Go reads `p.diagnostics` directly. The parser and the scanner share
-// the diagnostics through `Rc<RefCell<ParseDiagnostics>>` (contract 4.5).
-// These two helpers are the only places in this file that touch that store.
+// the diagnostics through `Rc<ParseDiagnostics>`.
 fn diagnostics_len(p: &Parser<'_>) -> usize {
-    p.diagnostics.borrow().diagnostics.len()
+    p.diagnostics.diagnostics.borrow().len()
 }
 
 // PORT: Go repeats this block in parseImportType and parseImportAttributes:
@@ -33,8 +34,8 @@ fn diagnostics_len(p: &Parser<'_>) -> usize {
 // Both copies call this helper. Go changes the diagnostic through its pointer;
 // Rust changes the stored diagnostic in place.
 fn add_related_brace_info_to_last_diagnostic(p: &Parser<'_>, open_brace_position: i32) {
-    let mut sink = p.diagnostics.borrow_mut();
-    if let Some(last_diagnostic) = sink.diagnostics.last_mut() {
+    let mut sink = p.diagnostics.diagnostics.borrow_mut();
+    if let Some(last_diagnostic) = sink.last_mut() {
         if last_diagnostic.code == diag::X_0_expected.code() as i32 {
             let related = new_diagnostic(
                 Node::NIL,
@@ -257,19 +258,20 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:3041 newIdentifier
-    pub fn new_identifier(&mut self, text: &str) -> Node {
+    pub fn new_identifier(&mut self, text: Name) -> Node {
         // Go `int` wraps (see `program::identifier_count`).
         self.identifier_count = self.identifier_count.wrapping_add(1);
-        let id = self.factory.new_identifier(text);
-        if text == "await" {
+        if text.0 == goport_cell::known!("await") {
             self.statement_has_await_identifier = true;
+        } else if text == "arguments" {
+            self.has_arguments_identifier = true;
         }
-        id
+        self.factory.new_identifier_of(text)
     }
 
     // Go: parser/parser.go:3029 createMissingIdentifier
     pub fn create_missing_identifier(&mut self) -> Node {
-        let id = self.new_identifier("");
+        let id = self.new_identifier(Name::EMPTY);
         let pos = self.node_pos();
         self.finish_node(id, pos)
     }
@@ -499,7 +501,11 @@ impl<'a> Parser<'a> {
                 self.parse_expected(SyntaxKind::QuestionToken);
             }
         }
-        let type_node = self.parse_type_annotation();
+        let type_node = self.do_in_context(
+            NodeFlags::IN_TRUE_OR_MAPPED_TYPE,
+            true,
+            Self::parse_type_annotation,
+        );
         self.parse_semicolon();
         let members = self.parse_list(ParsingContext::TypeMembers, &mut Self::parse_type_member);
         self.parse_expected(SyntaxKind::CloseBraceToken);
@@ -967,7 +973,11 @@ impl<'a> Parser<'a> {
         // We parse any expression (including a comma expression). But the grammar
         // says that only an assignment expression is allowed, so the grammar checker
         // will error if it sees a comma expression.
-        let expression = self.parse_expression_allow_in();
+        let expression = self.do_in_context(
+            NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+            Self::parse_expression_allow_in,
+        );
         self.parse_expected(SyntaxKind::CloseBracketToken);
         let result = self.factory.new_computed_property_name(expression);
         self.finish_node(result, pos)
@@ -1153,7 +1163,11 @@ impl<'a> Parser<'a> {
     // Go: parser/parser.go:3651 parseTypeLiteral
     pub fn parse_type_literal(&mut self) -> Node {
         let pos = self.node_pos();
-        let members = self.parse_object_type_members();
+        let members = self.do_in_context(
+            NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+            Self::parse_object_type_members,
+        );
         let node = self.factory.new_type_literal_node(members);
         self.finish_node(node, pos)
     }
@@ -1531,8 +1545,6 @@ impl<'a> Parser<'a> {
         // It is illegal to have both leadingDecorators and trailingDecorators, but we will report that as a grammar check in the checker.
         // parse leading decorators
         let pos = self.node_pos();
-        // PERF: `new_modifier_list` copies the nodes out, so the scratch list
-        // stays on the stack.
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
             if allow_decorators && self.token == SyntaxKind::AtToken && !has_trailing_modifier {
@@ -1563,7 +1575,6 @@ impl<'a> Parser<'a> {
         }
         if !list.is_empty() {
             let end = self.node_pos();
-            // PORT: Go `p.nodeSliceArena.Clone(list)` copies into an arena slice.
             return self.new_modifier_list(TextRange::new(pos, end), &list);
         }
         ModifierList::NIL
@@ -1574,7 +1585,7 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::AtToken);
         let expression = self.do_in_context(
-            NodeFlags::DECORATOR_CONTEXT,
+            NodeFlags::DECORATOR_CONTEXT | NodeFlags::IN_TYPE_OR_PROPERTY,
             true,
             &mut Self::parse_decorator_expression,
         );
@@ -1634,8 +1645,12 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:3995 parseContextualModifier
     pub fn parse_contextual_modifier(&mut self, t: SyntaxKind) -> bool {
+        // PERF: most tokens are no modifier. They need no state.
+        if self.token != t {
+            return false;
+        }
         let state = self.mark();
-        if self.token == t && self.next_token_can_follow_modifier() {
+        if self.next_token_can_follow_modifier() {
             return true;
         }
         self.rewind(state);
@@ -1644,8 +1659,12 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:4004 parseAnyContextualModifier
     pub fn parse_any_contextual_modifier(&mut self) -> bool {
+        // PERF: as `parse_contextual_modifier`.
+        if !is_modifier_kind(self.token) {
+            return false;
+        }
         let state = self.mark();
-        if is_modifier_kind(self.token) && self.next_token_can_follow_modifier() {
+        if self.next_token_can_follow_modifier() {
             return true;
         }
         self.rewind(state);
@@ -1831,29 +1850,34 @@ impl<'a> Parser<'a> {
         // Note: for ease of implementation we treat productions '2' and '3' as the same thing.
         // (i.e. they're both BinaryExpressions with an assignment operator in it).
         // First, do the simple check if we have a YieldExpression (production '6').
-        if self.is_yield_expression() {
-            return self.parse_yield_expression();
-        }
-        // Then, check if we have an arrow function (production '4' and '5') that starts with a parenthesized
-        // parameter list or is an async arrow function.
-        // AsyncArrowFunctionExpression:
-        //      1) async[no LineTerminator here]AsyncArrowBindingIdentifier[?Yield][no LineTerminator here]=>AsyncConciseBody[?In]
-        //      2) CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await][no LineTerminator here]=>AsyncConciseBody[?In]
-        // Production (1) of AsyncArrowFunctionExpression is parsed in "tryParseAsyncSimpleArrowFunctionExpression".
-        // And production (2) is parsed in "tryParseParenthesizedArrowFunctionExpression".
-        //
-        // If we do successfully parse arrow-function, we must *not* recurse for productions 1, 2 or 3. An ArrowFunction is
-        // not a LeftHandSideExpression, nor does it start a ConditionalExpression.  So we are done
-        // with AssignmentExpression if we see one.
-        let mut arrow_expression = self
-            .try_parse_parenthesized_arrow_function_expression(allow_return_type_in_arrow_function);
-        if arrow_expression.is_some() {
-            return arrow_expression;
-        }
-        arrow_expression = self
-            .try_parse_async_simple_arrow_function_expression(allow_return_type_in_arrow_function);
-        if arrow_expression.is_some() {
-            return arrow_expression;
+        // PERF: an operand that is one token starts none of these forms.
+        if !has_use(self.token, OPERAND) {
+            if self.is_yield_expression() {
+                return self.parse_yield_expression();
+            }
+            // Then, check if we have an arrow function (production '4' and '5') that starts with a parenthesized
+            // parameter list or is an async arrow function.
+            // AsyncArrowFunctionExpression:
+            //      1) async[no LineTerminator here]AsyncArrowBindingIdentifier[?Yield][no LineTerminator here]=>AsyncConciseBody[?In]
+            //      2) CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await][no LineTerminator here]=>AsyncConciseBody[?In]
+            // Production (1) of AsyncArrowFunctionExpression is parsed in "tryParseAsyncSimpleArrowFunctionExpression".
+            // And production (2) is parsed in "tryParseParenthesizedArrowFunctionExpression".
+            //
+            // If we do successfully parse arrow-function, we must *not* recurse for productions 1, 2 or 3. An ArrowFunction is
+            // not a LeftHandSideExpression, nor does it start a ConditionalExpression.  So we are done
+            // with AssignmentExpression if we see one.
+            let mut arrow_expression = self.try_parse_parenthesized_arrow_function_expression(
+                allow_return_type_in_arrow_function,
+            );
+            if arrow_expression.is_some() {
+                return arrow_expression;
+            }
+            arrow_expression = self.try_parse_async_simple_arrow_function_expression(
+                allow_return_type_in_arrow_function,
+            );
+            if arrow_expression.is_some() {
+                return arrow_expression;
+            }
         }
         // Now try to see if we're in production '1', '2' or '3'.  A conditional expression can
         // start with a LogicalOrExpression, while the assignment productions can only start with
@@ -1867,12 +1891,13 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let expr = self.parse_binary_expression_or_higher(OperatorPrecedence::LOWEST);
+        if !has_use(self.token, ASSIGNMENT) {
+            return expr;
+        }
         // To avoid a look-ahead, we did not handle the case of an arrow function with a single un-parenthesized
         // parameter ('x => ...') above. We handle it here by checking if the parsed expression was a single
         // identifier and the current token is an arrow.
-        // PERF: parsefast2. The token test goes first: both tests are pure,
-        // and a node kind read is a store access here.
-        if self.token == SyntaxKind::EqualsGreaterThanToken && expr.kind() == SyntaxKind::Identifier
+        if expr.kind() == SyntaxKind::Identifier && self.token == SyntaxKind::EqualsGreaterThanToken
         {
             return self.parse_simple_arrow_function_expression(
                 pos,
@@ -1888,11 +1913,7 @@ impl<'a> Parser<'a> {
         //
         // Note: we call reScanGreaterToken so that we get an appropriately merged token
         // for cases like `> > =` becoming `>>=`
-        // PERF: parsefast2. reScanGreaterToken changes only a `>` token. At
-        // any other token that is not an assignment operator the Go test is
-        // false, so the test of the token goes first and skips the read of
-        // the node kind (a store access here) for most expressions.
-        debug_assert_eq!(self.token, self.scanner.token());
+        // PERF: the token first. A rescan changes only a `>` token.
         if (self.token == SyntaxKind::GreaterThanToken || is_assignment_operator(self.token))
             && is_left_hand_side_expression(expr)
             && is_assignment_operator(self.re_scan_greater_than_token())
@@ -1907,16 +1928,7 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:4203 isYieldExpression
-    // PERF: parsefast2. The token test is inline; the rest (yield is rare)
-    // is out of line.
-    #[inline]
     pub fn is_yield_expression(&mut self) -> bool {
-        self.token == SyntaxKind::YieldKeyword && self.is_yield_expression_at_yield()
-    }
-
-    /// `is_yield_expression` at a `yield` token.
-    #[inline(never)]
-    fn is_yield_expression_at_yield(&mut self) -> bool {
         if self.token == SyntaxKind::YieldKeyword {
             // If we have a 'yield' keyword, and this is a context where yield expressions are
             // allowed, then definitely parse out a yield expression.

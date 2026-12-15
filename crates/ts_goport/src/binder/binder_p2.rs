@@ -124,6 +124,11 @@ impl Binder<'_> {
         }
         if has_dynamic_name(node) {
             self.bind_anonymous_declaration(node, symbol_flags, INTERNAL_SYMBOL_NAME_COMPUTED);
+            let parent = self.container.symbol();
+            if parent.is_some() {
+                let flags = parent.check_flags();
+                parent.set_check_flags(flags.without(CheckFlags::NO_DYNAMIC_MEMBERS));
+            }
         } else {
             self.declare_symbol_and_add_to_symbol_table(node, symbol_flags, symbol_excludes);
         }

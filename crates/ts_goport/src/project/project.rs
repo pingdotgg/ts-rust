@@ -26,8 +26,16 @@ pub const HR: &str = "-----------------------------------------------";
 // Go: project/project.go:32 ID (ts#64319)
 // PORT: Go `type ID string`. The derived `Ord` is Go's string order
 // (`cmp.Compare`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ID(pub String);
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `ID`, and the
+// language server logs this text.
+impl std::fmt::Debug for ID {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ID").field(&self.0).finish()
+    }
+}
 
 // Go: project/project.go:34 ConfiguredProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -42,7 +50,7 @@ impl ConfiguredProjectID {
 
     // Go: project/project.go:57 ConfiguredProjectID.AsID
     pub fn as_id(&self) -> ID {
-        ID(self.0.0.clone())
+        ID(self.0.to_string())
     }
 }
 
@@ -91,7 +99,7 @@ impl std::fmt::Display for ID {
 
 impl std::fmt::Display for ConfiguredProjectID {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.0)
+        f.write_str(&self.0)
     }
 }
 
@@ -109,7 +117,7 @@ impl ID {
 
     // Go: project/project.go:61 ID.Configured
     pub fn configured(&self) -> (ConfiguredProjectID, bool) {
-        parse_configured_project_id(&tspath::Path(self.0.clone()))
+        parse_configured_project_id(&tspath::Path::from(self.0.clone()))
     }
 
     // Go: project/project.go:91 ID.Inferred
@@ -142,7 +150,7 @@ impl ata::ProjectID for ID {
 
 // Go: project/project.go:69 ParseConfiguredProjectID (ts#64319)
 pub fn parse_configured_project_id(value: &tspath::Path) -> (ConfiguredProjectID, bool) {
-    let id = ID(value.0.clone());
+    let id = ID(value.to_string());
     if id.0.is_empty() {
         return (ConfiguredProjectID::default(), false);
     }

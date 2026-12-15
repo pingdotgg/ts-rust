@@ -403,7 +403,7 @@ pub fn add_typing_names_and_get_files_to_watch(
                     "ATA::     Package '{}' provides its own types.",
                     manifest.header_fields.name.value
                 ));
-                inferred_typings.insert(manifest.header_fields.name.value.clone(), absolute_path);
+                inferred_typings.insert(manifest.header_fields.name.value, absolute_path);
             } else {
                 logger.log(&format!(
                     "ATA::     Package '{}' provides its own types but they are missing.",
@@ -411,7 +411,7 @@ pub fn add_typing_names_and_get_files_to_watch(
                 ));
             }
         } else {
-            package_names.push(manifest.header_fields.name.value.clone());
+            package_names.push(manifest.header_fields.name.value);
         }
     }
     add_inferred_typings(

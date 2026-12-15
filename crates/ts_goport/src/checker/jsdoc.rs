@@ -3,6 +3,17 @@ use crate::prelude::*;
 impl Checker {
     // Go: checker/jsdoc.go:10 checkUnmatchedJSDocParameters
     pub fn check_unmatched_js_doc_parameters(&mut self, node: Node) {
+        // PERF: in a TypeScript file all reports of this function are suggestions, and `tsc` prints
+        // no suggestions. `contains_arguments_reference` can report an error, but only for an
+        // identifier `arguments`.
+        if !is_multi_program()
+            && !is_in_js_file(node)
+            && !with_source_file_info(get_source_file_of_node(node), |info| {
+                info.has_arguments_identifier
+            })
+        {
+            return;
+        }
         // PERF: most JSDoc has no parameter tag. Skip the lazy JSDoc parse
         // when the source text shows that no tag can be one. With no
         // parameter tag, jsdoc_parameters is empty and Go returns below.

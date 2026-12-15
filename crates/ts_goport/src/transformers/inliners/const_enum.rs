@@ -10,7 +10,6 @@ use crate::transformers::tstransforms::TxVisit;
 pub struct ConstEnumInliningTransformer {
     emit_context: Rc<EmitContext>,
     compiler_options: &'static CompilerOptions,
-    current_source_file: Node,
     emit_resolver: Rc<dyn EmitResolver>,
 }
 
@@ -26,7 +25,6 @@ pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<Tra
     let tx = ConstEnumInliningTransformer {
         emit_context,
         compiler_options,
-        current_source_file: Node::NIL,
         emit_resolver: opt.emit_resolver.clone(),
     };
     Some(Box::new(tx))

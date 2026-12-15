@@ -8,6 +8,8 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
+use super::relater_p3::misses_text_ends;
+
 impl Checker {
     // Go: checker/checker.go:19065 addOptionality
     pub fn add_optionality(&mut self, t: TypeId) -> TypeId {
@@ -111,15 +113,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19139 getEffectivePropertyNameForPropertyNameNode
-    // PERF: a name read from the tree is borrowed (`property_name_text`), so
-    // most calls make no String.
     pub fn get_effective_property_name_for_property_name_node(
         &mut self,
         node: Node,
     ) -> (Cow<'static, str>, bool) {
-        let name = property_name_text(node);
+        let name = get_property_name_for_property_name_node(node);
         if name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
-            return (name, true);
+            return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.find_computed_name_links(node);
@@ -375,18 +375,27 @@ impl Checker {
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
+            let t_flags = t.flags();
+            if t_flags.intersects(TypeFlags::INTERSECTION)
+                && d.types().into_iter().all(|u| {
+                    is_resolved_plain_object(u)
+                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+                })
+            {
+                let props = self.get_properties_of_object_intersection(t);
+                d.set_resolved_properties(self.list_non_nil(&props));
+                return d.resolved_properties();
+            }
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            let t_flags = t.flags();
             for current in d.types() {
-                let current_props = self.get_properties_of_type(current);
+                let current_props = self.lazy_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
                 // union usually stops after its first constituent, so the set
                 // and the list grow once.
                 checked.reserve(current_props.len());
                 props.reserve(current_props.len());
-                for prop in current_props {
-                    let prop_name = prop.name();
+                for prop_name in current_props.names() {
                     if checked.insert(prop_name) {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
@@ -412,6 +421,40 @@ impl Checker {
         d.resolved_properties()
     }
 
+    /// `get_properties_of_union_or_intersection_type` for an intersection of
+    /// object types with a complete member table. Not in Go.
+    // PERF: most names are in one constituent. Its property is the property
+    // of the intersection, so this looks in the other tables and does not
+    // fill the property cache.
+    fn get_properties_of_object_intersection(&mut self, t: TypeId) -> Vec<SymbolId> {
+        let types = t.types();
+        let mut props = Vec::new();
+        for (i, current) in types.into_iter().enumerate() {
+            let current_props = self.lazy_properties_of_type(current);
+            for (k, declared) in current_props.declared().enumerate() {
+                let name = declared.name();
+                let mut others = types.into_iter().enumerate();
+                match others
+                    .position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
+                {
+                    None => props.push(self.property_at(current_props, k, declared)),
+                    Some(j) if j < i => {} // in the list
+                    Some(_) => {
+                        let prop = self.get_property_of_union_or_intersection_type_key(
+                            t,
+                            TableKey::Name(name),
+                            true, /*skipObjectFunctionPropertyAugment*/
+                        );
+                        if prop.is_some() {
+                            props.push(prop);
+                        }
+                    }
+                }
+            }
+        }
+        props
+    }
+
     // Go: checker/checker.go:19323 getPropertyOfType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`), as in
     // `get_property_of_type_ex`.
@@ -426,6 +469,81 @@ impl Checker {
         )
     }
 
+    /// `get_property_of_type(t, name)` in a loop over the properties of
+    /// another type. `next` starts at 0 (`SymbolTable::get_in_order`).
+    // PERF: these loops make most property lookups. The two types mostly
+    // have the same names in the same order, or `t` lacks the name: the part
+    // in the loop answers these.
+    #[inline(always)]
+    pub fn get_property_of_type_in_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+    ) -> SymbolId {
+        self.find_property_in_order(t, name, next, true)
+    }
+
+    /// True when `get_property_of_type_in_order` gives a property. It is not
+    /// made for this.
+    #[inline(always)]
+    pub fn has_property_of_type_in_order(&mut self, t: TypeId, name: Name, next: &mut u32) -> bool {
+        self.find_property_in_order(t, name, next, false).is_some()
+    }
+
+    #[inline(always)]
+    fn find_property_in_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+        make: bool,
+    ) -> SymbolId {
+        if is_resolved_plain_object(t) {
+            let members = t.layout_members();
+            let declared = members.get_at(*next, name);
+            if is_value_member(t, declared) {
+                *next += 1;
+                return if make {
+                    self.member_at(t, *next - 1, declared)
+                } else {
+                    declared
+                };
+            }
+            if members.lacks(name)
+                && let Some(all) = &self.augment_filters.all
+                && !augment_filter_has(all, augment_filter_bits(&name))
+            {
+                return SymbolId::NIL;
+            }
+        }
+        self.find_property_out_of_order(t, name, next, make)
+    }
+
+    #[inline(never)]
+    fn find_property_out_of_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+        make: bool,
+    ) -> SymbolId {
+        if is_resolved_plain_object(t) {
+            let declared = t.layout_members().get_in_order(name, next);
+            if is_value_member(t, declared) {
+                return if make {
+                    self.member_at(t, *next - 1, declared)
+                } else {
+                    declared
+                };
+            }
+            if declared.is_nil() && self.augment_lookups_miss(t, &name) {
+                return SymbolId::NIL;
+            }
+        }
+        self.get_property_of_type(t, name)
+    }
+
     // Go: checker/checker.go:19335 getPropertyOfTypeEx
     /// Return the symbol for the property with the given name in the given type. Creates synthetic union properties when
     /// necessary, maps primitive types and type parameters are to their apparent types, and augments with properties from
@@ -435,7 +553,7 @@ impl Checker {
     /// name: a name of property to look up in a given type
     // PORT: `name` is a `&str` or a `Name` (`TableKey`). With a `Name`, the
     // members lookup compares ids instead of hashing and comparing text.
-    // PERF (sentdisc1): the key goes to the body by its variant, as a
+    // PERF: the key goes to the body by its variant, as a
     // `Name` or a `&str` in registers. Rust passes a `TableKey` (16 bytes)
     // by pointer: the caller wrote it with two 8-byte stores just before
     // the call, and the body read it back at once with one 16-byte load,
@@ -502,7 +620,7 @@ impl Checker {
             if skip_object_function_property_augment {
                 return SymbolId::NIL;
             }
-            // PERF (propfilt1): Go next reads the signatures of `t` and
+            // PERF: Go next reads the signatures of `t` and
             // looks the name up in the function type and in Object
             // (checker.go:19326-19341, getPropertyOfObjectType at :21807).
             // When those types are resolved, each lookup is one map read,
@@ -566,8 +684,8 @@ impl Checker {
     #[inline]
     fn augment_lookups_miss(&mut self, t: TypeId, name: &Name) -> bool {
         let bits = augment_filter_bits(name);
-        match self.augment_filters.all {
-            Some(all) => !augment_filter_has(&all, bits),
+        match &self.augment_filters.all {
+            Some(all) => !augment_filter_has(all, bits),
             None => self.augment_lookups_miss_partial(t, bits),
         }
     }
@@ -666,11 +784,7 @@ impl Checker {
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
         if g.flags().intersects(TypeFlags::OBJECT) {
-            for (name, _) in g.layout_members() {
-                let (a, b) = augment_filter_bits(&name);
-                bits[a >> 6] |= 1 << (a & 63);
-                bits[b >> 6] |= 1 << (b & 63);
-            }
+            augment_filter_add_members(&mut bits, g);
         }
         let globals = self.augment_globals();
         let filters = &mut self.augment_filters;
@@ -796,7 +910,7 @@ impl Checker {
     // Go: checker/checker.go:19447 getApplicableIndexInfo
     pub fn get_applicable_index_info(&mut self, t: TypeId, key_type: TypeId) -> IndexInfoId {
         let index_infos = self.get_index_infos_of_type(t);
-        self.find_applicable_index_info(&index_infos, key_type)
+        self.find_applicable_index_info(index_infos, key_type)
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
@@ -812,19 +926,56 @@ impl Checker {
     // Go: checker/checker.go:19458 findApplicableIndexInfo
     pub fn find_applicable_index_info(
         &mut self,
-        index_infos: &[IndexInfoId],
+        index_infos: List<IndexInfoId>,
         key_type: TypeId,
+    ) -> IndexInfoId {
+        // PERF: a mapped type over template keys has hundreds of index infos,
+        // and asks for each of its keys. Another mapped type over it asks for
+        // the same keys again (Sentry: 7,937 calls, 3,197 distinct). A repeat
+        // for such a key only reads the relation cache. It makes a new info
+        // when it finds more than one, so that result is not kept.
+        let ends = if index_infos.len() > 8 && self.tracer.is_none() {
+            self.literal_text_ends(key_type)
+        } else {
+            None
+        };
+        if ends.is_none() {
+            return self.find_applicable_index_info_worker(index_infos, key_type, None);
+        }
+        let key = (index_infos.bits(), key_type);
+        if let Some(&info) = self.applicable_index_infos.get(&key) {
+            return info;
+        }
+        // Fast mode does not keep the counts of `template_literal_rejects`,
+        // so it tests the text ends here.
+        let ends = ends.filter(|_| crate::fast_mode::enabled());
+        let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
+        if info.is_nil() || info.key_type() != self.unknown_type {
+            self.applicable_index_infos.insert(key, info);
+        }
+        info
+    }
+
+    /// `ends` is the `literal_text_ends` of `key_type`, to skip the infos
+    /// that do not have them.
+    fn find_applicable_index_info_worker(
+        &mut self,
+        index_infos: List<IndexInfoId>,
+        key_type: TypeId,
+        ends: Option<u64>,
     ) -> IndexInfoId {
         // Index signatures for type 'string' are considered only when no other index signatures apply.
         let mut string_index_info = IndexInfoId::NIL;
         // PORT: most types have a few index infos, so the lists stay on the
         // stack.
         let mut applicable_infos: SmallVec<[IndexInfoId; 8]> = SmallVec::new();
-        for &info in index_infos {
+        for info in index_infos {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if self.is_applicable_index_type(key_type, info_key_type) {
+            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.is_applicable_index_type(key_type, info_key_type)
+            {
                 applicable_infos.push(info);
             }
         }
@@ -875,7 +1026,7 @@ impl Checker {
         target == self.number_type
             && (source == self.numeric_string_type
                 || source.flags().intersects(TypeFlags::STRING_LITERAL)
-                    && is_numeric_literal_name(self.get_string_literal_value_ref(source)))
+                    && is_numeric_literal_name(self.get_string_literal_value(source)))
     }
 
     // Go: checker/checker.go:19501 resolveStructuredTypeMembers
@@ -894,6 +1045,9 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        self.members_in_progress += 1;
+        // The members can be seen before all of them are there.
+        self.infer_memo.partial += 1;
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -915,6 +1069,8 @@ impl Checker {
         } else {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
+        self.members_in_progress -= 1;
+        self.infer_memo.partial -= 1;
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1095,6 +1251,8 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
+            // The base types can be seen one by one.
+            self.infer_memo.partial += 1;
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1127,6 +1285,7 @@ impl Checker {
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
+            self.infer_memo.partial -= 1;
         }
         data.resolved_base_types()
     }
@@ -1423,7 +1582,9 @@ impl Checker {
     ) -> SignatureId {
         if t.flags().intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);
-            if allow_members || !resolved.has_properties() && resolved.index_infos().is_empty() {
+            if allow_members
+                || resolved.properties().is_empty() && resolved.index_infos().is_empty()
+            {
                 if kind == SignatureKind::CALL
                     && resolved.call_signatures().len() == 1
                     && resolved.construct_signatures().is_empty()
@@ -1732,7 +1893,7 @@ impl Checker {
     }
 }
 
-/// PERF (propfilt1): 256-bit filters of the member names of the 4 types
+/// PERF: 256-bit filters of the member names of the 4 types
 /// that `get_property_of_type_ex` falls back to, 2 bits for each name
 /// (`augment_filter_bits`). No Go counterpart.
 #[derive(Clone, Copy, Default)]
@@ -1753,12 +1914,40 @@ pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
 
+/// An object type with a complete member table that is its own apparent
+/// type. For it, a lookup in that table is all that `get_property_of_type`
+/// does before the augment lookups.
+#[inline(always)]
+fn is_resolved_plain_object(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::OBJECT)
+        && t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
+        && (!t.object_flags().intersects(ObjectFlags::MAPPED)
+            || t.as_mapped_type().resolved_apparent_type() == t)
+}
+
+/// True when `prop`, found in the member table of `t`, is the property (see
+/// `symbol_is_value`). A module needs the full lookup. False for nil.
+#[inline(always)]
+fn is_value_member(t: TypeId, prop: SymbolId) -> bool {
+    prop.flags().intersects(SymbolFlags::VALUE)
+        && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+}
+
 /// The two bits of `name` in an `AugmentFilters` filter, from its id.
 /// Equal texts have one id.
 #[inline]
 pub(crate) fn augment_filter_bits(name: &Name) -> (usize, usize) {
     let mixed = name.id().wrapping_mul(0x9E37_79B9);
     ((mixed >> 24) as usize, ((mixed >> 16) & 255) as usize)
+}
+
+/// Adds the names of the members of the resolved type `t` to `filter`.
+pub(crate) fn augment_filter_add_members(filter: &mut [u64; 4], t: TypeId) {
+    for (name, _) in t.layout_members() {
+        let (a, b) = augment_filter_bits(&name);
+        filter[a >> 6] |= 1 << (a & 63);
+        filter[b >> 6] |= 1 << (b & 63);
+    }
 }
 
 /// False when `filter` rejects the name with `bits`.
@@ -2264,7 +2453,7 @@ type T2 = new () => {};
         });
     }
 
-    /// The union waits for all 4 types (R183 reviewer item 2).
+    /// The union waits for all 4 types.
     /// `initialize_checker` sets Object before Function, CallableFunction
     /// and NewableFunction (Go checker.go:1364-1367). A filter of Object
     /// built between them must not make a union of Object's names alone:
@@ -2486,7 +2675,6 @@ declare const p2: {{ b: number }};
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
-    /// Skeptic program e25 (propfilt1-skeptic-c, R183 reviewer item 3).
     /// The merge of `./x` resolves Object (its `export=` reads
     /// `p.toString`), the merge of `./g` (`export = globalThis`) adds
     /// `late1` and `late2` to the members of Object in place, and the merge

@@ -17,6 +17,7 @@
 use ts_goport::fswatch::{Event, EventKind};
 use ts_goport::gostd::context;
 
+use super::watch_build_kept_versions::file_versions;
 use crate::support::child::{command_line_in_process, new_in_process_test_sys, run_test_in_child};
 use crate::support::runner::TscInput;
 
@@ -142,23 +143,6 @@ fn build_watch_takes_the_kept_parse_of_a_deduplicated_ts_package_copy() {
             );
         },
     );
-}
-
-/// `(made, dead)` file versions once the dead count reaches `dead` or 10 s
-/// pass: a dropped version can die on the free thread.
-fn file_versions(dead: usize) -> (usize, usize) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        ts_goport::program::wait_for_background_releases();
-        let now = (
-            ts_goport::ast::file_versions_made(),
-            ts_goport::ast::dead_file_versions(),
-        );
-        if now.1 >= dead || std::time::Instant::now() > deadline {
-            return now;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
 }
 
 #[test]

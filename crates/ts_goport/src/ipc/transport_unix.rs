@@ -489,7 +489,7 @@ mod tests {
     // PORT: no Go test. Go's Close wakes an Accept that waits on another
     // goroutine (internal/poll/fd_unix.go FD.Close, `evict`): the Accept
     // fails with net.ErrClosed, and the cleanup removes the socket and its
-    // directory (bump E L5 round 2, B2).
+    // directory.
     #[test]
     fn close_ends_a_waiting_accept() {
         use std::sync::mpsc;
@@ -529,8 +529,7 @@ mod tests {
     }
 
     // PORT: no Go test. A NUL byte in the path is EINVAL in Go
-    // (`syscall.BytePtrFromString`); std fails with no errno. Go N' text:
-    // w2/l5-skeptic/probe/nul-go-Np.txt.
+    // (`syscall.BytePtrFromString`); std fails with no errno. The text is Go's.
     #[test]
     fn nul_byte_in_pipe_path_is_einval() {
         let err = new_pipe_transport("a\0b").err().expect("a NUL byte fails");

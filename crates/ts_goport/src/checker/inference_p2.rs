@@ -65,7 +65,7 @@ impl Checker {
         // it has one or more properties and is of a partially inferable type.
         let string_type = self.string_type;
         if !(self.get_index_info_of_type(source, string_type).is_some()
-            || !self.get_properties_of_type(source).is_empty()
+            || !self.lazy_properties_of_type(source).is_empty()
                 && self.is_partially_inferable_type(source))
         {
             return TypeId::NIL;
@@ -1402,6 +1402,7 @@ impl Checker {
     // Go: checker/inference.go:1531 getInferenceInfoForType
     pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> Option<usize> {
         if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
+            self.infer_memo.ask();
             let t = self.get_non_distributed_type_parameter(t);
             for (i, inference) in self
                 .inference_context(n.inferences)

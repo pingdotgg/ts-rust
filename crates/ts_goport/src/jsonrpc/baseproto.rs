@@ -260,7 +260,7 @@ mod tests {
     // Go `%q` of a header line, and of the Content-Length value in the
     // ParseInt error, quotes the Go bytes (baseproto.go:52 and :56): a byte
     // that is not valid UTF-8 is `\x..`, and a real U+FDD0 stays one char.
-    // Texts from Go N (`tsgo --lsp --stdio`, followups25 skeptic lsphdr.py).
+    // Texts from Go N (`tsgo --lsp --stdio`).
     #[test]
     fn header_errors_quote_the_go_bytes() {
         assert_eq!(

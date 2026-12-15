@@ -535,9 +535,9 @@ impl Checker {
             .into_iter()
             .filter(|t| t.flags().intersects(TypeFlags::STRING_LITERAL));
         get_spelling_suggestion_with_max_candidate_count(
-            self.get_string_literal_value_ref(source),
+            self.get_string_literal_value(source),
             candidates,
-            |&t: &TypeId| self.get_string_literal_value_ref(t),
+            |&t: &TypeId| self.get_string_literal_value(t),
             |&a: &TypeId, &b: &TypeId| self.compare_types(a, b),
             1000,
         )
@@ -714,7 +714,7 @@ impl Checker {
             return self.get_property_name_from_type(index_type);
         }
         if access_node.is_some() && is_property_name(access_node) {
-            return get_property_name_for_property_name_node(access_node);
+            return get_property_name_for_property_name_node(access_node).to_string();
         }
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
@@ -740,7 +740,7 @@ impl Checker {
         let flags = t.flags();
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
-            && self.get_properties_of_type(t).is_empty()
+            && self.lazy_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;
@@ -865,6 +865,7 @@ impl Checker {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
             let resolved = t.as_constrained_type().resolved_base_constraint();
             if resolved.is_some() {
+                self.note_cut_constraint(t);
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -889,6 +890,15 @@ impl Checker {
         TypeId::NIL
     }
 
+    /// Fast mode: `t` gives its cached base constraint
+    /// (`OrderSigns::cut_constraint`).
+    #[inline]
+    fn note_cut_constraint(&mut self, t: TypeId) {
+        if !self.cut_constraints.is_empty() && self.cut_constraints.contains(&t) {
+            self.order_signs.cut_constraint = true;
+        }
+    }
+
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     pub fn get_resolved_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
         // Go `t.AsConstrainedType()` is nil.
@@ -899,6 +909,7 @@ impl Checker {
             return t;
         }
         if t.resolved_base_constraint().is_some() {
+            self.note_cut_constraint(t);
             return t.resolved_base_constraint();
         }
         if !self.push_type_resolution(
@@ -907,6 +918,7 @@ impl Checker {
         ) {
             return self.circular_constraint_type;
         }
+        let save_cut_constraint = std::mem::take(&mut self.order_signs.cut_constraint);
         let mut constraint = TypeId::NIL;
         // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
         // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
@@ -924,6 +936,8 @@ impl Checker {
             new_stack.extend_from_slice(stack);
             new_stack.push(identity);
             constraint = self.compute_base_constraint(simplified, &new_stack);
+        } else {
+            self.order_signs.cut_constraint = true;
         }
         if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -962,6 +976,10 @@ impl Checker {
         if t.resolved_base_constraint().is_nil() {
             t.set_resolved_base_constraint(constraint);
         }
+        if self.order_signs.cut_constraint && crate::fast_mode::shares_files() {
+            self.cut_constraints.insert(t);
+        }
+        self.order_signs.cut_constraint |= save_cut_constraint;
         constraint
     }
 
@@ -1239,11 +1257,9 @@ impl Checker {
         if source_prop == target_prop {
             return Ternary::TRUE;
         }
-        let source_prop_accessibility = self
-            .get_declaration_modifier_flags_from_symbol(source_prop)
+        let source_prop_accessibility = self.get_accessibility_from_symbol(source_prop)
             & ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER;
-        let target_prop_accessibility = self
-            .get_declaration_modifier_flags_from_symbol(target_prop)
+        let target_prop_accessibility = self.get_accessibility_from_symbol(target_prop)
             & ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER;
         if source_prop_accessibility != target_prop_accessibility {
             return Ternary::FALSE;
@@ -1284,6 +1300,10 @@ impl Checker {
         node_for_check_write_only: Node,
         is_self_type_access: bool,
     ) {
+        // PERF: the binder looked for a private modifier or name.
+        if prop.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
+            return;
+        }
         let value_declaration = prop.value_declaration();
         if !prop.flags().intersects(SymbolFlags::CLASS_MEMBER) || value_declaration.is_nil() {
             return;

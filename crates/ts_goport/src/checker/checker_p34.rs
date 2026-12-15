@@ -1,9 +1,13 @@
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 use crate::diagnostics::Message;
 
 /// The flags of the arms of Go `getTypeFactsWorker` up to its intersection
 /// arm. A type takes that arm when these flags give `INTERSECTION`.
+pub(crate) const BIND: Known = Known::new("bind");
+pub(crate) const THEN: Known = Known::new("then");
+
 const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::STRING_LITERAL)
@@ -283,7 +287,7 @@ impl Checker {
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty();
+                && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
                 (true, false) => TypeFacts::NON_EMPTY_STRING_STRICT_FACTS,
@@ -517,12 +521,9 @@ impl Checker {
         }
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        // PERF: Looked up by its interned name: no text hash or
-        // text compare per call.
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
         let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
-            || self.get_member(t, *BIND).is_some()
+            || self.get_member(t, BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)
     }
 
@@ -954,7 +955,7 @@ impl Checker {
             // primitive types cannot be considered "thenable" since they are not objects.
             return false;
         }
-        let then_function = self.get_type_of_property_of_type(t, "then");
+        let then_function = self.get_type_of_property_of_type(t, THEN);
         if then_function.is_nil() {
             return false;
         }
@@ -1500,7 +1501,7 @@ mod tests {
             (
                 checker.get_string_literal_type("a") == a,
                 c != b && c != a,
-                checker.get_string_literal_value_ref(c) == "c",
+                checker.get_string_literal_value(c) == "c",
                 checker.get_string_literal_type("c") == c,
                 checker.get_string_literal_type("b") == b,
             )

@@ -1,11 +1,8 @@
-//! flowskip1: skip a flow walk that can only return the declared type and
+//! Skips a flow walk that can only return the declared type and
 //! makes nothing on its way (Bun `is_never_narrowed`,
 //! `sema/check/flow.rs:4766-4886`, made exact against Go's walk).
 //!
-//! The Go model is in `studies/flowskip1/go-model.md` with the fixes in
-//! `studies/flowskip1/go-model-fix.md` (under
-//! `target/continuation-r97-goport`). In short: when every flow node that
-//! Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
+//! In short: when every flow node that Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
 //! (flow.go:117) visits a fixed path pi(u) from the flow node u of R:
 //! - assignments, calls and array mutations continue at their antecedent;
 //! - conditions and switch clauses nest on their antecedent;
@@ -52,7 +49,7 @@ use std::sync::OnceLock;
 
 const NONE: u32 = u32::MAX;
 
-/// Reference kinds (go-model-fix.md "Class").
+/// Reference kinds.
 const K_IDENT: u8 = 0;
 const K_THIS: u8 = 1;
 /// An access chain on an identifier root.
@@ -978,7 +975,7 @@ fn flow_nodes_of(file: u32) -> (Vec<FlowNodeId>, HMap<FlowNodeId, u32>) {
 }
 
 /// Static next pointer of a flow node: the node Go's walk visits after it
-/// when the node is inert (pi in go-model.md 2.2), and whether that step
+/// when the node is inert (pi), and whether that step
 /// nests. A root has kind `ROOT_*`.
 fn next_of(flow: FlowNodeId) -> Result<(FlowNodeId, u32), u8> {
     let flags = flow.flags();
@@ -1272,7 +1269,7 @@ impl Checker {
     }
 
     /// Kind and keys of `reference`, or `None` when the kind is not one
-    /// the index knows (P2 in go-model.md 2.4).
+    /// the index knows.
     fn flow_skip_ref_keys(&self, reference: Node, union: bool) -> Option<RefKeys> {
         let mut mentions = SmallVec::new();
         let mut chains = SmallVec::new();
@@ -1371,7 +1368,7 @@ impl Checker {
     }
 
     /// Go `isConstantReference(R)` (flow.go:1814) when it is pure: `None`
-    /// when Go's call would write state (go-model-fix.md item 4).
+    /// when Go's call would write state.
     pub(crate) fn flow_skip_constant_reference(&mut self, node: Node) -> Option<bool> {
         match node.kind() {
             SyntaxKind::ThisKeyword => Some(true),
@@ -1457,7 +1454,7 @@ impl Checker {
         fs.plain_file = None;
     }
 
-    /// The flow skip test (go-model.md 4.4 with go-model-fix.md): true when
+    /// The flow skip test: true when
     /// Go's walk of `reference` from `flow` visits only inert nodes and
     /// returns `declared_type`. The caller has checked P1 (no explicit flow
     /// node) and P3 (declared == initial, not auto).
@@ -1505,7 +1502,7 @@ impl Checker {
 
     /// Follows pi(u) through the index: first the static tests of every
     /// segment (mentions, chain sites, depth, roots), then the candidates of
-    /// the class (go-model.md 4.4).
+    /// the class.
     fn flow_skip_check(
         &mut self,
         index: &mut FileIndex,
@@ -1675,7 +1672,7 @@ impl Checker {
     }
 
     /// Whether candidate `ci` is inert for every walk of `class` once its
-    /// extras pass (go-model.md 4.3).
+    /// extras pass.
     fn flow_skip_settle(&mut self, index: &FileIndex, ci: u32, class: Class) -> Settle {
         let cand = &index.cands[ci as usize];
         let k = usize::from(class.kind);
@@ -2049,7 +2046,7 @@ impl Checker {
         if let Some(problem) = problem {
             let source_file = get_source_file_of_node(reference);
             panic!(
-                "flowskip verify: {} pos {} reference `{}` ({:?}): {problem}",
+                "flow skip: {} pos {} reference `{}` ({:?}): {problem}",
                 source_file_file_name(source_file),
                 reference.pos(),
                 get_text_of_node(reference),

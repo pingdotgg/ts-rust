@@ -74,7 +74,7 @@ fn run_process_env(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, check_in_effect, process_symbol, message, n);
     }

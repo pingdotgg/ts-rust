@@ -2,7 +2,6 @@
 
 use std::cell::Cell;
 
-use super::DeclarationEmitHost;
 use super::diagnostics::{
     GetIsolatedDeclarationError, GetSymbolAccessibilityDiagnostic, create_diagnostic_for_node,
     create_get_isolated_declaration_errors,
@@ -19,8 +18,6 @@ use crate::printer::{EmitResolver, SymbolAccessibility, SymbolAccessibilityResul
 pub struct SymbolTrackerImpl {
     resolver: Rc<dyn EmitResolver>,
     pub(crate) state: Rc<RefCell<SymbolTrackerSharedState>>,
-    #[allow(dead_code)] // Go stores the host but no tracker method reads it.
-    host: Rc<dyn DeclarationEmitHost>,
     fallback_stack: RefCell<Vec<Node>>,
 
     // For detecting class expression self-references during member serialization.
@@ -339,7 +336,7 @@ impl SymbolTracker for SymbolTrackerImpl {
     // Go: transformers/declarations/tracker.go:123 SymbolTrackerImpl.ReportNonlocalAugmentation
     fn report_nonlocal_augmentation(
         &self,
-        c: &mut Checker,
+        _c: &mut Checker,
         containing_file: Node,
         parent_symbol: SymbolId,
         augmenting_symbol: SymbolId,
@@ -448,7 +445,6 @@ pub struct SymbolTrackerSharedState {
     pub(crate) isolated_declarations: bool,
     pub(crate) strip_internal: bool,
     pub(crate) current_source_file: Node,
-    pub(crate) resolver: Rc<dyn EmitResolver>,
     // PORT: Go field `reportExpandoFunctionErrors func(node)` is set by
     // NewDeclarationTransformer. It only reads this state and the resolver, so
     // it is the associated fn `report_expando_function_errors` below.
@@ -490,12 +486,10 @@ impl SymbolTrackerSharedState {
 
 // Go: transformers/declarations/tracker.go:255 NewSymbolTracker
 pub fn new_symbol_tracker(
-    host: Rc<dyn DeclarationEmitHost>,
     resolver: Rc<dyn EmitResolver>,
     state: Rc<RefCell<SymbolTrackerSharedState>>,
 ) -> SymbolTrackerImpl {
     SymbolTrackerImpl {
-        host,
         get_isolated_declaration_error: create_get_isolated_declaration_errors(resolver.clone()),
         resolver,
         state,

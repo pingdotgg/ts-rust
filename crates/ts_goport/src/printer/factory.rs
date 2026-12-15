@@ -1,6 +1,7 @@
 //! Port of Go `printer/factory.go`: the printer `NodeFactory`, which wraps
 //! `ast.NodeFactory` with `EmitContext` hooks and adds emit-time helpers.
 
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
 
 use super::emit_context::{
@@ -685,10 +686,7 @@ impl NodeFactory {
             SyntaxKind::PartiallyEmittedExpression => {
                 self.update_partially_emitted_expression(outer_expression, expression)
             }
-            kind => panic!(
-                "Unexpected outer expression kind: {}",
-                crate::gostd::debug::kind_string(kind)
-            ),
+            kind => unexpected_kind("Unexpected outer expression kind", kind),
         }
     }
 
