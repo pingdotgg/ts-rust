@@ -1323,7 +1323,7 @@ fn test_strictness_not_object() {
 /// A request whose raw params are `params` (`None` is absent).
 fn request_with_params(params: Option<&str>) -> RequestMessage {
     RequestMessage {
-        params: params.map(|p| Box::new(JsonValue(p.as_bytes().to_vec())) as Box<dyn AnyValue>),
+        params: params.map(|p| Box::new(JsonValue(p.as_bytes().to_vec())) as AnyValue),
         ..RequestMessage::default()
     }
 }

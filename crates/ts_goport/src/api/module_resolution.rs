@@ -614,7 +614,7 @@ impl Session {
     pub fn handle_release_module_resolver(
         &self,
         params: &ReleaseModuleResolverParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let ok = self
             .module_resolvers
             .borrow_mut()

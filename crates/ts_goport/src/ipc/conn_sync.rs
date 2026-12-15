@@ -120,7 +120,7 @@ impl SyncConn {
             let write_err = self
                 .protocol
                 .borrow_mut()
-                .write_response(msg.id.as_ref(), Some(Box::new(snapshot)));
+                .write_response(msg.id.as_ref(), Some(AnyValue::new(snapshot)));
             if let Err(write_err) = write_err {
                 return Err(errors::errorf(
                     format!(
@@ -241,7 +241,7 @@ impl SyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         // Serialize all Call operations. This is critical because:
         // 1. The msgpack protocol uses method names as response IDs
@@ -298,7 +298,7 @@ impl SyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let _ = ctx;
         self.protocol
@@ -316,17 +316,12 @@ impl Conn for SyncConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<JsonValue, GoError> {
         SyncConn::call(self, ctx, method, params)
     }
 
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError> {
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
         SyncConn::notify(self, ctx, method, params)
     }
 }
@@ -358,7 +353,7 @@ mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -366,7 +361,7 @@ mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -374,7 +369,7 @@ mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Err(self.response_err.clone())
         }
@@ -397,7 +392,7 @@ mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             panic!("handler panic")
         }
 
@@ -426,7 +421,7 @@ mod tests {
             &mut self,
             _id: Option<&jsonrpc::ID>,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -434,7 +429,7 @@ mod tests {
         fn write_notification(
             &mut self,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -442,7 +437,7 @@ mod tests {
         fn write_response(
             &mut self,
             _id: Option<&jsonrpc::ID>,
-            _result: Option<Box<dyn AnyValue>>,
+            _result: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }
@@ -566,7 +561,7 @@ mod tests {
             ctx: &Context,
             _method: &str,
             params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             if json_text(&params) == r#""a""# {
                 let conn = self.conn.borrow().clone().expect("the connection");
                 let b = conn.call(ctx, "callback", Some(Box::new(json_value(r#""b""#))));
@@ -675,7 +670,7 @@ mod tests {
             _ctx: &Context,
             _method: &str,
             _params: JsonValue,
-        ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> Result<Option<AnyValue>, GoError> {
             Ok(None)
         }
 

@@ -121,7 +121,7 @@ impl Protocol for MessagePackProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let _ = id;
         // For msgpack protocol, requests from server are "Call" type
@@ -143,7 +143,7 @@ impl Protocol for MessagePackProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         // Msgpack protocol doesn't distinguish notifications from calls
         self.write_request(None, method, params)
@@ -154,7 +154,7 @@ impl Protocol for MessagePackProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let mut method = String::new();
         if let Some(id) = id {

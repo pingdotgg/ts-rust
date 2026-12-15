@@ -4,8 +4,7 @@
 //! can record from several request goroutines. The connections here run on
 //! the dispatch thread, so the collector has no lock (PORTING "Threads").
 
-use crate::frontend::json::{JsonError, MarshalerTo};
-use crate::frontend::json_ext::{marshal_field, write_object_end, write_object_start};
+use goport_util::json_struct;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // Go: ipc/timing.go:10
@@ -32,32 +31,11 @@ pub struct ServerRequestTiming {
     pub timestamp: i64,
 }
 
-/// Go int64 JSON (v2 `makeIntArshaler`): the decimal digits.
-struct Int64(i64);
-
-impl MarshalerTo for Int64 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.0.to_string());
-        Ok(())
-    }
-}
-
-impl MarshalerTo for ServerRequestTiming {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "method", &self.method)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "processingTimeMs",
-            &self.processing_time_ms,
-        )?;
-        marshal_field(enc, &mut first, "timestamp", &Int64(self.timestamp))?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("ipc" ServerRequestTiming {
+    method: "method" plain,
+    processing_time_ms: "processingTimeMs" plain,
+    timestamp: "timestamp" plain,
+});
 
 // Go: ipc/timing.go:31 serverTimingTotals
 // serverTimingTotals holds running totals accumulated across every handled request.
@@ -69,21 +47,10 @@ pub struct ServerTimingTotals {
     pub total_processing_time_ms: f64,
 }
 
-impl MarshalerTo for ServerTimingTotals {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "requestCount", &self.request_count)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "totalProcessingTimeMs",
-            &self.total_processing_time_ms,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("ipc" ServerTimingTotals {
+    request_count: "requestCount" plain,
+    total_processing_time_ms: "totalProcessingTimeMs" plain,
+});
 
 // Go: ipc/timing.go:40 serverTimingInfo
 // serverTimingInfo is a point-in-time snapshot of collected server timing,
@@ -99,17 +66,11 @@ pub struct ServerTimingInfo {
     pub recent_requests: Vec<ServerRequestTiming>,
 }
 
-impl MarshalerTo for ServerTimingInfo {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "enabled", &self.enabled)?;
-        marshal_field(enc, &mut first, "totals", &self.totals)?;
-        marshal_field(enc, &mut first, "recentRequests", &self.recent_requests)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("ipc" ServerTimingInfo {
+    enabled: "enabled" plain,
+    totals: "totals" plain,
+    recent_requests: "recentRequests" plain,
+});
 
 // Go: ipc/timing.go:54 timingCollector
 // timingCollector accumulates per-request server processing times into running

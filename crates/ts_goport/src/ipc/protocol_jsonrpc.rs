@@ -62,7 +62,7 @@ impl Protocol for JSONRPCProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let msg = jsonrpc::RequestMessage {
             id: id.cloned(),
@@ -82,7 +82,7 @@ impl Protocol for JSONRPCProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let msg = jsonrpc::RequestMessage {
             method: method.to_string(),
@@ -101,11 +101,11 @@ impl Protocol for JSONRPCProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let mut result = result;
         if result.is_none() {
-            result = Some(Box::new(JsonValue(b"null".to_vec())));
+            result = Some(AnyValue::new(JsonValue(b"null".to_vec())));
         }
         let msg = jsonrpc::ResponseMessage {
             id: id.cloned(),

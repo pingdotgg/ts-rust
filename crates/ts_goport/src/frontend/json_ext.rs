@@ -23,9 +23,10 @@
 //! PORT: integer arshalers do not port the stringified form that v2 uses
 //! for integer map keys (no LSP type has integer keys).
 
+use crate::frontend::json_shape::{self, Custom, Json, Shaped};
 use crate::frontend::prelude::*;
 
-use std::any::Any;
+use goport_cell::shape::{Mut, Ref};
 use std::cell::RefCell;
 
 /// Go `any` holding a value that the LSP layer can marshal
@@ -33,25 +34,26 @@ use std::cell::RefCell;
 /// Read it with `downcast_ref::<T>()`. Inbound LSP params and results are a
 /// raw `JsonValue`; `lsproto::unmarshal_params` and `unmarshal_result`
 /// decode them.
-///
-/// Never box a `Box<dyn AnyValue>` again: the blanket impl makes the box
-/// itself an `AnyValue`, and a downcast of the outer box fails.
-pub trait AnyValue: Any + MarshalerTo + std::fmt::Debug + Send {
-    fn as_any(&self) -> &dyn Any;
-}
+pub type AnyValue = goport_cell::shape::Owned<Json>;
 
-impl<T: Any + MarshalerTo + std::fmt::Debug + Send> AnyValue for T {
-    fn as_any(&self) -> &dyn Any {
-        self
+// Go: arshal_default.go:1847 makeInterfaceArshaler for a Go `any` field held
+// as `Option<AnyValue>`. A nil `any` gets a fresh `LspAny`; an existing
+// `LspAny` decodes in place.
+impl Custom<Json> for AnyValue {
+    const NAME: &'static str = "interface {}";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        json_shape::write(self.as_ref(), enc)
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        match self.downcast_mut::<LspAny>() {
+            Some(v) => v.unmarshal_json_from(dec),
+            None => unported!("json.Unmarshal into a non-nil any of a typed value"),
+        }
     }
 }
-
-impl dyn AnyValue {
-    /// Go type assertion `v.(T)` for a non-nil `any`.
-    pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
-        self.as_any().downcast_ref::<T>()
-    }
-}
+goport_cell::shape_custom!(Json, AnyValue);
 
 /// Go `any` decoded from JSON (LSPAny): nil, `bool`, `float64`, `string`,
 /// `[]any` and `map[string]any`.
@@ -80,79 +82,13 @@ impl AsRef<[u8]> for JsonValue {
 
 /// Go `omitzero` test (`reflect.Value.IsZero`, or a type's `IsZero`
 /// method).
-pub trait IsZero {
-    fn is_zero(&self) -> bool;
-}
-
-impl IsZero for String {
+pub trait IsZero: Shaped<Json> {
+    #[inline(always)]
     fn is_zero(&self) -> bool {
-        self.is_empty()
+        json_shape::is_zero(Ref::new(self))
     }
 }
-
-impl IsZero for bool {
-    fn is_zero(&self) -> bool {
-        !*self
-    }
-}
-
-impl IsZero for i32 {
-    fn is_zero(&self) -> bool {
-        *self == 0
-    }
-}
-
-impl IsZero for u32 {
-    fn is_zero(&self) -> bool {
-        *self == 0
-    }
-}
-
-impl IsZero for u64 {
-    fn is_zero(&self) -> bool {
-        *self == 0
-    }
-}
-
-// Go reflect: a float is zero only when all bits are zero, so -0 is not.
-impl IsZero for f64 {
-    fn is_zero(&self) -> bool {
-        self.to_bits() == 0
-    }
-}
-
-// PORT: Go omits only a nil slice; Rust cannot tell nil from empty.
-impl<T> IsZero for Vec<T> {
-    fn is_zero(&self) -> bool {
-        self.is_empty()
-    }
-}
-
-impl<T> IsZero for Option<T> {
-    fn is_zero(&self) -> bool {
-        self.is_none()
-    }
-}
-
-// PORT: Go omits only a nil map; Rust cannot tell nil from empty.
-impl<K, V, S> IsZero for IndexMap<K, V, S> {
-    fn is_zero(&self) -> bool {
-        self.is_empty()
-    }
-}
-
-// Go: a nil `any` is zero; a non-nil `any` is not.
-impl IsZero for LspAny {
-    fn is_zero(&self) -> bool {
-        matches!(self, LspAny::Null)
-    }
-}
-
-impl IsZero for JsonValue {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
+impl<T: Shaped<Json>> IsZero for T {}
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -449,12 +385,11 @@ pub fn unmarshal_json_method_error(val: &[u8], go_type: &str, message: String) -
 /// error names it. Only method types make plain errors (`SemanticError::method`);
 /// the errors of the default arshalers have their type already. Not generic,
 /// so the binary holds one copy.
-#[must_use]
-pub fn wrap_method_error(err: JsonError, rust_type: &str) -> JsonError {
+pub(super) fn wrap_method_error(err: JsonError, go_type: impl FnOnce() -> String) -> JsonError {
     match SemanticError::of(&err) {
         Some(mut s) if !s.wrapped => {
             s.wrapped = true;
-            s.go_type = go_type_string(rust_type);
+            s.go_type = go_type();
             s.into_json_error()
         }
         _ => err,
@@ -472,19 +407,14 @@ pub fn wrap_method_error(err: JsonError, rust_type: &str) -> JsonError {
 /// The body is `unmarshal_root_dyn`, so each `T` adds only this call.
 #[inline(always)]
 pub fn unmarshal_root<T: UnmarshalerFrom>(data: &[u8], v: &mut T) -> Result<(), JsonError> {
-    unmarshal_root_dyn(data, v, std::any::type_name::<T>())
+    unmarshal_root_dyn(data, Mut::new(v))
 }
 
-/// `unmarshal_root` of a value whose type is erased. `rust_type` is the
-/// `std::any::type_name` of the value's type (errors show its Go type).
+/// `unmarshal_root` of a value whose type is erased.
 #[inline(never)]
-pub fn unmarshal_root_dyn(
-    data: &[u8],
-    v: &mut dyn UnmarshalerFrom,
-    rust_type: &'static str,
-) -> Result<(), JsonError> {
+pub fn unmarshal_root_dyn(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonError> {
     let mut dec = JsonDecoder::new(data, JsonOptions::default());
-    let err = match json_unmarshal_decode_dyn(&mut dec, v, rust_type) {
+    let err = match json_shape::read(v, &mut dec) {
         Ok(()) => return dec.check_eof(),
         Err(err) => err,
     };
@@ -542,17 +472,13 @@ pub fn error_pointer(data: &[u8], end: usize, pos: ErrorPos) -> String {
 /// pointer, so `unmarshal_root` finds that value.
 #[inline(always)]
 pub fn unmarshal_read_value<T: UnmarshalerFrom>(data: &[u8], v: &mut T) -> Result<(), JsonError> {
-    unmarshal_read_value_dyn(data, v, std::any::type_name::<T>())
+    unmarshal_read_value_dyn(data, Mut::new(v))
 }
 
 /// `unmarshal_read_value` of a value whose type is erased.
 #[inline(never)]
-pub fn unmarshal_read_value_dyn(
-    data: &[u8],
-    v: &mut dyn UnmarshalerFrom,
-    rust_type: &'static str,
-) -> Result<(), JsonError> {
-    let err = match unmarshal_root_dyn(data, v, rust_type) {
+pub fn unmarshal_read_value_dyn(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonError> {
+    let err = match unmarshal_root_dyn(data, v) {
         Ok(()) => return Ok(()),
         Err(err) => err,
     };
@@ -797,7 +723,11 @@ fn parse_uint(b: &[u8]) -> (u64, bool) {
 // Go: arshal_default.go:492 makeIntArshaler (unmarshal)
 // Returns the value to store. `null` stores 0. A JSON string is an error
 // (not stringified), and so is a number with a fraction or exponent.
-fn unmarshal_int(dec: &mut JsonDecoder<'_>, bits: u32, go_type: &str) -> Result<i64, JsonError> {
+pub(super) fn unmarshal_int(
+    dec: &mut JsonDecoder<'_>,
+    bits: u32,
+    go_type: &str,
+) -> Result<i64, JsonError> {
     let val = dec.read_value()?;
     let k = val.first().map_or(0, |&c| normalize_kind(c));
     match k {
@@ -828,7 +758,11 @@ fn unmarshal_int(dec: &mut JsonDecoder<'_>, bits: u32, go_type: &str) -> Result<
 }
 
 // Go: arshal_default.go:591 makeUintArshaler (unmarshal)
-fn unmarshal_uint(dec: &mut JsonDecoder<'_>, bits: u32, go_type: &str) -> Result<u64, JsonError> {
+pub(super) fn unmarshal_uint(
+    dec: &mut JsonDecoder<'_>,
+    bits: u32,
+    go_type: &str,
+) -> Result<u64, JsonError> {
     let val = dec.read_value()?;
     let k = val.first().map_or(0, |&c| normalize_kind(c));
     match k {
@@ -886,11 +820,75 @@ pub fn unmarshal_string_as(
     go_type: &str,
 ) -> Result<(), JsonError> {
     match dec.peek_kind() {
-        b'n' | b'"' => s.unmarshal_json_from(dec),
+        b'n' => {
+            dec.read_token()?;
+            s.clear();
+            Ok(())
+        }
+        b'"' => {
+            let JsonToken::String(text) = dec.read_token()? else {
+                unreachable!("peeked a string")
+            };
+            *s = text;
+            Ok(())
+        }
         _ => {
             let val = dec.read_value()?;
             let k = val.first().map_or(0, |&c| normalize_kind(c));
             Err(unmarshal_kind_error(k, go_type))
+        }
+    }
+}
+
+/// Go v2 bool arshaler.
+pub(super) fn unmarshal_bool(dec: &mut JsonDecoder<'_>, v: &mut bool) -> Result<(), JsonError> {
+    match dec.peek_kind() {
+        b'n' | b't' | b'f' => {
+            *v = dec.read_token()? == JsonToken::True;
+            Ok(())
+        }
+        // Go reads one token; it skips the rest of the value only with
+        // legacy semantics.
+        k => {
+            dec.read_token()?;
+            Err(unmarshal_kind_error(k, "bool"))
+        }
+    }
+}
+
+/// Go v2 float64 arshaler. An out-of-range number sets ±Inf and is an error,
+/// like Go `strconv.ParseFloat`.
+pub(super) fn unmarshal_float(dec: &mut JsonDecoder<'_>, f: &mut f64) -> Result<(), JsonError> {
+    match dec.peek_kind() {
+        b'n' => {
+            dec.read_token()?;
+            *f = 0.0;
+            Ok(())
+        }
+        b'0' => {
+            let JsonToken::Number(raw) = dec.read_token()? else {
+                unreachable!("peeked a number")
+            };
+            // The strict JSON grammar is a subset of the Rust float syntax,
+            // and both round to nearest.
+            let v: f64 = raw.parse().map_err(|_| JsonError {
+                message: "invalid number".to_string(),
+            })?;
+            *f = v;
+            if v.is_infinite() {
+                return Err(unmarshal_value_error(
+                    raw.as_bytes(),
+                    "float64",
+                    "value out of range",
+                ));
+            }
+            Ok(())
+        }
+        _ => {
+            // Go reads the value with `ReadValue`, so its syntax error
+            // comes first.
+            let val = dec.read_value()?;
+            Err(unmarshal_kind_error(normalize_kind(val[0]), "float64"))
         }
     }
 }
@@ -931,201 +929,57 @@ fn append_float(dst: &mut String, src: f64) {
 // ---------------------------------------------------------------------------
 
 // Go: arshal_default.go:470 makeIntArshaler (marshal)
-impl MarshalerTo for i32 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.to_string());
-        Ok(())
+pub fn append_int(enc: &mut String, v: i64) {
+    if v < 0 {
+        enc.push('-');
     }
-}
-
-// Go: arshal_default.go:470 makeIntArshaler (marshal), for Go `int`
-impl MarshalerTo for i64 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.to_string());
-        Ok(())
-    }
+    append_uint(enc, v.unsigned_abs());
 }
 
 // Go: arshal_default.go:569 makeUintArshaler (marshal)
-impl MarshalerTo for u32 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.to_string());
-        Ok(())
-    }
-}
-
-// Go: arshal_default.go:569 makeUintArshaler (marshal)
-impl MarshalerTo for u64 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(&self.to_string());
-        Ok(())
-    }
+pub fn append_uint(enc: &mut String, v: u64) {
+    enc.push_str(&v.to_string());
 }
 
 // Go: arshal_default.go:659 makeFloatArshaler (marshal)
 // NaN and infinities are an error ("nonfinite" format is not used).
-impl MarshalerTo for f64 {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let fv = *self;
-        if fv.is_nan() || fv.is_infinite() {
-            // Go `%v` of a float: NaN, +Inf, -Inf.
-            let v = if fv.is_nan() {
-                "NaN"
-            } else if fv > 0.0 {
-                "+Inf"
-            } else {
-                "-Inf"
-            };
-            return Err(JsonError {
-                message: format!("cannot marshal from Go float64: unsupported value: {v}"),
-            });
-        }
-        append_float(enc, fv);
-        Ok(())
+pub(super) fn marshal_float(enc: &mut String, fv: f64) -> Result<(), JsonError> {
+    if fv.is_nan() || fv.is_infinite() {
+        // Go `%v` of a float: NaN, +Inf, -Inf.
+        let v = if fv.is_nan() {
+            "NaN"
+        } else if fv > 0.0 {
+            "+Inf"
+        } else {
+            "-Inf"
+        };
+        return Err(JsonError {
+            message: format!("cannot marshal from Go float64: unsupported value: {v}"),
+        });
     }
-}
-
-// Go: arshal_default.go:492 makeIntArshaler (unmarshal)
-impl UnmarshalerFrom for i32 {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        *self = unmarshal_int(dec, 32, "int32")? as i32;
-        Ok(())
-    }
-}
-
-// Go: arshal_default.go:591 makeUintArshaler (unmarshal)
-impl UnmarshalerFrom for u32 {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        *self = unmarshal_uint(dec, 32, "uint32")? as u32;
-        Ok(())
-    }
-}
-
-// Go: arshal_default.go:591 makeUintArshaler (unmarshal)
-impl UnmarshalerFrom for u64 {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        *self = unmarshal_uint(dec, 64, "uint64")?;
-        Ok(())
-    }
+    append_float(enc, fv);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // Pointers, slices, arrays
 // ---------------------------------------------------------------------------
 
-// Go: arshal_default.go:1714 makePointerArshaler (marshal): nil writes null.
-impl<T: MarshalerTo> MarshalerTo for Option<T> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        match self {
-            None => {
-                enc.push_str("null");
-                Ok(())
-            }
-            Some(v) => v.marshal_json_to(enc),
-        }
-    }
-}
-
-// Go: arshal_default.go:1742 makePointerArshaler (unmarshal): null sets nil;
-// otherwise a nil pointer gets a new zero value and the value decodes into
-// the pointee (merging into an existing one).
-impl<T: UnmarshalerFrom + Default> UnmarshalerFrom for Option<T> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        if dec.peek_kind() == b'n' {
-            dec.read_token()?;
-            *self = None;
-            return Ok(());
-        }
-        let v = self.get_or_insert_with(T::default);
-        json_unmarshal_decode(dec, v)
-    }
-}
-
-// PORT: `Box<T>` is a Go pointer on a type cycle. `null` is handled by the
-// enclosing `Option`, so the box only forwards.
-impl<T: MarshalerTo + ?Sized> MarshalerTo for Box<T> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        (**self).marshal_json_to(enc)
-    }
-}
-
-impl<T: UnmarshalerFrom + ?Sized> UnmarshalerFrom for Box<T> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        (**self).unmarshal_json_from(dec)
-    }
-}
-
-// Go: arshal_default.go:1528 makeSliceArshaler (unmarshal): null sets nil,
-// each element starts from its zero value, `[]` sets an empty slice.
-// PORT: nil and empty are both an empty `Vec`.
-// PORT: the body is `unmarshal_vec_dyn`, so each `T` adds only the two
-// `VecSink` methods.
-impl<T: UnmarshalerFrom + Default> UnmarshalerFrom for Vec<T> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        unmarshal_vec_dyn(dec, self, std::any::type_name::<Self>())
-    }
-}
-
-// The parts of the slice arshaler that depend on the element type.
-trait VecSink {
-    fn clear_elements(&mut self);
-    // Pushes a zero element; returns it and the `std::any::type_name` of
-    // its type.
-    fn push_default(&mut self) -> (&mut dyn UnmarshalerFrom, &'static str);
-}
-
-impl<T: UnmarshalerFrom + Default> VecSink for Vec<T> {
-    fn clear_elements(&mut self) {
-        self.clear();
-    }
-
-    fn push_default(&mut self) -> (&mut dyn UnmarshalerFrom, &'static str) {
-        self.push(T::default());
-        let v = self.last_mut().expect("element was just pushed");
-        (v, std::any::type_name::<T>())
-    }
-}
-
-// The slice arshaler for a `Vec` whose element type is erased: one copy for
-// all element types. `rust_type` is the `std::any::type_name` of the `Vec`.
-#[inline(never)]
-fn unmarshal_vec_dyn(
-    dec: &mut JsonDecoder<'_>,
-    v: &mut dyn VecSink,
-    rust_type: &'static str,
-) -> Result<(), JsonError> {
-    let tok = dec.read_token()?;
-    match tok {
-        JsonToken::Null => {
-            v.clear_elements();
-            Ok(())
-        }
-        JsonToken::BeginArray => {
-            v.clear_elements();
-            while dec.peek_kind() != b']' {
-                let (e, elem_type) = v.push_default();
-                json_unmarshal_decode_dyn(dec, e, elem_type)?;
-            }
-            dec.read_token()?;
-            Ok(())
-        }
-        // Go `newUnmarshalErrorAfterWithSkipping` skips the rest of the
-        // value only with legacy semantics.
-        _ => Err(unmarshal_kind_error(tok.kind(), &go_type_string(rust_type))),
-    }
-}
-
 // Go: arshal_default.go:1612 makeArrayArshaler (marshal)
-impl MarshalerTo for [u32; 2] {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.as_slice().marshal_json_to(enc)
-    }
-}
-
 // Go: arshal_default.go:1640 makeArrayArshaler (unmarshal): null sets the
 // zero array; the JSON array must have exactly 2 elements.
-impl UnmarshalerFrom for [u32; 2] {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+impl Custom<Json> for [u32; 2] {
+    const NAME: &'static str = "[2]uint32";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        self.to_vec().marshal_json_to(enc)
+    }
+
+    fn is_zero(&self) -> bool {
+        *self == [0, 0]
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let tok = dec.read_token()?;
         match tok {
             JsonToken::Null => {
@@ -1168,6 +1022,7 @@ impl UnmarshalerFrom for [u32; 2] {
         }
     }
 }
+goport_cell::shape_custom!(Json, [u32; 2]);
 
 // ---------------------------------------------------------------------------
 // any (LspAny)
@@ -1175,8 +1030,17 @@ impl UnmarshalerFrom for [u32; 2] {
 
 // Go: arshal_any.go:32 marshalValueAny
 // PORT: objects write in insertion order (Go map order is random).
-impl MarshalerTo for LspAny {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+// Go: arshal_default.go:1847 makeInterfaceArshaler (unmarshal, `any`)
+// `null` sets nil. A nil `any` decodes a fresh value (`unmarshalValueAny`,
+// or the typed arshalers when duplicate names are allowed). A non-nil `any`
+// decodes into a copy of its dynamic value.
+// PORT: `IndexMap<String, V>` decodes with the `packagejson.rs` impl
+// (OrderedMap rules), so merging into an existing object with
+// `AllowDuplicateNames` replaces values instead of merging them.
+impl Custom<Json> for LspAny {
+    const NAME: &'static str = "interface {}";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         match self {
             LspAny::Null => {
                 enc.push_str("null");
@@ -1189,17 +1053,12 @@ impl MarshalerTo for LspAny {
             LspAny::Array(v) => v.marshal_json_to(enc),
         }
     }
-}
 
-// Go: arshal_default.go:1847 makeInterfaceArshaler (unmarshal, `any`)
-// `null` sets nil. A nil `any` decodes a fresh value (`unmarshalValueAny`,
-// or the typed arshalers when duplicate names are allowed). A non-nil `any`
-// decodes into a copy of its dynamic value.
-// PORT: `IndexMap<String, V>` decodes with the `packagejson.rs` impl
-// (OrderedMap rules), so merging into an existing object with
-// `AllowDuplicateNames` replaces values instead of merging them.
-impl UnmarshalerFrom for LspAny {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    fn is_zero(&self) -> bool {
+        matches!(self, LspAny::Null)
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         if dec.peek_kind() == b'n' {
             dec.read_token()?;
             *self = LspAny::Null;
@@ -1233,6 +1092,7 @@ impl UnmarshalerFrom for LspAny {
         }
     }
 }
+goport_cell::shape_custom!(Json, LspAny);
 
 // Go: arshal_any.go:64 unmarshalValueAny
 // PORT: Go also returns the partial value with an error; callers here stop
@@ -1317,40 +1177,18 @@ fn unmarshal_array_any(dec: &mut JsonDecoder<'_>) -> Result<Vec<LspAny>, JsonErr
     Ok(arr)
 }
 
-// Go: arshal_default.go:1847 makeInterfaceArshaler (unmarshal) for a Go
-// `any` field held as `Option<Box<dyn AnyValue>>` (`RequestMessage.Params`,
-// `ResponseMessage.Result`). `null` sets nil; a nil `any` gets a fresh
-// `LspAny`; an existing `LspAny` decodes in place.
-pub fn unmarshal_any_interface(
-    dec: &mut JsonDecoder<'_>,
-    va: &mut Option<Box<dyn AnyValue>>,
-) -> Result<(), JsonError> {
-    if dec.peek_kind() == b'n' {
-        dec.read_token()?;
-        *va = None;
-        return Ok(());
-    }
-    if let Some(existing) = va {
-        let existing: &mut dyn Any = &mut **existing;
-        return match existing.downcast_mut::<LspAny>() {
-            Some(v) => v.unmarshal_json_from(dec),
-            None => unported!("json.Unmarshal into a non-nil any of a typed value"),
-        };
-    }
-    let mut v = LspAny::Null;
-    v.unmarshal_json_from(dec)?;
-    *va = Some(Box::new(v));
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // json.Value
 // ---------------------------------------------------------------------------
 
 // Go: jsontext/value.go:238 Value.MarshalJSON, then the encoder writes the
 // value with `WriteValue` (compact, canonical strings).
-impl MarshalerTo for JsonValue {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+// Go: jsontext/value.go:248 Value.UnmarshalJSON: a copy of the raw input,
+// `null` included.
+impl Custom<Json> for JsonValue {
+    const NAME: &'static str = "jsontext.Value";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         // NOTE: This matches the behavior of v1 json.RawMessage.MarshalJSON.
         if self.0.is_empty() {
             enc.push_str("null");
@@ -1358,18 +1196,19 @@ impl MarshalerTo for JsonValue {
         }
         write_value(enc, &self.0)
     }
-}
 
-// Go: jsontext/value.go:248 Value.UnmarshalJSON: a copy of the raw input,
-// `null` included.
-impl UnmarshalerFrom for JsonValue {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    fn is_zero(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let val = dec.read_value()?;
         self.0.clear();
         self.0.extend_from_slice(val);
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, JsonValue);
 
 // ---------------------------------------------------------------------------
 // Encoder whitespace (compact and multiline)
@@ -1559,7 +1398,7 @@ pub fn marshal_field<T: MarshalerTo>(
     name: &str,
     value: &T,
 ) -> Result<(), JsonError> {
-    marshal_field_dyn(enc, first, name, value)
+    marshal_field_dyn(enc, first, name, Ref::new(value))
 }
 
 /// `marshal_field` of a value whose type is erased: one copy for all types.
@@ -1568,15 +1407,15 @@ pub fn marshal_field_dyn(
     enc: &mut String,
     first: &mut bool,
     name: &str,
-    value: &dyn MarshalerTo,
+    value: Ref<'_, Json>,
 ) -> Result<(), JsonError> {
     if !*first {
         enc.push(',');
     }
     *first = false;
-    name.marshal_json_to(enc)?;
+    append_json_quote(enc, name);
     enc.push(':');
-    value.marshal_json_to(enc)
+    json_shape::write(value, enc)
 }
 
 /// A field with Go `omitzero`: skipped when the value is zero.
@@ -1589,7 +1428,7 @@ pub fn marshal_field_omitzero<T: MarshalerTo + IsZero>(
     if value.is_zero() {
         return Ok(());
     }
-    marshal_field_dyn(enc, first, name, value)
+    marshal_field_dyn(enc, first, name, Ref::new(value))
 }
 
 /// An optional field (Go `*T` with `omitzero`): skipped when `None`.
@@ -1601,7 +1440,7 @@ pub fn marshal_opt_field<T: MarshalerTo>(
 ) -> Result<(), JsonError> {
     match value {
         None => Ok(()),
-        Some(v) => marshal_field_dyn(enc, first, name, v),
+        Some(v) => marshal_field_dyn(enc, first, name, Ref::new(v)),
     }
 }
 
@@ -1661,13 +1500,13 @@ pub fn marshal_indent<T: MarshalerTo>(
     prefix: &str,
     indent: &str,
 ) -> Result<String, JsonError> {
-    marshal_indent_dyn(value, prefix, indent)
+    marshal_indent_dyn(Ref::new(value), prefix, indent)
 }
 
 /// `marshal_indent` of a value whose type is erased.
 #[inline(never)]
 pub fn marshal_indent_dyn(
-    value: &dyn MarshalerTo,
+    value: Ref<'_, Json>,
     prefix: &str,
     indent: &str,
 ) -> Result<String, JsonError> {

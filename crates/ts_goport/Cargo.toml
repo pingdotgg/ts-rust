@@ -10,6 +10,7 @@ license.workspace = true
 # src/goport_lsproto_root.rs).
 goport_core = { path = "parts/goport_core", default-features = false }
 goport_lsproto = { path = "parts/goport_lsproto" }
+goport_cell = { path = "parts/goport_cell" }
 goport_util = { path = "parts/goport_util" }
 rustc-hash = "=2.1.2"
 indexmap = "=2.14.0"

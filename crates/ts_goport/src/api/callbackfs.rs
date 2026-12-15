@@ -252,16 +252,10 @@ struct WriteFilePayload {
     data: String,
 }
 
-impl MarshalerTo for WriteFilePayload {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "path", &self.path)?;
-        marshal_field(enc, &mut first, "data", &self.data)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("link" WriteFilePayload {
+    path: "path" plain,
+    data: "data" plain,
+});
 
 impl CallbackFS {
     // Go: callbackfs.go:104 SetConnection
@@ -827,7 +821,7 @@ mod callbackfs_tests {
             &self,
             _ctx: &Context,
             method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<JsonValue, GoError> {
             let response = self.responses.borrow().get(method).copied();
             Ok(JsonValue(response.unwrap_or("").as_bytes().to_vec()))
@@ -836,7 +830,7 @@ mod callbackfs_tests {
             &self,
             _ctx: &Context,
             _method: &str,
-            _params: Option<Box<dyn AnyValue>>,
+            _params: Option<AnyValue>,
         ) -> Result<(), GoError> {
             Ok(())
         }

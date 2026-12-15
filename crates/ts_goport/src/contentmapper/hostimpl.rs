@@ -18,16 +18,15 @@ use crate::contentmapper::prelude::*;
 use crate::contentmapper::muxconn::{MuxConn, ProtocolFactory};
 
 use crate::flags_macros::go_enum;
-use crate::frontend::json_ext::{
-    AnyValue, marshal_field, unmarshal_string_as, unmarshal_struct_fields, unmarshal_uint_as,
-    write_object_end, write_object_start,
-};
+use crate::frontend::json_ext::AnyValue;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::stringutil_ls::equate_string_case_insensitive;
 use crate::gostd::context::{self, AfterFuncStop, CancelFunc};
 use crate::gostd::slices::sort_func;
 use crate::ipc::{Conn as _, Handler as _, Protocol as _, ReadWriteCloser as _};
 use crate::locale::Locale;
-use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
+use goport_cell::shape::Ref;
+use goport_util::json_struct;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::io::Write;
@@ -95,39 +94,10 @@ pub struct InitializeParams {
     pub position_encodings: Vec<PositionEncoding>,
 }
 
-impl MarshalerTo for InitializeParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field_omitempty(enc, first, "locale", &self.locale)?;
-        marshal_field(enc, first, "positionEncodings", &self.position_encodings)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for InitializeParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.InitializeParams", |name, dec| {
-                match name {
-                    "locale" => json_unmarshal_decode(dec, &mut self.locale)?,
-                    "positionEncodings" => {
-                        json_unmarshal_decode(dec, &mut self.position_encodings)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = InitializeParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" InitializeParams {
+    locale: "locale" omitempty,
+    position_encodings: "positionEncodings" plain,
+});
 
 // Go: contentmapper/hostimpl.go:51 InitializeResult
 // InitializeResult is the mapper's response to the initialize request.
@@ -139,37 +109,10 @@ pub struct InitializeResult {
     pub diagnostic_source: String,
 }
 
-impl MarshalerTo for InitializeResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "positionEncoding", &self.position_encoding)?;
-        marshal_field(enc, first, "diagnosticSource", &self.diagnostic_source)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for InitializeResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.InitializeResult", |name, dec| {
-                match name {
-                    "positionEncoding" => json_unmarshal_decode(dec, &mut self.position_encoding)?,
-                    "diagnosticSource" => json_unmarshal_decode(dec, &mut self.diagnostic_source)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = InitializeResult::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" InitializeResult {
+    position_encoding: "positionEncoding" plain,
+    diagnostic_source: "diagnosticSource" plain,
+});
 
 // Go: contentmapper/hostimpl.go:59 OpenProjectParams
 // OpenProjectParams is the parameter object for the openProject request.
@@ -185,41 +128,12 @@ pub struct OpenProjectParams {
     pub compiler_options: JsonValue,
 }
 
-impl MarshalerTo for OpenProjectParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "configFileName", &self.config_file_name)?;
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        marshal_field_omitempty(enc, first, "options", &self.options)?;
-        marshal_field(enc, first, "compilerOptions", &self.compiler_options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for OpenProjectParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OpenProjectParams", |name, dec| {
-                match name {
-                    "configFileName" => json_unmarshal_decode(dec, &mut self.config_file_name)?,
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OpenProjectParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OpenProjectParams {
+    config_file_name: "configFileName" plain,
+    project_handle: "projectHandle" plain,
+    options: "options" omitempty,
+    compiler_options: "compilerOptions" plain,
+});
 
 // Go: contentmapper/hostimpl.go:72 OpenProjectResult
 // OpenProjectResult is the mapper's response to an openProject request. ConfigIdentity and WatchedFiles
@@ -234,41 +148,11 @@ pub struct OpenProjectResult {
     pub option_diagnostics: Vec<OptionDiagnosticResult>,
 }
 
-impl MarshalerTo for OpenProjectResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "configIdentity", &self.config_identity)?;
-        marshal_field_omitempty(enc, first, "watchedFiles", &self.watched_files)?;
-        marshal_field_omitempty(enc, first, "optionDiagnostics", &self.option_diagnostics)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for OpenProjectResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OpenProjectResult", |name, dec| {
-                match name {
-                    "configIdentity" => json_unmarshal_decode(dec, &mut self.config_identity)?,
-                    "watchedFiles" => json_unmarshal_decode(dec, &mut self.watched_files)?,
-                    "optionDiagnostics" => {
-                        json_unmarshal_decode(dec, &mut self.option_diagnostics)?;
-                    }
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OpenProjectResult::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OpenProjectResult {
+    config_identity: "configIdentity" plain,
+    watched_files: "watchedFiles" omitempty,
+    option_diagnostics: "optionDiagnostics" omitempty,
+});
 
 // Go: contentmapper/hostimpl.go:81 OptionDiagnosticResult
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -278,39 +162,11 @@ pub struct OptionDiagnosticResult {
     pub code: i32,
 }
 
-impl MarshalerTo for OptionDiagnosticResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "path", &self.path)?;
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        marshal_field(enc, first, "code", &self.code)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for OptionDiagnosticResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.OptionDiagnosticResult", |name, dec| {
-                match name {
-                    "path" => json_unmarshal_decode(dec, &mut self.path)?,
-                    "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                    "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = OptionDiagnosticResult::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" OptionDiagnosticResult {
+    path: "path" plain,
+    message_text: "messageText" plain,
+    code: "code" plain,
+});
 
 // Go: contentmapper/hostimpl.go:88 CloseProjectParams
 // CloseProjectParams is the parameter object for the closeProject request.
@@ -319,35 +175,9 @@ pub struct CloseProjectParams {
     pub project_handle: String,
 }
 
-impl MarshalerTo for CloseProjectParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for CloseProjectParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.CloseProjectParams", |name, dec| {
-                match name {
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CloseProjectParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" CloseProjectParams {
+    project_handle: "projectHandle" plain,
+});
 
 // Go: contentmapper/hostimpl.go:93 PositionEncoding
 // PositionEncoding is the coordinate space a mapper uses for mappings and diagnostics.
@@ -361,23 +191,7 @@ impl PositionEncoding {
     pub const UTF16: PositionEncoding = PositionEncoding(Cow::Borrowed("utf-16"));
 }
 
-impl MarshalerTo for PositionEncoding {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for PositionEncoding {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let mut s = String::new();
-        unmarshal_string_as(dec, &mut s, "contentmapper.PositionEncoding")?;
-        self.0 = Cow::Owned(s);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, PositionEncoding, "contentmapper.PositionEncoding");
 
 // Go: contentmapper/hostimpl.go:101 TransformParams
 // TransformParams is the parameter object for the transform request.
@@ -391,39 +205,11 @@ pub struct TransformParams {
     pub project_handle: String,
 }
 
-impl MarshalerTo for TransformParams {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "fileName", &self.file_name)?;
-        marshal_field(enc, first, "content", &self.content)?;
-        marshal_field(enc, first, "projectHandle", &self.project_handle)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for TransformParams {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.TransformParams", |name, dec| {
-                match name {
-                    "fileName" => json_unmarshal_decode(dec, &mut self.file_name)?,
-                    "content" => json_unmarshal_decode(dec, &mut self.content)?,
-                    "projectHandle" => json_unmarshal_decode(dec, &mut self.project_handle)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TransformParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" TransformParams {
+    file_name: "fileName" plain,
+    content: "content" plain,
+    project_handle: "projectHandle" plain,
+});
 
 // Go: contentmapper/hostimpl.go:111 MappedOutput
 // MappedOutput is virtual source text and its mapping to an original input.
@@ -442,66 +228,12 @@ pub struct MappedOutput {
     pub diagnostic_directives: Option<DiagnosticDirectives>,
 }
 
-impl MappedOutput {
-    /// The members of `MappedOutput`, for the structs that embed it (Go
-    /// inlines an embedded struct's fields).
-    fn marshal_fields(
-        &self,
-        enc: &mut String,
-        first: &mut bool,
-    ) -> std::result::Result<(), JsonError> {
-        marshal_field(enc, first, "text", &self.text)?;
-        marshal_field(enc, first, "extension", &self.extension)?;
-        marshal_field_omitempty(enc, first, "mappings", &self.mappings)?;
-        marshal_field_omitempty(
-            enc,
-            first,
-            "diagnosticDirectives",
-            &self.diagnostic_directives,
-        )
-    }
-
-    /// Decodes one member of `MappedOutput`; false for an unknown name.
-    fn unmarshal_field(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<bool, JsonError> {
-        match name {
-            "text" => json_unmarshal_decode(dec, &mut self.text)?,
-            "extension" => json_unmarshal_decode(dec, &mut self.extension)?,
-            "mappings" => json_unmarshal_decode(dec, &mut self.mappings)?,
-            "diagnosticDirectives" => json_unmarshal_decode(dec, &mut self.diagnostic_directives)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-}
-
-impl MarshalerTo for MappedOutput {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.marshal_fields(enc, first)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for MappedOutput {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.MappedOutput", |name, dec| {
-            self.unmarshal_field(name, dec)
-        })?;
-        if !is_object {
-            *self = MappedOutput::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" MappedOutput {
+    text: "text" plain,
+    extension: "extension" plain,
+    mappings: "mappings" omitempty,
+    diagnostic_directives: "diagnosticDirectives" omitempty,
+});
 
 // Go: contentmapper/hostimpl.go:125 DiagnosticDirectivePolicy
 // DiagnosticDirectivePolicy is the numeric policy stored in a mapped diagnostic directive tuple.
@@ -510,21 +242,11 @@ go_enum!(DiagnosticDirectivePolicy, u8 {
     EXPECT = 1;
 });
 
-impl MarshalerTo for DiagnosticDirectivePolicy {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        u32::from(self.0).marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for DiagnosticDirectivePolicy {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        self.0 = unmarshal_uint_as::<u8>(dec, "contentmapper.DiagnosticDirectivePolicy")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    DiagnosticDirectivePolicy,
+    "contentmapper.DiagnosticDirectivePolicy"
+);
 
 // Go: contentmapper/hostimpl.go:132 UnusedExpectDirectiveDiagnostic
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -533,40 +255,10 @@ pub struct UnusedExpectDirectiveDiagnostic {
     pub message_text: String,
 }
 
-impl MarshalerTo for UnusedExpectDirectiveDiagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "code", &self.code)?;
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for UnusedExpectDirectiveDiagnostic {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(
-            dec,
-            "contentmapper.UnusedExpectDirectiveDiagnostic",
-            |name, dec| {
-                match name {
-                    "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                    "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            },
-        )?;
-        if !is_object {
-            *self = UnusedExpectDirectiveDiagnostic::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" UnusedExpectDirectiveDiagnostic {
+    code: "code" plain,
+    message_text: "messageText" plain,
+});
 
 // Go: contentmapper/hostimpl.go:138 DiagnosticDirectives
 // DiagnosticDirectives shares unused-expect diagnostics across compact directive tuples.
@@ -576,44 +268,10 @@ pub struct DiagnosticDirectives {
     pub directives: Vec<MappedDiagnosticDirective>,
 }
 
-impl MarshalerTo for DiagnosticDirectives {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(
-            enc,
-            first,
-            "unusedExpectDirectiveDiagnostics",
-            &self.unused_expect_directive_diagnostics,
-        )?;
-        marshal_field(enc, first, "directives", &self.directives)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for DiagnosticDirectives {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.DiagnosticDirectives", |name, dec| {
-                match name {
-                    "unusedExpectDirectiveDiagnostics" => {
-                        json_unmarshal_decode(dec, &mut self.unused_expect_directive_diagnostics)?;
-                    }
-                    "directives" => json_unmarshal_decode(dec, &mut self.directives)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = DiagnosticDirectives::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" DiagnosticDirectives {
+    unused_expect_directive_diagnostics: "unusedExpectDirectiveDiagnostics" plain,
+    directives: "directives" plain,
+});
 
 // Go: contentmapper/hostimpl.go:146 MappedDiagnosticDirective
 // MappedDiagnosticDirective is encoded as
@@ -631,8 +289,13 @@ pub struct MappedDiagnosticDirective {
 }
 
 // Go: contentmapper/hostimpl.go:160 MappedDiagnosticDirective.MarshalJSONTo
-impl MarshalerTo for MappedDiagnosticDirective {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
+// Go: contentmapper/hostimpl.go:168 MappedDiagnosticDirective.UnmarshalJSONFrom
+// PORT: Go returns plain `fmt.Errorf` errors from the method; here they are
+// `JsonError`s with the same text (the JSON layer wraps method errors).
+impl Custom<Json> for MappedDiagnosticDirective {
+    const NAME: &'static str = "contentmapper.MappedDiagnosticDirective";
+
+    fn write(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
         let mut tuple: Vec<i32> = vec![
             self.original_start,
             self.original_length,
@@ -645,16 +308,8 @@ impl MarshalerTo for MappedDiagnosticDirective {
         }
         tuple.marshal_json_to(enc)
     }
-}
 
-// Go: contentmapper/hostimpl.go:168 MappedDiagnosticDirective.UnmarshalJSONFrom
-// PORT: Go returns plain `fmt.Errorf` errors from the method; here they are
-// `JsonError`s with the same text (the JSON layer wraps method errors).
-impl UnmarshalerFrom for MappedDiagnosticDirective {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> std::result::Result<(), JsonError> {
         let mut tuple: Vec<JsonValue> = Vec::new();
         json_unmarshal_decode(dec, &mut tuple)?;
         if tuple.len() != 5 && tuple.len() != 6 {
@@ -686,6 +341,7 @@ impl UnmarshalerFrom for MappedDiagnosticDirective {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, MappedDiagnosticDirective);
 
 // Go: contentmapper/hostimpl.go:193 SupplementalOutput
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -693,27 +349,9 @@ pub struct SupplementalOutput {
     pub mapped_output: MappedOutput,
 }
 
-impl MarshalerTo for SupplementalOutput {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        self.mapped_output.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for SupplementalOutput {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.SupplementalOutput", |name, dec| {
-                self.mapped_output.unmarshal_field(name, dec)
-            })?;
-        if !is_object {
-            *self = SupplementalOutput::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" SupplementalOutput {
+    mapped_output: "" inline,
+});
 
 // Go: contentmapper/hostimpl.go:198 TransformResult
 // TransformResult is the canonical output for one input file.
@@ -726,38 +364,11 @@ pub struct TransformResult {
     pub supplemental: Vec<SupplementalOutput>,
 }
 
-impl MarshalerTo for TransformResult {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.mapped_output.marshal_fields(enc, first)?;
-        marshal_field_omitempty(enc, first, "diagnostics", &self.diagnostics)?;
-        marshal_field_omitempty(enc, first, "supplemental", &self.supplemental)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for TransformResult {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "contentmapper.TransformResult", |name, dec| {
-                match name {
-                    "diagnostics" => json_unmarshal_decode(dec, &mut self.diagnostics)?,
-                    "supplemental" => json_unmarshal_decode(dec, &mut self.supplemental)?,
-                    _ => return self.mapped_output.unmarshal_field(name, dec),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = TransformResult::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" TransformResult {
+    mapped_output: "" inline,
+    diagnostics: "diagnostics" omitempty,
+    supplemental: "supplemental" omitempty,
+});
 
 // Go: contentmapper/hostimpl.go:207 Diagnostic
 // Diagnostic is an error reported by a mapper in original-source coordinates.
@@ -771,40 +382,12 @@ pub struct Diagnostic {
     pub code: i32,
 }
 
-impl MarshalerTo for Diagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> std::result::Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        marshal_field(enc, first, "messageText", &self.message_text)?;
-        marshal_field(enc, first, "start", &self.start)?;
-        marshal_field(enc, first, "length", &self.length)?;
-        marshal_field(enc, first, "code", &self.code)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for Diagnostic {
-    fn unmarshal_json_from(
-        &mut self,
-        dec: &mut JsonDecoder<'_>,
-    ) -> std::result::Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.Diagnostic", |name, dec| {
-            match name {
-                "messageText" => json_unmarshal_decode(dec, &mut self.message_text)?,
-                "start" => json_unmarshal_decode(dec, &mut self.start)?,
-                "length" => json_unmarshal_decode(dec, &mut self.length)?,
-                "code" => json_unmarshal_decode(dec, &mut self.code)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = Diagnostic::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" Diagnostic {
+    message_text: "messageText" plain,
+    start: "start" plain,
+    length: "length" plain,
+    code: "code" plain,
+});
 
 // Go: contentmapper/hostimpl.go:218 dialFunc
 // dialFunc establishes a running connection to a mapper. In production it spawns the mapper's process;
@@ -1097,7 +680,7 @@ struct LoggingProtocol {
 
 impl LoggingProtocol {
     // Go: contentmapper/hostimpl.go:378 loggingProtocol.log
-    fn log(&self, direction: &str, message: &dyn MarshalerTo) {
+    fn log(&self, direction: &str, message: Ref<'_, Json>) {
         match crate::frontend::json::json_marshal_dyn(message, &[]) {
             Err(err) => (self.logger)(&format!(
                 "[content mapper: {}] {}: <failed to serialize: {}>",
@@ -1116,7 +699,7 @@ impl ipc::Protocol for LoggingProtocol {
     fn read_message(&mut self) -> std::result::Result<ipc::Message, GoError> {
         let message = self.protocol.read_message();
         if let Ok(message) = &message {
-            self.log("receive", message);
+            self.log("receive", Ref::new(message));
         }
         message
     }
@@ -1129,7 +712,7 @@ impl ipc::Protocol for LoggingProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::RequestMessage {
             id: id.cloned(),
@@ -1137,7 +720,7 @@ impl ipc::Protocol for LoggingProtocol {
             params,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let params = message.params.take();
         self.protocol.write_request(id, method, params)
     }
@@ -1146,14 +729,14 @@ impl ipc::Protocol for LoggingProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::RequestMessage {
             method: method.to_string(),
             params,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let params = message.params.take();
         self.protocol.write_notification(method, params)
     }
@@ -1162,14 +745,14 @@ impl ipc::Protocol for LoggingProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let mut message = jsonrpc::ResponseMessage {
             id: id.cloned(),
             result,
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         let result = message.result.take();
         self.protocol.write_response(id, result)
     }
@@ -1185,7 +768,7 @@ impl ipc::Protocol for LoggingProtocol {
             error: Some(response_error.clone()),
             ..Default::default()
         };
-        self.log("send", &message);
+        self.log("send", Ref::new(&message));
         self.protocol.write_error(id, response_error)
     }
 }
@@ -1339,7 +922,7 @@ impl ProcessConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<JsonValue, GoError> {
         let result = ipc::Conn::call(&*self.conn, ctx, method, params);
         if let Err(err) = &result {
@@ -1368,7 +951,7 @@ impl ipc::Conn for ProcessConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<JsonValue, GoError> {
         let result = self.call_any_thread(ctx, method, params);
         if result.is_err()
@@ -1383,7 +966,7 @@ impl ipc::Conn for ProcessConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> std::result::Result<(), GoError> {
         let result = ipc::Conn::notify(&*self.conn, ctx, method, params);
         if let Err(err) = &result {
@@ -1432,7 +1015,7 @@ impl ConcurrentTransform {
         let raw = self.conn.call_any_thread(
             &self.ctx,
             METHOD_TRANSFORM,
-            Some(Box::new(TransformParams {
+            Some(AnyValue::new(TransformParams {
                 file_name: file_name.to_string(),
                 content: content.to_string(),
                 project_handle: self.project_handle.clone(),
@@ -1706,16 +1289,14 @@ impl HostImpl {
         // Go `json.Marshal(entry.spec.CompilerOptions)`; a nil pointer is `null`.
         let compiler_options = match &compiler_options {
             None => "null".to_string(),
-            Some(options) => {
-                json_marshal(&CompilerOptionsJSON(options), &[]).map_err(errors::from_value)?
-            }
+            Some(options) => json_marshal(&**options, &[]).map_err(errors::from_value)?,
         };
         let mapper_timing = self.timing.mapper(&mapper.identity());
         let start = mapper_timing.start_request();
         let raw = conn.call(
             ctx,
             METHOD_OPEN_PROJECT,
-            Some(Box::new(OpenProjectParams {
+            Some(AnyValue::new(OpenProjectParams {
                 config_file_name,
                 project_handle,
                 options: mapper.definition.options.clone(),
@@ -1818,7 +1399,7 @@ impl HostImpl {
         let result = conn.call(
             &self.ctx,
             METHOD_CLOSE_PROJECT,
-            Some(Box::new(CloseProjectParams {
+            Some(AnyValue::new(CloseProjectParams {
                 project_handle: project_handle.to_string(),
             })),
         );
@@ -1852,7 +1433,7 @@ impl HostImpl {
         let raw = conn.call(
             &self.ctx,
             METHOD_TRANSFORM,
-            Some(Box::new(TransformParams {
+            Some(AnyValue::new(TransformParams {
                 file_name: request.file_name.clone(),
                 content: request.content.clone(),
                 project_handle: project_handle.to_string(),
@@ -2575,7 +2156,7 @@ fn handshake(
     let raw = conn.call(
         ctx,
         METHOD_INITIALIZE,
-        Some(Box::new(InitializeParams {
+        Some(AnyValue::new(InitializeParams {
             locale: diagnostic_locale.string(),
             position_encodings: vec![PositionEncoding::UTF8, PositionEncoding::UTF16],
         })),
@@ -3010,7 +2591,7 @@ impl ipc::Handler for RejectHandler {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> std::result::Result<Option<AnyValue>, GoError> {
         Err(errors::new(format!(
             "content mapper sent an unexpected request: {method}"
         )))
@@ -3087,7 +2668,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError>;
+        ) -> std::result::Result<Option<AnyValue>, GoError>;
 
         /// Go `interface{ handlesProjects() }`.
         fn handles_projects(&self) -> bool {
@@ -3104,7 +2685,7 @@ mod tests {
             _ctx: &Context,
             method: &str,
             params: JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             if !self.0.handles_projects() {
                 match method {
                     METHOD_OPEN_PROJECT => return Ok(Some(Box::new(OpenProjectResult::default()))),
@@ -3137,7 +2718,7 @@ mod tests {
         errors::new(format!("unexpected method {method}"))
     }
 
-    fn initialize_result(source: &str) -> Box<dyn AnyValue> {
+    fn initialize_result(source: &str) -> AnyValue {
         Box::new(InitializeResult {
             position_encoding: PositionEncoding::UTF8,
             diagnostic_source: source.to_string(),
@@ -3154,7 +2735,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => Ok(Some(initialize_result("vue"))),
                 METHOD_TRANSFORM => {
@@ -3188,7 +2769,7 @@ mod tests {
         }
     }
 
-    type ResponseFn = dyn Fn(TransformParams) -> Box<dyn AnyValue> + Send + Sync;
+    type ResponseFn = dyn Fn(TransformParams) -> AnyValue + Send + Sync;
 
     // Go: host_test.go:43 responseMapper
     struct ResponseMapper {
@@ -3201,7 +2782,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => Ok(Some(initialize_result("mapper"))),
                 METHOD_TRANSFORM => {
@@ -3214,7 +2795,7 @@ mod tests {
     }
 
     fn response_mapper(
-        response: impl Fn(TransformParams) -> Box<dyn AnyValue> + Send + Sync + 'static,
+        response: impl Fn(TransformParams) -> AnyValue + Send + Sync + 'static,
     ) -> Arc<dyn MapperHandler> {
         Arc::new(ResponseMapper {
             response: Box::new(response),
@@ -3244,7 +2825,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => {
                     let p: InitializeParams = unmarshal_params(params)?;
@@ -3337,7 +2918,7 @@ mod tests {
             &self,
             method: &str,
             _params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => Ok(Some(Box::new(InitializeResult {
                     position_encoding: self.encoding.clone(),
@@ -4519,7 +4100,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             match method {
                 METHOD_INITIALIZE => {
                     let p: InitializeParams = unmarshal_params(params)?;
@@ -4601,7 +4182,7 @@ mod tests {
             &self,
             method: &str,
             params: &JsonValue,
-        ) -> std::result::Result<Option<Box<dyn AnyValue>>, GoError> {
+        ) -> std::result::Result<Option<AnyValue>, GoError> {
             self.0.handle_request(method, params)
         }
     }

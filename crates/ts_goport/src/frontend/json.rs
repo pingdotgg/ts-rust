@@ -28,7 +28,9 @@
 //! method does). `json_ext` has the v2 `SemanticError` texts for the LSP and
 //! API types.
 
+use crate::frontend::json_shape::{self, Custom, Json, Shaped};
 use crate::frontend::prelude::*;
+use goport_cell::shape::{Mut, Ref, ShapeRef};
 use std::borrow::Cow;
 
 /// Go JSON v2 `*json.SemanticError` / `*jsontext.SyntacticError`.
@@ -1090,18 +1092,18 @@ impl JsonDecoder<'_> {
     /// Go `errNonSingularValue` of an `UnmarshalJSONFrom` method that did not
     /// read exactly one value, wrapped by `newSemanticErrorWithPosition`: the
     /// pointer points to the next value when the method read nothing
-    /// (`read_nothing`), else to the parent (Go `where` 0). `rust_type` is the
-    /// `std::any::type_name` of the method's type; the text shows its Go type.
+    /// (`read_nothing`), else to the parent (Go `where` 0). `go_type` is the
+    /// Go type of the method.
     ///
     /// PORT: not generic, so the binary holds one copy of this cold path.
     #[cold]
-    fn non_singular_value_error(&self, rust_type: &str, read_nothing: bool) -> JsonError {
+    fn non_singular_value_error(&self, go_type: &str, read_nothing: bool) -> JsonError {
         let at = if read_nothing { 1 } else { 0 };
         crate::frontend::json_ext::SemanticError {
             wrapped: true,
             json_kind: 0,
             json_value: String::new(),
-            go_type: crate::frontend::json_ext::go_type_string(rust_type),
+            go_type: go_type.to_string(),
             pointer: Some(self.stack_pointer(at)),
             byte_offset: self.skip_ws(self.pos),
             pos: crate::frontend::json_ext::ErrorPos::Before,
@@ -1385,166 +1387,25 @@ impl JsonDecoder<'_> {
     }
 }
 
-/// Go `json.UnmarshalerFrom` and the JSON v2 default unmarshalers.
-pub trait UnmarshalerFrom {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError>;
-}
-
-/// Go `json.MarshalerTo` and the JSON v2 default marshalers.
-/// PORT: the encoder is the output string. Output is compact.
-pub trait MarshalerTo {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError>;
-}
-
-// Go v2 string arshaler: null gives "", a string sets the value, any other
-// kind is an error after the value is read.
-impl UnmarshalerFrom for String {
+/// Go `json.UnmarshalerFrom` and the JSON v2 default unmarshalers. Every type
+/// with a shape has it (`json_shape`).
+pub trait UnmarshalerFrom: Shaped<Json> {
+    #[inline(always)]
     fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        match dec.peek_kind() {
-            b'n' => {
-                dec.read_token()?;
-                self.clear();
-                Ok(())
-            }
-            b'"' => {
-                let JsonToken::String(s) = dec.read_token()? else {
-                    unreachable!("peeked a string")
-                };
-                *self = s;
-                Ok(())
-            }
-            _ => {
-                // Go reads the value with `ReadValue`, so its syntax error
-                // comes first.
-                let val = dec.read_value()?;
-                Err(crate::frontend::json_ext::unmarshal_kind_error(
-                    normalize_kind(val[0]),
-                    "string",
-                ))
-            }
-        }
+        json_shape::read_method(Mut::new(self), dec)
     }
 }
+impl<T: Shaped<Json>> UnmarshalerFrom for T {}
 
-// Go v2 bool arshaler.
-impl UnmarshalerFrom for bool {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        match dec.peek_kind() {
-            b'n' | b't' | b'f' => {
-                *self = dec.read_token()? == JsonToken::True;
-                Ok(())
-            }
-            // Go reads one token; it skips the rest of the value only with
-            // legacy semantics.
-            k => {
-                dec.read_token()?;
-                Err(crate::frontend::json_ext::unmarshal_kind_error(k, "bool"))
-            }
-        }
-    }
-}
-
-// Go v2 float64 arshaler. An out-of-range number sets ±Inf and is an error,
-// like Go `strconv.ParseFloat`.
-impl UnmarshalerFrom for f64 {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        match dec.peek_kind() {
-            b'n' => {
-                dec.read_token()?;
-                *self = 0.0;
-                Ok(())
-            }
-            b'0' => {
-                let JsonToken::Number(raw) = dec.read_token()? else {
-                    unreachable!("peeked a number")
-                };
-                // The strict JSON grammar is a subset of the Rust float syntax,
-                // and both round to nearest.
-                let v: f64 = raw.parse().map_err(|_| JsonError::new("invalid number"))?;
-                *self = v;
-                if v.is_infinite() {
-                    return Err(crate::frontend::json_ext::unmarshal_value_error(
-                        raw.as_bytes(),
-                        "float64",
-                        "value out of range",
-                    ));
-                }
-                Ok(())
-            }
-            _ => {
-                // Go reads the value with `ReadValue`, so its syntax error
-                // comes first.
-                let val = dec.read_value()?;
-                Err(crate::frontend::json_ext::unmarshal_kind_error(
-                    normalize_kind(val[0]),
-                    "float64",
-                ))
-            }
-        }
-    }
-}
-
-// Go v2 map arshaler for `map[string]V`. The map merges into the existing
-// map. A name that is already in the map is a duplicate only if it came from
-// this JSON object (the `seen` set), unless `AllowDuplicateNames` is set.
-impl<V: UnmarshalerFrom + Default + Clone> UnmarshalerFrom for FxHashMap<String, V> {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let tok = dec.read_token()?;
-        match tok {
-            JsonToken::Null => {
-                // PORT: Go sets a nil map. An empty map is the Rust zero value.
-                self.clear();
-                Ok(())
-            }
-            JsonToken::BeginObject => {
-                // String keys have a unique representation unless invalid
-                // UTF-8 is allowed, so the map does its own duplicate check.
-                if !dec.options.allow_invalid_utf8 {
-                    dec.disable_namespace();
-                }
-                let allow_dup = dec.options.allow_duplicate_names;
-                let mut seen: Option<FxHashSet<String>> = if !allow_dup && !self.is_empty() {
-                    Some(FxHashSet::default())
-                } else {
-                    None
-                };
-                while dec.peek_kind() != b'}' {
-                    let mut k = String::new();
-                    json_unmarshal_decode(dec, &mut k)?;
-                    let mut v = V::default();
-                    if let Some(existing) = self.get(&k) {
-                        if !allow_dup && seen.as_ref().is_none_or(|s| s.contains(&k)) {
-                            return Err(dec.duplicate_name_error());
-                        }
-                        v = existing.clone();
-                    }
-                    let err = json_unmarshal_decode(dec, &mut v);
-                    if let Some(s) = &mut seen {
-                        s.insert(k.clone());
-                    }
-                    self.insert(k, v);
-                    err?;
-                }
-                dec.read_token()?;
-                Ok(())
-            }
-            // Go `newUnmarshalErrorAfterWithSkipping` skips the rest of the
-            // value only with legacy semantics.
-            _ => Err(crate::frontend::json_ext::unmarshal_kind_error(
-                tok.kind(),
-                &crate::frontend::json_ext::go_type_name::<Self>(),
-            )),
-        }
-    }
-}
-
-// Go v2 string marshaler: escapes `"`, `\` and control characters only.
-impl MarshalerTo for str {
+/// Go `json.MarshalerTo` and the JSON v2 default marshalers. Every type with
+/// a shape has it (`json_shape`).
+pub trait MarshalerTo: Shaped<Json> {
+    #[inline(always)]
     fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        append_json_quote(enc, self);
-        Ok(())
+        json_shape::write(Ref::new(self), enc)
     }
 }
+impl<T: Shaped<Json>> MarshalerTo for T {}
 
 /// Go jsonwire `AppendQuote` with the flags of `internal/json` Marshal: it
 /// escapes `"`, `\` and control characters only.
@@ -1651,64 +1512,6 @@ fn append_json_quote_with(enc: &mut String, s: &str, replace_invalid: bool) {
     enc.push('"');
 }
 
-impl MarshalerTo for String {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.as_str().marshal_json_to(enc)
-    }
-}
-
-impl MarshalerTo for bool {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push_str(if *self { "true" } else { "false" });
-        Ok(())
-    }
-}
-
-// Go v2 slice marshaler. PORT: Go marshals a nil slice as `[]` in v2 too
-// (`FormatNilSliceAsNull` is off by default), so there is no null case.
-impl<T: MarshalerTo> MarshalerTo for [T] {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('[');
-        for (i, v) in self.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            v.marshal_json_to(enc)?;
-        }
-        enc.push(']');
-        Ok(())
-    }
-}
-
-impl<T: MarshalerTo> MarshalerTo for Vec<T> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.as_slice().marshal_json_to(enc)
-    }
-}
-
-// Go `collections.OrderedMap.MarshalJSONTo`: members in insertion order.
-impl<V: MarshalerTo> MarshalerTo for IndexMap<String, V> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('{');
-        for (i, (k, v)) in self.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            k.marshal_json_to(enc)?;
-            enc.push(':');
-            v.marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
-
-impl<T: MarshalerTo + ?Sized> MarshalerTo for &T {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        (**self).marshal_json_to(enc)
-    }
-}
-
 // Go: json/json.go:11 allowInvalid
 // PORT: the Go slice of options is a constant list.
 const ALLOW_INVALID: &[JsonOption] = &[JsonOption::AllowInvalidUtf8(true)];
@@ -1721,17 +1524,17 @@ const ALLOW_INVALID: &[JsonOption] = &[JsonOption::AllowInvalidUtf8(true)];
 // The body is `json_marshal_dyn`, so each `T` adds only this call.
 #[inline(always)]
 pub fn json_marshal<T: MarshalerTo>(input: &T, opts: &[JsonOption]) -> Result<String, JsonError> {
-    json_marshal_dyn(input, opts)
+    json_marshal_dyn(Ref::new(input), opts)
 }
 
 /// `json_marshal` of a value whose type is erased: one copy for all types.
 #[inline(never)]
-pub fn json_marshal_dyn(input: &dyn MarshalerTo, opts: &[JsonOption]) -> Result<String, JsonError> {
+pub fn json_marshal_dyn(input: Ref<'_, Json>, opts: &[JsonOption]) -> Result<String, JsonError> {
     let mut all: Vec<JsonOption> = ALLOW_INVALID.to_vec();
     all.extend_from_slice(opts);
     let _ = JsonOptions::from_options(&all);
     let mut out = String::new();
-    input.marshal_json_to(&mut out)?;
+    json_shape::write(input, &mut out)?;
     json_check_nesting_depth(&out)?;
     Ok(out)
 }
@@ -1796,14 +1599,14 @@ pub fn json_marshal_write<T: MarshalerTo>(
     input: &T,
     opts: &[JsonOption],
 ) -> Result<(), JsonError> {
-    json_marshal_write_dyn(out, input, opts)
+    json_marshal_write_dyn(out, Ref::new(input), opts)
 }
 
 /// `json_marshal_write` of a value whose type is erased.
 #[inline(never)]
 pub fn json_marshal_write_dyn(
     out: &mut dyn std::io::Write,
-    input: &dyn MarshalerTo,
+    input: Ref<'_, Json>,
     opts: &[JsonOption],
 ) -> Result<(), JsonError> {
     let b = json_marshal_dyn(input, opts)?;
@@ -1825,13 +1628,13 @@ pub fn json_marshal_indent<T: MarshalerTo>(
     prefix: &str,
     indent: &str,
 ) -> Result<String, JsonError> {
-    json_marshal_indent_dyn(input, prefix, indent)
+    json_marshal_indent_dyn(Ref::new(input), prefix, indent)
 }
 
 /// `json_marshal_indent` of a value whose type is erased.
 #[inline(never)]
 pub fn json_marshal_indent_dyn(
-    input: &dyn MarshalerTo,
+    input: Ref<'_, Json>,
     prefix: &str,
     indent: &str,
 ) -> Result<String, JsonError> {
@@ -2241,14 +2044,14 @@ pub fn json_marshal_indent_write<T: MarshalerTo>(
     prefix: &str,
     indent: &str,
 ) -> Result<(), JsonError> {
-    json_marshal_indent_write_dyn(out, input, prefix, indent)
+    json_marshal_indent_write_dyn(out, Ref::new(input), prefix, indent)
 }
 
 /// `json_marshal_indent_write` of a value whose type is erased.
 #[inline(never)]
 pub fn json_marshal_indent_write_dyn(
     out: &mut dyn std::io::Write,
-    input: &dyn MarshalerTo,
+    input: Ref<'_, Json>,
     prefix: &str,
     indent: &str,
 ) -> Result<(), JsonError> {
@@ -2282,20 +2085,18 @@ pub fn json_unmarshal<T: UnmarshalerFrom>(
     out: &mut T,
     opts: &[JsonOption],
 ) -> Result<(), JsonError> {
-    json_unmarshal_dyn(input, out, std::any::type_name::<T>(), opts)
+    json_unmarshal_dyn(input, Mut::new(out), opts)
 }
 
-/// `json_unmarshal` of a value whose type is erased. `rust_type` is the
-/// `std::any::type_name` of the value's type (errors show its Go type).
+/// `json_unmarshal` of a value whose type is erased.
 #[inline(never)]
 pub fn json_unmarshal_dyn(
     input: &[u8],
-    out: &mut dyn UnmarshalerFrom,
-    rust_type: &'static str,
+    out: Mut<'_, Json>,
     opts: &[JsonOption],
 ) -> Result<(), JsonError> {
     let mut dec = JsonDecoder::new(input, JsonOptions::from_options(opts));
-    json_unmarshal_decode_dyn(&mut dec, out, rust_type)?;
+    json_shape::read(out, &mut dec)?;
     dec.check_eof()
 }
 
@@ -2306,37 +2107,30 @@ pub fn json_unmarshal_dyn(
 // (`json_ext::wrap_method_error`), as the v2 arshaler of a type with an
 // `UnmarshalJSONFrom` method does, and an error that already has its type
 // keeps it. The method must read exactly one value.
-// The body is `json_unmarshal_decode_dyn`: each `T` adds only this call, and
-// the `UnmarshalerFrom` method of `T` is one function that every caller
-// shares (through the vtable), not a copy inlined into each caller.
 #[inline(always)]
 pub fn json_unmarshal_decode<T: UnmarshalerFrom>(
     dec: &mut JsonDecoder<'_>,
     out: &mut T,
 ) -> Result<(), JsonError> {
-    json_unmarshal_decode_dyn(dec, out, std::any::type_name::<T>())
+    json_shape::read(Mut::new(out), dec)
 }
 
-/// `json_unmarshal_decode` of a value whose type is erased. `rust_type` is
-/// the `std::any::type_name` of the value's type (errors show its Go type).
-/// PORT: not in Go; one copy for all types (Go's arshalers use reflection).
-#[inline(never)]
-pub fn json_unmarshal_decode_dyn(
-    dec: &mut JsonDecoder<'_>,
-    out: &mut dyn UnmarshalerFrom,
-    rust_type: &'static str,
-) -> Result<(), JsonError> {
-    let (prev_depth, prev_len) = dec.depth_length();
-    out.unmarshal_json_from(dec)
-        .map_err(|err| crate::frontend::json_ext::wrap_method_error(err, rust_type))?;
-    let (curr_depth, curr_len) = dec.depth_length();
-    if prev_depth != curr_depth || prev_len + 1 != curr_len {
-        return Err(dec.non_singular_value_error(
-            rust_type,
-            prev_depth == curr_depth && prev_len == curr_len,
-        ));
+impl JsonDecoder<'_> {
+    /// Calls `read`, which must read exactly one value of the type `name`.
+    pub fn one_value(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&mut Self) -> Result<(), JsonError>,
+    ) -> Result<(), JsonError> {
+        let (prev_depth, prev_len) = self.depth_length();
+        read(self)?;
+        let (curr_depth, curr_len) = self.depth_length();
+        if prev_depth != curr_depth || prev_len + 1 != curr_len {
+            return Err(self
+                .non_singular_value_error(name, prev_depth == curr_depth && prev_len == curr_len));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 // Go: json/json.go:64 UnmarshalRead

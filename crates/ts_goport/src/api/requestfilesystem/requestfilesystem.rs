@@ -119,44 +119,18 @@ impl UnmarshalerFrom for RequestDirectoryEntries {
     }
 }
 
-impl UnmarshalerFrom for RequestSymlink {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestSymlink", |name, dec| {
-                match name {
-                    "target" => json_unmarshal_decode(dec, &mut self.target)?,
-                    "host" => json_unmarshal_decode(dec, &mut self.host)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestSymlink::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestSymlink {
+    target: "target" plain,
+    host: "host" plain,
+});
 
-impl UnmarshalerFrom for RequestFileSystem {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "requestfilesystem.RequestFileSystem", |name, dec| {
-                match name {
-                    "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                    "files" => json_unmarshal_decode(dec, &mut self.files)?,
-                    "directories" => json_unmarshal_decode(dec, &mut self.directories)?,
-                    "symlinks" => json_unmarshal_decode(dec, &mut self.symlinks)?,
-                    "removedPaths" => json_unmarshal_decode(dec, &mut self.removed_paths)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = RequestFileSystem::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("requestfilesystem" RequestFileSystem {
+    kind: "kind" plain,
+    files: "files" plain,
+    directories: "directories" plain,
+    symlinks: "symlinks" plain,
+    removed_paths: "removedPaths" plain,
+});
 
 /// Go map keys in sorted order (see `RequestFileSystem`).
 fn sorted_keys<V>(map: &FxHashMap<String, V>) -> Vec<&String> {

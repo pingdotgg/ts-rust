@@ -18,6 +18,7 @@ pub mod atom;
 pub mod heap;
 pub mod list;
 pub mod map;
+pub mod shape;
 pub mod table;
 
 use std::cell::UnsafeCell;

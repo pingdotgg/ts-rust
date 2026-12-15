@@ -2436,7 +2436,7 @@ impl ServerShared {
     pub fn send_result(
         &self,
         id: Option<crate::jsonrpc::ID>,
-        result: Box<dyn AnyValue>,
+        result: AnyValue,
     ) -> Result<(), GoError> {
         self.send_response(lsproto::ResponseMessage {
             id,
@@ -2631,7 +2631,7 @@ impl Server {
 pub fn content_mapper_fallback_response(
     method: &lsproto::Method,
     err: &GoError,
-) -> Option<Box<dyn AnyValue>> {
+) -> Option<AnyValue> {
     if !errors::is(err, &project::ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND) {
         return None;
     }
@@ -5247,7 +5247,7 @@ impl ipc::Protocol for ApiConnProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_request(id, method, params)
     }
@@ -5255,7 +5255,7 @@ impl ipc::Protocol for ApiConnProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_notification(method, params)
     }
@@ -5263,7 +5263,7 @@ impl ipc::Protocol for ApiConnProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_response(id, result)
     }
@@ -5344,7 +5344,7 @@ impl ipc::Conn for ApiSessionConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<json_ext::JsonValue, GoError> {
         self.check_idle()?;
         self.state.calls.set(self.state.calls.get() + 1);
@@ -5356,7 +5356,7 @@ impl ipc::Conn for ApiSessionConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.check_idle()?;
         self.conn.notify(ctx, method, params)

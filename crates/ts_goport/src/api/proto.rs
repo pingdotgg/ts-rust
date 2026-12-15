@@ -1235,45 +1235,11 @@ pub struct CreateSnapshotProgramParams {
     pub options: Option<CreateProgramOptions>,
 }
 
-// PORT: the params are only decoded (`core.CompilerOptions` has no plain
-// marshaler in the port), so only the decode is written.
-impl UnmarshalerFrom for CreateSnapshotProgramParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.CreateSnapshotProgramParams", |name, dec| {
-                match name {
-                    "rootFiles" => json_unmarshal_decode(dec, &mut self.root_files)?,
-                    "compilerOptions" => {
-                        json_unmarshal_decode(dec, &mut self.compiler_options_input)?
-                    }
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = CreateSnapshotProgramParams::default();
-        }
-        Ok(())
-    }
-}
-
-impl MarshalerTo for CreateSnapshotProgramParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "rootFiles", &self.root_files)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" CreateSnapshotProgramParams {
+    root_files: "rootFiles" plain,
+    compiler_options_input: "compilerOptions" plain,
+    options: "options" omitempty,
+} skip { compiler_options });
 
 // Go: proto.go:461 ReconfigureSnapshotProgramParams (ts#64204, ts#64319, ts#64324, ts#64159)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1287,45 +1253,12 @@ pub struct ReconfigureSnapshotProgramParams {
     pub options: Option<CreateProgramOptions>,
 }
 
-impl UnmarshalerFrom for ReconfigureSnapshotProgramParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.ReconfigureSnapshotProgramParams", |name, dec| {
-                match name {
-                    "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                    "rootFiles" => json_unmarshal_decode(dec, &mut self.root_files)?,
-                    "compilerOptions" => {
-                        json_unmarshal_decode(dec, &mut self.compiler_options_input)?
-                    }
-                    "options" => json_unmarshal_decode(dec, &mut self.options)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ReconfigureSnapshotProgramParams::default();
-        }
-        Ok(())
-    }
-}
-
-impl MarshalerTo for ReconfigureSnapshotProgramParams {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "rootFiles", &self.root_files)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "options", &self.options)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ReconfigureSnapshotProgramParams {
+    id: "id" plain,
+    root_files: "rootFiles" plain,
+    compiler_options_input: "compilerOptions" plain,
+    options: "options" omitempty,
+} skip { compiler_options });
 
 // UpdateSnapshotParams are the parameters for deriving a snapshot from an existing one.
 // Go: proto.go UpdateSnapshotParams (ts#64204)
@@ -1395,25 +1328,11 @@ pub struct CreateProgramOptions {
     pub module_resolver: ModuleResolverID,
 }
 
-impl UnmarshalerFrom for CreateProgramOptions {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.CreateProgramOptions", |name, dec| {
-            match name {
-                "projectReferences" => json_unmarshal_decode(dec, &mut self.project_references)?,
-                "configFileParsingDiagnostics" => {
-                    json_unmarshal_decode(dec, &mut self.config_file_parsing_diagnostics)?
-                }
-                "moduleResolver" => json_unmarshal_decode(dec, &mut self.module_resolver)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = CreateProgramOptions::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" CreateProgramOptions {
+    project_references: "projectReferences" plain,
+    config_file_parsing_diagnostics: "configFileParsingDiagnostics" plain,
+    module_resolver: "moduleResolver" plain,
+});
 
 proto_json!(marshal CreateProgramOptions {
     project_references: "projectReferences" omitempty,
@@ -1482,22 +1401,10 @@ pub struct ModuleResolutionSpec {
     pub entries: Vec<Option<ModuleResolutionEntry>>,
 }
 
-impl UnmarshalerFrom for ModuleResolutionSpec {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.ModuleResolutionSpec", |name, dec| {
-            match name {
-                "fallback" => json_unmarshal_decode(dec, &mut self.fallback)?,
-                "entries" => json_unmarshal_decode(dec, &mut self.entries)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ModuleResolutionSpec::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" ModuleResolutionSpec {
+    fallback: "fallback" plain,
+    entries: "entries" plain,
+});
 
 proto_json!(marshal ModuleResolutionSpec {
     fallback: "fallback" plain,
@@ -1513,26 +1420,12 @@ pub struct ModuleResolutionEntry {
     pub result: Option<StaticModuleResolution>,
 }
 
-impl UnmarshalerFrom for ModuleResolutionEntry {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.ModuleResolutionEntry", |name, dec| {
-            match name {
-                "moduleName" => json_unmarshal_decode(dec, &mut self.module_name)?,
-                "containingDirectory" => {
-                    json_unmarshal_decode(dec, &mut self.containing_directory)?
-                }
-                "resolutionMode" => json_unmarshal_decode(dec, &mut self.resolution_mode)?,
-                "result" => json_unmarshal_decode(dec, &mut self.result)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ModuleResolutionEntry::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" ModuleResolutionEntry {
+    module_name: "moduleName" plain,
+    containing_directory: "containingDirectory" plain,
+    resolution_mode: "resolutionMode" plain,
+    result: "result" plain,
+});
 
 proto_json!(marshal ModuleResolutionEntry {
     module_name: "moduleName" plain,
@@ -1549,23 +1442,11 @@ pub struct StaticModuleResolution {
     pub package_id: Option<PackageId>,
 }
 
-impl UnmarshalerFrom for StaticModuleResolution {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.StaticModuleResolution", |name, dec| {
-            match name {
-                "resolvedFileName" => json_unmarshal_decode(dec, &mut self.resolved_file_name)?,
-                "originalPath" => json_unmarshal_decode(dec, &mut self.original_path)?,
-                "packageId" => json_unmarshal_decode(dec, &mut self.package_id)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = StaticModuleResolution::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" StaticModuleResolution {
+    resolved_file_name: "resolvedFileName" plain,
+    original_path: "originalPath" plain,
+    package_id: "packageId" plain,
+});
 
 proto_json!(marshal StaticModuleResolution {
     resolved_file_name: "resolvedFileName" omitempty,
@@ -1652,31 +1533,14 @@ pub struct ResolveModuleNameParams {
     pub resolution_mode: Option<ResolutionMode>,
 }
 
-impl UnmarshalerFrom for ResolveModuleNameParams {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object =
-            unmarshal_struct_fields(dec, "api.ResolveModuleNameParams", |name, dec| {
-                match name {
-                    "snapshot" => json_unmarshal_decode(dec, &mut self.snapshot)?,
-                    "inProgressSnapshot" => {
-                        json_unmarshal_decode(dec, &mut self.in_progress_snapshot)?
-                    }
-                    "resolver" => json_unmarshal_decode(dec, &mut self.resolver)?,
-                    "moduleName" => json_unmarshal_decode(dec, &mut self.module_name)?,
-                    "containingDirectory" => {
-                        json_unmarshal_decode(dec, &mut self.containing_directory)?
-                    }
-                    "resolutionMode" => json_unmarshal_decode(dec, &mut self.resolution_mode)?,
-                    _ => return Ok(false),
-                }
-                Ok(true)
-            })?;
-        if !is_object {
-            *self = ResolveModuleNameParams::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" ResolveModuleNameParams {
+    snapshot: "snapshot" plain,
+    in_progress_snapshot: "inProgressSnapshot" plain,
+    resolver: "resolver" plain,
+    module_name: "moduleName" plain,
+    containing_directory: "containingDirectory" plain,
+    resolution_mode: "resolutionMode" plain,
+});
 
 proto_json!(marshal ResolveModuleNameParams {
     snapshot: "snapshot" omitempty,
@@ -1825,16 +1689,10 @@ pub struct SnapshotOperationResponse {
     pub opened_files: Option<Vec<OpenedFileOperationResult>>,
 }
 
-impl MarshalerTo for SnapshotOperationResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_opt_field(enc, &mut first, "createdPrograms", &self.created_programs)?;
-        marshal_opt_field(enc, &mut first, "openedFiles", &self.opened_files)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" SnapshotOperationResponse {
+    created_programs: "createdPrograms" omitzero,
+    opened_files: "openedFiles" omitzero,
+});
 
 // Go: proto.go OpenedFileOperationResult (ts#64204, ts#64319)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1847,7 +1705,7 @@ proto_json!(marshal OpenedFileOperationResult {
 });
 
 /// Go `func([]byte) (any, error)` in `unmarshalers`.
-pub type Unmarshaler = fn(&[u8]) -> Result<Option<Box<dyn AnyValue>>, GoError>;
+pub type Unmarshaler = fn(&[u8]) -> Result<Option<AnyValue>, GoError>;
 
 // Go: proto.go:594 unmarshalers
 pub static UNMARSHALERS: LazyLock<FxHashMap<Method, Unmarshaler>> = LazyLock::new(|| {
@@ -2641,45 +2499,11 @@ pub struct TranspileOptions {
     pub report_diagnostics: bool,
 }
 
-impl MarshalerTo for TranspileOptions {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "compilerOptions",
-            &self.compiler_options_input,
-        )?;
-        marshal_field_omitempty(enc, &mut first, "fileName", &self.file_name)?;
-        marshal_field_omitempty(
-            enc,
-            &mut first,
-            "reportDiagnostics",
-            &self.report_diagnostics,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for TranspileOptions {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "api.TranspileOptions", |name, dec| {
-            match name {
-                "compilerOptions" => json_unmarshal_decode(dec, &mut self.compiler_options_input)?,
-                "fileName" => json_unmarshal_decode(dec, &mut self.file_name)?,
-                "reportDiagnostics" => json_unmarshal_decode(dec, &mut self.report_diagnostics)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = TranspileOptions::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("api" TranspileOptions {
+    compiler_options_input: "compilerOptions" omitempty,
+    file_name: "fileName" omitempty,
+    report_diagnostics: "reportDiagnostics" omitempty,
+} skip { compiler_options });
 
 // Go: proto.go CreateSourceFileOptions (ts#64216)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2826,7 +2650,7 @@ impl MarshalerTo for BatchRequestsResponse {
 #[derive(Debug, Default)]
 pub struct BatchResponse {
     pub method: Method,
-    pub result: Option<Box<dyn AnyValue>>,
+    pub result: Option<AnyValue>,
     pub error: String,
 }
 
@@ -3297,29 +3121,18 @@ pub struct ProjectResponse {
     pub parsed_command_line: Option<ConfigFileResponse>,
 }
 
-impl MarshalerTo for ProjectResponse {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field_omitempty(enc, &mut first, "configFileName", &self.config_file_name)?;
-        marshal_field(enc, &mut first, "currentDirectory", &self.current_directory)?;
-        marshal_field(enc, &mut first, "dirty", &self.dirty)?;
-        marshal_field(
-            enc,
-            &mut first,
-            "parsedCommandLine",
-            &self.parsed_command_line,
-        )?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+json_struct!("api" ProjectResponse {
+    id: "id" plain,
+    config_file_name: "configFileName" omitempty,
+    current_directory: "currentDirectory" plain,
+    dirty: "dirty" plain,
+    parsed_command_line: "parsedCommandLine" plain,
+});
 
 // Go: proto.go:1040 NewConfigFileResponse
 // PORT: Go shares the `*core.CompilerOptions`, `*core.TypeAcquisition` and
 // project reference pointers; the response keeps copies (responses cross
-// into `Box<dyn AnyValue>`, which is `Send`). Go
+// into `AnyValue`, which is `Send`). Go
 // `Raw.(*collections.OrderedMap[string, any])` is `CompilerOptionsValue::Map`.
 pub fn new_config_file_response(
     parsed_command_line: Option<&tsoptions::ParsedCommandLine>,
@@ -5395,7 +5208,7 @@ pub fn new_diagnostic_responses(diags: &[Diagnostic]) -> Vec<DiagnosticResponse>
 pub fn unmarshal_payload(
     method: &str,
     payload: impl AsRef<[u8]>,
-) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+) -> Result<Option<AnyValue>, GoError> {
     let Some(unmarshaler) = UNMARSHALERS.get(&Method(Cow::Owned(method.to_string()))) else {
         return Err(errors::new(format!(
             "unknown API method {}",
@@ -5411,7 +5224,7 @@ pub fn unmarshal_payload(
 // adds only its zero value and the box.
 pub fn unmarshaller_for<T: UnmarshalerFrom + Default + AnyValue>(
     data: &[u8],
-) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+) -> Result<Option<AnyValue>, GoError> {
     let mut v = Box::new(T::default());
     unmarshal_params(data, &mut *v, std::any::type_name::<T>())?;
     Ok(Some(v))
@@ -5440,7 +5253,7 @@ fn unmarshal_params(
 }
 
 // Go: proto.go:2042 noParams
-pub fn no_params(data: &[u8]) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+pub fn no_params(data: &[u8]) -> Result<Option<AnyValue>, GoError> {
     let _ = data;
     Ok(None)
 }
