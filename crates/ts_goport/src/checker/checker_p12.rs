@@ -604,7 +604,7 @@ impl Checker {
             type_id: expr_type,
         };
         let slot = InstantiationExpressionType(key);
-        let mut result = self.get(slot);
+        let result = self.get(slot);
         if result.is_some() {
             return result;
         }
@@ -615,8 +615,9 @@ impl Checker {
             has_some_applicable_signature: false,
             non_applicable_type: TypeId::NIL,
         };
-        result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
-        result = self.finish(frame, slot, result);
+        let result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
+        // PORT: Go stores the type before it reports the error. An error is a
+        // part of the computation: who finds the type reports nothing.
         let error_type = if state.has_some_applicable_signature {
             state.non_applicable_type
         } else {
@@ -636,7 +637,7 @@ impl Checker {
                 args![type_string],
             ));
         }
-        result
+        self.finish(frame, slot, result)
     }
 
     // PORT: Go closure `getInstantiatedSignatures` inside getInstantiationExpressionType.
