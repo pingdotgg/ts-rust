@@ -4,6 +4,7 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::map::HSet;
 use smallvec::SmallVec;
 
 // PORT: Go `core.AppendIfUnique` for type slices.
@@ -45,25 +46,38 @@ impl Checker {
     // Go: checker/checker.go:19987 hasBaseType
     pub fn has_base_type(&mut self, t: TypeId, check_base: TypeId) -> bool {
         // PORT: the Go recursive closure `check` is a nested fn.
-        // PERF: Go has no memo here, so a chain of classes that each list
-        // all the classes before it makes an exponential walk (corpus case
-        // intersectionConstructorReductionCrash.ts).
-        fn check(c: &mut Checker, t: TypeId, check_base: TypeId) -> bool {
+        // PERF: the visited set is from ts#64737. Go at the pin has none, so
+        // interfaces that share their base types make an exponential walk
+        // there. A second visit gives false again, as the first one did.
+        fn check(
+            c: &mut Checker,
+            t: TypeId,
+            check_base: TypeId,
+            visited: &mut HSet<TypeId>,
+        ) -> bool {
             if t.object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
             {
                 let target = c.get_target_type(t);
-                return target == check_base
-                    || c.get_base_types(target)
+                if target == check_base {
+                    return true;
+                }
+                // Before the visited test: Go gets the base types on each visit.
+                let base_types = c.get_base_types(target);
+                return (base_types.len() < 2 || visited.insert(target))
+                    && base_types
                         .into_iter()
-                        .any(|b| check(c, b, check_base));
+                        .any(|b| check(c, b, check_base, visited));
             }
             if t.flags().intersects(TypeFlags::INTERSECTION) {
-                return t.types().into_iter().any(|t| check(c, t, check_base));
+                return visited.insert(t)
+                    && t.types()
+                        .into_iter()
+                        .any(|t| check(c, t, check_base, visited));
             }
             false
         }
-        check(self, t, check_base)
+        check(self, t, check_base, &mut HSet::new())
     }
 
     // Go: checker/checker.go:20002 getTargetType

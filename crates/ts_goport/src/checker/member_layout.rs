@@ -179,6 +179,16 @@ impl Checker {
         }
     }
 
+    /// The member that `layout_members` has as `declared` at place `i`.
+    #[inline(always)]
+    pub(super) fn member_at(&mut self, t: TypeId, i: u32, declared: SymbolId) -> SymbolId {
+        if t.has_lazy_members() {
+            self.lazy_member_at(t.lazy_members(), i as usize)
+        } else {
+            declared
+        }
+    }
+
     #[inline(never)]
     fn get_lazy_member(&mut self, t: TypeId, name: Name) -> SymbolId {
         let lazy = t.lazy_members();
