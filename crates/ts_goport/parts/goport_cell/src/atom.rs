@@ -6,7 +6,6 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::heap::{self, Bump, NIL, raw};
-use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 
@@ -38,19 +37,7 @@ impl Atom {
         if text.is_empty() {
             return Self::EMPTY;
         }
-        // PERF: a thread asks for the same names and paths again. A hit reads
-        // no cache line that another thread writes.
-        RECENT.with(|recent| {
-            let recent = &recent[hash as usize % RECENT_NAMES];
-            let entry = recent.get();
-            let atom = Self(entry as u32);
-            if (entry >> 32) as u32 == hash && entry != 0 && atom.as_str() == text {
-                return atom;
-            }
-            let atom = find(shard(hash).1, hash, text).unwrap_or_else(|| add(hash, text));
-            recent.set(entry_of(hash, atom.0));
-            atom
-        })
+        find(shard(hash).1, hash, text).unwrap_or_else(|| add(hash, text))
     }
 
     /// The name with this text when something interned it. No table has a
@@ -172,13 +159,6 @@ pub fn hash_text(text: &[u8]) -> u32 {
 const SHARD_BITS: u32 = 6;
 /// The slots of the first table of a shard.
 const FIRST_SLOTS: u32 = 64;
-const RECENT_NAMES: usize = 1024;
-
-thread_local! {
-    /// The last names that this thread asked for, by the low bits of the
-    /// hash, as table entries.
-    static RECENT: [Cell<u64>; RECENT_NAMES] = const { [const { Cell::new(0) }; RECENT_NAMES] };
-}
 
 /// An entry of a table: the hash and the atom.
 #[inline(always)]

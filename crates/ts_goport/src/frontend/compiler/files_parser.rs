@@ -764,13 +764,9 @@ impl FilesParser {
         let mut kept = first_queued;
         for at in first_queued..self.queue.len() {
             let index = self.queue[at];
-            let data = &mut self.data[index];
-            if data
-                .tasks()
-                .map(|task| &self.tasks[task])
-                .any(|task| !task.loaded && shared.works_on(&task.normalized_file_path))
-            {
-                self.waits += usize::from(!std::mem::replace(&mut data.waits, true));
+            if self.waits_for_worker(index) {
+                let waits = &mut self.data[index].waits;
+                self.waits += usize::from(!std::mem::replace(waits, true));
             } else {
                 self.queue[kept] = index;
                 kept += 1;
@@ -904,6 +900,26 @@ impl FilesParser {
                 self.tasks[task].sub_tasks = sub_tasks;
             }
         }
+        // A reference of the first tasks can make the path wait for the job
+        // of a later task (a name with other case). The loop then loaded that
+        // task here, and no worker tells the end of a job that the loader
+        // took.
+        if self.data[index].waits && !self.waits_for_worker(index) {
+            self.data[index].waits = false;
+            self.waits -= 1;
+            self.queue.push(index);
+        }
+    }
+
+    /// True when a parse worker will end the job of a task of the path that
+    /// is not loaded.
+    fn waits_for_worker(&self, index: usize) -> bool {
+        self.workers.as_ref().is_some_and(|workers| {
+            self.data[index]
+                .tasks()
+                .map(|task| &self.tasks[task])
+                .any(|task| !task.loaded && workers.works_on(&task.normalized_file_path))
+        })
     }
 
     /// The parse of a task's file that the parse workers can do ahead of
@@ -2112,7 +2128,11 @@ impl PrefetchQueue {
             mapped,
         });
         self.by_name.insert(job.clone());
-        if job.cached.is_none() && job.opts.file_name.ends_with("/lib.dom.d.ts") {
+        // A program can have more than one file of this name.
+        if self.first.is_none()
+            && job.cached.is_none()
+            && job.opts.file_name.ends_with("/lib.dom.d.ts")
+        {
             self.first = Some(job.clone());
         }
         Some(job)
