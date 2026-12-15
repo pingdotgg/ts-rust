@@ -266,8 +266,6 @@ heap_bits! {
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference = 14;
-    /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
-    known_not_generic, set_known_not_generic = 15;
 }
 
 /// The Go struct that a type's data is.

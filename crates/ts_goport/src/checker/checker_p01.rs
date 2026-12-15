@@ -930,9 +930,6 @@ pub struct Checker {
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
@@ -1412,7 +1409,6 @@ impl Checker {
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),

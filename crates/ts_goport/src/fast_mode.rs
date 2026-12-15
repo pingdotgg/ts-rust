@@ -10,8 +10,6 @@
 //! - checkers that share out the files while they check
 //!   (`program/fast_check.rs`), in a tsc process with one program
 //!   (`shares_files`);
-//! - the fast form of `some_property_reduces_to_never`
-//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
 //! - the checks of a node that report only errors (type arguments against
 //!   their constraints, the signature of a function expression) run only in
 //!   the checker that checks the file of the node
@@ -19,13 +17,7 @@
 //! - the checkers of a program share the variances of its generic types
 //!   (`program::with_shared_variances`);
 //! - a template literal type that the text ends reject adds nothing to Go's
-//!   relation and instantiation counts (`Checker::template_literal_rejects`);
-//! - elements like `<div>` share one signature
-//!   (`Checker::jsx_intrinsic_signatures`), and the answer that a mapped type
-//!   is not generic is kept (`TypeId::known_not_generic`).
-//!
-//! The name order also has its own switch: `GOPORT_FAST_NEVER_ORDER=0` turns
-//! it off in fast mode, and `=1` turns it on without fast mode.
+//!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, but not the
@@ -154,16 +146,6 @@ pub fn enabled() -> bool {
             on
         }
         state => state == 2,
-    }
-}
-
-/// A part switch: `name=1` turns it on, `name=0` off, else it follows fast
-/// mode.
-pub fn part(name: &str) -> bool {
-    match std::env::var(name).as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => enabled(),
     }
 }
 
