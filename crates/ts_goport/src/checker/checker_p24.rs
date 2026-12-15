@@ -1340,7 +1340,8 @@ impl Checker {
     /// The rest of Go `getTypeArguments`: resolves the list and stores it on
     /// `t`. When the type arguments circularly reference themselves while
     /// they resolve, the result is a list of error types and nothing is
-    /// stored.
+    /// stored. Not inline, so that `get_type_arguments` stays small.
+    #[inline(never)]
     fn resolve_type_arguments(&mut self, t: TypeId) -> List<TypeId> {
         let d = t.as_type_reference();
         let target = d.target().as_interface_type();
