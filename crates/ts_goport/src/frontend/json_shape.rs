@@ -47,7 +47,8 @@ pub const SKIP: u8 = 32;
 /// Field flag of `Rules::Plain`: a Go embedded struct, whose members are
 /// members of this one.
 pub const INLINE: u8 = 16;
-/// Field flag of `Rules::Plain`: a Go `int` (`i64` here). The errors name it.
+/// Field flag of `Rules::Plain`: a Go `int`, which has 64 bits. The errors
+/// name it, and a field of 32 bits gets its low bits.
 pub const GO_INT: u8 = 8;
 /// Field flags of `Rules::Message`: a Go map field, for which a value that is
 /// not an object or null is an error of the map type. The two high bits are
@@ -388,23 +389,34 @@ fn read_plain(
                 let JsonToken::String(name) = dec.read_token()? else {
                     unreachable!("object member names are strings")
                 };
-                let Some((flags, v)) = member(v.reborrow(), &name) else {
-                    dec.skip_value()?;
-                    continue;
-                };
-                read(v, dec).map_err(|err| match SemanticError::of(&err) {
-                    Some(mut err) if flags & GO_INT != 0 => {
-                        err.go_type = "int".to_string();
-                        err.into_json_error()
-                    }
-                    _ => err,
-                })?;
+                match member(v.reborrow(), &name) {
+                    Some((flags, v)) if flags & GO_INT != 0 => read_go_int(v, dec)?,
+                    Some((_, v)) => read(v, dec)?,
+                    None => dec.skip_value()?,
+                }
             }
             dec.read_token()?;
         }
         _ => return Err(unmarshal_kind_error(tok.kind(), &go_type(shape))),
     }
     Ok(())
+}
+
+/// Reads a field with the flag `GO_INT`.
+fn read_go_int(v: Mut<'_, Json>, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    match v.view() {
+        ViewMut::Option(v) if dec.peek_kind() == b'n' => {
+            dec.read_token()?;
+            v.clear();
+            Ok(())
+        }
+        ViewMut::Option(v) => read_go_int(v.get_or_default(), dec),
+        ViewMut::Number(v) => {
+            v.set(json_ext::unmarshal_int(dec, 64, "int")?.cast_unsigned());
+            Ok(())
+        }
+        _ => unreachable!("a Go int is a number"),
+    }
 }
 
 /// The field with this JSON name in a struct of `Rules::Plain`, or in one of

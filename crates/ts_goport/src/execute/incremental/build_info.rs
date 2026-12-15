@@ -57,8 +57,8 @@ fn unmarshal_bytes<T: UnmarshalerFrom + Default>(data: &[u8]) -> Result<T, JsonE
 
 /// Go `[2]int`.
 fn read_pair(data: &[u8]) -> Result<(i32, i32), JsonError> {
-    match unmarshal_bytes::<Vec<i32>>(data)?[..] {
-        [a, b] => Ok((a, b)),
+    match unmarshal_bytes::<Vec<i64>>(data)?[..] {
+        [a, b] => Ok((a as i32, b as i32)),
         _ => Err(json_error("wrong number of array elements")),
     }
 }
@@ -158,7 +158,27 @@ pub struct BuildInfoFileId(pub i32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BuildInfoFileIdListId(pub i32);
 
-goport_cell::shape_newtype!(Json, BuildInfoFileId, "incremental.BuildInfoFileId");
+impl Custom<Json> for BuildInfoFileId {
+    const NAME: &'static str = "incremental.BuildInfoFileId";
+
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_int(enc, i64::from(self.0));
+        Ok(())
+    }
+
+    // PORT: Go `int` is 64 bits; the port keeps the low 32.
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut id = 0i64;
+        id.unmarshal_json_from(dec)?;
+        self.0 = id as i32;
+        Ok(())
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
+}
+goport_cell::shape_custom!(Json, BuildInfoFileId);
 
 // Go: incremental/buildInfo.go:37 BuildInfoRoot
 // buildInfoRoot is
@@ -219,7 +239,7 @@ json_struct!("incremental" BuildInfoFileInfoNoSignature {
     version: "version" omitzero,
     no_signature: "noSignature" omitzero,
     affects_global_scope: "affectsGlobalScope" omitzero,
-    implied_node_format: "impliedNodeFormat" omitzero,
+    implied_node_format: "impliedNodeFormat" omitzero goint,
 });
 
 // Go: incremental/buildInfo.go:91 buildInfoFileInfoWithSignature
@@ -239,7 +259,7 @@ json_struct!("incremental" BuildInfoFileInfoWithSignature {
     version: "version" omitzero,
     signature: "signature" omitzero,
     affects_global_scope: "affectsGlobalScope" omitzero,
-    implied_node_format: "impliedNodeFormat" omitzero,
+    implied_node_format: "impliedNodeFormat" omitzero goint,
 });
 
 /// PORT: not in Go (perf). The members of both object forms of a
@@ -292,7 +312,7 @@ json_struct!("incremental" BuildInfoFileInfoMembers {
     signature: "signature" omitzero,
     no_signature: "noSignature" omitzero,
     affects_global_scope: "affectsGlobalScope" omitzero,
-    implied_node_format: "impliedNodeFormat" omitzero,
+    implied_node_format: "impliedNodeFormat" omitzero goint,
 });
 
 // Go: incremental/buildInfo.go:98 BuildInfoFileInfo
@@ -488,10 +508,10 @@ pub struct BuildInfoDiagnostic {
 json_struct!("incremental" not_null BuildInfoDiagnostic {
     file: "file" omitzero,
     no_file: "noFile" omitzero,
-    pos: "pos" omitzero,
-    end: "end" omitzero,
-    code: "code" omitzero,
-    category: "category" omitzero,
+    pos: "pos" omitzero goint,
+    end: "end" omitzero goint,
+    code: "code" omitzero goint,
+    category: "category" omitzero goint,
     source: "source" omitzero,
     message_text: "messageText" omitzero,
     message_key: "messageKey" omitzero,
@@ -519,9 +539,9 @@ goport_cell::shape_newtype!(
     "checker.RepopulateDiagnosticKind"
 );
 json_struct!("incremental" BuildInfoRepopulateInfo {
-    kind: "kind" plain,
+    kind: "kind" goint,
     module_reference: "moduleReference" omitzero,
-    mode: "mode" omitzero,
+    mode: "mode" omitzero goint,
     package_name: "packageName" omitzero,
 });
 
