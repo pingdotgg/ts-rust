@@ -3070,7 +3070,10 @@ fn checker_count() -> usize {
         program.single_threaded(),
         program.options.checkers,
         files,
-        || np.as_deref().map_or_else(crate::fast_mode::Size::default, program_size),
+        || {
+            np.as_deref()
+                .map_or_else(crate::fast_mode::Size::default, program_size)
+        },
     )
 }
 

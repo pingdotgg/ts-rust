@@ -2065,7 +2065,7 @@ mod tests {
             assert!(adjacency[b].contains(&pkg), "no edge through the redirect");
             assert_eq!(adjacency, get_import_adjacency(&np));
             assert_eq!(
-                inputs.associations(),
+                inputs.split().0,
                 get_checker_associations(&np, checker_count)
             );
         }
