@@ -583,13 +583,14 @@ impl SnapshotFSBuilder {
                 .get_or_insert_with(FxHashMap::default)
                 .insert(key.clone(), value.cloned());
         };
+        let mut added: Vec<(tspath::Path, String)> = Vec::new();
         let mut on_add = |key: &tspath::Path, value: Option<&Rc<RefCell<CachedFile>>>| {
             let file_name = value
                 .unwrap_or_else(|| crate::core::go_nil_dereference())
                 .borrow()
                 .file_base
                 .file_name();
-            on_added_file(key, &file_name);
+            added.push((key.clone(), file_name));
         };
         // Go: s.cacheFiles.FinalizeWith(...) (PORT: the shared form)
         let (cache_files, changed) = self.cache_files.finalize_shared(dirty::FinalizationHooks {
@@ -597,6 +598,16 @@ impl SnapshotFSBuilder {
             on_change: None,
             on_add: Some(&mut on_add),
         });
+
+        // PORT: Go adds the files in the random order of a map. The parse
+        // workers cached them in the order in which they ended, so they are
+        // sorted here, as the entries of a directory on disk are (`/` comes
+        // before each other character). So each run has the same order, and a
+        // reload keeps the order of the first load.
+        added.sort_by_cached_key(|(_, file_name)| file_name.replace('/', "\0"));
+        for (path, file_name) in &added {
+            on_added_file(path, file_name);
+        }
 
         // PORT: Go ranges over the `deleted` map (random order); the result
         // does not depend on the order.
