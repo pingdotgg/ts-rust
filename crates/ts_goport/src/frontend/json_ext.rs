@@ -52,7 +52,7 @@ goport_cell::shape_custom!(Json, AnyValue);
 /// Go `any` decoded from JSON (LSPAny): nil, `bool`, `float64`, `string`,
 /// `[]any` and `map[string]any`.
 /// PORT: `Object` keeps insertion order; Go map order is random.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub enum LspAny {
     #[default]
     Null,
@@ -61,6 +61,20 @@ pub enum LspAny {
     String(String),
     Array(Vec<LspAny>),
     Object(IndexMap<String, LspAny>),
+}
+
+// By hand: a derived `clone` is inline, so each crate has its own copy.
+impl Clone for LspAny {
+    fn clone(&self) -> Self {
+        match self {
+            LspAny::Null => LspAny::Null,
+            LspAny::Bool(v) => LspAny::Bool(*v),
+            LspAny::Number(v) => LspAny::Number(*v),
+            LspAny::String(v) => LspAny::String(v.clone()),
+            LspAny::Array(v) => LspAny::Array(v.clone()),
+            LspAny::Object(v) => LspAny::Object(v.clone()),
+        }
+    }
 }
 
 /// Go `json.Value` (`jsontext.Value`): raw JSON bytes.

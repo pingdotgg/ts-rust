@@ -2627,9 +2627,29 @@ pub fn update_watch<T>(
     old_watcher: Option<&WatchedFiles<T>>,
     new_watcher: Option<&WatchedFiles<T>>,
 ) -> Vec<GoError> {
+    let old_watchers = old_watcher.map(|w| || w.watchers());
+    let new_watchers = new_watcher.map(|w| || w.watchers());
+    update_watch_dyn(
+        ctx,
+        session,
+        logger,
+        old_watchers.as_ref().map(|f| f as &dyn Fn() -> Watchers),
+        new_watchers.as_ref().map(|f| f as &dyn Fn() -> Watchers),
+    )
+}
+
+/// `update_watch`, one function for all types of input. An argument gives
+/// `WatchedFiles::watchers`.
+fn update_watch_dyn(
+    ctx: &Context,
+    session: &Session,
+    logger: &Option<Rc<dyn logging::Logger>>,
+    old_watcher: Option<&dyn Fn() -> Watchers>,
+    new_watcher: Option<&dyn Fn() -> Watchers>,
+) -> Vec<GoError> {
     let mut errors: Vec<GoError> = Vec::new();
-    if let Some(new_watcher) = new_watcher {
-        let w = new_watcher.watchers();
+    if let Some(new_watchers) = new_watcher {
+        let w = new_watchers();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {
@@ -2693,8 +2713,8 @@ pub fn update_watch<T>(
             }
         }
     }
-    if let Some(old_watcher) = old_watcher {
-        let w = old_watcher.watchers();
+    if let Some(old_watchers) = old_watcher {
+        let w = old_watchers();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {
