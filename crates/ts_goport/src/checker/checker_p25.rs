@@ -768,10 +768,6 @@ impl Checker {
         } else {
             self.error_type
         };
-        // constvar1: the constraint can write the field first.
-        let old = t.as_mapped_type().constraint_type();
-        self.const_type_variable_memo
-            .overwrite(old.is_some() && old != constraint_type);
         t.as_mapped_type().set_constraint_type(constraint_type);
         constraint_type
     }

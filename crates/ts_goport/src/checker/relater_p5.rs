@@ -1798,12 +1798,12 @@ impl Checker {
     // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
     // The memo gives Go's text and hides no effect of a print:
     // - It is filled only by a print that made no type, symbol, signature or
-    //   instantiation and saw no circular resolution and no depth limit
-    //   (`mark`). So each lazy field that the print reads has its value, and
-    //   a repeat makes nothing either.
+    //   instantiation, and read only lazy fields that have their value
+    //   (`lazy::touches`). So a repeat makes nothing either.
     // - It ends with the run of `r`. A resolution that is not complete at the
     //   first print started before the run, so it is in the same state at the
-    //   repeat. `mark` also moves when a field gets a new value.
+    //   repeat.
+    // - No value was replaced since then (`lazy::changes`).
     fn relation_text(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1812,22 +1812,23 @@ impl Checker {
     ) -> [String; 2] {
         let state = |c: &Checker| {
             (
-                c.const_type_variable_memo.mark,
+                lazy::touches(),
                 c.type_count,
                 c.symbol_count,
                 c.signature_count,
                 c.total_instantiation_count,
             )
         };
-        let before = state(self);
-        if let Some((mark, text)) = r.borrow().texts.get(&key)
-            && *mark == before.0
+        let changes = lazy::changes();
+        if let Some((kept, text)) = r.borrow().texts.get(&key)
+            && *kept == changes
         {
             return text.clone();
         }
+        let before = state(self);
         let text = print(self);
         if state(self) == before {
-            r.borrow_mut().texts.insert(key, (before.0, text.clone()));
+            r.borrow_mut().texts.insert(key, (changes, text.clone()));
         }
         text
     }

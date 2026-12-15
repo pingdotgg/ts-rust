@@ -631,6 +631,7 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
+        lazy::change();
         self.merged_symbols.insert(source, target);
         source.mark_merged();
     }

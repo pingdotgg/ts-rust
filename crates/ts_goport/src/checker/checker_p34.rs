@@ -32,15 +32,22 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
 /// PERF, not in Go: a small table of answers that another evaluation gives
 /// again, with no effect (see `Checker::effects`). An answer takes the slot of
 /// its hash.
-pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
+pub(crate) struct SettledAnswers<T> {
+    slots: [((u32, u32), T); 256],
+    /// The `lazy::changes` of the answers.
+    changes: u64,
+}
 
 impl<T: Copy + Default> Default for SettledAnswers<T> {
     fn default() -> Self {
-        Self([Default::default(); 256])
+        Self {
+            slots: [Default::default(); 256],
+            changes: lazy::changes(),
+        }
     }
 }
 
-impl<T: Copy> SettledAnswers<T> {
+impl<T: Copy + Default> SettledAnswers<T> {
     #[inline]
     fn slot((a, b): (u32, u32)) -> usize {
         (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
@@ -48,13 +55,16 @@ impl<T: Copy> SettledAnswers<T> {
 
     #[inline]
     pub fn get(&self, key: (u32, u32)) -> Option<T> {
-        let (kept, answer) = self.0[Self::slot(key)];
-        (kept == key).then_some(answer)
+        let (kept, answer) = self.slots[Self::slot(key)];
+        (kept == key && self.changes == lazy::changes()).then_some(answer)
     }
 
     #[inline]
     pub fn put(&mut self, key: (u32, u32), answer: T) {
-        self.0[Self::slot(key)] = (key, answer);
+        if self.changes != lazy::changes() {
+            *self = Self::default();
+        }
+        self.slots[Self::slot(key)] = (key, answer);
     }
 }
 
@@ -130,8 +140,7 @@ impl Checker {
             + self.suggestion_diagnostics.count as u64
             + self.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
-            + u64::from(self.infer_memo.unsettled)
-            + self.const_type_variable_memo.mark
+            + lazy::touches()
     }
 
     /// PERF, not in Go: drops the kept answers that can read the resolved
@@ -1240,9 +1249,6 @@ impl Checker {
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {
-                // constvar1: this call can read lazy state that
-                // `ConstTypeVariableMemo` does not guard.
-                self.const_type_variable_memo.mark += 1;
                 return self.get_indexed_access_type(object_type, index_type);
             }
         }

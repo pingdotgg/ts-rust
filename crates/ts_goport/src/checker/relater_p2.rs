@@ -528,10 +528,10 @@ impl Checker {
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
-                        && {
-                            let prop_type = self.get_type_of_symbol(prop);
-                            !self.is_generic_type(prop_type)
-                        }
+                        && self.show_partly(|c| {
+                            let prop_type = c.get_type_of_symbol(prop);
+                            !c.is_generic_type(prop_type)
+                        })
                     {
                         prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
                     }
@@ -601,6 +601,10 @@ impl Checker {
         let u = t.as_union_type();
         if !u.key_property_known() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
+            lazy::touch();
+            if u.key_property_known() {
+                lazy::change();
+            }
             u.set_key_property_name(key_property_name);
             u.set_key_property_known(true);
             match constituent_map {
@@ -1056,7 +1060,7 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if links.variances().is_empty() {
-                    links.set_variances(self.list_non_nil(&variances));
+                    lazy::settle(|| links.set_variances(self.list_non_nil(&variances)));
                     if shared {
                         let declaration = symbol.declarations()[0];
                         crate::program::with_shared_variances(|all| {
@@ -1077,8 +1081,10 @@ impl Checker {
             drop(trace);
         }
         let variances = links.variances();
-        // An open computation can show an empty list.
-        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        if variances.is_empty() {
+            // The marker of an open computation.
+            lazy::touch();
+        }
         variances
     }
 
@@ -1661,6 +1667,9 @@ impl Checker {
                 min_argument_count = i;
                 i -= 1;
             }
+            // -1 is no value.
+            let old = signature.resolved_min_argument_count();
+            lazy::replaces((old + 1) as u32, (min_argument_count + 1) as u32);
             signature.set_resolved_min_argument_count(min_argument_count);
         }
         signature.resolved_min_argument_count()

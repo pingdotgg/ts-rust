@@ -121,6 +121,13 @@ impl std::hash::Hasher for CacheKeyHasher {
 pub type CacheKeyMap<V> =
     std::collections::HashMap<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
 
+/// A `CacheKeyMap` of values that are computed between the lookup and the
+/// insert. So a nested computation can insert the same key first.
+pub type LazyCacheKeyMap<V> =
+    lazy::Cache<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+/// An `FxHashMap` of such values.
+pub type LazyMap<K, V> = lazy::Cache<K, V, rustc_hash::FxBuildHasher>;
+
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
 // low half as is (the same bits `CacheKeyHasher` uses).
 impl FlatKey for CacheHashKey {

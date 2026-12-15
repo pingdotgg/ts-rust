@@ -224,6 +224,16 @@ impl Checker {
             return self.cached_types.get(&key).copied().unwrap_or_default();
         }
         t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
+        let base = self.show_partly(|c| c.compute_single_base(t));
+        if base.is_some() {
+            self.cached_types.insert(key, base);
+        }
+        base
+    }
+
+    /// The rest of `get_single_base_for_non_augmenting_subtype`.
+    fn compute_single_base(&mut self, t: TypeId) -> TypeId {
+        let target = t.target();
         if target.object_flags().intersects(ObjectFlags::CLASS) {
             let base_type_node = self.get_base_type_node_of_class(target);
             // A base type expression may circularly reference the class itself (e.g. as an argument to function call), so we only
@@ -259,7 +269,6 @@ impl Checker {
                 false,
             );
         }
-        self.cached_types.insert(key, instantiated_base);
         instantiated_base
     }
 

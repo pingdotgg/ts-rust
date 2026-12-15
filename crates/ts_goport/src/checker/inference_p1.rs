@@ -726,8 +726,8 @@ impl Checker {
             target = self.get_actual_type_variable(target);
         }
         if target.flags().intersects(TypeFlags::TYPE_VARIABLE) {
-            // Skip inference if the source is "blocked", which is used by the language service to
             self.infer_memo.ask();
+            // Skip inference if the source is "blocked", which is used by the language service to
             // prevent inference on nodes currently being edited.
             if self.is_from_inference_blocked_source(source) {
                 return;

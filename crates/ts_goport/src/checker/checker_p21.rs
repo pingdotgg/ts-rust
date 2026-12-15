@@ -253,8 +253,7 @@ impl Checker {
                 return -1;
             }
             if resolution.target == target && resolution.property_name == property_name {
-                // constvar1: `ConstTypeVariableMemo`.
-                self.const_type_variable_memo.mark += 1;
+                lazy::touch();
                 return i;
             }
             i -= 1;
@@ -1053,7 +1052,7 @@ impl Checker {
         let object_flags = t.object_flags();
         self.members_in_progress += 1;
         // The members can be seen before all of them are there.
-        self.infer_memo.partial += 1;
+        self.infer_memo.open();
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -1076,7 +1075,7 @@ impl Checker {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
-        self.infer_memo.partial -= 1;
+        self.infer_memo.close();
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1258,7 +1257,7 @@ impl Checker {
                 return data.resolved_base_types();
             }
             // The base types can be seen one by one.
-            self.infer_memo.partial += 1;
+            self.infer_memo.open();
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1291,7 +1290,7 @@ impl Checker {
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
-            self.infer_memo.partial -= 1;
+            self.infer_memo.close();
         }
         data.resolved_base_types()
     }

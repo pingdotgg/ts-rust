@@ -71,7 +71,7 @@ heap_struct! {
         id, set_id: u32 = 0;
         /// The number of the checker, and bits (`links.rs`).
         state, set_state: u32 = 4;
-        resolved_type, set_resolved_type: TypeId = 8; // Type of value symbol
+        resolved_type, set_resolved_type: TypeId = 8, lazy; // Type of value symbol
         target, set_target: SymbolId = 12;
         mapper, set_mapper: MapperId = 16;
         /// The first record with more links of the symbol.
@@ -83,7 +83,7 @@ heap_struct! {
     /// The rare fields of `ValueSymbolLinks`, and the additional links for
     /// mapped symbols, which have both.
     pub struct ValueSymbolExtra: (28) {
-        write_type, set_write_type: TypeId = 8;
+        write_type, set_write_type: TypeId = 8, lazy;
         name_type, set_name_type: TypeId = 12;
         containing_type, set_containing_type: TypeId = 16; // Mapped type for mapped type property, containing union or intersection type for synthetic property
         key_type, set_key_type: TypeId = 20; // Key type for mapped type member
@@ -105,9 +105,9 @@ heap_struct! {
     pub struct AliasSymbolLinks: (20) {
         referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
         search_repeats, set_search_repeats: bool = 6; // PERF (not in Go): see `resolve_alias`
-        immediate_target, set_immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
-        alias_target, set_alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
-        type_only_declaration, set_type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
+        immediate_target, set_immediate_target: SymbolId = 8, lazy; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
+        alias_target, set_alias_target: SymbolId = 12, lazy; // Resolved (non-alias) target of an alias
+        type_only_declaration, set_type_only_declaration: Node = 16, lazy; // First resolved alias declaration that makes the symbol only usable in type constructs
     }
 
     // Links for module symbols
@@ -115,7 +115,7 @@ heap_struct! {
     // Go: checker/types.go:273 ModuleSymbolLinks
     pub struct ModuleSymbolLinks: (16) {
         exports_checked, set_exports_checked: bool = 5;
-        resolved_exports, set_resolved_exports: SymbolTable = 8; // Resolved exports of module or combined early- and late-bound static members of a class.
+        resolved_exports, set_resolved_exports: SymbolTable = 8, lazy; // Resolved exports of module or combined early- and late-bound static members of a class.
         type_only_export_star_map, set_type_only_export_star_map: NameMap<StarExport> = 12; // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
     }
 
@@ -135,7 +135,7 @@ heap_struct! {
 
     // Go: checker/types.go:287 LateBoundLinks
     pub struct LateBoundLinks: (12) {
-        late_symbol, set_late_symbol: SymbolId = 8;
+        late_symbol, set_late_symbol: SymbolId = 8, lazy;
     }
 
     // Links for export type symbols
@@ -152,8 +152,8 @@ heap_struct! {
     // PORT: Go `instantiations` is in `Checker::instantiations`.
     pub struct TypeAliasLinks: (16) {
         is_constructor_declared_property, set_is_constructor_declared_property: bool = 5;
-        declared_type, set_declared_type: TypeId = 8;
-        type_parameters, set_type_parameters: List<TypeId> = 12; // Type parameters of type alias (undefined if non-generic)
+        declared_type, set_declared_type: TypeId = 8, lazy;
+        type_parameters, set_type_parameters: List<TypeId> = 12, lazy; // Type parameters of type alias (undefined if non-generic)
     }
 
     // Links for declared types (type parameters, class types, interface types, enums)
@@ -163,7 +163,7 @@ heap_struct! {
         interface_checked, set_interface_checked: bool = 5;
         index_signatures_checked, set_index_signatures_checked: bool = 6;
         type_parameters_checked, set_type_parameters_checked: bool = 7;
-        declared_type, set_declared_type: TypeId = 8;
+        declared_type, set_declared_type: TypeId = 8, lazy;
         enum_checked, set_enum_checked: bool = 12;
     }
 }
@@ -204,8 +204,8 @@ heap_struct! {
     // Go: checker/types.go:351 MembersAndExportsLinks
     /// Go has an array by `MembersOrExportsResolutionKind` (`table`).
     pub struct MembersAndExportsLinks: (16) {
-        exports, set_exports: SymbolTable = 8;
-        members, set_members: SymbolTable = 12;
+        exports, set_exports: SymbolTable = 8, lazy;
+        members, set_members: SymbolTable = 12, lazy;
     }
 
     // Links for synthetic spread properties
@@ -220,7 +220,7 @@ heap_struct! {
 
     // Go: checker/types.go:362 VarianceLinks
     pub struct VarianceLinks: (12) {
-        variances, set_variances: List<VarianceFlags> = 8;
+        variances, set_variances: List<VarianceFlags> = 8, lazy;
     }
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
@@ -274,7 +274,7 @@ heap_struct! {
     // Go: checker/types.go:440 TypeNodeLinks
     // PORT: Go `resolvedType` is `Checker::linked_type`.
     pub struct TypeNodeLinks: (12) {
-        outer_type_parameters, set_outer_type_parameters: List<TypeId> = 8; // Outer type parameters of anonymous object type. Nil until computed.
+        outer_type_parameters, set_outer_type_parameters: List<TypeId> = 8, lazy; // Outer type parameters of anonymous object type. Nil until computed.
     }
 
     // Go: checker/types.go:463 ComputedNameNodeLinks

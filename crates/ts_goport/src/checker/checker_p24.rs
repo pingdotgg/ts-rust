@@ -248,6 +248,7 @@ impl Checker {
                         .set(&self.heap, name, nested);
                 }
             }
+            lazy::replaces(cache.get(name), prop);
             cache.set(&self.heap, name, prop);
         }
         prop
@@ -925,14 +926,12 @@ impl Checker {
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
-                // The flag can be seen before the answer.
-                self.infer_memo.partial += 1;
-                if !self.is_mapping_of_same_object_type(&t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
+                if self.show_partly(|c| {
+                    !c.is_mapping_of_same_object_type(&t.types())
+                        && c.some_property_reduces_to_never(t)
+                }) {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
                 }
-                self.infer_memo.partial -= 1;
             }
             if t.object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
@@ -1376,10 +1375,6 @@ impl Checker {
         if self.pop_type_resolution() {
             if d.resolved_type_arguments().is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                // constvar1: the instantiation can write the list first.
-                let old = d.resolved_type_arguments();
-                let changed = old.is_some() && old[..] != resolved[..];
-                self.const_type_variable_memo.overwrite(changed);
                 d.set_resolved_type_arguments(self.list_non_nil(&resolved));
             }
         } else {
@@ -1558,7 +1553,7 @@ impl Checker {
                 }
                 if d.resolved_default_type() == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    d.set_resolved_default_type(default_type);
+                    lazy::settle(|| d.set_resolved_default_type(default_type));
                 }
             }
         } else if d.resolved_default_type() == self.resolving_default_type {
@@ -1795,7 +1790,7 @@ impl Checker {
             };
             if let Some(&cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1837,8 +1832,7 @@ impl Checker {
         // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
         // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-        self.const_type_variable_memo.mark += 1;
+        lazy::touch();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,

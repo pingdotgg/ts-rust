@@ -1564,8 +1564,6 @@ impl Checker {
             return cached;
         }
         let save_resolution_start = self.resolution_start;
-        // The answer can be another one after the resolution that runs now.
-        self.infer_memo.unsettled += u32::from(cached.is_some());
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
             // handle "inverted" situations where, for example, an API client asks for the type of a symbol

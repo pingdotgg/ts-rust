@@ -149,6 +149,7 @@ impl Checker {
                 // This signature has already has a contextual inference performed and cached on it
                 return;
             }
+            lazy::change();
             sig.set_type_parameters(context.type_parameters());
         }
         let context_this_parameter = context.this_parameter();
@@ -166,6 +167,7 @@ impl Checker {
                 if parameter.is_nil() {
                     let this_parameter = self
                         .create_symbol_with_type(context_this_parameter, TypeId::NIL /*type*/);
+                    lazy::change();
                     sig.set_this_parameter(this_parameter);
                 }
                 let this_parameter = sig.this_parameter();
@@ -249,9 +251,10 @@ impl Checker {
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
             if links.resolved_type() == self.unknown_type {
-                let binding_pattern_type =
-                    self.get_type_from_binding_pattern(declaration.name(), false, false);
-                links.set_resolved_type(binding_pattern_type);
+                let binding_pattern_type = self.show_partly(|c| {
+                    c.get_type_from_binding_pattern(declaration.name(), false, false)
+                });
+                lazy::settle(|| links.set_resolved_type(binding_pattern_type));
             }
             let resolved_type = links.resolved_type();
             self.assign_binding_element_types(declaration.name(), resolved_type);

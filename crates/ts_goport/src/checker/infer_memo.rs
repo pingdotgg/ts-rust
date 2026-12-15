@@ -14,25 +14,21 @@
 //!
 //! Work is kept only when it left the checker as it was and read only values
 //! that are final. Then Go takes the same path the next time:
-//! - It allocated nothing in the heap. All types, symbols, signatures,
-//!   mappers and their lists live there. So it made no type, and filled no
-//!   lazy field with a new object. It took no type id either: a kept union
-//!   call takes one for the origin type that Go makes (`UnionCalls`).
-//! - It instantiated nothing, reported nothing and set no reliability flag.
-//! - It read no value that can still change (`unsettled`): the circular
-//!   answer of `push_type_resolution`, `get_actual_type_variable` of a type
-//!   that is not resolved and the instantiation limits
-//!   (`ConstTypeVariableMemo::mark`), a return type or a signature in
-//!   resolution, the empty variance list of an open computation, the answer
-//!   "not empty" for an anonymous type without members, an inference of
-//!   another context, the cache of an active mapper, a checked expression.
-//! - No call was open that shows a part of its result before its end
-//!   (`partial`): base types, members, late-bound members, and the flag of a
-//!   reduced intersection.
-//! - No later write changed a last-writer-wins field that it can have read
-//!   (`ConstTypeVariableMemo::overwrites`).
-//!
-//! The other lazy fields get one value, once.
+//! - It read no lazy field without a value and wrote none (`lazy::touches`).
+//!   This is also the note of code that reads another value that can still
+//!   change: the type of an inference that is not fixed, the cache of an
+//!   active mapper, a circular answer, an empty variance list.
+//! - No computation was open that shows a part of its result before its end
+//!   (`open`): members, base types, a flag before its answer, a field with a
+//!   first value that is replaced.
+//! - It made nothing in the heap, instantiated nothing, checked no
+//!   expression, reported nothing and set no reliability flag. All types,
+//!   symbols, signatures, mappers and their lists live in the heap. It took
+//!   no type id either: a kept union call takes one for the origin type that
+//!   Go makes (`UnionCalls`).
+//! - Since then no value was replaced (`lazy::changes`). Go writes many
+//!   lazy fields again when the computation of the value asked for the same
+//!   field, and the last write stays.
 //!
 //! A walk itself changes only the priority, the top level flag and the
 //! candidates of the inferences (Go inferFromTypes, inference.go:154), and Go
@@ -69,15 +65,15 @@ pub struct InferMemo {
     /// A call to the calls that its action made: a range of `calls`.
     actions: FxHashMap<InferenceCall, (u32, u32)>,
     calls: Vec<InferenceCall>,
-    /// The `ConstTypeVariableMemo::overwrites` of `actions`.
-    overwrites: u32,
+    /// The runs of `calls` that are open.
+    replays: u32,
+    /// The `lazy::changes` of `walks` and `actions`.
+    changes: u64,
     /// Calls of `infer_from_types`.
     pub steps: u32,
-    /// Moves when a value is read that can still change.
-    pub unsettled: u32,
     /// A checked expression can read and write any state.
     pub checked_expressions: u32,
-    /// The open calls that show a part of their result before their end.
+    /// The computations that are open (`open`).
     pub partial: u32,
     asked: std::cell::Cell<u32>,
 }
@@ -89,13 +85,50 @@ impl InferMemo {
     pub fn ask(&self) {
         self.asked.set(self.asked.get().wrapping_add(1));
     }
+
+    /// The start of a computation that shows a part of its result before its
+    /// end.
+    pub fn open(&mut self) {
+        self.partial += 1;
+    }
+
+    /// The end of the computation.
+    pub fn close(&mut self) {
+        self.partial -= 1;
+        lazy::touch();
+    }
+
+    /// Drops all when a value was replaced.
+    #[inline]
+    fn forget_changed(&mut self) {
+        let changes = lazy::changes();
+        if self.changes != changes {
+            self.changes = changes;
+            self.walks.clear();
+            self.actions.clear();
+            if self.replays == 0 {
+                self.calls.clear();
+            }
+        }
+    }
 }
 
 impl Checker {
+    /// Runs `compute` between `InferMemo::open` and `InferMemo::close`.
+    pub fn show_partly<R>(&mut self, compute: impl FnOnce(&mut Checker) -> R) -> R {
+        self.infer_memo.open();
+        let result = compute(self);
+        self.infer_memo.close();
+        result
+    }
+
     /// `effects`, with all that is made in the heap and the checked expressions.
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
-        self.heap.place() + self.effects() + u64::from(self.infer_memo.checked_expressions)
+        self.heap.place()
+            + self.effects()
+            + u64::from(self.infer_memo.checked_expressions)
+            + lazy::changes()
     }
 
     /// Appends all that a walk reads and writes of the inferences of `n`.
@@ -138,6 +171,7 @@ impl Checker {
         if self.inference_context(n).inferences.len() > MAX_INFERENCES {
             return self.infer_from_types(s, source, target);
         }
+        self.infer_memo.forget_changed();
         let mut key = std::mem::take(&mut self.infer_memo.key);
         key.clear();
         key.extend([
@@ -145,7 +179,6 @@ impl Checker {
             target.bits(),
             s.priority.bits() as u32,
             u32::from(s.contravariant),
-            self.const_type_variable_memo.overwrites,
         ]);
         let inferences = key.len();
         self.push_inferences(n, &mut key);
@@ -213,18 +246,16 @@ impl Checker {
     pub fn infer_action(&mut self, n: &mut InferenceState, call: InferenceCall) {
         let (key, action) = call;
         let caller = n.open_action.take();
-        let overwrites = self.const_type_variable_memo.overwrites;
-        if self.infer_memo.overwrites != overwrites {
-            self.infer_memo.overwrites = overwrites;
-            self.infer_memo.actions.clear();
-        }
+        self.infer_memo.forget_changed();
         if let Some(&(start, end)) = self.infer_memo.actions.get(&call) {
+            self.infer_memo.replays += 1;
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
                 (n.priority, n.contravariant, n.bivariant) =
                     (call.priority, call.contravariant, call.bivariant);
                 self.invoke_once(n, call.source, call.target, action);
             }
+            self.infer_memo.replays -= 1;
             (n.priority, n.contravariant, n.bivariant) =
                 (key.priority, key.contravariant, key.bivariant);
         } else {

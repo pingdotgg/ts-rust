@@ -155,14 +155,16 @@ impl Checker {
             let members = self.get_members_of_symbol(symbol);
             d.set_declared_members_resolved(true);
             d.set_declared_members(members);
-            let call_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
-            d.set_declared_call_signatures(self.list(&call_signatures));
-            let construct_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
-            d.set_declared_construct_signatures(self.list(&construct_signatures));
-            let index_infos = self.get_index_infos_of_symbol(symbol);
-            d.set_declared_index_infos(self.list(&index_infos));
+            self.show_partly(|c| {
+                let call_signatures =
+                    c.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
+                d.set_declared_call_signatures(c.list(&call_signatures));
+                let construct_signatures =
+                    c.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
+                d.set_declared_construct_signatures(c.list(&construct_signatures));
+                let index_infos = c.get_index_infos_of_symbol(symbol);
+                d.set_declared_index_infos(c.list(&index_infos));
+            });
         }
         d
     }
