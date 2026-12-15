@@ -417,7 +417,6 @@ impl Checker {
                 .collect();
             debug_assert_eq!(key, get_template_type_key(&new_texts, &new_types));
             t = self.new_template_literal_type(&new_texts, &new_types);
-            t.set_template_index(self.template_literal_types.len() as u32);
             self.template_literal_types.insert(key, t);
         }
         t

@@ -124,7 +124,7 @@ impl Checker {
                     t,
                     &mut |c: &mut Checker, t: TypeId| -> TypeId {
                         let infos = c.get_index_infos_of_structured_type(t);
-                        let index_info = c.find_applicable_index_info(&infos, name_type);
+                        let index_info = c.find_applicable_index_info(infos, name_type);
                         if index_info.is_nil() {
                             return TypeId::NIL;
                         }
@@ -1275,7 +1275,7 @@ impl Checker {
             name_type = self.get_string_literal_type(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
-        let index_info = self.find_applicable_index_info(&infos, name_type);
+        let index_info = self.find_applicable_index_info(infos, name_type);
         if index_info.is_nil() {
             return TypeId::NIL;
         }

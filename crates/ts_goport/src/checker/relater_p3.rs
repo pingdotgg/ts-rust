@@ -863,6 +863,22 @@ impl Checker {
         )
     }
 
+    /// The `text_ends` of the string or template literal type `t`. None for
+    /// another type, and for a template with a generic placeholder, whose
+    /// constraint can add to the ends.
+    pub(crate) fn literal_text_ends(&self, t: TypeId) -> Option<u64> {
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            let value = self.string_literal_go_bytes(t);
+            return Some(text_ends(&value, &value));
+        }
+        let is_plain_template = t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && t.types().into_iter().all(|t| {
+                t.flags().intersects(TypeFlags::PRIMITIVE)
+                    && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+            });
+        is_plain_template.then(|| t.text_ends())
+    }
+
     /// True when Go `isTypeRelatedTo(source, target)` is false for the
     /// template literal type `target` because the start or the end text of
     /// the string or template literal `source` differs.
@@ -878,23 +894,14 @@ impl Checker {
         kind: RelationKind,
     ) -> bool {
         let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
-        let is_assignable = kind == RelationKind::Assignable;
-        if is_template && is_assignable && self.rejected_templates.contains(source, target) {
-            return true;
-        }
-        if !is_template && !source.flags().intersects(TypeFlags::STRING_LITERAL)
-            || self.tracer.is_some()
-            || !self.template_literal_match_fails_early(source, target)
-        {
+        if self.tracer.is_some() || is_template && kind == RelationKind::Comparable {
             return false;
         }
-        // A generic placeholder has a constraint and marks the variance.
-        if is_template
-            && (kind == RelationKind::Comparable
-                || !source.types().into_iter().all(|t| {
-                    t.flags().intersects(TypeFlags::PRIMITIVE)
-                        && !t.flags().intersects(TypeFlags::INSTANTIABLE)
-                }))
+        let Some(ends) = self.literal_text_ends(source) else {
+            return false;
+        };
+        if !misses_text_ends(ends, target)
+            && !self.template_literal_match_fails_early(source, target)
         {
             return false;
         }
@@ -925,9 +932,6 @@ impl Checker {
                     self.instantiation_count += 1;
                 }
             }
-        }
-        if is_template && is_assignable {
-            self.rejected_templates.insert(source, target);
         }
         true
     }
@@ -2076,36 +2080,23 @@ fn template_literal_end_texts(t: TypeId) -> (Cow<'static, [u8]>, Cow<'static, [u
     )
 }
 
-/// A set of pairs of template literal types: bit `target` of row `source`, by
-/// `TypeId::template_index`. Not in Go.
-// PERF: a mapped type over template keys asks for the same pairs as the last
-// one (Sentry: 6.1 M pairs, 0.7 M distinct). A bit test reads no text and no
-// relation table entry.
-#[derive(Default)]
-pub struct TemplatePairs(Vec<Vec<u64>>);
+/// The first 4 bytes of `start` and the last 4 bytes of `end`, and 0 for each
+/// byte that they do not have.
+pub(crate) fn text_ends(start: &[u8], end: &[u8]) -> u64 {
+    let mut bytes = [0; 8];
+    let starts = bytes.iter_mut().zip(start.iter().take(4));
+    starts.for_each(|(to, &from)| *to = from);
+    let ends = bytes.iter_mut().rev().zip(end.iter().rev().take(4));
+    ends.for_each(|(to, &from)| *to = from);
+    u64::from_le_bytes(bytes)
+}
 
-impl TemplatePairs {
-    #[inline]
-    fn contains(&self, source: TypeId, target: TypeId) -> bool {
-        let bit = target.template_index() as usize;
-        self.0
-            .get(source.template_index() as usize)
-            .and_then(|row| row.get(bit / 64))
-            .is_some_and(|word| word >> (bit % 64) & 1 != 0)
-    }
-
-    fn insert(&mut self, source: TypeId, target: TypeId) {
-        let row = source.template_index() as usize;
-        if row >= self.0.len() {
-            self.0.resize_with(row + 1, Vec::new);
-        }
-        let row = &mut self.0[row];
-        let bit = target.template_index() as usize;
-        if bit / 64 >= row.len() {
-            row.resize(bit / 64 + 1, 0);
-        }
-        row[bit / 64] |= 1 << (bit % 64);
-    }
+/// True when a string or template literal with these `text_ends` does not
+/// start or end as the template literal type `target` does.
+#[inline]
+pub(crate) fn misses_text_ends(ends: u64, target: TypeId) -> bool {
+    target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+        && (ends ^ target.text_ends()) & target.text_ends_mask() != 0
 }
 
 /// The start and end texts (Go bytes) of the template literals in a list of

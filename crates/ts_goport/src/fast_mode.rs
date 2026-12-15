@@ -12,6 +12,14 @@
 //! - lazy member tables (`GOPORT_LAZY_MEMBERS`, `checker/lazy_members.rs`);
 //! - the fast name order of `some_property_reduces_to_never`
 //!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
+//! - the checks of a node that report only errors (type arguments against
+//!   their constraints, the signature of a function expression) run only in
+//!   the checker that checks the file of the node
+//!   (`Checker::is_foreign_file_node`);
+//! - the checkers of a program share the variances of its generic types
+//!   (`program::with_shared_variances`);
+//! - a template literal type that the text ends reject adds nothing to Go's
+//!   relation and instantiation counts (`Checker::template_literal_rejects`);
 //! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
 //!
 //! `GOPORT_FAST_SPLIT=cost` (an experiment, off by default) replaces Go's

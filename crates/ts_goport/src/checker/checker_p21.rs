@@ -7,6 +7,8 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
+use super::relater_p3::misses_text_ends;
+
 impl Checker {
     // Go: checker/checker.go:19065 addOptionality
     pub fn add_optionality(&mut self, t: TypeId) -> TypeId {
@@ -870,7 +872,7 @@ impl Checker {
     // Go: checker/checker.go:19447 getApplicableIndexInfo
     pub fn get_applicable_index_info(&mut self, t: TypeId, key_type: TypeId) -> IndexInfoId {
         let index_infos = self.get_index_infos_of_type(t);
-        self.find_applicable_index_info(&index_infos, key_type)
+        self.find_applicable_index_info(index_infos, key_type)
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
@@ -886,19 +888,48 @@ impl Checker {
     // Go: checker/checker.go:19458 findApplicableIndexInfo
     pub fn find_applicable_index_info(
         &mut self,
-        index_infos: &[IndexInfoId],
+        index_infos: List<IndexInfoId>,
         key_type: TypeId,
     ) -> IndexInfoId {
+        // PERF: a mapped type over template keys has hundreds of index infos,
+        // and asks for each of its keys. Another mapped type over it asks for
+        // the same keys again (Sentry: 7,937 calls, 3,197 distinct).
+        if index_infos.len() <= 8 {
+            return self.find_applicable_index_info_worker(index_infos, key_type);
+        }
+        let key = (index_infos.bits(), key_type);
+        if let Some(&info) = self.applicable_index_infos.get(&key) {
+            return info;
+        }
+        let info = self.find_applicable_index_info_worker(index_infos, key_type);
+        self.applicable_index_infos.insert(key, info);
+        info
+    }
+
+    fn find_applicable_index_info_worker(
+        &mut self,
+        index_infos: List<IndexInfoId>,
+        key_type: TypeId,
+    ) -> IndexInfoId {
+        // PERF: fast mode does not keep the counts of
+        // `template_literal_rejects`, so it tests the text ends here.
+        let ends = if crate::fast_mode::enabled() && self.tracer.is_none() {
+            self.literal_text_ends(key_type)
+        } else {
+            None
+        };
         // Index signatures for type 'string' are considered only when no other index signatures apply.
         let mut string_index_info = IndexInfoId::NIL;
         // PORT: most types have a few index infos, so the lists stay on the
         // stack.
         let mut applicable_infos: SmallVec<[IndexInfoId; 8]> = SmallVec::new();
-        for &info in index_infos {
+        for info in index_infos {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if self.is_applicable_index_type(key_type, info_key_type) {
+            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.is_applicable_index_type(key_type, info_key_type)
+            {
                 applicable_infos.push(info);
             }
         }
