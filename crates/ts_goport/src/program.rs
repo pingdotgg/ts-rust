@@ -764,13 +764,6 @@ impl GoProgram {
         (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
     }
 
-    /// The file ids of `source_files`, in the same order.
-    #[must_use]
-    pub fn source_file_order(&'static self) -> Vec<usize> {
-        let tables = held_tables(self);
-        tables.source_files.iter().map(|f| f.file_index()).collect()
-    }
-
     // Go: compiler/program.go:596 (*Program).SingleThreaded
     // PORT: Go reads `opts.SingleThreaded` first, then the compiler option.
     // Only test code sets the port's `ProgramConfig::single_threaded`, and
