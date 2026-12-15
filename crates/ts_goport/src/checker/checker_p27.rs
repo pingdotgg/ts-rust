@@ -189,17 +189,18 @@ impl Checker {
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
         let mut t = self.linked_type(node);
         if t.is_nil() {
-            let frame = self.begin();
+            let slot = NodeType(node);
+            let frame = self.begin_fact(slot);
             t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
             t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
             t.set_alias(alias);
-            t = self.link_type(node, t);
+            // Who reads it now misses the error of the next step.
+            self.set_unfinished_cycle(slot, t);
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
             self.get_constraint_type_from_mapped_type(t);
-            self.end(frame);
-            t = self.linked_type(node);
+            t = self.finish(frame, slot, t);
         }
         t
     }
@@ -1086,7 +1087,6 @@ impl Checker {
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        let _ = self.set_final(Instantiation(key, 0), t);
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
@@ -1100,6 +1100,8 @@ impl Checker {
         t.set_fixed_length(fixed_length);
         t.set_combined_flags(combined_flags);
         t.set_readonly(readonly);
+        // After the last field: other threads can find it then.
+        let _ = self.set_final(Instantiation(key, 0), t);
         t
     }
 
