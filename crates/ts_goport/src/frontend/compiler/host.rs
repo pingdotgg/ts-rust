@@ -102,18 +102,17 @@ pub trait CompilerHost {
     }
 
     /// The files that `get_source_file` gives now from the host's own
-    /// cache, with no read and no parse, by name, with their references.
-    /// The parse workers of a program load do not parse these files; they
-    /// resolve and queue their references (`FilesParser::parse`). When the
-    /// map has every root file, the load starts no worker. The `tsc -b`
-    /// host shares the parsed `.d.ts` and `.json` files between the
-    /// programs of a build; the language server's project host has the
-    /// session's parse cache.
+    /// cache, with no read and no parse, by name. The parse workers of a
+    /// program load do not parse these files; they resolve and queue their
+    /// references (`FilesParser::parse`). When the map has every root file,
+    /// the load starts no worker. The `tsc -b` host shares the parsed
+    /// `.d.ts` and `.json` files between the programs of a build; the
+    /// language server's project host has the session's parse cache.
     // PORT: not in Go (see `prefetch_parses`). A name, not the full parse
     // options: the workers only guess the options. A cached parse with
     // other options is a cache miss, and the loader then parses the file
     // itself, with the same result.
-    fn cached_source_file_refs(&self) -> FxHashMap<String, std::sync::Arc<FileRefs>> {
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         FxHashMap::default()
     }
 
@@ -125,6 +124,38 @@ pub trait CompilerHost {
     // port keeps each program shell (multiprog M2), and the shell keeps its
     // host, so the host lets go of its data instead.
     fn release(&self) {}
+}
+
+/// A file that a host gives from its own cache
+/// (`CompilerHost::cached_source_files`). It does not keep the file alive.
+// PORT: not in Go (see `CompilerHost::prefetch_parses`).
+#[derive(Clone, Debug)]
+pub struct CachedFile {
+    pub file: std::sync::Weak<SourceFile>,
+    /// The host gives the file only for these module indicator options.
+    /// `None`: for any options.
+    pub options: Option<ExternalModuleIndicatorOptions>,
+}
+
+impl CachedFile {
+    /// A parse that a `tsc` host keeps for later programs: the host gives
+    /// it only for the module indicator options that it read, if it read
+    /// them (`SourceFileInfo::is_parse_with`).
+    #[must_use]
+    pub fn kept_parse(file: &Arc<SourceFile>) -> Self {
+        let options = file.parse_options.external_module_indicator_options;
+        Self {
+            file: Arc::downgrade(file),
+            options: file.reads_module_indicator_options.then_some(options),
+        }
+    }
+
+    /// True when the host probably gives the file for a parse with the
+    /// module indicator options `options()`. A wrong guess only costs time:
+    /// the loader checks each parse.
+    pub(crate) fn fits(&self, options: impl FnOnce() -> ExternalModuleIndicatorOptions) -> bool {
+        self.options.is_none_or(|read| read == options())
+    }
 }
 
 /// The body of Go `GetContentMappedSourceFiles` of the compiler host

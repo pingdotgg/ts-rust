@@ -18,10 +18,10 @@ use ts_goport::gostd::GoError;
 use ts_goport::lsp::lsproto;
 use ts_goport::options::Tristate;
 use ts_goport::project::{
-    APICreateProgramRequest, APIReconfigureProgramRequest, APISnapshotRequest, CachedSourceFile,
-    ConfiguredProjectID, ContentMappedParseCache, ContentMappedParseCacheKey, FileChangeSummary,
-    FileHandle, ParseCache, ParseCacheKey, ProgramUpdateKind, RefCountCacheEntry,
-    RefCountCacheOptions, ResourceRequest, Session, SnapshotChange, UpdateReason, acquire_bound,
+    APICreateProgramRequest, APIReconfigureProgramRequest, APISnapshotRequest, ConfiguredProjectID,
+    ContentMappedParseCache, ContentMappedParseCacheKey, FileChangeSummary, FileHandle, ParseCache,
+    ParseCacheKey, ProgramUpdateKind, RefCountCacheEntry, RefCountCacheOptions, ResourceRequest,
+    Session, SnapshotChange, UpdateReason, acquire_bound,
     content_mapped_parse_cache_key_for_duplicate, content_mapped_parse_cache_key_for_file,
     new_cached_file_handle, new_content_mapped_parse_cache, new_overlay, new_parse_cache,
     new_parse_cache_key, new_ref_count_cache, new_synthetic_project_id, set_source_file_hash,
@@ -185,7 +185,7 @@ fn test_parse_cache_acquire_existing_uses_full_key() {
     let file = cache.acquire(key.clone(), file_handle);
 
     let acquired = cache.acquire_existing(&key).expect("assert.Assert(t, ok)");
-    assert!(Arc::ptr_eq(&acquired.file, &file.file));
+    assert!(Arc::ptr_eq(&acquired, &file));
     ParseCache::deref(&cache, &key);
 
     let options = |edit: fn(&mut SourceFileParseOptions)| {
@@ -308,14 +308,11 @@ fn dup_key(dup: &DuplicateSourceFile) -> ParseCacheKey {
 }
 
 /// Go `session.parseCache.entries.Load(key)`.
-fn load(
-    session: &Session,
-    key: &ParseCacheKey,
-) -> Option<Rc<RefCountCacheEntry<CachedSourceFile>>> {
+fn load(session: &Session, key: &ParseCacheKey) -> Option<Rc<RefCountCacheEntry<Arc<SourceFile>>>> {
     session.parse_cache.entries.borrow().get(key).cloned()
 }
 
-fn ref_count(entry: &RefCountCacheEntry<CachedSourceFile>) -> i32 {
+fn ref_count(entry: &RefCountCacheEntry<Arc<SourceFile>>) -> i32 {
     entry.ref_count.get()
 }
 

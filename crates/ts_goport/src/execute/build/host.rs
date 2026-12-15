@@ -260,10 +260,6 @@ pub struct BuildHost {
     // Caches that last only for build cycle and then cleared out
     pub extended_config_cache: TscExtendedConfigCache,
     pub source_files: ParseCache<SourceFileParseOptions, Arc<SourceFile>>,
-    // PORT: not in Go. The references of each parse in `source_files`, by
-    // file name, made when a program load first needs them
-    // (`cached_source_file_refs`).
-    cached_refs: RefCell<FxHashMap<String, (std::sync::Weak<SourceFile>, Arc<FileRefs>)>>,
     pub config_times: RefCell<FxHashMap<Path, Duration>>,
 
     // caches that stay as long as they are needed
@@ -278,7 +274,7 @@ pub struct BuildHost {
     // cycle takes almost every file from `watch_sources`: a parse of a
     // changed file on a worker saves less than the pool costs. The workers
     // skip the parses that `watch_source_file` keeps
-    // (`cached_source_file_refs`).
+    // (`cached_source_files`).
     pub prefetch: std::cell::Cell<bool>,
     // PORT: not in Go (`watch_source_file`). The parses of the files in
     // `tsc -b --watch`, with the modification time of each file at its
@@ -369,7 +365,6 @@ impl BuildHost {
             cached_fs,
             extended_config_cache: TscExtendedConfigCache::default(),
             source_files: ParseCache::default(),
-            cached_refs: RefCell::default(),
             config_times: RefCell::new(FxHashMap::default()),
             resolved_references: ParseCache::default(),
             config_prefetch: RefCell::new(None),
@@ -852,28 +847,15 @@ impl CompilerHost for BuildHost {
         Some(self.cached_fs.stats.clone())
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`). The
-    // `.d.ts` and `.json` files that `get_source_file` keeps, and in
-    // `tsc -b --watch` the parses that `watch_source_file` keeps, also from
-    // before a config change. A kept parse is given only for the module
-    // indicator options that its parse read, if any
-    // (`FileRefs::of_kept_parse`; a `.d.ts` or `.json` parse reads none).
-    // The references of each parse are made once (`cached_refs`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
-        let mut refs = FxHashMap::default();
-        let mut memo = self.cached_refs.borrow_mut();
+    // PORT: not in Go (see `CompilerHost::cached_source_files`). The
+    // `.d.ts` and `.json` files that `get_source_file` keeps (their parse
+    // reads no module indicator options), and in `tsc -b --watch` the
+    // parses that `watch_source_file` keeps, also from before a config
+    // change.
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
+        let mut files = FxHashMap::default();
         let mut add = |key: &SourceFileParseOptions, file: &Arc<SourceFile>| {
-            let (parse, file_refs) = memo.entry(key.file_name.clone()).or_insert_with(|| {
-                (
-                    Arc::downgrade(file),
-                    Arc::new(FileRefs::of_kept_parse(file)),
-                )
-            });
-            if !parse.ptr_eq(&Arc::downgrade(file)) {
-                *parse = Arc::downgrade(file);
-                *file_refs = Arc::new(FileRefs::of_kept_parse(file));
-            }
-            refs.insert(key.file_name.clone(), file_refs.clone());
+            files.insert(key.file_name.clone(), CachedFile::kept_parse(file));
         };
         self.source_files.for_each_stored(&mut add);
         if let Some(sources) = self.watch_sources.borrow().as_ref() {
@@ -884,7 +866,7 @@ impl CompilerHost for BuildHost {
         for (key, source) in self.watch_sources_before_config_change.borrow().iter() {
             add(key, &source.file);
         }
-        refs
+        files
     }
 
     // Go: build/host.go:66 (*host).GetResolvedProjectReference
@@ -1070,9 +1052,9 @@ impl CompilerHost for BuildCompilerHost {
         self.host.stat_cache()
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
-        self.host.cached_source_file_refs()
+    // PORT: not in Go (see `CompilerHost::cached_source_files`).
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
+        self.host.cached_source_files()
     }
 }
 

@@ -232,12 +232,12 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
             ..Default::default()
         };
         let key = new_parse_cache_key(&opts, fh.hash(), fh.kind());
-        let result = self.parse_cache.acquire(key.clone(), fh);
+        let file = self.parse_cache.acquire(key.clone(), fh);
 
         // Go: a.filesMu.Lock() / Unlock() (PORT: no lock).
         self.files.borrow_mut().push(key);
 
-        result.file.root
+        file.root
     }
 
     // Go: project/autoimport.go:164 Dispose

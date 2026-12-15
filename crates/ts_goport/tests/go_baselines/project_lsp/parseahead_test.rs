@@ -2,7 +2,7 @@
 //! parse workers of the port's program loads parse queued files ahead of
 //! the loader. A project that a snapshot clone makes again gets its files
 //! from the parse cache, so its load starts no worker parse
-//! (`CompilerHost::cached_source_file_refs`): the loader would not take
+//! (`CompilerHost::cached_source_files`): the loader would not take
 //! them (projsearch1b, hono's tsconfig.spec.json).
 //!
 //! The workers read the OS file system, so each test writes a project to a

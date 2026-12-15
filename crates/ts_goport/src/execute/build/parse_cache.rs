@@ -53,7 +53,7 @@ impl<K: Clone + Eq + Hash, V: Clone> ParseCache<K, V> {
     }
 
     /// Calls `f` with each key that has a stored value, and the value.
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`).
+    // PORT: not in Go (see `CompilerHost::cached_source_files`).
     pub fn for_each_stored(&self, mut f: impl FnMut(&K, &V)) {
         for (key, value) in self.entries.borrow().iter() {
             if let Some(value) = value {
