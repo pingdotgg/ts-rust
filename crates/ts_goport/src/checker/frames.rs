@@ -33,7 +33,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Instantiations, Table};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -271,11 +271,6 @@ macro_rules! fact_maps {
 }
 
 fact_maps! {
-    /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
-    /// `ConditionalRoot.instantiations` of each target, by
-    /// `instantiation_key`.
-    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>,
-        |key| hash_code(Kind::Instantiation, key);
     /// Go `cachedTypes`.
     CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
         |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
@@ -422,6 +417,42 @@ impl Slot for Members {
     #[inline(always)]
     fn code(self) -> u64 {
         object_code(Kind::Members, self.0.bits())
+    }
+}
+
+/// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
+/// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
+/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instantiation(pub CacheHashKey, pub u8);
+
+impl Slot for Instantiation {
+    type Value = TypeId;
+    #[inline(always)]
+    fn load(self, c: &Checker) -> Option<TypeId> {
+        Some(c.frames.instantiations.get(self.0)?.0)
+    }
+    #[inline(always)]
+    fn store(self, c: &mut Checker, value: TypeId) {
+        let _ = (c.frames.instantiations).insert(&c.heap, self.0, self.1, value);
+    }
+    fn write(self, c: &Checker, value: TypeId) -> Option<Write<'static>> {
+        let fact = (c.frames.instantiations).fact(&c.heap, self.0, self.1)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, c: &mut Checker, value: TypeId) {
+        (c.frames.instantiations).insert_own(self.0, self.1, value);
+    }
+    fn publish(self, c: &mut Checker, value: TypeId) -> TypeId {
+        (c.frames.instantiations).insert(&c.heap, self.0, self.1, value)
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::Instantiation(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        hash_code(Kind::Instantiation, self.0)
     }
 }
 
@@ -734,6 +765,7 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
+    instantiations: Instantiations,
 }
 
 /// A computation between `begin` and `end`.
@@ -755,6 +787,7 @@ impl Frames {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
             maps: Maps::new(on),
+            instantiations: Instantiations::new(on),
         }
     }
 
@@ -763,6 +796,7 @@ impl Frames {
     pub(super) fn share(&self) -> Self {
         Self {
             maps: self.maps.share(),
+            instantiations: self.instantiations.share(),
             ..Self::new(self.values.is_on())
         }
     }
@@ -1086,6 +1120,23 @@ impl Checker {
         } else {
             0
         })
+    }
+
+    /// The type of an instantiation, or nil, and the depth of its evaluation.
+    #[inline]
+    pub(super) fn get_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
+        match self.frames.instantiations.get(key) {
+            Some(known) if known.0.is_some() => known,
+            _ => {
+                let slot = Instantiation(key, 0);
+                let t = self.get_private(slot);
+                let depth = match self.frames.values.place(slot.code()) {
+                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    _ => 0,
+                };
+                (t, depth)
+            }
+        }
     }
 
     /// Gives a fact its value, and gives back the value that the slot has

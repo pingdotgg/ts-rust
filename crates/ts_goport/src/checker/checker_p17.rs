@@ -21,11 +21,6 @@ use crate::frontend::core_nodemodules::is_node_core_module;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
-/// `CachedTypeKind::SYNTHETIC_TYPE` for the imports in ES module syntax. Only
-/// in a store.
-const SYNTHETIC_TYPE_FOR_ES_IMPORT: CachedTypeKind =
-    CachedTypeKind(CachedTypeKind::SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING.0 + 1);
-
 // PORT: Go compares `*diagnostics.Message` pointers. A nil message is `None`.
 fn message_is_p17(message: Option<&'static Message>, target: &'static Message) -> bool {
     message.is_some_and(|m| std::ptr::eq(m, target))
@@ -596,7 +591,7 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             }
 
@@ -885,7 +880,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::File_0_is_not_a_module,
-                    args![rm.resolved_file_name],
+                    args![&rm.resolved_file_name],
                 );
             }
             return SymbolId::NIL;
@@ -918,7 +913,7 @@ impl Checker {
                 self.error(
                     error_node,
                     diag::Invalid_module_name_in_augmentation_Module_0_resolves_to_an_untyped_module_at_1_which_cannot_be_augmented,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             } else {
                 self.error_on_implicit_any_module(
@@ -942,7 +937,7 @@ impl Checker {
                     self.error(
                         error_node,
                         diag::Output_file_0_has_not_been_built_from_source_file_1,
-                        args![redirect.output_dts, rm.resolved_file_name],
+                        args![&redirect.output_dts, &rm.resolved_file_name],
                     );
                     return SymbolId::NIL;
                 }
@@ -954,7 +949,7 @@ impl Checker {
                 self.error(
                     error_node,
                     resolution_diagnostic,
-                    args![module_reference, rm.resolved_file_name],
+                    args![module_reference, &rm.resolved_file_name],
                 );
             } else {
                 let is_extensionless_relative_path_import =
@@ -1231,7 +1226,7 @@ impl Checker {
                 error_info,
                 error_node,
                 diag::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type,
-                args![module_reference, resolved_module.resolved_file_name],
+                args![module_reference, &resolved_module.resolved_file_name],
             ),
         );
     }
@@ -1538,35 +1533,38 @@ impl Checker {
         module_specifier: Node,
     ) -> TypeId {
         if t.is_some() && !self.is_error_type(t) {
-            let mut kind = CachedTypeKind::SYNTHETIC_TYPE;
-            if self.has_frames() {
-                // The first importer decides in Go, but in a store it can be
-                // any thread. `can_have_synthetic_default` asks for no more
-                // of the importer than this.
-                let mode = self.get_emit_syntax_for_module_specifier_expression(module_specifier);
-                if mode == ModuleKind::ES_NEXT {
-                    kind = SYNTHETIC_TYPE_FOR_ES_IMPORT;
-                }
-            }
-            let slot = CachedType(CachedTypeKey { kind, type_id: t });
+            let shared = self.shared_rules.creators;
+            let slot = CachedType(CachedTypeKey {
+                kind: CachedTypeKind::SYNTHETIC_TYPE,
+                type_id: t,
+            });
             let cached = self.get(slot);
-            if cached.is_some() {
+            if cached.is_some() && !shared {
                 return cached;
             }
-            let frame = self.begin();
             let file = original_symbol
                 .declarations()
                 .iter()
                 .copied()
                 .find(|d| is_source_file(*d))
                 .unwrap_or_default();
-            // The first importer decides, as in Go.
             let has_synthetic_default = self.can_have_synthetic_default(
                 file,
                 original_symbol,
                 false, /*dontResolveAlias*/
                 module_specifier,
             );
+            if shared {
+                // So the cache has only types with a default, for each asker.
+                self.ask_import_default(t, has_synthetic_default, module_specifier);
+                if !has_synthetic_default {
+                    return t;
+                }
+                if cached.is_some() {
+                    return cached;
+                }
+            }
+            let frame = self.begin();
             let synthetic_type;
             if has_synthetic_default {
                 let anonymous_symbol =

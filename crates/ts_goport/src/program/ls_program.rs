@@ -1067,6 +1067,7 @@ struct PendingSplit {
     files: Arc<Vec<Arc<SourceFile>>>,
     checker_count: usize,
     split: std::thread::JoinHandle<CheckerSplit>,
+    threads: Threads,
 }
 
 thread_local! {
@@ -1127,6 +1128,7 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         files,
         checker_count,
         split,
+        threads: Threads::default(),
     };
     PENDING_SPLIT.with(|slot| *slot.borrow_mut() = Some(pending));
 }

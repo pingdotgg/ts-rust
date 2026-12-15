@@ -572,7 +572,7 @@ impl Checker {
                         self.error(
                             declaration.name(),
                             diag::All_declarations_of_0_must_have_identical_constraints,
-                            args![name],
+                            args![&name],
                         );
                     }
                 }
