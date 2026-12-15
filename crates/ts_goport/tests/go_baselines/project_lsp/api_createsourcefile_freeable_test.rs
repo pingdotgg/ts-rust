@@ -71,7 +71,7 @@ fn setup() -> (Rc<project::Session>, Rc<api::Session>) {
 }
 
 /// The bytes of an encoded source file answer.
-fn encoded_bytes(answer: Option<Box<dyn AnyValue>>) -> Vec<u8> {
+fn encoded_bytes(answer: Option<AnyValue>) -> Vec<u8> {
     let answer = answer.expect("an encoded source file");
     if let Some(RawBinary(data)) = answer.downcast_ref::<RawBinary>() {
         return data.clone();
