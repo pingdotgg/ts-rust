@@ -114,11 +114,13 @@ mod region {
         16 << 30
     };
 
-    /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
+    /// Linux: 1.5 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
     /// 32-bit displacement holds it, so it costs no instruction on x86-64.
+    /// The start must be free: `rr` has a page at 1.75 GiB, and valgrind has
+    /// its code at 1.375 GiB.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub const BASE: usize = 7 << 28;
+    pub const BASE: usize = 3 << 29;
     /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
     /// mapped files at a random place in the first TiB, and images near 128
     /// TiB. Without a bit that a handle also has, the compiler takes more
