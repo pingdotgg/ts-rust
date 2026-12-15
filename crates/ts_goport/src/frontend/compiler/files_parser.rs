@@ -166,17 +166,12 @@ impl ParseTask {
             self.take_worker_load(loader, load);
             return;
         }
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "findSourceFile",
-                vec![(
-                    "fileName",
-                    self.normalized_file_path.as_str().to_string().into(),
-                )],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "findSourceFile",
+            &[("fileName", self.normalized_file_path.as_str())],
+            false,
+        );
         let redirect = loader
             .project_reference_file_mapper
             .borrow()
@@ -330,14 +325,12 @@ impl ParseTask {
 
     // Go: filesparser.go:254 (*parseTask).loadAutomaticTypeDirectives
     pub fn load_automatic_type_directives(&mut self, loader: &FileLoader) {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "processTypeReferences",
-                Vec::new(),
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "processTypeReferences",
+            &[],
+            false,
+        );
         let (to_parse_type_refs, type_resolutions_in_file, type_resolutions_trace, p_diagnostics) =
             loader.resolve_automatic_type_directives(&self.normalized_file_path);
         self.type_resolutions_in_file = type_resolutions_in_file;

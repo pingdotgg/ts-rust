@@ -128,6 +128,20 @@ struct TracingState {
     flush_err: Option<String>,
 }
 
+/// `Tracing::push` in the session of the process, for an event whose
+/// arguments are text. Without a session it does nothing.
+pub fn push(
+    phase: Phase,
+    name: &'static str,
+    args: &[(&'static str, &str)],
+    separate_begin_and_end: bool,
+) -> Option<Pop> {
+    let tracing = get()?;
+    let text_arg = |&(key, text): &(_, &str)| (key, Arg::from(text.to_string()));
+    let args = args.iter().map(text_arg).collect();
+    Some(tracing.push(phase, name, args, separate_begin_and_end))
+}
+
 // Go: tracing/tracing.go:137 Phase
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {

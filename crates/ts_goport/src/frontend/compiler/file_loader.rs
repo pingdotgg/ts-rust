@@ -1170,14 +1170,12 @@ impl FileLoader {
 
     // Go: fileloader.go:413 (*fileLoader).parseSourceFile
     pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Parse,
-                "createSourceFile",
-                vec![("path", t.normalized_file_path.as_str().to_string().into())],
-                true,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Parse,
+            "createSourceFile",
+            &[("path", t.normalized_file_path.as_str())],
+            true,
+        );
         let options = self
             .project_reference_file_mapper
             .borrow()
@@ -1633,14 +1631,12 @@ impl FileLoader {
         if file.type_reference_directives.is_empty() {
             return;
         }
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveTypeReferenceDirectiveNamesWorker",
-                vec![("containingFileName", file.file_name().to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveTypeReferenceDirectiveNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut type_resolutions_in_file: ModeAwareCache<Rc<ResolvedTypeReferenceDirective>> =
@@ -1723,24 +1719,16 @@ impl FileLoader {
 
     // Go: fileloader.go:826 (*fileLoader).resolveImportsAndModuleAugmentations
     pub(crate) fn resolve_imports_and_module_augmentations(&self, t: &mut ParseTask) {
-        let _trace = crate::tracing::get().map(|tr| {
-            let containing_file_name = t
-                .file
-                .as_ref()
-                .expect("resolveImportsAndModuleAugmentations runs on a parsed file")
-                .file_name()
-                .to_string();
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveModuleNamesWorker",
-                vec![("containingFileName", containing_file_name.into())],
-                false,
-            )
-        });
         let file = t
             .file
             .clone()
             .expect("resolveImportsAndModuleAugmentations runs on a parsed file");
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveModuleNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut module_names: Vec<Node> =
@@ -2045,14 +2033,12 @@ impl FileLoader {
         library_name: &str,
         resolve_from: &str,
     ) -> (Arc<ResolvedModule>, Vec<DiagAndArgs>) {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveLibrary",
-                vec![("resolveFrom", resolve_from.to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveLibrary",
+            &[("resolveFrom", resolve_from)],
+            false,
+        );
         let (resolved, trace, err) = self.resolver().resolve_module_name(
             library_name,
             resolve_from,

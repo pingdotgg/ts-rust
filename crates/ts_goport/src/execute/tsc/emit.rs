@@ -13,6 +13,7 @@ use crate::diagnostics_loc::message_localize;
 use crate::emitter::program_emit::{EmitOptions, EmitResult, WriteFile, emit};
 use crate::frontend::tsoptions::ParsedCommandLine;
 use crate::locale::Locale;
+use crate::tracing;
 
 use super::compile::{CompileAndEmitResult, CompileTimes, ExitStatus, System, Writer, write_str};
 use super::diagnostics::{DiagnosticReporter, DiagnosticsReporter};
@@ -196,28 +197,14 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
             // Options diagnostics include global diagnostics (even though we collect them separately),
             // and global diagnostics create checkers, which then bind all of the files. Do this binding
             // early so we can track the time.
-            let _trace = crate::tracing::get().map(|tr| {
-                tr.push(
-                    crate::tracing::Phase::Bind,
-                    "bindSourceFiles",
-                    Vec::new(),
-                    true,
-                )
-            });
+            let _trace = tracing::push(tracing::Phase::Bind, "bindSourceFiles", &[], true);
             let bind_start = input.sys.now();
             let diags = program_like.get_bind_diagnostics(file);
             times.borrow_mut().bind_time = since(input.sys, bind_start);
             diags
         },
         &mut |file| {
-            let _trace = crate::tracing::get().map(|tr| {
-                tr.push(
-                    crate::tracing::Phase::Check,
-                    "checkSourceFiles",
-                    Vec::new(),
-                    true,
-                )
-            });
+            let _trace = tracing::push(tracing::Phase::Check, "checkSourceFiles", &[], true);
             let check_start = input.sys.now();
             let diags = program_like.get_semantic_diagnostics(file);
             times.borrow_mut().check_time = since(input.sys, check_start);

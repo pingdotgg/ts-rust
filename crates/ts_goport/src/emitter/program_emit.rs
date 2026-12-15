@@ -536,7 +536,7 @@ fn early_emit_enabled() -> bool {
 /// Go `tr.Push(tracing.PhaseEmit, "emit", nil, true)` at the start of
 /// `Program.Emit`. The event ends when the returned value drops.
 fn trace_emit() -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| tr.push(crate::tracing::Phase::Emit, "emit", Vec::new(), true))
+    crate::tracing::push(crate::tracing::Phase::Emit, "emit", &[], true)
 }
 
 /// Runs `job(file)` for each file on the file's checker thread and returns
