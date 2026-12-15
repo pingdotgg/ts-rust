@@ -10,7 +10,7 @@ use crate::prelude::*;
 
 goport_cell::heap_struct! {
     // Go: checker/jsx.go:34 JsxElementLinks
-    pub struct JsxElementLinks: (24 + size_of::<Node>()) {
+    pub struct JsxElementLinks: (28) {
         jsx_flags, set_jsx_flags: JsxFlags = 8; // Flags for the JSX element
         resolved_jsx_element_attributes_type, set_resolved_jsx_element_attributes_type: TypeId = 12; // Resolved element attributes type of a JSX opening-like element
         jsx_namespace, set_jsx_namespace: SymbolId = 16; // Resolved JSX namespace symbol for this node

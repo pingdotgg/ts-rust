@@ -429,7 +429,7 @@ heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
     /// made: other checkers read it.
-    pub struct SymbolId: (56 + size_of::<Node>()) [
+    pub struct SymbolId: (60) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = 32;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.

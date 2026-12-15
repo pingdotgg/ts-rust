@@ -102,7 +102,7 @@ heap_struct! {
     // Links for alias symbols
 
     // Go: checker/types.go:264 AliasSymbolLinks
-    pub struct AliasSymbolLinks: (16 + size_of::<Node>()) {
+    pub struct AliasSymbolLinks: (20) {
         referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
         immediate_target, set_immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target, set_alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
@@ -119,7 +119,7 @@ heap_struct! {
     }
 
     /// PORT: a value of `typeOnlyExportStarMap`.
-    pub struct StarExport: (size_of::<Node>()) {
+    pub struct StarExport: (4) {
         declaration, set_declaration: Node = 0;
     }
 
@@ -140,9 +140,9 @@ heap_struct! {
     // Links for export type symbols
 
     // Go: checker/types.go:293 ExportTypeLinks
-    pub struct ExportTypeLinks: (16 + size_of::<Node>()) {
+    pub struct ExportTypeLinks: (16) {
         target, set_target: SymbolId = 8; // Target symbol
-        originating_import, set_originating_import: Node = 16; // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
+        originating_import, set_originating_import: Node = 12; // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
     }
 
     // Links for type aliases

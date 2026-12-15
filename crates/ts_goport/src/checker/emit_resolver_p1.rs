@@ -33,7 +33,7 @@ use std::rc::Weak;
 goport_cell::heap_struct! {
     // Go: checker/emitresolver.go:20 JSXLinks
     /// Links for jsx.
-    pub struct JSXLinks: (8 + size_of::<Node>()) {
+    pub struct JSXLinks: (12) {
         import_ref, set_import_ref: Node = 8;
     }
 }
