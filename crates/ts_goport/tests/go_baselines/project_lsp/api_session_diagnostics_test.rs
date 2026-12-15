@@ -202,7 +202,7 @@ impl Api {
     /// The number of diagnostics that B's API checker stores.
     fn b_diagnostic_count(&self, snapshot: SnapshotID) -> i32 {
         let setup = nil_error(self.session.setup_checker(&self.ctx, snapshot, &self.b));
-        setup.checker.borrow().diagnostics.count
+        setup.checker.borrow().job.diagnostics.count
     }
 
     fn close(self) {
