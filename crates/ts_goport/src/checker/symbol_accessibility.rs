@@ -606,6 +606,15 @@ impl Checker {
         if quick.is_some() && self.get_symbol_if_same_reference(quick, symbol).is_some() {
             return quick;
         }
+        // PERF: Go searches all exports on each call. The declaration emit
+        // asks the same for each name that it prints. After the first search
+        // only a merge changes the answer.
+        let (key, version) = ((exports, symbol), self.merge_version);
+        if let Some(&(searched_at, alias)) = self.aliases_in_exports.get(&key)
+            && searched_at == version
+        {
+            return alias;
+        }
         let mut candidates = Vec::new();
         for exported in exports.values() {
             if self
@@ -615,11 +624,13 @@ impl Checker {
                 candidates.push(exported);
             }
         }
-        if !candidates.is_empty() {
-            self.sort_symbols(&mut candidates); // _must_ sort exports for stable results - symbol table is randomly iterated
-            return candidates[0];
+        self.sort_symbols(&mut candidates); // _must_ sort exports for stable results - symbol table is randomly iterated
+        let alias = candidates.first().copied().unwrap_or_default();
+        // While a type resolution runs, an alias can have no target yet.
+        if self.type_resolutions.is_empty() {
+            self.aliases_in_exports.insert(key, (version, alias));
         }
-        SymbolId::NIL
+        alias
     }
 
     // Go: checker/symbolaccessibility.go:435 getAccessibleSymbolChain

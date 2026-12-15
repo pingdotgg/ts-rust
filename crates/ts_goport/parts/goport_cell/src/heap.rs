@@ -5,7 +5,7 @@
 //! is a constant, so a field read of a handle is one machine instruction on
 //! x86-64 (`mov eax, [h*8 + BASE + offset]`): no registry, no chunk table and
 //! no bounds check. Handles are half the size of a pointer. On wasm32 a
-//! handle is the distance in bytes from the nil page, which is a static.
+//! handle is the address less 8, and a field read is one `i32.load`.
 //!
 //! Why the field functions are safe to call with any handle:
 //! - every chunk that a `Bump` ever gave out is mapped readable and writable,
@@ -17,8 +17,8 @@
 //! - handle 0 is a part of the region of its own (`NIL_BYTES`), which can only
 //!   be read. A write through it stops the process with the text of Go's nil
 //!   dereference (`check_nil_write`). wasm32 has no such memory: there the
-//!   write changes what all later reads of nil give. Debug builds test each
-//!   write;
+//!   write changes what all later reads of nil give, and the run ends with an
+//!   error (`nil_is_zero`). Debug builds test each write;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
 //!   the data of another object. That is a logic error. But a write through
@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 /// Each object starts at a multiple of this many bytes.
 pub const ALIGN: usize = 8;
 /// log2 of the bytes of one handle unit: `ALIGN`, so that 32 bits reach 32
-/// GiB. On a 32-bit target a handle is a distance in bytes.
+/// GiB. On a 32-bit target a handle counts bytes.
 #[cfg(target_pointer_width = "64")]
 const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
@@ -104,14 +104,23 @@ pub const fn after(h: u32, bytes: usize) -> u32 {
 /// The address of a handle.
 #[inline(always)]
 fn address(h: u32) -> usize {
-    region::base().wrapping_add((h as usize) << UNIT_SHIFT)
+    region::base() + ((h as usize) << UNIT_SHIFT)
 }
 
-/// The handle of an address. On a 32-bit target it can wrap: the statics
-/// have no order.
+/// True while nil and `EMPTY` read as zeros. On wasm they are at the far end
+/// of the stack: a stack that is full to its last KB writes over them, and
+/// the run goes on with garbage in nil.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn nil_is_zero() -> bool {
+    (0..1024).step_by(4).all(|at| raw::load32(NIL, at) == 0)
+}
+
+/// The handle of an address.
 #[cfg(not(target_pointer_width = "64"))]
+#[inline(always)]
 pub(crate) fn handle<T>(at: *const T) -> u32 {
-    at.expose_provenance().wrapping_sub(region::base()) as u32
+    (at.expose_provenance() - region::base()) as u32
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
@@ -213,20 +222,15 @@ mod region {
 }
 
 // wasm32 and other 32-bit targets: the region is a set of blocks of the
-// global allocator (`take_pages`), and the base is the nil page.
+// global allocator (`take_pages`). The nil page is the unused end of the
+// stack, which is first in the memory of the module: zeros. The base is not
+// 0: nil would be a null pointer, and LLVM removes code that reads one
+// (`List::NIL.all()`).
 #[cfg(not(target_pointer_width = "64"))]
 mod region {
-    use super::{AtomicU64, PAGE};
-
-    #[repr(align(4096))]
-    struct NilPage([AtomicU64; PAGE / 8]);
-
-    /// A read of the address 0 is undefined behavior, also on wasm32.
-    static NIL_PAGE: NilPage = NilPage([const { AtomicU64::new(0) }; PAGE / 8]);
-
     #[inline(always)]
     pub fn base() -> usize {
-        NIL_PAGE.0.as_ptr().expose_provenance()
+        super::ALIGN
     }
 }
 
@@ -336,8 +340,7 @@ pub(crate) fn check_nil_write(address: usize) {
 }
 
 /// Maps the region and its nil object. It runs before `main` (`INIT`), so a
-/// nil handle can be read at any time. A 32-bit target needs no start: the
-/// nil page is a static.
+/// nil handle can be read at any time. A 32-bit target needs no start.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     #[cfg(target_os = "linux")]
@@ -833,6 +836,13 @@ pub mod raw {
         at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
+    /// Clears `bits` in a word of `or32`.
+    #[inline(always)]
+    pub fn clear32(h: u32, offset: usize, bits: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).fetch_and(!bits, Ordering::Release);
+    }
+
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
     /// handle after it wrote them, and nothing writes them again.
     #[inline(always)]
@@ -906,6 +916,7 @@ pub mod raw {
 // ── Bump allocation ───────────────────────────────────────────────────
 
 /// The start of a chunk: the handle of the chunk before it, and its pages.
+/// On a 32-bit target only a handle after it is in the page `h / PAGE_UNITS`.
 const HEAD: u32 = units(8);
 
 fn chunk_end(chunk: u32) -> u32 {
@@ -1029,7 +1040,7 @@ impl Bump {
             let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
             let chunk = take_pages(pages);
             if self.owner != 0 {
-                set_owner(chunk / PAGE_UNITS, pages, self.owner);
+                set_owner((chunk + HEAD) / PAGE_UNITS, pages, self.owner);
             }
             raw::store32(chunk, 4, pages);
             self.pages.set(self.pages.get() + pages);
@@ -1267,7 +1278,7 @@ impl Drop for Pages {
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
             if self.owner != 0 {
-                set_owner(chunk / PAGE_UNITS, pages, 0);
+                set_owner((chunk + HEAD) / PAGE_UNITS, pages, 0);
             }
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]

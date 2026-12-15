@@ -628,6 +628,13 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// PERF: not in Go. False while the start of the checker fills the globals,
+    /// and after a later merge: then a name can get another symbol. An answer
+    /// about names is kept and used only while this is true.
+    pub(crate) fn names_are_final(&self) -> bool {
+        self.merge_version == self.merges_at_start
+    }
+
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
@@ -1613,7 +1620,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 name,
                 diag::X_0_has_no_exported_member_named_1_Did_you_mean_2,
-                args![module_name, declaration_name, suggestion_name],
+                args![module_name, declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {
