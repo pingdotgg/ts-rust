@@ -221,7 +221,7 @@ slot_kinds! {
     IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
-    Members ReducedIntersection GenericKind UnknownLikeUnion NotGeneric
+    Members ReducedIntersection GenericKind UnknownLikeUnion
     // Of a symbol.
     Discriminant
     // Of a node.
@@ -499,31 +499,6 @@ impl Slot for Instantiation {
     #[inline(always)]
     fn code(self) -> u64 {
         hash_code(Kind::Instantiation, self.0)
-    }
-}
-
-/// PERF: no Go field. `is_generic_mapped_type` is false (fast mode). The value
-/// is the type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotGeneric(pub TypeId);
-
-impl Slot for NotGeneric {
-    type Value = TypeId;
-    #[inline(always)]
-    fn load(self, _: &Checker) -> Option<TypeId> {
-        self.0.known_not_generic().then_some(self.0)
-    }
-    fn store(self, c: &mut Checker, value: TypeId) {
-        self.0
-            .put_known_not_generic(value.is_some(), c.has_frames());
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::NotGeneric(self)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::NotGeneric, self.0.bits())
     }
 }
 

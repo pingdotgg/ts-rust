@@ -106,9 +106,6 @@ tables! {
     tuple_types: CacheKeyMap<TypeId>,
     union_types: CacheKeyMap<TypeId>,
     pattern_for_type: FxHashMap<TypeId, Node>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    jsx_intrinsic_signatures: FxHashMap<JsxIntrinsicKey, SignatureId>,
     /// `UnionProperty`. Only in a store: else each union has its own caches.
     union_properties: FxHashMap<UnionProperty, SymbolId>,
 }

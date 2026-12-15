@@ -135,6 +135,15 @@ impl Checker {
         self.lazy_touches() + self.unfinished_reads()
     }
 
+    /// Moves when a value that the running computation has read can be another
+    /// one now, for a result that is used again while other work runs. In exact
+    /// mode a value was replaced (`lazy::changes`). In a store only an
+    /// unfinished value can be replaced, so this moves when one is read.
+    #[inline]
+    pub(crate) fn changes(&self) -> u64 {
+        lazy::changes() + self.unfinished_reads()
+    }
+
     /// True while a member table or another result can be seen that is not the
     /// last one.
     pub(crate) fn shows_part(&self) -> bool {
