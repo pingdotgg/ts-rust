@@ -423,62 +423,88 @@ impl Slot for UnionProperty {
     }
 }
 
+/// Values that are words of flags.
+macro_rules! flag_words {
+    ($($flags:ident)*) => {$(
+        impl Word for $flags {
+            #[inline(always)]
+            fn to_bits(self) -> u32 {
+                self.0
+            }
+            #[inline(always)]
+            fn from_bits(bits: u32) -> Self {
+                Self(bits)
+            }
+        }
+    )*};
+}
+
+flag_words! { ObjectFlags CheckFlags NodeCheckFlags RelationComparisonResult }
+
 /// An object with a word of flags.
 trait Flagged: Copy {
-    fn load_flags(self, c: &Checker) -> u32;
-    fn or_flags(self, c: &mut Checker, flags: u32);
+    type Flags;
+    fn load_flags(self, c: &Checker) -> Self::Flags;
+    fn or_flags(self, c: &mut Checker, flags: Self::Flags);
 }
 
 impl Flagged for TypeId {
+    type Flags = ObjectFlags;
     #[inline(always)]
-    fn load_flags(self, _: &Checker) -> u32 {
-        self.object_flags().0
+    fn load_flags(self, _: &Checker) -> ObjectFlags {
+        self.object_flags()
     }
     #[inline(always)]
-    fn or_flags(self, _: &mut Checker, flags: u32) {
-        self.set_object_flags(self.object_flags() | ObjectFlags(flags));
+    fn or_flags(self, _: &mut Checker, flags: ObjectFlags) {
+        self.set_object_flags(self.object_flags() | flags);
     }
 }
 
 impl Flagged for SymbolId {
+    type Flags = CheckFlags;
     #[inline(always)]
-    fn load_flags(self, _: &Checker) -> u32 {
-        self.check_flags().0
+    fn load_flags(self, _: &Checker) -> CheckFlags {
+        self.check_flags()
     }
     #[inline(always)]
-    fn or_flags(self, _: &mut Checker, flags: u32) {
-        self.set_check_flags(self.check_flags() | CheckFlags(flags));
+    fn or_flags(self, _: &mut Checker, flags: CheckFlags) {
+        self.set_check_flags(self.check_flags() | flags);
     }
 }
 
 impl Flagged for Node {
+    type Flags = NodeCheckFlags;
     #[inline(always)]
-    fn load_flags(self, c: &Checker) -> u32 {
-        c.find_node_links(self).flags().0
+    fn load_flags(self, c: &Checker) -> NodeCheckFlags {
+        c.find_node_links(self).flags()
     }
     #[inline(always)]
-    fn or_flags(self, c: &mut Checker, flags: u32) {
-        c.add_node_check_flags(self, NodeCheckFlags(flags));
+    fn or_flags(self, c: &mut Checker, flags: NodeCheckFlags) {
+        c.add_node_check_flags(self, flags);
     }
 }
 
-/// Facts that are some bits of a word of flags. The value is these bits. One
-/// of them says that the fact is known.
+/// Facts that are some bits of a word of flags. The value is these bits. The
+/// first of them says that the fact is known.
 macro_rules! bit_slots {
-    ($($(#[$doc:meta])* $kind:ident($key:ty) = $flags:ident $first:ident $(| $more:ident)*;)*) => {$(
+    ($($(#[$doc:meta])* $kind:ident($key:ty) = $flags:ident $known:ident $(| $more:ident)*;)*) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $kind(pub $key);
 
+        impl $kind {
+            const BITS: $flags = $flags($flags::$known.0 $(| $flags::$more.0)*);
+        }
+
         impl Slot for $kind {
-            type Value = u32;
+            type Value = $flags;
             #[inline(always)]
-            fn load(self, c: &Checker) -> Option<u32> {
-                const BITS: u32 = $flags::$first.0 $(| $flags::$more.0)*;
-                Some(self.0.load_flags(c) & BITS)
+            fn load(self, c: &Checker) -> Option<$flags> {
+                Some(self.0.load_flags(c) & Self::BITS)
             }
             #[inline(always)]
-            fn store(self, c: &mut Checker, value: u32) -> u32 {
+            fn store(self, c: &mut Checker, value: $flags) -> $flags {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.0.or_flags(c, value);
                 value
             }
@@ -548,17 +574,6 @@ node_slots! {
     NodeSignature -> SignatureId, node_signatures;
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`.
     NodeSymbol -> SymbolId, node_symbols;
-}
-
-impl Word for RelationComparisonResult {
-    #[inline(always)]
-    fn to_bits(self) -> u32 {
-        self.0
-    }
-    #[inline(always)]
-    fn from_bits(bits: u32) -> Self {
-        Self(bits)
-    }
 }
 
 /// Go `relation.get(key)`: the result of a comparison.

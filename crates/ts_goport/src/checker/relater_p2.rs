@@ -434,8 +434,8 @@ impl Checker {
             {
                 let slot = Discriminant(prop);
                 let mut known = self.get(slot);
-                if known == 0 {
-                    known = CheckFlags::IS_DISCRIMINANT_COMPUTED.0;
+                if known == CheckFlags::NONE {
+                    known = CheckFlags::IS_DISCRIMINANT_COMPUTED;
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
@@ -444,14 +444,14 @@ impl Checker {
                         self.set_unfinished(slot, known);
                         let prop_type = self.get_type_of_symbol(prop);
                         if !self.is_generic_type(prop_type) {
-                            known |= CheckFlags::IS_DISCRIMINANT.0;
+                            known |= CheckFlags::IS_DISCRIMINANT;
                         }
                         known = self.finish(frame, slot, known);
                     } else {
                         known = self.set_final(slot, known);
                     }
                 }
-                return known & CheckFlags::IS_DISCRIMINANT.0 != 0;
+                return known.intersects(CheckFlags::IS_DISCRIMINANT);
             }
         }
         false

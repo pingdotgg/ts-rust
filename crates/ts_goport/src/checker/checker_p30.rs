@@ -1374,16 +1374,16 @@ impl Checker {
             return false;
         }
         let mut flags = self.get(UnknownLikeUnion(t));
-        if flags == 0 {
+        if flags == ObjectFlags::NONE {
             flags = self.compute_is_unknown_like_union_type(t);
         }
-        flags & ObjectFlags::IS_UNKNOWN_LIKE_UNION.0 != 0
+        flags.intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION)
     }
 
     #[inline(never)]
-    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) -> u32 {
+    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) -> ObjectFlags {
         let slot = UnknownLikeUnion(t);
-        let mut flags = ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED.0;
+        let mut flags = ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED;
         let types = t.types();
         if !(types.len() >= 3
             && types[0].flags().intersects(TypeFlags::UNDEFINED)
@@ -1397,7 +1397,7 @@ impl Checker {
             .into_iter()
             .any(|t| self.is_empty_anonymous_object_type(t))
         {
-            flags |= ObjectFlags::IS_UNKNOWN_LIKE_UNION.0;
+            flags |= ObjectFlags::IS_UNKNOWN_LIKE_UNION;
         }
         self.finish(frame, slot, flags)
     }

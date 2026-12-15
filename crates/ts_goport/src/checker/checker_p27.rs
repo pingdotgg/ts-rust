@@ -1192,8 +1192,8 @@ impl Checker {
         let mut combined_flags = ObjectFlags::NONE;
         let flags = t.flags();
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION) {
-            let known = self.get(GenericKind(t));
-            if known == 0 {
+            let mut known = self.get(GenericKind(t));
+            if known == ObjectFlags::NONE {
                 let frame = self.begin();
                 if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
                     for u in t.types() {
@@ -1204,11 +1204,10 @@ impl Checker {
                     combined_flags = self.get_generic_object_flags(d.base_type())
                         | self.get_generic_object_flags(d.constraint());
                 }
-                let known = ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
-                let known = self.finish(frame, GenericKind(t), known.0);
-                return ObjectFlags(known) & ObjectFlags::IS_GENERIC_TYPE;
+                known = ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
+                known = self.finish(frame, GenericKind(t), known);
             }
-            return ObjectFlags(known) & ObjectFlags::IS_GENERIC_TYPE;
+            return known & ObjectFlags::IS_GENERIC_TYPE;
         }
         if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
             || self.is_generic_mapped_type(t)

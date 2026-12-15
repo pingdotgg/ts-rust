@@ -42,7 +42,7 @@ impl Checker {
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
         let slot = InitializerIsUndefined(declaration);
         let mut flags = self.get(slot);
-        if flags == 0 {
+        if flags == NodeCheckFlags::NONE {
             let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Node(declaration),
@@ -61,16 +61,16 @@ impl Checker {
                 return true;
             }
             flags = self.get(slot);
-            if flags == 0 {
-                flags = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED.0;
+            if flags == NodeCheckFlags::NONE {
+                flags = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED;
                 if contains_undefined {
-                    flags |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED.0;
+                    flags |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED;
                 }
                 flags = self.set(slot, flags);
             }
             self.end(frame);
         }
-        flags & NodeCheckFlags::INITIALIZER_IS_UNDEFINED.0 != 0
+        flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 
     // Go: checker/checker.go:11471 isInAmbientOrTypeNode

@@ -318,7 +318,9 @@ impl Checker {
                 self.get(slot.resolved_base_constraint()).is_some()
             }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
-                TypeSystemEntity::Node(n) => self.get(InitializerIsUndefined(n)) != 0,
+                TypeSystemEntity::Node(n) => {
+                    self.get(InitializerIsUndefined(n)) != NodeCheckFlags::NONE
+                }
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
