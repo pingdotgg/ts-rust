@@ -940,7 +940,7 @@ impl Checker {
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
         // (see below). The checkers of a store have one slot.
-        let shared = self.is_fast
+        let shared = self.is_fast()
             && !self.has_frames()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();

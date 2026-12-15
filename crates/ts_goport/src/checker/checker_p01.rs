@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::shared_rules::SharedRules;
+use crate::checker::shared_rules::{RulesOfMode, SharedRules};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
@@ -21,6 +21,7 @@ use goport_cell::list::List;
 use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
+use goport_cell::store_only::StoreOnly;
 use std::sync::Arc;
 
 // Go: checker/checker.go:53 TypeSystemEntity
@@ -595,10 +596,10 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
-    /// The checker is one of fast mode (`crate::fast_mode`).
-    pub is_fast: bool,
+    /// See `Checker::is_fast`.
+    fast: bool,
     /// What takes the place of answers that depend on time (`shared_rules`).
-    pub shared_rules: SharedRules,
+    pub shared_rules: RulesOfMode,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
@@ -750,7 +751,7 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
-            is_fast,
+            fast: is_fast,
             shared_rules: SharedRules::of_mode(is_fast),
             start_type_count: 0,
             import_defaults: Arc::new(if store {
@@ -873,7 +874,7 @@ pub struct Checker {
     /// What the start of this checker found, for the jobs of the files.
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
-    pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
+    pub(crate) foreign_nodes: StoreOnly<Arc<ForeignNodes>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
@@ -1207,15 +1208,22 @@ impl Checker {
 
     pub fn new(checker_index: usize) -> Checker {
         let store = crate::program::uses_store();
-        Self::make(checker_index, store, crate::fast_mode::enabled())
+        Self::first(checker_index, store, crate::fast_mode::enabled())
     }
 
     /// A checker that does what Go does, also in fast mode. It shares nothing.
     pub fn as_go(checker_index: usize) -> Checker {
-        Self::make(checker_index, false, false)
+        Self::first(checker_index, false, false)
     }
 
-    fn make(checker_index: usize, store: bool, is_fast: bool) -> Checker {
+    /// The checker is one of fast mode (`crate::fast_mode`). Never on wasm.
+    #[inline]
+    pub fn is_fast(&self) -> bool {
+        !cfg!(target_family = "wasm") && self.fast
+    }
+
+    /// `store`: more checkers can go on after its start (`Checker::start`).
+    pub(crate) fn first(checker_index: usize, store: bool, is_fast: bool) -> Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();

@@ -58,6 +58,7 @@ use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
+use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
 
 /// The slot of a fact: a field of an object, or a key of a map. Nil means
@@ -948,7 +949,7 @@ impl Kinds {
 fn own_kinds() -> &'static Kinds {
     static KINDS: std::sync::LazyLock<Kinds> = std::sync::LazyLock::new(|| {
         let mut kinds = Kinds::default();
-        let more = std::env::var("GOPORT_STORE_PRIVATE").unwrap_or_default();
+        let more = crate::switch::var("GOPORT_STORE_PRIVATE").unwrap_or_default();
         let more = more.split(',').filter(|name| !name.is_empty());
         PRIVATE_KINDS
             .iter()
@@ -1013,7 +1014,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
-            has_own_kinds: on && (own_kinds().kinds | own_kinds().fields) != 0,
+            has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
         }
@@ -1135,7 +1136,11 @@ impl Checker {
         // Another thread was faster. A computation of the same slot inside of
         // this one can not be the reason (`begin_fact`).
         let winner = self.settled(slot);
-        if winner.to_bits() != 0 && winner.to_bits() != value.to_bits() {
+        if winner.to_bits() != 0 {
+            // Also with an equal value. This computation can have read what
+            // the other one has left, as the types of the parameters of a
+            // lambda, and have errors that are none. And its private values
+            // can refer to an object that it has dropped for the winner.
             return self.lose_running(slot, value, winner);
         }
         if has_value && self.frames.values.is_alone(slot.code()) {
@@ -1297,6 +1302,21 @@ impl Checker {
         std::mem::forget(frame);
         if self.shares() {
             self.end_shared();
+        }
+    }
+
+    /// As `end`, for a computation that has no value for `slot`, because the
+    /// slot has one now. When that is the one of another thread, the
+    /// computation is lost.
+    #[inline]
+    pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) {
+        if self.has_frames()
+            && let known = self.settled(slot)
+            && known.to_bits() != 0
+        {
+            let _ = self.finish(frame, slot, known);
+        } else {
+            self.end(frame);
         }
     }
 
@@ -1771,13 +1791,6 @@ impl Checker {
             self.frames.values.forget(slot.code(), slot.place());
         } else {
             slot.store(self, S::Value::from_bits(0));
-        }
-    }
-
-    /// The fact is computed again.
-    pub(crate) fn forget_private<S: Slot>(&mut self, slot: S) {
-        if self.shares() {
-            self.frames.values.forget(slot.code(), slot.place());
         }
     }
 

@@ -30,7 +30,7 @@ pub struct FileJob {
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors the job has given in all files that are checked.
-    errors: usize,
+    pub(crate) errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
@@ -334,7 +334,7 @@ impl Checker {
 
     /// Leaves `node` to the job of `file`. False when this checker does it.
     pub(crate) fn leave_to_job(&self, file: Node, node: Node) -> bool {
-        let Some(foreign) = &self.foreign_nodes else {
+        let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         if file == self.checking_file {
@@ -352,7 +352,7 @@ impl Checker {
     // So the job, which has all facts of its statements now, finds each node
     // that it did not add itself.
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
-        let Some(foreign) = self.foreign_nodes.clone() else {
+        let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;
         };
         let Some(nodes) = foreign.of(file) else {

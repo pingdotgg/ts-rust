@@ -2943,7 +2943,7 @@ impl RawTableInner {
                 // * Both `src` and `dst` are properly aligned.
                 //
                 // * Both `src` and `dst` point to different region of memory.
-                ptr::copy_nonoverlapping(
+                shared::copy_elem(
                     self.bucket_ptr(full_byte_index, layout.size),
                     new_table.bucket_ptr(new_index, layout.size),
                     layout.size,

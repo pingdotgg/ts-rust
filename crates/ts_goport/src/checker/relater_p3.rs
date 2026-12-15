@@ -937,7 +937,7 @@ impl Checker {
         target: TypeId,
         kind: RelationKind,
     ) -> bool {
-        if self.is_fast {
+        if self.is_fast() {
             return true;
         }
         let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
