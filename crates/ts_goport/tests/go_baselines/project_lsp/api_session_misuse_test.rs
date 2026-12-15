@@ -348,10 +348,10 @@ impl Api {
 
 child_test! {
     // optapifuzz1 D: a type getter on the wrong type kind. A cast to a
-    // concrete struct (`t.data.(*ConditionalType)`, types.go:709-727) panics
-    // with Go's runtime text. A cast to an embedded struct returns nil, and
-    // the caller dereferences it (checker.go:22353 for getTypeArguments).
-    // The port panicked with its own text for both.
+    // concrete struct (`castType`, types.go:820) panics with Go's text. A
+    // cast to an embedded struct returns nil, and the caller dereferences it
+    // (checker.go:22353 for getTypeArguments). The port panicked with its own
+    // text for both.
     fn type_getters_on_the_wrong_type_kind() {
         let api = api_a();
         // The literal type `1` of `a`.
@@ -366,10 +366,7 @@ child_test! {
                 },
             )
         });
-        assert_eq!(
-            text,
-            "interface conversion: checker.TypeData is *checker.LiteralType, not *checker.ConditionalType"
-        );
+        assert_eq!(text, "Invalid type cast");
         let text = go_panic_text(|| {
             api.session.handle_get_type_arguments(
                 &api.ctx,
