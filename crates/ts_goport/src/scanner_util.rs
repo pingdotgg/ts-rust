@@ -16,6 +16,8 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use crate::frontend::scanner::scanner_ls::get_scanner_for_source_file;
+use crate::gostd::strings::equal_fold_runes;
+use crate::gostd::unicode;
 use crate::prelude::*;
 use goport_util::packed;
 
@@ -87,50 +89,6 @@ static CODE_POINT_TABLES: LazyLock<CodePointTables> = LazyLock::new(|| {
 fn unicode_is(table: &[(u32, u32)], ch: char) -> bool {
     let next = table.partition_point(|&(first, _)| first <= ch as u32);
     next > 0 && ch as u32 <= table[next - 1].1
-}
-
-/// Go `unicode.ToLower(ch)` (simple case mapping).
-// PORT: Rust only exposes full case mapping; when it yields several chars
-// (only U+0130) Go's simple mapping equals the first one.
-// PERF: an ASCII char maps with a table-free test; `to_lowercase` looks up
-// the Unicode tables.
-fn unicode_to_lower(ch: char) -> char {
-    if ch.is_ascii() {
-        return ch.to_ascii_lowercase();
-    }
-    ch.to_lowercase().next().unwrap_or(ch)
-}
-
-/// Go `unicode.ToUpper(ch)` (simple case mapping).
-fn unicode_to_upper(ch: char) -> char {
-    let mut upper = ch.to_uppercase();
-    match (upper.next(), upper.next()) {
-        (Some(single), None) => single,
-        _ => ch,
-    }
-}
-
-/// Go `strings.EqualFold(a, b)` on the runes of two strings. Go reads each
-/// invalid byte as U+FFFD (see `go_runes`).
-// PORT: approximates Go simple case folding with single-char lower/upper maps.
-fn equal_fold(a: &[char], b: &[char]) -> bool {
-    let mut left = a.iter().copied();
-    let mut right = b.iter().copied();
-    loop {
-        match (left.next(), right.next()) {
-            (None, None) => return true,
-            (Some(x), Some(y)) => {
-                if x == y
-                    || unicode_to_lower(x) == unicode_to_lower(y)
-                    || unicode_to_upper(x) == unicode_to_upper(y)
-                {
-                    continue;
-                }
-                return false;
-            }
-            _ => return false,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -656,7 +614,9 @@ fn get_spelling_suggestion_unexported<T: Clone + Default, S: AsRef<str>>(
             }
             // Only consider candidates less than 3 characters long when they differ by case.
             // Otherwise, don't bother, since a user would usually notice differences of a 2-character name.
-            if candidate_len < 3 && !equal_fold(&candidate_runes, &rune_name) {
+            if candidate_len < 3
+                && !equal_fold_runes(candidate_runes.iter().copied(), rune_name.iter().copied())
+            {
                 continue;
             }
             let distance =
@@ -723,7 +683,7 @@ fn levenshtein_with_max(
     }
     for i in 1..=s1.len() {
         let c1 = s1[i - 1];
-        let c1_lower = unicode_to_lower(c1);
+        let c1_lower = unicode::to_lower(c1);
         let min_j = ((i as f64 - max_value).ceil() as i64).max(1) as usize;
         let max_j = ((max_value + i as f64).floor() as i64).min(s2.len() as i64);
         let mut col_min = i as f64;
@@ -734,7 +694,7 @@ fn levenshtein_with_max(
         let mut j = min_j as i64;
         while j <= max_j {
             let ju = j as usize;
-            let substitution_distance = if c1_lower == unicode_to_lower(s2[ju - 1]) {
+            let substitution_distance = if c1_lower == unicode::to_lower(s2[ju - 1]) {
                 previous[ju - 1] + 0.1
             } else {
                 previous[ju - 1] + 2.0
@@ -1892,7 +1852,7 @@ mod tests {
     };
     use super::{
         LevenshteinBuffers, get_spelling_suggestion_for_strings,
-        get_spelling_suggestion_with_max_candidate_count, levenshtein_with_max, unicode_to_lower,
+        get_spelling_suggestion_with_max_candidate_count, levenshtein_with_max,
     };
 
     /// Go (WTF-8) bytes of a rune, as Go `EncodeJSStringRune` writes it.
@@ -2405,7 +2365,7 @@ mod tests {
             }
             for j in min_j..=max_j {
                 let substitution_distance =
-                    if unicode_to_lower(s1[i - 1]) == unicode_to_lower(s2[j - 1]) {
+                    if unicode::to_lower(s1[i - 1]) == unicode::to_lower(s2[j - 1]) {
                         previous[j - 1] + 0.1
                     } else {
                         previous[j - 1] + 2.0

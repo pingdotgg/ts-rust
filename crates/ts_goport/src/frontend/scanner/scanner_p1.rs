@@ -1966,7 +1966,7 @@ mod tests {
             let near = [
                 format!("{text}s"),
                 text[..last].to_string(),
-                text.to_uppercase(),
+                text.to_ascii_uppercase(),
                 format!("{}z", &text[..last]),
             ];
             for miss in &near {

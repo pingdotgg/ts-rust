@@ -2,8 +2,7 @@ use crate::ls::lsutil::prelude::*;
 
 use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::stringutil_ls;
-use crate::gostd::norm;
-use crate::gostd::unicode;
+use crate::gostd::{norm, strings, unicode};
 
 // Port of Go `ls/lsutil/organizeimports.go`.
 
@@ -149,8 +148,8 @@ fn compare_organize_imports_unicode_strings(
 
     if accents {
         let cmp = compare_organize_imports_unicode_keys(
-            &strings_to_lower(a),
-            &strings_to_lower(b),
+            &strings::to_lower(a),
+            &strings::to_lower(b),
             numeric,
         );
         if cmp != 0 {
@@ -170,7 +169,7 @@ fn compare_organize_imports_unicode_strings(
 
 // Go: ls/lsutil/organizeimports.go:133 naturalCollationKey
 fn natural_collation_key(s: &str) -> String {
-    strings_to_lower(&remove_diacritics(s))
+    strings::to_lower(&remove_diacritics(s))
 }
 
 // Go: ls/lsutil/organizeimports.go:137 removeDiacritics
@@ -302,13 +301,6 @@ fn compare_organize_imports_case(a: &str, b: &str, case_first: OrganizeImportsCa
     }
 
     a_runes.len().cmp(&b_runes.len()) as i32
-}
-
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`. Rust
-// `str::to_lowercase` uses the full mapping of a newer Unicode and the
-// final-sigma rule, which Go does not.
-fn strings_to_lower(s: &str) -> String {
-    s.chars().map(unicode::to_lower).collect()
 }
 
 // Go: ls/lsutil/organizeimports.go:248 getOrganizeImportsPresetStringComparer

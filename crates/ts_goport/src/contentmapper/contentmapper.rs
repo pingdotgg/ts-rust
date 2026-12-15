@@ -227,7 +227,7 @@ pub fn has_reserved_source_extension(extension: &str) -> bool {
     for extensions in tspath::ALL_SUPPORTED_EXTENSIONS_WITH_JSON {
         for native_extension in *extensions {
             if extension.len() >= native_extension.len()
-                && crate::frontend::vfs::vfsmatch::equal_fold(
+                && crate::gostd::strings::equal_fold(
                     &extension.as_bytes()[extension.len() - native_extension.len()..],
                     native_extension.as_bytes(),
                 )

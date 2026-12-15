@@ -12,7 +12,7 @@
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
-//! `case_ranges.bin` has the case mapping of `src/gostd/unicode_tables.rs` in
+//! `case_tables.bin` has the case mapping of `src/gostd/unicode_tables.rs` in
 //! the same number form, but not packed: it is 2 KB.
 //!
 //! For a wasm target without `noembed`, `libs.lzma` has the
@@ -118,11 +118,6 @@ fn pack_unicode_tables() {
         write_text(&mut out, alias);
         write_text(&mut out, category);
     }
-    write_int(&mut out, CASE_ORBIT.len());
-    for &(from, to) in CASE_ORBIT {
-        write_int(&mut out, from);
-        write_int(&mut out, to);
-    }
     write_out("unicode.bin", &pack(&out));
 
     let mut out = Vec::new();
@@ -133,7 +128,12 @@ fn pack_unicode_tables() {
             write_signed(&mut out, *delta);
         }
     }
-    write_out("case_ranges.bin", &out);
+    write_int(&mut out, CASE_ORBIT.len());
+    for &(from, to) in CASE_ORBIT {
+        write_int(&mut out, from);
+        write_int(&mut out, to);
+    }
+    write_out("case_tables.bin", &out);
 }
 
 /// Writes which of `sets` has each code point: the names, "" first for a code

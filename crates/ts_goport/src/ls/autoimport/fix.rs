@@ -1001,18 +1001,6 @@ fn unicode_is_upper(c: char) -> bool {
     )
 }
 
-/// Go `unicode.ToUpper` (simple case mapping).
-// PORT: Rust `char::to_uppercase` gives the full mapping. A multi-rune full
-// uppercase has no simple mapping, so the rune stays the same (the same
-// helper as in `index.rs`, which keeps it private).
-fn unicode_to_upper(c: char) -> char {
-    let mut u = c.to_uppercase();
-    match (u.next(), u.next()) {
-        (Some(single), None) => single,
-        _ => c,
-    }
-}
-
 impl View {
     // Go: ls/autoimport/fix.go:562 GetFixes
     // PORT: `ch` is the request checker (see the file header). Go
@@ -1094,7 +1082,7 @@ impl View {
             if export.is_renameable() {
                 // PORT: Go `name[1:]` can split a UTF-8 sequence, which a Rust
                 // `String` cannot hold; invalid bytes become U+FFFD.
-                let mut bytes = unicode_to_upper(char::from(name.as_bytes()[0]))
+                let mut bytes = crate::gostd::unicode::to_upper(char::from(name.as_bytes()[0]))
                     .to_string()
                     .into_bytes();
                 bytes.extend_from_slice(&name.as_bytes()[1..]);

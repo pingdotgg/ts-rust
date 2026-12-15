@@ -3272,8 +3272,10 @@ pub mod compact {
             let mut tag = id_tag(self.language);
             if self.language != self.locale {
                 let loc = id_tag(self.locale);
-                (tag, _) =
-                    tag.set_type_for_key("rg", &(loc.region_id.string().to_lowercase() + "zzzz"));
+                (tag, _) = tag.set_type_for_key(
+                    "rg",
+                    &(loc.region_id.string().to_ascii_lowercase() + "zzzz"),
+                );
             }
             tag
         }

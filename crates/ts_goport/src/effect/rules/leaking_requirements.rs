@@ -379,7 +379,7 @@ fn has_leakable_service_annotation(c: &mut Checker, t: TypeId) -> bool {
         if start < 0 || end < 0 || start >= end || end as usize > text.len() {
             continue;
         }
-        let snippet = text[start as usize..end as usize].to_lowercase();
+        let snippet = crate::gostd::strings::to_lower(&text[start as usize..end as usize]);
         if snippet.contains("@effect-leakable-service") {
             return true;
         }

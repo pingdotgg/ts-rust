@@ -5593,12 +5593,8 @@ pub fn parse_content_mapper_contributions(
             }
         }
         for extension in &valid_extensions {
-            // ts#63936: Go `strings.ToLower` (rune by rune).
-            let lowered: String = extension
-                .chars()
-                .map(crate::gostd::unicode::to_lower)
-                .collect();
-            if !claimed_extensions.insert(lowered) {
+            // ts#63936
+            if !claimed_extensions.insert(gostd::strings::to_lower(extension)) {
                 return Err(errors::new(format!(
                     "content mapper contributions both claim extension {}",
                     gostd::strconv::quote(extension)

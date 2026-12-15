@@ -85,8 +85,6 @@ struct Tables {
     folds: Vec<(&'static str, Ranges)>,
     /// Go `CategoryAliases`.
     category_aliases: Vec<(&'static str, &'static str)>,
-    /// Go `caseOrbit`.
-    case_orbit: Vec<(u32, u32)>,
 }
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
@@ -101,9 +99,6 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             .collect(),
         category_aliases: (0..reader.int())
             .map(|_| (reader.text(), reader.text()))
-            .collect(),
-        case_orbit: (0..reader.int())
-            .map(|_| (reader.int(), reader.int()))
             .collect(),
     }
 });
@@ -196,14 +191,25 @@ pub fn is_digit(r: char) -> bool {
 // PORT: no caller maps to title case, so the third Go delta is not here.
 type CaseRange = (u32, u32, [i32; 2]);
 
-// Go: unicode/tables.go:9087 CaseRanges
-static CASE_RANGES: LazyLock<Vec<CaseRange>> = LazyLock::new(|| {
-    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/case_ranges.bin"));
+struct CaseTables {
+    // Go: unicode/tables.go:9087 CaseRanges
+    ranges: Vec<CaseRange>,
+    // Go: unicode/tables.go:9816 caseOrbit
+    orbit: Vec<(u32, u32)>,
+}
+
+static CASE_TABLES: LazyLock<CaseTables> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/case_tables.bin"));
     let mut reader = Reader(packed);
     let ranges = reader.ranges().into_iter();
-    ranges
-        .map(|(lo, hi)| (lo, hi, [reader.signed(), reader.signed()]))
-        .collect()
+    CaseTables {
+        ranges: ranges
+            .map(|(lo, hi)| (lo, hi, [reader.signed(), reader.signed()]))
+            .collect(),
+        orbit: (0..reader.int())
+            .map(|_| (reader.int(), reader.int()))
+            .collect(),
+    }
 });
 
 // Go: unicode/letter.go:211 lookupCaseRange
@@ -264,7 +270,7 @@ fn to(case: usize, r: u32, case_range: &[CaseRange]) -> u32 {
 // PORT: CaseRanges maps each char to a char (the test checks every char),
 // so the `unwrap_or` never applies.
 fn to_case(case: usize, r: char) -> char {
-    char::from_u32(to(case, u32::from(r), &CASE_RANGES)).unwrap_or(r)
+    char::from_u32(to(case, u32::from(r), &CASE_TABLES.ranges)).unwrap_or(r)
 }
 
 // Go: unicode/letter.go:268 ToUpper
@@ -316,7 +322,7 @@ pub fn simple_fold(r: i32) -> i32 {
 /// `simple_fold` of a rune that is not ASCII.
 fn fold_rune(r: u32) -> u32 {
     // Consult caseOrbit table for special cases.
-    let orbit = &TABLES.case_orbit;
+    let CaseTables { ranges, orbit } = &*CASE_TABLES;
     if let Ok(i) = orbit.binary_search_by_key(&r, |&(from, _)| from) {
         return orbit[i].1;
     }
@@ -324,11 +330,28 @@ fn fold_rune(r: u32) -> u32 {
     // No folding specified. This is a one- or two-element
     // equivalence class containing rune and ToLower(rune)
     // and ToUpper(rune) if they are different from rune.
-    let lower = to(LOWER_CASE, r, &CASE_RANGES);
+    let lower = to(LOWER_CASE, r, ranges);
     if lower != r {
         return lower;
     }
-    to(UPPER_CASE, r, &CASE_RANGES)
+    to(UPPER_CASE, r, ranges)
+}
+
+/// Whether `a` and `b` are the same or in one orbit of `simple_fold`: the
+/// test that Go `strings.EqualFold` does for each rune.
+pub fn equal_fold(a: char, b: char) -> bool {
+    if a.eq_ignore_ascii_case(&b) {
+        return true;
+    }
+    if a.is_ascii() && b.is_ascii() {
+        return false;
+    }
+    let (a, b) = (a as i32, b as i32);
+    let mut r = simple_fold(a);
+    while r != a && r != b {
+        r = simple_fold(r);
+    }
+    r == b
 }
 
 #[cfg(test)]
@@ -438,7 +461,7 @@ mod tests {
         let chars = || (0..=0x10FFFF).filter_map(char::from_u32);
         for c in chars() {
             for case in [UPPER_CASE, LOWER_CASE] {
-                let m = to(case, u32::from(c), &CASE_RANGES);
+                let m = to(case, u32::from(c), &CASE_TABLES.ranges);
                 assert!(char::from_u32(m).is_some(), "{c:?}");
             }
         }

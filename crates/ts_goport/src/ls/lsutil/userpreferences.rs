@@ -4,6 +4,7 @@ use crate::flags_macros::go_enum;
 use crate::frontend::json::{
     JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
 };
+use crate::gostd::strings;
 use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
 };
@@ -542,7 +543,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::QuotePreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "auto" => return FieldValue::QuotePreference(QuotePreference::AUTO),
                     "double" => return FieldValue::QuotePreference(QuotePreference::DOUBLE),
                     "single" => return FieldValue::QuotePreference(QuotePreference::SINGLE),
@@ -555,7 +556,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive, and any other value is "".
         FieldType::WorkspaceSymbolsScope => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "allopenprojects" => {
                         return FieldValue::WorkspaceSymbolsScope(
                             WorkspaceSymbolsScope::ALL_OPEN_PROJECTS,
@@ -573,7 +574,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::JsxAttributeCompletionStyle => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "braces" => {
                         return FieldValue::JsxAttributeCompletionStyle(
                             JsxAttributeCompletionStyle::BRACES,
@@ -593,7 +594,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::IncludeInlayParameterNameHints => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "all" => {
                         return FieldValue::IncludeInlayParameterNameHints(
                             IncludeInlayParameterNameHints::ALL,
@@ -611,7 +612,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::OrganizeImportsSort => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "ordinal" => {
                         return FieldValue::OrganizeImportsSort(OrganizeImportsSort::ORDINAL);
                     }
@@ -635,7 +636,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::OrganizeImportsCollation => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val
-                && strings_to_lower(s) == "unicode"
+                && strings::to_lower(s) == "unicode"
             {
                 return FieldValue::OrganizeImportsCollation(OrganizeImportsCollation::UNICODE);
             }
@@ -645,7 +646,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::OrganizeImportsCaseFirst => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "lower" => {
                         return FieldValue::OrganizeImportsCaseFirst(
                             OrganizeImportsCaseFirst::LOWER,
@@ -665,7 +666,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::OrganizeImportsTypeOrder => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "last" => {
                         return FieldValue::OrganizeImportsTypeOrder(
                             OrganizeImportsTypeOrder::LAST,
@@ -688,7 +689,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::ImportModuleSpecifierPreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "project-relative" => {
                         return FieldValue::ImportModuleSpecifierPreference(
                             ImportModuleSpecifierPreference::ProjectRelative,
@@ -711,7 +712,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::ImportModuleSpecifierEndingPreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "minimal" => {
                         return FieldValue::ImportModuleSpecifierEndingPreference(
                             ImportModuleSpecifierEndingPreference::Minimal,
@@ -880,7 +881,7 @@ fn config_path_parsers(path: &str) -> Option<fn(&LspAny) -> FieldValue> {
         // but OrganizeImportsIgnoreCase is a core.Tristate.
         "preferences.organizeImports.caseSensitivity" => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "caseinsensitive" => return FieldValue::Tristate(Tristate::True),
                     "casesensitive" => return FieldValue::Tristate(Tristate::False),
                     _ => {}
@@ -2018,16 +2019,6 @@ pub fn parse_user_preferences(items: &IndexMap<String, LspAny>) -> UserPreferenc
         }
     }
     prefs
-}
-
-// PORT: Go `strings.ToLower` maps each rune with the simple (one rune)
-// `unicode.ToLower`. The first char of Rust `char::to_lowercase` is that
-// mapping (U+0130 is the only multi-char case, and it starts with 'i'). Rust
-// `str::to_lowercase` also applies the final-sigma rule, which Go does not.
-fn strings_to_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| c.to_lowercase().next().unwrap_or(c))
-        .collect()
 }
 
 #[cfg(test)]

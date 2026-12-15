@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 
 // This file ports tsoptions/commandlineparser.go.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -568,7 +569,7 @@ pub fn convert_json_option_of_enum_type(
     if value.is_empty() {
         return (CompilerOptionsValue::Nil, Vec::new());
     }
-    let key = super::decls::strings_to_lower(value);
+    let key = strings::to_lower(value);
     let Some(type_map) = opt.enum_map() else {
         return (CompilerOptionsValue::Nil, Vec::new());
     };

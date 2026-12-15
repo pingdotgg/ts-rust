@@ -81,7 +81,7 @@ impl<'a> Scanner<'a> {
                     diag::This_regular_expression_flag_is_only_available_when_targeting_0_or_later,
                     pos,
                     size,
-                    args![available_from.string().to_lowercase()],
+                    args![available_from.string().to_ascii_lowercase()],
                 );
             }
         }
@@ -410,7 +410,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                                         diag::Regular_expression_pattern_modifiers_are_only_available_when_targeting_0_or_later,
                                         flags_start,
                                         len,
-                                        args![ScriptTarget::ES2025.string().to_lowercase()],
+                                        args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                                     );
                                 }
                                 self.scan_expected_char(':' as i32);
@@ -779,7 +779,7 @@ impl<'a, 't> RegExpParser<'a, 't> {
                     diag::Duplicate_named_capturing_groups_are_only_available_when_targeting_0_or_later,
                     token_start,
                     len,
-                    args![ScriptTarget::ES2025.string().to_lowercase()],
+                    args![ScriptTarget::ES2025.string().to_ascii_lowercase()],
                 );
             }
             let name = self.scanner.token_value().to_string();

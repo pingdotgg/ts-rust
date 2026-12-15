@@ -120,7 +120,7 @@ pub fn create_colors(sys: &dyn System) -> Colors {
     }
 
     let (os, _) = sys.get_environment_variable("OS");
-    let is_windows = os.to_lowercase().contains("windows");
+    let is_windows = crate::gostd::strings::to_lower(&os).contains("windows");
     let (wt_session, _) = sys.get_environment_variable("WT_SESSION");
     let (term_program, _) = sys.get_environment_variable("TERM_PROGRAM");
     let (color_term, _) = sys.get_environment_variable("COLORTERM");

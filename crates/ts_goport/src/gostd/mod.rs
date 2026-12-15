@@ -1,6 +1,6 @@
 //! Go runtime and standard library pieces used by the language-service port
 //! (`context`, `errors`, `errgroup`, `slices`, `net/url`, `net/netip`,
-//! `strconv`, `time` timers and the clock of `time.Local`, `compress/gzip`
+//! `strconv`, `strings`, `time` timers and the clock of `time.Local`, `compress/gzip`
 //! and `compress/zlib`, `unicode`, `regexp` with its `unicode` tables,
 //! `golang.org/x/text/collate` and `unicode/norm`, the dispatch-thread `go`
 //! queue, the goroutine stack size, `GOMAXPROCS` and the open-file limit),
@@ -24,6 +24,7 @@ pub mod runtime;
 pub mod slices;
 pub mod stack;
 pub mod strconv;
+pub mod strings;
 pub mod timer;
 pub mod unicode;
 #[cfg(test)]
