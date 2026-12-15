@@ -15,9 +15,11 @@
 // 2 bytes, +71 KB.
 
 pub mod atom;
+pub mod fact;
 pub mod heap;
 pub mod list;
 pub mod map;
+pub mod record;
 pub mod shared;
 pub mod table;
 

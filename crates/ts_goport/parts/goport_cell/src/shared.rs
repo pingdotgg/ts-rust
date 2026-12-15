@@ -8,9 +8,6 @@
 //! thread uses at a time, has the same reads, and its writes are plain
 //! stores.
 //!
-//! The arrays are in the object heap, so a wrong handle or a wrong use of a
-//! private table can give a wrong answer, but no undefined behavior.
-//!
 //! # Why it is correct
 //!
 //! A table has `SHARDS` shards. The top bits of the mixed hash pick the
@@ -38,11 +35,16 @@
 //!    so is the place of the array. So all that a thread wrote to an object
 //!    before it inserted the object is visible to each thread that finds it,
 //!    also after the entry moved to other arrays.
+//!
+//! The arrays are objects of the heap, and each access is one atomic
+//! operation. A table writes only to its own memory, which no other object
+//! gets while the table lives. So a wrong handle, a wrong hash or two
+//! threads in a private table give wrong answers, but no undefined behavior.
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
-use crate::heap::{Bump, NIL, after, raw};
+use crate::heap::{self, Bump, NIL, after, raw, units};
 use crate::list::Word;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
@@ -56,7 +58,7 @@ const SHARD_BITS: u32 = if cfg!(miri) { 1 } else { 4 };
 const SHARDS: usize = 1 << SHARD_BITS;
 
 /// The home slots of the first array of a shard.
-const FIRST_PRIVATE: u32 = 8;
+const FIRST_PRIVATE: u32 = 16;
 const FIRST_SHARED: u32 = if cfg!(miri) { 2 } else { 64 };
 
 /// A slot of `HandleSet` is `hash << 32 | handle`, and 0 when it is empty.
@@ -89,30 +91,39 @@ impl Array {
 
     /// The home slot of the mixed hash `m`.
     #[inline(always)]
-    fn home(self, m: u32) -> usize {
-        ((m << SHARD_BITS) >> (self.0 as u32 & 31)) as usize
+    fn home_slot<const WIDE: bool>(self, m: u32) -> u32 {
+        slot::<WIDE>(self.slots(), ((m << SHARD_BITS) >> self.shift()) as usize)
+    }
+
+    /// `32 - log2(home slots)`.
+    #[inline(always)]
+    fn shift(self) -> u32 {
+        self.0 as u32 & 31
     }
 
     fn homes(self) -> u32 {
         if self.slots() == NIL {
             return 0;
         }
-        1 << (32 - (self.0 as u32 & 31))
+        1 << (32 - self.shift())
     }
 }
 
 /// Spreads the bits of a hash. Its top bits are used.
-// PERF: one multiply, so that a weak hash (a handle) is not a trap.
+// PERF: handles are often at equal distances, and after one multiply they
+// still are. For some distances they then meet in few slots: with 400,000
+// keys a search took up to 190 steps. The xor stops that.
 #[inline(always)]
 fn mix(hash: u32) -> u32 {
-    hash.wrapping_mul(0x9E37_79B1)
+    (hash ^ hash >> 16).wrapping_mul(0x9E37_79B1)
 }
 
-/// `mix` for a pair of handles. The halves of the constant are the two
-/// numbers that spread the points of a grid most evenly.
+/// `mix` for a pair of handles.
 #[inline(always)]
 fn mix_pair(key: u64) -> u32 {
-    (key.wrapping_mul(0x91E1_0DA5_C13F_A9A9) >> 32) as u32
+    const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
+    let x = key.wrapping_mul(ODD);
+    ((x ^ x >> 32).wrapping_mul(ODD) >> 32) as u32
 }
 
 #[inline(always)]
@@ -120,12 +131,31 @@ fn shard(m: u32) -> usize {
     (m >> (32 - SHARD_BITS)) as usize
 }
 
+/// Slot `i` of an array. `WIDE` is true for the two words of a `PairMap`
+/// slot.
+#[inline(always)]
+fn slot<const WIDE: bool>(slots: u32, i: usize) -> u32 {
+    after(slots, i * width::<WIDE>())
+}
+
+#[inline(always)]
+const fn width<const WIDE: bool>() -> usize {
+    if WIDE { 16 } else { 8 }
+}
+
+fn is_end<const WIDE: bool>(at: u32) -> bool {
+    if WIDE {
+        raw::load64(at, 8) & CELL_END != 0
+    } else {
+        raw::load64(at, 0) == END
+    }
+}
+
 // ── Shards ────────────────────────────────────────────────────────────
 
-/// What `HandleSet` and `PairMap` share. `WIDE` is true for the two words of
-/// a `PairMap` slot.
-// The counters change with the inserts, so they are not in the cache lines
-// of `arrays`, which each read needs.
+/// What `HandleSet` and `PairMap` share.
+// PERF: inserts write `used`, so it is not in the cache lines of `arrays`,
+// which each read needs.
 #[repr(C, align(64))]
 struct Shards {
     /// An `Array` for each shard.
@@ -136,13 +166,36 @@ struct Shards {
     memory: Mutex<Memory>,
 }
 
-/// The arrays from this size on have their own `Bump`.
-const LARGE: usize = 64 << 10;
-
+/// The memory of all arrays of a table.
 struct Memory {
-    small: Bump,
-    /// The shard and the memory of each large array.
-    large: Vec<(usize, Bump)>,
+    heap: Bump,
+    /// What is left of the last block.
+    next: u32,
+    end: u32,
+}
+
+/// An array of this many bytes is a part of a block, and a private table
+/// gives its memory back when the array is old.
+const LARGE: usize = 64 << 10;
+/// The heap takes address space for a large object in steps of 2 MiB, so a
+/// block is all of such a step. Its unused pages need no memory.
+const BLOCK: usize = 2 << 20;
+
+impl Memory {
+    fn take(&mut self, bytes: usize) -> u32 {
+        if bytes < LARGE {
+            return self.heap.alloc_bytes(bytes);
+        }
+        if self.end - self.next < units(bytes) {
+            // The heap puts a header of 8 bytes before it.
+            let block = (bytes + 8).next_multiple_of(BLOCK) - 8;
+            self.next = self.heap.alloc_bytes(block);
+            self.end = self.next + units(block);
+        }
+        let slots = self.next;
+        self.next += units(bytes);
+        slots
+    }
 }
 
 impl Shards {
@@ -152,8 +205,9 @@ impl Shards {
             used: [const { AtomicU32::new(0) }; SHARDS],
             shared,
             memory: Mutex::new(Memory {
-                small: Bump::new(),
-                large: Vec::new(),
+                heap: Bump::new(),
+                next: 0,
+                end: 0,
             }),
         }
     }
@@ -163,25 +217,26 @@ impl Shards {
         Array(self.arrays[shard(m)].load(Acquire))
     }
 
-    /// Changes a word of a slot that is still `old`, or returns the value
-    /// that another thread gave it.
+    /// Changes a word of a slot from `old` to `new`. Returns the value before:
+    /// `old`, or the value of another thread, and then the word keeps that.
     #[inline(always)]
-    fn put(&self, at: u32, offset: usize, old: u64, new: u64) -> Result<u64, u64> {
+    fn put(&self, at: u32, offset: usize, old: u64, new: u64) -> u64 {
         if self.shared {
-            return raw::cas64(at, offset, old, new);
+            return raw::swap64(at, offset, old, new);
         }
         raw::store64_release(at, offset, new);
-        Ok(old)
+        old
     }
 
-    /// Counts a new entry in slot `i` of `array`, and makes a larger array
+    /// Counts the new entry in slot `at` of `array`, and makes a larger array
     /// when this one is 3/4 full.
-    // PERF: in a large array only the entries in each 16th slot count, for 16
-    // each. So the threads do not wait for each other at the counter.
-    #[inline]
-    fn count<const WIDE: bool>(&self, s: usize, array: Array, i: u32) {
-        let homes = array.homes();
-        let step = if homes < 4096 { 1 } else { 16 };
+    // PERF: in an array of 4096 home slots or more, only the entries in each
+    // 16th slot count, for 16 each. So the threads do not wait for each other
+    // at the counter.
+    #[inline(always)]
+    fn count<const WIDE: bool>(&self, s: usize, array: Array, at: u32) {
+        let step = if array.shift() > 20 { 1 } else { 16 };
+        let i = (at - array.slots()) / units(width::<WIDE>());
         if !i.is_multiple_of(step) {
             return;
         }
@@ -192,7 +247,7 @@ impl Shards {
             self.used[s].store(used + step, Relaxed);
             used
         };
-        if used + step > homes / 4 * 3 {
+        if used + step > (3 << 30) >> array.shift() {
             self.grow::<WIDE>(s, array);
         }
     }
@@ -205,14 +260,9 @@ impl Shards {
         if self.grow::<WIDE>(s, array) {
             return;
         }
-        let mut turns = 0;
+        let mut turn = 0;
         while Array(self.arrays[s].load(Acquire)).slots() == array.slots() {
-            turns += 1;
-            if turns < 100 && !cfg!(miri) {
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
-            }
+            pause(&mut turn);
         }
     }
 
@@ -230,7 +280,7 @@ impl Shards {
         let mut homes = array.homes();
         let mut end = homes;
         let mut tail = 0;
-        if homes == 0 {
+        if old == NIL {
             homes = if self.shared {
                 FIRST_SHARED
             } else {
@@ -250,110 +300,65 @@ impl Shards {
             }
         }
         tail = tail.max((homes / 4).clamp(4, 64));
-        let new = loop {
-            let slots = self.allocate::<WIDE>(s, homes + tail);
-            let new = Array(u64::from(slots) << 32 | u64::from(homes.leading_zeros() + 1));
-            if self.fill::<WIDE>(s, old, end, new) {
-                break new;
-            }
-            tail *= 2;
-        };
+        let slots = self.allocate::<WIDE>(homes + tail);
+        let new = Array(u64::from(slots) << 32 | u64::from(homes.leading_zeros() + 1));
+        self.copy::<WIDE>(s, old, end, new);
         self.arrays[s].store(new.0, Release);
-        if !self.shared {
-            // The last one is the new array.
-            let large = &mut self.memory().large;
-            let n = large.len();
-            let mut i = 0;
-            large.retain(|&(of, _)| {
-                i += 1;
-                i == n || of != s
-            });
+        let bytes = end as usize * width::<WIDE>();
+        if !self.shared && bytes >= LARGE {
+            heap::discard(old, bytes);
         }
         true
     }
 
-    /// Copies the entries of the `end` slots from `old` on to the empty array
-    /// `new`, and freezes them. Returns false when `new` has no room.
-    fn fill<const WIDE: bool>(&self, s: usize, old: u32, end: u32, new: Array) -> bool {
-        let end = if old == NIL { 0 } else { end };
+    /// Copies the entries of the first `end` slots of `old` to the empty
+    /// array `new`, and freezes these slots.
+    ///
+    /// They have room. Each entry has a slot of its own that is not before
+    /// its home, so the homes from `k` on have at most `end - k` entries. The
+    /// new homes are the old ones, or two for each old one, and the tail is
+    /// not shorter. So also in `new` these entries end before the `END` slot.
+    fn copy<const WIDE: bool>(&self, s: usize, old: u32, end: u32, new: Array) {
+        let shared = self.shared;
         let mut used = 0;
-        for i in 0..end as usize {
-            let from = slot::<WIDE>(old, i);
-            let (first, cell) = if WIDE {
-                let cell = self.freeze_cell(from);
+        let mut from = old;
+        while from != slot::<WIDE>(old, end as usize) {
+            let at = from;
+            from = slot::<WIDE>(from, 1);
+            let (first, cell, m) = if WIDE {
+                let cell = freeze_cell(at, shared);
                 if cell & PRESENT == 0 {
                     continue;
                 }
-                (raw::load64(from, 0), cell & !CELL_FROZEN)
+                let key = raw::load64(at, 0);
+                (key, cell & !CELL_FROZEN, mix_pair(key))
             } else {
-                let entry = self.freeze_handle(from);
+                let entry = freeze_entry(at, shared);
                 if entry as u32 == NIL {
                     continue;
                 }
-                (entry, 0)
+                (entry, 0, mix((entry >> 32) as u32))
             };
-            let m = if WIDE {
-                mix_pair(first)
-            } else {
-                mix((first >> 32) as u32)
-            };
-            let mut at = slot::<WIDE>(new.slots(), new.home(m));
-            while !is_free::<WIDE>(raw::load64(at, 0)) {
-                at = slot::<WIDE>(at, 1);
+            let mut to = new.home_slot::<WIDE>(m);
+            while raw::load64(to, 0) != 0 {
+                to = slot::<WIDE>(to, 1);
             }
-            if is_end::<WIDE>(at) {
-                return false;
-            }
-            raw::store64(at, 0, first);
+            debug_assert!(!is_end::<WIDE>(to), "an entry has no room");
+            raw::store64(to, 0, first);
             if WIDE {
-                raw::store64(at, 8, cell);
+                raw::store64(to, 8, cell);
             }
             used += 1;
         }
         self.used[s].store(used, Relaxed);
-        true
-    }
-
-    /// The entry of a slot, which now never changes.
-    fn freeze_handle(&self, at: u32) -> u64 {
-        let entry = raw::load64_acquire(at, 0);
-        if entry != 0 || !self.shared {
-            return entry;
-        }
-        raw::cas64(at, 0, 0, FROZEN).unwrap_or_else(|entry| entry)
-    }
-
-    /// The cell of a slot, which now never changes.
-    fn freeze_cell(&self, at: u32) -> u64 {
-        let mut cell = raw::load64_acquire(at, 8);
-        while self.shared && cell & CELL_FROZEN == 0 {
-            match raw::cas64(at, 8, cell, cell | CELL_FROZEN) {
-                Ok(_) => break,
-                Err(now) => cell = now,
-            }
-        }
-        cell
     }
 
     /// An array of `n` empty slots and the end slot.
-    fn allocate<const WIDE: bool>(&self, s: usize, n: u32) -> u32 {
-        let width = if WIDE { 16 } else { 8 };
-        let bytes = (n as usize + 1) * width;
-        let mut memory = self.memory();
-        let slots = if bytes < LARGE {
-            memory.small.alloc_bytes(bytes)
-        } else {
-            let own = Bump::new();
-            let slots = own.alloc_bytes(bytes);
-            memory.large.push((s, own));
-            slots
-        };
-        drop(memory);
-        // PERF: the first access of a page must be a write. A search reads,
-        // which maps the zero page, and then the insert faults again and
-        // interrupts all threads.
-        for at in (0..bytes).step_by(4096) {
-            raw::store64(after(slots, at), 0, 0);
+    fn allocate<const WIDE: bool>(&self, n: u32) -> u32 {
+        let bytes = (n as usize + 1) * width::<WIDE>();
+        let slots = self.memory().take(bytes);
+        if bytes >= LARGE {
+            heap::fill(slots, bytes);
         }
         let end = slot::<WIDE>(slots, n as usize);
         if WIDE {
@@ -367,36 +372,42 @@ impl Shards {
     fn memory(&self) -> std::sync::MutexGuard<'_, Memory> {
         self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    /// The bytes of the arrays, old ones too.
-    fn bytes(&self) -> usize {
-        let memory = self.memory();
-        let large: usize = memory.large.iter().map(|(_, own)| own.bytes()).sum();
-        memory.small.bytes() + large
-    }
 }
 
-/// Slot `i` of an array.
+/// The entry of a `HandleSet` slot, or 0. The slot then never changes.
 #[inline(always)]
-fn slot<const WIDE: bool>(slots: u32, i: usize) -> u32 {
-    after(slots, i * if WIDE { 16 } else { 8 })
-}
-
-/// True when the first word of a slot has no entry.
-#[inline(always)]
-fn is_free<const WIDE: bool>(first: u64) -> bool {
-    if WIDE {
-        first == 0
-    } else {
-        first as u32 == NIL
+fn freeze_entry(at: u32, shared: bool) -> u64 {
+    let entry = raw::load64_acquire(at, 0);
+    if entry != 0 || !shared {
+        return entry;
     }
+    raw::swap64(at, 0, 0, FROZEN)
 }
 
-fn is_end<const WIDE: bool>(at: u32) -> bool {
-    if WIDE {
-        raw::load64(at, 8) & CELL_END != 0
+/// The cell of a `PairMap` slot, which then never changes.
+#[inline(always)]
+fn freeze_cell(at: u32, shared: bool) -> u64 {
+    let mut cell = raw::load64_acquire(at, 8);
+    if shared {
+        loop {
+            let before = raw::swap64(at, 8, cell, cell | CELL_FROZEN);
+            if before == cell {
+                break;
+            }
+            cell = before;
+        }
+    }
+    cell
+}
+
+/// Waits a moment for another thread that is in a short step without a lock.
+#[inline(never)]
+pub(crate) fn pause(turn: &mut u32) {
+    *turn += 1;
+    if *turn < 100 && !cfg!(miri) {
+        std::hint::spin_loop();
     } else {
-        raw::load64(at, 0) == END
+        std::thread::yield_now();
     }
 }
 
@@ -433,14 +444,14 @@ impl<T: Word> HandleSet<T> {
 
     /// The entry for which `same` is true, or nil. It finds each entry that
     /// was inserted before the call.
-    // PERF: the hash in the slot is all of the hash, so `same` nearly always
-    // runs once. The loop is small, so it is inlined with it.
+    // PERF: the slot has all bits of the hash, so `same` nearly always runs
+    // once. The loop is small, so it is inlined with it.
     #[inline]
     #[must_use]
     pub fn find(&self, hash: u32, mut same: impl FnMut(T) -> bool) -> T {
         let m = mix(hash);
         let array = self.shards.array(m);
-        let mut at = slot::<false>(array.slots(), array.home(m));
+        let mut at = array.home_slot::<false>(m);
         loop {
             let entry = raw::load64_acquire(at, 0);
             let handle = entry as u32;
@@ -473,12 +484,6 @@ impl<T: Word> HandleSet<T> {
             candidate.to_bits(),
         ))
     }
-
-    /// The bytes of the set.
-    #[must_use]
-    pub fn bytes(&self) -> usize {
-        self.shards.bytes()
-    }
 }
 
 impl Shards {
@@ -486,32 +491,36 @@ impl Shards {
     #[inline(never)]
     fn insert(&self, hash: u32, same: &mut dyn FnMut(u32) -> bool, candidate: u32) -> u32 {
         assert!(candidate != NIL, "a set entry is nil");
-        let new = u64::from(hash) << 32 | u64::from(candidate);
         let m = mix(hash);
-        loop {
+        'array: loop {
             let array = self.array(m);
-            let mut i = array.home(m);
-            while array != NO_ARRAY {
-                let at = slot::<false>(array.slots(), i);
-                let mut entry = raw::load64_acquire(at, 0);
-                if entry == 0 {
-                    match self.put(at, 0, 0, new) {
-                        Ok(_) => {
-                            self.count::<false>(shard(m), array, i as u32);
-                            return candidate;
-                        }
-                        Err(now) => entry = now,
-                    }
-                }
+            let mut at = array.home_slot::<false>(m);
+            while array.slots() != NIL {
+                let entry = raw::load64_acquire(at, 0);
                 let handle = entry as u32;
                 if handle == NIL {
-                    // The end of the array, or another thread copies it.
-                    break;
+                    if entry != 0 {
+                        // The end of the array, or another thread copies it.
+                        break;
+                    }
+                    let new = u64::from(hash) << 32 | u64::from(candidate);
+                    if self.put(at, 0, 0, new) == 0 {
+                        self.count::<false>(shard(m), array, at);
+                        return candidate;
+                    }
+                    // Another thread has the slot now: look at its entry.
+                    continue;
                 }
-                if (entry >> 32) as u32 == hash && same(handle) {
-                    return handle;
+                if (entry >> 32) as u32 == hash {
+                    if same(handle) {
+                        return handle;
+                    }
+                    // `same` can have added to this set.
+                    if self.array(m) != array {
+                        continue 'array;
+                    }
                 }
-                i += 1;
+                at = slot::<false>(at, 1);
             }
             self.make_room::<false>(shard(m), array);
         }
@@ -537,8 +546,8 @@ pub fn pair(a: impl Word, b: impl Word) -> u64 {
 }
 
 /// What a write does when the key has a value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Write {
+#[derive(Clone, Copy)]
+enum Rule {
     /// It keeps the value.
     First,
     /// It adds the new bits to the value.
@@ -573,7 +582,7 @@ impl<V: Word> PairMap<V> {
     pub fn get(&self, key: u64) -> Option<V> {
         let m = mix_pair(key);
         let array = self.shards.array(m);
-        let mut at = slot::<true>(array.slots(), array.home(m));
+        let mut at = array.home_slot::<true>(m);
         loop {
             let found = raw::load64(at, 0);
             if found == key {
@@ -595,7 +604,7 @@ impl<V: Word> PairMap<V> {
     /// When `key` is 0. The other writes too.
     #[inline]
     pub fn insert(&self, key: u64, value: V) -> V {
-        V::from_bits(self.shards.write(key, value.to_bits(), Write::First))
+        V::from_bits(self.shards.write(key, value.to_bits(), Rule::First))
     }
 
     /// Adds `bits` to the value of `key`, which is 0 when the key has none.
@@ -603,55 +612,45 @@ impl<V: Word> PairMap<V> {
     /// this.
     #[inline]
     pub fn or(&self, key: u64, bits: V) -> V {
-        V::from_bits(self.shards.write(key, bits.to_bits(), Write::Or))
+        V::from_bits(self.shards.write(key, bits.to_bits(), Rule::Or))
     }
 
     /// Sets the value of `key`, also when it has one. When two threads do
     /// this at the same time, chance picks the value that stays.
     #[inline]
     pub fn set(&self, key: u64, value: V) {
-        self.shards.write(key, value.to_bits(), Write::Last);
-    }
-
-    /// The bytes of the map.
-    #[must_use]
-    pub fn bytes(&self) -> usize {
-        self.shards.bytes()
+        self.shards.write(key, value.to_bits(), Rule::Last);
     }
 }
 
 impl Shards {
     /// The writes of `PairMap`. Returns the value that `key` then has.
     #[inline(never)]
-    fn write(&self, key: u64, value: u32, write: Write) -> u32 {
+    fn write(&self, key: u64, value: u32, rule: Rule) -> u32 {
         assert!(key != 0, "a map key is nil");
         let m = mix_pair(key);
         loop {
             let array = self.array(m);
-            let mut i = array.home(m);
-            while array != NO_ARRAY {
-                let at = slot::<true>(array.slots(), i);
+            let mut at = array.home_slot::<true>(m);
+            while array.slots() != NIL {
                 let mut found = raw::load64(at, 0);
-                let mut new = false;
                 if found == 0 {
                     if raw::load64(at, 8) & (CELL_FROZEN | CELL_END) != 0 {
                         break;
                     }
-                    match self.put(at, 0, 0, key) {
-                        Ok(_) => (found, new) = (key, true),
-                        Err(now) => found = now,
-                    }
+                    found = self.put(at, 0, 0, key);
                 }
-                if found == key {
-                    let Some(value) = self.write_cell(at, value, write) else {
+                // 0: this call took the slot.
+                if found == key || found == 0 {
+                    let Some(value) = self.write_cell(at, value, rule) else {
                         break;
                     };
-                    if new {
-                        self.count::<true>(shard(m), array, i as u32);
+                    if found == 0 {
+                        self.count::<true>(shard(m), array, at);
                     }
                     return value;
                 }
-                i += 1;
+                at = slot::<true>(at, 1);
             }
             self.make_room::<true>(shard(m), array);
         }
@@ -659,25 +658,26 @@ impl Shards {
 
     /// Writes the value of a slot. `None`: the slot is frozen.
     #[inline]
-    fn write_cell(&self, at: u32, value: u32, write: Write) -> Option<u32> {
+    fn write_cell(&self, at: u32, value: u32, rule: Rule) -> Option<u32> {
         let mut cell = raw::load64_acquire(at, 8);
         loop {
             if cell & CELL_FROZEN != 0 {
                 return None;
             }
             let mut new = PRESENT | u64::from(value);
-            match write {
-                Write::First if cell != 0 => new = cell,
-                Write::Or => new |= cell,
+            match rule {
+                Rule::First if cell != 0 => new = cell,
+                Rule::Or => new |= cell,
                 _ => {}
             }
             if new == cell {
                 return Some(cell as u32);
             }
-            match self.put(at, 8, cell, new) {
-                Ok(_) => return Some(new as u32),
-                Err(now) => cell = now,
+            let before = self.put(at, 8, cell, new);
+            if before == cell {
+                return Some(new as u32);
             }
+            cell = before;
         }
     }
 }
