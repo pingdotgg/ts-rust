@@ -202,25 +202,51 @@ fn write_struct(v: &StructRef<'_, Json>, name: &str, enc: &mut String) -> Result
 /// Writes the members of an object whose text starts at `start`.
 fn write_members(v: &StructRef<'_, Json>, start: usize, enc: &mut String) -> Result<(), JsonError> {
     for (field, value) in v.fields() {
-        if field.flags & SKIP != 0 || field.flags & OMIT_ZERO != 0 && is_zero(value) {
-            continue;
-        }
-        if let (true, View::Struct(inner)) = (is_inline(v, field.flags), value.view()) {
-            write_members(&inner, start, enc)?;
-            continue;
-        }
-        let before = enc.len();
-        if before > start {
-            enc.push(',');
-        }
-        append_json_quote(enc, field.name());
-        enc.push(':');
-        let at = enc.len();
-        write(value, enc)?;
-        if field.flags & OMIT_EMPTY != 0 && matches!(&enc[at..], "null" | "\"\"" | "{}" | "[]") {
-            enc.truncate(before);
+        match value.view() {
+            View::Struct(inner) if is_inline(v, field.flags) => {
+                write_members(&inner, start, enc)?;
+            }
+            _ => write_member(field.name(), field.flags, value, start, enc)?,
         }
     }
+    Ok(())
+}
+
+fn write_member(
+    name: &str,
+    flags: u8,
+    value: Ref<'_, Json>,
+    start: usize,
+    enc: &mut String,
+) -> Result<(), JsonError> {
+    if flags & SKIP != 0 || flags & OMIT_ZERO != 0 && is_zero(value) {
+        return Ok(());
+    }
+    let before = enc.len();
+    if before > start {
+        enc.push(',');
+    }
+    append_json_quote(enc, name);
+    enc.push(':');
+    let at = enc.len();
+    write(value, enc)?;
+    if flags & OMIT_EMPTY != 0 && matches!(&enc[at..], "null" | "\"\"" | "{}" | "[]") {
+        enc.truncate(before);
+    }
+    Ok(())
+}
+
+/// Writes an object with these members: name, field flags and value.
+pub fn write_object(
+    enc: &mut String,
+    members: &[(&str, u8, Ref<'_, Json>)],
+) -> Result<(), JsonError> {
+    enc.push('{');
+    let start = enc.len();
+    for (name, flags, value) in members {
+        write_member(name, *flags, *value, start, enc)?;
+    }
+    enc.push('}');
     Ok(())
 }
 
@@ -563,12 +589,16 @@ fn resolve_view(from: Ref<'_, Json>, to: ViewMut<'_, Json>) {
 /// `omitempty`, `inline` for an embedded struct, `goint` for a Go `int`.
 /// `skip` lists the fields that are not JSON members (`json:"-"`).
 /// `json_struct!("pkg" not_null Name { .. })` is `Rules::NotNull`,
-/// `json_struct!(struct Name { .. })` is for an anonymous Go struct, and
+/// `json_struct!(struct Name { .. })` is for an anonymous Go struct (with its
+/// Go type text as `struct "text" Name` when an error can show it), and
 /// `json_struct!("pkg" "name" Name { .. })` for a type with another Go name.
 #[macro_export]
 macro_rules! json_struct {
     (struct $ty:ident $fields:tt $(skip $skip:tt)?) => {
         $crate::json_struct!(@ Plain "" "struct" $ty $fields $(skip $skip)?);
+    };
+    (struct $name:literal $ty:ident $fields:tt) => {
+        $crate::json_struct!(@ Plain "" $name $ty $fields);
     };
     ($package:literal not_null $ty:ident $fields:tt $(skip $skip:tt)?) => {
         $crate::json_struct!(@ NotNull (concat!($package, ".")) (stringify!($ty)) $ty $fields $(skip $skip)?);

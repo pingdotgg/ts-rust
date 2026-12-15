@@ -35,6 +35,8 @@ use std::cell::RefCell;
 /// raw `JsonValue`; `lsproto::unmarshal_params` and `unmarshal_result`
 /// decode them.
 pub type AnyValue = goport_cell::shape::Owned<Json>;
+/// A type that an `AnyValue` can hold.
+pub type AnyType = goport_cell::shape::OwnedType<Json>;
 
 // Go: arshal_default.go:1847 makeInterfaceArshaler for a Go `any` field held
 // as `Option<AnyValue>`. A nil `any` gets a fresh `LspAny`; an existing

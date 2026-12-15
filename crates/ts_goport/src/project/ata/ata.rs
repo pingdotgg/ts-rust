@@ -25,11 +25,12 @@
 use crate::project::ata::prelude::*;
 
 use crate::frontend::core_ext::TypeAcquisition;
-use crate::frontend::json::{self, JsonDecoder, JsonError, UnmarshalerFrom, json_unmarshal_decode};
-use crate::frontend::json_ext::{LspAny, unmarshal_struct_fields};
+use crate::frontend::json::{self, UnmarshalerFrom};
+use crate::frontend::json_ext::LspAny;
 use crate::frontend::{module, semver, tspath, vfs};
 use crate::gostd::{self, Context, GoError};
 use crate::project::logging::{self, Logger as _};
+use goport_util::json_struct;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
@@ -1036,60 +1037,18 @@ pub struct NpmLock {
     pub packages: Option<FxHashMap<String, NpmDependecyEntry>>,
 }
 
-// PORT: Go decodes npmConfig, npmDependecyEntry and npmLock by reflection
-// with the JSON v2 default struct rules (PORTING "JSON"): input names match
-// exactly, unknown names are skipped, `null` sets the zero value. The Go
-// `map[string]map[string]string` (types registry) uses the generic
-// `FxHashMap<String, V>` and `Option<T>` impls in `frontend/json.rs` and
-// `frontend/json_ext.rs`, so it has no impl here.
-impl UnmarshalerFrom for NpmConfig {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmConfig", |name, dec| {
-            match name {
-                "devDependencies" => json_unmarshal_decode(dec, &mut self.dev_dependencies)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmConfig::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmConfig" NpmConfig {
+    dev_dependencies: "devDependencies" plain,
+});
 
-impl UnmarshalerFrom for NpmDependecyEntry {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmDependecyEntry", |name, dec| {
-            match name {
-                "version" => json_unmarshal_decode(dec, &mut self.version)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmDependecyEntry::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmDependecyEntry" NpmDependecyEntry {
+    version: "version" plain,
+});
 
-impl UnmarshalerFrom for NpmLock {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "ata.npmLock", |name, dec| {
-            match name {
-                "dependencies" => json_unmarshal_decode(dec, &mut self.dependencies)?,
-                "packages" => json_unmarshal_decode(dec, &mut self.packages)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = NpmLock::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("ata" "npmLock" NpmLock {
+    dependencies: "dependencies" plain,
+    packages: "packages" plain,
+});
 
 impl TypingsInstaller {
     // Go: project/ata/ata.go:414 processCacheLocation

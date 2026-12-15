@@ -180,9 +180,15 @@ impl<V: JsonValueType> Custom<Json> for FxHashMap<String, V> {
     const NAME: &'static str = "map[string]";
     const INNER: Option<ShapeRef<Json>> = Some(V::SHAPE);
 
-    // Go map order is random, so no caller writes a hash map.
-    fn write(&self, _enc: &mut String) -> Result<(), JsonError> {
-        unreachable!("a hash map has no order")
+    // PORT: Go map order is random; the port writes the keys in sorted order.
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        let mut members: Vec<(&str, Ref<'_, Json>)> = self
+            .iter()
+            .map(|(k, v)| (k.as_str(), Ref::new(v)))
+            .collect();
+        members.sort_unstable_by_key(|(k, _)| *k);
+        let mut iter = members.into_iter();
+        write_map(enc, &mut || iter.next())
     }
 
     fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {

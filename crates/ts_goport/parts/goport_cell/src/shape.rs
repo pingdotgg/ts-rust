@@ -1239,7 +1239,7 @@ impl<F: Format> Owned<F> {
     /// The zero value of `T`.
     #[must_use]
     pub fn default_of<T: Shaped<F> + Send + 'static>() -> Owned<F> {
-        Owned::zero(T::SHAPE.get(), TypeId::of::<T>())
+        OwnedType::of::<T>().default_value()
     }
 
     #[allow(unsafe_code)]
@@ -1290,6 +1290,33 @@ impl<F: Format> Owned<F> {
             shape: self.shape,
             life: PhantomData,
         }
+    }
+}
+
+/// A type that an [`Owned`] can hold, as data.
+pub struct OwnedType<F: Format> {
+    shape: ShapeRef<F>,
+    id: TypeId,
+}
+
+impl<F: Format> OwnedType<F> {
+    #[must_use]
+    pub const fn of<T: Shaped<F> + Send + 'static>() -> OwnedType<F> {
+        OwnedType {
+            shape: T::SHAPE,
+            id: TypeId::of::<T>(),
+        }
+    }
+
+    #[must_use]
+    pub fn is<T: 'static>(&self) -> bool {
+        self.id == TypeId::of::<T>()
+    }
+
+    /// The zero value of the type.
+    #[must_use]
+    pub fn default_value(&self) -> Owned<F> {
+        Owned::zero(self.shape.get(), self.id)
     }
 }
 

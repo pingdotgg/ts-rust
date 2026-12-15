@@ -260,7 +260,7 @@ impl CallbackModuleResolver {
         let callback_result = match conn.call(
             &self.ctx,
             &self.registration.resolve_module_name_callback,
-            Some(Box::new(params)),
+            Some(AnyValue::new(params)),
         ) {
             Ok(result) => result,
             Err(err) => {

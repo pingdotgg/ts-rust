@@ -3832,11 +3832,11 @@ function generateCode(): Map<string, string> {
 // built as consts from a Method.
 // ----------------------------------------------------------------------
 function requestInfoLiteral(methodName: string): string {
-    return `RequestInfo::new(Method::${rustConstName(methodName)})`;
+    return `RequestInfo::new(&Method::${rustConstName(methodName)})`;
 }
 
 function notificationInfoLiteral(methodName: string): string {
-    return `NotificationInfo::new(Method::${rustConstName(methodName)})`;
+    return `NotificationInfo::new(&Method::${rustConstName(methodName)})`;
 }
 
 

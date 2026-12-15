@@ -5,6 +5,7 @@
 //!
 //! PORT: Go does this by reflection. The API and the content mappers use it.
 
+use crate::execute::build::BuildOptions;
 use crate::flags::*;
 use crate::frontend::core_ext::{ProjectReference, TypeAcquisition};
 use crate::frontend::json::{JsonDecoder, JsonError};
@@ -50,6 +51,18 @@ goport_cell::shape_newtype!(Json, ModuleDetectionKind, "core.ModuleDetectionKind
 goport_cell::shape_newtype!(Json, NewLineKind, "core.NewLineKind");
 goport_cell::shape_newtype!(Json, ScriptTarget, "core.ScriptTarget");
 goport_cell::shape_newtype!(Json, ScriptKind, "core.ScriptKind");
+
+goport_cell::shape_newtype!(Json, ElementFlags, "checker.ElementFlags");
+
+// Go: core/options_generated.go:860 BuildOptions
+json_struct!("core" BuildOptions {
+    dry: "dry" omitzero,
+    force: "force" omitzero,
+    verbose: "verbose" omitzero,
+    builders: "builders" omitzero goint,
+    stop_build_on_errors: "stopBuildOnErrors" omitzero,
+    clean: "clean" omitzero,
+});
 
 // Go: core/compileroptions.go:14 PluginImport (ts#64397)
 json_struct!("core" PluginImport {

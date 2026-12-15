@@ -397,11 +397,11 @@ goport_cell::shape_custom!(Json, Registration);
 pub struct RequestInfo<P, R> {
     _params: PhantomData<fn() -> P>,
     _resp: PhantomData<fn() -> R>,
-    pub method: Method,
+    pub method: &'static Method,
 }
 
 impl<P, R> RequestInfo<P, R> {
-    pub const fn new(method: Method) -> RequestInfo<P, R> {
+    pub const fn new(method: &'static Method) -> RequestInfo<P, R> {
         RequestInfo {
             _params: PhantomData,
             _resp: PhantomData,
@@ -445,28 +445,14 @@ impl<P: MarshalerTo + Send + 'static, R> RequestInfo<P, R> {
     }
 }
 
-impl<P, R> Clone for RequestInfo<P, R> {
-    fn clone(&self) -> Self {
-        RequestInfo::new(self.method.clone())
-    }
-}
-
-impl<P, R> std::fmt::Debug for RequestInfo<P, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RequestInfo")
-            .field("method", &self.method)
-            .finish()
-    }
-}
-
 // Go: lsp.go:302 NotificationInfo
 pub struct NotificationInfo<P> {
     _params: PhantomData<fn() -> P>,
-    pub method: Method,
+    pub method: &'static Method,
 }
 
 impl<P> NotificationInfo<P> {
-    pub const fn new(method: Method) -> NotificationInfo<P> {
+    pub const fn new(method: &'static Method) -> NotificationInfo<P> {
         NotificationInfo {
             _params: PhantomData,
             method,
@@ -482,20 +468,6 @@ impl<P: MarshalerTo + Send + 'static> NotificationInfo<P> {
             params: Some(AnyValue::new(params)),
             ..RequestMessage::default()
         }
-    }
-}
-
-impl<P> Clone for NotificationInfo<P> {
-    fn clone(&self) -> Self {
-        NotificationInfo::new(self.method.clone())
-    }
-}
-
-impl<P> std::fmt::Debug for NotificationInfo<P> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NotificationInfo")
-            .field("method", &self.method)
-            .finish()
     }
 }
 

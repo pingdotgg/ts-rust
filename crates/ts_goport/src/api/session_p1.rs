@@ -39,6 +39,7 @@ use crate::execute::incremental::emit_files::ClientWrites;
 use crate::frontend::compiler;
 use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
@@ -1195,8 +1196,8 @@ impl CheckerSetup {
 /// PORT: Go returns a typed handler result as `any`. A typed nil pointer or
 /// slice is still a non-nil `any` (it marshals as `null` or `[]`), so every
 /// typed result is `Some`.
-pub fn to_any<T: AnyValue>(v: T) -> Option<AnyValue> {
-    Some(Box::new(v))
+pub fn to_any<T: Shaped<Json> + Send + 'static>(v: T) -> Option<AnyValue> {
+    Some(AnyValue::new(v))
 }
 
 /// Go's cast of a type to the struct of `kind`. The client names the type, so
@@ -1250,7 +1251,7 @@ fn types_of_type(t: TypeId) -> List<TypeId> {
 /// PORT: Go `parsed.(*T)`. `unmarshallerFor[T]` always returns a `*T`, so the
 /// assertion holds; a failed one panics as in Go.
 fn assert_params<T: 'static>(parsed: &Option<AnyValue>) -> &T {
-    match parsed.as_deref().and_then(|p| p.downcast_ref::<T>()) {
+    match parsed.as_ref().and_then(|p| p.downcast_ref::<T>()) {
         Some(p) => p,
         None => panic!(
             "interface conversion: interface {{}} is not *{}",
@@ -2148,7 +2149,7 @@ impl Session {
         if is_source_file_response_method(&request.method)
             && let Some(data) = response
                 .result
-                .as_deref()
+                .as_ref()
                 .and_then(|result| result.downcast_ref::<RawBinary>())
         {
             if data.0.is_empty() {

@@ -105,7 +105,9 @@ use crate::lsp::prelude::*;
 use crate::contentmapper;
 use crate::emitter::program_emit;
 use crate::frontend::compiler;
-use crate::frontend::json_ext::{self, AnyValue};
+use crate::frontend::json::UnmarshalerFrom;
+use crate::frontend::json_ext::{self, AnyType, AnyValue};
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
 use crate::gostd::context::{self, CancelCauseFunc, CancelFunc};
 use crate::gostd::errors;
@@ -1936,7 +1938,7 @@ impl ServerShared {
                         }
                     };
                     let resp = self.handle_initialize(ctx, Some(&params), req)?;
-                    self.send_result(req.id.clone(), Box::new(resp))?;
+                    self.send_result(req.id.clone(), AnyValue::new(resp))?;
                 } else {
                     self.send_error(
                         req.id.clone(),
@@ -2371,20 +2373,32 @@ impl ServerShared {
 // otherwise a deadlock can occur.
 // PORT: the reader thread delivers the response, so the dispatch thread can
 // wait here in the sync portion too (Go's handleInitialized does).
-pub fn send_client_request<
-    Req: AnyValue,
-    Resp: crate::frontend::json::UnmarshalerFrom + Default + 'static,
->(
+pub fn send_client_request<Req, Resp: UnmarshalerFrom + Default>(
     ctx: &Context,
     s: &ServerShared,
     info: &lsproto::RequestInfo<Req, Resp>,
     params: Req,
-) -> Result<Resp, GoError> {
-    let id = crate::jsonrpc::new_id_string(&format!(
-        "ts{}",
-        s.client_seq.fetch_add(1, Ordering::SeqCst) + 1
-    ));
-    let req = info.new_request_message(Some(id.clone()), params);
+) -> Result<Resp, GoError>
+where
+    Req: Shaped<Json> + Send + 'static,
+{
+    info.unmarshal_result(send_client_request_dyn(
+        ctx,
+        s,
+        info.method,
+        AnyValue::new(params),
+    )?)
+}
+
+/// `send_client_request` of a request whose type is erased.
+fn send_client_request_dyn(
+    ctx: &Context,
+    s: &ServerShared,
+    method: &lsproto::Method,
+    params: AnyValue,
+) -> Result<Option<AnyValue>, GoError> {
+    let req = s.new_client_request(method, params);
+    let id = req.id.clone().expect("a client request has an id");
 
     let (response_tx, response_chan) = sync_channel::<Option<lsproto::ResponseMessage>>(2);
     lock(&s.pending_server_requests).insert(id.clone(), response_tx.clone());
@@ -2404,7 +2418,7 @@ pub fn send_client_request<
                 crate::jsonrpc::ResponseError::string(resp.error.as_ref())
             )));
         }
-        info.unmarshal_result(resp.result)
+        Ok(resp.result)
     })();
 
     // Go: defer: close(respChan); delete(s.pendingServerRequests, *id)
@@ -2418,17 +2432,31 @@ pub fn send_client_request<
 // The response, if any, will be silently ignored by the read loop since no pending channel is registered.
 // This means any error returned by the client will not be observed. Use only for requests where the
 // response value is not needed (e.g., the client always returns null).
-pub fn send_client_request_fire_and_forget<Req: AnyValue, Resp>(
+pub fn send_client_request_fire_and_forget<Req: Shaped<Json> + Send + 'static, Resp>(
     s: &ServerShared,
     info: &lsproto::RequestInfo<Req, Resp>,
     params: Req,
 ) -> Result<(), GoError> {
-    let id = crate::jsonrpc::new_id_string(&format!(
-        "ts{}",
-        s.client_seq.fetch_add(1, Ordering::SeqCst) + 1
-    ));
-    let req = info.new_request_message(Some(id), params);
+    let req = s.new_client_request(info.method, AnyValue::new(params));
     s.send(req.message())
+}
+
+impl ServerShared {
+    fn new_client_request(
+        &self,
+        method: &lsproto::Method,
+        params: AnyValue,
+    ) -> lsproto::RequestMessage {
+        lsproto::RequestMessage {
+            id: Some(crate::jsonrpc::new_id_string(&format!(
+                "ts{}",
+                self.client_seq.fetch_add(1, Ordering::SeqCst) + 1
+            ))),
+            method: method.clone(),
+            params: Some(params),
+            ..Default::default()
+        }
+    }
 }
 
 impl ServerShared {
@@ -2494,7 +2522,7 @@ impl ServerShared {
 }
 
 // Go: server.go:1166 sendNotification
-pub fn send_notification<Params: AnyValue>(
+pub fn send_notification<Params: Shaped<Json> + Send + 'static>(
     s: &ServerShared,
     info: &lsproto::NotificationInfo<Params>,
     params: Params,
@@ -2529,9 +2557,9 @@ impl Server {
     ) -> Result<Option<AsyncWork>, GoError> {
         let ctx = lsproto::with_client_capabilities(ctx, self.shared.client_capabilities());
 
-        if let Some(handler) = handlers().get(&req.method) {
+        if let Some(handler) = HANDLERS.iter().find(|h| *h.method == req.method) {
             let start = Instant::now();
-            let result = handler(self, &ctx, req);
+            let result = handler.handle(self, &ctx, req);
             let mut id_str = String::new();
             if let Some(id) = &req.id {
                 id_str = format!(" ({})", id.string());
@@ -2646,7 +2674,7 @@ pub fn content_mapper_fallback_response(
                 ),
                 ..Default::default()
             };
-        return Some(Box::new(resp));
+        return Some(AnyValue::new(resp));
     }
     if *method == lsproto::Method::TEXT_DOCUMENT_HOVER
         || *method == lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP
@@ -2658,566 +2686,540 @@ pub fn content_mapper_fallback_response(
         || *method == lsproto::Method::TEXT_DOCUMENT_COMPLETION
         || *method == lsproto::Method::TEXT_DOCUMENT_RENAME
     {
-        return Some(Box::new(lsproto::Null));
+        return Some(AnyValue::new(lsproto::Null));
     }
     None
 }
 
 // Go: server.go:1264 handlerMap
-// handlerMap maps LSP method to a handler function. The handler function executes any work that must be done synchronously
-// before other requests/notifications can be processed, and returns any additional work as a function to be executed
-// asynchronously after the synchronous work is complete.
-// PORT: Go `func(*Server, context.Context, *lsproto.RequestMessage) (func() error, error)`;
-// a nil `func() error` is `None`.
-pub type Handler = Box<
-    dyn Fn(
-            &Rc<Server>,
-            &Context,
-            &Rc<lsproto::RequestMessage>,
-        ) -> Result<Option<AsyncWork>, GoError>
-        + Send
-        + Sync,
->;
-pub type HandlerMap = FxHashMap<lsproto::Method, Handler>;
+/// The handler of an LSP method. The handler executes any work that must be done synchronously
+/// before other requests/notifications can be processed, and returns any additional work as a function to be executed
+/// asynchronously after the synchronous work is complete.
+// PORT: Go maps a method to a closure that a generic register function makes.
+// Here a handler is data: the type of the params, and a small function that
+// calls the typed one. All other work is in `Handler::handle`.
+struct Handler {
+    method: &'static lsproto::Method,
+    params: AnyType,
+    call: Call,
+}
+
+/// The function of a handler. It takes the params as `AnyValue` and gives the
+/// response as `AnyValue`. `UriFn` is the text document of the params.
+#[derive(Clone, Copy)]
+enum Call {
+    Notification(NotificationFn),
+    Request(RequestFn),
+    LanguageService(UriFn, LanguageServiceFn),
+    AutoImports(UriFn, LanguageServiceFn),
+    References(UriFn, ReferencesFn),
+}
+
+type NotificationFn = fn(&Rc<Server>, &Context, &AnyValue) -> Result<(), GoError>;
+type RequestFn =
+    fn(&Rc<Server>, &Context, &AnyValue, &Rc<lsproto::RequestMessage>) -> Result<AnyValue, GoError>;
+type LanguageServiceFn =
+    fn(&Rc<Server>, &Context, &ls::LanguageService, &AnyValue) -> Result<AnyValue, GoError>;
+type ReferencesFn = fn(
+    &ls::LanguageService,
+    &Context,
+    &AnyValue,
+    Option<&dyn ls::CrossProjectOrchestrator>,
+) -> Result<AnyValue, GoError>;
+type UriFn = fn(&AnyValue) -> lsproto::DocumentUri;
+
+fn typed<P: 'static>(params: &AnyValue) -> &P {
+    params
+        .downcast_ref()
+        .expect("the params have the type of the handler")
+}
+
+fn uri_of<P: HasTextDocumentURI + 'static>(params: &AnyValue) -> lsproto::DocumentUri {
+    typed::<P>(params).text_document_uri()
+}
+
+/// `handler!(Kind, INFO, function)`: `Handler::new` checks the function against
+/// the params and response types of the info.
+macro_rules! handler {
+    (Notification, $info:ident, $f:expr) => {
+        Handler::notification(&lsproto::$info, $f, |s, ctx, params| {
+            $f(s, ctx, Some(typed(params)))
+        })
+    };
+    (Request, $info:ident, $f:expr) => {
+        Handler::request(&lsproto::$info, $f, |s, ctx, params, req| {
+            Ok(AnyValue::new($f(s, ctx, Some(typed(params)), req)?))
+        })
+    };
+    (LanguageService, $info:ident, $f:expr) => {
+        Handler::language_service(&lsproto::$info, $f, |s, ctx, ls, params| {
+            Ok(AnyValue::new($f(s, ctx, ls, typed(params))?))
+        })
+    };
+    (AutoImports, $info:ident, $f:expr) => {
+        Handler::auto_imports(&lsproto::$info, $f, |s, ctx, ls, params| {
+            Ok(AnyValue::new($f(s, ctx, ls, typed(params))?))
+        })
+    };
+    (References, $info:ident, $f:expr) => {
+        Handler::references(&lsproto::$info, $f, |ls, ctx, params, orchestrator| {
+            Ok(AnyValue::new($f(ls, ctx, typed(params), orchestrator)?))
+        })
+    };
+}
+
+fn handle_initialize(
+    s: &Rc<Server>,
+    ctx: &Context,
+    params: Option<&lsproto::InitializeParams>,
+    req: &Rc<lsproto::RequestMessage>,
+) -> Result<lsproto::InitializeResponse, GoError> {
+    s.shared.handle_initialize(ctx, params, req)
+}
 
 // Go: server.go:1266 handlers
-static HANDLERS: LazyLock<HandlerMap> = LazyLock::new(|| {
-    let mut handlers = HandlerMap::default();
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::INITIALIZE_INFO,
-        |s: &Rc<Server>,
-         ctx: &Context,
-         params: Option<&lsproto::InitializeParams>,
-         req: &Rc<lsproto::RequestMessage>| s.shared.handle_initialize(ctx, params, req),
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::INITIALIZED_INFO,
-        Server::handle_initialized,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::SHUTDOWN_INFO,
-        Server::handle_shutdown,
-    );
-    register_notification_handler(&mut handlers, lsproto::EXIT_INFO, Server::handle_exit);
-
-    register_notification_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
-        Server::handle_did_change_workspace_configuration,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        Server::handle_did_open,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
-        Server::handle_did_change,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_SAVE_INFO,
-        Server::handle_did_save,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_CLOSE_INFO,
-        Server::handle_did_close,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
-        Server::handle_did_change_watched_files,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::SET_TRACE_INFO,
-        Server::handle_set_trace,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SET_LOG_VERBOSITY_INFO,
-        Server::handle_set_log_verbosity,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_WILL_RENAME_FILES_INFO,
-        Server::handle_will_rename_files,
-    );
-
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DIAGNOSTIC_INFO,
-        Server::handle_document_diagnostic,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_HOVER_INFO,
-        Server::handle_hover,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DEFINITION_INFO,
-        Server::handle_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
-        Server::handle_source_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
-        Server::handle_type_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
-        Server::handle_signature_help,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_FORMATTING_INFO,
-        Server::handle_document_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
-        Server::handle_document_range_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
-        Server::handle_document_on_type_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
-        Server::handle_document_symbol,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
-        Server::handle_document_highlight,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
-        Server::handle_multi_document_highlight,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SELECTION_RANGE_INFO,
-        Server::handle_selection_range,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_INLAY_HINT_INFO,
-        Server::handle_inlay_hint,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_LENS_INFO,
-        Server::handle_code_lens,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-        Server::handle_code_action,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
-        Server::handle_prepare_call_hierarchy,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_FOLDING_RANGE_INFO,
-        Server::handle_folding_range,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_PREPARE_RENAME_INFO,
-        Server::handle_prepare_rename,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
-        Server::handle_linked_editing_range,
-    );
-
-    register_language_service_with_auto_imports_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
-        Server::handle_completion,
-    );
-    // This replaces the textDocument/codeAction handler registered above
-    // (same as Go: the map keeps the last registration).
-    register_language_service_with_auto_imports_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-        Server::handle_code_action,
-    );
-
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
-        Server::handle_vs_on_auto_insert,
-    );
-
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_REFERENCES_INFO,
-        ls::LanguageService::provide_references,
-    );
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_VS_REFERENCES_INFO,
-        ls::LanguageService::provide_vs_references,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_RENAME_INFO,
-        Server::handle_rename,
-    );
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_IMPLEMENTATION_INFO,
-        ls::LanguageService::provide_implementations,
-    );
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::CALL_HIERARCHY_INCOMING_CALLS_INFO,
-        Server::handle_call_hierarchy_incoming_calls,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CALL_HIERARCHY_OUTGOING_CALLS_INFO,
-        Server::handle_call_hierarchy_outgoing_calls,
-    );
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_SYMBOL_INFO,
-        Server::handle_workspace_symbol,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::COMPLETION_ITEM_RESOLVE_INFO,
-        Server::handle_completion_item_resolve,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CODE_LENS_RESOLVE_INFO,
-        Server::handle_code_lens_resolve,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
-        Server::handle_semantic_tokens_full,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
-        Server::handle_semantic_tokens_range,
-    );
-
+static HANDLERS: &[Handler] = &[
+    handler!(Request, INITIALIZE_INFO, handle_initialize),
+    handler!(Notification, INITIALIZED_INFO, Server::handle_initialized),
+    handler!(Request, SHUTDOWN_INFO, Server::handle_shutdown),
+    handler!(Notification, EXIT_INFO, Server::handle_exit),
+    handler!(
+        Notification,
+        WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
+        Server::handle_did_change_workspace_configuration
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_OPEN_INFO,
+        Server::handle_did_open
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_CHANGE_INFO,
+        Server::handle_did_change
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_SAVE_INFO,
+        Server::handle_did_save
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_CLOSE_INFO,
+        Server::handle_did_close
+    ),
+    handler!(
+        Notification,
+        WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
+        Server::handle_did_change_watched_files
+    ),
+    handler!(Notification, SET_TRACE_INFO, Server::handle_set_trace),
+    handler!(
+        Notification,
+        CUSTOM_SET_LOG_VERBOSITY_INFO,
+        Server::handle_set_log_verbosity
+    ),
+    handler!(
+        Request,
+        WORKSPACE_WILL_RENAME_FILES_INFO,
+        Server::handle_will_rename_files
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DIAGNOSTIC_INFO,
+        Server::handle_document_diagnostic
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_HOVER_INFO,
+        Server::handle_hover
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DEFINITION_INFO,
+        Server::handle_definition
+    ),
+    handler!(
+        LanguageService,
+        CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
+        Server::handle_source_definition
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
+        Server::handle_type_definition
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
+        Server::handle_signature_help
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_FORMATTING_INFO,
+        Server::handle_document_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
+        Server::handle_document_range_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
+        Server::handle_document_on_type_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
+        Server::handle_document_symbol
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_document_highlight
+    ),
+    handler!(
+        LanguageService,
+        CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_multi_document_highlight
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SELECTION_RANGE_INFO,
+        Server::handle_selection_range
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_INLAY_HINT_INFO,
+        Server::handle_inlay_hint
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_CODE_LENS_INFO,
+        Server::handle_code_lens
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
+        Server::handle_prepare_call_hierarchy
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_FOLDING_RANGE_INFO,
+        Server::handle_folding_range
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_PREPARE_RENAME_INFO,
+        Server::handle_prepare_rename
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
+        Server::handle_linked_editing_range
+    ),
+    handler!(
+        AutoImports,
+        TEXT_DOCUMENT_COMPLETION_INFO,
+        Server::handle_completion
+    ),
+    handler!(
+        AutoImports,
+        TEXT_DOCUMENT_CODE_ACTION_INFO,
+        Server::handle_code_action
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
+        Server::handle_vs_on_auto_insert
+    ),
+    handler!(
+        References,
+        TEXT_DOCUMENT_REFERENCES_INFO,
+        ls::LanguageService::provide_references
+    ),
+    handler!(
+        References,
+        TEXT_DOCUMENT_VS_REFERENCES_INFO,
+        ls::LanguageService::provide_vs_references
+    ),
+    handler!(Request, TEXT_DOCUMENT_RENAME_INFO, Server::handle_rename),
+    handler!(
+        References,
+        TEXT_DOCUMENT_IMPLEMENTATION_INFO,
+        ls::LanguageService::provide_implementations
+    ),
+    handler!(
+        Request,
+        CALL_HIERARCHY_INCOMING_CALLS_INFO,
+        Server::handle_call_hierarchy_incoming_calls
+    ),
+    handler!(
+        Request,
+        CALL_HIERARCHY_OUTGOING_CALLS_INFO,
+        Server::handle_call_hierarchy_outgoing_calls
+    ),
+    handler!(
+        Request,
+        WORKSPACE_SYMBOL_INFO,
+        Server::handle_workspace_symbol
+    ),
+    handler!(
+        Request,
+        COMPLETION_ITEM_RESOLVE_INFO,
+        Server::handle_completion_item_resolve
+    ),
+    handler!(
+        Request,
+        CODE_LENS_RESOLVE_INFO,
+        Server::handle_code_lens_resolve
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
+        Server::handle_semantic_tokens_full
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
+        Server::handle_semantic_tokens_range
+    ),
     // Developer/debugging commands
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_RUN_GC_INFO,
-        Server::handle_run_gc,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SAVE_HEAP_PROFILE_INFO,
-        Server::handle_save_heap_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SAVE_ALLOC_PROFILE_INFO,
-        Server::handle_save_alloc_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_START_CPU_PROFILE_INFO,
-        Server::handle_start_cpu_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_STOP_CPU_PROFILE_INFO,
-        Server::handle_stop_cpu_profile,
-    );
+    handler!(Request, CUSTOM_RUN_GC_INFO, Server::handle_run_gc),
+    handler!(
+        Request,
+        CUSTOM_SAVE_HEAP_PROFILE_INFO,
+        Server::handle_save_heap_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_SAVE_ALLOC_PROFILE_INFO,
+        Server::handle_save_alloc_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_START_CPU_PROFILE_INFO,
+        Server::handle_start_cpu_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_STOP_CPU_PROFILE_INFO,
+        Server::handle_stop_cpu_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_INITIALIZE_API_SESSION_INFO,
+        Server::handle_initialize_api_session
+    ),
+    handler!(
+        Request,
+        CUSTOM_PROJECT_INFO_INFO,
+        Server::handle_project_info
+    ),
+    handler!(
+        Request,
+        CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
+        Server::handle_set_content_mapper_contributions
+    ),
+];
 
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_INITIALIZE_API_SESSION_INFO,
-        Server::handle_initialize_api_session,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_PROJECT_INFO_INFO,
-        Server::handle_project_info,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
-        Server::handle_set_content_mapper_contributions,
-    );
-    handlers
-});
+// PORT: a handler of a request or a notification gets `Option<&P>` (`None` is
+// a nil pointer in Go). `lsproto.UnmarshalParams` never gives a nil pointer
+// without an error, so it is always `Some`.
+impl Handler {
+    // Go: server.go:1337 registerNotificationHandler
+    const fn notification<P: Shaped<Json> + Send + 'static>(
+        info: &lsproto::NotificationInfo<P>,
+        _: fn(&Rc<Server>, &Context, Option<&P>) -> Result<(), GoError>,
+        call: NotificationFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::Notification(call),
+        }
+    }
 
-/// Go `handlers()`, the `sync.OnceValue` of the handler map.
-pub fn handlers() -> &'static HandlerMap {
-    &HANDLERS
-}
+    // Go: server.go:1354 registerRequestHandler
+    const fn request<P: Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(
+            &Rc<Server>,
+            &Context,
+            Option<&P>,
+            &Rc<lsproto::RequestMessage>,
+        ) -> Result<R, GoError>,
+        call: RequestFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::Request(call),
+        }
+    }
 
-// Go: server.go:1337 registerNotificationHandler
-// PORT: Go `fn func(*Server, context.Context, Req) error`. `Req` is a
-// pointer type (or `NoParams`), so the handler gets `Option<&Req>` (`None`
-// is a nil pointer). `lsproto.UnmarshalParams` never gives a nil pointer
-// without an error, so the register helpers pass `Some`.
-pub fn register_notification_handler<
-    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::NotificationInfo<Req>,
-    fn_: fn(&Rc<Server>, &Context, Option<&Req>) -> Result<(), GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZED {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
+    // Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
+    const fn language_service<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
+        call: LanguageServiceFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::LanguageService(uri_of::<P>, call),
+        }
+    }
 
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                fn_(s, ctx, Some(&params))?;
-                match ctx.err() {
-                    Some(err) => Err(err),
-                    None => Ok(None),
-                }
-            },
-        ),
-    );
-}
+    // Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
+    const fn auto_imports<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
+        call: LanguageServiceFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::AutoImports(uri_of::<P>, call),
+        }
+    }
 
-// Go: server.go:1354 registerRequestHandler
-// PORT: `params` as in `register_notification_handler`.
-pub fn register_request_handler<
-    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(
-        &Rc<Server>,
-        &Context,
-        Option<&Req>,
-        &Rc<lsproto::RequestMessage>,
-    ) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZE {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
+    // Go: server.go:1440 registerMultiProjectReferenceRequestHandler
+    const fn references<P: HasTextDocumentPosition + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(
+            &ls::LanguageService,
+            &Context,
+            &P,
+            Option<&dyn ls::CrossProjectOrchestrator>,
+        ) -> Result<R, GoError>,
+        call: ReferencesFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::References(uri_of::<P>, call),
+        }
+    }
 
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let resp = fn_(s, ctx, Some(&params), req)?;
-                if let Some(err) = ctx.err() {
-                    return Err(err);
-                }
-                s.shared.send_result(req.id.clone(), Box::new(resp))?;
+    // PORT: the async part owns the decoded params (Go captures the pointer).
+    fn handle(
+        &self,
+        s: &Rc<Server>,
+        ctx: &Context,
+        req: &Rc<lsproto::RequestMessage>,
+    ) -> Result<Option<AsyncWork>, GoError> {
+        let first = match self.call {
+            Call::Notification(_) => Some(lsproto::Method::INITIALIZED),
+            Call::Request(_) => Some(lsproto::Method::INITIALIZE),
+            _ => None,
+        };
+        if let Some(first) = first
+            && s.session.borrow().is_none()
+            && req.method != first
+        {
+            return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
+        }
+
+        let mut params = self.params.default_value();
+        lsproto::unmarshal_params_dyn(req, params.as_mut(), self.params.is::<lsproto::NoParams>())?;
+        let no_err = |ctx: &Context| ctx.err().map_or(Ok(()), Err);
+        match self.call {
+            Call::Notification(call) => {
+                call(s, ctx, &params)?;
+                no_err(ctx)?;
                 Ok(None)
-            },
-        ),
-    );
-}
-
-// Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
-// PORT: Go calls `params.TextDocumentURI()` in the sync part, which
-// dereferences the params pointer, so `fn` gets `&Req`. The async part
-// owns the decoded params (Go captures the pointer).
-pub fn register_language_service_document_request_handler<
-    Req: HasTextDocumentURI + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let ls = s
-                    .session_ref()
-                    .get_language_service(ctx, &params.text_document_uri())?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let result = fn_(&s, &ctx, &ls, &params);
-                            // After any language service request, check if new global diagnostics were
-                            // discovered during checking and push updated tsconfig diagnostics if so.
-                            s.session_ref().enqueue_publish_global_diagnostics();
-                            let resp = result?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
+            }
+            Call::Request(call) => {
+                let resp = call(s, ctx, &params, req)?;
+                no_err(ctx)?;
+                s.shared.send_result(req.id.clone(), resp)?;
+                Ok(None)
+            }
+            Call::LanguageService(uri, call) => {
+                let ls = s.session_ref().get_language_service(ctx, &uri(&params))?;
+                Ok(Some(s.async_answer(
+                    ctx,
+                    req,
+                    Box::new(move |s, ctx| {
+                        let result = call(s, ctx, &ls, &params);
+                        // After any language service request, check if new global diagnostics were
+                        // discovered during checking and push updated tsconfig diagnostics if so.
+                        s.session_ref().enqueue_publish_global_diagnostics();
+                        result
+                    }),
+                )))
+            }
+            Call::AutoImports(uri, call) => {
+                let uri = uri(&params);
+                let (s, req) = (s.clone(), req.clone());
+                let (ctx, method) = (ctx.clone(), self.method);
+                s.clone().session_ref().with_language_service_and_snapshot(
+                    &ctx.clone(),
+                    &uri.clone(),
+                    move |mut language_service, snapshot| {
+                        Ok(Some(s.async_answer(&ctx, &req, Box::new(move |s, ctx| {
+                            let result = call(s, ctx, &language_service, &params);
+                            let needs_auto_imports = |result: &Result<AnyValue, GoError>| {
+                                matches!(result, Err(err) if errors::is(err, &ls::ERR_NEEDS_AUTO_IMPORTS))
+                            };
+                            if !needs_auto_imports(&result) {
+                                return result;
                             }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+                            language_service = s
+                                .session_ref()
+                                .get_language_service_with_auto_imports(ctx, &snapshot, &uri)?;
+                            no_err(ctx)?;
+                            let result = call(s, ctx, &language_service, &params);
+                            if needs_auto_imports(&result) {
+                                crate::core::go_panic(format!(
+                                    "{method} returned ErrNeedsAutoImports even after enabling auto imports"
+                                ));
+                            }
+                            result
+                        }))))
+                    },
+                )
+            }
+            Call::References(uri, call) => {
+                // !!! sheetal: multiple projects that contain the file through symlinks
+                let (default_ls, orchestrator) =
+                    s.get_language_service_and_cross_project_orchestrator(ctx, &uri(&params), req)?;
+                Ok(Some(s.async_answer(
+                    ctx,
+                    req,
+                    Box::new(move |_, ctx| call(&default_ls, ctx, &params, Some(&orchestrator))),
+                )))
+            }
+        }
+    }
 }
 
-// Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
-// PORT: the async part owns the decoded params (Go captures the pointer).
-pub fn register_language_service_with_auto_imports_request_handler<
-    Req: HasTextDocumentURI + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
-) {
-    let method = info.method.clone();
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-            let params = lsproto::unmarshal_params::<Req>(req)?;
-            let uri = params.text_document_uri();
-            let s = s.clone();
-            let ctx = ctx.clone();
-            let req = req.clone();
-            let method = method.clone();
-            let session = s.session_ref();
-            session.with_language_service_and_snapshot(
-                &ctx.clone(),
-                &uri.clone(),
-                move |language_service, snapshot| {
-                    Ok(Some(Box::new(move || {
-                        s.recover_guard(
-                            &req,
-                            || -> Result<(), GoError> { Ok(()) },
-                            || {
-                                let mut language_service = language_service;
-                                let mut result = fn_(&s, &ctx, &language_service, &params);
-                                if let Err(ls_err) = &result {
-                                    if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                        language_service = s
-                                            .session_ref()
-                                            .get_language_service_with_auto_imports(
-                                                &ctx, &snapshot, &uri,
-                                            )?;
-                                        if let Some(err) = ctx.err() {
-                                            return Err(err);
-                                        }
-                                        result = fn_(&s, &ctx, &language_service, &params);
-                                        if let Err(ls_err) = &result {
-                                            if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                                crate::core::go_panic(format!(
-                                                    "{} returned ErrNeedsAutoImports even after enabling auto imports",
-                                                    method
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                let resp = result?;
-                                if let Some(err) = ctx.err() {
-                                    return Err(err);
-                                }
-                                s.shared.send_result(req.id.clone(), Box::new(resp))
-                            },
-                        )
-                    }) as Box<dyn FnOnce() -> Result<(), GoError>>))
+impl Server {
+    /// The async part of a request: sends the response that `f` gives. A panic
+    /// is an error response (Go `defer s.recover(req)`).
+    fn async_answer(
+        self: &Rc<Self>,
+        ctx: &Context,
+        req: &Rc<lsproto::RequestMessage>,
+        f: Box<dyn FnOnce(&Rc<Server>, &Context) -> Result<AnyValue, GoError>>,
+    ) -> AsyncWork {
+        let (s, ctx, req) = (self.clone(), ctx.clone(), req.clone());
+        Box::new(move || {
+            s.recover_guard(
+                &req,
+                || Ok(()),
+                || {
+                    let resp = f(&s, &ctx)?;
+                    if let Some(err) = ctx.err() {
+                        return Err(err);
+                    }
+                    s.shared.send_result(req.id.clone(), resp)
                 },
             )
-        }),
-    );
-}
-
-// Go: server.go:1440 registerMultiProjectReferenceRequestHandler
-// PORT: the async part owns the decoded params (Go captures the pointer).
-pub fn register_multi_project_reference_request_handler<
-    Req: HasTextDocumentPosition + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(
-        &ls::LanguageService,
-        &Context,
-        &Req,
-        Option<&dyn ls::CrossProjectOrchestrator>,
-    ) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                // !!! sheetal: multiple projects that contain the file through symlinks
-                let (default_ls, orchestrator) = s
-                    .get_language_service_and_cross_project_orchestrator(
-                        ctx,
-                        &params.text_document_uri(),
-                        req,
-                    )?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let resp = fn_(&default_ls, &ctx, &params, Some(&orchestrator))?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
-                            }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+        })
+    }
 }
 
 // Go: server.go:1468 crossProjectOrchestrator
@@ -5352,12 +5354,7 @@ impl ipc::Conn for ApiSessionConn {
         self.conn.call(ctx, method, params)
     }
 
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<AnyValue>,
-    ) -> Result<(), GoError> {
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
         self.check_idle()?;
         self.conn.notify(ctx, method, params)
     }

@@ -18,6 +18,9 @@ use crate::contentmapper::{
 };
 use crate::emitter::program_emit::EmitResult;
 use crate::execute::tsc::stdio;
+use crate::frontend::json::JsonError;
+use crate::frontend::json_ext::append_int;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::tsoptions::ParseConfigHost;
 use crate::frontend::vfs::Fs;
 use crate::fswatch::syscall::io_error_text;
@@ -222,6 +225,16 @@ pub enum ExitStatus {
     ProjectReferenceCycleOutputsSkipped = 4,
     NotImplemented = 5,
 }
+
+// A Go int type.
+impl Custom<Json> for ExitStatus {
+    const NAME: &'static str = "tsc.ExitStatus";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_int(enc, i64::from(self.code()));
+        Ok(())
+    }
+}
+goport_cell::shape_custom!(Json, ExitStatus);
 
 impl ExitStatus {
     /// The process exit code (Go `os.Exit(int(status))`).

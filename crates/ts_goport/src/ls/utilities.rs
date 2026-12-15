@@ -453,11 +453,9 @@ impl<P: ProgramView> LanguageService<P> {
 pub fn quote(file: Node, preferences: &lsutil::UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
     let quote_preference = lsutil::get_quote_preference(file, preferences);
-    // PORT: Go `core.StringifyJson(text, "", "")` ignores the error, which
-    // leaves "" on failure.
-    let mut quoted =
-        crate::frontend::json::json_marshal_indent(&text, "" /*prefix*/, "" /*indent*/)
-            .unwrap_or_default();
+    // Go `core.StringifyJson(text, "", "")`
+    let mut quoted = String::new();
+    crate::frontend::json::append_json_quote(&mut quoted, text);
     if quote_preference == lsutil::QuotePreference::SINGLE {
         quoted = "'".to_string() + &quote_replacer_replace(&strip_quotes(&quoted)) + "'";
     }
