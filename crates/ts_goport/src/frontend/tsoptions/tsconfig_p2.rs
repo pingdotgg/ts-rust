@@ -52,7 +52,9 @@ fn convert_type_acquisition_from_json_worker(
 ) -> (TypeAcquisition, Vec<Diagnostic>) {
     let mut options = get_default_type_acquisition(config_file_name);
     let (_, errors) = convert_options_from_json(
-        &TYPE_ACQUISITION_DECLARATION.element_options,
+        TYPE_ACQUISITION_DECLARATION
+            .element_options
+            .expect("typeAcquisition is an object"),
         json_options,
         base_path,
         TypeAcquisitionParser {
@@ -97,7 +99,7 @@ fn parse_own_config_of_json(
     errors.extend(err2);
     if let Some(compile_on_save) = json.get("compileOnSave").cloned() {
         let (converted, compile_on_save_errors) = convert_json_option(
-            *COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
+            &COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
             compile_on_save,
             base_path,
             Node::NIL,

@@ -259,14 +259,13 @@ fn filter_same_as_default_include(specs: &[String]) -> Vec<String> {
 // nothing matches.
 fn get_name_of_compiler_option_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
-    for (k, v) in enum_map {
-        if v == value {
-            return k.clone();
-        }
-    }
-    String::new()
+    enum_map
+        .names_of(value)
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 // Go: tsoptions/options_generated.go:1362 serializeCompilerOptions
@@ -294,10 +293,9 @@ fn serialize_compiler_options(
 
         // Skip command-line-only and output formatting options
         // PORT: Go compares the `*diagnostics.Message` pointers.
-        if option_decl.category.is_some_and(|category| {
-            std::ptr::eq(category, diag::Command_line_Options)
-                || std::ptr::eq(category, diag::Output_Formatting)
-        }) {
+        if option_decl.has_category(diag::Command_line_Options)
+            || option_decl.has_category(diag::Output_Formatting)
+        {
             continue;
         }
 
@@ -444,14 +442,14 @@ fn show_config_value_as_int(value: &CompilerOptionsValue) -> Option<i64> {
 // using the option's enum map. It handles int32-based enum types.
 fn serialize_enum_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
     // The enum maps store values as core.ModuleKind, core.ScriptTarget, etc.
     // But those are all int32 underneath. We need to compare by the underlying int32 value.
     if let Some(int_val) = show_config_value_as_int(value) {
-        for (k, v) in enum_map {
-            if show_config_value_as_int(v) == Some(int_val) {
-                return k.clone();
+        for (k, v) in enum_map.0 {
+            if show_config_value_as_int(&v.value()) == Some(int_val) {
+                return k.to_string();
             }
         }
     }

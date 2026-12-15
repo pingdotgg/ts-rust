@@ -42,9 +42,7 @@ use ts_goport::execute::tsc::compile::{
 };
 use ts_goport::frontend::compiler::TraceFn;
 use ts_goport::frontend::json::json_unmarshal;
-use ts_goport::frontend::tsoptions::{
-    CompilerOptionsValue, LIB_FILES_SET, LIB_MAP, target_to_lib_map,
-};
+use ts_goport::frontend::tsoptions::{CompilerOptionsValue, LIB_MAP, lib_files, target_to_lib_map};
 use ts_goport::frontend::tspath::{
     ComparePathsOptions, EXTENSION_TS_BUILD_INFO, Path, file_extension_is,
     relative_path_from_directory, to_path,
@@ -105,7 +103,7 @@ pub fn tsc_default_lib_content() -> String {
 // Go: sys.go:63 getTestLibPathFor
 pub fn get_test_lib_path_for(lib_name: &str) -> String {
     let lib_file = match LIB_MAP.get(lib_name) {
-        Some(CompilerOptionsValue::String(value)) => value.clone(),
+        Some(CompilerOptionsValue::String(value)) => value,
         // Go `value.(string)` panics on another type.
         Some(_) => panic!("interface conversion: LibMap value is not a string"),
         None => format!("lib.{lib_name}.d.ts"),
@@ -489,10 +487,10 @@ pub fn new_test_sys(tsc_input: &TscInput, for_incremental_correctness: bool) -> 
 
     // Ensure the default library file is present
     sys.ensure_lib_path_exists("lib.d.ts");
-    for lib_file in target_to_lib_map().values() {
+    for (_, lib_file) in target_to_lib_map() {
         sys.ensure_lib_path_exists(lib_file);
     }
-    for lib_file in LIB_FILES_SET.iter() {
+    for lib_file in lib_files() {
         sys.ensure_lib_path_exists(lib_file);
     }
     sys

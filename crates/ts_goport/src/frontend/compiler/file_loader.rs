@@ -1141,11 +1141,11 @@ impl FileLoader {
             let name = without_prefix
                 .strip_suffix(".d.ts")
                 .unwrap_or(without_prefix);
-            if let Some(index) = LIBS.iter().position(|lib| lib == name) {
+            if let Some(index) = libs().position(|lib| lib == name) {
                 return index + 1;
             }
         }
-        LIBS.len() + 2
+        libs().len() + 2
     }
 
     // Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData

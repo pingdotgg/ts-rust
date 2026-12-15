@@ -9,11 +9,6 @@ use goport_cell::once::LazyLock;
 // `Vec<Diagnostic>`. Go `*ast.SourceFile` is the source file `Node`
 // (`Node::NIL` is Go nil).
 
-/// Leaks a declaration so it has the Go pointer lifetime.
-fn leak_option(o: CommandLineOption) -> &'static CommandLineOption {
-    Box::leak(Box::new(o))
-}
-
 // Go: tsoptions/tsconfigparsing.go:27 extendsResult
 // PORT: Go `collections.Set[tspath.RootedFilePath]` is
 // `FxHashSet<&'static str>`. Readers sort the keys (`core.InsertSorted`),
@@ -32,92 +27,6 @@ pub struct ExtendsResult {
     pub compile_on_save: bool,
     pub extended_source_files: FxHashSet<&'static str>,
 }
-
-// Go: tsoptions/declarations_generated.go:1112 compilerOptionsDeclaration (ts#64457 generates it)
-// PORT: Go package-level vars are `LazyLock` statics of leaked
-// declarations, so Go pointer identity is `std::ptr::eq`.
-pub static COMPILER_OPTIONS_DECLARATION: LazyLock<&'static CommandLineOption> =
-    LazyLock::new(|| {
-        leak_option(CommandLineOption {
-            name: "compilerOptions",
-            kind: CommandLineOptionKind::OBJECT,
-            element_options: COMMAND_LINE_COMPILER_OPTIONS_MAP.clone(),
-            ..Default::default()
-        })
-    });
-
-// Go: tsoptions/declarations_generated.go:1135 compileOnSaveCommandLineOption (ts#64457 generates it)
-pub static COMPILE_ON_SAVE_COMMAND_LINE_OPTION: LazyLock<&'static CommandLineOption> =
-    LazyLock::new(|| {
-        leak_option(CommandLineOption {
-            name: "compileOnSave",
-            kind: CommandLineOptionKind::BOOLEAN,
-            default_value_description: CompilerOptionsValue::Bool(false),
-            ..Default::default()
-        })
-    });
-
-// Go: tsoptions/declarations_generated.go:1124 extendsOptionDeclaration (ts#64457 generates it)
-pub static EXTENDS_OPTION_DECLARATION: LazyLock<&'static CommandLineOption> = LazyLock::new(|| {
-    leak_option(CommandLineOption {
-        name: "extends",
-        kind: CommandLineOptionKind::LIST_OR_ELEMENT,
-        category: Some(diag::File_Management),
-        element_options: command_line_options_to_map(&[leak_option(CommandLineOption {
-            name: "extends",
-            kind: CommandLineOptionKind::STRING,
-            ..Default::default()
-        })]),
-        ..Default::default()
-    })
-});
-
-// Go: tsoptions/declarations_generated.go:1141 tsconfigRootOptionsMap (ts#64457 generates it)
-pub static TSCONFIG_ROOT_OPTIONS_MAP: LazyLock<&'static CommandLineOption> = LazyLock::new(|| {
-    leak_option(CommandLineOption {
-        name: "undefined", // should never be needed since this is root
-        kind: CommandLineOptionKind::OBJECT,
-        element_options: command_line_options_to_map(&[
-            *COMPILER_OPTIONS_DECLARATION,
-            *TYPE_ACQUISITION_DECLARATION,
-            *EXTENDS_OPTION_DECLARATION,
-            leak_option(CommandLineOption {
-                name: "references",
-                kind: CommandLineOptionKind::LIST, // should be a list of projectReference
-                // Category: diagnostics.Projects,
-                ..Default::default()
-            }),
-            // tsgo#4712
-            leak_option(CommandLineOption {
-                name: "contentMappers",
-                kind: CommandLineOptionKind::LIST, // list of content mapper objects
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "files",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "include",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                // DefaultValueDescription: diagnostics.if_files_is_specified_otherwise_Asterisk_Asterisk_Slash_Asterisk,
-                ..Default::default()
-            }),
-            leak_option(CommandLineOption {
-                name: "exclude",
-                kind: CommandLineOptionKind::LIST,
-                // Category: diagnostics.File_Management,
-                // DefaultValueDescription: diagnostics.Node_modules_bower_components_jspm_packages_plus_the_value_of_outDir_if_one_is_specified,
-                ..Default::default()
-            }),
-            *COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
-        ]),
-        ..Default::default()
-    })
-});
 
 // Go: tsoptions/tsconfigparsing.go:37 configFileSpecs
 #[derive(Clone, Debug, Default)]
@@ -334,7 +243,7 @@ pub fn parse_own_config_of_json_source_file(
         let mut value = value;
         let converted;
         let is_extends = |o: Option<&'static CommandLineOption>| {
-            o.is_some_and(|o| std::ptr::eq(o, *EXTENDS_OPTION_DECLARATION))
+            o.is_some_and(|o| std::ptr::eq(o, &EXTENDS_OPTION_DECLARATION))
         };
         // Ensure value is verified except for extends which is handled in its own way for error reporting
         let mut property_set_errors: Vec<Diagnostic> = Vec::new();
@@ -372,12 +281,10 @@ pub fn parse_own_config_of_json_source_file(
             } else if !key_text.is_empty()
                 && let Some(unknown_name_diag) = extra_key_diagnostics(parent_option.name)
             {
-                if !parent_option.element_options.is_nil() {
-                    let mut possible_option = parent_option.element_options.get(key_text);
+                if let Some(element_options) = parent_option.element_options {
+                    let mut possible_option = element_options.get(key_text);
                     if possible_option.is_none() {
-                        possible_option = parent_option
-                            .element_options
-                            .get_spelling_suggestion(key_text);
+                        possible_option = element_options.get_spelling_suggestion(key_text);
                     }
                     if let Some(possible_option) = possible_option
                         && possible_option.name != key_text
@@ -405,7 +312,7 @@ pub fn parse_own_config_of_json_source_file(
                     // errors = append(errors, ast.NewCompilerDiagnostic(diagnostics.Unknown_compiler_option_0_Did_you_mean_1, keyText, core.FindKey(parentOption.ElementOptions, keyText)))
                 }
             }
-        } else if parent_option.is_some_and(|p| std::ptr::eq(p, *TSCONFIG_ROOT_OPTIONS_MAP)) {
+        } else if parent_option.is_some_and(|p| std::ptr::eq(p, &TSCONFIG_ROOT_OPTIONS_MAP)) {
             if is_extends(option) {
                 let (config_path, err) = get_extends_config_path_or_array(
                     value,
@@ -440,7 +347,7 @@ pub fn parse_own_config_of_json_source_file(
 
     let (json, err) = {
         let mut notifier = JsonConversionNotifier {
-            root_options: *TSCONFIG_ROOT_OPTIONS_MAP,
+            root_options: &TSCONFIG_ROOT_OPTIONS_MAP,
             on_property_set: Box::new(on_property_set),
         };
         convert_config_file_to_object(source_file, Some(&mut notifier))
@@ -916,7 +823,7 @@ pub fn get_extends_config_path_or_array(
     }
     if value.is_nil() {
         let (_, errors) = convert_json_option(
-            *EXTENDS_OPTION_DECLARATION,
+            &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
             property_assignment,
@@ -970,7 +877,7 @@ pub fn get_extends_config_path_or_array(
         }
     } else {
         (_, errors) = convert_json_option(
-            *EXTENDS_OPTION_DECLARATION,
+            &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
             property_assignment,
@@ -1070,9 +977,8 @@ pub fn get_extends_config_path(
 // `core.ProjectReference` type is needed here.
 
 // Go: tsoptions/tsconfigparsing.go:528 CommandLineOptionNameMap
-// PORT: Go map type is a newtype. A Go nil map is an empty map; every
-// non-nil map built here has entries, so `is_nil` is `is_empty`.
-#[derive(Clone, Debug, Default)]
+// PORT: Go map type is a newtype.
+#[derive(Clone, Default)]
 pub struct CommandLineOptionNameMap(pub FxHashMap<String, &'static CommandLineOption>);
 
 impl CommandLineOptionNameMap {
@@ -1104,12 +1010,6 @@ impl CommandLineOptionNameMap {
                 }
             },
         )
-    }
-
-    /// Go `m == nil`.
-    #[must_use]
-    pub fn is_nil(&self) -> bool {
-        self.0.is_empty()
     }
 }
 
@@ -1420,9 +1320,9 @@ pub fn convert_object_literal_expression_to_json(
         let mut option: Option<&'static CommandLineOption> = None;
         if !key_text.is_empty()
             && let Some(object_option) = object_option
-            && !object_option.element_options.is_nil()
+            && let Some(element_options) = object_option.element_options
         {
-            option = object_option.element_options.get(key_text);
+            option = element_options.get(key_text);
             if option.is_some_and(|o| o.name != key_text) {
                 option = None;
             }
