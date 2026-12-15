@@ -264,7 +264,7 @@ fn test_resolution_data_caches() {
         scope(resolver, directory).is_some_and(|entry| entry.exists())
     };
     let package_scope = scope(&clone, "/src/node_modules/pkg").expect("package scope");
-    assert!(Rc::ptr_eq(
+    assert!(Arc::ptr_eq(
         &package_scope,
         &scope(&resolver, "/src/node_modules/pkg").expect("package scope"),
     ));
@@ -742,7 +742,7 @@ fn new_resolver_over(fs: Rc<dyn Fs>, cwd: &str, options: CompilerOptions) -> Def
 fn package_json_entry(
     resolver: &DefaultResolver,
     package_directory: &str,
-) -> Option<Rc<ts_goport::frontend::packagejson::InfoCacheEntry>> {
+) -> Option<Arc<ts_goport::frontend::packagejson::InfoCacheEntry>> {
     resolver
         .get_package_scope_for_path(&format!("{package_directory}/"))
         .filter(|entry| entry.exists())
@@ -2158,7 +2158,7 @@ fn test_module_specifier_contains_node_modules() {
 // and completion of this layout (config skeptic, LSP battery skp-dotdot).
 #[test]
 fn test_get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
-    use indexmap::IndexMap;
+    use goport_cell::index_map::IndexMap;
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let host = mock_host(KnownSymlinks::new("/project", true));

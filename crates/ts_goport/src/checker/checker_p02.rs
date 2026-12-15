@@ -527,6 +527,7 @@ impl Checker {
         // PORT: port-only. Lets `get_suggestion_for_symbol_name_lookup` keep
         // results from the globals table (see there).
         self.globals_complete = true;
+        self.merges_at_start = self.merge_version;
     }
 
     // Go: checker/checker.go:1423 mergeGlobalSymbol
@@ -931,7 +932,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 error_location,
                 message,
-                args![declaration_name, suggestion_name],
+                args![declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {
@@ -1613,7 +1614,7 @@ impl Checker {
                     type_only_declaration,
                     &name,
                 );
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         // Look at 'compilerOptions.isolatedModules' and not 'getIsolatedModules(...)' (which considers 'verbatimModuleSyntax')
@@ -1692,19 +1693,19 @@ impl Checker {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Block_scoped_variable_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else if result_flags.intersects(SymbolFlags::CLASS) {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Class_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else if result_flags.intersects(SymbolFlags::REGULAR_ENUM) {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Enum_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else {
                 debug_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
@@ -1712,7 +1713,7 @@ impl Checker {
                     diagnostic = Some(new_diagnostic_for_node(
                         error_location,
                         diag::Enum_0_used_before_its_declaration,
-                        args![declaration_name],
+                        args![&declaration_name],
                     ));
                 }
             }
@@ -1722,7 +1723,7 @@ impl Checker {
                     diag::X_0_is_declared_here,
                     args![declaration_name],
                 )));
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
     }

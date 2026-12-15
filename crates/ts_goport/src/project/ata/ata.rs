@@ -28,9 +28,9 @@ use crate::frontend::core_ext::TypeAcquisition;
 use crate::frontend::json::{self, UnmarshalerFrom};
 use crate::frontend::json_ext::LspAny;
 use crate::frontend::{module, semver, tspath, vfs};
-use crate::gostd::chan::{Receiver, SyncSender, TrySendError};
 use crate::gostd::{self, Context, GoError};
 use crate::project::logging::{self, Logger as _};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 use goport_util::json_struct;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -204,7 +204,7 @@ pub fn new_typings_installer(
         missing_typings_set: RefCell::new(FxHashMap::default()),
         types_registry: RefCell::new(FxHashMap::default()),
         install_run_count: Cell::new(0),
-        concurrency_semaphore: crate::gostd::chan::sync_channel::<()>(
+        concurrency_semaphore: goport_cell::channel::sync_channel::<()>(
             options.throttle_limit as usize,
         ),
         semaphore_waiters: SemaphoreWaiters::default(),
@@ -532,7 +532,7 @@ impl TypingsInstaller {
         };
         // The result, and the waker of the request while it waits.
         let state: Rc<RefCell<(Option<NpmResult>, Option<Waker>)>> = Rc::default();
-        let (tx, rx) = crate::gostd::chan::channel::<NpmResult>();
+        let (tx, rx) = goport_cell::channel::channel::<NpmResult>();
         let post = {
             let state = state.clone();
             gostd::local::post_later(Box::new(move || {

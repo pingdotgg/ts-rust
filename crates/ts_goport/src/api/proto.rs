@@ -32,10 +32,10 @@ use crate::gostd::{GoError, errors, strconv};
 use crate::ls::lsconv;
 use crate::lsp::lsproto;
 use crate::project;
+use goport_cell::once::LazyLock;
 use goport_cell::shape::Ref;
 use goport_util::json_struct;
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
 // Go: proto.go:20
 pub static ERR_INVALID_REQUEST: LazyLock<GoError> =

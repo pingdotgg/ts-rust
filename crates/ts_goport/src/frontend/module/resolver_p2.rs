@@ -15,7 +15,7 @@
 //!   Its methods take `&mut self`.
 //! - Go `*tracer` is `Option<Rc<RefCell<Tracer>>>`. The resolver shares it
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
-//! - Go `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`.
+//! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`.
 //!   Go embedding is nesting (`contents.fields.path_fields.exports`).
 //! - Go `*ResolvedModule` and `*ResolvedTypeReferenceDirective` results are
 //!   owned values. The functions here never return nil for them.
@@ -44,7 +44,7 @@ fn is_resolved(resolved: &Option<Resolved>) -> bool {
 }
 
 /// Go `(*packagejson.InfoCacheEntry).Exists` on a possibly nil entry.
-fn info_exists(info: &Option<Rc<InfoCacheEntry>>) -> bool {
+fn info_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
     info.as_ref().is_some_and(|p| p.exists())
 }
 
@@ -198,7 +198,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_paths_option_is_specified_looking_for_a_pattern_to_match_module_name_0,
-                self.name
+                &self.name
             );
         } else {
             return continue_searching();
@@ -241,7 +241,7 @@ impl ResolutionState<'_> {
                 self,
                 diag::Module_name_0_matched_pattern_1,
                 module_name,
-                matched_pattern.text
+                &matched_pattern.text
             );
             // Go `paths.GetOrZero(text)`: nil for a missing key or a nil map.
             // Go ranges over a nil slice as zero items.
@@ -307,7 +307,7 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::X_rootDirs_option_is_set_using_it_to_resolve_relative_module_name_0,
-            self.name
+            &self.name
         );
 
         let candidate = resolve_path_for_module(
@@ -345,7 +345,7 @@ impl ResolutionState<'_> {
                 self,
                 diag::Checking_if_0_is_the_longest_matching_prefix_for_1_2,
                 ensure_trailing_directory_separator(&normalized_root),
-                candidate,
+                &candidate,
                 is_longest_matching_prefix
             );
 
@@ -362,8 +362,8 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Longest_matching_prefix_for_0_is_1,
-                candidate,
-                matched_normalized_prefix
+                &candidate,
+                &matched_normalized_prefix
             );
             // Go: candidate.RelativeToDirectory(matchedRootDir)
             let suffix = if candidate_directory_only && !matched_relative.is_empty() {
@@ -376,9 +376,9 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Loading_0_from_the_root_dir_1_candidate_location_2,
-                suffix,
+                &suffix,
                 matched_normalized_prefix,
-                candidate
+                &candidate
             );
             let loader = |state: &mut Self, extensions: Extensions, candidate: &str| {
                 state.node_load_module_by_relative_name(
@@ -436,9 +436,9 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::Loading_0_from_the_root_dir_1_candidate_location_2,
-                    suffix,
+                    &suffix,
                     root_dir,
-                    candidate
+                    &candidate
                 );
                 let extensions = self.extensions;
                 let resolved_file_name = loader(self, extensions, &candidate);
@@ -838,7 +838,7 @@ impl ResolutionState<'_> {
         candidate: &str,
         consider_package_json: bool,
     ) -> Option<Resolved> {
-        let mut package_info: Option<Rc<InfoCacheEntry>> = None;
+        let mut package_info: Option<Arc<InfoCacheEntry>> = None;
         if consider_package_json {
             package_info = self.get_package_json_info(candidate);
         }
@@ -851,7 +851,7 @@ impl ResolutionState<'_> {
         &mut self,
         ext: Extensions,
         candidate: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> Option<Resolved> {
         let mut package_file = String::new();
         let mut version_paths = VersionPaths::default();
@@ -954,9 +954,9 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_match_module_name_2,
-                version_paths.version,
+                &version_paths.version,
                 version(),
-                module_name
+                &module_name
             );
             let paths = version_paths.get_paths();
             let path_patterns = try_parse_patterns(paths);
@@ -1058,7 +1058,7 @@ impl ResolutionState<'_> {
     pub fn get_package_file(
         &mut self,
         extensions: Extensions,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> (String, bool) {
         if !info_exists(package_info) {
             return (String::new(), false);
@@ -1102,7 +1102,10 @@ impl ResolutionState<'_> {
     }
 
     // Go: module/resolver.go:1985 getPackageJsonInfo
-    pub fn get_package_json_info(&mut self, package_directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get_package_json_info(
+        &mut self,
+        package_directory: &str,
+    ) -> Option<Arc<InfoCacheEntry>> {
         let package_json_path = combine_paths(package_directory, &["package.json"]);
 
         if let Some(existing) = self
@@ -1139,11 +1142,11 @@ impl ResolutionState<'_> {
             let parsed = crate::frontend::packagejson::parse(&go_string_bytes(&contents));
             let parseable = parsed.is_ok();
             let package_json_content = parsed.unwrap_or_default();
-            trace_write!(self, diag::Found_package_json_at_0, package_json_path);
-            let result = Rc::new(InfoCacheEntry {
+            trace_write!(self, diag::Found_package_json_at_0, &package_json_path);
+            let result = Arc::new(InfoCacheEntry {
                 package_directory: package_directory.to_string(),
                 directory_exists: true,
-                contents: Some(Rc::new(PackageJson {
+                contents: Some(Arc::new(PackageJson {
                     fields: package_json_content,
                     parseable,
                     ..Default::default()
@@ -1157,11 +1160,11 @@ impl ResolutionState<'_> {
             return Some(result.with_package_directory(package_directory));
         } else {
             if directory_exists {
-                trace_write!(self, diag::File_0_does_not_exist, package_json_path);
+                trace_write!(self, diag::File_0_does_not_exist, &package_json_path);
             }
             let stored = self.resolver.package_json_info_cache.set(
                 &package_json_path,
-                Rc::new(InfoCacheEntry {
+                Arc::new(InfoCacheEntry {
                     package_directory: package_directory.to_string(),
                     directory_exists,
                     contents: None,
@@ -1176,7 +1179,7 @@ impl ResolutionState<'_> {
     pub fn get_package_id(
         &mut self,
         resolved_file_name: &str,
-        package_info: &Option<Rc<InfoCacheEntry>>,
+        package_info: &Option<Arc<InfoCacheEntry>>,
     ) -> PackageId {
         if info_exists(package_info) {
             let package_info = package_info.as_ref().unwrap();
@@ -1210,7 +1213,7 @@ impl ResolutionState<'_> {
     // Go: module/resolver.go:2056 readPackageJsonPeerDependencies
     pub fn read_package_json_peer_dependencies(
         &mut self,
-        package_json_info: &Rc<InfoCacheEntry>,
+        package_json_info: &Arc<InfoCacheEntry>,
     ) -> String {
         let contents = package_json_info.contents.clone().unwrap();
         let peer_dependencies = &contents.fields.dependency_fields.peer_dependencies;
@@ -1269,7 +1272,7 @@ impl ResolutionState<'_> {
     // Go: module/resolver.go:2091 realPath
     pub fn real_path(&mut self, path: &str) -> String {
         let rp = normalize_path(&self.resolver.host.fs().realpath(path));
-        trace_write!(self, diag::Resolving_real_path_for_0_result_1, path, rp);
+        trace_write!(self, diag::Resolving_real_path_for_0_result_1, path, &rp);
         rp
     }
 
@@ -1322,8 +1325,8 @@ impl ResolutionState<'_> {
             self,
             diag::X_package_json_has_0_field_1_that_references_2,
             field_name,
-            field.value,
-            path
+            &field.value,
+            &path
         );
         (path, true)
     }

@@ -11,6 +11,7 @@ use crate::frontend::nativepath::is_network_path;
 use crate::frontend::prelude::*;
 use crate::gostd::unicode;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ffi::{OsStr, OsString};
@@ -20,7 +21,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path as OsPath, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 // PORT: a Go path is a Go string, so it can hold any bytes, and Go passes
@@ -189,6 +190,12 @@ pub fn osvfs_fs() -> Rc<dyn Fs> {
     if let Some(o) = OS_OVERRIDE.get() {
         return OVERRIDE_FS.with(|cell| Rc::clone(cell.get_or_init(|| (o.fs)())));
     }
+    // The wasm module has only the file system of its host (feature
+    // `host-fs`). This leaves the OS one out of it.
+    assert!(
+        !cfg!(all(target_family = "wasm", feature = "host-fs")),
+        "no OS file system"
+    );
     OS_VFS.with(Rc::clone)
 }
 
@@ -599,7 +606,9 @@ pub fn os_fs_realpath(path: &str) -> String {
     if is_network_path(&path) {
         return orig.to_string();
     }
-    normalize_slashes(&path).into()
+    // Go: tspath/rooted_path.go:48 RootedPathFromAbsolute
+    try_rooted_path_from_absolute(&path)
+        .unwrap_or_else(|| crate::core::go_panic("path must be absolute".to_string()))
 }
 
 impl OsFs {

@@ -528,10 +528,10 @@ impl Checker {
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
-                        && {
-                            let prop_type = self.get_type_of_symbol(prop);
-                            !self.is_generic_type(prop_type)
-                        }
+                        && self.show_partly(|c| {
+                            let prop_type = c.get_type_of_symbol(prop);
+                            !c.is_generic_type(prop_type)
+                        })
                     {
                         prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
                     }
@@ -601,6 +601,10 @@ impl Checker {
         let u = t.as_union_type();
         if !u.key_property_known() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
+            lazy::touch();
+            if u.key_property_known() {
+                lazy::change();
+            }
             u.set_key_property_name(key_property_name);
             u.set_key_property_known(true);
             match constituent_map {
@@ -932,13 +936,11 @@ impl Checker {
         let shared = crate::fast_mode::enabled()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
-        if shared && links.variances().is_nil() {
-            let declaration = symbol.declarations()[0];
-            let variances =
-                crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
-            if let Some(variances) = variances {
-                links.set_variances(self.list_non_nil(&variances));
-            }
+        if shared
+            && links.variances().is_nil()
+            && let Some(variances) = self.shared_variances(symbol)
+        {
+            links.set_variances(variances);
         }
         if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
@@ -969,9 +971,11 @@ impl Checker {
                 }
                 if min_index > stack_index {
                     let save_variance_stack = std::mem::take(&mut self.variance_stack);
+                    let save_variance_group = std::mem::take(&mut self.variance_group);
                     let entry = &save_variance_stack[min_index];
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
                     self.variance_stack = save_variance_stack;
+                    self.variance_group = save_variance_group;
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
@@ -1056,13 +1060,11 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if links.variances().is_empty() {
-                    links.set_variances(self.list_non_nil(&variances));
-                    if shared {
-                        let declaration = symbol.declarations()[0];
-                        crate::program::with_shared_variances(|all| {
-                            all.insert(declaration, variances)
-                        });
-                    }
+                    // Another checker can have been faster. Its variances fit
+                    // to those that this computation took from it.
+                    let faster = shared.then(|| self.shared_variances(symbol)).flatten();
+                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
+                    lazy::settle(|| links.set_variances(variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -1075,11 +1077,48 @@ impl Checker {
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
+            if shared {
+                self.variance_group.push(symbol);
+                if self.variance_stack.is_empty() {
+                    self.share_variances();
+                }
+            }
         }
         let variances = links.variances();
-        // An open computation can show an empty list.
-        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        if variances.is_empty() {
+            // The marker of an open computation.
+            lazy::touch();
+        }
         variances
+    }
+
+    /// Fast mode: the variances of `symbol` that a checker has shared.
+    fn shared_variances(&self, symbol: SymbolId) -> Option<List<VarianceFlags>> {
+        let declaration = symbol.declarations()[0];
+        crate::program::with_shared_variances(|all| {
+            let variances = all.get(&declaration)?;
+            Some(self.list_non_nil(variances))
+        })
+    }
+
+    /// Fast mode: shares the variances of `variance_group`.
+    ///
+    /// In one step: the variances of types that refer to each other are
+    /// right only together. A checker that takes some of them and computes the
+    /// others can get other values, because no circularity starts it again.
+    fn share_variances(&mut self) {
+        let mut found = Vec::new();
+        for symbol in std::mem::take(&mut self.variance_group) {
+            let variances = self.variance_links(symbol).variances();
+            if !variances.is_empty() {
+                found.push((symbol.declarations()[0], variances.to_vec()));
+            }
+        }
+        crate::program::with_shared_variances(|all| {
+            for (declaration, variances) in found {
+                all.entry(declaration).or_insert(variances);
+            }
+        });
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -1118,7 +1157,7 @@ impl Checker {
 
     // Go: checker/relater.go:1462 isMarkerType
     pub fn is_marker_type(&self, t: TypeId) -> bool {
-        self.marker_types.contains(&t)
+        self.marker_types.contains(t)
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers
@@ -1661,6 +1700,9 @@ impl Checker {
                 min_argument_count = i;
                 i -= 1;
             }
+            // -1 is no value.
+            let old = signature.resolved_min_argument_count();
+            lazy::replaces((old + 1) as u32, (min_argument_count + 1) as u32);
             signature.set_resolved_min_argument_count(min_argument_count);
         }
         signature.resolved_min_argument_count()
