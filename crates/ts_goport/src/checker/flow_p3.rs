@@ -1058,10 +1058,7 @@ impl Checker {
                     // answer, which counts.
                     if reads != self.unfinished_reads() {
                         // The answer can change.
-                    } else if reachable
-                        && self.effects_lookups == 0
-                        && !self.flow_bit.is_empty()
-                    {
+                    } else if reachable && self.effects_lookups == 0 && !self.flow_bit.is_empty() {
                         flow.set_flags(flow.flags() | self.flow_bit);
                     } else {
                         self.flow_node_reachable.insert(flow, reachable);

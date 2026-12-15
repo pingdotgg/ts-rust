@@ -361,6 +361,20 @@ impl TypeId {
     }
 }
 
+impl TypeId {
+    /// `object_flags |= flags`, for facts that are found after the type is
+    /// made. `shared`: other threads can set other flags of it now.
+    // PERF: as `Links::add_bits`.
+    #[inline(always)]
+    pub(super) fn add_object_flags(self, flags: ObjectFlags, shared: bool) {
+        if shared {
+            raw::or32(self.bits(), OBJECT_FLAGS, flags.0);
+        } else {
+            self.set_object_flags(self.object_flags() | flags);
+        }
+    }
+}
+
 impl ResolvedMembers {
     /// The first step to give type `t`, which other threads see, the members
     /// of `self`: the thread whose commit has this write is the one.

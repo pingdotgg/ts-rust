@@ -97,10 +97,13 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        // PORT: Go sets the flags after the type is in its map. Other threads
+        // must not find it without them: they would compute them in another way.
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
             let frame = self.begin();
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
-            result = self.finish(frame, Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.finish(frame, Instantiation(key), result)
         } else {
             // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -108,8 +111,13 @@ impl Checker {
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
-            result = self.set(Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.set(Instantiation(key), result)
         }
+    }
+
+    /// The last part of Go `getObjectTypeInstantiation`.
+    fn carry_type_variable_flags(&mut self, result: TypeId, type_arguments: &[TypeId]) {
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -138,10 +146,9 @@ impl Checker {
                 } else {
                     ObjectFlags::NONE
                 };
-                result.set_object_flags(object_flags | extra);
+                result.add_object_flags(extra, self.has_frames());
             }
         }
-        result
     }
 
     /// The part of Go `getObjectTypeInstantiation` that finds the type
