@@ -159,7 +159,6 @@ impl Checker {
         self.set_structured_type_members_ex(
             t,
             members,
-            SymbolTable::NIL,
             signatures,
             call_signatures.len(),
             self.list(index_infos),
@@ -169,9 +168,7 @@ impl Checker {
     /// `set_structured_type_members` with the final lists: `signatures` is
     /// the call signatures and then the construct signatures, and the first
     /// `call_signature_count` of them are the call signatures. The lists are
-    /// stored without a copy. When `declared` is not nil, `members` is
-    /// `instantiate_symbol_table(declared, ..)` and its properties come from
-    /// `get_named_members_of_instantiation` (the same list).
+    /// stored without a copy.
     ///
     /// PERF: `resolve_object_type_members` passes the declared lists of a
     /// type without instantiation, so the type shares them, as Go shares
@@ -180,7 +177,6 @@ impl Checker {
         &mut self,
         t: TypeId,
         members: SymbolTable,
-        declared: SymbolTable,
         signatures: List<SignatureId>,
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
@@ -190,11 +186,7 @@ impl Checker {
         let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size
         // allocation), so it is stored without a copy.
-        let properties = if declared.is_some() {
-            self.get_named_members_of_instantiation(members, declared, t_symbol)
-        } else {
-            self.get_named_members(members, t_symbol)
-        };
+        let properties = self.get_named_members(members, t_symbol);
         t.set_properties(properties);
         t.set_signatures(signatures, call_signature_count as i32, index_infos);
         // memberflags1: after the last write. `get_named_members` above can

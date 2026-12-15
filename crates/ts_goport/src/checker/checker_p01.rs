@@ -1202,9 +1202,8 @@ pub struct Checker {
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
-    /// PERF: not in Go. See `get_named_members_of_instantiation`.
-    pub(crate) named_members_orders:
-        FxHashMap<(SymbolTable, SymbolId), Option<crate::checker::checker_p24::NamedMembersOrder>>,
+    /// Go `memberLayoutCache` (ts#64915).
+    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
     /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
@@ -1621,7 +1620,7 @@ impl Checker {
             deferred_diagnostic_callbacks: Vec::new(),
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            named_members_orders: FxHashMap::default(),
+            member_layouts: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),

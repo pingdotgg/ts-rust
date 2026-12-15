@@ -253,6 +253,8 @@ heap_bits! {
     go_plain, set_go_plain = 11;
     /// Union: Go `keyPropertyName` is computed.
     key_property_known, set_key_property_known = 12;
+    /// PORT: the type has `LazyMembers` (`member_layout.rs`).
+    has_lazy_members, set_has_lazy_members = 13;
 }
 
 /// The Go struct that a type's data is.

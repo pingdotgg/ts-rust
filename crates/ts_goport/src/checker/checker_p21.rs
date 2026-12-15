@@ -3,6 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
+use crate::checker::member_layout::{LayoutBase, LazyMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -649,8 +650,10 @@ impl Checker {
     /// and :14414), and a type with no late bound members has that map as
     /// its members (`combineSymbolTables` returns it, :14331-14336).
     /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart.
+    /// merge. No Go counterpart. The layouts read the same maps, so they
+    /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
+        self.member_layouts.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
@@ -960,89 +963,86 @@ impl Checker {
         type_parameters: List<TypeId>,
         type_arguments: List<TypeId>,
     ) {
-        let mut mapper = MapperId::NIL;
-        let mut members: SymbolTable;
-        let mut call_signatures: List<SignatureId>;
-        let mut construct_signatures: List<SignatureId>;
-        let mut index_infos: List<IndexInfoId>;
-        let mut instantiated = false;
-        // PERF: an instantiated table reuses the named members order of
-        // `declared_members` (`get_named_members_of_instantiation`) until
-        // inherited members are added to it.
-        let mut instantiated_from = SymbolTable::NIL;
         let resolved = self.resolve_declared_members(source);
-        if *type_parameters == *type_arguments {
-            members = resolved.declared_members();
-            call_signatures = resolved.declared_call_signatures();
-            construct_signatures = resolved.declared_construct_signatures();
-            index_infos = resolved.declared_index_infos();
-        } else {
-            instantiated = true;
-            instantiated_from = resolved.declared_members();
+        let declared_members = resolved.declared_members();
+        let mut call_signatures = resolved.declared_call_signatures();
+        let mut construct_signatures = resolved.declared_construct_signatures();
+        let mut index_infos = resolved.declared_index_infos();
+        let mut mapper = MapperId::NIL;
+        let mut named_members = List::NIL;
+        let mut lazy = LazyMembers::NIL;
+        if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
-            members = self.instantiate_symbol_table(resolved.declared_members(), mapper);
+            named_members = self.declared_named_members(declared_members);
+            lazy = self.new_lazy_members(named_members, mapper);
             call_signatures = self.instantiate_shared_list(
-                resolved.declared_call_signatures(),
+                call_signatures,
                 mapper,
                 Checker::instantiate_signature,
             );
             construct_signatures = self.instantiate_shared_list(
-                resolved.declared_construct_signatures(),
+                construct_signatures,
                 mapper,
                 Checker::instantiate_signature,
             );
-            index_infos = self.instantiate_shared_list(
-                resolved.declared_index_infos(),
-                mapper,
-                Checker::instantiate_index_info,
-            );
+            index_infos =
+                self.instantiate_shared_list(index_infos, mapper, Checker::instantiate_index_info);
         }
         let base_types = self.get_base_types(source);
-        if !base_types.is_empty() {
-            instantiated_from = SymbolTable::NIL;
-            if !instantiated {
-                members = members.copy(&self.heap);
+        if lazy.is_nil() {
+            if base_types.is_empty() {
+                // The type shares the declared table.
+                self.set_structured_type_members_ex(
+                    t,
+                    declared_members,
+                    self.concat_lists(call_signatures, construct_signatures),
+                    call_signatures.len(),
+                    index_infos,
+                );
+                self.augment_members_set(t);
+                return;
             }
-            let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
-            for base_type in base_types {
-                let mut instantiated_base_type = base_type;
-                if this_argument.is_some() {
-                    let instantiated_type = self.instantiate_type(base_type, mapper);
-                    instantiated_base_type = self.get_type_with_this_argument(
-                        instantiated_type,
-                        this_argument,
-                        false, /*needsApparentType*/
-                    );
-                }
-                let base_properties = self.get_properties_of_type(instantiated_base_type);
-                members = self.add_inherited_members(members, &base_properties);
-                let inherited_calls =
-                    self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
-                call_signatures = self.append_to_list(call_signatures, &inherited_calls);
-                let inherited_constructs =
-                    self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
-                construct_signatures =
-                    self.append_to_list(construct_signatures, &inherited_constructs);
-                let inherited_index_infos = if instantiated_base_type != self.any_type {
-                    self.get_index_infos_of_type(instantiated_base_type)
-                } else {
-                    self.list(&[self.any_base_type_index_info])
-                };
-                let new_index_infos: Vec<IndexInfoId> = inherited_index_infos
-                    .into_iter()
-                    .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
-                    .collect();
-                index_infos = self.append_to_list(index_infos, &new_index_infos);
-            }
+            named_members = self.declared_named_members(declared_members);
+            lazy = LazyMembers::alloc(&self.heap);
         }
-        self.set_structured_type_members_ex(
-            t,
-            members,
-            instantiated_from,
+        let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
+        let mut bases: SmallVec<[LayoutBase; 4]> = SmallVec::new();
+        for base_type in base_types {
+            let mut instantiated_base_type = base_type;
+            if this_argument.is_some() {
+                let instantiated_type = self.instantiate_type(base_type, mapper);
+                instantiated_base_type = self.get_type_with_this_argument(
+                    instantiated_type,
+                    this_argument,
+                    false, /*needsApparentType*/
+                );
+            }
+            bases.push(self.layout_base(instantiated_base_type));
+            let inherited_calls =
+                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
+            call_signatures = self.append_to_list(call_signatures, &inherited_calls);
+            let inherited_constructs =
+                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
+            construct_signatures = self.append_to_list(construct_signatures, &inherited_constructs);
+            let inherited_index_infos = if instantiated_base_type != self.any_type {
+                self.get_index_infos_of_type(instantiated_base_type)
+            } else {
+                self.list(&[self.any_base_type_index_info])
+            };
+            let new_index_infos: Vec<IndexInfoId> = inherited_index_infos
+                .into_iter()
+                .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
+                .collect();
+            index_infos = self.append_to_list(index_infos, &new_index_infos);
+        }
+        self.set_lazy_members(t, source, lazy, named_members, &bases);
+        t.set_signatures(
             self.concat_lists(call_signatures, construct_signatures),
-            call_signatures.len(),
+            call_signatures.len() as i32,
             index_infos,
         );
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        t.clear_weak_bits();
         self.augment_members_set(t);
     }
 

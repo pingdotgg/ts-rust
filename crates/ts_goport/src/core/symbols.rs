@@ -7,7 +7,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -22,7 +22,7 @@ pub struct Name(pub(crate) Atom);
 
 scalar_newtype!(Name: Atom;);
 
-impl goport_cell::list::Word for Name {
+impl Word for Name {
     #[inline(always)]
     fn to_bits(self) -> u32 {
         self.id()
@@ -226,6 +226,18 @@ name_eq_text!(str &str String);
 pub struct SymbolTable(NameMap<SymbolId>);
 
 scalar_newtype!(SymbolTable: NameMap<SymbolId>;);
+
+/// For keys of kernel maps.
+impl Word for SymbolTable {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0.bits()
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(NameMap::from_bits(bits))
+    }
+}
 
 impl std::hash::Hash for SymbolTable {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {

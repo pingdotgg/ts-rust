@@ -643,6 +643,11 @@ impl<T: Word + Scalar> Slots<T> {
     pub const fn is_nil(self) -> bool {
         self.0.is_nil()
     }
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.0.is_some()
+    }
 
     /// The element, or nil when it is not set.
     #[inline(always)]
