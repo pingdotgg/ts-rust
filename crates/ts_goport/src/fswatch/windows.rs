@@ -31,8 +31,8 @@
 
 use crate::fswatch::prelude::*;
 
-use crate::gostd::chan;
 use std::path::Path;
+use std::sync::mpsc;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use notify::Watcher as _;
@@ -190,7 +190,7 @@ pub struct WindowsSubscription {
     pub watcher_impl: Weak<WindowsBackend>,
     pub dir_watch: Arc<DirWatch>,
     pub done_ch: SignalChan,
-    meta_rx: Mutex<Option<chan::Receiver<MetaEvent>>>,
+    meta_rx: Mutex<Option<mpsc::Receiver<MetaEvent>>>,
 }
 
 /// PORT: the `windowsSubscription` fields that Go `s.mu` guards.
@@ -279,7 +279,7 @@ impl WindowsSubscription {
             return Ok(false);
         }
 
-        let (meta_tx, meta_rx) = chan::channel();
+        let (meta_tx, meta_rx) = mpsc::channel();
         let sub = Arc::downgrade(self);
         let handler: Arc<Mutex<dyn notify::EventHandler>> =
             Arc::new(Mutex::new(move |res: notify::Result<notify::Event>| {
