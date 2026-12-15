@@ -515,7 +515,7 @@ fn facts() {
                 let start = Instant::now();
                 write(&facts);
                 let time = start.elapsed().as_secs_f64() * 1e9 / facts.len() as f64;
-                assert!(facts.iter().all(|fact| fact.get() == 7));
+                assert!(facts.iter().all(|fact| fact.published() == 7));
                 time
             })
             .collect();
@@ -524,7 +524,7 @@ fn facts() {
     };
     println!("ns for each fact");
     time("set", &mut |facts| {
-        facts.iter().for_each(|fact| fact.set(7))
+        facts.iter().for_each(|fact| fact.init(7))
     });
     time("publish", &mut |facts| {
         for fact in facts {

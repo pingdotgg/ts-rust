@@ -4,7 +4,7 @@
 //! `STRESS_SECONDS=1800 cargo test --release --test shared -- --ignored`
 
 use goport_cell::fact::commit;
-use goport_cell::heap::Bump;
+use goport_cell::heap::{Bump, raw, units};
 use goport_cell::list::List;
 use goport_cell::map::hash_words;
 use goport_cell::record::RecordTable;
@@ -22,12 +22,14 @@ goport_cell::heap_struct! {
         maker, set_maker: u32 = 8;
     }
     /// An object with facts.
-    struct Holder: (24) [
+    struct Holder: (32) [
         first, publish_first, first_fact: Thing = 4;
         second, publish_second, second_fact: Thing = 8;
         third, publish_third, third_fact: Thing = 16;
     ] {
         id, set_id: u32 = 0;
+        plain, set_plain: Thing = 24;
+        other, set_other: Thing = 28;
     }
 }
 
@@ -239,11 +241,11 @@ fn map_round(threads: u32, n: u32, seed: u64) {
     assert_eq!(map.get(0), None);
 }
 
-/// The threads publish records at the same indexes. `spread` is the distance
-/// of the indexes.
+/// The threads publish records at the same indexes, from 0 on. `spread` is
+/// the distance of the indexes.
 fn table_round(threads: u32, n: u32, seed: u64, spread: u32) {
     let table = RecordTable::<Thing>::shared();
-    let index = |number: u32| (number + 1) * spread;
+    let index = |number: u32| number * spread;
     let read = |random: &mut Random| {
         let number = random.below(n);
         let thing = table.get(index(number));
@@ -276,7 +278,7 @@ fn table_round(threads: u32, n: u32, seed: u64, spread: u32) {
             assert_eq!(winners[number as usize], winner, "two winners");
         }
     }
-    assert!(table.get(0).is_nil() && table.get(u32::MAX).is_nil());
+    assert!(table.get(index(n)).is_nil() && table.get(u32::MAX).is_nil());
 }
 
 /// The threads commit groups that share facts. Group `g` has five facts from
@@ -304,7 +306,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
         if i % 4 == 3 {
             table.get(i)
         } else {
-            fact(i).get()
+            fact(i).published()
         }
     };
     // The number of a value says its group and its fact.
@@ -316,7 +318,8 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
         }
     };
     let read = |random: &mut Random| {
-        let found = get(random.below(facts));
+        let i = random.below(facts);
+        let found = fact(i).ready().unwrap_or_else(|| get(i));
         if found.is_some() {
             read_all_of(found);
         }
@@ -406,11 +409,129 @@ fn threads_agree_on_the_value_of_a_fact() {
     assert!(holder.first().is_nil() && holder.third().is_nil());
 }
 
+/// Two groups share a fact, and both have the same value for it.
+#[test]
+fn an_equal_value_does_not_stop_a_group() {
+    let heap = Bump::new();
+    let holder = Holder::alloc(&heap);
+    let both = make(&heap, 1, 0);
+    let work = |t, _: &mut Random| {
+        let heap = Bump::new();
+        let mine = make(&heap, 2 + t, t);
+        let own = [holder.first_fact(), holder.third_fact()][t as usize];
+        assert!(commit(&mut [
+            holder.second_fact().with(both),
+            own.with(mine)
+        ]));
+        check(holder.second(), 1);
+        heap
+    };
+    let read = |_: &mut Random| {
+        let own = [holder.first(), holder.third()];
+        for (thing, number) in own.into_iter().zip(2..) {
+            if thing.is_some() {
+                check(thing, number);
+                check(holder.second(), 1);
+            }
+        }
+    };
+    let _heaps = on_threads(2, 1, work, read);
+    check(holder.first(), 2);
+    check(holder.third(), 3);
+}
+
+/// A fact has all numbers but nil and `u32::MAX`.
+#[test]
+fn a_fact_has_large_numbers() {
+    let table = RecordTable::<u32>::shared();
+    for (index, value) in [1, 5, 1 << 31, u32::MAX - 1].into_iter().enumerate() {
+        let index = u32::try_from(index).unwrap();
+        let fact = table.fact(index);
+        assert_eq!((fact.published(), fact.ready()), (0, None));
+        assert_eq!(fact.publish(value), value);
+        assert_eq!((fact.published(), fact.ready()), (value, Some(value)));
+        assert_eq!(table.get(index), value);
+        assert!(commit(&mut [fact.with(value)]));
+    }
+}
+
+/// A thread that sees a bit of `or32` sees all that was written before it.
+#[test]
+fn a_bit_announces_an_object() {
+    let heap = Bump::new();
+    let holder = Holder::alloc(&heap);
+    let bits = |t: u32| raw::load32_acquire(holder.bits(), 0) >> t & 1;
+    let things = [Holder::set_plain, Holder::set_other];
+    let read = |_: &mut Random| {
+        for (t, thing) in (0..).zip([Holder::plain, Holder::other]) {
+            if bits(t) != 0 {
+                check(thing(holder), 5 + t);
+            }
+        }
+    };
+    let work = |t, _: &mut Random| {
+        let heap = Bump::new();
+        things[t as usize](holder, make(&heap, 5 + t, t));
+        raw::or32(holder.bits(), 0, 1 << t);
+        heap
+    };
+    let _heaps = on_threads(2, 1, work, read);
+    assert_eq!(holder.id(), 3);
+}
+
+/// The heap has 32 GiB of addresses. A process that makes and drops tables
+/// all the time does not use them up, and a new table finds nothing in the
+/// arrays that it got from an old one.
+#[test]
+fn dropped_tables_give_their_memory_back() {
+    let probe = || {
+        let heap = Bump::new();
+        let at = heap.alloc_bytes(size(64 << 20, 8) as usize);
+        (heap, at)
+    };
+    let (_first, start) = probe();
+    let work = |t: u32, random: &mut Random| {
+        for round in 0..size(300, 4) {
+            let (set, map) = if (t + round).is_multiple_of(4) {
+                (HandleSet::<u32>::shared(), PairMap::<u32>::shared())
+            } else {
+                (HandleSet::private(), PairMap::private())
+            };
+            // 500 to 4000 entries: small and large arrays.
+            let n = size(500, 10) << random.below(4);
+            for i in 1..=n {
+                assert_eq!(set.find(i, |_| true), 0, "an entry of another table");
+                assert_eq!(map.get(u64::from(i)), None, "an entry of another table");
+                set.insert(i, |_| true, i * 8 + t);
+                map.insert(u64::from(i), i ^ round);
+            }
+            for i in 1..=n {
+                assert_eq!(set.find(i, |_| true), i * 8 + t);
+                assert_eq!(map.get(u64::from(i)), Some(i ^ round));
+            }
+        }
+    };
+    on_threads(size(4, 2), 1, work, |_| std::thread::yield_now());
+    let (_second, end) = probe();
+    // All arrays of all rounds have about 500 MiB.
+    if !cfg!(miri) {
+        assert!(end.abs_diff(start) < units(200 << 20), "the memory is lost");
+    }
+}
+
 /// Two threads break the rule of a private table. The answers can be wrong,
 /// but each access is still correct for the machine (Miri checks it), and
 /// all calls return.
 #[test]
 fn two_threads_in_a_private_table_do_no_harm() {
+    private_table_round(size(30_000, 40), 1);
+    // The first array of a table is the shortest moment.
+    for seed in 0..size(300, 4) {
+        private_table_round(20, seed.into());
+    }
+}
+
+fn private_table_round(n: u32, seed: u64) {
     let (set, map, table) = (
         HandleSet::<Thing>::private(),
         PairMap::<u32>::private(),
@@ -418,14 +539,14 @@ fn two_threads_in_a_private_table_do_no_harm() {
     );
     let work = |t, random: &mut Random| {
         let heap = Bump::new();
-        for number in random.order(size(30_000, 40)) {
+        for number in random.order(n) {
             let same = |thing: Thing| thing.number() == number;
             let thing = set.insert(hash_words([number]), same, make(&heap, number, t));
             check(thing, number);
             let _ = set.find(hash_words([number]), same);
             map.or(pair(number, 1u32), 1 << t);
             let _ = map.get(pair(number, 1u32));
-            check(table.publish(number + 1, thing), number);
+            check(table.publish(number, thing), number);
         }
         heap
     };
@@ -435,7 +556,9 @@ fn two_threads_in_a_private_table_do_no_harm() {
         let _ = map.get(pair(number, 1u32));
         let _ = table.get(number);
     };
-    on_threads(2, 1, work, read);
+    on_threads(2, seed, work, read);
+    // An empty table reads the nil page. Nothing may write there.
+    assert!((0..64).all(|word| raw::load64(0, word * 8) == 0));
 }
 
 /// Each type gives the same answers as a std map, in both modes.
@@ -493,7 +616,7 @@ fn the_tables_match_std_on_one_thread() {
     let (mut std, mut first) = (HashMap::new(), HashMap::new());
     let mut random = Random(6);
     for _ in 0..n * 2 {
-        let index = random.below(n) * (random.below(3) * 40 + 1) + 1;
+        let index = random.below(n) * (random.below(3) * 40 + 1);
         let value = random.below(5);
         assert_eq!(table.get(index), std.get(&index).copied().unwrap_or(0));
         table.set(index, value);
@@ -550,9 +673,6 @@ fn wrong_arguments_panic() {
     });
     panics(|| {
         PairMap::<u32>::shared().insert(0, 1);
-    });
-    panics(|| {
-        RecordTable::<u32>::shared().publish(0, 1);
     });
     panics(|| {
         RecordTable::<u32>::shared().publish(1, 0);

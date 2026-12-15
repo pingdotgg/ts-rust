@@ -16,7 +16,9 @@
 //!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object: a logic error, not undefined behavior;
+//!   the data of another object. That is a logic error. But a write through
+//!   it can change the text of a `&str`, which is undefined behavior, and the
+//!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
@@ -817,6 +819,19 @@ pub mod raw {
                 std::ptr::with_exposed_provenance::<T>(address(h) + offset),
                 n,
             )
+        }
+    }
+
+    /// Makes the first `len` bytes of an object zero, before its handle is
+    /// known.
+    #[inline]
+    pub(crate) fn clear(h: u32, len: usize) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        // SAFETY: the caller has `len` bytes at `h`, and no other code has
+        // the handle.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(address(h)).write_bytes(0, len);
         }
     }
 
