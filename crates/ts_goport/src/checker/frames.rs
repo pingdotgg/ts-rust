@@ -731,8 +731,9 @@ impl Frames {
     /// a test whether they grew.
     #[cfg(test)]
     pub(super) fn facts(&self) -> usize {
-        let unions = self.maps.union_of_union_types.own().len();
-        self.maps.flow_loop_types.own().len() + unions + self.privates.len()
+        self.maps.flow_loop_types.own().len()
+            + self.maps.union_of_union_types.own().len()
+            + self.privates.len()
     }
 
     /// The private value of the slot with this code.
