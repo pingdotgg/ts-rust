@@ -1659,6 +1659,7 @@ mod tests {
         maybe_maybe: Option<Option<u64>>,
         maybe_empty: Option<Empty>,
         empties: Vec<Empty>,
+        numbers: Vec<i32>,
         boxed_empty: Box<Empty>,
         counted: Counted,
         counteds: Vec<Option<Counted>>,
@@ -1670,7 +1671,8 @@ mod tests {
         flag: ("flag" 0), byte: ("byte" 0), int: ("int" 0), long: ("long" 0), float: ("float" 0),
         text: ("text" 0), shared: ("shared" 0), maybe_int: ("maybeInt" 0),
         maybe_flag: ("maybeFlag" 0), maybe_text: ("maybeText" 0), maybe_maybe: ("maybeMaybe" 0),
-        maybe_empty: ("maybeEmpty" 0), empties: ("empties" 0), boxed_empty: ("boxedEmpty" 0),
+        maybe_empty: ("maybeEmpty" 0), empties: ("empties" 0), numbers: ("numbers" 0),
+        boxed_empty: ("boxedEmpty" 0),
         counted: ("counted" 0), counteds: ("counteds" 0), unknown: (opaque 1), next: ("next" 0),
         nodes: ("nodes" 0),
     });
@@ -1747,6 +1749,7 @@ mod tests {
             maybe_maybe: Some(Some(250)),
             maybe_empty: Some(Empty),
             empties: vec![Empty, Empty, Empty, Empty, Empty],
+            numbers: vec![-2; 5],
             boxed_empty: Box::new(Empty),
             counted: Counted::new(7),
             counteds: (0..5).map(|_| Some(Counted::new(7))).collect(),
@@ -1778,7 +1781,7 @@ mod tests {
             assert!(got_text.starts_with(
                 "{flag:true byte:250u int:-2 long:-2 float:0.5 text:\"text\" shared:\"shared\" \
                  maybeInt:250u maybeFlag:true maybeText:\"text\" maybeMaybe:250u maybeEmpty:{}\
-                 empties:[{}{}{}{}{}]boxedEmpty:{}counted:#7counteds:[#7#7#7#7#7]next:{flag:true"
+                 empties:[{}{}{}{}{}]numbers:[-2 -2 -2 -2 -2 ]boxedEmpty:{}counted:#7counteds:[#7#7#7#7#7]next:{flag:true"
             ));
 
             assert_eq!(clone_shaped::<Text, _>(&v), v);
