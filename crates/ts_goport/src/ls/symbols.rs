@@ -423,8 +423,7 @@ impl DocumentSymbolsVisitor<'_> {
                             target_function = target_function.expression();
                             // If we see a prototype assignment, start tracking the target as an expando target.
                             if is_identifier(target_function) {
-                                self.expando_targets
-                                    .insert(target_function.text().to_string());
+                                self.expando_targets.insert(target_function.text());
                             }
                         }
                         if is_identifier(target_function)

@@ -1197,8 +1197,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        let prop_name = symbol_name(prop);
-                        t = self.get_string_literal_type(&prop_name);
+                        t = self.get_string_literal_type(symbol_name(prop));
                     }
                 }
             }

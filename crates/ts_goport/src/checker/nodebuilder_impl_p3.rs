@@ -734,7 +734,7 @@ impl Checker {
         // PORT: the name of every private identifier symbol of a class holds
         // the key of its class, where Go's holds the class's symbol id
         // (`go_private_name`), so its Go length comes from the Go name.
-        let name = symbol_name_str(property_symbol);
+        let name = symbol_name(property_symbol);
         let name_length = if name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)
             && let Some(go_name) = go_private_name(property_symbol)
         {
@@ -1046,7 +1046,7 @@ impl Checker {
                     let name = if value_declaration.is_some()
                         && is_private_identifier_class_element_declaration(value_declaration)
                     {
-                        symbol_name(property_symbol)
+                        symbol_name(property_symbol).to_string()
                     } else {
                         go_symbol_name(property_symbol)
                     };

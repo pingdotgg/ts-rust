@@ -114,16 +114,7 @@ pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.export
 
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
-pub fn symbol_name(symbol: SymbolId) -> String {
-    symbol_name_str(symbol).to_string()
-}
-
-/// `symbol_name` as the interned text, with no new String.
-// PERF: printfast1. Go `SymbolName` returns a string header; callers that
-// only read the text (the node builder's `len(ast.SymbolName(...))`) use
-// this.
-#[must_use]
-pub fn symbol_name_str(symbol: SymbolId) -> &'static str {
+pub fn symbol_name(symbol: SymbolId) -> &'static str {
     let s = symbol;
     if s.value_declaration().is_some()
         && is_private_identifier_class_element_declaration(s.value_declaration())

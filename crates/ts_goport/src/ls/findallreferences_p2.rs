@@ -1024,11 +1024,9 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 }
             }
             let symbol_name = symbol_name(s);
-            if let Some(module_name) = try_get_ambient_module_name_from_symbol_name(&symbol_name) {
-                text = module_name.to_string();
-            } else {
-                text = symbol_name;
-            }
+            text = try_get_ambient_module_name_from_symbol_name(symbol_name)
+                .unwrap_or(symbol_name)
+                .to_string();
         }
         let mut all_search_symbols = all_search_symbols;
         if all_search_symbols.is_empty() {

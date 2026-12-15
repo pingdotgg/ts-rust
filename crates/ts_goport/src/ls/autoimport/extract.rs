@@ -285,7 +285,7 @@ impl ExportExtractor<'_> {
                     );
                     module_id = file_module_id(to_path(&module_file_name));
                     // ts#64159: extract.go:166
-                    unresolved_module_specifier = name.clone();
+                    unresolved_module_specifier = name;
                 }
             }
             let export_start = exports.len();

@@ -1950,7 +1950,7 @@ pub fn get_completion_entry_display_name_for_symbol(
     let name: String = if origin_includes_symbol_name(origin) {
         origin.unwrap().symbol_name()
     } else {
-        symbol_name(symbol)
+        symbol_name(symbol).to_string()
     };
     let flags = symbol.flags();
     if name.is_empty()

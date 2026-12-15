@@ -594,7 +594,7 @@ impl Checker {
             if t_flags.intersects(TypeFlags::TYPE_PARAMETER)
                 && ctx.borrow().infer_type_parameters.contains(&t)
             {
-                nb_add_length(b, go_len(&symbol_name(t_symbol)) as i32 + 6);
+                nb_add_length(b, go_len(symbol_name(t_symbol)) as i32 + 6);
                 let mut constraint_node = Node::NIL;
                 let constraint = self.get_constraint_of_type_parameter(t);
                 if constraint.is_some() {
@@ -640,7 +640,7 @@ impl Checker {
                     "super-"
                 })
                 .to_string()
-                    + &symbol_name(variance_symbol)
+                    + symbol_name(variance_symbol)
             } else {
                 "?".to_string()
             };

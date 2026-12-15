@@ -609,7 +609,7 @@ impl CompletionList {
         Some(lsproto::CompletionList {
             is_incomplete: l.is_incomplete,
             item_defaults: l.item_defaults.clone(),
-            apply_kind: l.apply_kind.clone(),
+            apply_kind: l.apply_kind,
             items,
         })
     }
@@ -2146,7 +2146,7 @@ impl GetCompletionDataState<'_> {
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in exports {
             let name = symbol_name(symbol);
-            if name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str() && !existing.contains(name.as_str()) {
+            if name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str() && !existing.contains(name) {
                 uniques.push(symbol);
             }
         }
@@ -2190,7 +2190,7 @@ impl GetCompletionDataState<'_> {
         // Go: core.Filter
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in self.type_checker.get_apparent_properties(attributes_type) {
-            if !existing.contains(symbol_name(symbol).as_str()) {
+            if !existing.contains(symbol_name(symbol)) {
                 uniques.push(symbol);
             }
         }
@@ -2424,7 +2424,7 @@ impl GetCompletionDataState<'_> {
         // Set sort texts.
         for symbol in filtered_symbols {
             let symbol_id = get_symbol_id(symbol);
-            if spread_member_names.contains(symbol_name(symbol).as_str()) {
+            if spread_member_names.contains(symbol_name(symbol)) {
                 self.symbol_to_sort_text_map.insert(
                     symbol_id,
                     SORT_TEXT_MEMBER_DECLARED_BY_SPREAD_ASSIGNMENT.to_string(),
