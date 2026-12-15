@@ -232,7 +232,7 @@ mod words {
     #[inline(always)]
     pub fn name(window: u128) -> usize {
         run(window, |w| {
-            range(w | 0x20 * ONES, b'a', 25)
+            range(w | (0x20 * ONES), b'a', 25)
                 | range(w, b'0', 9)
                 | range(w, b'_', 0)
                 | range(w, b'$', 0)
