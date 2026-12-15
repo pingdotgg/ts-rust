@@ -166,7 +166,7 @@ fn test_api_stability_safety_materialized_reference_skips_guard() {
                 let t = tp.checker.get_type_of_symbol_exported(symbol);
                 tp.checker.get_properties_of_type_exported(t);
                 assert!(
-                    get_resolved_members_of_type_if_materialized(&*tp.checker, t).1,
+                    get_resolved_members_of_type_if_materialized(tp.checker, t).1,
                     "member table should be materialized"
                 );
                 let mut analysis = new_api_stability_analysis(tp);
