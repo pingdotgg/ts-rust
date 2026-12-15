@@ -41,9 +41,8 @@ impl Checker {
     // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
         if !self
-            .node_links
-            .get(declaration)
-            .flags
+            .find_node_links(declaration)
+            .flags()
             .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
         {
             if !self.push_type_resolution(
@@ -60,22 +59,24 @@ impl Checker {
                 self.report_circularity_error(declaration.symbol());
                 return true;
             }
-            let links = self.node_links.get(declaration);
+            let links = self.node_links(declaration);
             if !links
-                .flags
+                .flags()
                 .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
             {
-                links.flags |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                    | if contains_undefined {
-                        NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-                    } else {
-                        NodeCheckFlags::NONE
-                    };
+                links.set_flags(
+                    links.flags()
+                        | NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
+                        | if contains_undefined {
+                            NodeCheckFlags::INITIALIZER_IS_UNDEFINED
+                        } else {
+                            NodeCheckFlags::NONE
+                        },
+                );
             }
         }
-        self.node_links
-            .get(declaration)
-            .flags
+        self.find_node_links(declaration)
+            .flags()
             .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 
@@ -361,7 +362,7 @@ impl Checker {
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
-            self.symbol_node_links.get(node).resolved_symbol = prop;
+            self.link_symbol(node, prop);
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,
@@ -677,11 +678,11 @@ impl Checker {
             return;
         }
         self.non_existent_properties.insert(key);
-        let links = self.node_links.get(prop_node);
-        if links.flags.intersects(NodeCheckFlags::TYPE_CHECKED) {
+        let links = self.node_links(prop_node);
+        if links.flags().intersects(NodeCheckFlags::TYPE_CHECKED) {
             return; // error already made/in progress
         }
-        links.flags |= NodeCheckFlags::TYPE_CHECKED;
+        links.set_flags(links.flags() | NodeCheckFlags::TYPE_CHECKED);
         if is_js_doc_name_reference_context(prop_node) {
             return;
         }
@@ -1346,7 +1347,7 @@ impl Checker {
         if !prop.check_flags().intersects(CheckFlags::SYNTHETIC) {
             return callback(self, prop);
         }
-        let containing_type = self.value_symbol_links.get_by_id(prop).containing_type;
+        let containing_type = self.value_symbol_links(prop).containing_type();
         for t in containing_type.types() {
             let p = self.get_property_of_type(t, prop.name());
             if p.is_some() && self.for_each_property(p, callback) {

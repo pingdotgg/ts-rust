@@ -81,7 +81,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        self.symbol_node_links.get(access_node).resolved_symbol = prop;
+                        self.link_symbol(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;
@@ -1319,9 +1319,9 @@ impl Checker {
         }
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
-            target = self.value_symbol_links.get_by_id(prop).target;
+            target = self.value_symbol_links(prop).target();
         }
-        self.symbol_reference_links.get(target).reference_kinds |= SymbolFlags::ALL;
+        self.add_reference_kinds(target, SymbolFlags::ALL);
     }
 }
 

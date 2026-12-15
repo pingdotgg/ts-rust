@@ -1220,11 +1220,12 @@ impl Checker {
         if symbol.is_nil() {
             return None;
         }
-        let import_node = self.export_type_links.get(symbol).originating_import;
+        let links = self.find_export_type_links(symbol);
+        let import_node = links.originating_import();
         // Create a diagnostic on the originating import if possible onto which we can attach a quickfix
         //  An import call expression cannot be rewritten into another form to correct the error - the only solution is to use `.default` at the use-site
         if import_node.is_some() && !is_import_call(import_node) {
-            let target = self.export_type_links.get(symbol).target;
+            let target = links.target();
             let target_type = self.get_type_of_symbol(target);
             let sigs = self.get_signatures_of_type(target_type, kind);
             if sigs.is_empty() {
@@ -1452,9 +1453,8 @@ impl Checker {
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
         if !self
-            .node_links
-            .get(node)
-            .flags
+            .find_node_links(node)
+            .flags()
             .intersects(NodeCheckFlags::CONTEXT_CHECKED)
         {
             let contextual_signature = self.get_contextual_signature(node);
@@ -1462,12 +1462,11 @@ impl Checker {
             // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
             // already assigned contextual types.
             if !self
-                .node_links
-                .get(node)
-                .flags
+                .find_node_links(node)
+                .flags()
                 .intersects(NodeCheckFlags::CONTEXT_CHECKED)
             {
-                self.node_links.get(node).flags |= NodeCheckFlags::CONTEXT_CHECKED;
+                self.add_node_check_flags(node, NodeCheckFlags::CONTEXT_CHECKED);
                 let symbol = self.get_symbol_of_declaration(node);
                 let symbol_type = self.get_type_of_symbol(symbol);
                 let signature = self

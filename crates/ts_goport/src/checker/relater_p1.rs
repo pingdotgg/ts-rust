@@ -776,8 +776,7 @@ impl Checker {
             return false;
         }
         // PORT: Go keys by `ast.GetSymbolId`; `EnumRelationKey` holds symbol handles.
-        // The Go calls give the symbols their ids, so they are made too
-        // (`ValueSymbolLinkStore`).
+        // The Go calls give the symbols their ids, so they are made too.
         get_symbol_id(source_symbol);
         get_symbol_id(target_symbol);
         let key = EnumRelationKey {
@@ -1026,11 +1025,10 @@ impl Checker {
                 && error_node.is_some()
                 && result == Ternary::FALSE
                 && source_symbol.is_some()
-                && self.export_type_links.has(source_symbol)
             {
                 let (originating_import, links_target) = {
-                    let links = self.export_type_links.get(source_symbol);
-                    (links.originating_import, links.target)
+                    let links = self.find_export_type_links(source_symbol);
+                    (links.originating_import(), links.target())
                 };
                 if originating_import.is_some() && !is_import_call(originating_import) {
                     let links_target_type = self.get_type_of_symbol(links_target);

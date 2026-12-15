@@ -254,8 +254,7 @@ impl Checker {
         // PORT: Go stores a nil slice under a key as "no entry" (`existing != nil`).
         // An empty Vec here plays the same role.
         if let Some(existing) = self
-            .symbol_container_links
-            .get(symbol)
+            .symbol_container_links(symbol)
             .extended_containers_by_file
             .get(&containing_file)
         {
@@ -305,8 +304,7 @@ impl Checker {
                 results.push(resolved_module);
             }
             if !results.is_empty() {
-                self.symbol_container_links
-                    .get(symbol)
+                self.symbol_container_links(symbol)
                     .extended_containers_by_file
                     .insert(containing_file, results.clone());
                 return results;
@@ -317,13 +315,13 @@ impl Checker {
             }
         }
 
-        if let Some(existing) = &self.symbol_container_links.get(symbol).extended_containers {
+        if let Some(existing) = &self.symbol_container_links(symbol).extended_containers {
             return existing.clone();
         }
         // No results from files already being imported by this file - expand search (not location-specific, so cached)
         // ts#64469, Go N' symbolaccessibility.go:211
         let results = self.get_external_module_containers(symbol);
-        self.symbol_container_links.get(symbol).extended_containers = Some(results.clone());
+        self.symbol_container_links(symbol).extended_containers = Some(results.clone());
         results
     }
 
@@ -547,10 +545,7 @@ impl Checker {
                     continue;
                 }
                 self.check_expression_cached(left.expression());
-                let sym = self
-                    .symbol_node_links
-                    .get(left.expression())
-                    .resolved_symbol;
+                let sym = self.linked_symbol(left.expression());
                 if sym.is_some() && !candidates.contains(&sym) {
                     candidates.push(sym);
                 }
@@ -683,8 +678,7 @@ impl Checker {
             meaning: ctx.meaning,
         };
         if let Some(existing) = self
-            .symbol_container_links
-            .get(ctx.symbol)
+            .symbol_container_links(ctx.symbol)
             .accessible_chain_cache
             .get(&link_key)
         {
@@ -709,8 +703,7 @@ impl Checker {
                 false
             },
         );
-        self.symbol_container_links
-            .get(ctx.symbol)
+        self.symbol_container_links(ctx.symbol)
             .accessible_chain_cache
             .insert(link_key, result.clone());
         result
@@ -728,7 +721,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         // PORT: Go keys the visited map by `ast.GetSymbolId`; the `SymbolId`
         // handle has the same identity. The Go call gives the symbol its id,
-        // so it is made too (`ValueSymbolLinkStore`).
+        // so it is made too.
         get_symbol_id(ctx.symbol);
         {
             let mut visited = ctx.visited_symbol_tables_map.borrow_mut();

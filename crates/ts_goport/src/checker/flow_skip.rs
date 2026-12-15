@@ -1388,9 +1388,7 @@ struct Snapshot {
 
 impl Checker {
     fn flow_skip_resolved(&self, node: Node) -> bool {
-        self.symbol_node_links
-            .try_get(node)
-            .is_some_and(|links| links.resolved_symbol.is_some())
+        self.linked_symbol(node).is_some()
     }
 
     /// Kind and keys of `reference`, or `None` when the kind is not one
@@ -1403,7 +1401,7 @@ impl Checker {
                 if is_this_in_type_query(reference) {
                     return None;
                 }
-                let symbol = self.symbol_node_links.try_get(reference)?.resolved_symbol;
+                let symbol = self.linked_symbol(reference);
                 if symbol.is_nil() || symbol == self.unknown_symbol {
                     return None;
                 }
@@ -1450,7 +1448,7 @@ impl Checker {
                             if is_this_in_type_query(x) {
                                 return None;
                             }
-                            let symbol = self.symbol_node_links.try_get(x)?.resolved_symbol;
+                            let symbol = self.linked_symbol(x);
                             if symbol.is_nil() || symbol == self.unknown_symbol {
                                 return None;
                             }
@@ -1498,7 +1496,7 @@ impl Checker {
         match node.kind() {
             SyntaxKind::ThisKeyword => Some(true),
             SyntaxKind::Identifier => {
-                let symbol = self.symbol_node_links.try_get(node)?.resolved_symbol;
+                let symbol = self.linked_symbol(node);
                 if symbol.is_nil() {
                     return None;
                 }
@@ -1511,17 +1509,18 @@ impl Checker {
                     let parent =
                         find_ancestor(symbol.value_declaration(), is_function_or_source_file);
                     if parent.is_some()
-                        && !self.node_links.try_get(parent).is_some_and(|links| {
-                            links.flags.intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
-                        })
+                        && !self
+                            .find_node_links(parent)
+                            .flags()
+                            .intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
                     {
                         return None;
                     }
-                    let assigned = self
-                        .marked_assignment_symbol_links
-                        .try_get(symbol)
-                        .is_some_and(|links| links.last_assignment_pos != 0);
-                    if !assigned {
+                    if self
+                        .find_marked_assignment_symbol_links(symbol)
+                        .last_assignment_pos()
+                        == 0
+                    {
                         return Some(true);
                     }
                 }
@@ -1532,10 +1531,7 @@ impl Checker {
                 if !self.flow_skip_constant_reference_cached(node.expression())? {
                     return Some(false);
                 }
-                let symbol = self
-                    .symbol_node_links
-                    .try_get(node)
-                    .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+                let symbol = self.linked_symbol(node);
                 if symbol.is_nil() {
                     return Some(false);
                 }
@@ -1753,10 +1749,8 @@ impl Checker {
             if passed {
                 if flow.flags().intersects(FlowFlags::ASSIGNMENT) {
                     passed = root.is_empty() || assigned_name(flow.node()) != root;
-                } else if flow.flags().intersects(FlowFlags::CALL)
-                    && let Some(links) = self.signature_links.try_get(flow.node())
-                {
-                    let signature = links.effects_signature;
+                } else if flow.flags().intersects(FlowFlags::CALL) {
+                    let signature = self.find_signature_links(flow.node()).effects_signature();
                     passed = signature.is_nil() || signature == self.unknown_signature;
                 }
             }
@@ -1928,10 +1922,7 @@ impl Checker {
         if reference.kind() != SyntaxKind::Identifier {
             return self.flow_skip_constant_reference(reference);
         }
-        let symbol = self
-            .symbol_node_links
-            .try_get(reference)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(reference);
         if let Some(&known) = self.flow_skip.constant_references.get(&symbol) {
             return Some(known);
         }
@@ -1965,10 +1956,7 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
-            let Some(links) = self.signature_links.try_get(cand.call) else {
-                return Settle::Unsettled;
-            };
-            let signature = links.effects_signature;
+            let signature = self.find_signature_links(cand.call).effects_signature();
             if signature.is_nil() {
                 return Settle::Unsettled;
             }
@@ -2022,10 +2010,7 @@ impl Checker {
         class: Class,
         extras: &mut Extras,
     ) -> Result<(), Settle> {
-        let symbol = self
-            .symbol_node_links
-            .try_get(x)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(x);
         if symbol.is_nil() {
             return Err(Settle::Unsettled);
         }
@@ -2064,10 +2049,7 @@ impl Checker {
         class: Class,
         extras: &mut Extras,
     ) -> Result<(), Settle> {
-        let symbol = self
-            .symbol_node_links
-            .try_get(x)
-            .map_or(SymbolId::NIL, |links| links.resolved_symbol);
+        let symbol = self.linked_symbol(x);
         if symbol.is_nil() {
             return Err(Settle::Unsettled);
         }

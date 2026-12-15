@@ -9,7 +9,7 @@
 //!
 //! At the Go pin (ts#64711) a `valueSymbolLinks` read gives a symbol that
 //! has no id a block id (2^48 + n, 15 digits); only explicit
-//! `ast.GetSymbolId` calls give global ids (`ValueSymbolLinkStore`,
+//! `ast.GetSymbolId` calls give global ids (`Checker::value_symbol_links`,
 //! `ast::SymbolIdGenerator`). The first id of `k4` (and of `u` and `C.s`
 //! below) comes from a link read, so its name always has 15 digits, and
 //! every case here shows the members up to `w12`. Before ts#64711 the key

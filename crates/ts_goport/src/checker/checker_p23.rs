@@ -495,28 +495,20 @@ impl Checker {
         if symbol.is_nil() {
             return SymbolId::NIL;
         }
-        let (links_resolved_type, links_write_type, links_target, links_mapper, links_name_type) = {
-            let links = self.value_symbol_links.get_by_id(symbol);
-            (
-                links.resolved_type,
-                links.write_type,
-                links.target,
-                links.mapper,
-                links.name_type,
-            )
-        };
+        let links = self.value_symbol_links(symbol);
+        let resolved_type = links.resolved_type();
         if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
             return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
-        if links_resolved_type.is_some() && !self.could_contain_type_variables(links_resolved_type)
-        {
+        if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return symbol;
             }
             // If we're a setter, check writeType.
-            if links_write_type.is_some() && !self.could_contain_type_variables(links_write_type) {
+            let write_type = links.write_type();
+            if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return symbol;
             }
         }
@@ -524,22 +516,15 @@ impl Checker {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
-            symbol = links_target;
-            m = self.combine_type_mappers(links_mapper, m);
+            symbol = links.target();
+            m = self.combine_type_mappers(links.mapper(), m);
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.instantiated_symbol_of(symbol);
-        // PERF: Go `Get` and then sets three fields. `result` is new, so its
-        // record is added once with every field set.
-        self.value_symbol_links.insert_new_by_id(
-            result,
-            ValueSymbolLinks {
-                target: symbol,
-                mapper: m,
-                name_type: links_name_type,
-                ..ValueSymbolLinks::default()
-            },
-        );
+        let result_links = self.new_value_symbol_links(result);
+        result_links.set_target(symbol);
+        result_links.set_mapper(m);
+        result_links.set_name_type(&self.heap, links.name_type());
         result
     }
 
@@ -790,16 +775,11 @@ impl Checker {
                         // property symbol's name type be the union of those enum member types.
                         let existing_prop = members.get(prop_name);
                         if existing_prop.is_some() {
-                            let existing_name_type =
-                                c.value_symbol_links.get_by_id(existing_prop).name_type;
-                            let name_type_union =
-                                c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links.get_by_id(existing_prop).name_type =
-                                name_type_union;
-                            let existing_key_type =
-                                c.mapped_symbol_links.get(existing_prop).key_type;
-                            let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
-                            c.mapped_symbol_links.get(existing_prop).key_type = key_type_union;
+                            let links = c.value_symbol_links(existing_prop);
+                            let name_type = c.get_union_type(&[links.name_type(), prop_name_type]);
+                            links.set_name_type(&c.heap, name_type);
+                            let links = c.mapped_symbol_links(existing_prop);
+                            links.set_key_type(c.get_union_type(&[links.key_type(), key_type]));
                         } else {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {
@@ -849,25 +829,12 @@ impl Checker {
                                         CheckFlags::NONE
                                     },
                             );
-                            // PERF: Go `Get` and then sets the fields. `prop`
-                            // is new, so each record is added once with its
-                            // fields set. A nil `modifiers_prop` is the
-                            // default (nil) origin.
-                            c.value_symbol_links.insert_new_by_id(
-                                prop,
-                                ValueSymbolLinks {
-                                    containing_type: t,
-                                    name_type: prop_name_type,
-                                    ..ValueSymbolLinks::default()
-                                },
-                            );
-                            c.mapped_symbol_links.insert_new(
-                                prop,
-                                MappedSymbolLinks {
-                                    key_type,
-                                    synthetic_origin: modifiers_prop,
-                                },
-                            );
+                            c.new_value_symbol_links(prop);
+                            let links = c.mapped_symbol_links(prop);
+                            links.set_containing_type(t);
+                            links.set_name_type(prop_name_type);
+                            links.set_key_type(key_type);
+                            links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
                             }
@@ -936,13 +903,9 @@ impl Checker {
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
-            let mapped_type = self.value_symbol_links.get_by_id(symbol).containing_type;
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
+            let mapped_type = links.containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -967,7 +930,7 @@ impl Checker {
                 });
             let mapped_type_mapper = mapped_type.as_mapped_type().mapper();
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.mapped_symbol_links.get(symbol).key_type;
+            let key_type = self.find_mapped_symbol_links(symbol).key_type();
             let mapper = self.append_type_mapping(mapped_type_mapper, type_parameter, key_type);
             let mut prop_type = self.instantiate_type(template_type, mapper);
             // When creating an optional property in strictNullChecks mode, if 'undefined' isn't assignable to the
@@ -982,15 +945,13 @@ impl Checker {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
-                let links = self.value_symbol_links.get_by_id(symbol);
-                if links.resolved_type.is_nil() {
-                    links.resolved_type = prop_type;
+                if links.resolved_type().is_nil() {
+                    links.set_resolved_type(prop_type);
                 }
             } else {
                 let error_type = self.error_type;
-                let links = self.value_symbol_links.get_by_id(symbol);
-                if links.resolved_type.is_nil() {
-                    links.resolved_type = error_type;
+                if links.resolved_type().is_nil() {
+                    links.set_resolved_type(error_type);
                 }
                 let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);
@@ -1002,7 +963,7 @@ impl Checker {
                 );
             }
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1444,9 +1405,8 @@ impl Checker {
             } else {
                 combined_param_type
             };
-            self.value_symbol_links
-                .get_by_id(param_symbol)
-                .resolved_type = resolved_type;
+            self.value_symbol_links(param_symbol)
+                .set_resolved_type(resolved_type);
             params[i as usize] = param_symbol;
         }
         if needs_extra_rest_element {
@@ -1456,17 +1416,13 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links.get_by_id(rest_param_symbol);
+            let links = self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            self.value_symbol_links
-                .get_by_id(rest_param_symbol)
-                .resolved_type = resolved_type;
+            links.set_resolved_type(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                self.value_symbol_links
-                    .get_by_id(rest_param_symbol)
-                    .resolved_type = resolved_type;
+                links.set_resolved_type(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }

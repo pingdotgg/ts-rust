@@ -450,7 +450,7 @@ impl Checker {
 
     // Go: checker/checker.go:20272 getSignatureFromDeclaration
     pub fn get_signature_from_declaration(&mut self, declaration: Node) -> SignatureId {
-        let resolved = self.signature_links.get(declaration).resolved_signature;
+        let resolved = self.linked_signature(declaration);
         if resolved.is_some() {
             return resolved;
         }
@@ -577,7 +577,7 @@ impl Checker {
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
-        self.signature_links.get(declaration).resolved_signature = sig;
+        self.link_signature(declaration, sig);
         sig
     }
 

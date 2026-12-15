@@ -506,16 +506,15 @@ impl Checker {
             let mut cached_resolved_signatures: FxHashMap<Node, SignatureId> = FxHashMap::default();
             let mut cached_types: FxHashMap<SymbolId, TypeId> = FxHashMap::default();
             while ancestor_node.is_some() {
-                let signature_links = self.signature_links.get(ancestor_node);
                 cached_resolved_signatures
-                    .insert(ancestor_node, signature_links.resolved_signature);
-                signature_links.resolved_signature = SignatureId::NIL;
+                    .insert(ancestor_node, self.linked_signature(ancestor_node));
+                self.link_signature(ancestor_node, SignatureId::NIL);
                 if is_function_expression_or_arrow_function(ancestor_node) {
                     let symbol = self.get_symbol_of_declaration(ancestor_node);
-                    let symbol_links = self.value_symbol_links.get_by_id(symbol);
-                    let resolved_type = symbol_links.resolved_type;
+                    let symbol_links = self.value_symbol_links(symbol);
+                    let resolved_type = symbol_links.resolved_type();
                     cached_types.insert(symbol, resolved_type);
-                    symbol_links.resolved_type = TypeId::NIL;
+                    symbol_links.set_resolved_type(TypeId::NIL);
                 }
                 ancestor_node = find_ancestor(
                     ancestor_node.parent(),
@@ -524,10 +523,11 @@ impl Checker {
             }
             let result = f(self);
             for (links_node, resolved_signature) in cached_resolved_signatures {
-                self.signature_links.get(links_node).resolved_signature = resolved_signature;
+                self.link_signature(links_node, resolved_signature);
             }
             for (symbol, resolved_type) in cached_types {
-                self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+                self.value_symbol_links(symbol)
+                    .set_resolved_type(resolved_type);
             }
             return result;
         }
@@ -560,16 +560,13 @@ impl Checker {
 
     // Go: checker/services.go:414 GetMappedTypeSymbolOfProperty
     pub fn get_mapped_type_symbol_of_property(&self, symbol: SymbolId) -> SymbolId {
-        if let Some(value_links) = self.value_symbol_links.try_get_by_id(symbol) {
-            return value_links.containing_type.symbol();
-        }
-        SymbolId::NIL
+        self.value_symbol_links(symbol).containing_type().symbol()
     }
 
     // Go: checker/services.go:421 getImmediateRootSymbols
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         if symbol.check_flags().intersects(CheckFlags::SYNTHETIC) {
-            let containing_type = self.value_symbol_links.get_by_id(symbol).containing_type;
+            let containing_type = self.value_symbol_links(symbol).containing_type();
             // core.MapNonNil
             let mut result = Vec::new();
             for t in containing_type.types() {
@@ -581,18 +578,13 @@ impl Checker {
             return result;
         }
         if symbol.flags().intersects(SymbolFlags::TRANSIENT) {
-            if self.spread_links.has(symbol) {
-                let left_spread = self.spread_links.get(symbol).left_spread;
-                let right_spread = self.spread_links.get(symbol).right_spread;
-                if left_spread.is_some() {
-                    return vec![left_spread, right_spread];
-                }
+            let spread_links = self.find_spread_links(symbol);
+            if spread_links.left_spread().is_some() {
+                return vec![spread_links.left_spread(), spread_links.right_spread()];
             }
-            if self.mapped_symbol_links.has(symbol) {
-                let synthetic_origin = self.mapped_symbol_links.get(symbol).synthetic_origin;
-                if synthetic_origin.is_some() {
-                    return vec![synthetic_origin];
-                }
+            let synthetic_origin = self.find_mapped_symbol_links(symbol).synthetic_origin();
+            if synthetic_origin.is_some() {
+                return vec![synthetic_origin];
             }
             let target = self.try_get_target(symbol);
             if target.is_some() {
@@ -603,17 +595,14 @@ impl Checker {
     }
 
     // Go: checker/services.go:452 tryGetTarget
+    // PORT: Go reads `exportTypeLinks` for a symbol with no value links. That
+    // gives no target: only cloneTypeAsModuleType sets one, for a symbol that
+    // has value links too.
     pub fn try_get_target(&mut self, symbol: SymbolId) -> SymbolId {
         let mut target = SymbolId::NIL;
         let mut next = symbol;
         loop {
-            if self.value_symbol_links.has_by_id(next) {
-                next = self.value_symbol_links.get_by_id(next).target;
-            } else if self.export_type_links.has(next) {
-                next = self.export_type_links.get(next).target;
-            } else {
-                next = SymbolId::NIL;
-            }
+            next = self.value_symbol_links(next).target();
             if next.is_nil() {
                 break;
             }

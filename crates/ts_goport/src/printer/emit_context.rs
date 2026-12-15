@@ -12,6 +12,7 @@ use super::helpers::EmitHelper;
 use super::types::{EmitFlags, GeneratedIdentifierFlags};
 use super::utilities::{find_span_end, find_span_end_with_emit_context};
 use std::cell::OnceCell;
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Go `*EmitHelper`. Go compares helpers by pointer.
@@ -203,7 +204,7 @@ impl EmitContext {
             .iter()
             .filter(|&&node| is_parse_tree_node(node))
             .filter_map(|&node| {
-                let mut emit_node = (**emit_nodes.nodes.try_get(node)?).clone();
+                let mut emit_node = emit_nodes.try_get(node)?.clone();
                 emit_node.external_helpers_module_name = Node::NIL;
                 assert!(
                     emit_node.type_node.is_nil() || is_parse_tree_node(emit_node.type_node),
@@ -222,7 +223,7 @@ impl EmitContext {
     pub fn import_parse_emit_nodes(&self, nodes: ParseEmitNodes) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         for (node, emit_node) in nodes.0 {
-            **emit_nodes.get(node) = emit_node;
+            *emit_nodes.get(node) = emit_node;
         }
     }
 }
@@ -1589,71 +1590,61 @@ impl EmitContext {
 // ──────────────────────────────────────────────────────────────────────
 
 /// Go `EmitContext.original`: the original node of each node that has one.
-#[derive(Clone)]
-pub(crate) struct Originals(LinkStore<Node, Node>);
-
-impl Default for Originals {
-    fn default() -> Self {
-        Self(LinkStore::small())
-    }
-}
+#[derive(Clone, Default)]
+pub(crate) struct Originals(FxHashMap<Node, Node>);
 
 impl Originals {
     #[inline]
     fn get(&self, node: Node) -> Node {
-        self.0.try_get(node).copied().unwrap_or(Node::NIL)
+        self.0.get(&node).copied().unwrap_or(Node::NIL)
     }
 
     /// Sets the original of `node`. True when it had none.
     fn set(&mut self, node: Node, original: Node, allow_overwrite: bool) -> bool {
-        let old = self.0.get(node);
-        if old.is_nil() {
-            *old = original;
-            return true;
-        }
-        if allow_overwrite {
-            *old = original;
-        } else if *old != original {
-            panic!("Original node already set.");
+        match self.0.entry(node) {
+            Entry::Vacant(entry) => {
+                entry.insert(original);
+                return true;
+            }
+            Entry::Occupied(mut entry) if allow_overwrite => {
+                entry.insert(original);
+            }
+            Entry::Occupied(entry) if *entry.get() != original => {
+                panic!("Original node already set.")
+            }
+            Entry::Occupied(_) => {}
         }
         false
     }
 
     fn remove(&mut self, node: Node) {
-        self.0.remove(node);
+        self.0.remove(&node);
     }
 }
 
 /// Go `EmitContext.emitNodes`: the emit node of each node that has one.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct EmitNodes {
-    nodes: LinkStore<Node, Box<EmitNode>>,
+    nodes: FxHashMap<Node, Box<EmitNode>>,
     /// PORT: not in Go. The keys that are parsed nodes, in the order of their
     /// first record, for `EmitContext::export_parse_emit_nodes`.
     parsed_keys: Vec<Node>,
 }
 
-impl Default for EmitNodes {
-    fn default() -> Self {
-        Self {
-            nodes: LinkStore::small(),
-            parsed_keys: Vec::new(),
-        }
-    }
-}
-
 impl EmitNodes {
     #[inline]
-    fn try_get(&self, node: Node) -> Option<&Box<EmitNode>> {
-        self.nodes.try_get(node)
+    fn try_get(&self, node: Node) -> Option<&EmitNode> {
+        self.nodes.get(&node).map(|emit_node| &**emit_node)
     }
 
     #[inline]
-    fn get(&mut self, node: Node) -> &mut Box<EmitNode> {
-        if !is_synthetic_node(node) && !self.nodes.has(node) {
-            self.parsed_keys.push(node);
-        }
-        self.nodes.get(node)
+    fn get(&mut self, node: Node) -> &mut EmitNode {
+        self.nodes.entry(node).or_insert_with(|| {
+            if !is_synthetic_node(node) {
+                self.parsed_keys.push(node);
+            }
+            Box::default()
+        })
     }
 }
 
@@ -1671,12 +1662,8 @@ impl EmitContext {
     // PORT: not in Go, where these maps keep the nodes alive (the checker's
     // to-string builder never clears them) but no code reads them again.
     pub fn forget_nodes(&self, nodes: &[Node]) {
-        let mut emit_nodes = self.emit_nodes.borrow_mut();
-        let mut original = self.original.borrow_mut();
-        for &node in nodes {
-            emit_nodes.nodes.remove(node);
-            original.remove(node);
-        }
+        forget_keys(&mut self.emit_nodes.borrow_mut().nodes, nodes);
+        forget_keys(&mut self.original.borrow_mut().0, nodes);
         for map in [&self.text_source, &self.assigned_name, &self.class_this] {
             forget_keys(&mut map.borrow_mut(), nodes);
         }

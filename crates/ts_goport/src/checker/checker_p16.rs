@@ -170,7 +170,9 @@ impl Checker {
     // Go: checker/checker.go:14338 newSymbol
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: impl Into<Name>) -> SymbolId {
         self.symbol_count += 1;
-        SymbolId::new(&self.heap, flags | SymbolFlags::TRANSIENT, name)
+        let result = SymbolId::new(&self.heap, flags | SymbolFlags::TRANSIENT, name);
+        self.own_symbol(result);
+        result
     }
 
     // Go: checker/checker.go:14354 newSymbolEx
@@ -188,14 +190,14 @@ impl Checker {
     // Go: checker/checker.go:14360 newParameter
     pub fn new_parameter(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, name);
-        self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+        self.value_symbol_links(symbol).set_resolved_type(t);
         symbol
     }
 
     // Go: checker/checker.go:14366 newProperty
     pub fn new_property(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::PROPERTY, name);
-        self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+        self.value_symbol_links(symbol).set_resolved_type(t);
         symbol
     }
 
@@ -690,7 +692,8 @@ impl Checker {
     /// member named `INTERNAL_SYMBOL_NAME_COMPUTED`.
     #[inline(never)]
     fn get_late_bound_symbol_slow(&mut self, symbol: SymbolId) -> SymbolId {
-        if self.late_bound_links.get(symbol).late_symbol.is_nil() {
+        let links = self.late_bound_links(symbol);
+        if links.late_symbol().is_nil() {
             let declarations = symbol.declarations();
             let mut has_late_bindable = false;
             for &d in &declarations {
@@ -709,11 +712,10 @@ impl Checker {
                 }
             }
         }
-        let links = self.late_bound_links.get(symbol);
-        if links.late_symbol.is_nil() {
-            links.late_symbol = symbol;
+        if links.late_symbol().is_nil() {
+            links.set_late_symbol(symbol);
         }
-        links.late_symbol
+        links.late_symbol()
     }
 
     // Go: checker/checker.go:14702 resolveSymbol
@@ -903,18 +905,19 @@ impl Checker {
         // x to a variable of type AbstractModuleSource.
         if node.phase_modifier() == SyntaxKind::SourceKeyword {
             let alias = self.get_symbol_of_declaration(node);
-            let immediate_target = self.alias_symbol_links.get(alias).immediate_target;
+            let alias_links = self.alias_symbol_links(alias);
+            let immediate_target = alias_links.immediate_target();
             if immediate_target.is_nil() {
                 let symbol =
                     self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
                 symbol.set_declarations(alias.declarations());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(symbol);
+                let links = self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
-                self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
-                self.alias_symbol_links.get(alias).immediate_target = symbol;
+                links.set_resolved_type(resolved_type);
+                alias_links.set_immediate_target(symbol);
             }
-            return self.alias_symbol_links.get(alias).immediate_target;
+            return alias_links.immediate_target();
         }
         let module_specifier = get_module_specifier_from_node(node.parent());
         let import_attributes_type =
@@ -1420,12 +1423,8 @@ impl Checker {
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
             let export_star_declaration = self
-                .module_symbol_links
-                .get(symbol)
-                .type_only_export_star_map
-                .get(name_text)
-                .copied()
-                .unwrap_or(Node::NIL);
+                .find_module_symbol_links(symbol)
+                .type_only_export_star(name_text);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }

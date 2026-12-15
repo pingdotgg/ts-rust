@@ -792,7 +792,7 @@ impl Checker {
     // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let source_file = get_source_file_of_node(node);
-        let links = self.source_file_links.get(source_file);
+        let links = self.source_file_links(source_file);
         links.identifier_check_nodes.push(node);
     }
 
@@ -847,11 +847,7 @@ impl Checker {
 
     // Go: checker/checker.go:7271 isReferenced
     pub fn is_referenced(&mut self, symbol: SymbolId) -> bool {
-        !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
-            .is_empty()
+        !self.reference_kinds(symbol).is_empty()
     }
 
     // PORT: Go `type UnusedKind` and its consts are generated in `crate::flags`.
@@ -967,7 +963,7 @@ impl Checker {
         let mut variable_parents: IndexSet<Node> = IndexSet::new();
         let mut import_clauses: IndexMap<Node, Vec<Node>> = IndexMap::new();
         for local in node.locals().values() {
-            let reference_kinds = self.symbol_reference_links.get(local).reference_kinds;
+            let reference_kinds = self.reference_kinds(local);
             let local_flags = local.flags();
             let local_export_symbol = local.export_symbol();
             if local_flags.intersects(SymbolFlags::TYPE_PARAMETER)
@@ -1109,9 +1105,7 @@ impl Checker {
         }
         let symbol = self.get_symbol_of_declaration(node);
         if self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::VARIABLE)
         {
             return false;
@@ -1257,9 +1251,7 @@ impl Checker {
     pub fn is_unreferenced_type_parameter(&mut self, type_parameter: Node) -> bool {
         let symbol = self.get_merged_symbol(type_parameter.symbol());
         !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::TYPE_PARAMETER)
             && !is_identifier_that_starts_with_underscore(type_parameter.name())
     }
@@ -1269,12 +1261,7 @@ impl Checker {
         let nodes = self.renamed_binding_elements_in_types.clone();
         for node in nodes {
             let symbol = self.get_symbol_of_declaration(node);
-            if self
-                .symbol_reference_links
-                .get(symbol)
-                .reference_kinds
-                .is_empty()
-            {
+            if self.reference_kinds(symbol).is_empty() {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);
                 debug_assert!(
                     is_part_of_parameter_declaration(wrapping_declaration),
@@ -1592,7 +1579,7 @@ impl Checker {
         if check_mode != CheckMode::NORMAL {
             return self.check_expression_ex(node, check_mode);
         }
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1600,11 +1587,11 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
             let t = self.check_expression_ex(node, check_mode);
-            self.type_node_links.get(node).resolved_type = t;
+            self.link_type(node, t);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned

@@ -476,9 +476,9 @@ impl Checker {
             let mut single_prop_type = TypeId::NIL;
             let mut single_prop_mapper = MapperId::NIL;
             if single_prop.flags().intersects(SymbolFlags::TRANSIENT) {
-                let links = self.value_symbol_links.get_by_id(single_prop);
-                single_prop_type = links.resolved_type;
-                single_prop_mapper = links.mapper;
+                let links = self.value_symbol_links(single_prop);
+                single_prop_type = links.resolved_type();
+                single_prop_mapper = links.mapper();
             }
             let clone = self.create_symbol_with_type(single_prop, single_prop_type);
             let value_declaration = single_prop.value_declaration();
@@ -494,10 +494,10 @@ impl Checker {
             // a second read of the links here, which cost zod 0.012% more
             // --singleThreaded instructions (followups76).
             let write_type = self.get_write_type_of_symbol(single_prop);
-            let links = self.value_symbol_links.get_by_id(clone);
-            links.containing_type = containing_type;
-            links.mapper = single_prop_mapper;
-            links.write_type = write_type;
+            let links = self.value_symbol_links(clone);
+            links.set_containing_type(&self.heap, containing_type);
+            links.set_mapper(single_prop_mapper);
+            links.set_write_type(&self.heap, write_type);
             return clone;
         }
         if prop_set.is_empty() {
@@ -537,7 +537,7 @@ impl Checker {
             let t = self.get_type_of_symbol(prop);
             if first_type.is_nil() {
                 first_type = t;
-                name_type = self.value_symbol_links.get_by_id(prop).name_type;
+                name_type = self.value_symbol_links(prop).name_type();
             }
             let write_type = self.get_write_type_of_symbol(prop);
             if write_types.is_some() || write_type != t {
@@ -570,16 +570,16 @@ impl Checker {
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
         }
-        let links = self.value_symbol_links.get_by_id(result);
-        links.containing_type = containing_type;
-        links.name_type = name_type;
+        let links = self.new_value_symbol_links(result);
+        links.set_containing_type(&self.heap, containing_type);
+        links.set_name_type(&self.heap, name_type);
         if prop_types.len() > 2 {
             // When `propTypes` has the potential to explode in size when normalized, defer normalization until absolutely needed
             result.set_check_flags(result.check_flags() | CheckFlags::DEFERRED_TYPE);
-            let deferred = self.deferred_symbol_links.get(result);
-            deferred.parent = containing_type;
-            deferred.constituents = prop_types.into_vec();
-            deferred.write_constituents = write_types.unwrap_or_default();
+            let deferred = self.deferred_symbol_links(result);
+            deferred.set_parent(containing_type);
+            deferred.set_constituents(self.list(&prop_types));
+            deferred.set_write_constituents(self.list(&write_types.unwrap_or_default()));
             return result;
         }
         let resolved_type = if is_union {
@@ -587,14 +587,14 @@ impl Checker {
         } else {
             self.get_intersection_type(&prop_types)
         };
-        self.value_symbol_links.get_by_id(result).resolved_type = resolved_type;
+        links.set_resolved_type(resolved_type);
         if let Some(write_types) = write_types {
             let write_type = if is_union {
                 self.get_union_type(&write_types)
             } else {
                 self.get_intersection_type(&write_types)
             };
-            self.value_symbol_links.get_by_id(result).write_type = write_type;
+            links.set_write_type(&self.heap, write_type);
         }
         result
     }
@@ -604,7 +604,7 @@ impl Checker {
         // if symbol is instantiated its flags are not copied from the 'target'
         // so we'll need to get back original 'target' symbol to work with correct set of flags
         if s.is_some() && s.check_flags().intersects(CheckFlags::INSTANTIATED) {
-            return self.value_symbol_links.get_by_id(s).target;
+            return self.value_symbol_links(s).target();
         }
         s
     }
@@ -654,11 +654,11 @@ impl Checker {
         symbol.set_parent(source.parent());
         symbol.set_value_declaration(source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
-        let links = self.value_symbol_links.get_by_id(symbol);
-        links.resolved_type = t;
-        links.target = source;
-        let source_name_type = self.value_symbol_links.get_by_id(source).name_type;
-        self.value_symbol_links.get_by_id(symbol).name_type = source_name_type;
+        let links = self.new_value_symbol_links(symbol);
+        links.set_resolved_type(t);
+        links.set_target(source);
+        let source_name_type = self.value_symbol_links(source).name_type();
+        links.set_name_type(&self.heap, source_name_type);
         symbol
     }
 

@@ -1904,7 +1904,6 @@ fn release_program_with(
         "program {} is released while it is current",
         program.id
     );
-    // The stop of a pool that carries hands on the ids of every checker.
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&program.id));
     if let Some(pool) = pool {
         shut_down(pool);

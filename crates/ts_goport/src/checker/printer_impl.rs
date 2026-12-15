@@ -653,11 +653,11 @@ impl PrintScope {
         let mut imp = b.impl_.borrow_mut();
         for n in nodes {
             imp.id_to_symbol.remove(n);
-            imp.links.remove(*n);
+            imp.links.remove(n);
         }
         // Read only under an enclosing declaration (`visit_and_transform_type`).
-        if imp.links.has(Node::NIL) {
-            let types = &mut imp.links.get(Node::NIL).serialized_types;
+        if let Some(links) = imp.links.get_mut(&Node::NIL) {
+            let types = &mut links.serialized_types;
             if types.capacity() > 1024 {
                 *types = FxHashMap::default();
             } else {
@@ -703,7 +703,7 @@ mod print_scope_tests {
             let cached: Vec<Node> = impl_
                 .borrow()
                 .links
-                .try_get(declaration)
+                .get(&declaration)
                 .map(|links| links.serialized_types.values().map(|e| e.node).collect())
                 .unwrap_or_default();
             let kept: Vec<(bool, SyntaxKind)> = cached

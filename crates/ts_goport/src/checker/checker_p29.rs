@@ -1186,7 +1186,7 @@ impl Checker {
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);
-            let mut t = self.value_symbol_links.get_by_id(late_bound).name_type;
+            let mut t = self.value_symbol_links(late_bound).name_type();
             if t.is_nil() {
                 // PERF: An id compare, with no text read.
                 if prop.name().is_default_symbol_name() {
@@ -1257,20 +1257,18 @@ pub fn is_invalid_computed_property_name(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/checker.go:27407 checkComputedPropertyName
-    // PORT: Go holds a pointer to the links; here each access reads
-    // `self.type_node_links.get(node)` again.
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let expression = node.expression();
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let circular_constraint_type = self.circular_constraint_type;
-            self.type_node_links.get(node).resolved_type = circular_constraint_type;
+            self.link_type(node, circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
             let resolved_type = self.check_expression(expression);
-            self.type_node_links.get(node).resolved_type = resolved_type;
+            self.link_type(node, resolved_type);
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)
@@ -1289,7 +1287,7 @@ impl Checker {
                 );
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:27427 isNoInferType

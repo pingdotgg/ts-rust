@@ -121,15 +121,18 @@ impl Checker {
             return (name, true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
-            let links = self.computed_name_links.get(node);
-            if let Some(has_name) = links.has_name {
-                return (Cow::Owned(links.name.clone()), has_name);
+            let links = self.find_computed_name_links(node);
+            if links.has_name() != Tristate::Unknown {
+                return (
+                    Cow::Borrowed(links.name().as_str()),
+                    links.has_name().is_true(),
+                );
             }
             let t = self.get_type_of_expression(node.expression());
             let (name, exists) = self.try_get_name_from_type(t);
-            let links = self.computed_name_links.get(node);
-            links.name = name.to_string();
-            links.has_name = Some(exists);
+            let links = self.computed_name_links(node);
+            links.set_name(name);
+            links.set_has_name(bool_to_tristate(exists));
             return (Cow::Borrowed(name.as_str()), exists);
         }
         (Cow::Borrowed(""), false)
@@ -261,14 +264,12 @@ impl Checker {
         match r.property_name {
             // Go `Get` gives no id here: each push site read the symbol first.
             TypeSystemPropertyName::TYPE => self
-                .value_symbol_links
-                .get_noted(as_symbol(r.target))
-                .resolved_type
+                .value_symbol_links_without_id(as_symbol(r.target))
+                .resolved_type()
                 .is_some(),
             TypeSystemPropertyName::DECLARED_TYPE => self
-                .type_alias_links
-                .get(as_symbol(r.target))
-                .declared_type
+                .find_type_alias_links(as_symbol(r.target))
+                .declared_type()
                 .is_some(),
             TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => !as_type(r.target)
                 .as_type_reference()
@@ -291,22 +292,19 @@ impl Checker {
                 .is_some(),
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
                 TypeSystemEntity::Node(n) => self
-                    .node_links
-                    .get(n)
-                    .flags
+                    .find_node_links(n)
+                    .flags()
                     .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED),
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
             TypeSystemPropertyName::WRITE_TYPE => self
-                .value_symbol_links
-                .get_noted(as_symbol(r.target))
-                .write_type
+                .value_symbol_links_without_id(as_symbol(r.target))
+                .write_type()
                 .is_some(),
             TypeSystemPropertyName::ALIAS_TARGET => self
-                .alias_symbol_links
-                .get(as_symbol(r.target))
-                .alias_target
+                .find_alias_symbol_links(as_symbol(r.target))
+                .alias_target()
                 .is_some(),
             _ => panic!("Unhandled case in typeResolutionHasProperty"),
         }
@@ -502,11 +500,9 @@ impl Checker {
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && self
-                        .module_symbol_links
-                        .get(t_symbol)
-                        .type_only_export_star_map
-                        .get(name.text())
-                        .is_some_and(|n| n.is_some())
+                        .find_module_symbol_links(t_symbol)
+                        .type_only_export_star(name.text())
+                        .is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being

@@ -2,6 +2,7 @@
 //! of their file or, for the symbols that a checker makes, of the checker.
 
 use super::Node;
+use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
@@ -428,12 +429,11 @@ heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
     /// made: other checkers read it.
-    pub struct SymbolId: (40 + size_of::<Node>()) [
+    pub struct SymbolId: (56 + size_of::<Node>()) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = 32;
-        /// The place of the links of this symbol in the stores of a checker
-        /// (`LinkKey`), or 0 before the first use.
-        link_index, publish_link_index: u32 = 36;
+        /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
+        links_state, publish_links_state: u32 = 36;
     ] {
         flags, set_flags: SymbolFlags = 0;
         /// Non-zero only in transient symbols created by Checker.
@@ -444,7 +444,8 @@ heap_struct! {
         exports, set_exports: SymbolTable = 20;
         parent, set_parent: SymbolId = 24;
         export_symbol, set_export_symbol: SymbolId = 28;
-        value_declaration, set_value_declaration: Node = 40;
+        // 32 to 56: `links`.
+        value_declaration, set_value_declaration: Node = 56;
     }
 }
 
@@ -457,6 +458,14 @@ impl SymbolId {
         symbol.set_flags(flags);
         symbol.set_name(name.into());
         symbol
+    }
+
+    /// The links that are a part of the symbol, for the checker that has
+    /// them. Use it only through the methods of `checker/links.rs`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn links(self) -> ValueSymbolLinks {
+        ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), 32))
     }
 
     /// Go `symbol != nil`, as an `Option`.

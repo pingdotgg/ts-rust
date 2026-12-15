@@ -42,17 +42,15 @@ impl TypeParser<'_> {
             return links
                 .effect_yield_generator_function
                 .try_get(closest)
-                .map_or(Node::NIL, |n| n.get());
+                .copied()
+                .unwrap_or_default();
         }
         Node::NIL
     }
 }
 
 /// Go `getClosestNodeWithLinks[T]` over a `core.LinkStore[*ast.Node, T]`.
-pub fn get_closest_node_with_links<T: Default>(
-    store: &LinkStore<Node, T>,
-    node: Node,
-) -> (Node, bool) {
+pub fn get_closest_node_with_links<T: Default>(store: &LinkStore<T>, node: Node) -> (Node, bool) {
     if node.is_nil() {
         return (Node::NIL, false);
     }
@@ -254,8 +252,7 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
     if let Some(effect_gen) = tp.effect_gen_call(node) {
         let body_node = effect_gen.body;
         w.set_pending_enable_flags(body_node, EffectContextFlags::CAN_YIELD_EFFECT);
-        *tp.links().effect_yield_generator_function.get(body_node) =
-            CachedNode::new(effect_gen.generator_function);
+        *tp.links().effect_yield_generator_function.get(body_node) = effect_gen.generator_function;
     } else if let Some(effect_fn) = tp.effect_fn_call(node)
         && effect_fn.is_generator()
     {
@@ -263,7 +260,7 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         let gen_fn = effect_fn.generator_function();
         if body.is_some() && gen_fn.is_some() {
             w.set_pending_enable_flags(body, EffectContextFlags::CAN_YIELD_EFFECT);
-            *tp.links().effect_yield_generator_function.get(body) = CachedNode::new(gen_fn);
+            *tp.links().effect_yield_generator_function.get(body) = gen_fn;
         }
     }
 
@@ -307,7 +304,7 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         .get(node)
         .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
     {
-        *tp.links().effect_yield_generator_function.get(node) = CachedNode::default();
+        *tp.links().effect_yield_generator_function.get(node) = Node::NIL;
     }
 
     node.for_each_child(|child| effect_context_walk(tp, w, child));

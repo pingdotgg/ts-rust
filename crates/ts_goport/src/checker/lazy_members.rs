@@ -523,11 +523,9 @@ impl Checker {
                 && t_symbol.is_some()
                 && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                 && self
-                    .module_symbol_links
-                    .get(t_symbol)
-                    .type_only_export_star_map
-                    .get(name.text())
-                    .is_some_and(|n| n.is_some())
+                    .find_module_symbol_links(t_symbol)
+                    .type_only_export_star(name.text())
+                    .is_some()
             {
                 // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                 // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being
@@ -679,22 +677,20 @@ impl Checker {
         m: MapperId,
     ) -> bool {
         // The links read gives the symbol its id first, as Go's `Get`.
-        let (links_resolved_type, links_write_type) = {
-            let links = self.value_symbol_links.get_by_id(symbol);
-            (links.resolved_type, links.write_type)
-        };
+        let links = self.value_symbol_links(symbol);
         if m.is_some() && m.maps_this_only() && self.is_thisless_lazy(symbol) {
             return true;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
-        if links_resolved_type.is_some() && !self.could_contain_type_variables(links_resolved_type)
-        {
+        let resolved_type = links.resolved_type();
+        if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return true;
             }
             // If we're a setter, check writeType.
-            if links_write_type.is_some() && !self.could_contain_type_variables(links_write_type) {
+            let write_type = links.write_type();
+            if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return true;
             }
         }
@@ -708,28 +704,20 @@ impl Checker {
         mut symbol: SymbolId,
         mut m: MapperId,
     ) -> SymbolId {
-        let (links_target, links_mapper, links_name_type) = {
-            let links = self.value_symbol_links.get_by_id(symbol);
-            (links.target, links.mapper, links.name_type)
-        };
+        let links = self.value_symbol_links(symbol);
         if symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
-            symbol = links_target;
-            m = self.combine_type_mappers(links_mapper, m);
+            symbol = links.target();
+            m = self.combine_type_mappers(links.mapper(), m);
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.instantiated_symbol_of(symbol);
-        self.value_symbol_links.insert_new_by_id(
-            result,
-            ValueSymbolLinks {
-                target: symbol,
-                mapper: m,
-                name_type: links_name_type,
-                ..ValueSymbolLinks::default()
-            },
-        );
+        let result_links = self.new_value_symbol_links(result);
+        result_links.set_target(symbol);
+        result_links.set_mapper(m);
+        result_links.set_name_type(&self.heap, links.name_type());
         result
     }
 

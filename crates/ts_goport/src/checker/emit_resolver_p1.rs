@@ -26,37 +26,16 @@ use std::rc::Weak;
 //   signature (Go exported name in snake case; `_exported` suffix when an
 //   unexported Go method has the same snake name), and the trait impl calls
 //   them.
-// - The link stores are on the checker (`emit_resolver_links`, ts#64649).
-//   The resolver is shared as `Rc<EmitResolver>`.
+// - Go `EmitResolverLinks` (emitresolver.go:34, ts#64649) is with the other
+//   links of the checker (`links.rs`), so every resolver of one checker
+//   shares them. The resolver is shared as `Rc<EmitResolver>`.
 
-// Go: checker/emitresolver.go:20 JSXLinks
-// Links for jsx
-#[derive(Clone, Copy, Default)]
-pub struct JSXLinks {
-    pub import_ref: Node,
-}
-
-// Go: checker/emitresolver.go:26 DeclarationLinks
-// Links for declarations
-#[derive(Clone, Copy, Default)]
-pub struct DeclarationLinks {
-    pub is_visible: Tristate, // if declaration is depended upon by exported declarations
-}
-
-// Go: checker/emitresolver.go:30 DeclarationFileLinks
-#[derive(Clone, Copy, Default)]
-pub struct DeclarationFileLinks {
-    pub aliases_marked: bool, // if file has had alias visibility marked
-}
-
-// Go: checker/emitresolver.go:34 EmitResolverLinks (ts#64649)
-// The emit resolver links live on the checker, so every resolver of one
-// checker shares them.
-#[derive(Default)]
-pub struct EmitResolverLinks {
-    pub jsx_links: LinkStore<Node, JSXLinks>,
-    pub declaration_links: LinkStore<Node, DeclarationLinks>,
-    pub declaration_file_links: LinkStore<Node, DeclarationFileLinks>,
+goport_cell::heap_struct! {
+    // Go: checker/emitresolver.go:20 JSXLinks
+    /// Links for jsx.
+    pub struct JSXLinks: (8 + size_of::<Node>()) {
+        import_ref, set_import_ref: Node = 8;
+    }
 }
 
 // Go: checker/emitresolver.go:40 EmitResolver
@@ -208,10 +187,7 @@ impl EmitResolver {
 
             let mut next_symbol = SymbolId::NIL;
             for declaration in export_symbol.declarations() {
-                c.emit_resolver_links
-                    .declaration_links
-                    .get(declaration)
-                    .is_visible = Tristate::True;
+                c.node_links(declaration).set_is_visible(Tristate::True);
 
                 if is_internal_module_import_equals_declaration(declaration) {
                     // Add the referenced top container visible
@@ -267,27 +243,15 @@ impl Checker {
             return false;
         }
 
-        let is_visible = self
-            .emit_resolver_links
-            .declaration_links
-            .get(node)
-            .is_visible;
-        if is_visible == Tristate::Unknown {
-            let value = if self.determine_if_declaration_is_visible(node) {
+        let links = self.node_links(node);
+        if links.is_visible() == Tristate::Unknown {
+            links.set_is_visible(if self.determine_if_declaration_is_visible(node) {
                 Tristate::True
             } else {
                 Tristate::False
-            };
-            self.emit_resolver_links
-                .declaration_links
-                .get(node)
-                .is_visible = value;
+            });
         }
-        self.emit_resolver_links
-            .declaration_links
-            .get(node)
-            .is_visible
-            == Tristate::True
+        links.is_visible() == Tristate::True
     }
 
     // Go: checker/emitsupport.go:31 determineIfDeclarationIsVisible (ts#64649 moved it from the emit resolver)
@@ -487,10 +451,7 @@ impl Checker {
         let mut add_visible_alias =
             |c: &mut Checker, declaration: Node, aliasing_statement: Node| {
                 if should_compute_alias_to_make_visible {
-                    c.emit_resolver_links
-                        .declaration_links
-                        .get(declaration)
-                        .is_visible = Tristate::True;
+                    c.node_links(declaration).set_is_visible(Tristate::True);
                     aliases_to_make_visible_set.insert(declaration, aliasing_statement);
                 }
             };
@@ -598,16 +559,13 @@ impl Checker {
                     symbol = self.get_symbol_of_declaration(declaration);
                 }
                 let t = self.get_type_of_symbol(symbol);
-                let _ = self.mapped_symbol_links.has(symbol);
                 let flags = symbol.flags();
                 flags.intersects(SymbolFlags::PROPERTY)
                     && flags.intersects(SymbolFlags::OPTIONAL)
                     && is_optional_declaration(declaration)
-                    && self.reverse_mapped_symbol_links.has(symbol)
                     && self
-                        .reverse_mapped_symbol_links
-                        .get(symbol)
-                        .mapped_type
+                        .find_reverse_mapped_symbol_links(symbol)
+                        .mapped_type()
                         .is_some()
                     && self.contains_non_missing_undefined_type(t)
             }
@@ -785,17 +743,9 @@ impl crate::printer::EmitResolver for EmitResolver {
     // Go: checker/emitresolver.go:130 EmitResolver.PrecalculateDeclarationEmitVisibility
     fn precalculate_declaration_emit_visibility(&self, file: Node) {
         self.with_checker(|c| {
-            if c.emit_resolver_links
-                .declaration_file_links
-                .get(file)
-                .aliases_marked
-            {
+            if std::mem::replace(&mut c.source_file_links(file).aliases_marked, true) {
                 return;
             }
-            c.emit_resolver_links
-                .declaration_file_links
-                .get(file)
-                .aliases_marked = true;
             // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
             // import a = a.b.c statement to chain into exposing a statement in a sibling scope,
             // it could at least be pushed into scope entry -  then it wouldn't need to be recursive.
@@ -993,10 +943,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         }
         self.with_checker(|c| {
             c.compute_enum_member_values(node.parent());
-            if !c.enum_member_links.has(node) {
-                return new_result(None, false, false, false);
-            }
-            c.enum_member_links.get(node).value.clone()
+            c.enum_member_links(node).value.clone()
         })
     }
 

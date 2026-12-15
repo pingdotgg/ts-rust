@@ -40,7 +40,8 @@ impl Checker {
 
     // Go: checker/checker.go:24736 getTypeFromNamedTupleTypeNode
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -51,9 +52,10 @@ impl Checker {
                     node.question_token().is_some(),
                 )
             };
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24748 getTypeFromRestTypeNode
@@ -101,7 +103,8 @@ impl Checker {
 
     // Go: checker/checker.go:24781 getTypeFromUnionTypeNode
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -114,14 +117,16 @@ impl Checker {
                 alias,
                 TypeId::NIL, /*origin*/
             );
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24790 getTypeFromIntersectionTypeNode
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -150,14 +155,16 @@ impl Checker {
                 IntersectionFlags::NONE
             };
             let resolved = self.get_intersection_type_ex(&types, flags, alias);
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24811 getTypeFromTemplateTypeNode
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
@@ -167,29 +174,30 @@ impl Checker {
                 types[i] = self.get_type_from_type_node(span.type_());
             }
             let resolved = self.get_template_literal_type(&texts, &types);
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24827 getTypeFromMappedTypeNode
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
             t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
             t.set_alias(alias);
-            self.type_node_links.get(node).resolved_type = t;
+            self.link_type(node, t);
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
             self.get_constraint_type_from_mapped_type(t);
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:24841 getTypeFromConditionalTypeNode
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
             let mut outer_type_parameters =
@@ -216,7 +224,7 @@ impl Checker {
                 false,         /*forConstraint*/
                 TypeAliasId::NIL,
             );
-            self.type_node_links.get(node).resolved_type = resolved;
+            self.link_type(node, resolved);
             // PORT: Go tests `outerTypeParameters != nil`. A non-nil empty list only
             // creates a map that is never read (instantiations are only used when
             // there are outer type parameters), so testing for non-empty is equivalent.
@@ -230,7 +238,7 @@ impl Checker {
                     .insert(instantiation_key(root.bits(), key), resolved);
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:24872 getConditionalType
@@ -660,23 +668,25 @@ impl Checker {
 
     // Go: checker/checker.go:25139 getTypeFromInferTypeNode
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:25147 getTypeFromImportTypeNode
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             if !is_literal_import_type_node(node) {
                 self.error(node.argument(), diag::String_literal_expected, args![]);
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
             let target_meaning = if node.is_type_of() {
@@ -695,9 +705,9 @@ impl Checker {
             );
             if inner_module_symbol.is_nil() {
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
             let module_symbol = self.resolve_external_module_symbol(
@@ -765,22 +775,22 @@ impl Checker {
                             args![namespace_name, declaration_name_to_string(current)],
                         );
                         let error_type = self.error_type;
-                        self.type_node_links.get(node).resolved_type = error_type;
+                        self.link_type(node, error_type);
                         return error_type;
                     }
-                    self.symbol_node_links.get(current).resolved_symbol = next;
-                    self.symbol_node_links.get(current.parent()).resolved_symbol = next;
+                    self.link_symbol(current, next);
+                    self.link_symbol(current.parent(), next);
                     current_namespace = next;
                 }
                 let resolved =
                     self.resolve_import_symbol_type(node, current_namespace, target_meaning);
-                self.type_node_links.get(node).resolved_type = resolved;
+                self.link_type(node, resolved);
             } else if self
                 .get_symbol_flags(module_symbol)
                 .intersects(target_meaning)
             {
                 let resolved = self.resolve_import_symbol_type(node, module_symbol, target_meaning);
-                self.type_node_links.get(node).resolved_type = resolved;
+                self.link_type(node, resolved);
             } else {
                 let message = if target_meaning == SymbolFlags::VALUE {
                     diag::Module_0_does_not_refer_to_a_value_but_is_used_as_a_value_here
@@ -789,12 +799,12 @@ impl Checker {
                 };
                 self.error(node, message, args![node.argument().literal().text()]);
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:25222 getIdentifierChain
@@ -815,7 +825,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> TypeId {
         let resolved_symbol = self.resolve_symbol(symbol);
-        self.symbol_node_links.get(node).resolved_symbol = resolved_symbol;
+        self.link_symbol(node, resolved_symbol);
         if meaning == SymbolFlags::VALUE {
             // intentionally doesn't use resolved symbol so type is cached as expected on the alias
             let t = self.get_type_of_symbol(symbol);
@@ -854,9 +864,8 @@ impl Checker {
             let meta_property_symbol =
                 self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
             meta_property_symbol.set_parent(symbol);
-            self.value_symbol_links
-                .get_by_id(meta_property_symbol)
-                .resolved_type = import_meta_type;
+            self.value_symbol_links(meta_property_symbol)
+                .set_resolved_type(import_meta_type);
             let members = self.create_symbol_table(&[meta_property_symbol]);
             symbol.set_members(members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1026,7 +1035,8 @@ impl Checker {
                         CheckFlags::NONE
                     };
                     let property = self.new_symbol_ex(symbol_flags, &i.to_string(), check_flags);
-                    self.value_symbol_links.get_by_id(property).resolved_type = type_parameter;
+                    self.value_symbol_links(property)
+                        .set_resolved_type(type_parameter);
                     // c.valueSymbolLinks.get(property).tupleLabelDeclaration = elementInfos[i].labeledDeclaration
                     members.set(&self.heap, property.name(), property);
                 }
@@ -1042,20 +1052,16 @@ impl Checker {
                 CheckFlags::NONE
             },
         );
+        let length_links = self.value_symbol_links(length_symbol);
         if combined_flags.intersects(ElementFlags::VARIABLE) {
-            let number_type = self.number_type;
-            self.value_symbol_links
-                .get_by_id(length_symbol)
-                .resolved_type = number_type;
+            length_links.set_resolved_type(self.number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {
                 literal_types.push(self.get_number_literal_type(Number(i as f64)));
             }
             let union = self.get_union_type(&literal_types);
-            self.value_symbol_links
-                .get_by_id(length_symbol)
-                .resolved_type = union;
+            length_links.set_resolved_type(union);
         }
         members.set(&self.heap, length_symbol.name(), length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);
