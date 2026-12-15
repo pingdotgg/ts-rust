@@ -1115,7 +1115,8 @@ impl Checker {
                 self.note_twice(private.code, first, private.value, true);
             }
         }
-        // Else the caller goes on with the value of the other thread.
+        // Else the caller goes on with the value of the other thread. Members
+        // go out in two steps, and that thread can be between them.
         if head.is_none_or(|head| head.settled(self) == 0) {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
             let known: Vec<bool> = known.collect();

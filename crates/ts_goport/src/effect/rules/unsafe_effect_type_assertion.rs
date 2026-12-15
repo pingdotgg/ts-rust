@@ -1,188 +1,73 @@
 // Go: internal/rules/unsafe_effect_type_assertion.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
+/// UnsafeEffectTypeAssertion detects assertions that narrow the error or the
+/// requirements channel of an Effect, Stream or Layer.
 pub static UNSAFE_EFFECT_TYPE_ASSERTION: Rule = Rule {
     name: "unsafeEffectTypeAssertion",
     default_severity: Severity::Off,
     codes: &[377075],
-    run: run_unsafe_effect_type_assertion,
+    only: None,
+    check: Check::Popped(ASSERTIONS, |ctx, node| {
+        let channels = narrowed_channels(ctx.tp, node);
+        if channels.is_empty() {
+            return;
+        }
+        let at = if node.type_().is_some() {
+            node.type_()
+        } else {
+            node
+        };
+        let related = channels
+            .iter()
+            .map(|names| {
+                ctx.related(
+                    at,
+                    diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion,
+                    names,
+                )
+            })
+            .collect();
+        ctx.report_related(ctx.get_error_range(node), diag::This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion, &[], related);
+    }),
 };
 
-fn run_unsafe_effect_type_assertion(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unsafe_effect_type_assertion(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        let related = unsafe_effect_type_assertion_related_information(ctx, m);
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion,
-            related,
-            Vec::new(),
-        ));
-    }
-    diags
-}
+pub static ASSERTIONS: &[SyntaxKind] = &[
+    SyntaxKind::AsExpression,
+    SyntaxKind::TypeAssertionExpression,
+];
 
-#[derive(Clone, Debug)]
-pub struct UnsafeEffectTypeAssertionChannel {
-    pub name: String,
-    pub original: String,
-    pub asserted: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct UnsafeEffectTypeAssertionMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-    pub assertion_node: Node,
-    pub expression_node: Node,
-    pub location_node: Node,
-    pub channels: Vec<UnsafeEffectTypeAssertionChannel>,
-}
-
-// Go: rules/unsafe_effect_type_assertion.go AnalyzeUnsafeEffectTypeAssertion
-pub fn analyze_unsafe_effect_type_assertion(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<UnsafeEffectTypeAssertionMatch> {
-    if sf.is_nil() {
+/// The channels that the assertion narrows: the name, the old and the new type.
+pub fn narrowed_channels(tp: &mut TypeParser<'_>, node: Node) -> Vec<[&'static str; 3]> {
+    let original = tp.get_type_at_location(node.expression());
+    let asserted = tp.get_type_at_location(node);
+    let Some(original) = error_and_requirements(tp, original) else {
         return Vec::new();
-    }
-
-    let mut matches = Vec::new();
-    fn parse_effect_stream_or_layer(tp: &mut TypeParser<'_>, t: TypeId) -> (TypeId, TypeId, bool) {
-        if let Some(effect) = tp.effect_type(t) {
-            return (effect.e, effect.r, true);
-        }
-        if let Some(stream) = tp.stream_type(t) {
-            return (stream.e, stream.r, true);
-        }
-        if let Some(layer) = tp.layer_type(t) {
-            return (layer.e, layer.r_in, true);
-        }
-        (TypeId::NIL, TypeId::NIL, false)
-    }
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = tp.node_order(sf);
-    let mut nodes_to_visit: Vec<u32> = order.children(0).collect();
-
-    while let Some(i) = nodes_to_visit.pop() {
-        let node = order.node(i);
-        nodes_to_visit.extend(order.children(i));
-
-        if node.kind() != SyntaxKind::AsExpression
-            && node.kind() != SyntaxKind::TypeAssertionExpression
-        {
-            continue;
-        }
-
-        let expr = node.expression();
-        if expr.is_nil() {
-            continue;
-        }
-
-        let original_type = tp.get_type_at_location(expr);
-        let asserted_type = tp.get_type_at_location(node);
-        if original_type.is_nil() || asserted_type.is_nil() {
-            continue;
-        }
-
-        let (original_e, original_r, ok) = parse_effect_stream_or_layer(tp, original_type);
-        if !ok {
-            continue;
-        }
-
-        let (asserted_e, asserted_r, ok) = parse_effect_stream_or_layer(tp, asserted_type);
-        if !ok {
-            continue;
-        }
-
-        let c = &mut *tp.checker;
-        let mut channels = Vec::with_capacity(2);
-        if original_e.is_some()
-            && asserted_e.is_some()
-            && !is_any_type(original_e)
-            && !c.is_type_assignable_to(original_e, asserted_e)
-        {
-            channels.push(UnsafeEffectTypeAssertionChannel {
-                name: "error".to_string(),
-                original: c.type_to_string_exported(original_e),
-                asserted: c.type_to_string_exported(asserted_e),
-            });
-        }
-        if original_r.is_some()
-            && asserted_r.is_some()
-            && !is_any_type(original_r)
-            && !c.is_type_assignable_to(original_r, asserted_r)
-        {
-            channels.push(UnsafeEffectTypeAssertionChannel {
-                name: "requirements".to_string(),
-                original: c.type_to_string_exported(original_r),
-                asserted: c.type_to_string_exported(asserted_r),
-            });
-        }
-        if channels.is_empty() {
-            continue;
-        }
-
-        let mut location_node = node;
-        let type_node = node.type_();
-        if type_node.is_some() {
-            location_node = type_node;
-        }
-
-        matches.push(UnsafeEffectTypeAssertionMatch {
-            source_file: sf,
-            location: get_error_range_for_node(sf, node),
-            assertion_node: node,
-            expression_node: expr,
-            location_node,
-            channels,
-        });
-    }
-
-    matches
-}
-
-// Go: rules/unsafe_effect_type_assertion.go isAnyType
-fn is_any_type(t: TypeId) -> bool {
-    t.is_some() && t.flags().intersects(TypeFlags::ANY)
-}
-
-// Go: rules/unsafe_effect_type_assertion.go unsafeEffectTypeAssertionRelatedInformation
-fn unsafe_effect_type_assertion_related_information(
-    ctx: &RuleContext<'_, '_>,
-    m: &UnsafeEffectTypeAssertionMatch,
-) -> Vec<Diagnostic> {
-    if m.channels.is_empty() {
+    };
+    let Some(asserted) = error_and_requirements(tp, asserted) else {
         return Vec::new();
+    };
+    let mut channels = Vec::new();
+    for (i, name) in ["error", "requirements"].into_iter().enumerate() {
+        let (from, to) = (original[i], asserted[i]);
+        if from.is_some()
+            && to.is_some()
+            && !from.flags().intersects(TypeFlags::ANY)
+            && !tp.checker.is_type_assignable_to(from, to)
+        {
+            channels.push([name, tp.type_text(from), tp.type_text(to)]);
+        }
     }
+    channels
+}
 
-    let mut location_node = m.location_node;
-    if location_node.is_nil() {
-        location_node = m.assertion_node;
+fn error_and_requirements(tp: &mut TypeParser<'_>, t: TypeId) -> Option<[TypeId; 2]> {
+    if let Some(effect) = tp.effect_type(t) {
+        return Some([effect.e, effect.r]);
     }
-
-    let mut related = Vec::with_capacity(m.channels.len());
-    for channel in &m.channels {
-        related.push(ctx.new_diagnostic(
-            m.source_file,
-            get_error_range_for_node(m.source_file, location_node),
-            diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion,
-            Vec::new(),
-            vec![
-                channel.name.clone(),
-                channel.original.clone(),
-                channel.asserted.clone(),
-            ],
-        ));
+    if let Some(stream) = tp.stream_type(t) {
+        return Some([stream.e, stream.r]);
     }
-    related
+    tp.layer_type(t).map(|layer| [layer.e, layer.r_in])
 }
