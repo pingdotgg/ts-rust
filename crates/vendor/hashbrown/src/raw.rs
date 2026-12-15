@@ -3515,13 +3515,10 @@ unsafe impl<#[may_dangle] T, A: Allocator> Drop for RawTable<T, A> {
 }
 #[cfg(not(feature = "nightly"))]
 impl<T, A: Allocator> Drop for RawTable<T, A> {
-    #[cfg_attr(feature = "inline-more", inline)]
+    #[inline(always)]
     fn drop(&mut self) {
         if Self::SHARED {
-            if !self.table.is_empty_singleton() {
-                unsafe { self.shared_drop() };
-            }
-            return;
+            return unsafe { self.shared_drop() };
         }
         // SAFETY:
         // 1. We call the function only once;

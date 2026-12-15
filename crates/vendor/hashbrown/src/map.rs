@@ -1318,13 +1318,13 @@ where
     /// assert_eq!(map.get(&1), Some(&"a"));
     /// assert_eq!(map.get(&2), None);
     /// ```
-    #[inline]
+    #[inline(always)]
     pub fn get<Q>(&self, k: &Q) -> Option<&V>
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key::<Q, S>(k).map(|x| &x.1);
+            return self.table.find_value::<Q, S>(k).map(|v| unsafe { v.as_ref() });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
@@ -1354,13 +1354,13 @@ where
     /// assert_eq!(map.get_key_value(&1), Some((&1, &"a")));
     /// assert_eq!(map.get_key_value(&2), None);
     /// ```
-    #[inline]
+    #[inline(always)]
     pub fn get_key_value<Q>(&self, k: &Q) -> Option<(&K, &V)>
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key::<Q, S>(k).map(|x| (&x.0, &x.1));
+            return self.table.find_key_value::<Q, S>(k);
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
@@ -1427,13 +1427,13 @@ where
     /// assert_eq!(map.contains_key(&1), true);
     /// assert_eq!(map.contains_key(&2), false);
     /// ```
-    #[cfg_attr(feature = "inline-more", inline)]
+    #[inline(always)]
     pub fn contains_key<Q>(&self, k: &Q) -> bool
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key::<Q, S>(k).is_some();
+            return self.table.find_value::<Q, S>(k).is_some();
         }
         if self.table.is_empty() {
             false
@@ -1463,13 +1463,13 @@ where
     ///
     /// assert_eq!(map.get_mut(&2), None);
     /// ```
-    #[cfg_attr(feature = "inline-more", inline)]
+    #[inline(always)]
     pub fn get_mut<Q>(&mut self, k: &Q) -> Option<&mut V>
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key_mut::<Q, S>(k).map(|x| &mut x.1);
+            return self.table.find_value::<Q, S>(k).map(|mut v| unsafe { v.as_mut() });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {

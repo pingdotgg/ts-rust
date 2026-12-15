@@ -37,8 +37,9 @@ use std::ptr::{self, NonNull};
 /// What the shared code must know about an entry.
 struct Elem {
     layout: Layout,
-    /// The offset of the key.
+    /// The offsets of the key and the value.
     key: usize,
+    value: usize,
     /// Drops an entry. `None` when that does nothing.
     drop: Option<unsafe fn(*mut u8)>,
 }
@@ -97,7 +98,7 @@ impl Core {
         unsafe { self.ptr.as_ptr().add(index * elem.layout.size()) }
     }
 
-    /// The index of the entry at `ptr`.
+    /// The index of the entry that has `ptr` in it.
     unsafe fn index_of(&self, ptr: *const u8, elem: &Elem) -> usize {
         (ptr as usize - self.ptr.as_ptr() as usize) / elem.layout.size().max(1)
     }
@@ -235,9 +236,12 @@ impl Core {
     }
 
     unsafe fn drop_all(&mut self, elem: &Elem) {
-        // SAFETY: the contract of this function.
-        unsafe { self.drop_from(0, elem) }
-        self.free(elem);
+        // Most maps that are dropped are empty.
+        if self.cap != 0 {
+            // SAFETY: the contract of this function.
+            unsafe { self.drop_from(0, elem) }
+            self.free(elem);
+        }
     }
 
     /// `clone` writes a copy of the first entry to the second place.
@@ -297,7 +301,7 @@ impl Core {
     }
 }
 
-/// The entry whose key is equal to `query`, or null.
+/// The value of the key that is equal to `query`, or null.
 #[allow(unsafe_code)]
 unsafe fn find<K, Q>(core: &Core, query: &Q, elem: &Elem) -> *mut u8
 where
@@ -329,7 +333,7 @@ where
             unsafe {
                 let ptr = core.at(index_of_slot(s), elem);
                 if (*ptr.add(elem.key).cast::<K>()).borrow() == query {
-                    return ptr;
+                    return ptr.add(elem.value);
                 }
             }
         }
@@ -338,8 +342,8 @@ where
     ptr::null_mut()
 }
 
-/// The entry of `key` and `true`, or a new entry at the end and `false`: the
-/// caller must write that one at once.
+/// The value of `key` and `true`, or the place for it in a new entry at the end
+/// and `false`: the caller must write that entry at once.
 #[allow(unsafe_code)]
 unsafe fn find_or_add<K: Hash + Eq>(core: &mut Core, key: &K, elem: &Elem) -> (*mut u8, bool) {
     let hash = hash_key(key);
@@ -347,7 +351,7 @@ unsafe fn find_or_add<K: Hash + Eq>(core: &mut Core, key: &K, elem: &Elem) -> (*
     unsafe {
         let ptr = find_hash::<K, K>(core, hash, key, elem);
         if ptr.is_null() {
-            (core.add(hash, elem), false)
+            (core.add(hash, elem).add(elem.value), false)
         } else {
             (ptr, true)
         }
@@ -377,6 +381,7 @@ impl<K, V> IndexMap<K, V> {
             layout
         },
         key: offset_of!((K, V), 0),
+        value: offset_of!((K, V), 1),
         drop: if std::mem::needs_drop::<(K, V)>() {
             // SAFETY: `Core` calls it once for each entry.
             #[allow(unsafe_code)]
@@ -385,6 +390,14 @@ impl<K, V> IndexMap<K, V> {
             None
         },
     };
+
+    /// The entry of a value.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    unsafe fn entry_of(value: *mut u8) -> *mut (K, V) {
+        // SAFETY: the value is in an entry.
+        unsafe { value.sub(offset_of!((K, V), 1)).cast() }
+    }
 
     #[inline]
     #[must_use]
@@ -553,9 +566,10 @@ impl<K, V> IndexMap<K, V> {
 }
 
 impl<K: Hash + Eq, V> IndexMap<K, V> {
-    /// The entry of a key.
-    #[inline]
-    fn find<Q>(&self, query: &Q) -> *mut (K, V)
+    /// The value of a key, or null. Always inlined, as its small callers are: a
+    /// function for each value type would be larger than its body.
+    #[inline(always)]
+    fn find<Q>(&self, query: &Q) -> *mut V
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
@@ -567,38 +581,33 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         }
     }
 
-    #[inline]
-    pub fn get_key_value<Q>(&self, query: &Q) -> Option<(&K, &V)>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        // SAFETY: `find` gives null or an entry of the map.
-        #[allow(unsafe_code)]
-        unsafe { self.find(query).as_ref() }.map(|e| (&e.0, &e.1))
-    }
-
-    #[inline]
+    #[inline(always)]
     pub fn get<Q>(&self, query: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        self.get_key_value(query).map(|e| e.1)
+        // SAFETY: `find` gives null or a value of the map.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.find(query).as_ref()
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn get_mut<Q>(&mut self, query: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        // SAFETY: as in `get_key_value`, and the map is borrowed as `mut`.
+        // SAFETY: as in `get`, and the map is borrowed as `mut`.
         #[allow(unsafe_code)]
-        unsafe { self.find(query).as_mut() }.map(|e| &mut e.1)
+        unsafe {
+            self.find(query).as_mut()
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn contains_key<Q>(&self, query: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -612,10 +621,18 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        let ptr = self.find(query);
-        // SAFETY: `ptr` is an entry.
+        let value = self.find(query);
+        // SAFETY: `value` is in an entry.
         #[allow(unsafe_code)]
-        (!ptr.is_null()).then(|| unsafe { self.core.index_of(ptr.cast(), Self::ELEM) })
+        (!value.is_null()).then(|| unsafe { self.core.index_of(value.cast(), Self::ELEM) })
+    }
+
+    pub fn get_key_value<Q>(&self, query: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.get_index(self.get_index_of(query)?)
     }
 
     pub fn get_full<Q>(&self, query: &Q) -> Option<(usize, &K, &V)>
@@ -633,15 +650,13 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         // SAFETY: an entry of the map, or a new one that is written here.
         #[allow(unsafe_code)]
         unsafe {
-            let (ptr, found) = find_or_add(&mut self.core, &key, Self::ELEM);
-            let ptr = ptr.cast::<(K, V)>();
+            let (place, found) = find_or_add(&mut self.core, &key, Self::ELEM);
             if found {
-                Some(std::mem::replace(&mut (*ptr).1, value))
-            } else {
-                (&raw mut (*ptr).0).write(key);
-                (&raw mut (*ptr).1).write(value);
-                None
+                return Some(place.cast::<V>().replace(value));
             }
+            (&raw mut (*Self::entry_of(place)).0).write(key);
+            place.cast::<V>().write(value);
+            None
         }
     }
 
@@ -702,8 +717,8 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         let hash = hash_key(&key);
         // SAFETY: `ELEM` describes the entries.
         #[allow(unsafe_code)]
-        let ptr = unsafe { find_hash::<K, K>(&self.core, hash, &key, Self::ELEM) };
-        if ptr.is_null() {
+        let value = unsafe { find_hash::<K, K>(&self.core, hash, &key, Self::ELEM) };
+        if value.is_null() {
             Entry::Vacant(VacantEntry {
                 map: self,
                 hash,
@@ -711,7 +726,7 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
             })
         } else {
             Entry::Occupied(OccupiedEntry {
-                ptr: ptr.cast(),
+                value: value.cast(),
                 map: self,
             })
         }
@@ -719,15 +734,12 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
 }
 
 impl<K, V> Drop for IndexMap<K, V> {
-    #[inline]
+    #[inline(always)]
     fn drop(&mut self) {
-        // Most maps that are dropped are empty.
-        if self.core.cap != 0 {
-            // SAFETY: `ELEM` describes the entries.
-            #[allow(unsafe_code)]
-            unsafe {
-                self.core.drop_all(Self::ELEM);
-            }
+        // SAFETY: `ELEM` describes the entries.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.core.drop_all(Self::ELEM);
         }
     }
 }
@@ -852,8 +864,8 @@ pub enum Entry<'a, K, V> {
 }
 
 pub struct OccupiedEntry<'a, K, V> {
-    /// An entry of `map`.
-    ptr: *mut (K, V),
+    /// A value of `map`.
+    value: *mut V,
     map: &'a mut IndexMap<K, V>,
 }
 
@@ -897,38 +909,29 @@ impl<'a, K, V> Entry<'a, K, V> {
 
 impl<'a, K, V> OccupiedEntry<'a, K, V> {
     #[inline]
-    pub fn key(&self) -> &K {
-        // SAFETY: `ptr` is an entry of the map, which this struct borrows.
-        #[allow(unsafe_code)]
-        unsafe {
-            &(*self.ptr).0
-        }
-    }
-
-    #[inline]
     pub fn get(&self) -> &V {
-        // SAFETY: as in `key`.
+        // SAFETY: a value of the map, which this struct borrows.
         #[allow(unsafe_code)]
         unsafe {
-            &(*self.ptr).1
+            &*self.value
         }
     }
 
     #[inline]
     pub fn get_mut(&mut self) -> &mut V {
-        // SAFETY: as in `key`.
+        // SAFETY: as in `get`.
         #[allow(unsafe_code)]
         unsafe {
-            &mut (*self.ptr).1
+            &mut *self.value
         }
     }
 
     #[inline]
     pub fn into_mut(self) -> &'a mut V {
-        // SAFETY: as in `key`.
+        // SAFETY: as in `get`.
         #[allow(unsafe_code)]
         unsafe {
-            &mut (*self.ptr).1
+            &mut *self.value
         }
     }
 
@@ -938,13 +941,17 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
     }
 
     pub fn index(&self) -> usize {
-        // SAFETY: as in `key`.
+        // SAFETY: as in `get`.
         #[allow(unsafe_code)]
         unsafe {
             self.map
                 .core
-                .index_of(self.ptr.cast(), IndexMap::<K, V>::ELEM)
+                .index_of(self.value.cast(), IndexMap::<K, V>::ELEM)
         }
+    }
+
+    pub fn key(&self) -> &K {
+        &self.map.as_slice()[self.index()].0
     }
 
     pub fn shift_remove(self) -> V
@@ -967,11 +974,11 @@ impl<'a, K, V> VacantEntry<'a, K, V> {
         // SAFETY: the new entry is written at once.
         #[allow(unsafe_code)]
         unsafe {
-            let ptr = self.map.core.add(self.hash, IndexMap::<K, V>::ELEM);
-            let ptr = ptr.cast::<(K, V)>();
-            (&raw mut (*ptr).0).write(self.key);
-            (&raw mut (*ptr).1).write(value);
-            &mut (*ptr).1
+            let entry = self.map.core.add(self.hash, IndexMap::<K, V>::ELEM);
+            let entry = entry.cast::<(K, V)>();
+            (&raw mut (*entry).0).write(self.key);
+            (&raw mut (*entry).1).write(value);
+            &mut (*entry).1
         }
     }
 }
