@@ -4123,7 +4123,7 @@ impl BuildStatCache {
 #[derive(Default)]
 pub(crate) struct SharedStatCache {
     own: StatCache,
-    host: OnceLock<Arc<BuildStatCache>>,
+    host: OnceLock<OfThreads<BuildStatCache>>,
     /// The OS stat of each path that a `FileExists`, `DirectoryExists` or
     /// root file size (`PrefetchShared::rank_largest`) asked for in the load,
     /// as (is a directory, size), when there is no host cache. Go
@@ -4440,7 +4440,7 @@ pub(crate) enum HostStatCache {
     /// thread can read (`empty`).
     Load(OfThreads<SharedStatCache>),
     /// The cache of the `tsc -b` host (`CompilerHost::stat_cache`).
-    Build(Arc<BuildStatCache>),
+    Build(OfThreads<BuildStatCache>),
 }
 
 impl HostStatCache {

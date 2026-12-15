@@ -2078,7 +2078,7 @@ fn new_task_write_file(
                     compare_paths_options.use_case_sensitive_file_names,
                 )
             };
-            written_paths.insert(path());
+            written_paths.insert(path);
             match &deferred {
                 None => osvfs_fs()
                     .write_file(file_name, text)
@@ -2091,7 +2091,7 @@ fn new_task_write_file(
                     build_info.clone(),
                     task_write_file_now(),
                 ));
-            } else if store_output_time_stamp {
+            } else if THREADS && store_output_time_stamp {
                 // Store time stamps
                 // Go: orchestrator.host.storeMTime(fileName, orchestrator.opts.Sys.Now())
                 let m_time = task_write_file_now();
