@@ -1882,6 +1882,20 @@ impl Checker {
         declaration: Node,
         usage: Node,
     ) -> bool {
+        // PERF: a use after the end of the variable declaration is after the declaration
+        // in each case below, so the parent walks are not needed.
+        let root = get_root_declaration(declaration);
+        if is_variable_declaration(root) {
+            let statement = root.parent().parent();
+            let own_part = if is_for_in_or_of_statement(statement) {
+                statement.expression()
+            } else {
+                root
+            };
+            if usage.pos() >= own_part.end() {
+                return true;
+            }
+        }
         let declaration_file = get_source_file_of_node(declaration);
         let use_file = get_source_file_of_node(usage);
         if declaration_file != use_file {

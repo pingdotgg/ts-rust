@@ -819,7 +819,10 @@ impl<'a> Parser<'a> {
     pub fn parse_class_static_block_body(&mut self) -> Node {
         let save_context_flags = self.context_flags;
         self.set_context_flags(NodeFlags::YIELD_CONTEXT, false);
-        self.set_context_flags(NodeFlags::AWAIT_CONTEXT, true);
+        self.set_context_flags(
+            NodeFlags::AWAIT_CONTEXT | NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+        );
         let body = self.parse_block(
             false, /*ignoreMissingOpenBrace*/
             None,  /*diagnosticMessage*/
@@ -960,12 +963,15 @@ impl<'a> Parser<'a> {
         if postfix_token.is_nil() && !self.has_preceding_line_break() {
             postfix_token = self.parse_optional_token(SyntaxKind::ExclamationToken);
         }
+        let save_context_flags = self.context_flags;
+        self.set_context_flags(NodeFlags::IN_TYPE_OR_PROPERTY, true);
         let type_node = self.parse_type_annotation();
         let initializer = self.do_in_context(
             NodeFlags::YIELD_CONTEXT | NodeFlags::AWAIT_CONTEXT | NodeFlags::DISALLOW_IN_CONTEXT,
             false,
             Parser::parse_initializer,
         );
+        self.context_flags = save_context_flags;
         self.parse_semicolon_after_property_name(name, type_node, initializer);
         let node = self.factory.new_property_declaration(
             modifiers,
@@ -1172,9 +1178,14 @@ impl<'a> Parser<'a> {
     ) -> Node {
         self.parse_expected(SyntaxKind::InterfaceKeyword);
         let name = self.parse_identifier();
-        let type_parameters = self.parse_type_parameters();
-        let heritage_clauses = self.parse_heritage_clauses(true /*isInterface*/);
-        let members = self.parse_object_type_members();
+        let (type_parameters, heritage_clauses, members) =
+            self.do_in_context(NodeFlags::IN_TYPE_OR_PROPERTY, true, |p| {
+                (
+                    p.parse_type_parameters(),
+                    p.parse_heritage_clauses(true /*isInterface*/),
+                    p.parse_object_type_members(),
+                )
+            });
         let node = self.factory.new_interface_declaration(
             modifiers,
             name,
@@ -1200,15 +1211,19 @@ impl<'a> Parser<'a> {
             self.parse_error_at_current_token(diag::Line_break_not_permitted_here, args![]);
         }
         let name = self.parse_identifier();
-        let type_parameters = self.parse_type_parameters();
-        self.parse_expected(SyntaxKind::EqualsToken);
-        let type_node = if self.token == SyntaxKind::IntrinsicKeyword
-            && self.look_ahead(Parser::next_is_not_dot)
-        {
-            self.parse_keyword_type_node()
-        } else {
-            self.parse_type()
-        };
+        let (type_parameters, type_node) =
+            self.do_in_context(NodeFlags::IN_TYPE_OR_PROPERTY, true, |p| {
+                let type_parameters = p.parse_type_parameters();
+                p.parse_expected(SyntaxKind::EqualsToken);
+                let type_node = if p.token == SyntaxKind::IntrinsicKeyword
+                    && p.look_ahead(Parser::next_is_not_dot)
+                {
+                    p.parse_keyword_type_node()
+                } else {
+                    p.parse_type()
+                };
+                (type_parameters, type_node)
+            });
         self.parse_semicolon();
         let node =
             self.factory

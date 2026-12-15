@@ -211,16 +211,31 @@ impl Checker {
 // Go: checker/utilities.go:1180 isInAmbientOrTypeNode
 pub fn is_in_ambient_or_type_node(node: Node) -> bool {
     node.flags().intersects(NodeFlags::AMBIENT)
-        || find_ancestor(node, |n| {
-            matches!(
-                n.kind(),
-                SyntaxKind::InterfaceDeclaration
-                    | SyntaxKind::TypeAliasDeclaration
-                    | SyntaxKind::JsTypeAliasDeclaration
-                    | SyntaxKind::TypeLiteral
-            )
-        })
-        .is_some()
+        || may_be_in_type_or_property(node)
+            && find_ancestor(node, |n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::InterfaceDeclaration
+                        | SyntaxKind::TypeAliasDeclaration
+                        | SyntaxKind::JsTypeAliasDeclaration
+                        | SyntaxKind::TypeLiteral
+                )
+            })
+            .is_some()
+}
+
+/// PERF (not in Go): false when no parent of `node` is a type literal, an
+/// interface, a type alias, a class property or a static block. The parser
+/// marks the nodes in these, so most nodes need no walk to the root. JSDoc
+/// nodes and nodes that the parser did not make have no mark.
+pub fn may_be_in_type_or_property(node: Node) -> bool {
+    node.flags().intersects(
+        NodeFlags::IN_TYPE_OR_PROPERTY
+            | NodeFlags::JAVA_SCRIPT_FILE
+            | NodeFlags::JS_DOC
+            | NodeFlags::REPARSED
+            | NodeFlags::SYNTHESIZED,
+    ) || node.pos() < 0
 }
 
 // Go: checker/utilities.go:1186 isLiteralExpressionOfObject

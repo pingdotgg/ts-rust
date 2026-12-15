@@ -1170,6 +1170,9 @@ impl Checker {
         node: Node,
         ignore_arrow_functions: bool,
     ) -> bool {
+        if !may_be_in_type_or_property(node) {
+            return false;
+        }
         find_ancestor_or_quit(node, |node| match node.kind() {
             SyntaxKind::PropertyDeclaration | SyntaxKind::ClassStaticBlockDeclaration => {
                 FindAncestorResult::FIND_ANCESTOR_TRUE

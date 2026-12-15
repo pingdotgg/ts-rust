@@ -144,6 +144,9 @@ go_flags!(NodeFlags, u32 {
     POSSIBLY_CONTAINS_DEPRECATED_TAG = 0x4000000; // NodeFlagsPossiblyContainsDeprecatedTag
     UNREACHABLE = 0x8000000; // NodeFlagsUnreachable
     REPARSER_TRANSFORMED_LITERAL = 0x10000000; // NodeFlagsReparserTransformedLiteral
+    // PERF (not in Go): parser context of the nodes in a type literal, an interface, a type
+    // alias, a class property, a static block, a computed name or a decorator.
+    IN_TYPE_OR_PROPERTY = 0x20000000;
     BLOCK_SCOPED = 7; // NodeFlagsBlockScoped
     CONSTANT = 6; // NodeFlagsConstant
     AWAIT_USING = 6; // NodeFlagsAwaitUsing
