@@ -1424,7 +1424,7 @@ impl Checker {
                 );
             }
         }
-        self.end(frame);
+        self.end_known(frame, slot);
         self.get(slot)
     }
 

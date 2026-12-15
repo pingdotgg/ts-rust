@@ -1063,7 +1063,7 @@ impl Checker {
             if self.get(links.declared_type()).is_nil() {
                 return self.finish(frame, links.declared_type(), t);
             }
-            self.end(frame);
+            self.end_known(frame, links.declared_type());
         }
         self.get(links.declared_type())
     }

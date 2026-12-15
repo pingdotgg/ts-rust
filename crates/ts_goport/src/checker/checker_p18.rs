@@ -1278,7 +1278,7 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
-        self.end(frame);
+        self.end_known(frame, links.resolved_type());
         if self.has_frames() {
             // Another thread was faster.
             let known = self.get_final(links.resolved_type());
