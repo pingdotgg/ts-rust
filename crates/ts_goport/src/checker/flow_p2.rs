@@ -83,8 +83,7 @@ impl Checker {
         if assume_true {
             // If the check is for an unknown property, we intersect the target type with `Record<X, unknown>`,
             // where X is the name of the property.
-            let get_global_record_symbol = self.get_global_record_symbol.clone();
-            let record_symbol = get_global_record_symbol(self);
+            let record_symbol = self.get_global_record_symbol();
             if record_symbol.is_some() {
                 let unknown_type = self.unknown_type;
                 let record = self.get_type_alias_instantiation(

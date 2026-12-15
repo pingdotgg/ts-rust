@@ -380,8 +380,7 @@ impl Checker {
 
     // Go: checker/flow.go:2107 getPropertyNameForKnownSymbolName
     pub fn get_property_name_for_known_symbol_name(&mut self, symbol_name: &str) -> String {
-        let get_ctor = self.get_global_es_symbol_constructor_symbol_or_nil.clone();
-        let ctor_type = get_ctor(self);
+        let ctor_type = self.get_global_es_symbol_constructor_symbol_or_nil();
         if ctor_type.is_some() {
             let ctor_symbol_type = self.get_type_of_symbol(ctor_type);
             let unique_type = self.get_type_of_property_of_type(ctor_symbol_type, symbol_name);

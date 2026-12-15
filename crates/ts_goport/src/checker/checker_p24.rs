@@ -803,13 +803,11 @@ impl Checker {
         } else if flags.intersects(TypeFlags::NUMBER_LIKE) {
             return self.global_number_type;
         } else if flags.intersects(TypeFlags::BIG_INT_LIKE) {
-            let get_global_big_int_type = self.get_global_big_int_type.clone();
-            return get_global_big_int_type(self);
+            return self.get_global_big_int_type();
         } else if flags.intersects(TypeFlags::BOOLEAN_LIKE) {
             return self.global_boolean_type;
         } else if flags.intersects(TypeFlags::ES_SYMBOL_LIKE) {
-            let get_global_es_symbol_type = self.get_global_es_symbol_type.clone();
-            return get_global_es_symbol_type(self);
+            return self.get_global_es_symbol_type();
         } else if flags.intersects(TypeFlags::NON_PRIMITIVE) {
             return self.empty_object_type;
         } else if flags.intersects(TypeFlags::INDEX) {
@@ -2356,7 +2354,7 @@ type MK = A & B;
 type KM = C & D;
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = false;
+            c.fixed.fast_never_order = false;
             types[..2]
                 .iter()
                 .map(|&i| {
@@ -2384,7 +2382,7 @@ type MK = A & B;
 type KM = C & D;
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = true;
+            c.fixed.fast_never_order = true;
             types[..2]
                 .iter()
                 .map(|&i| {
@@ -2419,7 +2417,7 @@ type D = A<string> & (A<string> | B);
 type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = true;
+            c.fixed.fast_never_order = true;
             let (d, i) = (types[0], types[1]);
             let constituents = i.types();
             let props: Vec<SymbolId> = constituents[..2]
@@ -2538,7 +2536,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
     #[test]
     fn intersection_reduction_reentrancy() {
         let got = with_alias_types("type T = {};", |c, _| {
-            c.fast_never_order = false;
+            c.fixed.fast_never_order = false;
             c.free_property_counts.clear();
             let property = c.new_symbol(SymbolFlags::PROPERTY, "value");
             let members = c.create_symbol_table(&[property]);

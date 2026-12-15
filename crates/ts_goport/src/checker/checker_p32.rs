@@ -1468,7 +1468,7 @@ impl Checker {
                 return self.string_type;
             }
             if arg_index == 1 {
-                return (self.get_global_import_call_options_type.clone())(self);
+                return self.get_global_import_call_options_type();
             }
             return self.any_type;
         }
