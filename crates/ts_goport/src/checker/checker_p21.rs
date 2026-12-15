@@ -1179,7 +1179,7 @@ impl Checker {
         // One exact-size allocation: the arguments, then `t` as the `this`
         // argument when only that one is missing.
         let padded_type_arguments = {
-            let type_arguments = self.type_arguments_of(t);
+            let type_arguments = self.get_type_arguments(t);
             let pad = type_arguments.len() == type_parameters.len().wrapping_sub(1);
             let mut padded = Vec::with_capacity(type_arguments.len() + usize::from(pad));
             padded.extend_from_slice(&type_arguments);
@@ -1255,7 +1255,7 @@ impl Checker {
         } else {
             SymbolTable::NIL
         };
-        let base_types = self.get_base_types_shared(source);
+        let base_types = self.get_base_types(source);
         if !base_types.is_empty() {
             if !instantiated {
                 // PORT: Go `maps.Clone(members)`; a nil map clones to nil.
@@ -1341,7 +1341,7 @@ impl Type {
     /// The resolved base types of a class, interface or tuple: Go
     /// `getBaseTypes` (checker.go:19571) when it has no work to do. `None`
     /// when they are not resolved yet or this is another kind of type; then
-    /// call `get_base_types_shared`, which has side effects.
+    /// call `get_base_types`, which has side effects.
     ///
     /// PERF: no arena read and no call. `has_base_type` uses it on each
     /// step of its walk.
@@ -1356,7 +1356,7 @@ impl Type {
         match self.data.as_interface_type() {
             Some(data) if data.base_types_resolved => Some(&data.resolved_base_types),
             // PORT: data that is not an interface panics in
-            // `get_base_types_shared`, as Go `AsInterfaceType` does.
+            // `get_base_types`, as Go `AsInterfaceType` does.
             _ => None,
         }
     }
@@ -1376,13 +1376,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19603 getBaseTypes
-    pub fn get_base_types(&mut self, t: TypeId) -> Vec<TypeId> {
-        self.get_base_types_shared(t).to_vec()
-    }
-
-    /// Go `getBaseTypes` as a shared list: no element copy. `has_base_type`
-    /// tries `Type::resolved_base_types` first; keep the two in sync.
-    pub fn get_base_types_shared(&mut self, t: TypeId) -> List<TypeId> {
+    pub fn get_base_types(&mut self, t: TypeId) -> List<TypeId> {
         if !t
             .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE)
@@ -1617,10 +1611,7 @@ impl Checker {
         sig: SignatureId,
         type_arguments: &[TypeId],
         is_java_script: bool,
-        inferred_type_parameters: &[TypeId],
-        // PORT: slice identity of `inferred_type_parameters`
-        // (`InferenceContext::inferred_type_parameters_origin`; 0 when empty).
-        inferred_type_parameters_origin: u32,
+        inferred_type_parameters: List<TypeId>,
     ) -> SignatureId {
         let type_parameters = sig.type_parameters();
         let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
@@ -1637,9 +1628,7 @@ impl Checker {
             let return_signature = self.get_single_call_or_construct_signature(return_type);
             if return_signature.is_some() {
                 let new_return_signature = self.clone_signature(return_signature);
-                let r = new_return_signature;
-                r.set_type_parameters(inferred_type_parameters.to_vec());
-                r.type_parameters_origin = inferred_type_parameters_origin;
+                new_return_signature.set_type_parameters(inferred_type_parameters);
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
                 let instantiated_mapper = instantiated_signature.mapper();
                 new_return_type.as_object_type().set_mapper(instantiated_mapper);
@@ -1654,33 +1643,19 @@ impl Checker {
 
     // Go: checker/checker.go:19746 cloneSignature
     pub fn clone_signature(&mut self, sig: SignatureId) -> SignatureId {
-        let s = sig;
-        let flags = s.flags() & SignatureFlags::PROPAGATING_FLAGS;
-        let declaration = s.declaration();
-        let type_parameters = s.type_parameters();
-        let this_parameter = s.this_parameter();
-        let parameters = s.parameters();
-        let min_argument_count = s.min_argument_count();
-        let target = s.target();
-        let mapper = s.mapper();
-        let composite = s.composite();
         let result = self.new_signature(
-            flags,
-            declaration,
-            &type_parameters,
-            this_parameter,
-            &parameters,
+            sig.flags() & SignatureFlags::PROPAGATING_FLAGS,
+            sig.declaration(),
+            sig.type_parameters(),
+            sig.this_parameter(),
+            sig.parameters(),
             TypeId::NIL,
             TypePredicateId::NIL,
-            min_argument_count,
+            sig.min_argument_count(),
         );
-        // Go shares the type parameter slice with the clone.
-        let origin = self.share_type_parameters_origin(sig);
-        let r = result;
-        r.set_target(target);
-        r.set_mapper(mapper);
-        r.set_composite(composite);
-        r.type_parameters_origin = origin;
+        result.set_target(sig.target());
+        result.set_mapper(sig.mapper());
+        result.set_composite(sig.composite());
         result
     }
 
@@ -2109,7 +2084,7 @@ impl Checker {
             .to_vec();
         if !outer_type_parameters.is_empty() {
             let last = outer_type_parameters.len() - 1;
-            let last_type_argument = self.type_arguments_of(t)[last];
+            let last_type_argument = self.get_type_arguments(t)[last];
             return outer_type_parameters[last].symbol()
                 != last_type_argument.symbol();
         }

@@ -3,14 +3,13 @@
 //! PORT: Go stores binder output on AST nodes and on `ast.SourceFile`. Here
 //! the binder writes the symbol, the added flags and the flow node of a
 //! node into its node record (`ast/store.rs`) while it runs, as Go writes
-//! the node, and keeps the other node fields, `file_bind` and `flow_nodes`
-//! in `Binder` (`NodeBindRecords`). `BoundFile::install` moves those into
-//! the `GoFile` `OnceCell`s at the end.
+//! the node, and keeps the other node fields and `file_bind` in `Binder`
+//! (`NodeBindRecords`). `BoundFile::install` moves those into the `GoFile`
+//! cells at the end.
 //! Binder code must read and write node binder data through the `Binder`
 //! helpers below (`node_symbol`, `set_node_symbol`, `node_flags`,
-//! `get_locals`, `flow`, `flow_mut`, ...), not through `Node::symbol()` and
-//! friends: before the install a record can hold the ids of the file's own
-//! arena, and the other fields are not in the `GoFile` yet.
+//! `get_locals`, ...), not through `Node::symbol()` and friends: before the
+//! install these fields are not in the `GoFile` yet.
 
 use crate::astdata::NodeData;
 use crate::prelude::*;
@@ -149,9 +148,39 @@ impl FlowNodeId {
 // bind different files at the same time, and a file that is bound is
 // skipped.
 pub fn bind_source_file(file: Node) {
-    crate::ast::go_file(file.file_index())
-        .file_bind
-        .get_or_init(|| bind_file(file));
+    let go_file = file.go_file();
+    go_file.file_bind.get_or_init(|| {
+        let bound = bind_source_file_detached(file);
+        set_node_bind(&go_file, bound.nodes);
+        bound.data
+    });
+}
+
+/// The binder output of a file that its `GoFile` does not have yet.
+#[must_use]
+pub struct BoundFile {
+    file: Node,
+    nodes: Vec<NodeBindExtra>,
+    data: FileBindData,
+}
+
+impl BoundFile {
+    /// Gives the output to the file. Panics when the file is bound.
+    pub fn install(self) {
+        let go_file = self.file.go_file();
+        set_node_bind(&go_file, self.nodes);
+        assert!(
+            go_file.file_bind.set(self.data).is_ok(),
+            "file already bound"
+        );
+    }
+}
+
+fn set_node_bind(go_file: &GoFile, nodes: Vec<NodeBindExtra>) {
+    assert!(
+        go_file.node_bind.set(FileNodeBind::new(nodes)).is_ok(),
+        "file already bound"
+    );
 }
 
 /// The binder output of the nodes of the file being bound, written while it
@@ -340,11 +369,11 @@ impl NodeBindRecords {
     }
 }
 
-/// Go `bindSourceFile`: binds `file` and returns the output that is not in
-/// its nodes.
-fn bind_file(file: Node) -> FileBindData {
+/// Binds `file`, which no other thread binds, and returns the output that
+/// is not in its node records. `program::bind_all` binds files this way
+/// before anything must see their binder output.
+pub fn bind_source_file_detached(file: Node) -> BoundFile {
     let file_index = file.file_index();
-    let go_file = crate::ast::go_file(file_index);
     let parser_flags =
         crate::ast::file_version::go_file_ref!(file_index, 0, |g, _key| g.parser_flags[..]);
     // From here a panic resets the records of the file (`NodeBindRecords`).
@@ -371,14 +400,11 @@ fn bind_file(file: Node) -> FileBindData {
         ..
     } = b;
     file_bind.heap = heap;
-    assert!(
-        go_file
-            .node_bind
-            .set(FileNodeBind::new(node_bind.finish()))
-            .is_ok(),
-        "file already bound"
-    );
-    file_bind
+    BoundFile {
+        file,
+        nodes: node_bind.finish(),
+        data: file_bind,
+    }
 }
 
 /// Rust-only accessors for data Go stores on nodes, symbols and flow nodes.

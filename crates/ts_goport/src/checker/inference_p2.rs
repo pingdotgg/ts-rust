@@ -73,7 +73,7 @@ impl Checker {
         // For arrays and tuples we infer new arrays and tuples where the reverse mapping has been
         // applied to the element type(s).
         if self.is_array_type(source) {
-            let element = self.type_arguments_of(source)[0];
+            let element = self.get_type_arguments(source)[0];
             let element_type = self.infer_reverse_mapped_type(element, target, constraint);
             if element_type.is_nil() {
                 return TypeId::NIL;
@@ -95,15 +95,17 @@ impl Checker {
                 .get_mapped_type_modifiers(target)
                 .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL)
             {
-                element_infos = element_infos
-                    .into_iter()
-                    .map(|info| {
-                        if info.flags.intersects(ElementFlags::OPTIONAL) {
-                            return TupleElementInfo::new(&self.heap, ElementFlags::REQUIRED, info.labeled_declaration);
-                        }
-                        info
-                    })
-                    .collect();
+                element_infos = List::build(&self.heap, element_infos.len(), |i| {
+                    let info = element_infos[i];
+                    if info.flags().intersects(ElementFlags::OPTIONAL) {
+                        return TupleElementInfo::new(
+                            &self.heap,
+                            ElementFlags::REQUIRED,
+                            info.labeled_declaration(),
+                        );
+                    }
+                    info
+                });
             }
             let readonly = source.target_tuple_type().readonly();
             return self.create_tuple_type_ex(&element_types, &element_infos, readonly);
@@ -486,7 +488,7 @@ impl Checker {
         let infos1 = &t1.target_tuple_type().element_infos();
         let infos2 = &t2.target_tuple_type().element_infos();
         for (i, e) in infos1.iter().enumerate() {
-            if (e.flags & ElementFlags::VARIABLE) != (infos2[i].flags & ElementFlags::VARIABLE) {
+            if (e.flags() & ElementFlags::VARIABLE) != (infos2[i].flags() & ElementFlags::VARIABLE) {
                 return false;
             }
         }
@@ -799,10 +801,10 @@ impl Checker {
             && tt.flags().intersects(TypeFlags::OBJECT)
             && st.symbol().is_some()
             && st.symbol() == tt.symbol()
-            || match (&st.alias(), &tt.alias()) {
-                (sa, ta) => !sa.type_arguments.is_empty() && sa.symbol == ta.symbol,
-                _ => false,
-            }
+            || st.alias().is_some()
+                && tt.alias().is_some()
+                && !st.alias().type_arguments().is_empty()
+                && st.alias().symbol() == tt.alias().symbol()
     }
 
     // Create an object with properties named in the string literal type. Every property has type `any`.

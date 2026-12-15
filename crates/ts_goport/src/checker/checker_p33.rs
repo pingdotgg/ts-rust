@@ -174,9 +174,9 @@ impl Checker {
                     if (first_spread_index < 0 || index < first_spread_index)
                         && index < t.target_tuple_type().fixed_length()
                     {
-                        let type_arg = c.type_arguments_of(t)[index as usize];
+                        let type_arg = c.get_type_arguments(t)[index as usize];
                         let is_optional = t.target_tuple_type().element_infos()[index as usize]
-                            .flags
+                            .flags()
                             .intersects(ElementFlags::OPTIONAL);
                         return c.remove_missing_type(type_arg, is_optional);
                     }
@@ -199,7 +199,7 @@ impl Checker {
                     // tuple element.
                     if offset > 0 && offset <= fixed_end_length {
                         let arity = c.get_type_reference_arity(t);
-                        return c.type_arguments_of(t)[(arity - offset) as usize];
+                        return c.get_type_arguments(t)[(arity - offset) as usize];
                     }
                     // Return a union of the possible contextual element types with no subtype reduction.
                     let mut tuple_index = t.target_tuple_type().fixed_length();
@@ -348,10 +348,10 @@ impl Checker {
                 if spread_type.is_some() && self.is_tuple_type(spread_type) {
                     let element_types = self.get_element_types(spread_type);
                     for (i, t) in element_types.into_iter().enumerate() {
-                        let flags = spread_type.target_tuple_type().element_infos()[i].flags;
+                        let flags = spread_type.target_tuple_type().element_infos()[i].flags();
                         let labeled_declaration = spread_type.target_tuple_type().element_infos()
                             [i]
-                            .labeled_declaration;
+                            .labeled_declaration();
                         let mut synthetic_type = t;
                         if flags.intersects(ElementFlags::REST) {
                             synthetic_type = self.create_array_type(t);

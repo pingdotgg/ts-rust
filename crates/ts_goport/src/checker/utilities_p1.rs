@@ -1111,8 +1111,8 @@ impl Checker {
                 return c;
             }
         } else if ty1.flags().intersects(TypeFlags::CONDITIONAL) {
-            let n1 = ty1.as_conditional_type().root().node;
-            let n2 = ty2.as_conditional_type().root().node;
+            let n1 = ty1.as_conditional_type().root().node();
+            let n2 = ty2.as_conditional_type().root().node();
             let c = self.compare_nodes(n1, n2);
             if c != 0 {
                 return c;
@@ -1654,7 +1654,7 @@ impl Checker {
 /// Go `getTypeNameSymbol` of a type already read from the arena.
 fn type_name_symbol(ty: TypeId) -> SymbolId {
     if let alias = &ty.alias() {
-        return alias.symbol;
+        return alias.symbol();
     }
     if ty
         .flags()

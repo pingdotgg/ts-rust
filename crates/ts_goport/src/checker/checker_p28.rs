@@ -549,11 +549,13 @@ impl Checker {
     // PORT: borrowing form of `getStringLiteralValue`. Callers that only read
     // the value use it to skip the `String` clone.
     // Go: checker/checker.go:25934 getStringLiteralValue
-    pub fn get_string_literal_value_ref(&self, t: TypeId) -> &str {
-        match t.as_literal_type().literal_value().as_ref() {
-            Some(LiteralValue::String(s)) => s,
-            _ => panic!("interface conversion: interface {{}} is not string"),
-        }
+    pub fn get_string_literal_value_ref(&self, t: TypeId) -> &'static str {
+        let literal = t.as_literal_type();
+        assert!(
+            literal.literal_kind() == LiteralKind::String,
+            "interface conversion: interface {{}} is not string"
+        );
+        literal.literal_text().as_str()
     }
 
     // PORT: perf, no Go function. True when the string literal type `t` has
@@ -561,12 +563,14 @@ impl Checker {
     // Go bytes and needs no `go_string_bytes`. Computed once per type.
     pub fn string_literal_go_plain(&self, t: TypeId) -> bool {
         let literal = t.as_literal_type();
-        *literal
-            .go_plain()
-            .get_or_init(|| match literal.value.as_ref() {
-                Some(LiteralValue::String(s)) => !crate::scanner_util::contains_go_string_marker(s),
-                _ => false,
-            })
+        if !literal.go_plain_known() {
+            literal.set_go_plain_known(true);
+            literal.set_go_plain(
+                literal.literal_kind() == LiteralKind::String
+                    && !crate::scanner_util::contains_go_string_marker(&literal.literal_text()),
+            );
+        }
+        literal.go_plain()
     }
 
     // Go: checker/checker.go:25938 getNumberLiteralValue
@@ -1018,9 +1022,8 @@ impl Checker {
             && (types[0].flags().intersects(TypeFlags::UNION)
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
-            let mut id1 = types[0].id();
-            let mut id2 = types[1].id();
-            if id1 > id2 {
+            let (mut id1, mut id2) = (types[0], types[1]);
+            if id1.id() > id2.id() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {
@@ -1063,7 +1066,7 @@ impl Checker {
     ) -> TypeId {
         let call = UnionCall {
             reduction: union_reduction,
-            alias: alias,
+            alias,
             types,
         };
         let hash = call.hash();
@@ -1071,7 +1074,7 @@ impl Checker {
             return t;
         }
         let mark = self.union_calls.mark;
-        let t = self.get_union_type_worker(types, union_reduction, alias.clone(), TypeId::NIL);
+        let t = self.get_union_type_worker(types, union_reduction, alias, TypeId::NIL);
         if self.union_calls.mark == mark && t != self.error_type {
             self.union_calls.put(hash, &call, t);
         }
@@ -1673,7 +1676,7 @@ impl Checker {
 /// One call of `Checker::get_union_type_kept`, the key of `UnionCalls`.
 struct UnionCall<'a> {
     reduction: UnionReduction,
-    alias: Option<&'a TypeAlias>,
+    alias: TypeAliasId,
     /// The types as the caller passed them (not flattened, sorted or
     /// deduplicated).
     types: &'a [TypeId],
@@ -1681,23 +1684,11 @@ struct UnionCall<'a> {
 
 impl UnionCall<'_> {
     #[inline]
-    fn alias_symbol(&self) -> Option<SymbolId> {
-        self.alias.map(|alias| alias.symbol)
-    }
-
-    #[inline]
-    fn alias_type_arguments(&self) -> &[TypeId] {
-        self.alias.map_or(&[], |alias| &alias.type_arguments)
-    }
-
-    #[inline]
     fn hash(&self) -> u64 {
         let mut h = rustc_hash::FxHasher::default();
         h.write_u32(self.reduction.0 as u32);
-        // u32::MAX for no alias only spreads the hash; `UnionCalls::get`
-        // compares the alias exactly.
-        h.write_u32(self.alias.map_or(u32::MAX, |alias| alias.symbol.0));
-        for t in self.alias_type_arguments() {
+        h.write_u32(self.alias.symbol().bits());
+        for t in self.alias.type_arguments() {
             h.write_u32(t.bits());
         }
         h.write_usize(self.types.len());
@@ -1718,7 +1709,7 @@ struct KeptUnionCall {
     /// 0 in an empty slot: a kept call has at least 2 types.
     types: u32,
     alias_type_arguments: u32,
-    alias: Option<SymbolId>,
+    alias: SymbolId,
     reduction: i32,
     answer: TypeId,
 }
@@ -1795,21 +1786,21 @@ impl UnionCalls {
     #[inline]
     fn get(&self, hash: u64, call: &UnionCall<'_>) -> Option<TypeId> {
         let kept = &self.slots[self.slot(hash)];
-        let args = call.alias_type_arguments();
+        let args = call.alias.type_arguments();
         if kept.hash != hash
             || kept.types as usize != call.types.len()
             || kept.alias_type_arguments as usize != args.len()
             || kept.reduction != call.reduction.0
-            || kept.alias != call.alias_symbol()
+            || kept.alias != call.alias.symbol()
         {
             return None;
         }
         let (types, rest) = self.types[kept.start as usize..].split_at(call.types.len());
-        (types == call.types && &rest[..args.len()] == args).then_some(kept.answer)
+        (types == call.types && rest[..args.len()] == *args).then_some(kept.answer)
     }
 
     fn put(&mut self, hash: u64, call: &UnionCall<'_>, answer: TypeId) {
-        let args = call.alias_type_arguments();
+        let args = call.alias.type_arguments();
         let len = call.types.len() + args.len();
         if len > Self::MOST_TYPES / 4 {
             return;
@@ -1830,12 +1821,12 @@ impl UnionCalls {
             start: self.types.len() as u32,
             types: call.types.len() as u32,
             alias_type_arguments: args.len() as u32,
-            alias: call.alias_symbol(),
+            alias: call.alias.symbol(),
             reduction: call.reduction.0,
             answer,
         };
         self.types.extend_from_slice(call.types);
-        self.types.extend_from_slice(args);
+        self.types.extend_from_slice(&args);
     }
 
     #[cold]

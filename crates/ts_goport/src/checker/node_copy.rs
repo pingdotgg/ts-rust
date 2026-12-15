@@ -1404,8 +1404,8 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             let mut type_params: Vec<TypeId> = Vec::new();
             if is_function_like(node) {
                 let sig = self.ctx.c.get_signature_from_declaration(node);
-                params = sig.parameters();
-                type_params = sig.type_parameters();
+                params = sig.parameters().to_vec();
+                type_params = sig.type_parameters().to_vec();
             } else if is_conditional_type_node(node) {
                 // !!! TODO: impossible in combination with the scope start check???
                 type_params = self.ctx.c.get_infer_type_parameters(node);

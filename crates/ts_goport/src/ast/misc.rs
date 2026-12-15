@@ -49,33 +49,31 @@ pub fn get_source_file_of_symbol( symbol: SymbolId) -> Node {
     file
 }
 
-impl Symbol {
+impl SymbolId {
     // Go: ast/symbol.go:146 IsExternalModule
     #[must_use]
-    pub fn is_external_module(&self) -> bool {
-        self.flags.intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name)
+    pub fn is_external_module(self) -> bool {
+        self.flags().intersects(SymbolFlags::MODULE) && is_ambient_module_symbol_name(&self.name())
     }
 
     // Go: ast/symbol.go:150 IsStatic
     #[must_use]
-    pub fn is_static(&self) -> bool {
-        if self.value_declaration.is_nil() {
+    pub fn is_static(self) -> bool {
+        if self.value_declaration().is_nil() {
             return false;
         }
-        let modifier_flags = self.value_declaration.modifier_flags();
+        let modifier_flags = self.value_declaration().modifier_flags();
         modifier_flags.intersects(ModifierFlags::STATIC)
     }
 
     // Go: ast/symbol.go:159 CombinedLocalAndExportSymbolFlags
     // See comment on `declareModuleMember` in `binder.go`.
-    // PORT: Go follows `s.ExportSymbol` directly; here the arena that owns the
-    // export symbol is passed in.
     #[must_use]
-    pub fn combined_local_and_export_symbol_flags(&self,) -> SymbolFlags {
-        if self.export_symbol.is_some() {
-            return self.flags | self.export_symbol.flags();
+    pub fn combined_local_and_export_symbol_flags(self) -> SymbolFlags {
+        if self.export_symbol().is_some() {
+            return self.flags() | self.export_symbol().flags();
         }
-        self.flags
+        self.flags()
     }
 }
 
@@ -1652,7 +1650,7 @@ impl FlowSwitchClauseData {
 /// Go `ast.FlowReduceLabelData` (synthetic AST node for
 /// `FlowFlags::REDUCE_LABEL`).
 /// PORT: plain value, like `FlowSwitchClauseData`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct FlowReduceLabelData {
     pub target: FlowNodeId,            // Target label
     pub antecedents: Span<FlowNodeId>, // Temporary antecedent list

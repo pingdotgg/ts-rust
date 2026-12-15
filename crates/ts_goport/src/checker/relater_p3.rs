@@ -33,7 +33,7 @@ impl Checker {
                 let element_infos = rest_type.target_tuple_type().element_infos();
                 let index = pos - param_count;
                 if (index as usize) < element_infos.len() {
-                    return element_infos[index as usize].labeled_declaration;
+                    return element_infos[index as usize].labeled_declaration();
                 }
                 return Node::NIL;
             }

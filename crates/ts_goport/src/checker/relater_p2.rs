@@ -1383,7 +1383,7 @@ impl Checker {
             let first_parameter = s.parameters()[0];
             let param_type = self.get_type_of_parameter(first_parameter);
             let rest_type = if self.is_array_type(param_type) {
-                self.type_arguments_of(param_type)[0]
+                self.get_type_arguments(param_type)[0]
             } else {
                 param_type
             };
@@ -1448,7 +1448,7 @@ impl Checker {
                     let first_optional_index: i32 = tuple
                         .element_infos()
                         .iter()
-                        .position(|info| !info.flags.intersects(ElementFlags::REQUIRED))
+                        .position(|info| !info.flags().intersects(ElementFlags::REQUIRED))
                         .map_or(-1, |i| i as i32);
                     let mut required_count = first_optional_index;
                     if first_optional_index < 0 {

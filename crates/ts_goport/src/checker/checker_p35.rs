@@ -439,7 +439,7 @@ impl Checker {
         if t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target() == self.global_this_type
         {
-            return self.type_arguments_of(t)[0];
+            return self.get_type_arguments(t)[0];
         }
         TypeId::NIL
     }

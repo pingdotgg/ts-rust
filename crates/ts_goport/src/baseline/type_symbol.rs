@@ -393,7 +393,7 @@ fn write_type_or_symbol_with_checker(
         {
             type_string = t
                 .as_intrinsic_type()
-                .intrinsic_name()
+                .name()
                 .to_string();
         } else {
             let builder = Rc::new(RefCell::new(new_node_builder(file_checker, Rc::clone(ctx))));

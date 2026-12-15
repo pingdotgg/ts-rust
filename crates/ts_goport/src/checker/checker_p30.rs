@@ -1120,7 +1120,7 @@ impl Checker {
             for (i, &v) in element_types.iter().enumerate() {
                 let mut new_element = v;
                 if v.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                    && element_infos[i].flags.intersects(ElementFlags::VARIADIC)
+                    && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
                 {
                     let constraint = self.get_next_base_constraint(v, stack);
                     if constraint.is_some()
@@ -1382,7 +1382,7 @@ impl Checker {
             Vec::with_capacity(rest_index as usize + element_types.len());
         expanded.extend_from_slice(&signature.parameters()[..rest_index as usize]);
         for (i, &t) in element_types.iter().enumerate() {
-            let flags = element_infos[i].flags;
+            let flags = element_infos[i].flags();
             let mut check_flags = CheckFlags::NONE;
             if flags.intersects(ElementFlags::VARIABLE) {
                 check_flags = CheckFlags::REST_PARAMETER;

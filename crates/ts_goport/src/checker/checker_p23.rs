@@ -488,7 +488,7 @@ impl Checker {
             let ty = t;
             let d = &mut ty.as_object_type();
             let (signatures, call_signature_count) =
-                (d.signatures_list(), d.call_signature_count());
+                (d.signatures(), d.call_signature_count());
             d.set_signatures(signatures, call_signature_count, index_infos.into());
             // memberflags1: code runs between these writes, so each one
             // clears the weak bit.
@@ -506,7 +506,7 @@ impl Checker {
             let ty = t;
             let d = &mut ty.as_object_type();
             let call_signature_count = signatures.len() as i32;
-            let index_infos = d.index_infos_list();
+            let index_infos = d.index_infos();
             d.set_signatures(signatures.into(), call_signature_count, index_infos);
             ty.clear_weak_bits();
         }
@@ -524,7 +524,7 @@ impl Checker {
             let mut signatures = d.signatures().to_vec();
             signatures.extend(construct_signatures);
             let (call_signature_count, index_infos) =
-                (d.call_signature_count(), d.index_infos_list());
+                (d.call_signature_count(), d.index_infos());
             d.set_signatures(signatures.into(), call_signature_count, index_infos);
             ty.clear_weak_bits();
         }

@@ -227,7 +227,7 @@ impl From<SyntaxKind> for Arg {
 /// Go `TypeId` values are ints (the type id number).
 impl From<TypeId> for Arg {
     fn from(value: TypeId) -> Self {
-        Arg::Int(i64::from(value.bits()))
+        Arg::Int(i64::from(value.id()))
     }
 }
 
@@ -1182,13 +1182,11 @@ fn build_type_descriptor(
         (ty.flags(), ty.object_flags(), ty.symbol())
     };
     // Go: checker/tracer.go:97 AliasSymbol
-    let alias_symbol = t
-        .alias()
-        .map_or(SymbolId::NIL, |alias| alias.symbol());
+    let alias_symbol = t.alias().symbol();
 
     // Go: checker/tracer.go:81 Id and :85 FormatFlags
     let mut desc = TypeDescriptor {
-        id: t.bits(),
+        id: t.id(),
         flags: format_type_flags(flags),
         ..TypeDescriptor::default()
     };
@@ -1206,8 +1204,8 @@ fn build_type_descriptor(
     // Intrinsic name
     // Go: checker/tracer.go:111 IntrinsicName
     if flags.intersects(TypeFlags::INTRINSIC) {
-        if let TypeData::Intrinsic(data) = &t.data() {
-            desc.intrinsic_name = data.intrinsic_name.clone();
+        if t.kind() == TypeKind::Intrinsic {
+            desc.intrinsic_name = t.name().to_string();
         }
     }
 
@@ -1242,8 +1240,8 @@ fn build_type_descriptor(
 
     // Alias type arguments
     // Go: checker/tracer.go:104 AliasTypeArguments
-    if let alias = &t.alias() {
-        desc.alias_type_arguments = map_type_ids(&alias.type_arguments());
+    if t.alias().is_some() {
+        desc.alias_type_arguments = map_type_ids(&t.alias().type_arguments());
     }
 
     // Index type (keyof)
@@ -1267,12 +1265,12 @@ fn build_type_descriptor(
         desc.conditional_check_type = opt_id(data.check_type());
         desc.conditional_extends_type = opt_id(data.extends_type());
         desc.conditional_true_type = Some(if data.resolved_true_type().is_some() {
-            i64::from(data.resolved_true_type().bits())
+            i64::from(data.resolved_true_type().id())
         } else {
             -1
         });
         desc.conditional_false_type = Some(if data.resolved_false_type().is_some() {
-            i64::from(data.resolved_false_type().bits())
+            i64::from(data.resolved_false_type().id())
         } else {
             -1
         });
@@ -1376,13 +1374,13 @@ fn display(
 
 // Go: tracing/tracing.go:726 mapTypeIds
 fn map_type_ids(types: &[TypeId]) -> Vec<u32> {
-    // Go: a nil type maps to 0, which is `TypeId::NIL.0`.
-    types.iter().map(|t| t.bits()).collect()
+    // Go: a nil type maps to 0, which is the id of nil.
+    types.iter().map(|t| t.id()).collect()
 }
 
 /// Go `if x != nil { desc.X = new(x.Id()) }`.
 fn opt_id(t: TypeId) -> Option<i64> {
-    t.is_some().then_some(i64::from(t.bits()))
+    t.is_some().then_some(i64::from(t.id()))
 }
 
 // Go: tracing/tracing.go:739 getLocation

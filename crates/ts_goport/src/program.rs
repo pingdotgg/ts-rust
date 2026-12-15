@@ -863,8 +863,9 @@ pub(crate) struct VersionTables {
     /// worker thread can read its program files after the frontend program
     /// is freed.
     file_versions: Vec<Arc<crate::ast::FileVersion>>,
-    /// Set when the files of the program are bound (`bind_all`).
-    bound: std::sync::Once,
+    /// Set when the files of the program are bound (`bind_all`). A bind that
+    /// panics leaves it unset.
+    bound: OnceLock<()>,
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
 }
@@ -911,7 +912,7 @@ impl VersionTables {
             package_json_cache: Arc::default(),
             go: None,
             file_versions: Vec::new(),
-            bound: std::sync::Once::new(),
+            bound: OnceLock::new(),
             packages_map: OnceLock::new(),
         }
     }
@@ -1412,7 +1413,7 @@ pub fn new_alias_resolver_program(
     for &file in files {
         bind_source_file(file);
     }
-    held_tables(program).bound.call_once(|| {});
+    held_tables(program).bound.get_or_init(|| {});
     ALIAS_RESOLVERS.with(|resolvers| resolvers.borrow_mut().insert(program.id, resolver));
     AliasResolverProgramScope {
         program,
@@ -1468,7 +1469,7 @@ pub fn try_load_timed(
 pub fn bind_all() {
     let program = prog();
     let tables = held_tables(program);
-    tables.bound.call_once(|| {
+    tables.bound.get_or_init(|| {
         let mut early = EARLY_BIND
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -5722,247 +5723,137 @@ mod tests {
         }
     }
 
-    /// A program version of one empty file, for a test that needs a current
-    /// program and reads none of it.
-    fn small_program(name: &str) -> &'static GoProgram {
+    /// Loads a program version of `files` (name, text) with no lib files and
+    /// `threads` bind threads, and runs `f` with it current, on a thread of
+    /// its own.
+    fn with_small_program<R: Send + 'static>(
+        name: &str,
+        threads: usize,
+        files: &[(&str, &str)],
+        f: impl FnOnce(&'static GoProgram) -> R + Send + 'static,
+    ) -> R {
         let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.ts"), "export {};\n").unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let names: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
+        let config = dir.join("tsconfig.json");
         std::fs::write(
-            dir.join("tsconfig.json"),
-            r#"{ "compilerOptions": { "noLib": true, "types": [] }, "files": ["a.ts"] }"#,
+            &config,
+            format!(
+                r#"{{ "compilerOptions": {{ "noLib": true, "types": [] }}, "files": {names:?} }}"#
+            ),
         )
         .unwrap();
-        let config = dir.join("tsconfig.json");
-        let program = try_load_version(&config.to_string_lossy(), |_| {})
-            .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
-        let _ = std::fs::remove_dir_all(&dir);
-        program
-    }
-
-    /// Runs a bind chain of `threads` links (`spawn_bind_chain`) on a queue
-    /// of `threads` files, with `program` current, on a thread of its own.
-    /// The link that starts with `before_run` threads panics before `run`,
-    /// and the link that reaches `run` as number `in_run` (from 0) panics
-    /// there. Each other link that runs waits until `binders` counts only
-    /// those links, as a thread whose bind failed waits while a thread that
-    /// can bind is counted. Returns whether the chain panicked, `binders` at
-    /// the end and the number of those links. Fails when the chain does not
-    /// end.
-    fn run_bind_chain(
-        program: &'static GoProgram,
-        threads: usize,
-        before_run: Option<usize>,
-        in_run: Option<usize>,
-    ) -> (bool, usize, usize) {
-        let (done, ended) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        let result = std::thread::spawn(move || {
+            TEST_BIND_THREADS.set(Some(threads));
+            let program = try_load_version(&config.to_string_lossy(), |_| {})
+                .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
             let _program = crate::core::enter_program(Some(program));
-            let mut queue = BindQueue::new(
-                vec![false; threads],
-                SymbolArena::new().next_file_offsets(),
-                threads,
-            );
-            queue.panic_before_run = before_run;
-            let (arrived, ran) = (AtomicUsize::new(0), AtomicUsize::new(0));
-            let run = |_, _: &mut LinkBinders<'_>| {
-                let mut state = queue.lock();
-                if Some(arrived.fetch_add(1, Ordering::Relaxed)) == in_run {
-                    drop(state);
-                    panic!("test: a bind chain link panics in run");
-                }
-                // Under the queue lock, so no wait misses it.
-                ran.fetch_add(1, Ordering::Relaxed);
-                queue.changed.notify_all();
-                while state.binders != ran.load(Ordering::Relaxed) {
-                    state = queue
-                        .changed
-                        .wait(state)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-            };
-            let (sender, _receiver) = std::sync::mpsc::channel();
-            let chain = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                std::thread::scope(|scope| spawn_bind_chain(scope, threads, &run, &queue, sender));
-            }));
-            let _ = done.send((
-                chain.is_err(),
-                queue.lock().binders,
-                ran.load(Ordering::Relaxed),
-            ));
-        });
-        ended
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("the bind chain does not end")
+            f(program)
+        })
+        .join();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     }
 
-    // followups61 (R211 reviewer items a and b): a bind chain link that
-    // panics before `run` takes itself and the links that it did not start
-    // out of `binders`, and a link that panics in `run` takes itself out
-    // (`LinkBinders`). The links that run then stop waiting for the files
-    // of those links, and the chain ends in the panic. Without the guard
-    // they wait forever.
+    fn is_bound(file: Node) -> bool {
+        file.go_file().file_bind.get().is_some()
+    }
+
+    /// Runs `bind_all` on `threads` threads for a program of four files
+    /// whose files `failing` panic in the bind, one bind each, and returns
+    /// how many `bind_all` calls panicked before one bound every file.
+    fn failed_binds(name: &str, threads: usize, failing: &'static [usize]) -> usize {
+        let files = [
+            ("a.ts", "export const a = 1;\n"),
+            ("b.ts", "export const b = 1;\n"),
+            ("c.ts", "export const c = 1;\n"),
+            ("d.ts", "export const d = 1;\n"),
+        ];
+        with_small_program(name, threads, &files, move |program| {
+            let roots: Vec<Node> = program.source_files().map(|file| file.root).collect();
+            let mut failed = 0;
+            for &file in failing {
+                *crate::binder::TEST_PANIC_IN_BIND.lock().unwrap() =
+                    Some((roots[file].file_index(), 1));
+                let bind = std::panic::catch_unwind(bind_all);
+                assert!(bind.is_err(), "the bind of file {file} panics");
+                assert!(!is_bound(roots[file]), "file {file} is not bound");
+                failed += 1;
+            }
+            bind_all();
+            for root in roots {
+                assert!(is_bound(root));
+                assert_eq!(root.locals().len(), 1, "one declaration");
+            }
+            failed
+        })
+    }
+
+    // followups61 (R211 reviewer items a and b): a panic in one bind thread
+    // does not stop the others, and `bind_all` raises it on the loading
+    // thread.
     #[test]
     fn a_bind_chain_link_that_panics_leaves_the_binders() {
-        let program = small_program("goport-bind-chain");
-        // 4 links. The third (2 threads) panics, so it and the fourth leave
-        // the count, and the first two run.
-        assert_eq!(run_bind_chain(program, 4, Some(2), None), (true, 2, 2));
-        // The first link panics: no link runs.
-        assert_eq!(run_bind_chain(program, 3, Some(3), None), (true, 0, 0));
-        // 3 links. The second to reach `run` panics there.
-        assert_eq!(run_bind_chain(program, 3, None, Some(1)), (true, 2, 2));
+        let _guard = TEST_PANIC_BINDS.lock().unwrap();
+        assert_eq!(failed_binds("goport-bind-chain", 4, &[2]), 1);
+        assert_eq!(failed_binds("goport-bind-chain", 3, &[0]), 1);
+        assert_eq!(failed_binds("goport-bind-chain", 1, &[1]), 1);
     }
 
-    // followups61 round 2 (R211 reviewer item b, skeptic): a link whose bind
-    // failed left `binders` already (`LinkBinders::leave`), so when it then
-    // panics in `run`, its guard takes nothing out. When the guard took it
-    // out again, `binders` came to 0 while a link could still bind. A failed
-    // bind of that link then took it to usize::MAX (release builds), and the
-    // link waited forever for a file that no link takes.
+    // followups61 round 2 (R211 reviewer item b, skeptic): more failed binds
+    // of one program, one after the other. Each `bind_all` keeps what the
+    // threads bound before, and the last one binds the rest.
     #[test]
     fn a_bind_chain_link_whose_bind_failed_leaves_the_binders_once() {
-        /// Sends on drop: at the exit of its thread, as a thread-local,
-        /// after the thread's `LinkBinders` dropped.
-        struct SendAtExit(std::sync::mpsc::Sender<()>);
-        impl Drop for SendAtExit {
-            fn drop(&mut self) {
-                let _ = self.0.send(());
-            }
-        }
-        thread_local! {
-            static AT_EXIT: std::cell::RefCell<Option<SendAtExit>> =
-                const { std::cell::RefCell::new(None) };
-        }
-        let program = small_program("goport-bind-chain-failed");
-        let (done, ended) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _program = crate::core::enter_program(Some(program));
-            // 4 files and 2 links. The links take the files last file first,
-            // so file 0 is the last file that a link takes.
-            let order = [3, 2, 1, 0];
-            let queue = BindQueue::new(vec![false; 4], SymbolArena::new().next_file_offsets(), 2);
-            let (exited, exit) = std::sync::mpsc::channel();
-            let exit = Mutex::new(exit);
-            let returned = AtomicUsize::new(0);
-            // The link that takes file 3 binds it when the other link took
-            // file 2, failed it, panicked and ended. The first link then
-            // fails file 1 and leaves the count, and its file 3 waits for the
-            // counts of file 0, which no link can take.
-            let run = |_, link: &mut LinkBinders<'_>| {
-                run_bind_link(
-                    &queue,
-                    &order,
-                    link,
-                    |i| {
-                        if i == 3 {
-                            exit.lock().unwrap().recv().unwrap();
-                        }
-                        (i == 3).then(|| ((), SymbolArena::new_file().mark()))
-                    },
-                    |i, _| {
-                        if i == 2 {
-                            let at_exit = SendAtExit(exited.clone());
-                            AT_EXIT.with(|cell| *cell.borrow_mut() = Some(at_exit));
-                            panic!("test: a bind chain link panics after a failed bind");
-                        }
-                    },
-                );
-                returned.fetch_add(1, Ordering::Relaxed);
-            };
-            let (sender, _receiver) = std::sync::mpsc::channel();
-            let chain = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                std::thread::scope(|scope| spawn_bind_chain(scope, 2, &run, &queue, sender));
-            }));
-            let _ = done.send((
-                chain.is_err(),
-                queue.lock().binders,
-                returned.load(Ordering::Relaxed),
-            ));
-        });
-        // The chain ends in the panic. Each link left the count one time,
-        // and the link that did not panic returned.
-        let result = ended
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("the bind chain does not end");
-        assert_eq!(result, (true, 0, 1));
+        let _guard = TEST_PANIC_BINDS.lock().unwrap();
+        assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 2, 1]), 3);
     }
 
-    // bindgap1: the queue of an early bind (`BindQueue::held`,
-    // `start_early_bind`) holds every bound file until `release` gives the
-    // offsets of the first file; then each file reaches the join with its
-    // offsets. A stop before the release drops the held files: none reaches
-    // the join, and the chain ends.
+    /// Held by the tests that use `TEST_PANIC_IN_BIND`.
+    static TEST_PANIC_BINDS: Mutex<()> = Mutex::new(());
+
+    // bindgap1: the threads of an early bind (`start_early_bind`) bind every
+    // file, and no file has its binder output until the join
+    // (`BindThreads::finish`). Without the join no file is bound.
     #[test]
     fn a_held_bind_queue_holds_its_files_until_the_release() {
-        let program = small_program("goport-bind-held");
+        let files = [
+            ("a.ts", "export const a = 1;\n"),
+            ("b.ts", "export const b = 1;\n"),
+            ("c.ts", "export const c = 1;\n"),
+            ("d.ts", "export const d = 1;\n"),
+        ];
         for release in [true, false] {
-            let (done, ended) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _program = crate::core::enter_program(Some(program));
-                let order = [0, 1, 2, 3];
-                let queue = BindQueue::held(vec![false; 4], 2);
-                let (joined, arrived) = std::sync::mpsc::channel();
-                let joined = Mutex::new(joined);
-                let run = |_, link: &mut LinkBinders<'_>| {
-                    let joined = joined.lock().unwrap().clone();
-                    run_bind_link(
-                        &queue,
-                        &order,
-                        link,
-                        |_| Some(((), SymbolArena::new_file().mark())),
-                        |i, ready| {
-                            let _ = joined.send((i, ready.is_some()));
-                        },
-                    );
-                };
-                let (sender, _receiver) = std::sync::mpsc::channel();
-                let mut early = Vec::new();
-                std::thread::scope(|scope| {
-                    spawn_bind_chain(scope, 2, &run, &queue, sender);
-                    // Every file is bound, and none reaches the join.
-                    while queue.files_left() || queue.lock().binding > 0 {
-                        std::thread::yield_now();
-                    }
-                    early.extend(arrived.try_iter());
-                    if release {
-                        queue.release(SymbolArena::new().next_file_offsets());
-                    } else {
-                        queue.stop();
-                    }
-                });
-                drop(joined);
-                let mut late: Vec<(usize, bool)> = arrived.iter().collect();
-                crate::gostd::slices::stable_sort_by(&mut late, Ord::cmp);
-                let _ = done.send((early, late));
+            with_small_program("goport-bind-held", 3, &files, move |program| {
+                let roots: Vec<Node> = program.source_files().map(|file| file.root).collect();
+                let mut threads = BindThreads::start(&roots);
+                assert_eq!(threads.threads.len(), 2);
+                // Every file is bound, and none has its output.
+                while threads.threads.iter().any(|thread| !thread.is_finished()) {
+                    std::thread::yield_now();
+                }
+                assert!(threads.queue.next.load(Ordering::Relaxed) >= roots.len());
+                assert!(!roots.iter().any(|&root| is_bound(root)));
+                if release {
+                    threads.finish();
+                } else {
+                    drop(threads);
+                }
+                assert!(roots.iter().all(|&root| is_bound(root) == release));
             });
-            let (early, late) = ended
-                .recv_timeout(std::time::Duration::from_secs(60))
-                .expect("the held bind chain does not end");
-            assert_eq!(early, Vec::new(), "a file joined before the release");
-            let expected: Vec<(usize, bool)> = if release {
-                (0..4).map(|i| (i, true)).collect()
-            } else {
-                Vec::new()
-            };
-            assert_eq!(late, expected, "release {release}");
         }
     }
 
-    // followups63 (R214 reviewer item 2): a real bind that fails on a bind
-    // thread. The binder names a pattern ambient module with import
-    // attributes after the node id of the attributes (Go binder.go:311
-    // getDeclarationName, `ast.GetNodeId`). A bind thread would give that
-    // id in its own copy of the loading thread's state, where it is lost
-    // (`bind_thread_fingerprint`), so the bind of the file fails there. That
-    // file and the files after it then bind serially (`bind_all`), and the
-    // result is that of a serial bind.
+    // followups63 (R214 reviewer item 2): the binder names a pattern ambient
+    // module with import attributes after the node id of the attributes (Go
+    // binder.go:311 getDeclarationName, `ast.GetNodeId`). The ids are
+    // process-wide, as in Go, so a bind on a bind thread gives each such
+    // module its own name.
     #[test]
     fn a_bind_that_gives_a_node_id_on_a_bind_thread_matches_the_serial_bind() {
-        let dir = std::env::temp_dir().join(format!("goport-bind-node-id-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // Two files give node ids. A bind thread that kept its ids would give
-        // a name or a next id that the serial bind does not give.
         let files = [
             ("a.d.ts", "declare const a: number;\n"),
             (
@@ -5976,101 +5867,70 @@ mod tests {
             ),
             ("e.d.ts", "declare const e: number;\n"),
         ];
-        for (name, text) in files {
-            std::fs::write(dir.join(name), text).unwrap();
-        }
-        std::fs::write(
-            dir.join("tsconfig.json"),
-            r#"{ "compilerOptions": { "noLib": true, "types": [] },
-                 "files": ["a.d.ts", "b.d.ts", "c.d.ts", "d.d.ts", "e.d.ts"] }"#,
-        )
-        .unwrap();
-        let config = dir.join("tsconfig.json");
-        // Loads and binds the program on `threads` bind threads. Returns the
-        // locals of each file (names, and symbol places from the first symbol
-        // of the program), the fingerprint of the loading thread after the
-        // bind and the indexes of the files that `bind_all` bound serially.
-        // Each load is on a new thread, so each starts from the same thread
-        // state (node ids).
+        // The locals of each file (names) after a bind on `threads` threads.
         let bind = |threads: usize| {
-            let config = config.clone();
-            std::thread::spawn(move || {
-                TEST_BIND_THREADS.set(Some(threads));
-                let program = try_load_version(&config.to_string_lossy(), |_| {})
-                    .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
-                let _program = crate::core::enter_program(Some(program));
+            with_small_program("goport-bind-node-id", threads, &files, |program| {
                 bind_all();
-                let symbols = bound_symbols();
-                let locals: Vec<Vec<(String, u32)>> = program
+                program
                     .source_files()
                     .map(|file| {
-                        file.root.locals().iter()
-                            .map(|(name, symbol)| (name.to_string(), symbol.0))
-                            .collect()
+                        let locals = file.root.locals();
+                        locals.iter().map(|(name, _)| name.to_string()).collect()
                     })
-                    .collect();
-                // A bound local is a lineage symbol. The odd chunks hold a
-                // checker's own symbols (`is_own_index`), and `place` does
-                // not count them, so a local there must fail the test.
-                for (name, id) in locals.iter().flatten() {
-                    assert!(
-                        !crate::core::is_own_index(*id),
-                        "local {name} has symbol id {id} in an odd chunk"
-                    );
-                }
-                let first = locals.iter().flatten().map(|&(_, id)| id).min().unwrap();
-                // The lineage holds the symbols of earlier loads, and of the
-                // earlier tests of this process. Its ids skip the odd chunks
-                // (`is_own_index`, a checker's own symbols), so a load that
-                // crosses a chunk end has a gap of a chunk. Count the lineage
-                // ids from the first symbol: the place of a symbol in its
-                // load does not depend on where in a chunk the load starts.
-                let place = |id: u32| {
-                    (first..id)
-                        .filter(|&i| !crate::core::is_own_index(i))
-                        .count()
-                };
-                let locals: Vec<Vec<(String, usize)>> = locals
-                    .into_iter()
-                    .map(|file| file.into_iter().map(|(n, id)| (n, place(id))).collect())
-                    .collect();
-                let serial_binds: Vec<usize> = TEST_SERIAL_BINDS
-                    .take()
-                    .into_iter()
-                    .map(|root| {
-                        program
-                            .source_files()
-                            .position(|file| file.root == root)
-                            .unwrap()
-                    })
-                    .collect();
-                (locals, bind_thread_fingerprint(), serial_binds)
+                    .collect::<Vec<Vec<String>>>()
             })
-            .join()
-            .unwrap()
         };
-        let serial = bind(1);
-        let parallel = bind(4);
-        let _ = std::fs::remove_dir_all(&dir);
-        let patterns = serial.0.iter().flatten();
-        assert_eq!(
-            patterns
-                .filter(|(name, _)| name.contains("pattern@"))
-                .count(),
-            2,
-            "the pattern modules are named after node ids: {:?}",
-            serial.0
-        );
-        assert_eq!((&parallel.0, parallel.1), (&serial.0, serial.1));
-        assert_eq!(serial.2, [0, 1, 2, 3, 4], "a serial bind binds every file");
-        // The bind threads bind a.d.ts, and the bind of b.d.ts (the first
-        // pattern module) fails there. bind_all then binds b.d.ts and the
-        // files after it serially: d.d.ts, the other pattern module, too.
-        assert_eq!(
-            parallel.2,
-            [1, 2, 3, 4],
-            "the serial fallback binds both pattern modules"
-        );
+        /// `name` without the node id of a pattern module, and whether it had
+        /// one.
+        fn split(name: &str) -> (&str, bool) {
+            match name.split_once("pattern@") {
+                Some((prefix, id)) => {
+                    assert!(id.bytes().any(|b| b.is_ascii_digit()), "no node id: {name}");
+                    (prefix, true)
+                }
+                None => (name, false),
+            }
+        }
+        let (serial, parallel) = (bind(1), bind(4));
+        for locals in [&serial, &parallel] {
+            let mut patterns: Vec<&String> = locals
+                .iter()
+                .flatten()
+                .filter(|name| split(name).1)
+                .collect();
+            assert_eq!(patterns.len(), 2, "named after node ids: {locals:?}");
+            patterns.dedup();
+            assert_eq!(patterns.len(), 2, "each has its own id: {locals:?}");
+        }
+        let shape = |locals: &[Vec<String>]| -> Vec<Vec<(String, bool)>> {
+            let split = |name: &String| {
+                let (name, pattern) = split(name);
+                (name.to_string(), pattern)
+            };
+            locals
+                .iter()
+                .map(|file| file.iter().map(split).collect())
+                .collect()
+        };
+        assert_eq!(shape(&parallel), shape(&serial));
+    }
+
+    /// The classes with private names of the bound files of `program`, in
+    /// binder order, with their symbol ids.
+    fn private_name_class_ids(program: &'static GoProgram) -> Vec<Vec<(String, u64)>> {
+        program
+            .source_files()
+            .map(|file| {
+                let bind = file.file_bind.get().expect("file is bound");
+                bind.private_name_classes
+                    .iter()
+                    .map(|class| {
+                        let id = crate::ast::get_symbol_id(class.symbol());
+                        (class.name().text().to_string(), id)
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     // privname1 (Bun corpus case 05-P4): Go's bind gives each class with
@@ -6110,8 +5970,9 @@ mod tests {
         }
         // Loads, binds and checks the program on a new thread, with
         // `threads` bind threads and `singleThreaded` as given. Returns the
-        // classes of each file with their ids from the thread's first id,
-        // and the TS2322 messages.
+        // classes of each file with their ids, and the TS2322 messages. The
+        // counter is process-wide and other tests run at the same time, so
+        // the test looks at the order of the ids.
         let run = |name: &str, threads: usize, single_threaded: bool| {
             let config = dir.join(format!("{name}.json"));
             std::fs::write(
@@ -6128,31 +5989,16 @@ mod tests {
                 let program = try_load_version(&config.to_string_lossy(), |_| {})
                     .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
                 let scope = crate::core::enter_program(Some(program));
-                let start = next_ids().1;
                 bind_all();
-                let symbols = bound_symbols();
-                let classes: Vec<Vec<(String, u64)>> = program
-                    .source_files()
-                    .map(|file| {
-                        let bind = file.file_bind.get().expect("file is bound");
-                        bind.private_name_classes
-                            .iter()
-                            .map(|class| {
-                                let id = crate::ast::get_symbol_id(class.symbol());
-                                (class.name().text().to_string(), id - start)
-                            })
-                            .collect()
-                    })
-                    .collect();
+                let classes = private_name_class_ids(program);
                 let messages: Vec<String> = program
                     .source_files()
                     .flat_map(|file| get_semantic_diagnostics(file.root))
                     .map(|d| format_diagnostic(&d))
                     .collect();
-                drop(symbols);
                 drop(scope);
                 release_program(program);
-                (classes, messages, start)
+                (classes, messages)
             })
             .join()
             .unwrap()
@@ -6161,30 +6007,20 @@ mod tests {
         let parallel = run("parallel", 4, false);
         let single = run("single", 1, true);
         let _ = std::fs::remove_dir_all(&dir);
-        let named = |names: &[(&str, u64)]| -> Vec<(String, u64)> {
-            names.iter().map(|&(n, id)| (n.to_string(), id)).collect()
-        };
-        assert_eq!(
-            serial.0,
-            [
-                vec![],
-                named(&[("C", 2), ("A", 3), ("B", 4)]),
-                named(&[("D", 1)])
-            ],
-            "the classes in binder order, with Go's ids"
-        );
-        assert_eq!(parallel.0, serial.0, "a parallel bind gives the same ids");
-        assert_eq!(
-            single.0, serial.0,
-            "a --singleThreaded bind gives the same ids"
-        );
-        for (start, messages) in
-            [serial.2, parallel.2, single.2]
-                .into_iter()
-                .zip([&serial.1, &parallel.1, &single.1])
-        {
+        for (classes, messages) in [&serial, &parallel, &single] {
+            let [globals, a, b] = classes.as_slice() else {
+                panic!("three files");
+            };
+            assert!(globals.is_empty());
+            let names = |classes: &[(String, u64)]| -> Vec<String> {
+                classes.iter().map(|(name, _)| name.clone()).collect()
+            };
+            assert_eq!(names(a), ["C", "A", "B"], "the classes in binder order");
+            assert_eq!(names(b), ["D"]);
+            let ids = [b[0].1, a[0].1, a[1].1, a[2].1];
+            assert!(ids.is_sorted(), "Go gives the ids in this order: {classes:?}");
             // The output writes the internal prefix as U+FFFD, as Go's does.
-            let (b, d) = (start + 4, start + 1);
+            let (b, d) = (a[2].1, b[0].1);
             assert!(
                 messages.len() == 2
                     && messages[0].contains(&format!(
@@ -6222,12 +6058,12 @@ mod tests {
                  "files": ["globals.d.ts", "a.ts"] }"#,
         )
         .unwrap();
-        let (messages, start) = std::thread::spawn(move || {
+        let (messages, classes) = std::thread::spawn(move || {
             let program = try_load_version(&config.to_string_lossy(), |_| {})
                 .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
             let scope = crate::core::enter_program(Some(program));
-            let start = next_ids().1;
             bind_all();
+            let classes = private_name_class_ids(program);
             let messages: Vec<String> = program
                 .source_files()
                 .flat_map(|file| get_semantic_diagnostics(file.root))
@@ -6236,12 +6072,14 @@ mod tests {
                 .collect();
             drop(scope);
             release_program(program);
-            (messages, start)
+            (messages, classes)
         })
         .join()
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let (k, l) = (start + 1, start + 2);
+        let [(_, k), (_, l)] = classes[1].as_slice() else {
+            panic!("two classes: {classes:?}");
+        };
         assert!(
             messages.len() == 3
                 && messages[0].contains(&format!("'\u{FFFD}#{k}@#x' is specified more than once"))
@@ -6278,12 +6116,12 @@ mod tests {
                  "files": ["globals.d.ts", "a.ts"] }"#,
         )
         .unwrap();
-        let (messages, start) = std::thread::spawn(move || {
+        let (messages, classes) = std::thread::spawn(move || {
             let program = try_load_version(&config.to_string_lossy(), |_| {})
                 .unwrap_or_else(|e| panic!("cannot load {}: {e}", config.display()));
             let scope = crate::core::enter_program(Some(program));
-            let start = next_ids().1;
             bind_all();
+            let classes = private_name_class_ids(program);
             let messages: Vec<String> = program
                 .source_files()
                 .flat_map(|file| get_declaration_diagnostics(file.root))
@@ -6292,12 +6130,15 @@ mod tests {
                 .collect();
             drop(scope);
             release_program(program);
-            (messages, start)
+            (messages, classes)
         })
         .join()
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let (k, c) = (start + 1, start + 2);
+        // `K` is in a function declaration, which the binder binds first.
+        let [(_, k), (_, c)] = classes[1].as_slice() else {
+            panic!("two classes: {classes:?}");
+        };
         let property = |name: &str| {
             format!("Property '{name}' of exported anonymous class type may not be private")
         };

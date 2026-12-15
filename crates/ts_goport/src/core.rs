@@ -242,7 +242,7 @@ impl FileNodeBind {
 #[derive(Default)]
 pub struct FileBindData {
     /// The memory of the symbols, tables and flow nodes of the file.
-    pub heap: Bump,
+    pub heap: goport_cell::heap::Bump,
     /// The flow nodes by `FlowNodeId::index`.
     pub flow_nodes: Vec<FlowNodeId>,
     pub bind_diagnostics: Vec<Diagnostic>,

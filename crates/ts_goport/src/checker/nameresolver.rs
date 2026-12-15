@@ -7,10 +7,9 @@
 //! re-entered from its callbacks (Go calls `Resolve` recursively through the
 //! checker). The only mutable resolver field, `ArgumentsSymbol`, is a `Cell`.
 //!
-//! PORT: Go reads symbols through their pointers. Here `resolve` reads them
-//! through a `NameResolverHost`: the checker, or the program's binder
-//! symbols for the binder reference resolver of JS emit, which runs on
-//! threads with no checker (`transformers::reference_resolver`).
+//! PORT: `resolve` takes a `NameResolverHost`: the checker, or `BinderSymbols`
+//! for the binder reference resolver of JS emit, which runs on threads with
+//! no checker (`transformers::reference_resolver`).
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -67,30 +66,22 @@ impl NameNotFound {
     }
 }
 
-/// The symbols that `NameResolver::resolve` reads, and the checker that its
-/// callbacks take. The checker is its own host. A host with no checker
-/// (`transformers::reference_resolver::BinderSymbols`) serves a resolver
-/// with no callbacks, which never asks for it.
-// PORT: not in Go. The method names differ from `CheckerShape::symbols` so
-// that both traits can be in scope for a `Checker`.
+/// The checker that the callbacks of `NameResolver::resolve` take, and the
+/// memory for the symbol that it makes. The checker is its own host. A host
+/// with no checker (`transformers::reference_resolver::BinderSymbols`) serves
+/// a resolver with no callbacks, which never asks for it.
+// PORT: not in Go.
 pub trait NameResolverHost {
-    /// The arena that holds the symbols and tables the names resolve to.
-    fn symbol_arena(&self) -> &SymbolArena;
-    /// The same arena, for the transient `arguments` symbol.
-    fn symbol_arena_mut(&mut self) -> &mut SymbolArena;
+    /// The memory of the transient `arguments` symbol.
+    fn symbol_heap(&self) -> &Bump;
     /// The checker for a resolver callback.
     fn hook_checker(&mut self) -> &mut Checker;
 }
 
 impl NameResolverHost for Checker {
     #[inline(always)]
-    fn symbol_arena(&self) -> &SymbolArena {
-        &self.symbols
-    }
-
-    #[inline(always)]
-    fn symbol_arena_mut(&mut self) -> &mut SymbolArena {
-        &mut self.symbols
+    fn symbol_heap(&self) -> &Bump {
+        &self.heap
     }
 
     #[inline(always)]
@@ -353,12 +344,9 @@ impl NameResolver {
                         {
                             // It's an external module. First see if the module has an export default and if the local
                             // name of that export default matches.
-                            result = c
-                                .symbol_arena()
-                                .get(module_exports, INTERNAL_SYMBOL_NAME_DEFAULT);
+                            result = module_exports.get(INTERNAL_SYMBOL_NAME_DEFAULT);
                             if result.is_some() {
-                                let local_symbol =
-                                    get_local_symbol_for_export_default(c.symbol_arena(), result);
+                                let local_symbol = get_local_symbol_for_export_default(result);
                                 if local_symbol.is_some()
                                     && result.flags().intersects(meaning)
                                     && local_symbol.name() == name_key
@@ -378,18 +366,15 @@ impl NameResolver {
                             //     2. We check === SymbolFlags.Alias in order to check that the symbol is *purely*
                             //        an alias. If we used &, we'd be throwing out symbols that have non alias aspects,
                             //        which is not the desired behavior.
-                            let module_export =
-                                c.symbol_arena().get_name(module_exports, &name_key);
+                            let module_export = module_exports.get(&name_key);
                             if module_export.is_some()
                                 && module_export.flags() == SymbolFlags::ALIAS
                                 && (get_declaration_of_kind(
-                                    c.symbol_arena(),
                                     module_export,
                                     SyntaxKind::ExportSpecifier,
                                 )
                                 .is_some()
                                     || get_declaration_of_kind(
-                                        c.symbol_arena(),
                                         module_export,
                                         SyntaxKind::NamespaceExport,
                                     )
@@ -494,11 +479,7 @@ impl NameResolver {
                         let members = decl_symbol.members();
                         result = self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                         if result.is_some() {
-                            if !is_type_parameter_symbol_declared_in_container(
-                                c.symbol_arena(),
-                                result,
-                                location,
-                            ) {
+                            if !is_type_parameter_symbol_declared_in_container(result, location) {
                                 // ignore type parameters not declared in this container
                                 result = SymbolId::NIL;
                                 break 'switch_;
@@ -912,11 +893,11 @@ impl NameResolver {
         meaning: SymbolFlags,
     ) -> SymbolId {
         if let Some(lookup) = &self.lookup {
-            return lookup(c.hook_checker(), symbols, TableKey::Name(name), meaning);
+            return lookup(c.hook_checker(), symbols, TableKey::Name(*name), meaning);
         }
         // Default implementation does not support following aliases or merged symbols
         if meaning != SymbolFlags::NONE {
-            let symbol = c.symbol_arena().get_name(symbols, name);
+            let symbol = symbols.get(name);
             if symbol.is_some() {
                 if symbol.flags().intersects(meaning) {
                     return symbol;
@@ -930,11 +911,11 @@ impl NameResolver {
     pub fn arguments_symbol<H: NameResolverHost>(&self, c: &mut H) -> SymbolId {
         if self.arguments_symbol.get().is_nil() {
             // Default implementation synthesizes a transient symbol for `arguments`
-            // PORT: Go allocates a free-standing `&ast.Symbol`; here it lives in the
-            // host's arena (the checker's, or the binder copy of `BinderSymbols`).
-            let symbol = c
-                .symbol_arena_mut()
-                .new_symbol(SymbolFlags::PROPERTY | SymbolFlags::TRANSIENT, "arguments");
+            let symbol = SymbolId::new(
+                c.symbol_heap(),
+                SymbolFlags::PROPERTY | SymbolFlags::TRANSIENT,
+                "arguments",
+            );
             self.arguments_symbol.set(symbol);
         }
         self.arguments_symbol.get()

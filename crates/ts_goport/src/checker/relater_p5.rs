@@ -483,7 +483,7 @@ impl Checker {
                     if self.is_tuple_type(source) {
                         source_flags = source.target_tuple_type().element_infos()
                             [source_position as usize]
-                            .flags;
+                            .flags();
                     } else {
                         source_flags = ElementFlags::REST;
                     }
@@ -509,7 +509,7 @@ impl Checker {
                     if target_position >= 0 {
                         target_flags = target.target_tuple_type().element_infos()
                             [target_position as usize]
-                            .flags;
+                            .flags();
                     }
                     if target_flags.intersects(ElementFlags::VARIADIC)
                         && !source_flags.intersects(ElementFlags::VARIADIC)

@@ -71,7 +71,7 @@ pub fn get_conditional_type_branch_node(c: &Checker, t: TypeId, true_branch: boo
     }
     let d = t.as_conditional_type();
     // PORT: Go `root == nil` cannot happen: the root is not optional here.
-    let node = d.root().node;
+    let node = d.root().node();
     if node.is_nil() {
         return Node::NIL;
     }

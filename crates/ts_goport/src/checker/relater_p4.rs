@@ -1115,7 +1115,7 @@ impl Checker {
                 let (s_dist, s_check, s_extends) = {
                     let d = source.as_conditional_type();
                     (
-                        d.root().is_distributive,
+                        d.root().is_distributive(),
                         d.check_type(),
                         d.extends_type(),
                     )
@@ -1123,7 +1123,7 @@ impl Checker {
                 let (t_dist, t_check, t_extends) = {
                     let d = target.as_conditional_type();
                     (
-                        d.root().is_distributive,
+                        d.root().is_distributive(),
                         d.check_type(),
                         d.extends_type(),
                     )
@@ -1323,7 +1323,7 @@ impl Checker {
         if self.is_single_element_generic_tuple_type(source)
             && !source.target_tuple_type().readonly()
         {
-            let first = self.type_arguments_of(source)[0];
+            let first = self.get_type_arguments(source)[0];
             result = self.is_related_to(
                 r,
                 first,
@@ -1342,7 +1342,7 @@ impl Checker {
                 self.is_mutable_array_or_tuple(base)
             }
         } {
-            let first = self.type_arguments_of(target)[0];
+            let first = self.get_type_arguments(target)[0];
             result = self.is_related_to(
                 r,
                 source,
@@ -1604,7 +1604,7 @@ impl Checker {
             // parameter in either of the result types, and the source isn't an instantiation of the same
             // conditional type (as happens when computing variance).
             // PORT: Go `inferTypeParameters == nil`; an empty Vec stands for nil.
-            let no_infer = c_root.infer_type_parameters.is_empty();
+            let no_infer = c_root.infer_type_parameters().is_empty();
             if no_infer
                 && !self.is_distribution_dependent(&c_root)
                 && !(source_flags.intersects(TypeFlags::CONDITIONAL)
@@ -1963,7 +1963,7 @@ impl Checker {
                 let (source_params, mut source_extends, s_check) = {
                     let d = source.as_conditional_type();
                     (
-                        d.root().infer_type_parameters.clone(),
+                        d.root().infer_type_parameters(),
                         d.extends_type(),
                         d.check_type(),
                     )

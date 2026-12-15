@@ -262,7 +262,7 @@ impl Checker {
         }
         let mut instantiated_base = instantiated_base;
         let last = {
-            let type_arguments = self.type_arguments_of(t);
+            let type_arguments = self.get_type_arguments(t);
             (type_arguments.len() > type_parameters.len())
                 .then(|| type_arguments.last().copied().unwrap_or(TypeId::NIL))
         };
@@ -1555,7 +1555,7 @@ impl Checker {
         }
         let global_promise_type = self.get_global_promise_type();
         if self.is_reference_to_type(t, global_promise_type) {
-            let result = self.type_arguments_of(t)[0];
+            let result = self.get_type_arguments(t)[0];
             self.cached_types.insert(key, result);
             return result;
         }

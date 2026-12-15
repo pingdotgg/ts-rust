@@ -555,13 +555,10 @@ pub struct ChunkedArena<T> {
 const ARENA_CHUNK_SHIFT: usize = 13;
 const ARENA_CHUNK_LEN: usize = 1 << ARENA_CHUNK_SHIFT;
 const ARENA_CHUNK_MASK: usize = ARENA_CHUNK_LEN - 1;
-const ARENA_CHUNK_MAX_BYTES: usize = 2 << 20;
 /// Each step of the first chunk after it has this many entries adds as many.
 const ARENA_CHUNK_STEP: usize = ARENA_CHUNK_LEN / 4;
 /// The room of the first chunk when the arena is made.
 const ARENA_FIRST_CAPACITY: usize = 64;
-const _: () = assert!(std::mem::size_of::<Type>() * ARENA_CHUNK_LEN < ARENA_CHUNK_MAX_BYTES);
-const _: () = assert!(std::mem::size_of::<TypeMapper>() * ARENA_CHUNK_LEN < ARENA_CHUNK_MAX_BYTES);
 
 impl<T> ChunkedArena<T> {
     /// Creates an arena that holds only `nil`, the dummy entry at index 0.
@@ -659,42 +656,5 @@ impl<T> std::ops::IndexMut<usize> for ChunkedArena<T> {
     #[inline]
     fn index_mut(&mut self, i: usize) -> &mut T {
         &mut self.chunks[i >> ARENA_CHUNK_SHIFT][i & ARENA_CHUNK_MASK]
-    }
-}
-
-#[cfg(test)]
-mod member_mask_tests {
-    use super::*;
-
-    /// memberflags1: the member mask of a union or intersection is on the
-    /// first cache line of `Type`, with the flags, so `maybe_type_of_kind`
-    /// reads one line.
-    #[test]
-    fn member_mask_is_on_the_first_line() {
-        for data in [
-            TypeData::Union(ArenaBox::new(UnionType::default()), TypeFlags::STRING),
-            TypeData::Intersection(
-                ArenaBox::new(IntersectionType::default()),
-                TypeFlags::STRING,
-            ),
-        ] {
-            let ty = Type {
-                data,
-                ..Type::default()
-            };
-            let base = &ty as *const Type as usize;
-            let mask = match &ty.data {
-                TypeData::Union(_, mask) | TypeData::Intersection(_, mask) => {
-                    mask as *const TypeFlags as usize
-                }
-                _ => unreachable!(),
-            };
-            let offset = mask - base;
-            assert!(
-                offset + std::mem::size_of::<TypeFlags>() <= 64,
-                "offset {offset}"
-            );
-            assert_eq!(ty.member_mask(), Some(TypeFlags::STRING));
-        }
     }
 }

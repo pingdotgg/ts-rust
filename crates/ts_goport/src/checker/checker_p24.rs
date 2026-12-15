@@ -1425,7 +1425,7 @@ impl Checker {
     // Go: checker/checker.go:22390 getTypeArguments
     pub fn get_type_arguments(&mut self, t: TypeId) -> List<TypeId> {
         if let Some(count) = self.resolve_type_arguments(t) {
-            return vec![self.error_type; count].into();
+            return List::build(&self.heap, count, |_| self.error_type);
         }
         t
             .as_type_reference()
@@ -2315,14 +2315,14 @@ impl Checker {
     // Go: checker/checker.go:22727 isNonGenericTopLevelType
     pub fn is_non_generic_top_level_type(&self, t: TypeId) -> bool {
         if let alias = t.alias() {
-            if alias.type_arguments.is_empty() {
+            if alias.type_arguments().is_empty() {
                 let mut declaration = get_declaration_of_kind(
-                    alias.symbol,
+                    alias.symbol(),
                     SyntaxKind::TypeAliasDeclaration,
                 );
                 if declaration.is_nil() {
                     declaration = get_declaration_of_kind(
-                        alias.symbol,
+                        alias.symbol(),
                         SyntaxKind::JsTypeAliasDeclaration,
                     );
                 }

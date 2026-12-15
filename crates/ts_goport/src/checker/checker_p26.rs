@@ -396,7 +396,7 @@ impl Checker {
         if type_arguments.len() == arity {
             return type_arguments;
         }
-        type_arguments.slice(0..arity)
+        self.list(&type_arguments[..arity])
     }
 
     // Go: checker/checker.go:24039 getTypeReferenceArity
@@ -464,7 +464,7 @@ impl Checker {
     // Go: checker/checker.go:24075 getElementTypeOfArrayType
     pub fn get_element_type_of_array_type(&mut self, t: TypeId) -> TypeId {
         if self.is_array_type(t) {
-            return self.type_arguments_of(t)[0];
+            return self.get_type_arguments(t)[0];
         }
         TypeId::NIL
     }

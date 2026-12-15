@@ -22,13 +22,9 @@ impl Checker {
         union_signatures: &[SignatureId],
     ) -> SignatureId {
         let result = self.clone_signature(sig);
-        let s = result;
-        s.set_composite(Some(Rc::new(CompositeSignature {
-            is_union: true,
-            signatures: union_signatures.to_vec(),
-        })));
-        s.set_target(SignatureId::NIL);
-        s.set_mapper(MapperId::NIL);
+        result.set_composite(CompositeSignature::new(&self.heap, true, union_signatures));
+        result.set_target(SignatureId::NIL);
+        result.set_mapper(MapperId::NIL);
         result
     }
 
@@ -125,11 +121,7 @@ impl Checker {
                 // This signature has already has a contextual inference performed and cached on it
                 return;
             }
-            let context_type_parameters = context.type_parameters();
-            let origin = self.share_type_parameters_origin(context);
-            let s = sig;
-            s.set_type_parameters(context_type_parameters);
-            s.type_parameters_origin = origin;
+            sig.set_type_parameters(context.type_parameters());
         }
         let context_this_parameter = context.this_parameter();
         if context_this_parameter.is_some() {

@@ -295,17 +295,15 @@ impl Checker {
                             }
                         }
                     }
-                    // PORT: Go `core.Concatenate` returns a new slice whenever
-                    // `uniqueTypeParameters` is not empty (the fresh slice from
-                    // getUniqueTypeParameters itself, or a copy).
                     // An empty append leaves the list as it is, so it makes no
                     // `rare` box.
                     if !unique_type_parameters.is_empty() {
-                        let origin = self.new_type_parameters_origin();
+                        let inferred = self.concat_lists(
+                            self.inference_context(context).inferred_type_parameters(),
+                            self.list(&unique_type_parameters),
+                        );
                         let rare = self.inference_context_mut(context).rare_mut();
-                        rare.inferred_type_parameters_origin = origin;
-                        rare.inferred_type_parameters
-                            .extend(unique_type_parameters.iter().copied());
+                        rare.inferred_type_parameters = inferred;
                     }
                     return self.get_or_create_type_from_signature(instantiated_signature);
                 }
@@ -846,10 +844,7 @@ impl Checker {
                 let spread_type = self.check_expression_ex(e.expression(), check_mode);
                 if self.is_array_like_type(spread_type) {
                     element_types[i] = spread_type;
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::VARIADIC,
-                        ..Default::default()
-                    };
+                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::VARIADIC, Node::NIL);
                 } else if in_destructuring_pattern {
                     // Given the following situation:
                     //    var c: {};
@@ -878,10 +873,7 @@ impl Checker {
                         }
                     }
                     element_types[i] = rest_element_type;
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::REST,
-                        ..Default::default()
-                    };
+                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 } else {
                     element_types[i] = self.check_iterated_type_or_element_type(
                         IterationUse::SPREAD,
@@ -889,30 +881,22 @@ impl Checker {
                         self.undefined_type,
                         e.expression(),
                     );
-                    element_infos[i] = TupleElementInfo {
-                        flags: ElementFlags::REST,
-                        ..Default::default()
-                    };
+                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 }
             } else if self.exact_optional_property_types && is_omitted_expression(e) {
                 has_omitted_expression = true;
                 element_types[i] = self.undefined_or_missing_type;
-                element_infos[i] = TupleElementInfo {
-                    flags: ElementFlags::OPTIONAL,
-                    ..Default::default()
-                };
+                element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::OPTIONAL, Node::NIL);
             } else {
                 let t = self.check_expression_for_mutable_location(e, check_mode);
                 element_types[i] =
                     self.add_optionality_ex(t, true /*isProperty*/, has_omitted_expression);
-                element_infos[i] = TupleElementInfo {
-                    flags: if has_omitted_expression {
-                        ElementFlags::OPTIONAL
-                    } else {
-                        ElementFlags::REQUIRED
-                    },
-                    ..Default::default()
+                let flags = if has_omitted_expression {
+                    ElementFlags::OPTIONAL
+                } else {
+                    ElementFlags::REQUIRED
                 };
+                element_infos[i] = TupleElementInfo::new(&self.heap, flags, Node::NIL);
                 if in_tuple_context
                     && check_mode.intersects(CheckMode::INFERENTIAL)
                     && !check_mode.intersects(CheckMode::SKIP_CONTEXT_SENSITIVE)
@@ -980,7 +964,7 @@ impl Checker {
         }
         let key = CachedTypeKey {
             kind: CachedTypeKind::ARRAY_LITERAL_TYPE,
-            type_id: t.id(),
+            type_id: t,
         };
         if let Some(&cached) = self.cached_types.get(&key) {
             return cached;

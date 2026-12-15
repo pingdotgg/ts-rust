@@ -253,10 +253,9 @@ impl InferenceVisitedMap {
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
 /// handle has nonzero low 32 bits, so it is its own key. A symbol or type
-/// id goes in the high 32 bits with zero low bits: a symbol as its id, a
-/// type as its id with bit 31 set. An id that does not fit (a node with
-/// zero low bits, a nil symbol, or a symbol or type id of 2^31 or more) has
-/// no key, and the entry is stored as an entry with unknown ids
+/// goes in the high 32 bits with zero low bits: a symbol as its handle, a
+/// type as its handle with bit 31 set. One that does not fit (a node with
+/// zero low bits, a nil symbol, or a handle of 2^31 or more) has no key, and the entry is stored as an entry with unknown ids
 /// (`inference_stack_ids`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursionKey(u64);
@@ -290,9 +289,9 @@ impl From<RecursionKey> for Option<RecursionId> {
         } else if high == 0 {
             None
         } else if high & RecursionKey::TYPE_BIT != 0 {
-            Some(RecursionId::Type(TypeId(high & !RecursionKey::TYPE_BIT)))
+            Some(RecursionId::Type(TypeId::of(high & !RecursionKey::TYPE_BIT)))
         } else {
-            Some(RecursionId::Symbol(SymbolId(high)))
+            Some(RecursionId::Symbol(SymbolId::of(high)))
         }
     }
 }
@@ -413,7 +412,7 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
-                entry.steps = prev_entry.steps + u32::from(t >= self.types[prev as usize]);
+                entry.steps = prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
             }
         }
         self.types.push(t);
@@ -610,26 +609,9 @@ impl Checker {
             n.propagation_type = save_propagation_type;
             return;
         }
-        // PORT: the aliases are compared by reference and cloned only when
-        // they name the same symbol.
-        let same_alias = matches!(
-            (&source.alias(), &target.alias()),
-            (sa, ta) if sa.symbol() == ta.symbol()
-        );
-        if same_alias {
-            let (sa_empty, ta_empty) = (
-                source
-                    .alias()
-                    .unwrap()
-                    .type_arguments
-                    .is_empty(),
-                target
-                    .alias()
-                    .unwrap()
-                    .type_arguments
-                    .is_empty(),
-            );
-            if !sa_empty || !ta_empty {
+        let (sa, ta) = (source.alias(), target.alias());
+        if sa.is_some() && ta.is_some() && sa.symbol() == ta.symbol() {
+            if !sa.type_arguments().is_empty() || !ta.type_arguments().is_empty() {
                 // ts#64553 (Go N' inference.go:84)
                 self.invoke_once(n, source, target, Checker::infer_from_alias_type_arguments);
             }
@@ -981,40 +963,40 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        let sa = source.alias().unwrap();
-        let ta = target.alias().unwrap();
+        let symbol = source.alias().symbol();
+        let source_arguments = source.alias().type_arguments();
+        let target_arguments = target.alias().type_arguments();
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
-        let params_len = self.type_alias_links.get(sa.symbol).type_parameters.len();
-        let node_is_in_js_file = is_in_js_file(sa.symbol.value_declaration());
+        let params = self.type_alias_links.get(symbol).type_parameters;
+        let node_is_in_js_file = is_in_js_file(symbol.value_declaration());
         // PERF: when no argument is missing and the alias is not in a
         // JS file, Go fillMissingTypeArguments returns its input and
         // getMinTypeArgumentCount only reads declarations, so the
         // argument lists are read in place, without the copies.
-        if params_len != 0
+        if !params.is_empty()
             && !node_is_in_js_file
-            && sa.type_arguments.len() >= params_len
-            && ta.type_arguments.len() >= params_len
+            && source_arguments.len() >= params.len()
+            && target_arguments.len() >= params.len()
         {
-            let variances = self.get_alias_variances(sa.symbol);
-            self.infer_from_type_arguments(n, &sa.type_arguments, &ta.type_arguments, &variances);
+            let variances = self.get_alias_variances(symbol);
+            self.infer_from_type_arguments(n, &source_arguments, &target_arguments, &variances);
             return;
         }
-        let params = self.type_alias_links.get(sa.symbol).type_parameters.clone();
         let min_params = self.get_min_type_argument_count(&params);
         let source_types = self.fill_missing_type_arguments(
-            &sa.type_arguments,
+            &source_arguments,
             &params,
             min_params,
             node_is_in_js_file,
         );
         let target_types = self.fill_missing_type_arguments(
-            &ta.type_arguments,
+            &target_arguments,
             &params,
             min_params,
             node_is_in_js_file,
         );
-        let variances = self.get_alias_variances(sa.symbol);
+        let variances = self.get_alias_variances(symbol);
         self.infer_from_type_arguments(n, &source_types, &target_types, &variances);
     }
 
@@ -1292,7 +1274,7 @@ impl Checker {
         max_depth: i32,
     ) -> bool {
         let mut count: i32 = 0;
-        let mut last_type_id = TypeId(0);
+        let mut last_type_id = 0;
         for (i, &t) in stack.types.iter().enumerate() {
             let matching = match stack.entry_matches(i, key) {
                 Some(matching) => matching,
@@ -1301,13 +1283,13 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                if t >= last_type_id {
+                if t.id() >= last_type_id {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last_type_id = t;
+                last_type_id = t.id();
             }
         }
         false
@@ -1532,11 +1514,9 @@ impl Checker {
     // Go: checker/inference.go:434 getTypeDepth
     pub fn get_type_depth(&mut self, t: TypeId, max_depth: i32) -> i32 {
         if max_depth != 0 {
-            if let Some(alias) = t
-                .alias()
-                .filter(|alias| !alias.type_arguments.is_empty())
-            {
-                return self.get_type_list_depth(&alias.type_arguments, max_depth - 1) + 1;
+            let alias_arguments = t.alias().type_arguments();
+            if !alias_arguments.is_empty() {
+                return self.get_type_list_depth(&alias_arguments, max_depth - 1) + 1;
             }
             if t.object_flags().intersects(ObjectFlags::REFERENCE) {
                 let type_arguments = self.get_type_arguments(t);
@@ -1770,7 +1750,7 @@ impl Checker {
         &mut self,
         n: &mut InferenceState,
         source: TypeId,
-        target: &TemplateLiteralType,
+        target: TypeId,
     ) {
         let comparer = self.compare_types_assignable.clone();
         let matches = self.infer_types_from_template_literal_type(
@@ -1778,14 +1758,14 @@ impl Checker {
             target,
             &mut |c: &mut Checker, s: TypeId, t: TypeId, r: bool| comparer(c, s, t, r),
         );
-        let types = target.types.clone();
+        let types = target.types();
         // When the target template literal contains only placeholders (meaning that inference is intended to extract
         // single characters and remainder strings) and inference fails to produce matches, we want to infer 'never' for
         // each placeholder such that instantiation with the inferred value(s) produces 'never', a type for which an
         // assignment check will fail. If we make no inferences, we'll likely end up with the constraint 'string' which,
         // upon instantiation, would collapse all the placeholders to just 'string', and an assignment check might
         // succeed. That would be a pointless and confusing outcome.
-        if !matches.is_empty() || target.texts.iter().all(|s| s.is_empty()) {
+        if !matches.is_empty() || target.texts().iter().all(|s| s.is_empty()) {
             'outer: for (i, &target) in types.iter().enumerate() {
                 let source = if !matches.is_empty() {
                     matches[i]
@@ -1916,13 +1896,13 @@ impl Checker {
                                     } else if left_flags.intersects(TypeFlags::UNDEFINED) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::UNDEFINED)
-                                        && right.as_intrinsic_type().intrinsic_name() == str
+                                        && right.as_intrinsic_type().name() == str
                                     {
                                         right
                                     } else if left_flags.intersects(TypeFlags::NULL) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::NULL)
-                                        && right.as_intrinsic_type().intrinsic_name() == str
+                                        && right.as_intrinsic_type().name() == str
                                     {
                                         right
                                     } else {
@@ -2040,14 +2020,14 @@ impl Checker {
                 // PERF: Go reads the element infos in place; the port reads
                 // their flags through `target_element_flags`, not a copy.
                 let target_element_flags =
-                    |c: &Checker, i: usize| target.target_tuple_type().element_infos()[i].flags;
+                    |c: &Checker, i: usize| target.target_tuple_type().element_infos()[i].flags();
                 // When source and target are tuple types with the same structure (fixed, variadic, and rest are matched
                 // to the same kind in each position), simply infer between the element types.
                 if self.is_tuple_type(source)
                     && self.is_tuple_type_structure_matching(source, target)
                 {
                     for i in 0..target_arity as usize {
-                        let s = self.type_arguments_of(source)[i];
+                        let s = self.get_type_arguments(source)[i];
                         self.infer_from_types(n, s, element_types[i]);
                     }
                     return;
@@ -2077,17 +2057,17 @@ impl Checker {
                 }
                 // Infer between starting fixed elements.
                 for i in 0..start_length as usize {
-                    let s = self.type_arguments_of(source)[i];
+                    let s = self.get_type_arguments(source)[i];
                     self.infer_from_types(n, s, element_types[i]);
                 }
                 if !self.is_tuple_type(source)
                     || source_arity - start_length - end_length == 1
                         && source.target_tuple_type().element_infos()[start_length as usize]
-                            .flags
+                            .flags()
                             .intersects(ElementFlags::REST)
                 {
                     // Single rest element remains in source, infer from that to every element in target
-                    let rest_type = self.type_arguments_of(source)[start_length as usize];
+                    let rest_type = self.get_type_arguments(source)[start_length as usize];
                     for i in start_length..target_arity - end_length {
                         let mut t = rest_type;
                         if target_element_flags(self, i as usize).intersects(ElementFlags::VARIADIC)
@@ -2253,7 +2233,7 @@ impl Checker {
                 }
                 // Infer between ending fixed elements
                 for i in 0..end_length {
-                    let s = self.type_arguments_of(source)[(source_arity - i - 1) as usize];
+                    let s = self.get_type_arguments(source)[(source_arity - i - 1) as usize];
                     self.infer_from_types(n, s, element_types[(target_arity - i - 1) as usize]);
                 }
                 return;

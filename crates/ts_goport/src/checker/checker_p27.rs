@@ -486,25 +486,15 @@ impl Checker {
     // (b) are non distributive, have a check type that is unaffected by instantiation, or have a non-union check
     // type. Note that recursion is possible only through aliased conditional types, so we only increment the tail
     // recursion counter for those.
-    // PORT: Go returns `(nil, nil)` for no root; here `(None, MapperId::NIL)`.
     // Go: checker/checker.go:25022 getTailRecursionRoot
     pub fn get_tail_recursion_root(
         &mut self,
         new_type: TypeId,
         new_mapper: MapperId,
-    ) -> (Option<Rc<RefCell<ConditionalRoot>>>, MapperId) {
+    ) -> (ConditionalRootId, MapperId) {
         if new_type.flags().intersects(TypeFlags::CONDITIONAL) && new_mapper.is_some() {
             let new_root = new_type.as_conditional_type().root();
-            // PORT: the shared list clone copies no elements, and the new
-            // mapper keeps it as its sources.
-            let (outer_type_parameters, is_distributive, root_check_type) = {
-                let r = new_root;
-                (
-                    r.outer_type_parameters(),
-                    r.is_distributive(),
-                    r.check_type(),
-                )
-            };
+            let outer_type_parameters = new_root.outer_type_parameters();
             if !outer_type_parameters.is_empty() {
                 let conditional_mapper = new_type.as_conditional_type().mapper();
                 let type_param_mapper = self.combine_type_mappers(conditional_mapper, new_mapper);
@@ -513,23 +503,24 @@ impl Checker {
                 for &t in &outer_type_parameters {
                     type_arguments.push(self.mapper_map(type_param_mapper, t));
                 }
+                let type_arguments = self.list(&type_arguments);
                 let new_root_mapper =
-                    self.new_type_mapper_shared(outer_type_parameters, type_arguments.into());
+                    self.new_type_mapper_shared(outer_type_parameters, type_arguments);
                 let mut new_check_type = TypeId::NIL;
-                if is_distributive {
-                    new_check_type = self.get_mapped_type(root_check_type, new_root_mapper);
+                if new_root.is_distributive() {
+                    new_check_type = self.get_mapped_type(new_root.check_type(), new_root_mapper);
                 }
                 if new_check_type.is_nil()
-                    || new_check_type == root_check_type
+                    || new_check_type == new_root.check_type()
                     || !new_check_type
                         .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
-                    return (Some(new_root), new_root_mapper);
+                    return (new_root, new_root_mapper);
                 }
             }
         }
-        (None, MapperId::NIL)
+        (ConditionalRootId::NIL, MapperId::NIL)
     }
 
     // Go: checker/checker.go:25041 isSimpleTupleType
@@ -662,7 +653,7 @@ impl Checker {
         if t.as_conditional_type().resolved_true_type().is_nil() {
             let (true_type_node, mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().node.true_type(), d.mapper())
+                (d.root().node().true_type(), d.mapper())
             };
             let true_type = self.get_type_from_type_node(true_type_node);
             let resolved = self.instantiate_type(true_type, mapper);
@@ -680,7 +671,7 @@ impl Checker {
         {
             let (false_type_node, mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().node.false_type(), d.mapper())
+                (d.root().node().false_type(), d.mapper())
             };
             let false_type = self.get_type_from_type_node(false_type_node);
             let resolved = self.instantiate_type(false_type, mapper);
@@ -698,7 +689,7 @@ impl Checker {
         {
             let (true_type_node, combined_mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().node.true_type(), d.combined_mapper())
+                (d.root().node().true_type(), d.combined_mapper())
             };
             let resolved = if combined_mapper.is_some() {
                 let true_type = self.get_type_from_type_node(true_type_node);
@@ -1153,14 +1144,14 @@ impl Checker {
         no_reductions: bool,
     ) -> TypeId {
         let length = self.get_type_reference_arity(t) - end_skip_count;
-        let element_infos: Vec<TupleElementInfo> = t.target_tuple_type().element_infos();
+        let element_infos = t.target_tuple_type().element_infos();
         if index < length {
             let type_arguments = self.get_type_arguments(t);
             let mut element_types: Vec<TypeId> = Vec::new();
             for i in index..length {
                 let mut e = type_arguments[i as usize];
                 if element_infos[i as usize]
-                    .flags
+                    .flags()
                     .intersects(ElementFlags::VARIADIC)
                 {
                     let number_type = self.number_type;

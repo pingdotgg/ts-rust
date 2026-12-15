@@ -478,7 +478,6 @@ impl DeclarationTransformer {
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
                 let export_equals = {
-                    let symbols = crate::program::bound_symbols();
                     node.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
                 };
                 if export_equals.is_some() {

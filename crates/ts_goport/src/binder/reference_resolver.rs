@@ -323,7 +323,6 @@ impl ReferenceResolver {
             // We should only get the declaration of an alias if there isn't a local value
             // declaration for the symbol
             if is_non_local_alias(
-                c.symbol_arena(),
                 symbol,
                 SymbolFlags::VALUE, /*excludes*/
             ) && !self.is_type_only_alias_declaration(c, symbol)

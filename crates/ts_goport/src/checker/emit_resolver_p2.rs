@@ -711,7 +711,7 @@ impl EmitResolver {
                 // PORT: Go collects `maps.Values` of a Go map, whose order is random. This
                 // uses the symbol table's own order.
                 let members = c.get_members_of_symbol(sym);
-                let sibling_symbols = members.values();
+                let sibling_symbols: Vec<SymbolId> = members.values().collect();
                 instance_infos =
                     c.get_index_infos_of_index_symbol(instance_index_symbol, &sibling_symbols);
             }

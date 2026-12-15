@@ -837,6 +837,36 @@ impl TypeAliasId {
     }
 }
 
+impl TypePredicateId {
+    /// Go `&TypePredicate{..}`.
+    #[must_use]
+    pub fn new(
+        heap: &Bump,
+        kind: TypePredicateKind,
+        parameter_index: i32,
+        parameter_name: impl Into<Name>,
+        t: TypeId,
+    ) -> Self {
+        let predicate = Self::alloc(heap);
+        predicate.set_kind(kind);
+        predicate.set_parameter_index(parameter_index);
+        predicate.set_parameter_name(parameter_name.into());
+        predicate.set_type(t);
+        predicate
+    }
+}
+
+impl CompositeSignature {
+    /// Go `&CompositeSignature{..}`.
+    #[must_use]
+    pub fn new(heap: &Bump, is_union: bool, signatures: &[SignatureId]) -> Self {
+        let composite = Self::alloc(heap);
+        composite.set_is_union(is_union);
+        composite.set_signatures(List::new(heap, signatures));
+        composite
+    }
+}
+
 impl TupleElementInfo {
     #[must_use]
     pub fn new(heap: &Bump, flags: ElementFlags, labeled_declaration: Node) -> Self {

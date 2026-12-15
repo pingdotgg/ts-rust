@@ -51,7 +51,7 @@ impl Checker {
                 // symbolsToArray will check whether the key is a reserved name and
                 // it will not copy symbol with reserved name to the array
                 if symbols.get(&id).is_nil() {
-                    (&c.heap).set(heap, id, symbol);
+                    symbols.set(&c.heap, id, symbol);
                 }
             }
         };
@@ -331,7 +331,7 @@ impl Checker {
                 if props.get(&name).is_nil() {
                     let prop = self.create_union_or_intersection_property(
                         union_type,
-                        TableKey::Name(&name),
+                        TableKey::Name(name),
                         false, /*skipObjectFunctionPropertyAugment*/
                     );
                     // May be undefined if the property is private
@@ -341,7 +341,7 @@ impl Checker {
                 }
             }
         }
-        props.values()
+        props.values().collect()
     }
 
     // Go: checker/services.go:231 IsUnknownSymbol

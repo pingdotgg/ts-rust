@@ -253,9 +253,7 @@ impl Binder {
             );
             exports.set(&self.heap, INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION, assignment_symbol);
         }
-        assignment_symbol
-            .declarations()
-            .push(node);
+        assignment_symbol.set_declarations(assignment_symbol.declarations().push(&self.heap, node));
     }
 
     // Go: binder/binder.go:1018 bindModuleExportsAssignment

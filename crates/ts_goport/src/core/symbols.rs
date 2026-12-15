@@ -21,6 +21,17 @@ pub struct Name(pub(crate) Atom);
 
 scalar_newtype!(Name: Atom;);
 
+impl goport_cell::list::Word for Name {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.id()
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self::from_id(bits)
+    }
+}
+
 impl Name {
     /// Go `""`.
     pub const EMPTY: Self = Self(Atom::EMPTY);

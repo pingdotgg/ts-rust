@@ -554,11 +554,6 @@ impl Checker {
                 ))
         {
             source_file = get_source_file_for_resolved_module(resolved_module.unwrap());
-            // PORT: an autoimport alias resolver reads and binds the file
-            // now; the checker's arena then adds its symbols.
-            if source_file.is_some() {
-                crate::program::catch_up_alias_resolver_checker(&self.heap);
-            }
         }
 
         if source_file.is_some() {
@@ -1288,7 +1283,7 @@ impl Checker {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
             for (sym, global) in self.globals.iter() {
-                if is_ambient_module_symbol_name(sym) {
+                if is_ambient_module_symbol_name(&sym) {
                     self.ambient_modules.push(global);
                     seen.insert(global);
                 }

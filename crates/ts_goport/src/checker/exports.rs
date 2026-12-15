@@ -460,7 +460,7 @@ impl Checker {
     }
 
     // Go: checker/exports.go:316 GetBaseTypes
-    pub fn get_base_types_exported(&mut self, t: TypeId) -> Vec<TypeId> {
+    pub fn get_base_types_exported(&mut self, t: TypeId) -> List<TypeId> {
         self.get_base_types(t)
     }
 

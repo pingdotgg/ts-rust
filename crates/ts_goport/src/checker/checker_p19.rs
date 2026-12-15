@@ -837,8 +837,8 @@ impl Checker {
                 let d = t.as_conditional_type();
                 let root = d.root();
                 (
-                    root.is_distributive,
-                    root.check_type,
+                    root.is_distributive(),
+                    root.check_type(),
                     d.check_type(),
                     d.mapper(),
                 )

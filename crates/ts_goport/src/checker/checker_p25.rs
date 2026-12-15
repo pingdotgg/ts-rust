@@ -565,7 +565,7 @@ impl Checker {
         let mut new_element_types: Vec<TypeId> = vec![TypeId::NIL; element_types.len()];
         let mut new_element_infos = element_infos.clone();
         for (i, &e) in element_types.iter().enumerate() {
-            let flags = element_infos[i].flags;
+            let flags = element_infos[i].flags();
             let mapped: TypeId;
             if (i as i32) < fixed_length {
                 let key = self.get_string_literal_type(&i.to_string());
@@ -591,11 +591,11 @@ impl Checker {
             }
             if modifiers.intersects(MappedTypeModifiers::INCLUDE_OPTIONAL) {
                 if flags.intersects(ElementFlags::REQUIRED) {
-                    new_element_infos[i].flags = ElementFlags::OPTIONAL;
+                    new_element_infos[i].set_flags(ElementFlags::OPTIONAL);
                 }
             } else if modifiers.intersects(MappedTypeModifiers::EXCLUDE_OPTIONAL) {
                 if flags.intersects(ElementFlags::OPTIONAL) {
-                    new_element_infos[i].flags = ElementFlags::REQUIRED;
+                    new_element_infos[i].set_flags(ElementFlags::REQUIRED);
                 }
             }
             new_element_types[i] = mapped;

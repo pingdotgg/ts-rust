@@ -99,7 +99,7 @@ pub struct EnumLiteralKey {
 // NaN cannot match in Go; Go callers keep NaN out of these keys.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LiteralValueKey {
-    String(String),
+    String(Name),
     Number(NumberKey),
     Bool(bool),
     PseudoBigInt(PseudoBigIntKey),
@@ -108,7 +108,7 @@ pub enum LiteralValueKey {
 impl From<&LiteralValue> for LiteralValueKey {
     fn from(v: &LiteralValue) -> Self {
         match v {
-            LiteralValue::String(s) => LiteralValueKey::String(s.clone()),
+            LiteralValue::String(s) => LiteralValueKey::String(*s),
             LiteralValue::Number(n) => LiteralValueKey::Number(NumberKey::from(Number(n.0))),
             LiteralValue::Bool(b) => LiteralValueKey::Bool(*b),
             LiteralValue::PseudoBigInt(p) => {
@@ -2037,7 +2037,7 @@ impl Checker {
             "symbol",
             "undefined",
         ]
-        .iter()
+        .into_iter()
         .map(|s| c.get_string_literal_type(s))
         .collect();
         c.typeof_type = c.get_union_type(&typeof_types);

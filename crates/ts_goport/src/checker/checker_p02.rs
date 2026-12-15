@@ -209,12 +209,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1238 GetTypeAliasTypeParameters
-    pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> Vec<TypeId> {
+    pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> List<TypeId> {
         if !symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
-        self.type_alias_links.get(symbol).type_parameters.clone()
+        self.type_alias_links.get(symbol).type_parameters
     }
 
     // Go: checker/checker.go:1246 getGlobalType
@@ -1515,7 +1515,7 @@ impl Checker {
         let mut candidates = if memo.is_some() {
             Vec::new()
         } else {
-            symbols.values()
+            symbols.values().collect()
         };
         let table_len = candidates.len();
         if meaning.intersects(SymbolFlags::GLOBAL_LOOKUP) {

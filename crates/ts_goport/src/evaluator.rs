@@ -173,11 +173,11 @@ fn evaluate_expression(
                 }
             }
             let (mut left_str, left_is_str) = match &left.value {
-                Some(LiteralValue::String(s)) => (s.clone(), true),
+                Some(LiteralValue::String(s)) => (s.to_string(), true),
                 _ => (String::new(), false),
             };
             let (mut right_str, right_is_str) = match &right.value {
-                Some(LiteralValue::String(s)) => (s.clone(), true),
+                Some(LiteralValue::String(s)) => (s.to_string(), true),
                 _ => (String::new(), false),
             };
             if (left_is_str || left_is_num)
@@ -194,7 +194,7 @@ fn evaluate_expression(
                 // form of the joined Go string (see
                 // `scanner_util::GO_STRING_MARKER`).
                 return new_result(
-                    Some(LiteralValue::String(go_value_owned(left_str + &right_str))),
+                    Some(LiteralValue::String(go_value_owned(left_str + &right_str).into())),
                     is_syntactically_string,
                     resolved_other_files,
                     has_external_references,
@@ -203,7 +203,7 @@ fn evaluate_expression(
         }
         SyntaxKind::StringLiteral | SyntaxKind::NoSubstitutionTemplateLiteral => {
             return new_result(
-                Some(LiteralValue::String(expr.text().to_string())),
+                Some(LiteralValue::String(expr.text().into())),
                 true, /*isSyntacticallyString*/
                 false,
                 false,
@@ -261,7 +261,7 @@ fn evaluate_template_expression(
     }
     // PORT: see the `+` case in `evaluate`.
     new_result(
-        Some(LiteralValue::String(go_value_owned(sb))),
+        Some(LiteralValue::String(go_value_owned(sb).into())),
         true,
         resolved_other_files,
         has_external_references,
@@ -273,7 +273,7 @@ fn evaluate_template_expression(
 // Go: evaluator/evaluator.go:142 AnyToString
 pub fn any_to_string(v: &LiteralValue) -> String {
     match v {
-        LiteralValue::String(v) => v.clone(),
+        LiteralValue::String(v) => v.to_string(),
         LiteralValue::Number(v) => v.to_string(),
         LiteralValue::Bool(v) => if *v { "true" } else { "false" }.to_string(),
         LiteralValue::PseudoBigInt(v) => v.to_string(),

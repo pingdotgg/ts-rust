@@ -1195,7 +1195,7 @@ impl Checker {
             let element_types = self.get_element_types(t);
             for (i, s) in element_types.into_iter().enumerate() {
                 if t.target_tuple_type().element_infos()[i]
-                    .flags
+                    .flags()
                     .intersects(ElementFlags::VARIADIC)
                     && self.is_const_type_variable(s, depth)
                 {

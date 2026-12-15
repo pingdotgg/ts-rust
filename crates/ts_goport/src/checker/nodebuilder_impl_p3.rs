@@ -1608,7 +1608,7 @@ impl Checker {
         if nb_ctx(b, |c| {
             c.flags
                 .intersects(NodeBuilderFlags::GENERATE_NAMES_FOR_SHADOWED_TYPE_PARAMS)
-        }) && root.is_distributive
+        }) && root.is_distributive()
             && !check_type
                 .flags()
                 .intersects(TypeFlags::TYPE_PARAMETER)
@@ -1623,10 +1623,10 @@ impl Checker {
             let (root_check_type, root_extends_type, root_node, root_infer_type_parameters) = {
                 let r = root;
                 (
-                    r.check_type,
-                    r.extends_type,
-                    r.node,
-                    r.infer_type_parameters.clone(),
+                    r.check_type(),
+                    r.extends_type(),
+                    r.node(),
+                    r.infer_type_parameters(),
                 )
             };
             let new_mapper = self.prepend_type_mapping(root_check_type, new_param, mapper);
@@ -1681,7 +1681,7 @@ impl Checker {
             );
         }
         let save_infer_type_parameters = nb_ctx(b, |c| c.infer_type_parameters.clone());
-        let root_infer_type_parameters = root.infer_type_parameters.clone();
+        let root_infer_type_parameters = root.infer_type_parameters();
         nb_ctx_mut(b, |c| c.infer_type_parameters = root_infer_type_parameters);
         let extends_type_node = self.type_to_type_node(b, extends_type);
         nb_ctx_mut(b, |c| c.infer_type_parameters = save_infer_type_parameters);

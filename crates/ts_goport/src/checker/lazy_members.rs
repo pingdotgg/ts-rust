@@ -235,7 +235,7 @@ impl Checker {
         // One exact-size allocation: the arguments, then `t` as the `this`
         // argument when only that one is missing.
         let type_arguments = {
-            let type_arguments = self.type_arguments_of(t);
+            let type_arguments = self.get_type_arguments(t);
             let pad = type_arguments.len() == type_parameters.len().wrapping_sub(1);
             let mut padded = Vec::with_capacity(type_arguments.len() + usize::from(pad));
             padded.extend_from_slice(&type_arguments);
@@ -358,7 +358,7 @@ impl Checker {
             Checker::instantiate_index_info,
         );
         let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
-        let source_base_types = self.get_base_types_shared(source);
+        let source_base_types = self.get_base_types(source);
         let mut base_types: Vec<TypeId> = Vec::with_capacity(source_base_types.len());
         for base_type in source_base_types {
             let mut instantiated_base_type = base_type;

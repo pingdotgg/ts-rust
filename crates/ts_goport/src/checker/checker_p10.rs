@@ -466,21 +466,12 @@ impl Checker {
     ) -> bool {
         for &sig in signatures {
             let composite = sig.composite();
-            match composite {
-                Some(composite) => {
-                    if composite.is_union {
-                        for &s in &composite.signatures {
-                            if f(self, s) {
-                                return true;
-                            }
-                        }
-                    }
+            if composite.is_nil() {
+                if f(self, sig) {
+                    return true;
                 }
-                CompositeSignature::NIL => {
-                    if f(self, sig) {
-                        return true;
-                    }
-                }
+            } else if composite.is_union() && composite.signatures().into_iter().any(|s| f(self, s)) {
+                return true;
             }
         }
         false
@@ -1069,20 +1060,17 @@ impl Checker {
                         s.arg_check_mode |= CheckMode::SKIP_GENERIC_FUNCTIONS;
                     }
                 }
-                let mut inferred_type_parameters: Vec<TypeId> = Vec::new();
-                let mut inferred_type_parameters_origin = 0;
+                let mut inferred_type_parameters = List::NIL;
                 if inference_context.is_some() {
                     let context = self.inference_context(inference_context);
-                    inferred_type_parameters = context.inferred_type_parameters().to_vec();
-                    inferred_type_parameters_origin = context.inferred_type_parameters_origin();
+                    inferred_type_parameters = context.inferred_type_parameters();
                 }
                 let candidate_declaration = candidate.declaration();
                 check_candidate = self.get_signature_instantiation(
                     candidate,
                     &type_argument_types,
                     is_in_js_file(candidate_declaration),
-                    &inferred_type_parameters,
-                    inferred_type_parameters_origin,
+                    inferred_type_parameters,
                 );
                 // If the original signature has a generic rest type, instantiation may produce a
                 // signature with different arity and we need to perform another arity check.
@@ -1127,15 +1115,13 @@ impl Checker {
                         inference_context,
                     );
                     let context = self.inference_context(inference_context);
-                    let inferred_type_parameters = context.inferred_type_parameters().to_vec();
-                    let inferred_type_parameters_origin = context.inferred_type_parameters_origin();
+                    let inferred_type_parameters = context.inferred_type_parameters();
                     let candidate_declaration = candidate.declaration();
                     check_candidate = self.get_signature_instantiation(
                         candidate,
                         &type_argument_types,
                         is_in_js_file(candidate_declaration),
-                        &inferred_type_parameters,
-                        inferred_type_parameters_origin,
+                        inferred_type_parameters,
                     );
                     // If the original signature has a generic rest type, instantiation may produce a
                     // signature with different arity and we need to perform another arity check.
