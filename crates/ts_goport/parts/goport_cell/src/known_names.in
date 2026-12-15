@@ -20,4 +20,5 @@
     "this",
     "module.exports",
     "length",
+    "await",
 ]

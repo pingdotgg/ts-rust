@@ -158,6 +158,12 @@ impl NodeFactory {
         add(&self.text_count, 1);
     }
 
+    /// `new_identifier` of an interned text.
+    pub fn new_identifier_of(&self, text: Name) -> Node {
+        self.count_text();
+        self.make(SyntaxKind::Identifier, &[text.id()])
+    }
+
     /// The word of a new text.
     pub(super) fn text(&self, text: &str) -> u32 {
         self.with_heap(|heap| heap.str(text)).bits()

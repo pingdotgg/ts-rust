@@ -1690,7 +1690,7 @@ impl<'a> Parser<'a> {
         } else {
             let range = self.skip_range_trivia(name.loc());
             self.parse_error_at_range(range, diag::Identifier_expected, args![]);
-            identifier_name = self.new_identifier("");
+            identifier_name = self.new_identifier(Name::EMPTY);
             self.finish_node(identifier_name, name.pos());
         }
         let node = self

@@ -12,7 +12,9 @@
 
 use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::prelude::*;
+use goport_cell::window::{self, WINDOW};
 
+use super::names::{FIRST, NameCache, WORD_MASKS, first};
 use super::regexp::{RegExpParser, RegularExpressionFlags, char_code_to_reg_exp_flag};
 
 // Go: scanner/scanner.go:21 identifierVariant (ts#63996)
@@ -519,8 +521,10 @@ pub struct ScannerState<'a> {
     pub token_start: i32,
     /// Kind of current token
     pub token: SyntaxKind,
-    /// Parsed value of current token
-    pub token_value: &'a str,
+    /// Parsed value of current token, when `token_name` is empty
+    pub(crate) token_value: &'a str,
+    /// The value of an identifier or a keyword of `scan_short`.
+    pub(crate) token_name: Name,
     /// Flags for current token
     pub token_flags: TokenFlags,
     pub comment_directives_len: usize,
@@ -536,6 +540,7 @@ impl Default for ScannerState<'_> {
             token_start: 0,
             token: SyntaxKind::Unknown,
             token_value: "",
+            token_name: Name::EMPTY,
             token_flags: TokenFlags::NONE,
             comment_directives_len: 0,
             skip_js_doc_leading_asterisks: 0,
@@ -573,6 +578,9 @@ pub struct Scanner<'a> {
     /// text is its own value form, so a string token value needs no
     /// `go_value` scan. `set_text` makes it false.
     pub(crate) text_has_no_go_string_marker: bool,
+
+    /// The scanner of a parser gives names to identifiers.
+    pub names: Option<Box<NameCache>>,
 }
 
 // Go: scanner/scanner.go:225 defaultScanner
@@ -593,6 +601,7 @@ pub(crate) fn default_scanner<'a>() -> Scanner<'a> {
         hex_digit_cache: FxHashMap::default(),
         comment_directives: Vec::new(),
         text_has_no_go_string_marker: false,
+        names: None,
     }
 }
 
@@ -660,7 +669,21 @@ impl<'a> Scanner<'a> {
 
     // Go: scanner/scanner.go:280 TokenValue
     pub fn token_value(&self) -> &'a str {
-        self.scanner_state.token_value
+        if self.scanner_state.token_name.is_empty() {
+            self.scanner_state.token_value
+        } else {
+            self.scanner_state.token_name.as_str()
+        }
+    }
+
+    /// The interned `token_value`.
+    #[inline]
+    pub fn token_value_name(&self) -> Name {
+        if self.scanner_state.token_name.is_empty() {
+            Name::from(self.scanner_state.token_value)
+        } else {
+            self.scanner_state.token_name
+        }
     }
 
     /// Go `s.text[start:end]` as a token value. A slice of the text needs
@@ -671,9 +694,15 @@ impl<'a> Scanner<'a> {
     }
 
     /// Go `s.tokenValue = value`.
+    pub(crate) fn put_token_value(&mut self, value: &'a str) {
+        self.scanner_state.token_value = value;
+        self.scanner_state.token_name = Name::EMPTY;
+    }
+
+    /// `put_token_value` of a text that is not part of the scanned text.
     // PORT: interns the value; see `intern_token_value`.
     pub(crate) fn set_token_value(&mut self, value: &str) {
-        self.scanner_state.token_value = intern_token_value(value);
+        self.put_token_value(intern_token_value(value));
     }
 
     // Go: scanner/scanner.go:284 TokenRange
@@ -710,7 +739,7 @@ impl<'a> Scanner<'a> {
     pub fn reset_token_state(&mut self, pos: i32) {
         self.reset_pos(pos);
         self.scanner_state.token = SyntaxKind::Unknown;
-        self.scanner_state.token_value = "";
+        self.put_token_value("");
         self.scanner_state.token_flags = TokenFlags::NONE;
     }
 
@@ -993,9 +1022,91 @@ impl<'a> Scanner<'a> {
     }
 
     // Go: scanner/scanner.go:477 Scan
+    #[inline(always)]
     pub fn scan(&mut self) -> SyntaxKind {
         self.scanner_state.full_start_pos = self.scanner_state.pos;
         self.scanner_state.token_flags = TokenFlags::NONE;
+        if let Some(token) = self.scan_short() {
+            return token;
+        }
+        self.scan_any()
+    }
+
+    /// `scan` of a parser for the most frequent tokens: a name (also a
+    /// keyword) or a single byte, after one blank, or a line break and the
+    /// blanks after it. `None`: `scan_any` reads the token.
+    #[inline(always)]
+    fn scan_short(&mut self) -> Option<SyntaxKind> {
+        let names = self.names.as_deref_mut()?;
+        let bytes = self.text.as_bytes();
+        let mut start = usize::try_from(self.scanner_state.pos).ok()?;
+        let mut byte = *bytes.get(start)?;
+        if byte == b'\n' || byte == b'\r' {
+            self.scanner_state.token_flags = TokenFlags::PRECEDING_LINE_BREAK;
+            start = window::skip_blanks(bytes, start + 1);
+            byte = *bytes.get(start)?;
+        } else {
+            // PERF: an add, no branch: one blank or none is as good as random.
+            start += usize::from(byte == b' ');
+            byte = *bytes.get(start)?;
+        }
+        let kind = FIRST[usize::from(byte)];
+        if kind == first::NAME {
+            let word = window::read(bytes, start)?;
+            let len = window::name_len(word);
+            if len == WINDOW {
+                return self.scan_long_name(start);
+            }
+            // Go: `ch < utf8.RuneSelf && ch != '\\'`.
+            let next = bytes.get(start + len)?;
+            if *next >= 0x80 || *next == b'\\' {
+                return None;
+            }
+            let (lo, hi) = WORD_MASKS[len];
+            let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
+            let name = names.short(lo, hi, || &self.text[start..start + len]);
+            self.scanner_state.token_start = start as i32;
+            self.scanner_state.pos = (start + len) as i32;
+            self.scanner_state.token = name.kind;
+            self.scanner_state.token_name = name.name;
+            return Some(name.kind);
+        }
+        if kind == first::OTHER {
+            self.scanner_state.pos = start as i32;
+            return None;
+        }
+        self.scanner_state.token_start = start as i32;
+        self.scanner_state.pos = start as i32 + 1;
+        self.scanner_state.token = SyntaxKind(u16::from(kind));
+        Some(self.scanner_state.token)
+    }
+
+    /// `scan_short` for a name whose first 16 bytes are at `start`.
+    #[inline(never)]
+    fn scan_long_name(&mut self, start: usize) -> Option<SyntaxKind> {
+        let bytes = self.text.as_bytes();
+        let mut end = start + WINDOW;
+        loop {
+            // The end of the text is near: `scan_any`.
+            let len = window::name_len(window::read(bytes, end)?);
+            end += len;
+            if len < WINDOW {
+                break;
+            }
+        }
+        if bytes[end] >= 0x80 || bytes[end] == b'\\' {
+            return None;
+        }
+        self.scanner_state.token_name = self.names.as_deref_mut()?.long(&self.text[start..end]);
+        self.scanner_state.token_start = start as i32;
+        self.scanner_state.pos = end as i32;
+        self.scanner_state.token = SyntaxKind::Identifier;
+        Some(SyntaxKind::Identifier)
+    }
+
+    /// `scan` from `pos` on: every token, also after the blanks that
+    /// `scan_short` read.
+    fn scan_any(&mut self) -> SyntaxKind {
         // PORT: label for `continue` through the `'sw` block.
         'scan: loop {
             let ch = self.char();
@@ -1052,8 +1163,8 @@ impl<'a> Scanner<'a> {
                         }
                     }
                     Some(b'"' | b'\'') => {
-                        self.scanner_state.token_value =
-                            self.scan_string(false /*jsxAttributeString*/);
+                        let value = self.scan_string(false /*jsxAttributeString*/);
+                        self.put_token_value(value);
                         self.scanner_state.token = SyntaxKind::StringLiteral;
                     }
                     Some(b'`') => {
@@ -1293,7 +1404,7 @@ impl<'a> Scanner<'a> {
                                     digits = "0";
                                 }
                                 if let Some(&cached_value) = self.hex_number_cache.get(digits) {
-                                    self.scanner_state.token_value = cached_value;
+                                    self.put_token_value(cached_value);
                                 } else {
                                     let (start, end) =
                                         (start as usize, self.scanner_state.pos as usize);
@@ -1305,7 +1416,7 @@ impl<'a> Scanner<'a> {
                                         } else {
                                             intern_token_value(&format!("0x{digits}"))
                                         };
-                                    self.scanner_state.token_value = value;
+                                    self.put_token_value(value);
                                     self.hex_number_cache.insert(digits, value);
                                 }
                                 self.scanner_state.token_flags |= TokenFlags::HEX_SPECIFIER;
@@ -1523,8 +1634,7 @@ impl<'a> Scanner<'a> {
                     }
                     Some(b'\\') => {
                         if self.scan_identifier(0, IdentifierVariant::STANDARD) {
-                            self.scanner_state.token =
-                                get_identifier_token(self.scanner_state.token_value);
+                            self.scanner_state.token = get_identifier_token(self.token_value());
                         } else {
                             self.scan_invalid_character();
                         }
@@ -1557,7 +1667,7 @@ impl<'a> Scanner<'a> {
                                 1,
                                 Vec::new(),
                             );
-                            self.scanner_state.token_value = "#";
+                            self.put_token_value("#");
                         }
                         self.scanner_state.token = SyntaxKind::PrivateIdentifier;
                     }
@@ -1566,15 +1676,8 @@ impl<'a> Scanner<'a> {
                             self.scanner_state.token = SyntaxKind::EndOfFile;
                             break 'sw;
                         }
-                        // PERF: scanintern1 C1. The ASCII fast path of the
-                        // `scanIdentifier` call below, inline.
-                        if let Some(token) = self.scan_ascii_identifier() {
-                            self.scanner_state.token = token;
-                            break 'sw;
-                        }
                         if self.scan_identifier(0, IdentifierVariant::STANDARD) {
-                            self.scanner_state.token =
-                                get_identifier_token(self.scanner_state.token_value);
+                            self.scanner_state.token = get_identifier_token(self.token_value());
                             break 'sw;
                         }
                         let (mut ch, mut size) = self.char_and_size();
@@ -1936,7 +2039,7 @@ impl<'a> Scanner<'a> {
                 self.scanner_state.token_start as usize,
                 self.scanner_state.pos as usize,
             );
-            self.scanner_state.token_value = value;
+            self.put_token_value(value);
             self.scanner_state.token = SyntaxKind::RegularExpressionLiteral;
         }
         self.scanner_state.token

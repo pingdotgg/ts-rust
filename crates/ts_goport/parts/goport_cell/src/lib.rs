@@ -20,6 +20,7 @@ pub mod ids;
 pub mod list;
 pub mod map;
 pub mod table;
+pub mod window;
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;

@@ -874,7 +874,7 @@ impl<'a> Parser<'a> {
                     // restructure (<div>(...<span>...</div>)) --> (<div>(...<span>...</>)</div>)
                     // (no need to error; the parent will error)
                     let end = last_child.children().end();
-                    let missing_identifier = self.new_identifier("");
+                    let missing_identifier = self.new_identifier(Name::EMPTY);
                     let missing_identifier =
                         self.finish_node_with_end(missing_identifier, end, end);
                     let new_closing_element =

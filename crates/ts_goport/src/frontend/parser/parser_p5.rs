@@ -550,7 +550,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.node_pos()
             };
-            let text = self.scanner.token_value();
+            let text = self.scanner.token_value_name();
             self.next_token_without_check();
             let node = self.new_identifier(text);
             return self.finish_node(node, pos);

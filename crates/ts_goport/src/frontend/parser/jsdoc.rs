@@ -2102,13 +2102,13 @@ impl<'a> Parser<'a> {
                     args![text],
                 );
             }
-            let n = self.new_identifier("");
+            let n = self.new_identifier(Name::EMPTY);
             let pos = self.node_pos();
             return self.finish_node(n, pos);
         }
         let pos = self.scanner.token_start();
         let end = self.scanner.token_end();
-        let text = self.scanner.token_value();
+        let text = self.scanner.token_value_name();
         self.next_token_js_doc();
         let n = self.new_identifier(text);
         self.finish_node_with_end(n, pos, end)

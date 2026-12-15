@@ -10,6 +10,7 @@
 use crate::frontend::prelude::*;
 // PORT: explicit imports. `scanner_util` (in the prelude) still has the old
 // `Scanner` and `new_scanner`. An explicit import wins over the glob.
+use crate::frontend::scanner::names::NameCache;
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
@@ -307,6 +308,7 @@ pub fn parse_file(
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
     p.factory = NodeFactory::for_file(new_file_id());
     p.skip_go_string_marker_scans();
+    p.scanner.names = Some(NameCache::take());
     p.next_token();
     let (root, mut info) = if script_kind == ScriptKind::JSON {
         p.parse_json_text()
@@ -314,6 +316,9 @@ pub fn parse_file(
         p.parse_source_file_worker()
     };
     let nodes = p.factory.take_file_heap().freeze();
+    if let Some(names) = p.scanner.names.take() {
+        names.give_back();
+    }
     drop(p);
     info.text = source_text;
     ParsedFile {
@@ -634,7 +639,10 @@ impl<'a> Parser<'a> {
         // PERF: U1 (c). The escape flags are tested first. Both tests are
         // pure, so the result is the same, and most tokens skip the load of
         // `self.token` that was just stored.
-        if (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
+        if self
+            .scanner
+            .token_flags()
+            .intersects(TokenFlags::UNICODE_ESCAPE | TokenFlags::EXTENDED_UNICODE_ESCAPE)
             && is_keyword(self.token)
         {
             // issue a parse error for the escape

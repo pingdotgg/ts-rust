@@ -257,19 +257,18 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:3041 newIdentifier
-    pub fn new_identifier(&mut self, text: &str) -> Node {
+    pub fn new_identifier(&mut self, text: Name) -> Node {
         // Go `int` wraps (see `program::identifier_count`).
         self.identifier_count = self.identifier_count.wrapping_add(1);
-        let id = self.factory.new_identifier(text);
-        if text == "await" {
+        if text.0 == goport_cell::known!("await") {
             self.statement_has_await_identifier = true;
         }
-        id
+        self.factory.new_identifier_of(text)
     }
 
     // Go: parser/parser.go:3029 createMissingIdentifier
     pub fn create_missing_identifier(&mut self) -> Node {
-        let id = self.new_identifier("");
+        let id = self.new_identifier(Name::EMPTY);
         let pos = self.node_pos();
         self.finish_node(id, pos)
     }
