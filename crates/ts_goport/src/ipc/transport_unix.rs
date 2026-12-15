@@ -492,7 +492,7 @@ mod tests {
     // directory.
     #[test]
     fn close_ends_a_waiting_accept() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         use std::time::Duration;
 
         let transport = Arc::new(

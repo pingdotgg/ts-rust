@@ -11,8 +11,8 @@ use super::factory::NodeFactory;
 use super::helpers::EmitHelper;
 use super::types::{EmitFlags, GeneratedIdentifierFlags};
 use super::utilities::{find_span_end, find_span_end_with_emit_context};
+use hashbrown::hash_map::Entry;
 use std::cell::OnceCell;
-use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Go `*EmitHelper`. Go compares helpers by pointer.

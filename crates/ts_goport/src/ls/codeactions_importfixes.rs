@@ -15,7 +15,7 @@ use crate::ls::prelude::*;
 //   they are made, so a copied pointer is a clone.
 
 use crate::frontend::core_ls_ext::compare_booleans;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/codeactions_importfixes.go:19 importFixErrorCodes
 // PORT: `diagnostics.X.Code()` is `int32`; `Message::code` is `u32`.

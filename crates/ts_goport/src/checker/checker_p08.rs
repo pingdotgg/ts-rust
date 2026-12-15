@@ -264,7 +264,7 @@ impl Checker {
                         }
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             } else {
                 let mut identifier_text = symbol.name().to_string();
                 if is_identifier(error_node) {
@@ -370,7 +370,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                         if is_type
                             && node.kind() == SyntaxKind::ImportEqualsDeclaration
@@ -418,7 +418,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                     }
                     _ => {}
@@ -1309,15 +1309,12 @@ impl Checker {
         if let Some(&cached_type) = self.flow_type_cache.get(&node) {
             if cached_type.is_some() {
                 // Some checks run with this cache empty.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 return cached_type;
             }
         }
         let start_invocation_count = self.flow_invocation_count;
-        let save_reader = self.flow_count_reader;
-        self.flow_count_reader = start_invocation_count;
         let t = self.check_expression_ex(node, CheckMode::TYPE_ONLY);
-        self.flow_count_reader = save_reader;
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
@@ -1372,7 +1369,7 @@ impl Checker {
     /// Go `checkNonNullExpression` of a callee whose call is perhaps not
     /// checked yet. The check of the call can report another error there.
     fn check_quick_callee(&mut self, node: Node) -> TypeId {
-        let func_type = self.check_callee(node);
+        let func_type = self.check_expression(node);
         let seen = self.diagnostics.count;
         let func_type = self.check_non_null_type(func_type, node);
         self.order_signs.silent |= self.diagnostics.count != seen;
