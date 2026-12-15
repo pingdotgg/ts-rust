@@ -173,7 +173,7 @@ pub fn store() -> bool {
     shares_files() && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
-/// Tests of the store: the number of its threads.
+/// Tests of the store: the number of its threads, also with `--checkers`.
 pub fn store_threads() -> Option<usize> {
     let threads = crate::switch::var("GOPORT_STORE_THREADS")?;
     Some(threads.parse().expect("a number"))
@@ -242,11 +242,6 @@ pub fn random_split() -> Option<u64> {
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
-    }
-    if store()
-        && let Some(threads) = store_threads()
-    {
-        return threads;
     }
     static CORES: OnceLock<(usize, usize)> = OnceLock::new();
     let (cores, for_repeated_work) = *CORES.get_or_init(|| {

@@ -519,7 +519,8 @@ impl Slot for Members {
 
 /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
 /// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
-/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+/// A write needs the depth of the evaluation too, with the bit that says that
+/// it has reported flags (`Checker::end_instantiation`).
 #[derive(Clone, Copy, Debug)]
 pub struct Instantiation(pub CacheHashKey, pub u8);
 
