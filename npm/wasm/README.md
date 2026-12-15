@@ -52,10 +52,10 @@ tsc's usual text.
 
 In a browser, call `tsc` from a module Web Worker, as `examples/browser` does, so that a run does not
 block the page. It also works on the page's main thread. With emit on, a Chrome worker reaches about
-800 terms of `1 + 1 + ...` and a chain of 700 method calls. A Safari worker has a small stack and no
+800 terms of `a + b + ...` and a chain of 400 method calls. A Safari worker has a small stack and no
 JSPI: a run there fails at about 230 terms, or at a chain of 200 method calls, and on Safari's main
-thread at about 7,000 terms. The Safari numbers are from an older module. In Bun, which has the same
-engine, the present module reaches about 20% less than that one.
+thread at about 7,000 terms. The Safari numbers are from an older module. In the same engine (Bun
+and WebKit on Linux), the present module reaches 20% to 50% less than that one with emit on.
 Serve `ts_rust.wasm` as `application/wasm`, so that it compiles while it downloads.
 To try the example, run `python3 -m http.server -d npm/wasm` and open
 `http://localhost:8000/examples/browser/`.
@@ -69,7 +69,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
   3.7 MB (1.6 MB gzip, 1.3 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes about 10% fewer instructions, at 5.4 MB.
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 9% to 14% fewer instructions, at 5.2 MB.
 - The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
   packed too. The libs have blanks in place of the comments that fill whole lines, so each position
   stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
@@ -89,16 +89,23 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   `a ?? b ?? c`, bind and check in a loop (issue #99). A host with about 1 MB of stack (a Node
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
-  `stackSizeMb: 1`, the stack ends at about:
+  `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
+  - 330 functions inside each other
+  - 350 calls of a method chain, as in `a.f().f().f()`
+  - 560 levels of parentheses, as in `((a + b) + c) + d`
+  - 620 levels of arrays, blocks or `else if`, with emit on
   - 700 terms of any chain with emit on
-  - 800 levels of parentheses, as in `((a + b) + c) + d`
-  - 1,300 terms of a destructuring chain, as in `[a] = [b] = [c]`
-  - 1,400 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
+  - 820 terms of a destructuring chain, as in `[a] = [b] = [c]`
+  - 1,000 levels of type arguments, as in `A<A<A<number>>>`
   - 1,600 terms of a chain in unreachable code, or after `false &&`
-  - 2,400 terms of a `**` chain, as in `a ** b ** c`
-  - 4,800 terms of an assignment chain, as in `a = b = c`
+  - 1,700 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
+  - 2,300 terms of a `**` chain, as in `a ** b ** c`
+  - 4,400 terms of an assignment chain, as in `a = b = c`
 
-  Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes.
+  Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes. With the 256 MB
+  stack of Node, the module's own stack of 32 MB ends first, at about 21,000 method calls. A run
+  with no more stack throws. A run that used the last KB of the module's stack gives exit code 70,
+  because its output can be wrong.
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
   multiprog fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases.
   Exit codes, output and emitted files are byte-identical.
