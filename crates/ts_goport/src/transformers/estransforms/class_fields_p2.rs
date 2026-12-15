@@ -19,7 +19,7 @@ use super::named_evaluation::{
     class_has_explicitly_assigned_name, is_class_named_evaluation_helper_block,
     transform_named_evaluation,
 };
-use super::utilities::{TxVisitors, reserved_in_nested_scopes};
+use super::utilities::reserved_in_nested_scopes;
 use crate::prelude::*;
 use crate::printer::factory::{NodeFactory, PrivateIdentifierKind};
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
@@ -30,7 +30,7 @@ use crate::transformers::utilities::{
     move_range_past_modifiers,
 };
 
-impl ClassFieldsTransformer {
+impl ClassFieldsTransformer<'_> {
     // Go: transformers/estransforms/classfields.go:1627 classFieldsTransformer.createPrivateIdentifierAssignment
     pub(super) fn create_private_identifier_assignment(
         &mut self,
@@ -41,7 +41,7 @@ impl ClassFieldsTransformer {
     ) -> Node {
         let mut receiver = self.visit_node(receiver);
         let mut right = self.visit_node(right);
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         if is_compound_assignment(operator) {
@@ -177,7 +177,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:1747 classFieldsTransformer.getClassFacts
     pub(super) fn get_class_facts(&self, node: Node) -> ClassFacts {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let mut facts = CLASS_FACTS_NONE;
 
         let original = ec.most_original(node);
@@ -283,7 +283,7 @@ impl ClassFieldsTransformer {
             .lexical_environment_data()
             .map_or(CLASS_FACTS_NONE, |data| data.facts);
         if facts & CLASS_FACTS_NEEDS_CLASS_SUPER_REFERENCE != 0 {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let temp = f.new_temp_variable_ex(reserved_in_nested_scopes());
             ec.add_variable_declaration(temp);
@@ -306,7 +306,7 @@ impl ClassFieldsTransformer {
         node: Node,
         visitor: fn(&mut Self, Node, ClassFacts) -> Node,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let saved_current_class_container = self.current_class_container;
         let saved_pending_expressions = std::mem::take(&mut self.pending_expressions);
         let saved_lexical_environment = self.lexical_environment.clone();
@@ -397,7 +397,7 @@ impl ClassFieldsTransformer {
         node: Node,
         facts: ClassFacts,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         // If a class has private static fields, or a static field has a `this` or `super` reference,
         // then we need to allocate a temp variable to hold on to that reference.
@@ -449,9 +449,9 @@ impl ClassFieldsTransformer {
         }
 
         let mut modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
-        let heritage_clauses = self.with_visitor(Self::visit_heritage_clause, |v| {
-            v.visit_nodes(node.heritage_clauses())
-        });
+        let heritage_clauses = self
+            .with(Self::visit_heritage_clause)
+            .visit_nodes(node.heritage_clauses());
         let (members, members_prologue) = self.transform_class_members(node);
 
         let mut statements: Vec<Node> = Vec::new();
@@ -497,7 +497,7 @@ impl ClassFieldsTransformer {
         let is_default = has_syntactic_modifier(node, ModifierFlags::DEFAULT);
 
         if !statements.is_empty() && is_export && is_default {
-            modifiers = extract_modifiers(&ec, modifiers, !ModifierFlags::EXPORT_DEFAULT);
+            modifiers = extract_modifiers(ec, modifiers, !ModifierFlags::EXPORT_DEFAULT);
             let export_assignment = f.new_export_assignment(
                 ModifierList::NIL,
                 false,     /*isExportEquals*/
@@ -539,7 +539,7 @@ impl ClassFieldsTransformer {
         node: Node,
         facts: ClassFacts,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         // If this class expression is a transformation of a decorated class declaration,
@@ -643,9 +643,9 @@ impl ClassFieldsTransformer {
         }
 
         let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
-        let heritage_clauses = self.with_visitor(Self::visit_heritage_clause, |v| {
-            v.visit_nodes(node.heritage_clauses())
-        });
+        let heritage_clauses = self
+            .with(Self::visit_heritage_clause)
+            .visit_nodes(node.heritage_clauses());
         let (members, members_prologue) = self.transform_class_members(node);
 
         if defer_temp_declaration {
@@ -801,7 +801,7 @@ impl ClassFieldsTransformer {
             // reference is available, the decorator may replace the constructor, so `this`
             // cannot reliably point to the class. Use `(void 0)` instead.
             if data.facts & CLASS_FACTS_CLASS_WAS_DECORATED != 0 && self.legacy_decorators {
-                let ec = self.ec();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 return f.new_parenthesized_expression(f.new_void_zero_expression());
             }
@@ -812,7 +812,7 @@ impl ClassFieldsTransformer {
     // Go: transformers/estransforms/classfields.go:2224 classFieldsTransformer.transformClassMembers
     /// Returns `(members, prologue)`.
     pub(super) fn transform_class_members(&mut self, node: Node) -> (NodeList, Node) {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let should_transform_private_static_elements_in_class = ec
             .emit_flags(node)
@@ -884,9 +884,9 @@ impl ClassFieldsTransformer {
             }
         }
 
-        let mut members = self.with_visitor(Self::visit_class_element, |v| {
-            v.visit_nodes(node.member_list())
-        });
+        let mut members = self
+            .with(Self::visit_class_element)
+            .visit_nodes(node.member_list());
 
         // Create a synthetic constructor if necessary
         let mut synthetic_constructor = Node::NIL;
@@ -946,10 +946,10 @@ impl ClassFieldsTransformer {
             // Find and preserve classThis assignment block and named evaluation helper block at the top
             let class_this_idx = member_nodes
                 .iter()
-                .position(|n| is_class_this_assignment_block(&ec, n));
+                .position(|n| is_class_this_assignment_block(ec, n));
             let named_eval_idx = member_nodes
                 .iter()
-                .position(|n| is_class_named_evaluation_helper_block(&ec, n));
+                .position(|n| is_class_named_evaluation_helper_block(ec, n));
 
             if let Some(i) = class_this_idx {
                 members_array.push(member_nodes[i]);
@@ -984,7 +984,7 @@ impl ClassFieldsTransformer {
             "weakSetName should be set in private identifier environment"
         );
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         self.add_pending_expressions(&[f.new_assignment_expression(
             weak_set_name,
@@ -1034,7 +1034,7 @@ impl ClassFieldsTransformer {
             return Node::NIL;
         }
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if constructor.is_some() {
             go_assert!(parameters.is_some());
@@ -1077,7 +1077,7 @@ impl ClassFieldsTransformer {
         initializer_statements: &[Node],
         constructor: Node,
     ) -> Vec<Node> {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let super_statement_index = super_path[super_path_depth];
         let super_statement = statements_in[super_statement_index];
@@ -1158,7 +1158,7 @@ impl ClassFieldsTransformer {
         constructor: Node,
         is_derived_class: bool,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let instance_properties = self.get_properties(
             container, false, /*requireInitializer*/
@@ -1372,7 +1372,7 @@ impl ClassFieldsTransformer {
             return Node::NIL;
         }
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let statement = f.new_expression_statement(expression);
         ec.set_original(statement, property);
@@ -1409,7 +1409,7 @@ impl ClassFieldsTransformer {
         properties_or_class_static_blocks: &[Node],
         receiver: Node,
     ) -> Vec<Node> {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let mut expressions: Vec<Node> = Vec::new();
         for &property in properties_or_class_static_blocks {
             let expression = if is_class_static_block_declaration(property) {
@@ -1434,7 +1434,7 @@ impl ClassFieldsTransformer {
     // Go: transformers/estransforms/classfields.go:2714 classFieldsTransformer.transformProperty
     /// transformProperty transforms a property initializer into an assignment expression.
     pub(super) fn transform_property(&mut self, property: Node, receiver: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let saved_current_class_element = self.current_class_element;
         let transformed = self.transform_property_worker(property, receiver);
         if transformed.is_some() && has_static_modifier(property) {
@@ -1456,13 +1456,13 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:2730 classFieldsTransformer.transformPropertyWorker
     pub(super) fn transform_property_worker(&mut self, mut property: Node, receiver: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         // We generate a name here in order to reuse the value cached by the relocated computed name expression (which uses the same generated name)
         let emit_assignment = !self.compiler_options.get_use_define_for_class_fields();
 
         if self.is_named_evaluation_needing_assigned_name(property) {
-            property = transform_named_evaluation(&ec, property, false, "");
+            property = transform_named_evaluation(ec, property, false, "");
         }
 
         let mut property_name = property.name();
@@ -1569,7 +1569,7 @@ impl ClassFieldsTransformer {
         if emit_assignment || is_private_identifier(property_name) {
             let member_access = create_member_access_for_property_name(
                 f,
-                &ec,
+                ec,
                 receiver,
                 property_name,
                 property_name,
@@ -1641,7 +1641,7 @@ impl ClassFieldsTransformer {
             "weakSetName should be set in private identifier environment"
         );
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         statements.push(
             f.new_expression_statement(create_private_instance_method_initializer(
@@ -1655,7 +1655,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:2854 classFieldsTransformer.visitInvalidSuperProperty
     pub(super) fn visit_invalid_super_property(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_property_access_expression(node) {
             return f.update_property_access_expression(
@@ -1689,9 +1689,9 @@ impl ClassFieldsTransformer {
         if !is_computed_property_name(name) {
             return Node::NIL;
         }
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
-        let cache_assignment = find_computed_property_name_cache_assignment(&ec, name);
+        let cache_assignment = find_computed_property_name_cache_assignment(ec, name);
         // Switch to outer lex env for computed property name expressions, matching
         // Strada reference's onEmitNode behavior for ComputedPropertyName.
         let saved_lexical_environment = self.lexical_environment.clone();
@@ -1714,7 +1714,7 @@ impl ClassFieldsTransformer {
                 inner_expression,
                 true, /*excludeCompoundAssignment*/
             ) && is_identifier(inner_expression.left())
-                && is_generated_identifier(&ec, inner_expression.left()));
+                && is_generated_identifier(ec, inner_expression.left()));
         if !already_transformed && !inlinable && should_hoist {
             let generated_name = f.new_generated_name_for_node(name);
             if self.requires_block_scoped_var() {
@@ -1819,7 +1819,7 @@ impl ClassFieldsTransformer {
                     ..PrivateIdentifierInfo::new(PrivateIdentifierKind::FIELD)
                 },
             );
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             self.add_pending_expressions(&[f.new_assignment_expression(
                 weak_map_name,
@@ -2036,7 +2036,7 @@ impl ClassFieldsTransformer {
         info: PrivateIdentifierInfo,
     ) {
         let info = Rc::new(RefCell::new(info));
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         if ec.has_auto_generate_info(name) {
             let key = ec.get_node_for_generated_name(name);
             env.borrow_mut().generated_identifiers.insert(key, info);
@@ -2053,7 +2053,7 @@ impl ClassFieldsTransformer {
         env: &PrivateEnvironmentRef,
         name: Node,
     ) -> Option<PrivateIdentifierInfoRef> {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         if ec.has_auto_generate_info(name) {
             let key = ec.get_node_for_generated_name(name);
             return env.borrow().generated_identifiers.get(&key).cloned();
@@ -2161,7 +2161,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:3196 classFieldsTransformer.wrapPrivateIdentifierForDestructuringTarget
     pub(super) fn wrap_private_identifier_for_destructuring_target(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let parameter = f.new_generated_name_for_node(node);
         let info = self.access_private_identifier(node.name());
@@ -2201,7 +2201,7 @@ impl ClassFieldsTransformer {
 
         if self.is_named_evaluation_needing_assigned_name(node) {
             node = transform_named_evaluation(
-                &self.ec(),
+                self.emit_context,
                 node,
                 false, /*ignoreEmptyStringLiteral*/
                 "",    /*assignedName*/
@@ -2210,7 +2210,7 @@ impl ClassFieldsTransformer {
         if is_assignment_expression(node, true /*excludeCompoundAssignment*/) {
             let left = self.visit_destructuring_assignment_target(node.left());
             let right = self.visit_node(node.right());
-            return self.ec().factory().update_binary_expression(
+            return self.emit_context.factory().update_binary_expression(
                 node,
                 ModifierList::NIL,
                 left,
@@ -2226,7 +2226,10 @@ impl ClassFieldsTransformer {
     pub(super) fn visit_assignment_rest_element(&mut self, node: Node) -> Node {
         if is_left_hand_side_expression(node.expression()) {
             let expr = self.visit_destructuring_assignment_target(node.expression());
-            return self.ec().factory().update_spread_element(node, expr);
+            return self
+                .emit_context
+                .factory()
+                .update_spread_element(node, expr);
         }
         self.visit_each_child(node)
     }
@@ -2261,7 +2264,7 @@ impl ClassFieldsTransformer {
         let init = node.initializer();
         if is_assignment_expression(init, true /*excludeCompoundAssignment*/) {
             let assign_elem = self.visit_assignment_element(init);
-            return self.ec().factory().update_property_assignment(
+            return self.emit_context.factory().update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -2272,7 +2275,7 @@ impl ClassFieldsTransformer {
         }
         if is_left_hand_side_expression(init) {
             let target = self.visit_destructuring_assignment_target(init);
-            return self.ec().factory().update_property_assignment(
+            return self.emit_context.factory().update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -2298,7 +2301,7 @@ impl ClassFieldsTransformer {
 
         if self.is_named_evaluation_needing_assigned_name(node) {
             node = transform_named_evaluation(
-                &self.ec(),
+                self.emit_context,
                 node,
                 false, /*ignoreEmptyStringLiteral*/
                 "",    /*assignedName*/
@@ -2311,7 +2314,10 @@ impl ClassFieldsTransformer {
     pub(super) fn visit_assignment_rest_property(&mut self, node: Node) -> Node {
         if is_left_hand_side_expression(node.expression()) {
             let expr = self.visit_destructuring_assignment_target(node.expression());
-            return self.ec().factory().update_spread_assignment(node, expr);
+            return self
+                .emit_context
+                .factory()
+                .update_spread_assignment(node, expr);
         }
         self.visit_each_child(node)
     }
@@ -2333,7 +2339,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:3335 classFieldsTransformer.visitAssignmentPattern
     pub(super) fn visit_assignment_pattern(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_array_literal_expression(node) {
             // Transforms private names in destructuring assignment array bindings.
@@ -2344,9 +2350,9 @@ impl ClassFieldsTransformer {
             //
             // Transformation:
             // [ { set value(x) { this.#myProp = x; } }.value ] = [ "hello" ];
-            let elements = self.with_visitor(Self::visit_array_assignment_element, |v| {
-                v.visit_nodes(node.element_list())
-            });
+            let elements = self
+                .with(Self::visit_array_assignment_element)
+                .visit_nodes(node.element_list());
             return f.update_array_literal_expression(node, elements, node.multi_line());
         }
         // Transforms private names in destructuring assignment object bindings.
@@ -2357,9 +2363,9 @@ impl ClassFieldsTransformer {
         //
         // Transformation:
         // ({ stringProperty: { set value(x) { this.#myProp = x; } }.value }) = { stringProperty: "hello" };
-        let properties = self.with_visitor(Self::visit_object_assignment_element, |v| {
-            v.visit_nodes(node.property_list())
-        });
+        let properties = self
+            .with(Self::visit_object_assignment_element)
+            .visit_nodes(node.property_list());
         f.update_object_literal_expression(node, properties, node.multi_line())
     }
 
@@ -2404,7 +2410,7 @@ impl ClassFieldsTransformer {
     // Go: transformers/estransforms/classfields.go:3458 classFieldsTransformer.createCallBinding
     /// Returns `(thisArg, target)`.
     pub(super) fn create_call_binding(&self, node: Node) -> (Node, Node) {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_super_property(node) {
             return (f.new_this_expression(), node);

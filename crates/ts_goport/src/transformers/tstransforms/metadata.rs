@@ -1,25 +1,22 @@
 //! Port of `transformers/tstransforms/metadata.go`.
 
-use super::TxVisit;
 use super::legacy_decorators::get_decorators_of_parameters;
 use super::type_serializer::{
     MetadataSerializer, MetadataSerializerContext, new_metadata_serializer,
 };
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/tstransforms/metadata.go:10 USE_NEW_TYPE_METADATA_FORMAT
 const USE_NEW_TYPE_METADATA_FORMAT: bool = false;
 
 // Go: transformers/tstransforms/metadata.go:12 MetadataTransformer
-pub struct MetadataTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct MetadataTransformer<'a> {
+    emit_context: &'a EmitContext,
     legacy_decorators: bool,
     resolver: Rc<dyn EmitResolver>,
 
-    serializer: Option<MetadataSerializer>,
+    serializer: Option<MetadataSerializer<'a>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
     parent: Node,
@@ -29,10 +26,10 @@ pub struct MetadataTransformer {
 // Go: transformers/tstransforms/metadata.go:24 NewMetadataTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_metadata_transformer<'a>(opt: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
     let tx = MetadataTransformer {
-        emit_context: opt.context.clone(),
+        emit_context: opt.context,
         legacy_decorators: compiler_options.experimental_decorators.is_true(),
         resolver: opt.emit_resolver.clone(),
         serializer: None,
@@ -45,21 +42,9 @@ pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerBox
     Some(Box::new(tx))
 }
 
-impl Transformer for MetadataTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(MetadataTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for MetadataTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl<'a> MetadataTransformer<'a> {
     // Go: transformers/tstransforms/metadata.go:34 MetadataTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -82,12 +67,12 @@ impl TransformerVisit for MetadataTransformer {
                 self.current_lexical_scope = node;
                 self.serializer = Some(new_metadata_serializer(
                     self.resolver.clone(),
-                    self.emit_context.clone(),
+                    self.emit_context,
                     self.language_version,
                     self.strict_null_checks,
                 ));
                 let updated = self.visit_each_child(node);
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 ec.add_emit_helper(updated, &ec.read_emit_helpers());
                 // PORT: Go resets these with `defer` (scope first, then parent).
                 self.set_current_lexical_scope(Node::NIL);
@@ -106,7 +91,7 @@ impl TransformerVisit for MetadataTransformer {
     }
 }
 
-impl MetadataTransformer {
+impl<'a> MetadataTransformer<'a> {
     // Go: transformers/tstransforms/metadata.go:71 MetadataTransformer.setParent
     fn set_parent(&mut self, node: Node) {
         self.parent = node;
@@ -395,7 +380,7 @@ impl MetadataTransformer {
     }
 
     /// Go `tx.serializer` (set when the source file is visited).
-    fn serializer(&mut self) -> &mut MetadataSerializer {
+    fn serializer(&mut self) -> &mut MetadataSerializer<'a> {
         self.serializer
             .as_mut()
             .expect("MetadataTransformer.serializer is nil")
@@ -403,7 +388,7 @@ impl MetadataTransformer {
 
     // Go: transformers/tstransforms/metadata.go:272 MetadataTransformer.getOldTypeMetadata
     fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut decorators = Vec::new();
         if self.should_add_type_metadata(node) {
@@ -435,7 +420,7 @@ impl MetadataTransformer {
 
     // Go: transformers/tstransforms/metadata.go:289 MetadataTransformer.getNewTypeMetadata
     fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut properties = Vec::new();
         if self.should_add_type_metadata(node) {

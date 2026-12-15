@@ -60,41 +60,45 @@ pub(crate) fn check_diagnostics_message(file: Node, message: &str) -> Result<(),
 }
 
 // Go: testutil/parsetestutil/parsetestutil.go:48 newSyntheticRecursiveVisitor
+struct SyntheticRecursiveVisitor<'a>(&'a NodeFactory);
+
+impl<'a> NodeVisitor<'a> for SyntheticRecursiveVisitor<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        self.visit_each_child(node)
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.0
+    }
+
+    fn hook_node(&mut self, node: Node) -> Option<Node> {
+        if node.is_some() {
+            set_node_loc(node, TextRange::undefined());
+        }
+        Some(self.visit_node(node))
+    }
+
+    fn hook_token(&mut self, node: Node) -> Option<Node> {
+        self.hook_node(node)
+    }
+
+    fn hook_nodes(&mut self, nodes: NodeList) -> Option<NodeList> {
+        if nodes.is_some() {
+            nodes.set_loc(TextRange::undefined());
+        }
+        Some(self.visit_nodes(nodes))
+    }
+
+    fn hook_modifiers(&mut self, nodes: ModifierList) -> Option<ModifierList> {
+        if nodes.is_some() {
+            nodes.node_list().set_loc(TextRange::undefined());
+        }
+        Some(self.visit_modifiers(nodes))
+    }
+}
+
 // Go: testutil/parsetestutil/parsetestutil.go:86 MarkSyntheticRecursive
 /// Sets the Loc of the given node and every Node in its subtree to an undefined TextRange (-1,-1).
 pub(crate) fn mark_synthetic_recursive(node: Node) {
-    let hooks = NodeVisitorHooks::<()> {
-        visit_node: Some(Rc::new(|node: Node, v: &mut _| {
-            if node.is_some() {
-                set_node_loc(node, TextRange::undefined());
-            }
-            v.visit_node(node)
-        })),
-        visit_token: Some(Rc::new(|node: Node, v: &mut _| {
-            if node.is_some() {
-                set_node_loc(node, TextRange::undefined());
-            }
-            v.visit_node(node)
-        })),
-        visit_nodes: Some(Rc::new(|nodes: NodeList, v: &mut _| {
-            if nodes.is_some() {
-                nodes.set_loc(TextRange::undefined());
-            }
-            v.visit_nodes(nodes)
-        })),
-        visit_modifiers: Some(Rc::new(|nodes: ModifierList, v: &mut _| {
-            if nodes.is_some() {
-                nodes.node_list().set_loc(TextRange::undefined());
-            }
-            v.visit_modifiers(nodes)
-        })),
-        ..Default::default()
-    };
-    let mut v = new_node_visitor(
-        |node: Node, v: &mut _| v.visit_each_child(node),
-        None,
-        hooks,
-        (),
-    );
-    v.visit_node(node);
+    SyntheticRecursiveVisitor(&NodeFactory::new()).visit_node(node);
 }

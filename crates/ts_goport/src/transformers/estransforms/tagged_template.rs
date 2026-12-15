@@ -1,7 +1,6 @@
 //! Port of Go `transformers/estransforms/taggedtemplate.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 use crate::printer::factory::NodeFactory;
@@ -12,27 +11,27 @@ fn newline_normalizer_replace(text: &str) -> String {
 }
 
 // Go: transformers/estransforms/taggedtemplate.go:15 taggedTemplateTransformer
-pub struct TaggedTemplateTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct TaggedTemplateTransformer<'a> {
+    emit_context: &'a EmitContext,
     current_source_file: Node,
 
     tagged_template_string_declarations: Vec<Node>,
 }
 
-impl_es_transformer!(TaggedTemplateTransformer);
+impl_transformer!(TaggedTemplateTransformer);
 
 // Go: transformers/estransforms/taggedtemplate.go:22 newTaggedTemplateLiftRestrictionTransformer
-pub fn new_tagged_template_lift_restriction_transformer(
-    opts: &TransformOptions,
-) -> Option<TransformerBox> {
+pub fn new_tagged_template_lift_restriction_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(TaggedTemplateTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
         current_source_file: Node::NIL,
         tagged_template_string_declarations: Vec::new(),
     }))
 }
 
-impl TaggedTemplateTransformer {
+impl TaggedTemplateTransformer<'_> {
     // Go: transformers/estransforms/taggedtemplate.go:27 taggedTemplateTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -54,7 +53,7 @@ impl TaggedTemplateTransformer {
         self.tagged_template_string_declarations = Vec::new();
         let mut visited = self.visit_each_child(node);
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if !self.tagged_template_string_declarations.is_empty() {
             let mut statements: Vec<Node> = visited.statements().to_vec();
@@ -87,7 +86,7 @@ impl TaggedTemplateTransformer {
             return self.visit_each_child(node);
         }
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         // Build up the template arguments and the raw and cooked strings for the template.

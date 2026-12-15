@@ -288,7 +288,7 @@ pub fn process_all_program_files(
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
         // PORT: Go uses the zero `ast.NodeFactory`, which makes synthetic nodes.
-        factory: NodeFactory::with_memory(NodeFactoryHooks::default(), NodeMemory::default()),
+        factory: NodeFactory::with_memory(NodeMemory::default()),
         project_reference_file_mapper: Rc::new(RefCell::new(ProjectReferenceFileMapper::new(
             &opts,
             host.clone(),

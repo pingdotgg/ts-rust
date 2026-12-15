@@ -1,19 +1,19 @@
 //! Port of Go `transformers/estransforms/optionalchain.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, create_not_null_condition, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
+use super::utilities::create_not_null_condition;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::utilities::is_simple_copiable_expression;
 
 // Go: transformers/estransforms/optionalchain.go:10 optionalChainTransformer
-pub struct OptionalChainTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct OptionalChainTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(OptionalChainTransformer);
+impl_transformer!(OptionalChainTransformer);
 
-impl OptionalChainTransformer {
+impl OptionalChainTransformer<'_> {
     // Go: transformers/estransforms/optionalchain.go:14 optionalChainTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -48,7 +48,7 @@ impl OptionalChainTransformer {
                 let expression =
                     self.visit_parenthesized_expression(node.expression(), true, false);
                 let args = self.visit_nodes(node.argument_list());
-                let ec = self.ec();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 if is_synthetic_reference_expression(expression) {
                     let res = f.new_function_call_call(
@@ -82,7 +82,7 @@ impl OptionalChainTransformer {
     ) -> Node {
         let expr =
             self.visit_non_optional_expression(node.expression(), capture_this_arg, is_delete);
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_synthetic_reference_expression(expr) {
             // `(a.b)` -> { expression `((_a = a).b)`, thisArg: `_a` }
@@ -111,7 +111,7 @@ impl OptionalChainTransformer {
         let mut expression = self.visit_node(node.expression());
         go_assert!(expression.is_nil() || !is_synthetic_reference_expression(expression));
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut this_arg = Node::NIL;
         if capture_this_arg {
@@ -193,7 +193,7 @@ impl OptionalChainTransformer {
             is_call_chain(chain[0]),
             false,
         );
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut left_this_arg = Node::NIL;
         let mut captured_left = left;
@@ -279,7 +279,7 @@ impl OptionalChainTransformer {
 
         let mut target = if is_delete {
             f.new_conditional_expression(
-                create_not_null_condition(&ec, left_expression, captured_left, true),
+                create_not_null_condition(ec, left_expression, captured_left, true),
                 f.new_token(SyntaxKind::QuestionToken),
                 f.new_true_expression(),
                 f.new_token(SyntaxKind::ColonToken),
@@ -287,7 +287,7 @@ impl OptionalChainTransformer {
             )
         } else {
             f.new_conditional_expression(
-                create_not_null_condition(&ec, left_expression, captured_left, true),
+                create_not_null_condition(ec, left_expression, captured_left, true),
                 f.new_token(SyntaxKind::QuestionToken),
                 f.new_void_zero_expression(),
                 f.new_token(SyntaxKind::ColonToken),
@@ -327,8 +327,10 @@ fn is_call_chain(node: Node) -> bool {
 }
 
 // Go: transformers/estransforms/optionalchain.go:237 newOptionalChainTransformer
-pub fn new_optional_chain_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_optional_chain_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(OptionalChainTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }

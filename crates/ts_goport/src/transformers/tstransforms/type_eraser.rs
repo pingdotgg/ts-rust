@@ -1,16 +1,13 @@
 //! Port of `transformers/tstransforms/typeeraser.go`.
 
-use super::TxVisit;
 use super::runtime_syntax::get_innermost_module_declaration_from_dotted_module;
 use crate::prelude::*;
 use crate::transformers::modifier_visitor::extract_modifiers;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/tstransforms/typeeraser.go:11 TypeEraserTransformer
-pub struct TypeEraserTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct TypeEraserTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
     parent_node: Node,
     current_node: Node,
@@ -19,9 +16,9 @@ pub struct TypeEraserTransformer {
 // Go: transformers/tstransforms/typeeraser.go:18 NewTypeEraserTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_type_eraser_transformer<'a>(opt: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context.clone();
+    let emit_context = opt.context;
     let tx = TypeEraserTransformer {
         emit_context,
         compiler_options,
@@ -31,21 +28,9 @@ pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<Transformer
     Some(Box::new(tx))
 }
 
-impl Transformer for TypeEraserTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(TypeEraserTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for TypeEraserTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl TypeEraserTransformer<'_> {
     // Go: transformers/tstransforms/typeeraser.go:43 TypeEraserTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -66,7 +51,7 @@ impl TransformerVisit for TypeEraserTransformer {
     }
 }
 
-impl TypeEraserTransformer {
+impl TypeEraserTransformer<'_> {
     // Go: transformers/tstransforms/typeeraser.go:26 TypeEraserTransformer.pushNode
     /// Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     fn push_node(&mut self, node: Node) -> Node {
@@ -90,7 +75,7 @@ impl TypeEraserTransformer {
 
     /// The body of Go `visit` after `pushNode` (Go pops with `defer`).
     fn visit_worker(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         match node.kind() {
             // TypeScript accessibility and readonly modifiers are elided
@@ -425,7 +410,7 @@ impl TypeEraserTransformer {
                 let mut modifiers = ModifierList::NIL;
                 if is_parameter_property_declaration(node, self.parent_node) {
                     modifiers = extract_modifiers(
-                        &ec,
+                        ec,
                         node.modifiers(),
                         ModifierFlags::PARAMETER_PROPERTY_MODIFIER,
                     );

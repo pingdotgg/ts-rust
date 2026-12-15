@@ -4,12 +4,6 @@
 //! PORT: this file is a child module of `declarations::transform`, so it can
 //! read the private `DeclarationTransformer` fields and helpers.
 //!
-//! PORT: Go keeps six `*ast.NodeVisitor` fields made by
-//! `EmitContext.NewNodeVisitor`. Each use here builds one on demand with
-//! `EmitContext::new_node_visitor` and the same callback (`with_visitor_of`),
-//! so the emit context hooks are attached as in Go. Go
-//! `tx.Visitor().Visit(n)` calls the callback directly, so it is
-//! `self.visit(n)`.
 
 use crate::declarations::SymbolTrackerSharedState;
 use crate::declarations::diagnostics::{
@@ -31,7 +25,7 @@ use crate::printer::{
 };
 use crate::transformers::utilities::is_simple_inlineable_expression;
 
-impl DeclarationTransformer {
+impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:1538 DeclarationTransformer.wrapInCJSExportNamespace
     pub(crate) fn wrap_in_cjs_export_namespace(&mut self, content: Node) -> Node {
         if self.cjs_export_assignment_name.is_nil() {
@@ -40,15 +34,16 @@ impl DeclarationTransformer {
         // Reuse the same name node so unique names resolve consistently with the class/export
         let ns_name = self.cjs_export_assignment_name;
         let mut members = node_or_syntax_list_children(content);
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let mut ns_mods: Vec<Node> = Vec::new();
         if self.needs_declare {
             ns_mods.push(ec.factory().new_modifier(SyntaxKind::DeclareKeyword));
         }
         // PORT: `strip_declare_modifiers` is Go `stripDeclareModifiers` (transform.go:2689).
-        members = self.with_visitor_of(DeclarationTransformer::strip_declare_modifiers, |v| {
-            v.visit_slice(&members).0
-        });
+        members = self
+            .with(Self::strip_declare_modifiers)
+            .visit_slice(&members)
+            .0;
         let f = ec.factory();
         f.new_module_declaration(
             f.new_modifier_list(&ns_mods),
@@ -80,9 +75,9 @@ impl DeclarationTransformer {
         }
         let members = self.build_class_members(class_expr, &extra_members);
         let type_parameters = self.ensure_type_params(class_expr, class_expr.type_parameter_list());
-        let heritage_clauses = self.with_visitor(|v| v.visit_nodes(class_expr.heritage_clauses()));
+        let heritage_clauses = self.visit_nodes(class_expr.heritage_clauses());
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let result = ec.factory().new_class_declaration(
             modifiers,
             class_name,
@@ -182,7 +177,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1653 DeclarationTransformer.ensureType
     pub(crate) fn ensure_type(&mut self, node: Node, ignore_private: bool) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         if !ignore_private
             && !self
                 .resolver
@@ -337,8 +332,8 @@ impl DeclarationTransformer {
             }
             return res;
         }
-        let ec = self.emit_context.clone();
-        if is_declaration(input) && is_declaration_and_not_visible(&ec, &*self.resolver, input) {
+        let ec = self.emit_context;
+        if is_declaration(input) && is_declaration_and_not_visible(ec, &*self.resolver, input) {
             return Node::NIL;
         }
 
@@ -404,7 +399,7 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:1807 DeclarationTransformer.transformTypeAliasDeclaration
     pub(crate) fn transform_type_alias_declaration(&mut self, input: Node) -> Node {
         self.needs_declare = false;
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         // ts#64770: Go visits the type before the modifiers and type parameters.
         let mut type_node = self.visit(input.type_());
         if type_node.is_nil() {
@@ -413,7 +408,7 @@ impl DeclarationTransformer {
         }
         let modifiers = self.ensure_modifiers(input);
         let name = input.name();
-        let type_parameters = self.with_visitor(|v| v.visit_nodes(input.type_parameter_list()));
+        let type_parameters = self.visit_nodes(input.type_parameter_list());
         ec.factory().update_type_alias_declaration(
             input,
             modifiers,
@@ -427,10 +422,10 @@ impl DeclarationTransformer {
     pub(crate) fn transform_interface_declaration(&mut self, input: Node) -> Node {
         let modifiers = self.ensure_modifiers(input);
         let name = input.name();
-        let type_parameters = self.with_visitor(|v| v.visit_nodes(input.type_parameter_list()));
-        let heritage_clauses = self.with_visitor(|v| v.visit_nodes(input.heritage_clauses()));
-        let members = self.with_visitor(|v| v.visit_nodes(input.member_list()));
-        let ec = self.emit_context.clone();
+        let type_parameters = self.visit_nodes(input.type_parameter_list());
+        let heritage_clauses = self.visit_nodes(input.heritage_clauses());
+        let members = self.visit_nodes(input.member_list());
+        let ec = self.emit_context;
         ec.factory().update_interface_declaration(
             input,
             modifiers,
@@ -453,7 +448,7 @@ impl DeclarationTransformer {
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
         let parameters = self.update_param_list(input, input.parameter_list());
         let type_node = self.ensure_type(input, false);
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         ec.factory().update_function_declaration(
             input,
             modifiers,
@@ -483,14 +478,14 @@ impl DeclarationTransformer {
             keyword = SyntaxKind::NamespaceKeyword;
         }
         let attributes = self.visit(input.attributes());
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
 
         if inner.is_some() && inner.kind() == SyntaxKind::ModuleBlock {
             let old_needs_scope_fix = self.needs_scope_fix_marker;
             let old_has_scope_fix = self.result_has_scope_marker;
             self.result_has_scope_marker = false;
             self.needs_scope_fix_marker = false;
-            let statements = self.with_visitor(|v| v.visit_nodes(inner.statement_list()));
+            let statements = self.visit_nodes(inner.statement_list());
             let mut late_statements =
                 self.transform_and_replace_late_painted_statements(statements);
             if input.flags().intersects(NodeFlags::AMBIENT) {
@@ -510,9 +505,8 @@ impl DeclarationTransformer {
                     late_statements = ec.factory().new_node_list(&nodes);
                 } else {
                     late_statements = self
-                        .with_visitor_of(DeclarationTransformer::strip_export_modifiers, |v| {
-                            v.visit_nodes(late_statements)
-                        });
+                        .with(Self::strip_export_modifiers)
+                        .visit_nodes(late_statements);
                 }
             }
 
@@ -564,7 +558,7 @@ impl DeclarationTransformer {
         if statement.is_nil() {
             return Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let parse_node = ec.parse_node(statement);
         if is_import_equals_declaration(statement)
             || (parse_node.is_some()
@@ -603,7 +597,7 @@ impl DeclarationTransformer {
         class_node: Node,
         extra_members: &[Node],
     ) -> NodeList {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let ctor = get_first_constructor_with_body(class_node);
         let mut parameter_properties: Vec<Node> = Vec::new();
         if ctor.is_some() {
@@ -676,7 +670,7 @@ impl DeclarationTransformer {
         member_nodes.extend(late_indexes);
         member_nodes.extend(parameter_properties);
         member_nodes.extend_from_slice(extra_members);
-        let visit_result = self.with_visitor(|v| v.visit_nodes(class_node.member_list()));
+        let visit_result = self.visit_nodes(class_node.member_list());
         if visit_result.is_some() && !visit_result.nodes().is_empty() {
             member_nodes.extend(visit_result.nodes().iter());
         }
@@ -694,7 +688,7 @@ impl DeclarationTransformer {
         // PORT: Go restores `enclosingDeclaration` and pops the error fallback
         // node in defers; the labeled block computes the result first.
         let result = 'body: {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             let modifiers = self.ensure_modifiers(input);
             let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
 
@@ -754,8 +748,7 @@ impl DeclarationTransformer {
                     mods,
                     f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::CONST),
                 );
-                let type_arguments =
-                    self.with_visitor(|v| v.visit_nodes(extends_clause.type_argument_list()));
+                let type_arguments = self.visit_nodes(extends_clause.type_argument_list());
                 let f = ec.factory();
                 let new_heritage_clause = f.update_heritage_clause(
                     extends_clause.parent(),
@@ -766,8 +759,7 @@ impl DeclarationTransformer {
                         type_arguments,
                     )]),
                 );
-                let retained_heritage_clauses =
-                    self.with_visitor(|v| v.visit_nodes(input.heritage_clauses())); // should just be `implements`
+                let retained_heritage_clauses = self.visit_nodes(input.heritage_clauses()); // should just be `implements`
                 let mut heritage_list = vec![new_heritage_clause];
                 if retained_heritage_clauses.is_some()
                     && !retained_heritage_clauses.nodes().is_empty()
@@ -788,7 +780,7 @@ impl DeclarationTransformer {
                 break 'body f.new_syntax_list(&[statement, class_declaration]);
             }
 
-            let heritage_clauses = self.with_visitor(|v| v.visit_nodes(input.heritage_clauses()));
+            let heritage_clauses = self.visit_nodes(input.heritage_clauses());
             ec.factory().update_class_declaration(
                 input,
                 modifiers,
@@ -849,7 +841,7 @@ impl DeclarationTransformer {
                     }
                 }
 
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 let mut modifier_flags = self.ensure_modifier_flags(node);
                 if is_static {
                     modifier_flags |= ModifierFlags::STATIC;
@@ -892,10 +884,8 @@ impl DeclarationTransformer {
                 self.this_property_assignments_collected.push(prop);
             }
         }
-        self.with_visitor_of(
-            DeclarationTransformer::visit_this_property_assignments,
-            |v| v.visit_each_child(node),
-        )
+        self.with(Self::visit_this_property_assignments)
+            .visit_each_child(node)
     }
 
     // Go: transformers/declarations/transform.go:2195 DeclarationTransformer.collectThisPropertyAssignments
@@ -919,10 +909,8 @@ impl DeclarationTransformer {
         self.this_property_assignments_collected = Vec::new();
 
         for n in members.iter() {
-            self.with_visitor_of(
-                DeclarationTransformer::visit_this_property_assignments,
-                |v| v.visit_each_child(n),
-            );
+            self.with(Self::visit_this_property_assignments)
+                .visit_each_child(n);
         }
         // PORT: Go clears `seenProperties` and sets the collected slice to nil in
         // defers, after the return value is read.

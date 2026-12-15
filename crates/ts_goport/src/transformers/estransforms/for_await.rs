@@ -1,11 +1,8 @@
 //! Port of Go `transformers/estransforms/forawait.go`.
 
 use super::async_::is_simple_parameter_list;
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{
-    SuperAccessState, TxVisitors, impl_es_transformer, optimistic_file_level,
-    reserved_in_nested_scopes,
-};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
+use super::utilities::{SuperAccessState, optimistic_file_level, reserved_in_nested_scopes};
 use crate::prelude::*;
 use crate::printer::{ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, EmitContext, EmitFlags};
 
@@ -50,31 +47,30 @@ const FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES: ForAwaitHierarchyF
     FOR_AWAIT_HIERARCHY_FACTS_NONE;
 
 // Go: transformers/estransforms/forawait.go:43 forawaitTransformer
-pub struct ForawaitTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ForawaitTransformer<'a> {
+    emit_context: &'a EmitContext,
     /// Go embedded `superAccessState`.
-    super_access: SuperAccessState,
+    super_access: SuperAccessState<'a>,
     enclosing_function_flags: FunctionFlags,
     for_await_hierarchy_facts: ForAwaitHierarchyFacts,
     exported_variable_statement: bool,
 }
 
-impl_es_transformer!(ForawaitTransformer);
+impl_transformer!(ForawaitTransformer);
 
 // Go: transformers/estransforms/forawait.go:56 newforawaitTransformer
-pub fn new_forawait_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_forawait_transformer<'a>(opts: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let mut tx = ForawaitTransformer {
-        emit_context: opts.context.clone(),
-        super_access: SuperAccessState::default(),
+        emit_context: opts.context,
+        super_access: SuperAccessState::new(opts.context),
         enclosing_function_flags: FunctionFlags::NORMAL,
         for_await_hierarchy_facts: FOR_AWAIT_HIERARCHY_FACTS_NONE,
         exported_variable_statement: false,
     };
-    tx.super_access.init_super_access_visitor(&opts.context);
     Some(Box::new(tx))
 }
 
-impl ForawaitTransformer {
+impl ForawaitTransformer<'_> {
     fn is_async(&self) -> bool {
         self.enclosing_function_flags
             .intersects(FunctionFlags::ASYNC)
@@ -127,9 +123,8 @@ impl ForawaitTransformer {
 
     // Go: transformers/estransforms/forawait.go:90 forawaitTransformer.visitModifiersNoAsync
     fn visit_modifiers_no_async(&mut self, modifiers: ModifierList) -> ModifierList {
-        self.with_visitor(Self::no_async_modifier_visit, |v| {
-            v.visit_modifiers(modifiers)
-        })
+        self.with(Self::no_async_modifier_visit)
+            .visit_modifiers(modifiers)
     }
 
     // Go: transformers/estransforms/forawait.go:94 forawaitTransformer.doWithHierarchyFacts
@@ -169,7 +164,7 @@ impl ForawaitTransformer {
             _ => {}
         }
         self.super_access.track_super_access(node);
-        self.with_visitor(Self::visit_fallback, |v| v.visit_each_child(node))
+        self.with(Self::visit_fallback).visit_each_child(node)
     }
 
     // Go: transformers/estransforms/forawait.go:122 forawaitTransformer.visitFallback
@@ -264,7 +259,7 @@ impl ForawaitTransformer {
     fn visit_await_expression(&mut self, node: Node) -> Node {
         if self.is_async() && self.is_generator() {
             let expression = self.visit_node(node.expression());
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let result = f.new_yield_expression(
                 Node::NIL, /*asteriskToken*/
@@ -280,7 +275,7 @@ impl ForawaitTransformer {
     // Go: transformers/estransforms/forawait.go:232 forawaitTransformer.visitYieldExpression
     fn visit_yield_expression(&mut self, node: Node) -> Node {
         if self.is_async() && self.is_generator() {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             if node.asterisk_token().is_some() {
                 let expression = self.visit_node(node.expression());
@@ -327,10 +322,13 @@ impl ForawaitTransformer {
             let expression = if node.expression().is_some() {
                 self.visit_node(node.expression())
             } else {
-                self.ec().factory().new_void_zero_expression()
+                self.emit_context.factory().new_void_zero_expression()
             };
             let awaited = self.create_downlevel_await(expression);
-            return self.ec().factory().update_return_statement(node, awaited);
+            return self
+                .emit_context
+                .factory()
+                .update_return_statement(node, awaited);
         }
 
         self.visit_each_child(node)
@@ -346,7 +344,10 @@ impl ForawaitTransformer {
                 return self.visit_for_of_statement(statement, node);
             }
             let visited = self.visit_node(statement);
-            return self.ec().factory().restore_enclosing_label(visited, node);
+            return self
+                .emit_context
+                .factory()
+                .restore_enclosing_label(visited, node);
         }
         self.visit_each_child(node)
     }
@@ -359,7 +360,7 @@ impl ForawaitTransformer {
         );
         self.exported_variable_statement = false;
         let visited = self.visit_each_child(node);
-        let ec = self.ec();
+        let ec = self.emit_context;
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
         self.exit_subtree(ancestor_facts);
         visited
@@ -376,7 +377,7 @@ impl ForawaitTransformer {
             self.transform_for_await_of_statement(node, outermost_labeled_statement, ancestor_facts)
         } else {
             let visited = self.visit_each_child(node);
-            self.ec()
+            self.emit_context
                 .factory()
                 .restore_enclosing_label(visited, outermost_labeled_statement)
         };
@@ -391,7 +392,7 @@ impl ForawaitTransformer {
         bound_value: Node,
         non_user_code: Node,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let value = f.new_temp_variable();
         ec.add_variable_declaration(value);
@@ -448,7 +449,7 @@ impl ForawaitTransformer {
         outermost_labeled_statement: Node,
         ancestor_facts: ForAwaitHierarchyFacts,
     ) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let expression = self.visit_node(node.expression());
 
@@ -637,7 +638,7 @@ impl ForawaitTransformer {
         self.enclosing_function_flags = get_function_flags(node);
         let parameters = self.visit_parameters(node.parameter_list());
         let body = self.visit_function_body(node.body());
-        let updated = self.ec().factory().update_constructor_declaration(
+        let updated = self.emit_context.factory().update_constructor_declaration(
             node,
             node.modifiers(),
             NodeList::NIL, /*typeParameters*/
@@ -657,7 +658,7 @@ impl ForawaitTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_parameters(node.parameter_list());
         let body = self.visit_function_body(node.body());
-        let updated = self.ec().factory().update_get_accessor_declaration(
+        let updated = self.emit_context.factory().update_get_accessor_declaration(
             node,
             node.modifiers(),
             name,
@@ -678,7 +679,7 @@ impl ForawaitTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_parameters(node.parameter_list());
         let body = self.visit_function_body(node.body());
-        let updated = self.ec().factory().update_set_accessor_declaration(
+        let updated = self.emit_context.factory().update_set_accessor_declaration(
             node,
             node.modifiers(),
             name,
@@ -731,7 +732,7 @@ impl ForawaitTransformer {
             self.transform_function_like_parts(node);
 
         let name = self.visit_node(node.name());
-        let updated = self.ec().factory().update_method_declaration(
+        let updated = self.emit_context.factory().update_method_declaration(
             node,
             modifiers,
             asterisk_token,
@@ -755,7 +756,7 @@ impl ForawaitTransformer {
         let (modifiers, asterisk_token, parameters, body) =
             self.transform_function_like_parts(node);
 
-        let updated = self.ec().factory().update_function_declaration(
+        let updated = self.emit_context.factory().update_function_declaration(
             node,
             modifiers,
             asterisk_token,
@@ -776,7 +777,7 @@ impl ForawaitTransformer {
         self.enclosing_function_flags = get_function_flags(node);
         let parameters = self.visit_parameters(node.parameter_list());
         let body = self.visit_function_body(node.body());
-        let updated = self.ec().factory().update_arrow_function(
+        let updated = self.emit_context.factory().update_arrow_function(
             node,
             node.modifiers(),
             NodeList::NIL, /*typeParameters*/
@@ -798,7 +799,7 @@ impl ForawaitTransformer {
         let (modifiers, asterisk_token, parameters, body) =
             self.transform_function_like_parts(node);
 
-        let updated = self.ec().factory().update_function_expression(
+        let updated = self.emit_context.factory().update_function_expression(
             node,
             modifiers,
             asterisk_token,
@@ -840,7 +841,7 @@ impl ForawaitTransformer {
 
     // Go: transformers/estransforms/forawait.go:761 forawaitTransformer.transformAsyncGeneratorFunctionBody
     fn transform_async_generator_function_body(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut inner_parameters = NodeList::NIL;
         if !is_simple_parameter_list(&node.parameters()) {

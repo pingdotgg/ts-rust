@@ -870,19 +870,15 @@ fn test_decode_nodes_subtree_round_trip() {
     let sf = parse_source_file("function greet(name: string) { return `Hello, ${name}!`; }");
 
     let func_node: Cell<Node> = Cell::new(Node::NIL);
-    // PORT: Go builds `&ast.NodeVisitor{}` and sets `Visit` after; the
-    // Rust visitor takes the visit callback and the (default) hooks at once.
-    let mut visitor = new_node_visitor(
-        |node: Node, _v: &mut NodeVisitor<'_, ()>| {
+    let mut visitor = VisitWith {
+        factory: &NodeFactory::new(),
+        visit: &|_, node| {
             if node.kind() == SyntaxKind::FunctionDeclaration && func_node.get().is_nil() {
                 func_node.set(node);
             }
             node
         },
-        None,
-        NodeVisitorHooks::default(),
-        (),
-    );
+    };
     let _ = visitor.visit_each_child(sf);
     let func_node = func_node.get();
     assert!(func_node.is_some());

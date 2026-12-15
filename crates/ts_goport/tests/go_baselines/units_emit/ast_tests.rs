@@ -3,7 +3,7 @@
 
 use super::Subtests;
 use super::parsetestutil::parse_type_script;
-use ts_goport::ast::{NodeVisitor, NodeVisitorHooks, compute_position_map, new_node_visitor};
+use ts_goport::ast::compute_position_map;
 use ts_goport::diagnostics::Message;
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
@@ -15,17 +15,16 @@ type NodeComparisonWorkItem = (Node, Node);
 
 // Go: ast/deepclone_test.go:16 getChildren
 fn get_children(node: Node) -> Vec<Node> {
-    let mut v = new_node_visitor(
-        |node: Node, v: &mut NodeVisitor<'_, Vec<Node>>| {
-            v.ctx.push(node);
+    let children = RefCell::new(Vec::new());
+    VisitWith {
+        factory: &NodeFactory::new(),
+        visit: &|_, node| {
+            children.borrow_mut().push(node);
             node
         },
-        None,
-        NodeVisitorHooks::default(),
-        Vec::new(),
-    );
-    node.visit_each_child(&mut v);
-    v.ctx
+    }
+    .visit_each_child(node);
+    children.into_inner()
 }
 
 /// Go TestDeepCloneNodeSanityCheck rows: (title, input, jsx).

@@ -63,34 +63,6 @@ pub struct Emitter {
     pub js_part: Option<EmitPoolJob<EmitResult>>,
 }
 
-// Go: compiler/emitter.go:57 declarationTransformer (#4712)
-// PORT: renamed, because `DeclarationTransformer` is the declarations
-// transformer struct.
-trait DeclarationTransformerLike {
-    fn transform_source_file(&mut self, source_file: Node) -> Node;
-    fn get_diagnostics(&self) -> Vec<Diagnostic>;
-}
-
-impl DeclarationTransformerLike for DeclarationTransformer {
-    fn transform_source_file(&mut self, source_file: Node) -> Node {
-        self.transform_source_file_root(source_file)
-    }
-
-    fn get_diagnostics(&self) -> Vec<Diagnostic> {
-        DeclarationTransformer::get_diagnostics(self)
-    }
-}
-
-impl DeclarationTransformerLike for SupplementalReferencesTransformer {
-    fn transform_source_file(&mut self, source_file: Node) -> Node {
-        SupplementalReferencesTransformer::transform_source_file(self, source_file)
-    }
-
-    fn get_diagnostics(&self) -> Vec<Diagnostic> {
-        SupplementalReferencesTransformer::get_diagnostics(self)
-    }
-}
-
 impl Emitter {
     /// The emitter of `source_file` that Go `Program.Emit` makes.
     #[must_use]
@@ -148,7 +120,7 @@ impl Emitter {
                 true,
                 || self.paths.declaration_file_path().to_string(),
             );
-            let (source_file, diags) = self.run_declaration_transformers(host, emit_resolver);
+            let (source_file, diags) = self.run_declaration_transformers(host, &emit_resolver);
             self.print_declaration_file(source_file, diags, &emit_context);
         }
         let spare_memory = self.spare_memory.clone();
@@ -163,34 +135,6 @@ impl Emitter {
         self.add_js_part();
         self.emit_result.diagnostics = self.emitter_diagnostics.get_diagnostics();
         self.emit_result
-    }
-
-    // Go: compiler/emitter.go:62 emitter.getDeclarationTransformers
-    // #4712: takes the source file, and adds the supplemental references
-    // transformer.
-    // ts#64649: takes the emit resolver of this emit.
-    fn get_declaration_transformers(
-        &self,
-        host: &Rc<EmitHost>,
-        emit_resolver: Rc<dyn EmitResolver>,
-    ) -> [Box<dyn DeclarationTransformerLike>; 2] {
-        let force_dts_emit = self.emit_only == EmitOnly::BuilderSignature
-            || self.force_emit && self.emit_only == EmitOnly::Dts;
-        let declaration_file_path = self.paths.declaration_file_path();
-        [
-            Box::new(crate::declarations::new_declaration_transformer(
-                host.clone(),
-                emit_resolver,
-                options(),
-                declaration_file_path,
-            )),
-            Box::new(new_supplemental_references_transformer(
-                host.clone(),
-                self.source_file,
-                declaration_file_path,
-                force_dts_emit,
-            )),
-        ]
     }
 
     /// Go `tr.Push(tracing.PhaseEmit, "transformNodes", ..)`.
@@ -210,30 +154,43 @@ impl Emitter {
     ) -> Node {
         let _trace = self.trace_transform();
         let mut source_file = self.source_file;
-        for mut transformer in
-            get_script_transformers(emit_resolver.clone(), host.as_ref(), source_file)
-        {
-            source_file = transformer.transform_source_file(source_file);
+        for mut transformer in get_script_transformers(emit_resolver, host.as_ref(), source_file) {
+            source_file = visit_source_file(&mut *transformer, source_file);
         }
         source_file
     }
 
-    // Go: compiler/emitter.go:80 emitter.runDeclarationTransformers
+    // Go: compiler/emitter.go:80 emitter.runDeclarationTransformers,
+    // :62 emitter.getDeclarationTransformers
+    // #4712: the second transformer adds the supplemental references.
     // ts#64649: takes the emit resolver of this emit.
     /// The transformed SourceFile of the declaration output, and the
     /// diagnostics of its transforms.
     pub fn run_declaration_transformers(
         &self,
         host: &Rc<EmitHost>,
-        emit_resolver: Rc<dyn EmitResolver>,
+        emit_resolver: &Rc<dyn EmitResolver>,
     ) -> (Node, Vec<Diagnostic>) {
         let _trace = self.trace_transform();
-        let mut source_file = self.source_file;
-        let mut diags = Vec::new();
-        for mut transformer in self.get_declaration_transformers(host, emit_resolver) {
-            source_file = transformer.transform_source_file(source_file);
-            diags.extend(transformer.get_diagnostics());
-        }
+        let force_dts_emit = self.emit_only == EmitOnly::BuilderSignature
+            || self.force_emit && self.emit_only == EmitOnly::Dts;
+        let declaration_file_path = self.paths.declaration_file_path();
+        let mut declarations = crate::declarations::new_declaration_transformer(
+            host.clone(),
+            emit_resolver,
+            options(),
+            declaration_file_path,
+        );
+        let references = new_supplemental_references_transformer(
+            host.clone(),
+            self.source_file,
+            declaration_file_path,
+            force_dts_emit,
+        );
+        let source_file = visit_source_file(&mut declarations, self.source_file);
+        let mut diags = declarations.get_diagnostics();
+        let source_file = references.transform_source_file(source_file);
+        diags.extend(references.get_diagnostics());
         emit_test_panic(EmitTestPanic::DeclarationTransforms, self.source_file);
         (source_file, diags)
     }
@@ -704,12 +661,12 @@ impl crate::sourcemap::source::Source for DeclarationMapSource {
 }
 
 // Go: compiler/emitter.go:92 getModuleTransformer
-fn get_module_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+fn get_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     use crate::transformers::moduletransforms;
     match opts.compiler_options.get_emit_module_kind() {
         ModuleKind::PRESERVE => {
             // `ESModuleTransformer` contains logic for preserving CJS input syntax in `--module preserve`
-            into_transformer(moduletransforms::new_es_module_transformer(opts))
+            moduletransforms::new_es_module_transformer(opts)
         }
 
         ModuleKind::ES_NEXT
@@ -720,36 +677,10 @@ fn get_module_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
         | ModuleKind::NODE18
         | ModuleKind::NODE16
         | ModuleKind::NODE_NEXT
-        | ModuleKind::COMMON_JS => {
-            into_transformer(moduletransforms::new_implied_module_transformer(opts))
-        }
+        | ModuleKind::COMMON_JS => moduletransforms::new_implied_module_transformer(opts),
 
-        _ => into_transformer(moduletransforms::new_commonjs_module_transformer(opts)),
+        _ => moduletransforms::new_commonjs_module_transformer(opts),
     }
-}
-
-/// Go appends each constructor result to `tx`. Constructors that never
-/// return nil return a plain `TransformerBox`; the others return an
-/// `Option`. This takes either.
-// PORT: Go would panic later on a nil transformer; a `None` is skipped.
-trait IntoTransformer {
-    fn into_transformer(self) -> Option<TransformerBox>;
-}
-
-impl IntoTransformer for TransformerBox {
-    fn into_transformer(self) -> Option<TransformerBox> {
-        Some(self)
-    }
-}
-
-impl IntoTransformer for Option<TransformerBox> {
-    fn into_transformer(self) -> Option<TransformerBox> {
-        self
-    }
-}
-
-fn into_transformer(t: impl IntoTransformer) -> Option<TransformerBox> {
-    t.into_transformer()
 }
 
 /// The choices Go `getScriptTransformers` makes from the options and the
@@ -805,18 +736,14 @@ pub fn js_emit_needs_checker(source_file: Node) -> bool {
 // panics when the resolver or its context is nil; neither is nil here.
 // PORT: the options and the emit module format come from the program, as
 // Go's emit host returns the program's (emitHost.go:104, :59).
-pub fn get_script_transformers(
-    emit_resolver: Rc<dyn EmitResolver>,
+pub fn get_script_transformers<'a>(
+    emit_resolver: &'a Rc<dyn EmitResolver>,
     host: &dyn crate::printer::EmitHost,
     source_file: Node,
-) -> Vec<TransformerBox> {
+) -> Vec<TransformerBox<'a>> {
     use crate::transformers::{estransforms, inliners, jsxtransforms, tstransforms};
 
-    let emit_context = emit_resolver.emit_context().clone();
-
-    let mut tx: Vec<TransformerBox> = Vec::new();
     let options = options();
-
     let ScriptTransformChoice {
         import_elision_enabled,
         jsx_transform_enabled,
@@ -830,10 +757,10 @@ pub fn get_script_transformers(
     };
 
     let opts = TransformOptions {
-        context: emit_context,
+        context: emit_resolver.emit_context(),
         compiler_options: options,
         resolver: reference_resolver,
-        emit_resolver,
+        emit_resolver: emit_resolver.clone(),
         get_emit_module_format_of_file: Rc::new(|file| {
             get_emit_module_format_of_file(parsed_source_file(file))
         }),
@@ -842,66 +769,48 @@ pub fn get_script_transformers(
         use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
     };
 
-    let mut push = |t: Option<TransformerBox>| {
-        if let Some(t) = t {
-            tx.push(t);
-        }
-    };
+    // PORT: the constructors that can give nil return an `Option`. Go would
+    // panic later on a nil transformer; `extend` skips it.
+    let mut tx: Vec<TransformerBox> = Vec::new();
 
     // transform TypeScript syntax
     {
         // use type nodes to add metadata decorators
         if options.emit_decorator_metadata.is_true() {
-            push(into_transformer(tstransforms::new_metadata_transformer(
-                &opts,
-            )));
+            tx.extend(tstransforms::new_metadata_transformer(&opts));
         }
 
         // erase types
-        push(into_transformer(tstransforms::new_type_eraser_transformer(
-            &opts,
-        )));
+        tx.extend(tstransforms::new_type_eraser_transformer(&opts));
 
         // elide imports
         if import_elision_enabled {
-            push(into_transformer(
-                tstransforms::new_import_elision_transformer(&opts),
-            ));
+            tx.extend(tstransforms::new_import_elision_transformer(&opts));
         }
 
         // transform `enum`, `namespace`, and parameter properties
-        push(into_transformer(
-            tstransforms::new_runtime_syntax_transformer(&opts),
-        ));
+        tx.extend(tstransforms::new_runtime_syntax_transformer(&opts));
 
         if options.experimental_decorators.is_true() {
-            push(into_transformer(
-                tstransforms::new_legacy_decorators_transformer(&opts),
-            ));
+            tx.extend(tstransforms::new_legacy_decorators_transformer(&opts));
         }
     }
 
     if jsx_transform_enabled {
-        push(into_transformer(jsxtransforms::new_jsx_transformer(&opts)));
+        tx.push(jsxtransforms::new_jsx_transformer(&opts));
     }
 
-    let downleveler = into_transformer(estransforms::get_es_transformer(&opts));
-    if downleveler.is_some() {
-        push(downleveler);
-    }
+    // the downleveler
+    tx.extend(estransforms::get_es_transformer(&opts));
 
-    push(into_transformer(estransforms::new_use_strict_transformer(
-        &opts,
-    )));
+    tx.extend(estransforms::new_use_strict_transformer(&opts));
 
     // transform module syntax
-    push(get_module_transformer(&opts));
+    tx.push(get_module_transformer(&opts));
 
     // inlining (formerly done via substitutions)
     if !options.get_isolated_modules() {
-        push(into_transformer(
-            inliners::new_const_enum_inlining_transformer(&opts),
-        ));
+        tx.extend(inliners::new_const_enum_inlining_transformer(&opts));
     }
     tx
 }

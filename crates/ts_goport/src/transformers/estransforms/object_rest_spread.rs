@@ -1,16 +1,15 @@
 //! Port of Go `transformers/estransforms/objectrestspread.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::destructuring::{
-    FlattenLevel, flatten_destructuring_assignment, flatten_destructuring_binding,
+    FlattenHost, FlattenLevel, flatten_destructuring_assignment, flatten_destructuring_binding,
 };
 
 // Go: transformers/estransforms/objectrestspread.go:10 objectRestSpreadTransformer
-pub struct ObjectRestSpreadTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ObjectRestSpreadTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
 
     in_exported_variable_statement: bool,
@@ -20,12 +19,13 @@ pub struct ObjectRestSpreadTransformer {
     parameters_with_preceding_object_rest_or_spread: Option<FxHashSet<Node>>,
 }
 
-impl_es_transformer!(ObjectRestSpreadTransformer);
+impl_transformer!(ObjectRestSpreadTransformer);
+impl<'a> FlattenHost<'a> for ObjectRestSpreadTransformer<'a> {}
 
 /// Go `oldParamScope`.
 type OldParamScope = Option<FxHashSet<Node>>;
 
-impl ObjectRestSpreadTransformer {
+impl ObjectRestSpreadTransformer<'_> {
     // Go: transformers/estransforms/objectrestspread.go:20 objectRestSpreadTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -81,14 +81,14 @@ impl ObjectRestSpreadTransformer {
     // Go: transformers/estransforms/objectrestspread.go:71 objectRestSpreadTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
         let visited = self.visit_each_child(node);
-        let ec = self.ec();
+        let ec = self.emit_context;
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
         visited
     }
 
     // Go: transformers/estransforms/objectrestspread.go:77 objectRestSpreadTransformer.visitParameter
     fn visit_parameter(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if let Some(params) = &self.parameters_with_preceding_object_rest_or_spread
             && params.contains(&node)
@@ -165,7 +165,7 @@ impl ObjectRestSpreadTransformer {
         let old = self.enter_parameter_list_context(node);
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_constructor_declaration(
+        let result = self.emit_context.factory().update_constructor_declaration(
             node,
             node.modifiers(),
             NodeList::NIL,
@@ -184,7 +184,7 @@ impl ObjectRestSpreadTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_get_accessor_declaration(
+        let result = self.emit_context.factory().update_get_accessor_declaration(
             node,
             node.modifiers(),
             name,
@@ -204,7 +204,7 @@ impl ObjectRestSpreadTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_set_accessor_declaration(
+        let result = self.emit_context.factory().update_set_accessor_declaration(
             node,
             node.modifiers(),
             name,
@@ -224,7 +224,7 @@ impl ObjectRestSpreadTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_method_declaration(
+        let result = self.emit_context.factory().update_method_declaration(
             node,
             node.modifiers(),
             node.asterisk_token(),
@@ -246,7 +246,7 @@ impl ObjectRestSpreadTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_function_declaration(
+        let result = self.emit_context.factory().update_function_declaration(
             node,
             node.modifiers(),
             node.asterisk_token(),
@@ -266,7 +266,7 @@ impl ObjectRestSpreadTransformer {
         let old = self.enter_parameter_list_context(node);
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_arrow_function(
+        let result = self.emit_context.factory().update_arrow_function(
             node,
             node.modifiers(),
             NodeList::NIL,
@@ -286,7 +286,7 @@ impl ObjectRestSpreadTransformer {
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.ec().factory().update_function_expression(
+        let result = self.emit_context.factory().update_function_expression(
             node,
             node.modifiers(),
             node.asterisk_token(),
@@ -303,7 +303,7 @@ impl ObjectRestSpreadTransformer {
 
     // Go: transformers/estransforms/objectrestspread.go:243 objectRestSpreadTransformer.transformFunctionBody
     fn transform_function_body(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         // EmitContext().VisitFunctionBody is not used here because this transformer needs to inject
         // object rest assignments between visiting the body and merging the variable environment.
@@ -355,34 +355,11 @@ impl ObjectRestSpreadTransformer {
         f.update_block(body, new_statement_list, body.multi_line())
     }
 
-    /// Go `transformers.FlattenDestructuringBinding(&ch.Transformer, ...)`.
-    fn flatten_binding(
-        &mut self,
-        node: Node,
-        rval: Node,
-        level: FlattenLevel,
-        hoist_temp_variables: bool,
-        skip_initializer: bool,
-    ) -> Node {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| {
-            flatten_destructuring_binding(
-                &ec,
-                v,
-                node,
-                rval,
-                level,
-                hoist_temp_variables,
-                skip_initializer,
-            )
-        })
-    }
-
     /// Go: a `var` statement for the flattened `declarations` with `EFCustomPrologue`.
     // PORT: Go makes an empty list, then appends to its `Nodes`. A synthetic
     // list is fixed at creation, so the list is made with the declarations.
     fn new_custom_prologue_var_statement(&self, declarations: Node) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         let decls = if declarations.kind() == SyntaxKind::SyntaxList {
             declarations.syntax_children().to_vec()
@@ -398,7 +375,7 @@ impl ObjectRestSpreadTransformer {
 
     // Go: transformers/estransforms/objectrestspread.go:288 objectRestSpreadTransformer.collectObjectRestAssignments
     fn collect_object_rest_assignments(&mut self, node: Node) -> Vec<Node> {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut contains_preceding_object_rest_or_spread = false;
         let mut results: Vec<Node> = Vec::new();
@@ -409,7 +386,8 @@ impl ObjectRestSpreadTransformer {
                     // we usually don't want to emit a var declaration; however, in the presence
                     // of an initializer, we must emit that expression to preserve side effects.
                     if !parameter.name().elements().is_empty() {
-                        let declarations = self.flatten_binding(
+                        let declarations = flatten_destructuring_binding(
+                            self,
                             parameter,
                             f.new_generated_name_for_node(parameter),
                             FlattenLevel::All,
@@ -482,7 +460,8 @@ impl ObjectRestSpreadTransformer {
                 .intersects(SubtreeFacts::SUBTREE_CONTAINS_OBJECT_REST_OR_SPREAD)
             {
                 contains_preceding_object_rest_or_spread = true;
-                let declarations = self.flatten_binding(
+                let declarations = flatten_destructuring_binding(
+                    self,
                     parameter,
                     f.new_generated_name_for_node(parameter),
                     FlattenLevel::ObjectRest,
@@ -508,7 +487,7 @@ impl ObjectRestSpreadTransformer {
                 .subtree_facts()
                 .intersects(SubtreeFacts::SUBTREE_CONTAINS_OBJECT_REST_OR_SPREAD)
         {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let name = f.new_generated_name_for_node(variable_declaration.name());
             let updated_decl = f.update_variable_declaration(
@@ -518,7 +497,8 @@ impl ObjectRestSpreadTransformer {
                 Node::NIL,
                 name,
             );
-            let visited_bindings = self.flatten_binding(
+            let visited_bindings = flatten_destructuring_binding(
+                self,
                 updated_decl,
                 Node::NIL,
                 FlattenLevel::ObjectRest,
@@ -589,7 +569,8 @@ impl ObjectRestSpreadTransformer {
                 .subtree_facts()
                 .intersects(SubtreeFacts::SUBTREE_CONTAINS_OBJECT_REST_OR_SPREAD)
         {
-            return self.flatten_binding(
+            return flatten_destructuring_binding(
+                self,
                 node,
                 Node::NIL,
                 FlattenLevel::ObjectRest,
@@ -612,7 +593,7 @@ impl ObjectRestSpreadTransformer {
             if is_variable_declaration_list(initializer_without_parens)
                 || is_assignment_pattern(initializer_without_parens)
             {
-                let ec = self.ec();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 let mut body_location = TextRange::default();
                 let mut statements_location = TextRange::default();
@@ -672,24 +653,20 @@ impl ObjectRestSpreadTransformer {
     // Go: transformers/estransforms/objectrestspread.go:498 objectRestSpreadTransformer.visitBinaryExpression
     fn visit_binary_expression(&mut self, node: Node, expression_result_is_unused: bool) -> Node {
         if is_destructuring_assignment(node) && contains_object_rest_or_spread(node.left()) {
-            let ec = self.ec();
-            return self.with_visitor(Self::root_visit, |v| {
-                flatten_destructuring_assignment(
-                    &ec,
-                    v,
-                    node,
-                    !expression_result_is_unused,
-                    FlattenLevel::ObjectRest,
-                    None,
-                )
-            });
+            let ec = self.emit_context;
+            return flatten_destructuring_assignment(
+                self,
+                node,
+                !expression_result_is_unused,
+                FlattenLevel::ObjectRest,
+            );
         }
         if node.operator_token().kind() == SyntaxKind::CommaToken {
             self.expression_result_is_unused = true;
             let left = self.visit_node(node.left());
             self.expression_result_is_unused = expression_result_is_unused;
             let right = self.visit_node(node.right());
-            return self.ec().factory().update_binary_expression(
+            return self.emit_context.factory().update_binary_expression(
                 node,
                 ModifierList::NIL,
                 left,
@@ -731,7 +708,7 @@ impl ObjectRestSpreadTransformer {
         // If we translate the above to `__assign({}, k, l)`, the `l` will evaluate before `k` is spread and we
         // end up with `{ a: 1, b: 2, c: 3 }`
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut objects = self.chunk_object_literal_elements(node.property_list());
         if !objects.is_empty() && objects[0].kind() != SyntaxKind::ObjectLiteralExpression {
@@ -756,7 +733,7 @@ impl ObjectRestSpreadTransformer {
         if list.is_nil() || list.nodes().is_empty() {
             return Vec::new();
         }
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut chunk_object: Vec<Node> = Vec::new();
         let mut objects: Vec<Node> = Vec::with_capacity(1);
@@ -794,9 +771,11 @@ impl ObjectRestSpreadTransformer {
 }
 
 // Go: transformers/estransforms/objectrestspread.go:590 newObjectRestSpreadTransformer
-pub fn new_object_rest_spread_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_object_rest_spread_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(ObjectRestSpreadTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
         compiler_options: opts.compiler_options,
         in_exported_variable_statement: false,
         expression_result_is_unused: false,

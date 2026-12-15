@@ -3,8 +3,8 @@
 //! visitors, `transformClassLike` and the class element visitors. The rest is
 //! in `es_decorator_p2.rs`.
 //!
-//! PORT: Go keeps twelve `*ast.NodeVisitor` fields. They are built on demand
-//! with `TxVisitors::with_visitor`. Go shares `*classInfo` between the scope
+//! PORT: Go keeps twelve `*ast.NodeVisitor` fields. Here Go
+//! `tx.fooVisitor` is `self.with(Self::foo_visit)`. Go shares `*classInfo` between the scope
 //! stack and `classInfoStack` and mutates it in place; it is
 //! `Rc<RefCell<ClassInfo>>`. The scope stack is a `Box` linked list.
 
@@ -44,15 +44,13 @@
 
 use super::class_fields::find_computed_property_name_cache_assignment;
 use super::class_this::is_class_this_assignment_block;
-use super::contract::{TransformOptions, TransformerBox};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use super::named_evaluation::{
     class_has_declared_or_explicitly_assigned_name,
     inject_class_named_evaluation_helper_block_if_missing, is_class_named_evaluation_helper_block,
     is_named_evaluation_and, transform_named_evaluation,
 };
-use super::utilities::{
-    TxVisitors, create_accessor_property_backing_field, impl_es_transformer, optimistic_file_level,
-};
+use super::utilities::{create_accessor_property_backing_field, optimistic_file_level};
 use crate::prelude::*;
 use crate::printer::factory::AssignedNameOptions;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
@@ -136,8 +134,8 @@ pub(super) struct ClassInfo {
 pub(super) type ClassInfoRef = Rc<RefCell<ClassInfo>>;
 
 // Go: transformers/estransforms/esdecorator.go:100 esDecoratorTransformer
-pub struct EsDecoratorTransformer {
-    pub(super) emit_context: Rc<EmitContext>,
+pub struct EsDecoratorTransformer<'a> {
+    pub(super) emit_context: &'a EmitContext,
     pub(super) top: Option<Box<LexicalEntry>>,
     pub(super) class_info_stack: Option<ClassInfoRef>,
     pub(super) class_this: Node,
@@ -147,10 +145,10 @@ pub struct EsDecoratorTransformer {
     pub(super) should_transform_private_static_elements_in_file: bool,
 }
 
-impl_es_transformer!(EsDecoratorTransformer);
+impl_transformer!(EsDecoratorTransformer);
 
 // Go: transformers/estransforms/esdecorator.go:124 newESDecoratorTransformer
-pub fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_es_decorator_transformer<'a>(opts: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     // When experimentalDecorators is set, the legacy decorator transformer handles all
     // decorators. When targeting ESNext with useDefineForClassFields, there's nothing to
     // transform. In either case every node would be returned unchanged, so skip entirely.
@@ -161,7 +159,7 @@ pub fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Transform
         return None;
     }
     Some(Box::new(EsDecoratorTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
         top: None,
         class_info_stack: None,
         class_this: Node::NIL,
@@ -173,7 +171,8 @@ pub fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Transform
 }
 
 /// `createDescriptorFunc`.
-pub(super) type CreateDescriptorFunc = fn(&mut EsDecoratorTransformer, Node, ModifierList) -> Node;
+pub(super) type CreateDescriptorFunc<'a> =
+    fn(&mut EsDecoratorTransformer<'a>, Node, ModifierList) -> Node;
 
 // Go: transformers/estransforms/esdecorator.go:1232 partialResult
 #[derive(Clone, Copy)]
@@ -201,7 +200,7 @@ impl Default for PartialResult {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'a> EsDecoratorTransformer<'a> {
     // Go: transformers/estransforms/esdecorator.go:165 esDecoratorTransformer.updateState
     pub(super) fn update_state(&mut self) {
         self.class_info_stack = None;
@@ -408,7 +407,7 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:271 esDecoratorTransformer.visitSourceFile
     pub(super) fn visit_source_file(&mut self, node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         self.top = None;
         self.should_transform_private_static_elements_in_file = false;
         let visited = self.visit_each_child(node);
@@ -431,14 +430,14 @@ impl EsDecoratorTransformer {
         }
         if n.kind() == SyntaxKind::ThisKeyword {
             if self.outer_this.is_nil() {
-                self.outer_this = self.ec().factory().new_unique_name_ex(
+                self.outer_this = self.emit_context.factory().new_unique_name_ex(
                     "_outerThis",
                     AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
             }
             return self.outer_this;
         }
-        self.with_visitor(Self::outer_this_visit, |v| v.visit_each_child(n))
+        self.with(Self::outer_this_visit).visit_each_child(n)
     }
 
     // Go: transformers/estransforms/esdecorator.go:298 esDecoratorTransformer.shouldVisitNode
@@ -531,9 +530,8 @@ impl EsDecoratorTransformer {
         &mut self,
         modifiers: ModifierList,
     ) -> ModifierList {
-        self.with_visitor(Self::modifier_visitor_visit, |v| {
-            v.visit_modifiers(modifiers)
-        })
+        self.with(Self::modifier_visitor_visit)
+            .visit_modifiers(modifiers)
     }
 
     // Go: transformers/estransforms/esdecorator.go:376 esDecoratorTransformer.classElementVisitorVisit
@@ -572,7 +570,7 @@ impl EsDecoratorTransformer {
 
     /// Go `tx.discardedVisitor.VisitNode(node)`.
     pub(super) fn discarded_visitor_visit_node(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::discarded_value_visit, |v| v.visit_node(node))
+        self.with(Self::discarded_value_visit).visit_node(node)
     }
 
     // Go: transformers/estransforms/esdecorator.go:410 esDecoratorTransformer.nonConstructorClassElementVisit
@@ -625,7 +623,7 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:464 esDecoratorTransformer.createHelperVariable
     pub(super) fn create_helper_variable(&self, node: Node, suffix: &str) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         ec.factory().new_unique_name_ex(
             &format!("{}_{}", get_helper_variable_name(ec, node), suffix),
             AutoGenerateOptions::of(
@@ -654,7 +652,7 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:483 esDecoratorTransformer.createClassInfo
     pub(super) fn create_class_info(&self, node: Node) -> ClassInfo {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut ci = ClassInfo {
             metadata_reference: f.new_unique_name_ex("_metadata", optimistic_file_level()),
@@ -766,18 +764,18 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:577 esDecoratorTransformer.transformClassLike
     pub(super) fn transform_class_like(&mut self, mut node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         ec.start_variable_environment();
 
         // When a class has class decorators we end up transforming it into a statement that would otherwise give it an
         // assigned name. If the class doesn't have an assigned name, we'll give it an assigned name of `""`.
-        if !class_has_declared_or_explicitly_assigned_name(&ec, node)
+        if !class_has_declared_or_explicitly_assigned_name(ec, node)
             && class_or_constructor_parameter_is_decorated(false, node)
         {
             node = inject_class_named_evaluation_helper_block_if_missing(
-                &ec,
+                ec,
                 node,
                 f.new_string_literal("", TokenFlags::NONE),
                 Node::NIL,
@@ -909,12 +907,12 @@ impl EsDecoratorTransformer {
 
         // Since the constructor can appear anywhere in the class body and its transform depends on other class elements,
         // we must first visit all non-constructor members, then visit the constructor, all while maintaining document order.
-        let members = self.with_visitor(Self::non_constructor_class_element_visit, |v| {
-            v.visit_nodes(node.member_list())
-        });
-        let mut members = self.with_visitor(Self::constructor_class_element_visit, |v| {
-            v.visit_nodes(members)
-        });
+        let members = self
+            .with(Self::non_constructor_class_element_visit)
+            .visit_nodes(node.member_list());
+        let mut members = self
+            .with(Self::constructor_class_element_visit)
+            .visit_nodes(members);
 
         // Handle pending expressions (computed property names and decorator evaluations)
         if !self.pending_expressions.is_empty() {
@@ -929,7 +927,7 @@ impl EsDecoratorTransformer {
                     .subtree_facts()
                     .intersects(SubtreeFacts::SUBTREE_CONTAINS_LEXICAL_THIS)
                 {
-                    expr = self.with_visitor(Self::outer_this_visit, |v| v.visit_node(expr));
+                    expr = self.with(Self::outer_this_visit).visit_node(expr);
                 }
                 let statement = f.new_expression_statement(expr);
                 leading_block_statements.push(statement);
@@ -1180,7 +1178,7 @@ impl EsDecoratorTransformer {
             // PORT: Go uses -1 for "not found" and slices at index + 1.
             let split = member_nodes
                 .iter()
-                .position(|m| is_class_named_evaluation_helper_block(&ec, m))
+                .position(|m| is_class_named_evaluation_helper_block(ec, m))
                 .map_or(0, |i| i + 1);
 
             // add the leading `static {}` block
@@ -1219,7 +1217,7 @@ impl EsDecoratorTransformer {
             );
             ec.set_original(ce, node);
             if class_this.is_some() {
-                ce = inject_class_this_assignment_if_missing(&ec, f, ce, class_this);
+                ce = inject_class_this_assignment_if_missing(ec, f, ce, class_this);
             }
             class_expression = ce;
 
@@ -1329,7 +1327,7 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:1019 esDecoratorTransformer.visitClassDeclaration
     pub(super) fn visit_class_declaration(&mut self, node: Node) -> Node {
         if is_decorated_class_like(node) {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let mut statements: Vec<Node> = Vec::new();
 
@@ -1349,7 +1347,7 @@ impl EsDecoratorTransformer {
             let mut class_node = node;
             if node.name().is_nil() {
                 class_node = inject_class_named_evaluation_helper_block_if_missing(
-                    &ec,
+                    ec,
                     class_node,
                     class_name,
                     Node::NIL,
@@ -1404,9 +1402,9 @@ impl EsDecoratorTransformer {
                 // produces:
                 //   let C = (() => { ... })();
                 let iife = self.transform_class_like(class_node);
-                let modifiers = self.with_visitor(Self::export_stripping_modifier_visit, |v| {
-                    v.visit_modifiers(class_node.modifiers())
-                });
+                let modifiers = self
+                    .with(Self::export_stripping_modifier_visit)
+                    .visit_modifiers(class_node.modifiers());
 
                 let decl_name = f.get_local_name_ex(
                     class_node,
@@ -1440,11 +1438,11 @@ impl EsDecoratorTransformer {
         let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
         let heritage_clauses = self.visit_nodes(node.heritage_clauses());
         self.enter_class(None);
-        let members = self.with_visitor(Self::class_element_visitor_visit, |v| {
-            v.visit_nodes(node.member_list())
-        });
+        let members = self
+            .with(Self::class_element_visitor_visit)
+            .visit_nodes(node.member_list());
         self.exit_class();
-        self.ec().factory().update_class_declaration(
+        self.emit_context.factory().update_class_declaration(
             node,
             modifiers,
             node.name(),
@@ -1458,18 +1456,18 @@ impl EsDecoratorTransformer {
     pub(super) fn visit_class_expression(&mut self, node: Node) -> Node {
         if is_decorated_class_like(node) {
             let iife = self.transform_class_like(node);
-            self.ec().set_original(iife, node);
+            self.emit_context.set_original(iife, node);
             return iife;
         }
 
         let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
         let heritage_clauses = self.visit_nodes(node.heritage_clauses());
         self.enter_class(None);
-        let members = self.with_visitor(Self::class_element_visitor_visit, |v| {
-            v.visit_nodes(node.member_list())
-        });
+        let members = self
+            .with(Self::class_element_visitor_visit)
+            .visit_nodes(node.member_list());
         self.exit_class();
-        self.ec().factory().update_class_expression(
+        self.emit_context.factory().update_class_expression(
             node,
             modifiers,
             node.name(),
@@ -1503,7 +1501,7 @@ impl EsDecoratorTransformer {
         super_path_depth: usize,
         initializer_statements: &[Node],
     ) -> Vec<Node> {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let super_statement_index = super_path[super_path_depth];
         // Visit statements before super
@@ -1560,7 +1558,7 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:1184 esDecoratorTransformer.visitConstructorDeclaration
     pub(super) fn visit_constructor_declaration(&mut self, node: Node) -> Node {
         self.enter_class_element(node);
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
         let parameters = self.visit_nodes(node.parameter_list());
@@ -1633,9 +1631,9 @@ impl EsDecoratorTransformer {
         &mut self,
         member: Node,
         ci: Option<ClassInfoRef>,
-        create_descriptor: Option<CreateDescriptorFunc>,
+        create_descriptor: Option<CreateDescriptorFunc<'a>>,
     ) -> PartialResult {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         let Some(ci) = ci else {
@@ -1778,9 +1776,9 @@ impl EsDecoratorTransformer {
                 {
                     // For private members, extract the method/accessor body into a descriptor object.
                     // Filter modifiers to only keep async.
-                    let async_mods = self.with_visitor(Self::async_only_modifier_visit, |v| {
-                        v.visit_modifiers(modifiers)
-                    });
+                    let async_mods = self
+                        .with(Self::async_only_modifier_visit)
+                        .visit_modifiers(modifiers);
                     let descriptor = create_descriptor(self, member, async_mods);
                     let member_descriptor_name = self.create_helper_variable(member, "descriptor");
                     if let Some(mi) = ci.borrow_mut().member_infos.get_mut(&member) {
@@ -1915,7 +1913,7 @@ impl EsDecoratorTransformer {
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.visit_node(node.body());
         self.exit_class_element();
-        let updated = self.ec().factory().update_method_declaration(
+        let updated = self.emit_context.factory().update_method_declaration(
             node,
             result.modifiers,
             node.asterisk_token(),
@@ -1950,7 +1948,7 @@ impl EsDecoratorTransformer {
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.visit_node(node.body());
         self.exit_class_element();
-        let updated = self.ec().factory().update_get_accessor_declaration(
+        let updated = self.emit_context.factory().update_get_accessor_declaration(
             node,
             result.modifiers,
             result.name,
@@ -1983,7 +1981,7 @@ impl EsDecoratorTransformer {
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.visit_node(node.body());
         self.exit_class_element();
-        let updated = self.ec().factory().update_set_accessor_declaration(
+        let updated = self.emit_context.factory().update_set_accessor_declaration(
             node,
             result.modifiers,
             result.name,
@@ -1999,11 +1997,11 @@ impl EsDecoratorTransformer {
     // Go: transformers/estransforms/esdecorator.go:1516 esDecoratorTransformer.visitClassStaticBlockDeclaration
     pub(super) fn visit_class_static_block_declaration(&mut self, node: Node) -> Node {
         self.enter_class_element(node);
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         let mut result;
-        if is_class_named_evaluation_helper_block(&ec, node) {
+        if is_class_named_evaluation_helper_block(ec, node) {
             result = self.visit_each_child(node);
             // Transfer AssignedName metadata to the new node so isClassNamedEvaluationHelperBlock
             // can still find it after visiting (visiting may create a new node when this->_classThis)
@@ -2011,7 +2009,7 @@ impl EsDecoratorTransformer {
             if assigned_name.is_some() && result != node {
                 ec.set_assigned_name(result, assigned_name);
             }
-        } else if is_class_this_assignment_block(&ec, node) {
+        } else if is_class_this_assignment_block(ec, node) {
             let saved_class_this = self.class_this;
             self.class_this = Node::NIL;
             result = self.visit_each_child(node);
@@ -2063,15 +2061,15 @@ impl EsDecoratorTransformer {
 
     // Go: transformers/estransforms/esdecorator.go:1574 esDecoratorTransformer.visitPropertyDeclaration
     pub(super) fn visit_property_declaration(&mut self, mut node: Node) -> Node {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_named_evaluation_and(
-            &ec,
+            ec,
             node,
             Some(&mut |n: Node| is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
-                &ec,
+                ec,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(node.initializer()),
                 "",
@@ -2095,7 +2093,7 @@ impl EsDecoratorTransformer {
         //        a. Let _value_ be ? NamedEvaluation of |Initializer| with argument _functionObject_.[[ClassFieldInitializerName]].
         //     ...
 
-        let create_descriptor: Option<CreateDescriptorFunc> = if has_accessor_modifier(node) {
+        let create_descriptor: Option<CreateDescriptorFunc<'a>> = if has_accessor_modifier(node) {
             Some(Self::create_accessor_property_descriptor_object)
         } else {
             None
@@ -2195,7 +2193,7 @@ impl EsDecoratorTransformer {
             if is_computed_property_name(prop_name)
                 && !is_simple_inlineable_expression(prop_name.expression())
             {
-                let cache_assignment = find_computed_property_name_cache_assignment(&ec, prop_name);
+                let cache_assignment = find_computed_property_name_cache_assignment(ec, prop_name);
                 if cache_assignment.is_some() {
                     let visited = self.visit_node(prop_name.expression());
                     getter_name = f.update_computed_property_name(prop_name, visited);
@@ -2214,9 +2212,8 @@ impl EsDecoratorTransformer {
             }
 
             let modifiers_without_accessor = self
-                .with_visitor(Self::accessor_stripping_modifier_visit, |v| {
-                    v.visit_modifiers(result.modifiers)
-                });
+                .with(Self::accessor_stripping_modifier_visit)
+                .visit_modifiers(result.modifiers);
 
             let backing_field = create_accessor_property_backing_field(
                 f,

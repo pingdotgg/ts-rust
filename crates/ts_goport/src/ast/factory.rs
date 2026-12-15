@@ -12,38 +12,20 @@ use super::node::{HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::prelude::*;
+use crate::printer::EmitContext;
 use goport_cell::heap::raw;
 use goport_cell::list::{Scalar, Str};
 use std::cell::Cell;
+use std::rc::Weak;
 use std::sync::Arc;
-
-// Go: ast/ast.go:62 NodeFactoryHooks
-/// Go `ast.NodeFactoryHooks`. The printer's `EmitContext` sets them.
-#[derive(Clone, Default)]
-pub struct NodeFactoryHooks {
-    /// Hooks the creation of a node.
-    pub on_create: Option<Rc<dyn Fn(Node)>>,
-    /// Hooks the updating of a node: `(updated, original)`.
-    pub on_update: Option<Rc<dyn Fn(Node, Node)>>,
-    /// Hooks the cloning of a node: `(updated, original)`.
-    pub on_clone: Option<Rc<dyn Fn(Node, Node)>>,
-}
-
-impl std::fmt::Debug for NodeFactoryHooks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NodeFactoryHooks")
-            .field("on_create", &self.on_create.is_some())
-            .field("on_update", &self.on_update.is_some())
-            .field("on_clone", &self.on_clone.is_some())
-            .finish()
-    }
-}
 
 // Go: ast/ast.go:70 NodeFactory
 /// Go `ast.NodeFactory`.
 #[derive(Default)]
 pub struct NodeFactory {
-    hooks: NodeFactoryHooks,
+    /// The emit context of this factory. Its `on_update` and `on_clone` are Go
+    /// `ast.NodeFactoryHooks`: only the printer's `EmitContext` sets hooks.
+    context: Option<Weak<EmitContext>>,
     node_count: Cell<usize>,
     text_count: Cell<usize>,
     /// The memory of the nodes. `None`: that of the thread.
@@ -55,7 +37,7 @@ pub struct NodeFactory {
 impl std::fmt::Debug for NodeFactory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeFactory")
-            .field("hooks", &self.hooks)
+            .field("has_context", &self.context.is_some())
             .field("node_count", &self.node_count)
             .finish_non_exhaustive()
     }
@@ -74,10 +56,12 @@ impl NodeFactory {
     }
 
     // Go: ast/ast.go:76 NewNodeFactory
+    /// The factory of the emit context `context`.
     #[must_use]
-    pub fn new_with_hooks(hooks: NodeFactoryHooks) -> Self {
+    pub(crate) fn for_context(context: Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
         Self {
-            hooks,
+            context: Some(context),
+            memory,
             ..Self::default()
         }
     }
@@ -85,9 +69,8 @@ impl NodeFactory {
     /// A factory of synthetic nodes that go to `memory`. They live as long
     /// as the factory, or as the `NodeMemory` that `memory().take()` gives.
     #[must_use]
-    pub fn with_memory(hooks: NodeFactoryHooks, memory: NodeMemory) -> Self {
+    pub fn with_memory(memory: NodeMemory) -> Self {
         Self {
-            hooks,
             memory: Some(memory),
             ..Self::default()
         }
@@ -104,7 +87,7 @@ impl NodeFactory {
     #[must_use]
     pub fn for_file(file: usize) -> Self {
         let owner = u32::try_from(file + 1).expect("a file id is below 2^32");
-        Self::with_memory(NodeFactoryHooks::default(), NodeMemory::with_owner(owner))
+        Self::with_memory(NodeMemory::with_owner(owner))
     }
 
     /// The memory of the nodes that a factory of `for_file` made. After this
@@ -125,8 +108,8 @@ impl NodeFactory {
         self.print_owned.set(true);
     }
 
-    pub(crate) fn hooks(&self) -> &NodeFactoryHooks {
-        &self.hooks
+    fn context(&self) -> Option<Rc<EmitContext>> {
+        self.context.as_ref()?.upgrade()
     }
 
     // Go: ast.go:90 NodeCount
@@ -365,8 +348,9 @@ impl NodeFactory {
             heaps::note_print_node(node);
         }
         add(&self.node_count, 1);
-        if let Some(on_create) = &self.hooks.on_create {
-            on_create(node);
+        if self.context.is_some() {
+            // Go: printer/emitcontext.go:50 onCreate
+            add_node_flags(node, NodeFlags::SYNTHESIZED);
         }
         node
     }
@@ -410,7 +394,7 @@ impl NodeFactory {
     /// A new node of the kind of `node`, with other fields.
     fn updated(&self, node: Node, class: u8, bits: NodeBits, slots: &[u32]) -> Node {
         let updated = self.make_class(node.kind(), class, bits, NodeFlags::NONE, slots);
-        update_node(updated, node, &self.hooks)
+        self.update_node(updated, node)
     }
 
     /// A new node of the kind of `node`, with `slots`, all fields that a
@@ -433,14 +417,28 @@ impl NodeFactory {
         let copy = if is_source_file(node) {
             let copy =
                 self.new_source_file_from(node, node.statement_list(), node.end_of_file_token());
-            update_node(copy, node, &self.hooks)
+            self.update_node(copy, node)
         } else {
             self.copy_with(node, NodeSlots::of(node).words())
         };
-        if let Some(on_clone) = &self.hooks.on_clone {
-            on_clone(copy, node);
+        if let Some(context) = self.context() {
+            context.on_clone(copy, node);
         }
         copy
+    }
+
+    // Go: ast/ast.go:102 updateNode
+    /// Copies `Flags` and `Loc` from `original` to a new `updated` node and
+    /// runs the `OnUpdate` hook.
+    fn update_node(&self, updated: Node, original: Node) -> Node {
+        if updated != original {
+            updated.set_flags(original.flags());
+            set_node_loc(updated, original.loc());
+            if let Some(context) = self.context() {
+                context.on_update(updated, original);
+            }
+        }
+        updated
     }
 }
 
@@ -474,20 +472,6 @@ fn has_text(node: Node) -> bool {
             node.kind(),
             SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier
         )
-}
-
-// Go: ast/ast.go:102 updateNode
-/// Copies `Flags` and `Loc` from `original` to a new `updated` node and runs
-/// the `OnUpdate` hook.
-pub fn update_node(updated: Node, original: Node, hooks: &NodeFactoryHooks) -> Node {
-    if updated != original {
-        updated.set_flags(original.flags());
-        set_node_loc(updated, original.loc());
-        if let Some(on_update) = &hooks.on_update {
-            on_update(updated, original);
-        }
-    }
-    updated
 }
 
 // ── Lists ─────────────────────────────────────────────────────────────
@@ -620,7 +604,7 @@ impl NodeFactory {
             return node;
         }
         let updated = self.new_source_file_from(node, statements, end_of_file_token);
-        update_node(updated, node, &self.hooks)
+        self.update_node(updated, node)
     }
 
     // Go: ast/ast.go:3042 NewCommentRange

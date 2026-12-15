@@ -1,16 +1,13 @@
 //! Port of Go `transformers/destructuring.go`.
 //!
-//! PORT: Go passes `tx *Transformer` for its emit context, factory and root
-//! visitor. Here the caller passes the emit context and its root visitor
-//! (`&mut NodeVisitor<'a, C>`, usually from `TransformerVisit::with_visitor`).
-//! Go `f.tx.Visitor().VisitNode(n)` is `v.visit_node(n)`. A Go
-//! `CreateAssignmentCallback` closes over its transformer; here it gets the
-//! visitor, so it reaches the transformer through `v.ctx`.
+//! PORT: Go passes `tx *Transformer` and an optional
+//! `CreateAssignmentCallback` that closes over its transformer. Here `tx` is
+//! the transformer itself, and the callback is a method of it
+//! ([`FlattenHost`]).
 
 use crate::prelude::*;
 
 use super::utilities::{is_simple_copiable_expression, is_simple_inlineable_expression};
-use crate::ast::visitor::NodeVisitor;
 
 // Go: transformers/destructuring.go:12 FlattenLevel
 // FlattenLevel controls how deeply binding/assignment patterns are decomposed.
@@ -22,30 +19,36 @@ pub enum FlattenLevel {
     ObjectRest,
 }
 
-// Go: transformers/destructuring.go:22 CreateAssignmentCallback
-/// CreateAssignmentCallback is a callback used to create custom assignment expressions during destructuring flattening.
-/// When provided, the target will always be an Identifier, and the callback can wrap the assignment with additional logic
-/// (e.g., export expressions in CJS modules or namespace member assignments).
-// PORT: Go `location *core.TextRange` is `Option<TextRange>`.
-pub type CreateAssignmentCallback<'f, 'a, C> =
-    &'f mut dyn FnMut(&mut NodeVisitor<'a, C>, Node, Node, Option<TextRange>) -> Node;
+/// A transformer that flattens patterns.
+pub trait FlattenHost<'a>: NodeVisitor<'a> {
+    // Go: transformers/destructuring.go:22 CreateAssignmentCallback
+    /// Go `CreateAssignmentCallback`: makes the assignment of `value` to the
+    /// identifier `name`, with additional logic (e.g., export expressions in
+    /// CJS modules or namespace member assignments). `None`: Go passes no
+    /// callback.
+    fn create_assignment(
+        &mut self,
+        _name: Node,
+        _value: Node,
+        _location: TextRange,
+    ) -> Option<Node> {
+        None
+    }
+}
 
 // Go: transformers/destructuring.go:27 FlattenDestructuringAssignment
 /// FlattenDestructuringAssignment flattens a destructuring assignment expression into a sequence of
 /// individual property/element access assignments. Supports custom assignment callbacks for module
 /// export or namespace member expressions.
-pub fn flatten_destructuring_assignment<'a, C>(
-    emit_context: &EmitContext,
-    v: &mut NodeVisitor<'a, C>,
+pub fn flatten_destructuring_assignment(
+    tx: &mut dyn FlattenHost<'_>,
     node: Node, // VariableDeclaration | DestructuringAssignment
     needs_value: bool,
     level: FlattenLevel,
-    create_assignment_callback: Option<CreateAssignmentCallback<'_, 'a, C>>,
 ) -> Node {
-    let mut f = new_flattener(emit_context, level, Mode::Assignment);
-    f.create_assignment_callback = create_assignment_callback;
+    let mut f = new_flattener(tx, level, Mode::Assignment);
     f.hoist_temp_variables = true;
-    f.flatten_destructuring_assignment(v, node, needs_value)
+    f.flatten_destructuring_assignment(node, needs_value)
 }
 
 // Go: transformers/destructuring.go:46 pendingDecl
@@ -62,18 +65,17 @@ struct PendingDecl {
 /// FlattenDestructuringBinding flattens a binding pattern in a variable declaration or parameter
 /// into individual variable declarations. Returns a single VariableDeclaration, a SyntaxList of
 /// declarations, or nil.
-pub fn flatten_destructuring_binding<'a, C>(
-    emit_context: &EmitContext,
-    v: &mut NodeVisitor<'a, C>,
+pub fn flatten_destructuring_binding(
+    tx: &mut dyn FlattenHost<'_>,
     node: Node, // VariableDeclaration | ParameterDeclaration | BindingElement
     rval: Node,
     level: FlattenLevel,
     hoist_temp_variables: bool,
     skip_initializer: bool,
 ) -> Node {
-    let mut f = new_flattener(emit_context, level, Mode::Binding);
+    let mut f = new_flattener(tx, level, Mode::Binding);
     f.hoist_temp_variables = hoist_temp_variables;
-    f.flatten_destructuring_binding(v, node, rval, skip_initializer)
+    f.flatten_destructuring_binding(node, rval, skip_initializer)
 }
 
 /// Go sets four mode callbacks on the flattener. They always come in one of
@@ -90,11 +92,10 @@ enum Mode {
 // Go: transformers/destructuring.go:77 flattener
 // flattener encapsulates the state and logic for flattening destructuring patterns.
 // It is equivalent to TypeScript's FlattenContext in destructuring.ts.
-struct Flattener<'e, 'f, 'a, C> {
-    emit_context: &'e EmitContext,
+struct Flattener<'t, 'a> {
+    tx: &'t mut dyn FlattenHost<'a>,
+    emit_context: &'a EmitContext,
     level: FlattenLevel,
-
-    create_assignment_callback: Option<CreateAssignmentCallback<'f, 'a, C>>,
 
     // State
     expressions: Vec<Node>,
@@ -106,15 +107,15 @@ struct Flattener<'e, 'f, 'a, C> {
 }
 
 // Go: transformers/destructuring.go:96 newFlattener
-fn new_flattener<'e, 'f, 'a, C>(
-    emit_context: &'e EmitContext,
+fn new_flattener<'t, 'a>(
+    tx: &'t mut dyn FlattenHost<'a>,
     level: FlattenLevel,
     mode: Mode,
-) -> Flattener<'e, 'f, 'a, C> {
+) -> Flattener<'t, 'a> {
     Flattener {
-        emit_context,
+        emit_context: tx.emit_context().expect("a transformer has a context"),
+        tx,
         level,
-        create_assignment_callback: None,
         expressions: Vec::new(),
         declarations: Vec::new(),
         has_transformed_prior_element: false,
@@ -123,22 +124,26 @@ fn new_flattener<'e, 'f, 'a, C>(
     }
 }
 
-impl<'a, C> Flattener<'_, '_, 'a, C> {
-    fn factory(&self) -> &crate::printer::factory::NodeFactory {
+impl<'a> Flattener<'_, 'a> {
+    fn factory(&self) -> &'a crate::printer::factory::NodeFactory {
         self.emit_context.factory()
+    }
+
+    /// Go `f.tx.Visitor().VisitNode(node)`.
+    fn visit_node(&mut self, node: Node) -> Node {
+        visit_node(self.tx, node)
     }
 
     /// Go `f.emitBindingOrAssignment(f, ...)`.
     fn emit_binding_or_assignment(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         target: Node,
         value: Node,
         location: TextRange,
         original: Node,
     ) {
         match self.mode {
-            Mode::Assignment => self.emit_assignment(v, target, value, location, original),
+            Mode::Assignment => self.emit_assignment(target, value, location, original),
             Mode::Binding => self.emit_binding(target, value, location, original),
         }
     }
@@ -187,26 +192,17 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     }
 
     // Go: transformers/destructuring.go:117 flattener.emitAssignment
-    fn emit_assignment(
-        &mut self,
-        v: &mut NodeVisitor<'a, C>,
-        target: Node,
-        value: Node,
-        location: TextRange,
-        original: Node,
-    ) {
-        let expression;
-        if self.create_assignment_callback.is_some() && is_identifier(target) {
-            let callback = self
-                .create_assignment_callback
-                .as_mut()
-                .expect("create assignment callback");
-            expression = callback(v, target, value, Some(location));
-        } else {
-            let target = v.visit_node(target);
-            expression = self.factory().new_assignment_expression(target, value);
-            set_node_loc(expression, location);
+    fn emit_assignment(&mut self, target: Node, value: Node, location: TextRange, original: Node) {
+        let mut custom = None;
+        if is_identifier(target) {
+            custom = self.tx.create_assignment(target, value, location);
         }
+        let expression = custom.unwrap_or_else(|| {
+            let target = self.visit_node(target);
+            let expression = self.factory().new_assignment_expression(target, value);
+            set_node_loc(expression, location);
+            expression
+        });
         self.emit_context.set_original(expression, original);
         self.emit_expression(expression);
     }
@@ -257,7 +253,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     // Go: transformers/destructuring.go:162 flattener.ensureIdentifier
     fn ensure_identifier(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         value: Node,
         reuse_identifier_expressions: bool,
         location: TextRange,
@@ -272,7 +267,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
             set_node_loc(assign, location);
             self.emit_expression(assign);
         } else {
-            self.emit_binding_or_assignment(v, temp, value, location, Node::NIL);
+            self.emit_binding_or_assignment(temp, value, location, Node::NIL);
         }
         temp
     }
@@ -280,12 +275,11 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     // Go: transformers/destructuring.go:178 flattener.createDefaultValueCheck
     fn create_default_value_check(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         value: Node,
         default_value: Node,
         location: TextRange,
     ) -> Node {
-        let value = self.ensure_identifier(v, value, true, location);
+        let value = self.ensure_identifier(value, true, location);
         let f = self.factory();
         f.new_conditional_expression(
             f.new_type_check(value, "undefined"),
@@ -297,16 +291,10 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     }
 
     // Go: transformers/destructuring.go:189 flattener.createDestructuringPropertyAccess
-    fn create_destructuring_property_access(
-        &mut self,
-        v: &mut NodeVisitor<'a, C>,
-        value: Node,
-        property_name: Node,
-    ) -> Node {
+    fn create_destructuring_property_access(&mut self, value: Node, property_name: Node) -> Node {
         if is_computed_property_name(property_name) {
-            let visited = v.visit_node(property_name.expression());
-            let argument_expression =
-                self.ensure_identifier(v, visited, false, property_name.loc());
+            let visited = self.visit_node(property_name.expression());
+            let argument_expression = self.ensure_identifier(visited, false, property_name.loc());
             self.factory().new_element_access_expression(
                 value,
                 Node::NIL,
@@ -333,12 +321,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     // --- Entry points ---
 
     // Go: transformers/destructuring.go:204 flattener.flattenDestructuringAssignment
-    fn flatten_destructuring_assignment(
-        &mut self,
-        v: &mut NodeVisitor<'a, C>,
-        mut node: Node,
-        needs_value: bool,
-    ) -> Node {
+    fn flatten_destructuring_assignment(&mut self, mut node: Node, needs_value: bool) -> Node {
         let mut location = node.loc();
         let mut value = Node::NIL;
         if is_destructuring_assignment(node) {
@@ -349,27 +332,26 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                     location = node.loc();
                     value = node.right();
                 } else {
-                    return v.visit_node(value);
+                    return self.visit_node(value);
                 }
             }
         }
 
         if value.is_some() {
-            value = v.visit_node(value);
+            value = self.visit_node(value);
             if is_identifier(value)
                 && binding_or_assignment_element_assigns_to_name(node, value.text())
                 || binding_or_assignment_element_contains_non_literal_computed_name(node)
             {
-                value = self.ensure_identifier(v, value, false, location);
+                value = self.ensure_identifier(value, false, location);
             } else if needs_value {
-                value = self.ensure_identifier(v, value, true, location);
+                value = self.ensure_identifier(value, true, location);
             } else if node_is_synthesized(node) {
                 location = value.loc();
             }
         }
 
         self.flatten_binding_or_assignment_element(
-            v,
             node,
             value,
             location,
@@ -393,7 +375,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     // Go: transformers/destructuring.go:247 flattener.flattenDestructuringBinding
     fn flatten_destructuring_binding(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         mut node: Node,
         rval: Node,
         skip_initializer: bool,
@@ -405,8 +386,8 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                     && binding_or_assignment_element_assigns_to_name(node, initializer.text())
                     || binding_or_assignment_element_contains_non_literal_computed_name(node))
             {
-                let visited = v.visit_node(initializer);
-                initializer = self.ensure_identifier(v, visited, false, initializer.loc());
+                let visited = self.visit_node(initializer);
+                initializer = self.ensure_identifier(visited, false, initializer.loc());
                 node = self.factory().update_variable_declaration(
                     node,
                     node.name(),
@@ -417,14 +398,14 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
             }
         }
 
-        self.flatten_binding_or_assignment_element(v, node, rval, node.loc(), skip_initializer);
+        self.flatten_binding_or_assignment_element(node, rval, node.loc(), skip_initializer);
 
         if !self.expressions.is_empty() {
             let temp = self.factory().new_temp_variable();
             if self.hoist_temp_variables {
                 let expressions = std::mem::take(&mut self.expressions);
                 let value = self.factory().inline_expressions(&expressions);
-                self.emit_binding_or_assignment(v, temp, value, TextRange::default(), Node::NIL);
+                self.emit_binding_or_assignment(temp, value, TextRange::default(), Node::NIL);
             } else {
                 self.emit_context.add_variable_declaration(temp);
                 let last_value = self
@@ -476,7 +457,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
     // Go: transformers/destructuring.go:298 flattener.flattenBindingOrAssignmentElement
     fn flatten_binding_or_assignment_element(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         element: Node,
         mut value: Node,
         location: TextRange,
@@ -488,15 +468,15 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         }
         if !skip_initializer {
             let initializer =
-                v.visit_node(get_initializer_of_binding_or_assignment_element(element));
+                self.visit_node(get_initializer_of_binding_or_assignment_element(element));
             if initializer.is_some() {
                 if value.is_some() {
-                    value = self.create_default_value_check(v, value, initializer, location);
+                    value = self.create_default_value_check(value, initializer, location);
                     if !is_simple_copiable_expression(initializer)
                         && (is_binding_pattern(binding_target)
                             || is_assignment_pattern(binding_target))
                     {
-                        value = self.ensure_identifier(v, value, true, location);
+                        value = self.ensure_identifier(value, true, location);
                     }
                 } else {
                     value = initializer;
@@ -508,7 +488,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
 
         if is_object_binding_or_assignment_pattern(binding_target) {
             self.flatten_object_binding_or_assignment_pattern(
-                v,
                 element,
                 binding_target,
                 value,
@@ -516,21 +495,19 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
             );
         } else if is_array_binding_or_assignment_pattern(binding_target) {
             self.flatten_array_binding_or_assignment_pattern(
-                v,
                 element,
                 binding_target,
                 value,
                 location,
             );
         } else {
-            self.emit_binding_or_assignment(v, binding_target, value, location, element);
+            self.emit_binding_or_assignment(binding_target, value, location, element);
         }
     }
 
     // Go: transformers/destructuring.go:328 flattener.flattenObjectBindingOrAssignmentPattern
     fn flatten_object_binding_or_assignment_pattern(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         parent: Node,
         pattern: Node,
         mut value: Node,
@@ -541,7 +518,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         if num_elements != 1 {
             let reuse_identifier_expressions =
                 !is_declaration_binding_element(parent) || num_elements != 0;
-            value = self.ensure_identifier(v, value, reuse_identifier_expressions, location);
+            value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
         let mut binding_elements: Vec<Node> = Vec::new();
         let mut computed_temp_variables: Vec<Node> = Vec::new();
@@ -557,21 +534,19 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                         .intersects(rest_facts)
                     && !is_computed_property_name(property_name)
                 {
-                    binding_elements.push(v.visit_node(element));
+                    binding_elements.push(self.visit_node(element));
                 } else {
                     if !binding_elements.is_empty() {
                         let pattern_node =
                             self.create_object_binding_or_assignment_pattern(&binding_elements);
-                        self.emit_binding_or_assignment(v, pattern_node, value, location, pattern);
+                        self.emit_binding_or_assignment(pattern_node, value, location, pattern);
                         binding_elements.clear();
                     }
-                    let rhs_value =
-                        self.create_destructuring_property_access(v, value, property_name);
+                    let rhs_value = self.create_destructuring_property_access(value, property_name);
                     if is_computed_property_name(property_name) {
                         computed_temp_variables.push(rhs_value.argument_expression());
                     }
                     self.flatten_binding_or_assignment_element(
-                        v,
                         element,
                         rhs_value,
                         element.loc(),
@@ -582,7 +557,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                 if !binding_elements.is_empty() {
                     let pattern_node =
                         self.create_object_binding_or_assignment_pattern(&binding_elements);
-                    self.emit_binding_or_assignment(v, pattern_node, value, location, pattern);
+                    self.emit_binding_or_assignment(pattern_node, value, location, pattern);
                     binding_elements.clear();
                 }
                 let computed = if computed_temp_variables.is_empty() {
@@ -594,7 +569,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                     self.factory()
                         .new_rest_helper(value, &elements, computed, pattern.loc());
                 self.flatten_binding_or_assignment_element(
-                    v,
                     element,
                     rhs_value,
                     element.loc(),
@@ -604,14 +578,13 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         }
         if !binding_elements.is_empty() {
             let pattern_node = self.create_object_binding_or_assignment_pattern(&binding_elements);
-            self.emit_binding_or_assignment(v, pattern_node, value, location, pattern);
+            self.emit_binding_or_assignment(pattern_node, value, location, pattern);
         }
     }
 
     // Go: transformers/destructuring.go:375 flattener.flattenArrayBindingOrAssignmentPattern
     fn flatten_array_binding_or_assignment_pattern(
         &mut self,
-        v: &mut NodeVisitor<'a, C>,
         parent: Node,
         pattern: Node,
         mut value: Node,
@@ -624,7 +597,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         {
             let reuse_identifier_expressions =
                 !is_declaration_binding_element(parent) || num_elements != 0;
-            value = self.ensure_identifier(v, value, reuse_identifier_expressions, location);
+            value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
         let mut binding_elements: Vec<Node> = Vec::new();
         // Go `restIdElemPair{id, element}`.
@@ -658,7 +631,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
                     NodeFlags::NONE,
                 );
                 self.flatten_binding_or_assignment_element(
-                    v,
                     element,
                     rhs_value,
                     element.loc(),
@@ -667,7 +639,6 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
             } else if i == num_elements - 1 {
                 let rhs_value = self.factory().new_array_slice_call(value, i as i32);
                 self.flatten_binding_or_assignment_element(
-                    v,
                     element,
                     rhs_value,
                     element.loc(),
@@ -677,10 +648,10 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         }
         if !binding_elements.is_empty() {
             let pattern_node = self.create_array_binding_or_assignment_pattern(&binding_elements);
-            self.emit_binding_or_assignment(v, pattern_node, value, location, pattern);
+            self.emit_binding_or_assignment(pattern_node, value, location, pattern);
         }
         for (id, element) in rest_containing_elements {
-            self.flatten_binding_or_assignment_element(v, element, id, element.loc(), false);
+            self.flatten_binding_or_assignment_element(element, id, element.loc(), false);
         }
     }
 }

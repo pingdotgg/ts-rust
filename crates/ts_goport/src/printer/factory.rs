@@ -35,41 +35,14 @@ impl std::ops::Deref for NodeFactory {
 
 impl NodeFactory {
     // Go: printer/factory.go:19 NewNodeFactory
+    /// The factory of `context`. `memory` is for the nodes
+    /// (`new_emit_context_with_memory`).
     // PORT: an associated fn, so the name does not clash with Go
     // `ast.NewNodeFactory`.
-    #[must_use]
-    pub fn new(context: &Rc<EmitContext>) -> Self {
-        Self::with_memory(context, None)
-    }
-
-    /// `new` with the memory of the nodes (`new_emit_context_with_memory`).
-    // PORT: the hooks hold a `Weak` to the context, as this factory does; Go
-    // closes over the pointer.
-    pub(super) fn with_memory(context: &Rc<EmitContext>, memory: Option<NodeMemory>) -> Self {
-        let on_update: Weak<EmitContext> = Rc::downgrade(context);
-        let on_clone: Weak<EmitContext> = Rc::downgrade(context);
-        let hooks = NodeFactoryHooks {
-            // Go: printer/emitcontext.go:50 onCreate
-            on_create: Some(Rc::new(|node: Node| {
-                add_node_flags(node, NodeFlags::SYNTHESIZED);
-            })),
-            on_update: Some(Rc::new(move |updated: Node, original: Node| {
-                if let Some(c) = on_update.upgrade() {
-                    c.on_update(updated, original);
-                }
-            })),
-            on_clone: Some(Rc::new(move |updated: Node, original: Node| {
-                if let Some(c) = on_clone.upgrade() {
-                    c.on_clone(updated, original);
-                }
-            })),
-        };
+    pub(super) fn new(context: &Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
         Self {
-            ast: match memory {
-                Some(memory) => crate::ast::NodeFactory::with_memory(hooks, memory),
-                None => crate::ast::NodeFactory::new_with_hooks(hooks),
-            },
-            context: Rc::downgrade(context),
+            ast: crate::ast::NodeFactory::for_context(context.clone(), memory),
+            context: context.clone(),
         }
     }
 
@@ -2051,7 +2024,7 @@ mod tests {
     #[test]
     fn unexpected_outer_expression_panic_names_the_go_kind() {
         let context = super::super::emit_context::new_emit_context();
-        let f = NodeFactory::new(&context);
+        let f = &context.factory;
         let (outer, inner) = (f.new_identifier("x"), f.new_identifier("y"));
         let payload =
             std::panic::catch_unwind(AssertUnwindSafe(|| f.update_outer_expression(outer, inner)))

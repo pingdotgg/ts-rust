@@ -1,23 +1,17 @@
 //! Port of Go `transformers/jsxtransforms/jsx.go`: the JSX transform for
 //! `jsx: react`, `react-jsx` and `react-jsxdev`.
 //!
-//! PORT: Go `tx.Visitor().Visit(n)` is the raw visit callback, so it is
-//! `self.visit(n)` here. The other visitor methods (`VisitEachChild`,
-//! `VisitSlice`) go through `TransformerVisit::with_visitor`.
-//!
 //! PORT: the entity table (Go `var entities`) is in `entities.rs`.
 
 use super::entities::entity_code_point;
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitResolver, GeneratedIdentifierFlags};
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 /// Go `JSXTransformer`.
-pub struct JsxTransformer {
+pub struct JsxTransformer<'a> {
     // Go embedded transformers.Transformer
-    emit_context: Rc<EmitContext>,
+    emit_context: &'a EmitContext,
 
     compiler_options: &'static CompilerOptions,
     emit_resolver: Rc<dyn EmitResolver>,
@@ -42,9 +36,9 @@ enum TagTransform {
 
 // Go: transformers/jsxtransforms/jsx.go:32 NewJSXTransformer
 // PORT: Go never returns nil here, so this returns a plain `TransformerBox`.
-pub fn new_jsx_transformer(opts: &TransformOptions) -> TransformerBox {
+pub fn new_jsx_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     let compiler_options = opts.compiler_options;
-    let emit_context = opts.context.clone();
+    let emit_context = opts.context;
     Box::new(JsxTransformer {
         emit_context,
         compiler_options,
@@ -57,23 +51,9 @@ pub fn new_jsx_transformer(opts: &TransformOptions) -> TransformerBox {
     })
 }
 
-impl Transformer for JsxTransformer {
-    // Go: transformers/transformer.go:27 Transformer.EmitContext
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(JsxTransformer);
 
-    // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for JsxTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl JsxTransformer<'_> {
     // Go: transformers/jsxtransforms/jsx.go:106 JSXTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if node.is_nil() {
@@ -110,17 +90,17 @@ impl TransformerVisit for JsxTransformer {
             _ => {}
         }
         self.set_in_child(false);
-        self.with_visitor(|v| v.visit_each_child(node)) // by default, do nothing
+        self.visit_each_child(node) // by default, do nothing
     }
 }
 
-impl JsxTransformer {
+impl JsxTransformer<'_> {
     // Go: transformers/jsxtransforms/jsx.go:42 JSXTransformer.getCurrentFileNameExpression
     fn get_current_file_name_expression(&mut self) -> Node {
         if self.filename_declaration.is_some() {
             return self.filename_declaration.name();
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let d = f.new_variable_declaration(
             f.new_unique_name_ex(
@@ -180,7 +160,7 @@ impl JsxTransformer {
             }
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let generated_name = f.new_unique_name_ex(
             &format!("_{name}"),
@@ -236,9 +216,9 @@ impl JsxTransformer {
         self.filename_declaration = Node::NIL;
         self.utilized_implicit_runtime_imports.clear();
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
-        let mut visited = self.with_visitor(|v| v.visit_each_child(file));
+        let mut visited = self.visit_each_child(file);
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
         let mut statements = visited.statements().to_vec();
         let mut statements_updated = false;
@@ -419,7 +399,7 @@ impl JsxTransformer {
         if prop.is_nil() {
             return Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         f.new_object_literal_expression(f.new_node_list(&[prop]), false)
     }
@@ -435,7 +415,7 @@ impl JsxTransformer {
 
     // Go: transformers/jsxtransforms/jsx.go:322 JSXTransformer.convertJsxChildrenToChildrenPropAssignment
     fn convert_jsx_children_to_children_prop_assignment(&mut self, children: &[Node]) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let non_whitespce_children = get_semantic_jsx_children(children);
         if non_whitespce_children.len() == 1
@@ -482,7 +462,7 @@ impl JsxTransformer {
 
     // Go: transformers/jsxtransforms/jsx.go:348 JSXTransformer.getTagName
     fn get_tag_name(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if node.kind() == SyntaxKind::JsxElement {
             self.get_tag_name(node.opening_element())
@@ -513,7 +493,7 @@ impl JsxTransformer {
         children: NodeList,
         location: TextRange,
     ) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let tag_name = self.get_tag_name(element);
         let mut children_prop = Node::NIL;
@@ -559,7 +539,7 @@ impl JsxTransformer {
         if target >= ScriptTarget::ES2018 {
             // target has object spreads, can keep as-is
             let props = self.transform_jsx_attributes_to_props(attrs, children_prop);
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             let f = ec.factory();
             return f.new_object_literal_expression(f.new_node_list(&props), false);
         }
@@ -611,7 +591,7 @@ impl JsxTransformer {
 
         self.combine_properties_into_new_expression(&mut expressions, &mut properties);
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if !expressions.is_empty() && !is_object_literal_expression(expressions[0]) {
             // We must always emit at least one object literal before a spread attribute
@@ -639,7 +619,7 @@ impl JsxTransformer {
         if props.is_empty() {
             return;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let new_obj = f.new_object_literal_expression(f.new_node_list(props), false);
         expressions.push(new_obj);
@@ -672,7 +652,7 @@ impl JsxTransformer {
     fn transform_jsx_spread_attributes_to_props(&mut self, node: Node) -> Vec<Node> {
         let expression = node.expression();
         if is_object_literal_expression(expression) && !has_proto(expression) {
-            return self.with_visitor(|v| v.visit_slice(&expression.properties()).0);
+            return self.visit_slice(&expression.properties()).0;
         }
         let e = self.visit(expression);
         vec![self.emit_context.factory().new_spread_assignment(e)]
@@ -714,7 +694,7 @@ impl JsxTransformer {
 
     // Go: transformers/jsxtransforms/jsx.go:524 JSXTransformer.transformJsxAttributeInitializer
     fn transform_jsx_attribute_initializer(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if node.is_nil() {
             return f.new_true_expression();
@@ -754,7 +734,7 @@ impl JsxTransformer {
         children: NodeList,
         location: TextRange,
     ) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut non_whitespace_children: Vec<Node> = Vec::new();
         if children.is_some() {
@@ -884,7 +864,7 @@ impl JsxTransformer {
         } else {
             react_namespace
         };
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let react = f.new_identifier(react_namespace);
         set_node_flags(react, react.flags().without(NodeFlags::SYNTHESIZED));
@@ -1014,7 +994,7 @@ impl JsxTransformer {
         args.push(object_properties);
         args.extend(new_children);
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let result = f.new_call_expression(
             callee,
@@ -1043,7 +1023,7 @@ impl JsxTransformer {
 
         let new_children = self.transform_create_element_children(children);
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut args: Vec<Node> = Vec::with_capacity(new_children.len() + 2);
         args.push(tag_name);

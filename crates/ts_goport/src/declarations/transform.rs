@@ -4,11 +4,10 @@
 //! `setupDiagnosticContext`, `visitDeclarationSubtree`, `checkName`,
 //! `transformMappedTypeNode` and `transformHeritageClause`.
 //!
-//! PORT: Go `tx.Visitor()` is the root visitor. Its `Visit` field is
-//! `tx.visit`, so Go `tx.Visitor().Visit(n)` is `self.visit(n)` here. The
-//! other root visitor methods go through `with_visitor` (transform_p2.rs).
-//! The other Go visitor fields (`cjsExportAssignmentVisitor`,
-//! `expressionVisitor`, ...) are not fields; see `transform_source_file`.
+//! PORT: Go keeps the root visitor `tx.Visitor()` and six other
+//! `*ast.NodeVisitor` fields. Here Go `tx.Visitor().VisitNode(n)` is
+//! `self.visit_node(n)`, and Go `tx.bindingNameVisitor.VisitNode(n)` is
+//! `self.with(Self::visit_binding_name).visit_node(n)`.
 
 use super::DeclarationEmitHost;
 use super::diagnostics::{
@@ -26,6 +25,7 @@ use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_
 use crate::frontend::tspath;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::transformers::transformer::impl_transformer;
 use crate::transformers::utilities::is_original_node_single_line;
 
 // Go: transformers/declarations/transform.go:23 ReferencedFilePair
@@ -71,17 +71,9 @@ pub(crate) fn get_this_property_assignment_key(
 }
 
 // Go: transformers/declarations/transform.go:61 DeclarationTransformer
-// PORT: Go embeds `transformers.Transformer` (emit context, factory and root
-// visitor). The emit context is the `emit_context` field; the factory is
-// `emit_context.factory()`; the root visitor is built by `with_visitor`
-// (transform_p2.rs). Go also builds six `*ast.NodeVisitor` fields in the
-// constructor (bindingNameVisitor, expressionVisitor,
-// cjsExportAssignmentVisitor, exportStrippingVisitor, thisPropertyVisitor,
-// declareStrippingVisitor). They are not fields: each visitor holds its
-// callback's receiver, so the methods that use them build them on demand.
-// Go maps keyed by `ast.NodeId` are keyed by `Node`.
-pub struct DeclarationTransformer {
-    pub(crate) emit_context: Rc<EmitContext>,
+// PORT: Go maps keyed by `ast.NodeId` are keyed by `Node`.
+pub struct DeclarationTransformer<'a> {
+    pub(crate) emit_context: &'a EmitContext,
     pub(crate) host: Rc<dyn DeclarationEmitHost>,
     pub(crate) compiler_options: &'static CompilerOptions,
     pub(crate) tracker: Rc<SymbolTrackerImpl>,
@@ -122,15 +114,13 @@ pub struct DeclarationTransformer {
 // ts#64649: takes the emit resolver, and the emit context is the resolver's.
 // Go panics when the resolver or its context is nil; neither is nil here.
 // PORT: Go stores `reportExpandoFunctionErrors` as a closure on the state;
-// it is `SymbolTrackerSharedState::report_expando_function_errors`. The Go
-// visitor fields are built on demand (see the struct comment).
-pub fn new_declaration_transformer(
+// it is `SymbolTrackerSharedState::report_expando_function_errors`.
+pub fn new_declaration_transformer<'a>(
     host: Rc<dyn DeclarationEmitHost>,
-    resolver: Rc<dyn EmitResolver>,
+    resolver: &'a Rc<dyn EmitResolver>,
     compiler_options: &'static CompilerOptions,
     declaration_file_path: &str,
-) -> DeclarationTransformer {
-    let emit_context = resolver.emit_context().clone();
+) -> DeclarationTransformer<'a> {
     let state = Rc::new(RefCell::new(SymbolTrackerSharedState {
         late_marked_statements: Vec::new(),
         diagnostics: Vec::new(),
@@ -143,12 +133,12 @@ pub fn new_declaration_transformer(
     let tracker = Rc::new(new_symbol_tracker(resolver.clone(), state.clone()));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
     DeclarationTransformer {
-        emit_context,
+        emit_context: resolver.emit_context(),
         host,
         compiler_options,
         tracker,
         state,
-        resolver,
+        resolver: resolver.clone(),
         declaration_file_path: declaration_file_path.to_string(),
         needs_declare: false,
         needs_scope_fix_marker: false,
@@ -212,12 +202,9 @@ impl CleanupDiagnosticContext {
     }
 }
 
-impl DeclarationTransformer {
-    // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
-    pub fn transform_source_file_root(&mut self, file: Node) -> Node {
-        self.with_visitor(|v| v.visit_source_file(file))
-    }
+impl_transformer!(DeclarationTransformer);
 
+impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:141 DeclarationTransformer.GetDiagnostics
     pub fn get_diagnostics(&self) -> Vec<Diagnostic> {
         self.state.borrow().diagnostics.clone()
@@ -456,7 +443,7 @@ impl DeclarationTransformer {
             self.visit_nested_expression(node); // collect expando members (requires any export assignment be located in advance)
         }
         let source_statements = node.statement_list();
-        let statements = self.with_visitor(|v| v.visit_nodes(source_statements));
+        let statements = self.visit_nodes(source_statements);
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);
         combined_statements = self.append_cjs_exports(combined_statements);
@@ -714,7 +701,7 @@ impl DeclarationTransformer {
             return Node::NIL;
         }
         if is_declaration(input) {
-            if is_declaration_and_not_visible(&self.emit_context, &*self.resolver, input) {
+            if is_declaration_and_not_visible(self.emit_context, &*self.resolver, input) {
                 return Node::NIL;
             }
             if has_dynamic_name(input) {
@@ -808,7 +795,7 @@ impl DeclarationTransformer {
             SyntaxKind::TypeQuery => {
                 let enclosing_declaration = self.enclosing_declaration;
                 self.check_entity_name_visibility(input.expr_name(), enclosing_declaration);
-                self.with_visitor(|v| v.visit_each_child(input))
+                self.visit_each_child(input)
             }
             SyntaxKind::QualifiedName => {
                 if input.right().kind() == SyntaxKind::PrivateIdentifier {
@@ -818,11 +805,11 @@ impl DeclarationTransformer {
                         args![input.right().text()],
                     ));
                 }
-                self.with_visitor(|v| v.visit_each_child(input))
+                self.visit_each_child(input)
             }
             SyntaxKind::TupleType => {
-                let result = self.with_visitor(|v| v.visit_each_child(input));
-                if result.is_some() && is_original_node_single_line(&self.emit_context, input) {
+                let result = self.visit_each_child(input);
+                if result.is_some() && is_original_node_single_line(self.emit_context, input) {
                     self.emit_context
                         .add_emit_flags(result, EmitFlags::SINGLE_LINE);
                 }
@@ -836,7 +823,7 @@ impl DeclarationTransformer {
             SyntaxKind::JsDocNonNullableType => self.transform_js_doc_non_nullable_type(input),
             SyntaxKind::JsDocOptionalType => self.transform_js_doc_optional_type(input),
             SyntaxKind::JsDocVariadicType => self.transform_js_doc_variadic_type(input),
-            _ => self.with_visitor(|v| v.visit_each_child(input)),
+            _ => self.visit_each_child(input),
         };
 
         if result.is_some() && can_produce_diagnostic && has_dynamic_name(input) {
@@ -914,10 +901,10 @@ impl DeclarationTransformer {
             return Node::NIL; // elide empty clause
         }
         if retained_clauses.len() == types.len() {
-            return self.with_visitor(|v| v.visit_each_child(clause));
+            return self.visit_each_child(clause);
         }
         let retained = self.emit_context.factory().new_node_list(&retained_clauses);
-        let types = self.with_visitor(|v| v.visit_nodes(retained));
+        let types = self.visit_nodes(retained);
         self.emit_context
             .factory()
             .update_heritage_clause(clause, clause.token(), types)

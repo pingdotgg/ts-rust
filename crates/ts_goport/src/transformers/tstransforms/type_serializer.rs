@@ -6,11 +6,11 @@ use crate::transformers::utilities::is_generated_identifier;
 // Go: transformers/tstransforms/typeserializer.go:11 metadataSerializer
 // PORT: Go keeps both the factory and the emit context; the factory is
 // `ec.factory()` here.
-pub(super) struct MetadataSerializer {
+pub(super) struct MetadataSerializer<'a> {
     resolver: Rc<dyn EmitResolver>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     c: MetadataSerializerContext,
 }
 
@@ -23,12 +23,12 @@ pub(super) struct MetadataSerializerContext {
 }
 
 // Go: transformers/tstransforms/typeserializer.go:26 newMetadataSerializer
-pub(super) fn new_metadata_serializer(
+pub(super) fn new_metadata_serializer<'a>(
     resolver: Rc<dyn EmitResolver>,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> MetadataSerializer {
+) -> MetadataSerializer<'a> {
     MetadataSerializer {
         resolver,
         language_version,
@@ -38,7 +38,7 @@ pub(super) fn new_metadata_serializer(
     }
 }
 
-impl MetadataSerializer {
+impl MetadataSerializer<'_> {
     // Go: transformers/tstransforms/typeserializer.go:30 metadataSerializer.setContext
     fn set_context(&mut self, ctx: MetadataSerializerContext) {
         self.c = ctx;

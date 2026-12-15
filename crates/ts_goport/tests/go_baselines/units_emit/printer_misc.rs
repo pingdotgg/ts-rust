@@ -217,12 +217,10 @@ fn test_partially_emitted_expression() {
     );
 
     let emit_context = new_emit_context();
-    let file = new_type_eraser_transformer(&super::tstransforms::transform_options(
-        compiler_options,
-        &emit_context,
-    ))
-    .expect("type eraser")
-    .transform_source_file(file);
+    let options = super::tstransforms::transform_options(compiler_options, &emit_context);
+    let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+    let file = visit_source_file(&mut *tx, file);
+    drop(tx);
     must(check_emit(
         Some(emit_context),
         file,
@@ -236,7 +234,7 @@ fn test_partially_emitted_expression() {
 // Go: printer/printer_test.go:2595 TestOmitTrailingSemicolon
 #[test]
 fn test_omit_trailing_semicolon() {
-    let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
+    let factory = NodeFactory::new();
     let method_signature = factory.new_method_signature_declaration(
         nil(), /*modifiers*/
         factory.new_identifier("m"),

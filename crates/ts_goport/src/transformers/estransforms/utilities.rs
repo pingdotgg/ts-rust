@@ -1,12 +1,11 @@
-//! Port of Go `transformers/estransforms/utilities.go`, plus the visitor
-//! plumbing that every transformer in this package shares.
+//! Port of Go `transformers/estransforms/utilities.go`.
 
 use super::async_::{assignment_target_contains_super_property, is_update_expression};
-use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::printer::factory::NodeFactory;
 use crate::printer::{AutoGenerateOptions, EmitContext};
 use crate::transformers::modifier_visitor::extract_modifiers;
+use crate::transformers::transformer::impl_transformer;
 
 /// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsOptimistic | GeneratedIdentifierFlagsFileLevel}`.
 pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
@@ -19,118 +18,6 @@ pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
 pub(super) fn reserved_in_nested_scopes() -> AutoGenerateOptions {
     AutoGenerateOptions::of(GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES)
 }
-
-/// Go `transformers.Transformer` visitor plumbing.
-///
-/// PORT: Go builds `tx.visitor` once (`transformers/transformer.go:23`) and
-/// returns it from `Visitor()` (`transformer.go:31`). The port builds a
-/// `NodeVisitor` for each call with a borrowed callback, so the call does not
-/// allocate. It holds `&mut` to the transformer in `ctx`. `root_visit` is Go
-/// `tx.visit`. The default methods are Go `tx.Visitor().VisitX(..)` and the
-/// `EmitContext` visitor hooks called with `tx.Visitor()`.
-pub(crate) trait TxVisitors: Sized {
-    /// Go `tx.EmitContext()`.
-    fn ec(&self) -> Rc<EmitContext>;
-
-    /// Go `tx.visit`, the callback of `tx.Visitor()`.
-    fn root_visit(&mut self, node: Node) -> Node;
-
-    /// Runs `f` with a visitor whose callback is `visit` (Go
-    /// `tx.EmitContext().NewNodeVisitor(visit)`).
-    fn with_visitor<R>(
-        &mut self,
-        visit: fn(&mut Self, Node) -> Node,
-        f: impl FnOnce(&mut NodeVisitor<'_, &mut Self>) -> R,
-    ) -> R {
-        let ec = self.ec();
-        let cb = move |node: Node, v: &mut NodeVisitor<'_, &mut Self>| visit(v.ctx, node);
-        let mut visitor = ec.new_node_visitor_ref(&cb, self);
-        f(&mut visitor)
-    }
-
-    /// Go `tx.Visitor().VisitNode(node)`.
-    fn visit_node(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::root_visit, |v| v.visit_node(node))
-    }
-
-    /// Go `tx.Visitor().VisitNodes(nodes)`.
-    fn visit_nodes(&mut self, nodes: NodeList) -> NodeList {
-        self.with_visitor(Self::root_visit, |v| v.visit_nodes(nodes))
-    }
-
-    /// Go `tx.Visitor().VisitModifiers(nodes)`.
-    fn visit_modifiers(&mut self, nodes: ModifierList) -> ModifierList {
-        self.with_visitor(Self::root_visit, |v| v.visit_modifiers(nodes))
-    }
-
-    /// Go `tx.Visitor().VisitEachChild(node)`.
-    fn visit_each_child(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::root_visit, |v| v.visit_each_child(node))
-    }
-
-    /// Go `tx.Visitor().VisitSlice(nodes)`.
-    fn visit_slice(&mut self, nodes: &[Node]) -> (Vec<Node>, bool) {
-        self.with_visitor(Self::root_visit, |v| v.visit_slice(nodes))
-    }
-
-    /// Go `tx.Visitor().VisitEmbeddedStatement(node)`.
-    fn visit_embedded_statement(&mut self, node: Node) -> Node {
-        self.with_visitor(Self::root_visit, |v| v.visit_embedded_statement(node))
-    }
-
-    /// Go `tx.EmitContext().VisitFunctionBody(node, tx.Visitor())`.
-    fn visit_function_body(&mut self, node: Node) -> Node {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| ec.visit_function_body(node, v))
-    }
-
-    /// Go `tx.EmitContext().VisitIterationBody(node, tx.Visitor())`.
-    fn visit_iteration_body(&mut self, node: Node) -> Node {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| ec.visit_iteration_body(node, v))
-    }
-
-    /// Go `tx.EmitContext().VisitParameters(nodes, tx.Visitor())`.
-    fn visit_parameters(&mut self, nodes: NodeList) -> NodeList {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| ec.visit_parameters(nodes, v))
-    }
-
-    // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
-    fn transform_source_file_impl(&mut self, file: Node) -> Node {
-        self.with_visitor(Self::root_visit, |v| v.visit_source_file(file))
-    }
-}
-
-/// Implements `TxVisitors` and the contract `Transformer` for a transformer
-/// struct with an `emit_context: Rc<EmitContext>` field and an inherent
-/// `fn visit(&mut self, node: Node) -> Node` (Go `tx.visit`).
-macro_rules! impl_es_transformer {
-    ($t:ty) => {
-        impl $crate::transformers::estransforms::utilities::TxVisitors for $t {
-            fn ec(&self) -> Rc<$crate::printer::EmitContext> {
-                self.emit_context.clone()
-            }
-
-            fn root_visit(&mut self, node: Node) -> Node {
-                <$t>::visit(self, node)
-            }
-        }
-
-        impl $crate::transformers::estransforms::contract::Transformer for $t {
-            fn emit_context(&self) -> &Rc<$crate::printer::EmitContext> {
-                &self.emit_context
-            }
-
-            fn transform_source_file(&mut self, file: Node) -> Node {
-                $crate::transformers::estransforms::utilities::TxVisitors::transform_source_file_impl(
-                    self, file,
-                )
-            }
-        }
-    };
-}
-pub(crate) use impl_es_transformer;
 
 // Go: transformers/estransforms/utilities.go:10 convertClassDeclarationToClassExpression
 pub(crate) fn convert_class_declaration_to_class_expression(
@@ -194,11 +81,9 @@ pub(crate) fn create_not_null_condition(
 /// superAccessState tracks super property/element accesses and super property assignments
 /// within async function or async generator bodies. It is embedded by both asyncTransformer
 /// and forawaitTransformer to share the tracking logic.
-// PORT: Go stores the factory and a visitor. Here the state keeps the emit
-// context (its factory is the Go factory) and builds the visitor on demand.
-#[derive(Default)]
-pub(crate) struct SuperAccessState {
-    pub(crate) emit_context: Option<Rc<EmitContext>>,
+// PORT: Go stores the factory and a visitor. Here the state is the visitor.
+pub(crate) struct SuperAccessState<'a> {
+    emit_context: &'a EmitContext,
 
     /// Keeps track of property names accessed on super (`super.x`) within async functions.
     pub(crate) captured_super_properties: Option<IndexSet<String>>,
@@ -210,53 +95,37 @@ pub(crate) struct SuperAccessState {
     pub(crate) super_index_binding: Node,
 }
 
-impl SuperAccessState {
-    fn factory(&self) -> &NodeFactory {
-        self.emit_context
-            .as_ref()
-            .expect("super access visitor is not initialized")
-            .factory()
-    }
+impl_transformer!(SuperAccessState);
 
+impl<'a> SuperAccessState<'a> {
     // Go: transformers/estransforms/utilities.go:69 superAccessState.initSuperAccessVisitor
-    pub(crate) fn init_super_access_visitor(&mut self, emit_context: &Rc<EmitContext>) {
-        self.emit_context = Some(emit_context.clone());
-    }
-
-    /// Runs `f` with Go `s.superAccessVisitor`.
-    fn with_super_access_visitor<R>(
-        &mut self,
-        f: impl FnOnce(&mut NodeVisitor<'_, &mut SuperAccessState>) -> R,
-    ) -> R {
-        let ec = self
-            .emit_context
-            .clone()
-            .expect("super access visitor is not initialized");
-        let mut visitor = ec.new_node_visitor(
-            |node, v: &mut NodeVisitor<'_, &mut SuperAccessState>| {
-                v.ctx.visit_super_access_node(node)
-            },
-            self,
-        );
-        f(&mut visitor)
+    pub(crate) fn new(emit_context: &'a EmitContext) -> Self {
+        Self {
+            emit_context,
+            captured_super_properties: None,
+            has_super_element_access: false,
+            has_super_property_assignment: false,
+            super_binding: Node::NIL,
+            super_index_binding: Node::NIL,
+        }
     }
 
     // Go: transformers/estransforms/utilities.go:77 superAccessState.visitSuperAccessNode
     /// visitSuperAccessNode walks the async/generator body and replaces super property/element
     /// accesses with _super/_superIndex references. This is necessary because the async body
     /// ends up inside a generator function where `super` is not valid.
-    fn visit_super_access_node(&mut self, node: Node) -> Node {
+    fn visit(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::CallExpression => {
                 if is_super_property(node.expression()) {
                     return self.substitute_call_expression_with_super_access(node);
                 }
-                self.with_super_access_visitor(|v| v.visit_each_child(node))
+                self.visit_each_child(node)
             }
             SyntaxKind::PropertyAccessExpression => {
                 if node.expression().kind() == SyntaxKind::SuperKeyword {
                     // super.x → _super.x
-                    let f = self.factory();
+                    let f = self.emit_context.factory();
                     return f.new_property_access_expression(
                         self.super_binding,
                         Node::NIL,
@@ -264,7 +133,7 @@ impl SuperAccessState {
                         NodeFlags::NONE,
                     );
                 }
-                self.with_super_access_visitor(|v| v.visit_each_child(node))
+                self.visit_each_child(node)
             }
             SyntaxKind::ElementAccessExpression => {
                 if node.expression().kind() == SyntaxKind::SuperKeyword {
@@ -272,7 +141,7 @@ impl SuperAccessState {
                     return self
                         .create_super_element_access_in_async_method(node.argument_expression());
                 }
-                self.with_super_access_visitor(|v| v.visit_each_child(node))
+                self.visit_each_child(node)
             }
             // Don't recurse into non-arrow function scopes or classes
             SyntaxKind::FunctionExpression
@@ -283,30 +152,24 @@ impl SuperAccessState {
             | SyntaxKind::Constructor
             | SyntaxKind::ClassDeclaration
             | SyntaxKind::ClassExpression => node,
-            _ => self.with_super_access_visitor(|v| v.visit_each_child(node)),
+            _ => self.visit_each_child(node),
         }
     }
 
     // Go: transformers/estransforms/utilities.go:111 superAccessState.substituteSuperAccessesInBody
     pub(crate) fn substitute_super_accesses_in_body(&mut self, body: Node) -> Node {
-        self.with_super_access_visitor(|v| v.visit_node(body))
-    }
-
-    /// Go `s.superAccessVisitor.VisitNodes(nodes)`.
-    pub(crate) fn super_access_visit_nodes(&mut self, nodes: NodeList) -> NodeList {
-        self.with_super_access_visitor(|v| v.visit_nodes(nodes))
+        self.visit_node(body)
     }
 
     // Go: transformers/estransforms/utilities.go:116 superAccessState.substituteCallExpressionWithSuperAccess
     /// substituteCallExpressionWithSuperAccess handles super.x(args) and super[x](args).
-    // PORT: Go passes `s.superAccessVisitor` as `visitor`; it is built here.
     fn substitute_call_expression_with_super_access(&mut self, call: Node) -> Node {
         let expression = call.expression();
         let target;
 
         if is_property_access_expression(expression) {
             // super.x(args) → _super.x.call(this, args)
-            target = self.factory().new_property_access_expression(
+            target = self.emit_context.factory().new_property_access_expression(
                 self.super_binding,
                 Node::NIL,
                 expression.name(),
@@ -317,13 +180,10 @@ impl SuperAccessState {
             target =
                 self.create_super_element_access_in_async_method(expression.argument_expression());
         } else {
-            return self.with_super_access_visitor(|v| v.visit_each_child(call));
+            return self.visit_each_child(call);
         }
 
-        let ec = self
-            .emit_context
-            .clone()
-            .expect("super access visitor is not initialized");
+        let ec = self.emit_context;
         let f = ec.factory();
         let call_target = f.new_property_access_expression(
             target,
@@ -334,8 +194,7 @@ impl SuperAccessState {
 
         let mut all_args: Vec<Node> = vec![f.new_this_expression()];
         if call.argument_list().is_some() {
-            let visited_args =
-                self.with_super_access_visitor(|v| v.visit_nodes(call.argument_list()));
+            let visited_args = self.visit_nodes(call.argument_list());
             if visited_args.is_some() {
                 all_args.extend(visited_args.nodes().iter());
             }
@@ -358,7 +217,7 @@ impl SuperAccessState {
         &self,
         argument_expression: Node,
     ) -> Node {
-        let f = self.factory();
+        let f = self.emit_context.factory();
         let super_index_call = f.new_call_expression(
             self.super_index_binding,
             Node::NIL,
@@ -390,7 +249,7 @@ impl SuperAccessState {
     /// });
     /// ```
     pub(crate) fn create_super_access_variable_statement(&self) -> Node {
-        let f = self.factory();
+        let f = self.emit_context.factory();
         let mut accessors: Vec<Node> = Vec::new();
 
         let names: Vec<String> = self

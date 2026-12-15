@@ -3670,8 +3670,8 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     let emit_context = new_emit_context_with_memory(NodeMemory::default());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
-        crate::declarations::new_declaration_transformer(host, emit_resolver, options, "");
-    transform.transform_source_file_root(file);
+        crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");
+    visit_source_file(&mut transform, file);
     transform.get_diagnostics()
 }
 

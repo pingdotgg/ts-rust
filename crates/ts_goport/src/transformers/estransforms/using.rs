@@ -1,10 +1,8 @@
 //! Port of Go `transformers/estransforms/using.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use super::named_evaluation::{is_named_evaluation, transform_named_evaluation};
-use super::utilities::{
-    TxVisitors, convert_class_declaration_to_class_expression, impl_es_transformer,
-};
+use super::utilities::convert_class_declaration_to_class_expression;
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::{
@@ -12,8 +10,8 @@ use crate::transformers::utilities::{
 };
 
 // Go: transformers/estransforms/using.go:11 usingDeclarationTransformer
-pub struct UsingDeclarationTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct UsingDeclarationTransformer<'a> {
+    emit_context: &'a EmitContext,
 
     /// Go `map[string]*ast.ExportSpecifierNode`; `None` is the nil map.
     export_bindings: Option<FxHashMap<String, Node>>,
@@ -23,12 +21,14 @@ pub struct UsingDeclarationTransformer {
     export_equals_binding: Node,
 }
 
-impl_es_transformer!(UsingDeclarationTransformer);
+impl_transformer!(UsingDeclarationTransformer);
 
 // Go: transformers/estransforms/using.go:21 newUsingDeclarationTransformer
-pub fn new_using_declaration_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_using_declaration_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(UsingDeclarationTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
         export_bindings: None,
         export_binding_names: Vec::new(),
         export_vars: Vec::new(),
@@ -54,7 +54,7 @@ fn default_export_binding_options() -> AutoGenerateOptions {
     )
 }
 
-impl UsingDeclarationTransformer {
+impl UsingDeclarationTransformer<'_> {
     // Go: transformers/estransforms/using.go:34 usingDeclarationTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -79,7 +79,7 @@ impl UsingDeclarationTransformer {
             return node;
         }
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let visited;
         let node_statements = node.statements();
@@ -228,7 +228,7 @@ impl UsingDeclarationTransformer {
         let node_statements = node.statements();
         let using_kind = get_using_kind_of_statements(&node_statements);
         if using_kind != UsingKind::None {
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let (prologue, rest) = f.split_standard_prologue(&node_statements);
             let env_binding = self.create_env_binding();
@@ -265,7 +265,7 @@ impl UsingDeclarationTransformer {
             //  }
             //
             // before handing the shallow transformation back to the visitor for an in-depth transformation.
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let block = f.new_block(
                 f.new_node_list(&[
@@ -303,7 +303,7 @@ impl UsingDeclarationTransformer {
             //  }
             //
             // before handing the shallow transformation back to the visitor for an in-depth transformation.
-            let ec = self.ec();
+            let ec = self.emit_context;
             let f = ec.factory();
             let for_initializer = node.initializer();
             let mut for_decl = for_initializer
@@ -404,7 +404,7 @@ impl UsingDeclarationTransformer {
         env_binding: Node,
         mut top_level_statements: Option<&mut Vec<Node>>,
     ) -> Vec<Node> {
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut statements: Vec<Node> = Vec::new();
 
@@ -430,9 +430,9 @@ impl UsingDeclarationTransformer {
                     }
 
                     // perform a shallow transform for any named evaluation
-                    if is_named_evaluation(&ec, declaration) {
+                    if is_named_evaluation(ec, declaration) {
                         declaration = transform_named_evaluation(
-                            &ec,
+                            ec,
                             declaration,
                             false, /*ignoreEmptyStringLiteral*/
                             "",    /*assignedName*/
@@ -543,7 +543,7 @@ impl UsingDeclarationTransformer {
         //   // body
         //   default_1 = expr;
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         self.default_export_binding =
             f.new_unique_name_ex("_default", default_export_binding_options());
@@ -558,9 +558,9 @@ impl UsingDeclarationTransformer {
         let mut expression = node.expression();
         let mut inner_expression =
             skip_outer_expressions(expression, OuterExpressionKinds::OEK_ALL);
-        if is_named_evaluation(&ec, inner_expression) {
+        if is_named_evaluation(ec, inner_expression) {
             inner_expression = transform_named_evaluation(
-                &ec,
+                ec,
                 inner_expression,
                 false, /*ignoreEmptyStringLiteral*/
                 "default",
@@ -601,7 +601,7 @@ impl UsingDeclarationTransformer {
         //   // top level suffix
         //   export = default_1;
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         self.export_equals_binding =
             f.new_unique_name_ex("_default", default_export_binding_options());
@@ -620,14 +620,14 @@ impl UsingDeclarationTransformer {
             return node;
         }
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let is_exported = has_syntactic_modifier(node, ModifierFlags::EXPORT);
         let is_default = has_syntactic_modifier(node, ModifierFlags::DEFAULT);
 
         // When hoisting a class declaration at the top level of a file containing a top-level `using` statement, we
         // must first convert it to a class expression so that we can hoist the binding outside of the `try`.
-        let mut expression = convert_class_declaration_to_class_expression(&ec, node);
+        let mut expression = convert_class_declaration_to_class_expression(ec, node);
         if node.name().is_some() {
             // given:
             //
@@ -661,9 +661,9 @@ impl UsingDeclarationTransformer {
             ec.set_original(expression, node);
             ec.set_source_map_range(expression, node.loc());
             ec.set_comment_range(expression, node.loc());
-            if is_named_evaluation(&ec, expression) {
+            if is_named_evaluation(ec, expression) {
                 expression = transform_named_evaluation(
-                    &ec, expression, false, /*ignoreEmptyStringLiteral*/
+                    ec, expression, false, /*ignoreEmptyStringLiteral*/
                     "",    /*assignedName*/
                 );
             }
@@ -706,9 +706,9 @@ impl UsingDeclarationTransformer {
             );
             expression = f.new_assignment_expression(self.default_export_binding, expression);
             ec.set_original(expression, node);
-            if is_named_evaluation(&ec, expression) {
+            if is_named_evaluation(ec, expression) {
                 expression = transform_named_evaluation(
-                    &ec, expression, false, /*ignoreEmptyStringLiteral*/
+                    ec, expression, false, /*ignoreEmptyStringLiteral*/
                     "default",
                 );
             }
@@ -720,7 +720,7 @@ impl UsingDeclarationTransformer {
     // Go: transformers/estransforms/using.go:562 usingDeclarationTransformer.hoistVariableStatement
     fn hoist_variable_statement(&mut self, node: Node) -> Node {
         // NOTE: `node` has already been visited
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut expressions: Vec<Node> = Vec::new();
         let is_exported = has_syntactic_modifier(node, ModifierFlags::EXPORT);
@@ -746,7 +746,7 @@ impl UsingDeclarationTransformer {
         if node.initializer().is_nil() {
             panic!("Expected initializer");
         }
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let target = if is_identifier(node.name()) {
             let target = f.clone_node(node.name());
@@ -757,7 +757,7 @@ impl UsingDeclarationTransformer {
             );
             target
         } else {
-            convert_binding_pattern_to_assignment_pattern(&ec, node.name())
+            convert_binding_pattern_to_assignment_pattern(ec, node.name())
         };
 
         let assignment = f.new_assignment_expression(target, node.initializer());
@@ -800,14 +800,14 @@ impl UsingDeclarationTransformer {
         original: Node,
     ) {
         // NOTE: `node` has already been visited
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut name = node;
-        if !is_generated_identifier(&ec, node) {
+        if !is_generated_identifier(ec, node) {
             name = f.clone_node(name);
         }
         if is_export {
-            if export_alias.is_nil() && !is_local_name(&ec, name) {
+            if export_alias.is_nil() && !is_local_name(ec, name) {
                 let var_decl = f.new_variable_declaration(
                     name,
                     Node::NIL, /*exclamationToken*/

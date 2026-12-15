@@ -5,15 +5,15 @@
 
 // !!! SourceMaps and Comments need to be validated
 
-use super::TxVisit;
 use super::utilities::constant_expression;
-use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::printer::factory::{AssignedNameOptions, NameOptions};
-use crate::transformers::destructuring::{FlattenLevel, flatten_destructuring_assignment};
+use crate::transformers::destructuring::{
+    FlattenHost, FlattenLevel, flatten_destructuring_assignment,
+};
 use crate::transformers::modifier_visitor::extract_modifiers;
 use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox, TransformerVisit,
+    TransformOptions, TransformReferenceResolver, TransformerBox, impl_transformer,
 };
 use crate::transformers::utilities::{
     convert_variable_declaration_to_assignment_expression, find_super_statement_index_path,
@@ -26,8 +26,8 @@ type FirstDeclarationsOfName = Option<Rc<RefCell<FxHashMap<String, Node>>>>;
 
 // Go: transformers/tstransforms/runtimesyntax.go:17 RuntimeSyntaxTransformer
 /// Transforms TypeScript-specific runtime syntax into JavaScript-compatible syntax.
-pub struct RuntimeSyntaxTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct RuntimeSyntaxTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
     parent_node: Node,
     current_node: Node,
@@ -43,9 +43,11 @@ pub struct RuntimeSyntaxTransformer {
 // Go: transformers/tstransforms/runtimesyntax.go:31 NewRuntimeSyntaxTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_runtime_syntax_transformer<'a>(
+    opt: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context.clone();
+    let emit_context = opt.context;
     let tx = RuntimeSyntaxTransformer {
         emit_context,
         compiler_options,
@@ -62,21 +64,32 @@ pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<Transfor
     Some(Box::new(tx))
 }
 
-impl Transformer for RuntimeSyntaxTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(RuntimeSyntaxTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
+impl<'a> FlattenHost<'a> for RuntimeSyntaxTransformer<'a> {
+    // Go: transformers/tstransforms/runtimesyntax.go:626 RuntimeSyntaxTransformer.createNamespaceExportExpression
+    /// createNamespaceExportExpression creates an assignment to a namespace member for use as a
+    /// callback during destructuring flattening.
+    fn create_assignment(
+        &mut self,
+        export_name: Node,
+        export_value: Node,
+        location: TextRange,
+    ) -> Option<Node> {
+        let member_name = self.get_namespace_qualified_property(
+            self.get_namespace_container_name(self.current_namespace),
+            export_name,
+        );
+        let expression = self
+            .emit_context
+            .factory()
+            .new_assignment_expression(member_name, export_value);
+        set_node_loc(expression, location);
+        Some(expression)
     }
 }
 
-impl TransformerVisit for RuntimeSyntaxTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl RuntimeSyntaxTransformer<'_> {
     // Go: transformers/tstransforms/runtimesyntax.go:79 RuntimeSyntaxTransformer.visit
     /// Visits each node in the AST
     fn visit(&mut self, node: Node) -> Node {
@@ -96,7 +109,7 @@ impl TransformerVisit for RuntimeSyntaxTransformer {
     }
 }
 
-impl RuntimeSyntaxTransformer {
+impl RuntimeSyntaxTransformer<'_> {
     // Go: transformers/tstransforms/runtimesyntax.go:39 RuntimeSyntaxTransformer.pushNode
     /// Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     fn push_node(&mut self, node: Node) -> Node {
@@ -282,7 +295,7 @@ impl RuntimeSyntaxTransformer {
     // Go: transformers/tstransforms/runtimesyntax.go:189 RuntimeSyntaxTransformer.getExpressionForPropertyName
     /// Gets an expression that represents a property name, such as `"foo"` for the identifier `foo`.
     fn get_expression_for_property_name(&mut self, member: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let name = member.name();
         match name.kind() {
@@ -339,7 +352,7 @@ impl RuntimeSyntaxTransformer {
     // Go: transformers/tstransforms/runtimesyntax.go:227 RuntimeSyntaxTransformer.getNamespaceQualifiedElement
     /// Gets an expression used to refer to an export of a namespace or a member of an enum by indexed access.
     fn get_namespace_qualified_element(&self, ns: Node, expression: Node) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let qualified_name = ec.factory().new_element_access_expression(
             ns,
             Node::NIL, /*questionDotToken*/
@@ -378,7 +391,7 @@ impl RuntimeSyntaxTransformer {
             return false;
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         // var name;
@@ -401,7 +414,7 @@ impl RuntimeSyntaxTransformer {
         if self.current_namespace.is_some() {
             modifier_mask = modifier_mask.without(ModifierFlags::EXPORT);
         }
-        let modifiers = extract_modifiers(&ec, node.modifiers(), modifier_mask);
+        let modifiers = extract_modifiers(ec, node.modifiers(), modifier_mask);
         let var_statement = f.new_variable_statement(modifiers, var_decls);
 
         ec.set_original(var_decl, node);
@@ -440,7 +453,7 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:294 RuntimeSyntaxTransformer.visitEnumDeclaration
     fn visit_enum_declaration(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if !self.should_emit_enum_declaration(node) {
             return ec.new_not_emitted_statement(node);
@@ -539,7 +552,7 @@ impl RuntimeSyntaxTransformer {
             self.transform_enum_member(&mut statements, node, i);
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let statement_list = f.new_node_list_with_loc(&statements, node.member_list().loc());
 
@@ -550,7 +563,7 @@ impl RuntimeSyntaxTransformer {
     // Go: transformers/tstransforms/runtimesyntax.go:371 RuntimeSyntaxTransformer.transformEnumMember
     /// Transforms an enum member into a statement. It is expected that `enum` has already been visited.
     fn transform_enum_member(&mut self, statements: &mut Vec<Node>, enum_: Node, index: usize) {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let member = enum_.member_list().nodes().get(index);
 
@@ -614,7 +627,7 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:436 RuntimeSyntaxTransformer.visitModuleDeclaration
     fn visit_module_declaration(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if !self.should_emit_module_declaration(node) {
             return ec.new_not_emitted_statement(node);
@@ -701,7 +714,7 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:487 RuntimeSyntaxTransformer.transformModuleBody
     fn transform_module_body(&mut self, node: Node, _namespace_local_name: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let saved_current_namespace = self.current_namespace;
         let saved_current_scope = self.current_scope;
@@ -786,7 +799,7 @@ impl RuntimeSyntaxTransformer {
             return self.visit_each_child(node);
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let module_reference = f.create_expression_from_entity_name(node.module_reference());
         ec.set_emit_flags(
@@ -805,7 +818,7 @@ impl RuntimeSyntaxTransformer {
             ec.set_original(var_decl, node);
             let var_list =
                 f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::NONE);
-            let var_modifiers = extract_modifiers(&ec, node.modifiers(), ModifierFlags::EXPORT);
+            let var_modifiers = extract_modifiers(ec, node.modifiers(), ModifierFlags::EXPORT);
             let var_statement = f.new_variable_statement(var_modifiers, var_list);
             ec.set_original(var_statement, node);
             ec.assign_comment_and_source_map_ranges(var_statement, node);
@@ -827,7 +840,7 @@ impl RuntimeSyntaxTransformer {
     // Go: transformers/tstransforms/runtimesyntax.go:580 RuntimeSyntaxTransformer.visitVariableStatement
     fn visit_variable_statement(&mut self, node: Node) -> Node {
         if self.is_export_of_namespace(node) {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             let f = ec.factory();
             let mut expressions: Vec<Node> = Vec::new();
             for declaration in node.declaration_list().declarations().nodes().iter() {
@@ -835,33 +848,19 @@ impl RuntimeSyntaxTransformer {
                     continue;
                 }
                 if is_binding_pattern(declaration.name()) {
-                    let flatten_context = ec.clone();
-                    let expression = self.with_visitor(|v| {
-                        let visited = v.visit_node(declaration);
-                        flatten_destructuring_assignment(
-                            &flatten_context,
-                            v,
-                            visited,
-                            false, /*needsValue*/
-                            FlattenLevel::All,
-                            Some(&mut |v: &mut NodeVisitor<'_, &mut Self>,
-                                       export_name: Node,
-                                       export_value: Node,
-                                       location: Option<TextRange>| {
-                                v.ctx.create_namespace_export_expression(
-                                    export_name,
-                                    export_value,
-                                    location,
-                                )
-                            }),
-                        )
-                    });
+                    let visited = self.visit_node(declaration);
+                    let expression = flatten_destructuring_assignment(
+                        self,
+                        visited,
+                        false, /*needsValue*/
+                        FlattenLevel::All,
+                    );
                     if expression.is_some() {
                         expressions.push(expression);
                     }
                 } else {
                     let expression =
-                        convert_variable_declaration_to_assignment_expression(&ec, declaration);
+                        convert_variable_declaration_to_assignment_expression(ec, declaration);
                     if expression.is_some() {
                         expressions.push(expression);
                     }
@@ -885,36 +884,13 @@ impl RuntimeSyntaxTransformer {
         self.visit_each_child(node)
     }
 
-    // Go: transformers/tstransforms/runtimesyntax.go:626 RuntimeSyntaxTransformer.createNamespaceExportExpression
-    /// createNamespaceExportExpression creates an assignment to a namespace member for use as a
-    /// callback during destructuring flattening.
-    fn create_namespace_export_expression(
-        &self,
-        export_name: Node,
-        export_value: Node,
-        location: Option<TextRange>,
-    ) -> Node {
-        let member_name = self.get_namespace_qualified_property(
-            self.get_namespace_container_name(self.current_namespace),
-            export_name,
-        );
-        let expression = self
-            .emit_context
-            .factory()
-            .new_assignment_expression(member_name, export_value);
-        if let Some(location) = location {
-            set_node_loc(expression, location);
-        }
-        expression
-    }
-
     // Go: transformers/tstransforms/runtimesyntax.go:635 RuntimeSyntaxTransformer.visitFunctionDeclaration
     fn visit_function_declaration(&mut self, node: Node) -> Node {
         if self.is_export_of_namespace(node) {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             let f = ec.factory();
             let modifiers = self.visit_modifiers(extract_modifiers(
-                &ec,
+                ec,
                 node.modifiers(),
                 !ModifierFlags::EXPORT,
             ));
@@ -957,7 +933,7 @@ impl RuntimeSyntaxTransformer {
     /// The shared parameter property members of Go `visitClassDeclaration`
     /// and `visitClassExpression`.
     fn add_parameter_property_members(&self, node: Node, members: NodeList) -> NodeList {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         let constructor = node
             .members()
@@ -992,12 +968,12 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:669 RuntimeSyntaxTransformer.visitClassDeclaration
     fn visit_class_declaration(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let exported = self.is_export_of_namespace(node);
         let modifiers = if exported {
             self.visit_modifiers(extract_modifiers(
-                &ec,
+                ec,
                 node.modifiers(),
                 !ModifierFlags::EXPORT_DEFAULT,
             ))
@@ -1048,10 +1024,10 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:721 RuntimeSyntaxTransformer.visitClassExpression
     fn visit_class_expression(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let modifiers = self.visit_modifiers(extract_modifiers(
-            &ec,
+            ec,
             node.modifiers(),
             !ModifierFlags::EXPORT_DEFAULT,
         ));
@@ -1093,7 +1069,7 @@ impl RuntimeSyntaxTransformer {
             return self.visit_function_body(body);
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
 
         let grandparent_of_body = self.push_node(body);
@@ -1185,7 +1161,7 @@ impl RuntimeSyntaxTransformer {
         super_path: &[usize],
         initializer_statements: &[Node],
     ) -> Vec<Node> {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut statements_out: Vec<Node> = Vec::new();
         let super_statement_index = super_path[0];
@@ -1253,7 +1229,7 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:888 RuntimeSyntaxTransformer.visitShorthandPropertyAssignment
     fn visit_shorthand_property_assignment(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let name = node.name();
         let exported_or_imported_name = self.visit_expression_identifier(name);
@@ -1308,10 +1284,10 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:931 RuntimeSyntaxTransformer.visitExpressionIdentifier
     fn visit_expression_identifier(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         if (self.current_enum.is_some() || self.current_namespace.is_some())
-            && !is_generated_identifier(&ec, node)
-            && !is_local_name(&ec, node)
+            && !is_generated_identifier(ec, node)
+            && !is_local_name(ec, node)
         {
             let location = ec.most_original(node);
             let container = self
@@ -1346,7 +1322,7 @@ impl RuntimeSyntaxTransformer {
 
     // Go: transformers/tstransforms/runtimesyntax.go:949 RuntimeSyntaxTransformer.createExportStatementForDeclaration
     fn create_export_statement_for_declaration(&self, node: Node) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let f = ec.factory();
         let export_name = f.get_external_module_or_namespace_export_name(
             self.get_namespace_container_name(self.current_namespace),
@@ -1377,7 +1353,7 @@ impl RuntimeSyntaxTransformer {
         export_assignment_source_map_range: TextRange,
         original: Node,
     ) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let export_name = self.get_namespace_qualified_property(
             self.get_namespace_container_name(self.current_namespace),
             name,
@@ -1399,7 +1375,7 @@ impl RuntimeSyntaxTransformer {
         export_statement_source_map_range: TextRange,
         original: Node,
     ) -> Node {
-        let ec = &self.emit_context;
+        let ec = self.emit_context;
         let export_statement =
             ec.factory()
                 .new_expression_statement(self.create_export_assignment(
