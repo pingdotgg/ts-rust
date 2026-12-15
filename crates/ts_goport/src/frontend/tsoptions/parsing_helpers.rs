@@ -294,11 +294,19 @@ pub trait OptionParser {
 // PORT: the embedded Go `*core.CompilerOptions` is a mutable borrow.
 pub struct CompilerOptionsParser<'a> {
     pub compiler_options: &'a mut CompilerOptions,
+    /// `None` (Go nil): a `${configDir}` goes to the options as it is.
+    pub unresolved_paths: Option<&'a mut UnresolvedCompilerOptionPaths>,
 }
 
 impl OptionParser for CompilerOptionsParser<'_> {
     // Go: tsoptions/parsinghelpers.go:265 (*compilerOptionsParser).ParseOption
     fn parse_option(&mut self, key: &str, value: CompilerOptionsValue) -> Vec<Diagnostic> {
+        if let Some(unresolved_paths) = &mut self.unresolved_paths
+            && compiler_option_contains_config_dir_template(key, &value)
+        {
+            unresolved_paths.insert(key.to_string(), value);
+            return Vec::new();
+        }
         parse_compiler_options(key, value, self.compiler_options)
     }
 
@@ -311,6 +319,30 @@ impl OptionParser for CompilerOptionsParser<'_> {
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message {
         extra_key_did_you_mean_diagnostics("compilerOptions").expect("known key")
     }
+}
+
+// Go: tsoptions/parsinghelpers.go:273 unresolvedCompilerOptionPaths
+/// The path options with a `${configDir}`, by option name, until the config
+/// that is parsed is known. An option that a config extends is replaced here
+/// or in the `CompilerOptions`, never in both.
+pub type UnresolvedCompilerOptionPaths = IndexMap<String, CompilerOptionsValue>;
+
+// Go: tsoptions/parsinghelpers.go:275 compilerOptionContainsConfigDirTemplate
+fn compiler_option_contains_config_dir_template(key: &str, value: &CompilerOptionsValue) -> bool {
+    let Some(option) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(key) else {
+        return false;
+    };
+    if option.kind == CommandLineOptionKind::LIST {
+        return option
+            .elements()
+            .is_some_and(|element| element.is_file_path)
+            && parse_string_array(value)
+                .unwrap_or_default()
+                .iter()
+                .any(|path| starts_with_config_dir_template(path));
+    }
+    option.is_file_path
+        && matches!(value, CompilerOptionsValue::String(path) if starts_with_config_dir_template(path))
 }
 
 // Go: tsoptions/parsinghelpers.go:306 typeAcquisitionParser
@@ -623,7 +655,7 @@ pub fn finalize_raw_compiler_options(
 ) -> CompilerOptions {
     let mut options = CompilerOptions::default();
     let root = |path: &str| {
-        if starts_with_config_dir_template(&CompilerOptionsValue::String(path.to_string())) {
+        if starts_with_config_dir_template(path) {
             get_substituted_path_with_config_dir_template(path, base_path)
         } else {
             get_normalized_absolute_path(path, base_path)
