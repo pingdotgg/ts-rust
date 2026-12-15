@@ -445,7 +445,7 @@ fn alloc_large(size: usize, align: usize, zero: bool) -> *mut u8 {
         Some((start, zeros))
     });
     let Some((start, zeros)) = block else {
-        return null_mut();
+        crate::heap::out_of_memory();
     };
     kind(start).store(LARGE as u8, Relaxed);
     set_kinds(start + 1..start + n, TAIL);
@@ -966,8 +966,7 @@ mod small {
                     lists.take(index)
                 });
                 if list.is_null() {
-                    count.set((used << 32) + batch as u64);
-                    return null_mut();
+                    crate::heap::out_of_memory();
                 }
                 if !linked {
                     // SAFETY: `take` gave this part of a span to this

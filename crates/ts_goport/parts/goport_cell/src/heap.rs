@@ -246,6 +246,12 @@ fn fail(message: &dyn std::fmt::Display) -> ! {
 #[cold]
 #[inline(never)]
 pub(crate) fn out_of_memory() -> ! {
+    // Many threads can come here at the same time. The first one tells it.
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if TOLD.swap(1, Ordering::Relaxed) != 0 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::process::abort();
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         use std::io::Read;
