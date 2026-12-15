@@ -1061,6 +1061,8 @@ pub struct Checker {
     pub resolving_signature: SignatureId,
     pub silent_never_signature: SignatureId,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
+    /// PERF (not in Go): see `found_module_of_specifier`.
+    pub found_modules: FxHashMap<Node, SymbolId>,
     pub enum_number_index_info: IndexInfoId,
     pub any_base_type_index_info: IndexInfoId,
     pub pattern_ambient_modules: Vec<PatternAmbientModule>,
@@ -1501,6 +1503,7 @@ impl Checker {
             resolving_signature: SignatureId::NIL,
             silent_never_signature: SignatureId::NIL,
             cached_arguments_referenced: FxHashMap::default(),
+            found_modules: FxHashMap::default(),
             enum_number_index_info: IndexInfoId::NIL,
             any_base_type_index_info: IndexInfoId::NIL,
             pattern_ambient_modules: Vec::new(),
