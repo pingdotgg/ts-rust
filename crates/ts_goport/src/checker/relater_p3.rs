@@ -322,8 +322,10 @@ impl Checker {
                     {
                         let no_type_predicate = self.no_type_predicate;
                         sig.set_resolved_type_predicate(no_type_predicate); // avoid infinite loop
+                        self.infer_memo.open_record(sig.bits());
                         let p = self.get_type_predicate_from_body(declaration);
-                        sig.set_resolved_type_predicate(p);
+                        self.infer_memo.close_record();
+                        lazy::settle(|| sig.set_resolved_type_predicate(p));
                     }
                 }
             }
@@ -332,6 +334,7 @@ impl Checker {
                 sig.set_resolved_type_predicate(no_type_predicate);
             }
         }
+        self.infer_memo.read(sig.bits());
         let resolved = sig.resolved_type_predicate();
         if resolved == self.no_type_predicate {
             return TypePredicateId::NIL;
@@ -469,8 +472,6 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
-        // The answer is another one after the resolution.
-        self.infer_memo.unsettled += u32::from(resolving);
         resolving
     }
 
