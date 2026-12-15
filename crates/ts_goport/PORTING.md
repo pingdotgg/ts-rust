@@ -103,7 +103,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `func(*Type) *Type` param | `&mut dyn FnMut(&mut Checker, TypeId) -> TypeId` |
 | stored func fields | `Rc<dyn Fn(&mut Checker, ...) -> ...>` |
 | other `*Struct` shared/mutated across calls | `Rc<RefCell<Struct>>` |
-| `map[K]V` | `FxHashMap<K, V>`; use `IndexMap` when Go iterates and order matters for output |
+| `map[K]V` | `FxHashMap<K, V>`; use `goport_cell::index_map::IndexMap` when Go iterates and order matters for output, `goport_cell::sorted_map::SortedMap` for `std::collections::BTreeMap`. These have one copy of the code for all types. A hot cache of the checker is a `FlatMap` or a table of `goport_cell::map` |
 | `collections.Set[T]` / `OrderedSet` | `FxHashSet<T>` / `IndexSet<T>` |
 | `(T, bool)` / multiple returns | tuple |
 | `...any` diagnostic args | `Vec<String>`, built with `args![a, b]` |
@@ -1229,14 +1229,14 @@ program version:
 | `io.EOF`, `context.Canceled`, `context.DeadlineExceeded` | `errors::EOF`, `context::CANCELED`, `context::DEADLINE_EXCEEDED` |
 | `err.Error()` | `err.error()` |
 | `go f()` that touches dispatch-thread state | `gostd::local::go(Box::new(f))`: FIFO on the dispatch thread, run by `local::run_pending()` |
-| `go f()` over `Send` data only | `std::thread::spawn` |
+| `go f()` over `Send` data only | `std::thread::spawn(core::thread_main(f))`: the box keeps one copy of the start code |
 | `go f()` that waits for other-thread work (a child process, a channel), then touches dispatch-thread state | the wait on a `std::thread::spawn` thread that calls `post()` on the handle of `gostd::local::post_later(Box::new(rest))` when it ends; `rest` then runs in `local::run_pending()`, with no poll before (ATA npm) |
 | `sync.WaitGroup`, `wg.Go`, `core.WorkGroup`, `errgroup` over dispatch-thread state | serial, in Go start order, like Go's single-threaded `WorkGroup`; keep the `ctx.err()` checks (the cross-project search is the one exception, see "Threads") |
 | `errgroup.WithContext` over `Send` loops | `gostd::errgroup` (real threads) |
-| `chan T` with capacity n | `gostd::chan::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
+| `chan T` with capacity n | `goport_cell::channel::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
 | `sync.Mutex`, `RWMutex`, `atomic.*` on dispatch-thread data | a plain field, `Cell` or `RefCell` (drop the lock) |
 | the same on cross-thread data | `std::sync::{Mutex, RwLock, atomic}` |
-| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock`, `LazyLock`, or a `Cell<bool>` guard |
+| `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock` and `LazyLock` of `goport_cell::once`, or a `Cell<bool>` guard |
 | `time.AfterFunc(d, f)` that touches dispatch-thread state | `gostd::local::after_func(d, Box::new(f)) -> LocalTimer` (`stop() -> bool`, `reset(d)`); `f` runs on the dispatch thread |
 | `time.Timer`, `Ticker`, `AfterFunc` over `Send` data | `gostd::timer::{Timer, Ticker, after_func}` |
 | `time.Now`, `time.Since`, `time.Duration` | `std::time::{Instant, SystemTime, Duration}` |
@@ -1245,8 +1245,8 @@ program version:
 | `panic(x)` | `panic!` with the Go text |
 | `slices.SortFunc`, `sort.Sort`, `sort.Slice` (not stable) | `gostd::slices::sort_func(&mut v, cmp)`, `gostd::slices::sort_slice(&mut v, less)` (Go pdqsort: equal elements end where Go puts them) |
 | `slices.SortStableFunc`, `sort.Stable`, `sort.SliceStable` | `gostd::slices::sort_stable_func(&mut v, cmp)` |
-| `slices.Sort`, `sort.Strings` (ordered values) | std `v.sort()` (equal values are the same value) |
-| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key can use std. |
+| `slices.Sort`, `sort.Strings` (ordered values) | `gostd::slices::stable_sort_by(&mut v, Ord::cmp)`, or `stable_sort_by_u32` for a long list with a key of 32 bits (equal values are the same value) |
+| any sort with a comparator | never std `sort_by`, `sort_by_key` or `sort_unstable_by`: they can panic when the comparator is not a total order, and Go's sorts do not. The `gostd::slices` sorts give Go's order for any comparator. A port-only sort on an `Ord` key uses `stable_sort_by`. The sorts of std are for tests: each type gets 4 KB of code. |
 | `slices.BinarySearchFunc` | `gostd::slices::binary_search_func(&v, target, cmp) -> (usize, bool)` |
 | `strconv.Quote`, `%q` | `gostd::strconv::quote(s)` |
 | `net/url` (`Parse`, `PathEscape`, `QueryEscape`, `PathUnescape`), `net/netip.ParseAddr` | `gostd::url::{parse, path_escape, query_escape, path_unescape}`, `gostd::netip` |
