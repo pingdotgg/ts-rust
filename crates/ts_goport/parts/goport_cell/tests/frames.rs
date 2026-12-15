@@ -67,6 +67,9 @@ struct Definition {
     /// The object says which fact it is, and nothing about the facts that its
     /// computation has read. So it goes out at once.
     identity: bool,
+    /// When another thread is faster, the computation takes that value for its
+    /// own result, as the one of a call.
+    takes_known: bool,
 }
 
 struct World {
@@ -109,6 +112,7 @@ impl World {
                 .collect(),
             early: !cycles || random.below(4) != 0,
             identity: false,
+            takes_known: random.below(4) == 0,
         };
         let mut definitions: Vec<_> = (0..facts).map(|i| definition(i, random)).collect();
         for definition in &mut definitions {
@@ -199,6 +203,7 @@ impl Slot {
 }
 
 const MIXED: u32 = u32::MAX;
+const LATE: u32 = MIXED - 1;
 
 /// How often a rule was needed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -218,8 +223,9 @@ struct Thread<'a> {
     number: u32,
     random: Random,
     frames: Frames<Place>,
-    /// The facts that have reported an error, and `MIXED` for each statement
-    /// that has seen two values of a fact.
+    /// The facts that have reported an error, `MIXED` for each statement that
+    /// has seen two values of a fact, and `LATE` for each computation that
+    /// ended after the one of another thread.
     errors: Vec<u32>,
     /// The values that are computed now and are not `early`: their times, and
     /// whether another one has asked for them.
@@ -482,6 +488,22 @@ impl Thread<'_> {
             parts.clear();
         }
         thing.set_parts(List::new(self.heap, &parts));
+        let mut result = thing;
+        if let place @ (Place::Word(_) | Place::Wide(_)) = world.slots[i as usize]
+            && let known = self.load(place)
+            && known.is_some()
+        {
+            if self.random.below(2) == 0 {
+                // It can have read what the other one has left, as the types
+                // of the parameters of a lambda. The errors that come from
+                // that are none.
+                self.errors.push(LATE);
+                self.frames.depends_on(0);
+            }
+            if definition.takes_known {
+                result = known;
+            }
+        }
         self.depth -= 1;
         if self.open.remove(&i).is_some_and(|(_, asked)| asked) {
             self.frames.depends_on(0);
@@ -495,7 +517,7 @@ impl Thread<'_> {
             self.memo.insert(i, (thing, low));
             return thing;
         }
-        self.finish(i, thing)
+        self.finish(i, result)
     }
 
     /// Asks for some facts, as a statement of a program does. Gives back what
@@ -510,18 +532,20 @@ impl Thread<'_> {
             let statement = self.frames.begin_statement(self.keep);
             self.context = self.frames.now();
             let seen: Vec<_> = asks.iter().map(|&i| self.ask(i)).collect();
-            let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
-            self.count.mixed += u32::from(mixed != usize::MAX);
-            let good = match self.frames.end_statement(statement, mixed) {
-                Ended::Final => true,
-                Ended::Group(group) => {
-                    let won = self.publish(&group.values);
-                    if !won {
-                        self.frames.lose_group(&group);
+            let good = self.frames.end_quiet_statement(&statement) || {
+                let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
+                self.count.mixed += u32::from(mixed != usize::MAX);
+                match self.frames.end_statement(statement, mixed) {
+                    Ended::Final => true,
+                    Ended::Group(group) => {
+                        let won = self.publish(&group.values);
+                        if !won {
+                            self.frames.lose_group(&group);
+                        }
+                        won
                     }
-                    won
+                    Ended::Lost => false,
                 }
-                Ended::Lost => false,
             };
             // A time means nothing after the statement.
             self.lose_memos();
@@ -583,6 +607,7 @@ impl Thread<'_> {
             !self.errors.contains(&MIXED),
             "a statement has seen two values of a fact"
         );
+        assert!(!self.errors.contains(&LATE), "a wrong error stays");
         self.check_errors();
     }
 

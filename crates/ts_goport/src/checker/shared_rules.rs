@@ -28,6 +28,8 @@ macro_rules! rules {
         }
 
         impl SharedRules {
+            const NONE: SharedRules = SharedRules { $($name: false,)* scramble: 0 };
+
             /// The rules in `names`, with commas between them, or `all`.
             fn named(names: &str) -> SharedRules {
                 let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
@@ -82,14 +84,14 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").ok();
+    pub fn of_mode() -> RulesOfMode {
+        let names = crate::switch::var("GOPORT_SHARED_RULES");
         let mode = if crate::fast_mode::enabled() {
             "all"
         } else {
             ""
         };
-        SharedRules::named(names.as_deref().unwrap_or(mode))
+        RulesOfMode(SharedRules::named(names.as_deref().unwrap_or(mode)))
     }
 
     /// The place of an object in an order that nothing else decides. The
@@ -104,6 +106,29 @@ impl SharedRules {
             x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
         }
         x ^ (x >> 16)
+    }
+}
+
+/// The rules of a checker. On wasm, which has no fast mode, they are a
+/// constant: the code of the rules is not in the module.
+#[derive(Clone, Copy, Debug)]
+pub struct RulesOfMode(SharedRules);
+
+impl std::ops::Deref for RulesOfMode {
+    type Target = SharedRules;
+    #[inline(always)]
+    fn deref(&self) -> &SharedRules {
+        if cfg!(target_family = "wasm") {
+            return &SharedRules::NONE;
+        }
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for RulesOfMode {
+    fn deref_mut(&mut self) -> &mut SharedRules {
+        &mut self.0
     }
 }
 
@@ -170,16 +195,23 @@ fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
     })
 }
 
+/// Next to the depth of an instantiation, which is at most 100: its evaluation
+/// has reported `reliability_flags`.
+const REPORTS: u8 = 0x80;
+
 impl Checker {
     /// The start of an evaluation whose result is kept as `Instantiation`.
     /// `end_instantiation` needs what it gives.
     #[inline]
-    pub fn begin_instantiation(&mut self) -> usize {
+    pub fn begin_instantiation(&mut self) -> (usize, RelationComparisonResult) {
         if !self.shared_rules.limits {
-            return 100;
+            return (100, RelationComparisonResult::NONE);
         }
         let start = self.instantiation_stack.len();
-        std::mem::replace(&mut self.deepest_instantiation, start)
+        (
+            std::mem::replace(&mut self.deepest_instantiation, start),
+            std::mem::take(&mut self.reliability_flags),
+        )
     }
 
     /// The instantiation that starts is nested deeper than all others in the
@@ -198,13 +230,21 @@ impl Checker {
     /// The end of the evaluation for `key`: the slot with the depth that it
     /// needed.
     #[inline]
-    pub fn end_instantiation(&mut self, outer: usize, key: CacheHashKey) -> Instantiation {
+    pub fn end_instantiation(
+        &mut self,
+        (deepest, flags): (usize, RelationComparisonResult),
+        key: CacheHashKey,
+    ) -> Instantiation {
         if !self.shared_rules.limits {
             return Instantiation(key, 0);
         }
-        let depth = self.deepest_instantiation - self.instantiation_stack.len();
-        self.deepest_instantiation = self.deepest_instantiation.max(outer);
-        Instantiation(key, depth as u8)
+        let mut depth = (self.deepest_instantiation - self.instantiation_stack.len()) as u8;
+        self.deepest_instantiation = self.deepest_instantiation.max(deepest);
+        if self.has_frames() && self.reliability_flags != RelationComparisonResult::NONE {
+            depth |= REPORTS;
+        }
+        self.reliability_flags |= flags;
+        Instantiation(key, depth)
     }
 
     /// The type of the instantiation with this key when it is known, or nil.
@@ -213,8 +253,15 @@ impl Checker {
     /// So its depth counts.
     #[inline]
     pub fn known_instantiation(&mut self, key: CacheHashKey) -> TypeId {
-        let (t, depth) = self.get_with_depth(key);
+        let (t, mut depth) = self.get_with_depth(key);
         if depth > 0 {
+            if depth >= REPORTS {
+                // `type F<A> = ((...args: A) => void) extends G ? X : Y` with a
+                // marker for `A`: Go gives the flags only to the variances that
+                // need the type first.
+                depth -= REPORTS;
+                self.first_decides();
+            }
             // A kept answer (`Checker::effects`) would not count it again.
             lazy::touch();
             let depth = self.instantiation_stack.len() + usize::from(depth);
