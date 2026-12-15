@@ -247,7 +247,7 @@ impl Checker {
         let slots = not_augmented.slots();
         let frame = if self.has_frames() {
             self.begin_fact(slot(
-                Name::from(name),
+                key.unwrap_or_else(|| Name::from(name)),
                 skip_object_function_property_augment,
             ))
         } else {
@@ -1664,9 +1664,9 @@ impl Checker {
             && container
                 .flags()
                 .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE);
-        // `is_declaration_contained_by` reads the container's declaration
-        // ranges for each member. They do not change during the loop, so they
-        // are read once here and each member range is tested against them.
+        // Go `isDeclarationContainedBy` reads the ranges of the container's
+        // declarations for each member. They do not change during the loop, so
+        // they are read once here.
         if is_class_or_interface_container {
             container_ranges.extend(container.declarations().iter().map(|d| d.loc()));
         }
@@ -1702,8 +1702,8 @@ impl Checker {
                     .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
-    /// `is_declaration_contained_by` with the container's declaration ranges
-    /// already read (`get_named_members`).
+    /// Go `isDeclarationContainedBy`, with the ranges of the container's
+    /// declarations (`get_named_members`).
     fn is_declaration_contained_in(
         &self,
         symbol: SymbolId,

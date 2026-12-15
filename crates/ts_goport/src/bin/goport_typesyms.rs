@@ -144,7 +144,7 @@ fn collect_all_diagnostics() -> Vec<Diagnostic> {
     get_diagnostics_of_any_program(
         None, // #4699: Go nil files
         false,
-        &mut |file| guard(|| get_bind_diagnostics(file)),
+        &mut || guard(bind_all),
         &mut |file| collect_checker_diagnostics_with(file, check_file_guarded),
         &mut || guard(get_global_diagnostics),
         &mut |file| guard(|| get_declaration_diagnostics(file)),

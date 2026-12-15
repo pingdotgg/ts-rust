@@ -312,8 +312,15 @@ impl Shards {
             }
             tail = end - homes;
             if self.room[s].load(Relaxed) <= (homes / 4).cast_signed() {
-                // PERF: most tables are small, so they skip some sizes.
-                homes *= if homes < 256 && !self.shared { 4 } else { 2 };
+                // PERF: most tables are small, so they skip some sizes. A
+                // shared table has many arrays, so it uses more memory then:
+                // at most 8 KB for each.
+                let skips = if self.shared {
+                    homes < 1024
+                } else {
+                    homes < 256
+                };
+                homes *= if skips { 4 } else { 2 };
             } else {
                 // Few entries, but one run of them is at the end: the hashes
                 // are equal or weak. More home slots would not help.
@@ -484,6 +491,42 @@ impl<T: Word> HandleSet<T> {
             }
             at = slot::<false>(at, 1);
         }
+    }
+
+    /// The entry for which `same` is true, or a new one of `make`, whose object
+    /// is complete. As `find` and then `insert`, for a set that is shared, with
+    /// one search. `make` can run and its object is not used, when another
+    /// thread adds the same entry now. `make` does not add to this set.
+    #[inline]
+    #[must_use]
+    pub fn find_or_make(
+        &self,
+        hash: u32,
+        mut same: impl FnMut(T) -> bool,
+        make: impl FnOnce() -> T,
+    ) -> T {
+        let m = mix(hash);
+        let array = self.shards.array(m);
+        let mut at = array.home_slot::<false>(m);
+        let mut entry = raw::load64_acquire(at, 0);
+        while entry as u32 != NIL {
+            if (entry >> 32) as u32 == hash && same(T::from_bits(entry as u32)) {
+                return T::from_bits(entry as u32);
+            }
+            at = slot::<false>(at, 1);
+            entry = raw::load64_acquire(at, 0);
+        }
+        let candidate = make();
+        // Not 0: the end of the array, or another thread copies it.
+        if entry == 0 && array.slots() != NIL && self.shards.shared {
+            let new = u64::from(hash) << 32 | u64::from(candidate.to_bits());
+            if raw::swap64(at, 0, 0, new) == 0 {
+                self.shards.count::<false>(shard(m), array, at);
+                pause_at(Place::Insert);
+                return candidate;
+            }
+        }
+        self.insert(hash, same, candidate)
     }
 
     /// Adds `candidate`, when the set has no entry for which `same` is true.

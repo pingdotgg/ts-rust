@@ -51,7 +51,7 @@ pub struct FileBindData {
     /// in the order of the first such name in each. Go's binder gives the
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).
-    pub private_name_classes: Vec<Node>,
+    pub private_name_classes: FxIndexSet<Node>,
     /// Rust-only: the nodes that assign to an expression, and the export
     /// specifiers, by position (`Checker::mark_node_assignments`).
     pub assignments: Vec<(i32, Node)>,
@@ -218,8 +218,7 @@ pub fn is_multi_program() -> bool {
 }
 
 /// Installs the program of a one-program process and makes it current on
-/// this thread. Call once. The caller publishes the files of the program
-/// first (`crate::ast::publish_file_stores`).
+/// this thread. Call once.
 pub fn set_prog(program: &'static GoProgram) {
     assert!(
         !MULTI.load(std::sync::atomic::Ordering::SeqCst),
