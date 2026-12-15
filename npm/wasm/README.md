@@ -67,9 +67,9 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  3.7 MB (1.6 MB gzip, 1.3 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  2.9 MB (1.3 MB gzip, 1.1 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 6% to 14% fewer instructions, at 5.2 MB.
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% to 11% fewer instructions, at 3.4 MB.
 - The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
   packed too. The libs have blanks in place of the comments that fill whole lines, so each position
   stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
@@ -90,20 +90,19 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
-  - 330 functions inside each other
-  - 350 calls of a method chain, as in `a.f().f().f()`
-  - 560 levels of parentheses, as in `((a + b) + c) + d`
-  - 620 levels of arrays, blocks or `else if`, with emit on
-  - 700 terms of any chain with emit on
-  - 820 terms of a destructuring chain, as in `[a] = [b] = [c]`
+  - 440 functions inside each other
+  - 440 calls of a method chain, as in `a.f().f().f()`
+  - 770 levels of parentheses, as in `((a + b) + c) + d`
+  - 780 levels of arrays, blocks or `else if`, with emit on
+  - 880 terms of any chain with emit on
   - 1,000 levels of type arguments, as in `A<A<A<number>>>`
-  - 1,600 terms of a chain in unreachable code, or after `false &&`
-  - 1,700 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
-  - 2,300 terms of a `**` chain, as in `a ** b ** c`
-  - 4,400 terms of an assignment chain, as in `a = b = c`
+  - 1,300 terms of a destructuring chain, as in `[a] = [b] = [c]`
+  - 1,300 terms of a chain in unreachable code, or after `false &&`
+  - 1,400 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
+  - 1,500 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
 
   Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes. With the 256 MB
-  stack of Node, the module's own stack of 32 MB ends first, at about 21,000 method calls. A run
+  stack of Node, the module's own stack of 32 MB ends first, at about 23,000 method calls. A run
   with no more stack throws. A run that used the last KB of the module's stack gives exit code 70,
   because its output can be wrong.
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the

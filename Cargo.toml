@@ -37,8 +37,8 @@ codegen-units = 1
 # Size profile for the wasm build (crates/ts_wasm, scripts/wasm/build.sh):
 # the script adds the size settings that a profile cannot hold (its panics
 # are `immediate-abort`). wasm cannot unwind, so panics abort.
-# opt-level "z" is the smallest: 3.7 MB. With "s"
-# (CARGO_PROFILE_WASM_OPT_LEVEL=s) it is 5.4 MB, and a run takes about 10%
+# opt-level "z" is the smallest: 2.9 MB. With "s"
+# (CARGO_PROFILE_WASM_OPT_LEVEL=s) it is 3.4 MB, and a run takes about 10%
 # fewer instructions.
 [profile.wasm]
 inherits = "release"
