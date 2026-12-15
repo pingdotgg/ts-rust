@@ -89,7 +89,14 @@ pub(crate) enum Once {
 
 /// The nodes that a thread found in the files of other jobs, by the index of
 /// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<FxIndexSet<Node>>>>);
+pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+
+#[derive(Default)]
+struct NodesOfFile {
+    nodes: FxIndexSet<Node>,
+    /// The job has ended, and `nodes` are all nodes that it has checked later.
+    has_ended: bool,
+}
 
 impl ForeignNodes {
     /// With the nodes that the start found. A file that is not checked has
@@ -106,12 +113,15 @@ impl ForeignNodes {
             }
             let found = start.files.get(&file);
             let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(found.unwrap_or_default()));
+            nodes[index] = Some(Mutex::new(NodesOfFile {
+                nodes: found.unwrap_or_default(),
+                has_ended: false,
+            }));
         }
         Self(nodes)
     }
 
-    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, FxIndexSet<Node>>> {
+    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -340,14 +350,31 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if let Some(mut nodes) = foreign.of(file) {
-            nodes.insert(node);
+        if let Some(mut found) = foreign.of(file)
+            && found.nodes.insert(node)
+            && found.has_ended
+        {
+            self.come_late(node);
         }
         true
     }
 
+    /// The job of the file of `node` has ended, and it did not check `node`.
+    // `take_foreign_nodes` says why this cannot be. The program is checked
+    // again then, because an error can be lost.
+    #[cold]
+    fn come_late(&self, node: Node) {
+        // The job checks each type node where it is. Others leave the ones of
+        // another file to its job (`check_source_element`).
+        if !is_type_node(node) {
+            debug_assert!(false, "a node came after the end of its file");
+            self.stop_workers("a node came after the end of its file");
+        }
+    }
+
     /// Adds the nodes that other threads have left to the job of `file` since
-    /// the last call. False when there is no new one.
+    /// the last call. False when there is no new one: then the job has checked
+    /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
     // that it did not add itself.
@@ -355,13 +382,18 @@ impl Checker {
         let Some(foreign) = self.foreign_nodes.clone() else {
             return false;
         };
-        let Some(nodes) = foreign.of(file) else {
+        let Some(mut found) = foreign.of(file) else {
             return false;
         };
-        let taken = std::mem::replace(&mut self.job.taken, nodes.len());
+        let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken).copied());
-        mine.len() > old
+        mine.extend(found.nodes.iter().skip(taken).copied());
+        if mine.len() > old {
+            return true;
+        }
+        found.nodes = std::mem::take(mine);
+        found.has_ended = true;
+        false
     }
 }
