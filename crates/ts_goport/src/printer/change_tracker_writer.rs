@@ -195,7 +195,6 @@ impl ChangeTrackerWriter {
                         modifiers
                     },
                 )),
-                ..NodeVisitorHooks::default()
             },
             (),
         );

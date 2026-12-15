@@ -39,15 +39,15 @@ impl NodeFactory {
     // `ast.NewNodeFactory`.
     #[must_use]
     pub fn new(context: &Rc<EmitContext>) -> Self {
-        Self::with_memory(context, None)
+        Self::with_memory(&Rc::downgrade(context), None)
     }
 
     /// `new` with the memory of the nodes (`new_emit_context_with_memory`).
     // PORT: the hooks hold a `Weak` to the context, as this factory does; Go
     // closes over the pointer.
-    pub(super) fn with_memory(context: &Rc<EmitContext>, memory: Option<NodeMemory>) -> Self {
-        let on_update: Weak<EmitContext> = Rc::downgrade(context);
-        let on_clone: Weak<EmitContext> = Rc::downgrade(context);
+    pub(super) fn with_memory(context: &Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
+        let on_update = context.clone();
+        let on_clone = context.clone();
         let hooks = NodeFactoryHooks {
             // Go: printer/emitcontext.go:50 onCreate
             on_create: Some(Rc::new(|node: Node| {
@@ -69,7 +69,7 @@ impl NodeFactory {
                 Some(memory) => crate::ast::NodeFactory::with_memory(hooks, memory),
                 None => crate::ast::NodeFactory::new_with_hooks(hooks),
             },
-            context: Rc::downgrade(context),
+            context: context.clone(),
         }
     }
 

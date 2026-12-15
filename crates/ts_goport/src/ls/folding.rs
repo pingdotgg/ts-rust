@@ -435,7 +435,7 @@ fn add_outlining_for_leading_comments_for_pos(
     source_file: Node,
     l: &LanguageService,
 ) -> Vec<lsproto::FoldingRange> {
-    let p = Rc::new(EmitContext::default());
+    let p = new_emit_context();
     let mut folding_range = Vec::with_capacity(40);
     let mut first_single_line_comment_start = -1;
     let mut last_single_line_comment_end = -1;

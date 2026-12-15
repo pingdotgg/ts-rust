@@ -12,7 +12,6 @@ use super::helpers::EmitHelper;
 use super::types::{EmitFlags, GeneratedIdentifierFlags};
 use super::utilities::{find_span_end, find_span_end_with_emit_context};
 use hashbrown::hash_map::Entry;
-use std::cell::OnceCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Go `*EmitHelper`. Go compares helpers by pointer.
@@ -26,14 +25,12 @@ pub type EmitHelperRef = &'static EmitHelper;
 // PORT: Go mutates the context through a pointer that many objects share.
 // Here the context is shared as `Rc<EmitContext>`, so each field is a
 // `RefCell`. Methods never hold a borrow across a factory or visitor call.
-#[derive(Default)]
 pub struct EmitContext {
     /// Go `Factory`. Required. The NodeFactory to use to create new nodes.
     // PORT: the printer factory holds a `Weak<EmitContext>` and the context
-    // holds the factory, as in Go. The factory is set once after the `Rc`
-    // exists (see `new_emit_context`). The `Weak` breaks the cycle, so a
-    // context is freed with its last `Rc`.
-    pub(crate) factory: EmitContextFactory,
+    // holds the factory, as in Go. The `Weak` breaks the cycle, so a context
+    // is freed with its last `Rc`.
+    pub(crate) factory: NodeFactory,
     pub(crate) auto_generate: RefCell<FxHashMap<Node, AutoGenerateInfo>>,
     pub(crate) text_source: RefCell<FxHashMap<Node, Node>>,
     pub(crate) original: RefCell<Originals>,
@@ -61,19 +58,6 @@ pub(crate) struct VarScope {
     pub(crate) initialization_statements: Vec<Node>,
 }
 
-/// Go `EmitContext.Factory`. Set once by `new_emit_context`; it derefs to the
-/// printer `NodeFactory`, so `c.factory.new_x(..)` reads like Go.
-#[derive(Default)]
-pub struct EmitContextFactory(OnceCell<NodeFactory>);
-
-impl std::ops::Deref for EmitContextFactory {
-    type Target = NodeFactory;
-
-    fn deref(&self) -> &NodeFactory {
-        self.0.get().expect("EmitContext has no Factory")
-    }
-}
-
 // Go: printer/emitcontext.go:44 NewEmitContext
 /// The nodes that the context makes go to the memory of the thread
 /// (`ast/heaps.rs`).
@@ -92,12 +76,18 @@ pub fn new_emit_context_with_memory(memory: NodeMemory) -> Rc<EmitContext> {
 }
 
 fn new_emit_context_in(memory: Option<NodeMemory>) -> Rc<EmitContext> {
-    let c = Rc::new(EmitContext::default());
-    let factory = NodeFactory::with_memory(&c, memory);
-    if c.factory.0.set(factory).is_err() {
-        unreachable!("EmitContext factory set twice");
-    }
-    c
+    Rc::new_cyclic(|c| EmitContext {
+        factory: NodeFactory::with_memory(c, memory),
+        auto_generate: RefCell::default(),
+        text_source: RefCell::default(),
+        original: RefCell::default(),
+        emit_nodes: RefCell::default(),
+        assigned_name: RefCell::default(),
+        class_this: RefCell::default(),
+        var_scope_stack: RefCell::default(),
+        let_scope_stack: RefCell::default(),
+        emit_helpers: RefCell::default(),
+    })
 }
 
 /// The nodes and the side tables of an `EmitContext` after the transforms,
@@ -1137,10 +1127,10 @@ impl EmitContext {
     //
 
     // Go: printer/emitcontext.go:773 VisitVariableEnvironment
-    pub fn visit_variable_environment<C>(
+    pub fn visit_variable_environment(
         &self,
         nodes: NodeList,
-        visitor: &mut NodeVisitor<'_, C>,
+        visitor: &mut dyn ChildVisitor<'_>,
     ) -> NodeList {
         self.start_variable_environment();
         let visited = visitor.visit_nodes(nodes);
@@ -1148,10 +1138,10 @@ impl EmitContext {
     }
 
     // Go: printer/emitcontext.go:778 VisitParameters
-    pub fn visit_parameters<C>(
+    pub fn visit_parameters(
         &self,
         nodes: NodeList,
-        visitor: &mut NodeVisitor<'_, C>,
+        visitor: &mut dyn ChildVisitor<'_>,
     ) -> NodeList {
         self.start_variable_environment();
         let old_flags = self.with_var_scope(|scope| {
@@ -1321,7 +1311,7 @@ impl EmitContext {
     }
 
     // Go: printer/emitcontext.go:922 VisitFunctionBody
-    pub fn visit_function_body<C>(&self, node: Node, visitor: &mut NodeVisitor<'_, C>) -> Node {
+    pub fn visit_function_body(&self, node: Node, visitor: &mut dyn ChildVisitor<'_>) -> Node {
         // !!! c.resumeVariableEnvironment()
         let updated = visitor.visit_node(node);
         let declarations = self.end_variable_environment();
@@ -1352,7 +1342,7 @@ impl EmitContext {
     }
 
     // Go: printer/emitcontext.go:951 VisitIterationBody
-    pub fn visit_iteration_body<C>(&self, body: Node, visitor: &mut NodeVisitor<'_, C>) -> Node {
+    pub fn visit_iteration_body(&self, body: Node, visitor: &mut dyn ChildVisitor<'_>) -> Node {
         if body.is_nil() {
             return Node::NIL;
         }
@@ -1380,11 +1370,7 @@ impl EmitContext {
     }
 
     // Go: printer/emitcontext.go:977 VisitEmbeddedStatement
-    pub fn visit_embedded_statement<C>(
-        &self,
-        node: Node,
-        visitor: &mut NodeVisitor<'_, C>,
-    ) -> Node {
+    pub fn visit_embedded_statement(&self, node: Node, visitor: &mut dyn ChildVisitor<'_>) -> Node {
         if node.is_nil() {
             return Node::NIL;
         }
