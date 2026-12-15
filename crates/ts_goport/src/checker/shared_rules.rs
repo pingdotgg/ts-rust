@@ -5,10 +5,11 @@
 //! files while they check (`program/fast_check.rs`), so each run makes other
 //! types first, and other values are there already. Go has answers that
 //! depend on this: which of two types is newer, whether a value is computed
-//! yet, whether a limit is reached. Each rule replaces such an answer with one
-//! that depends only on the types. Where that is not possible, the rule leaves
-//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`), and
-//! `fast_check` checks the file or the program again.
+//! yet, whether a limit is reached, where a cycle starts. Each rule replaces
+//! such an answer with one that depends only on the types. Where that is not
+//! possible, the checker leaves a sign (`Checker::limit_decides`,
+//! `Checker::first_file_decides`, `Checker::cycle_decides`), and `fast_check`
+//! lets a new checker check the file.
 //!
 //! A type store that checkers share needs the same rules.
 
@@ -17,8 +18,9 @@ use crate::prelude::*;
 
 macro_rules! rules {
     ($($(#[$meta:meta])* $name:ident,)*) => {
-        /// The rules that a checker follows. All are on in fast mode. None is
-        /// on without it: then the checker does what Go does, also with ids.
+        /// The rules that a checker follows. All are on when the checkers
+        /// share out the files (`fast_mode::shares_files`). Else none is on:
+        /// then the checker does what Go does, also with ids.
         #[derive(Clone, Copy, Debug, Default)]
         pub struct SharedRules {
             $($(#[$meta])* pub $name: bool,)*
@@ -82,8 +84,9 @@ impl SharedRules {
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").ok();
-        let mode = if crate::fast_mode::enabled() { "all" } else { "" };
+        let names = crate::switch::var("GOPORT_SHARED_RULES");
+        let shares = crate::fast_mode::shares_files();
+        let mode = if shares { "all" } else { "" };
         SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 

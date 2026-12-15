@@ -20,11 +20,15 @@
 //!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
-//! counts included, stays Go's. Fast mode changes the counts, but not the
-//! diagnostics. What a checker says about a file can depend on the files that
-//! it checked before, also in Go. When the shared check sees a sign of that,
-//! the program is checked again as Go does (`check_as_go`). Such a run takes
-//! longer than one without fast mode.
+//! counts included, stays Go's. Fast mode changes the counts. What a checker
+//! of Go says about a file can depend on the files that it checked before, and
+//! here these change from run to run. So the checkers follow rules that make
+//! an answer independent of them (`checker/shared_rules.rs`), and a file for
+//! which no rule can do that is checked again by a new checker
+//! (`program/fast_check.rs`). The diagnostics are the same on every run. They
+//! can differ from the default mode only in a program where Go gives another
+//! answer with another `--checkers` value or another order of the files or
+//! statements.
 //!
 //! `GOPORT_FAST_SPLIT=random:<seed>` gives the files to the checkers in a
 //! random order (`random_split`). Tests use it.
@@ -173,8 +177,8 @@ pub fn random_split() -> Option<u64> {
     split.strip_prefix("random:")?.parse().ok()
 }
 
-/// `GOPORT_FAST_SPLIT=alone`: each file has a checker of its own. Its answers
-/// are those that each split must give.
+/// `GOPORT_FAST_SPLIT=alone`: each file has a checker of its own. Each split
+/// must give the same answers. For tests.
 pub fn splits_alone() -> bool {
     crate::switch::var("GOPORT_FAST_SPLIT").is_some_and(|split| split == "alone")
 }
