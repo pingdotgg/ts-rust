@@ -1674,7 +1674,8 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
         }
@@ -1716,10 +1717,11 @@ impl Checker {
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE)
-                || index < rest_type.target_tuple_type().fixed_length()
+                || index < rest_type.target().fixed_length()
             {
                 let index_type = self.get_number_literal_type(crate::jsnum::Number(index as f64));
                 return self.get_indexed_access_type(rest_type, index_type);

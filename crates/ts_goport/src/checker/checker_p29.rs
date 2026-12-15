@@ -657,7 +657,7 @@ impl Checker {
             // Go `getRegularTypeOfLiteralType` (a row holds no union, so this is a field read).
             let mut t = m;
             if flags.intersects(TypeFlags::FRESHABLE) {
-                t = m.as_literal_type().regular_type();
+                t = m.regular_type();
                 flags = t.flags();
             }
             if t == self.missing_type {
@@ -902,7 +902,7 @@ impl Checker {
             let Some(filtered) = filtered else {
                 return t;
             };
-            let origin = t.as_union_type().origin();
+            let origin = t.origin();
             let mut new_origin = TypeId::NIL;
             if origin.is_some() && origin.flags().intersects(TypeFlags::UNION) {
                 // If the origin type is a (denormalized) union type, filter its non-union constituents. If that ends
@@ -949,7 +949,7 @@ impl Checker {
             }
             return t;
         }
-        let origin = t.as_union_type().origin();
+        let origin = t.origin();
         if origin.is_some()
             && origin.flags().intersects(TypeFlags::UNION)
             && self.contains_type(&origin.types(), target_type)

@@ -803,8 +803,7 @@ impl Checker {
             if t1.object_flags().intersects(ObjectFlags::REFERENCE)
                 && t2.object_flags().intersects(ObjectFlags::REFERENCE)
             {
-                let r1 = t1.as_type_reference();
-                let r2 = t2.as_type_reference();
+                let (r1, r2) = (t1, t2);
                 if r1.target().object_flags().intersects(ObjectFlags::TUPLE)
                     && r2.target().object_flags().intersects(ObjectFlags::TUPLE)
                 {
@@ -835,10 +834,7 @@ impl Checker {
                     }
                     // Instantiations of the same deferred type reference are ordered by their associated type mappers
                     // (which reflect the mapping of in-scope type parameters to type arguments).
-                    let c = self.compare_type_mappers(
-                        t1.as_object_type().mapper(),
-                        t2.as_object_type().mapper(),
-                    );
+                    let c = self.compare_type_mappers(t1.mapper(), t2.mapper());
                     if c != 0 {
                         return c;
                     }
@@ -871,8 +867,8 @@ impl Checker {
                         return c;
                     }
                 }
-                let mut m1 = t1.as_object_type().mapper();
-                let mut m2 = t2.as_object_type().mapper();
+                let mut m1 = t1.mapper();
+                let mut m2 = t2.mapper();
                 if t1.object_flags().intersects(ObjectFlags::MAPPED) {
                     // instantiateAnonymousType prepends a fresh type parameter mapping.
                     // Compare the effective instantiation, not the identity of that fresh parameter.
@@ -898,8 +894,8 @@ impl Checker {
             }
         } else if t1.flags().intersects(TypeFlags::UNION) {
             // Unions are ordered by origin and then constituent type lists.
-            let o1 = t1.as_union_type().origin();
-            let o2 = t2.as_union_type().origin();
+            let o1 = t1.origin();
+            let o2 = t2.origin();
             if o1.is_nil() && o2.is_nil() {
                 let c = self.compare_type_lists(&t1.types(), &t2.types());
                 if c != 0 {
@@ -1085,11 +1081,13 @@ impl Checker {
 }
 
 // PORT: Go `t.AsLiteralType().value.(string)`; panics like the Go type assertion.
-fn literal_string_value(t: TypeId) -> Name {
-    match t.as_literal_type().literal_kind() {
-        LiteralKind::String => t.literal_text(),
-        _ => panic!("interface conversion: interface {{}} is not string"),
+pub(super) fn literal_string_value(t: TypeId) -> Name {
+    // Only a literal type has a literal kind, so the cast can come last.
+    if t.literal_kind() == LiteralKind::String {
+        return t.literal_text();
     }
+    let _ = t.as_literal_type();
+    panic!("interface conversion: interface {{}} is not string")
 }
 
 // PORT: Go `t.AsLiteralType().value.(jsnum.Number)`.

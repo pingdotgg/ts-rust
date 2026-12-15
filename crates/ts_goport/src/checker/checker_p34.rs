@@ -1235,8 +1235,8 @@ impl Checker {
             return self.get_actual_type_variable(t.as_substitution_type().base_type());
         }
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let t_object_type = t.as_indexed_access_type().object_type();
-            let t_index_type = t.as_indexed_access_type().index_type();
+            let t_object_type = t.object_type();
+            let t_index_type = t.index_type();
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {

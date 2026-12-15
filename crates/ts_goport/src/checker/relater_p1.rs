@@ -580,10 +580,10 @@ impl Checker {
         let mut source = source;
         let mut target = target;
         if self.is_fresh_literal_type(source) {
-            source = source.as_literal_type().regular_type();
+            source = source.regular_type();
         }
         if self.is_fresh_literal_type(target) {
-            target = target.as_literal_type().regular_type();
+            target = target.regular_type();
         }
         if source == target {
             return true;
@@ -2263,8 +2263,7 @@ impl Checker {
     // literal) and thus avoid appearing deeply nested.
     pub fn get_recursion_identity_target(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
-            let object_type = t.as_indexed_access_type().object_type();
-            return self.get_recursion_identity_target(object_type);
+            return self.get_recursion_identity_target(t.object_type());
         }
         if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
             let target = self.get_modifiers_type_from_mapped_type(t);
@@ -2292,13 +2291,11 @@ impl Checker {
         let symbol = t.symbol();
         // Object and array literals are known not to contain recursive references and don't need a recursion identity.
         if flags.intersects(TypeFlags::OBJECT) && !self.is_object_or_array_literal_type(t) {
-            if object_flags.intersects(ObjectFlags::REFERENCE)
-                && t.as_type_reference().node().is_some()
-            {
+            if object_flags.intersects(ObjectFlags::REFERENCE) && t.node().is_some() {
                 // Deferred type references are tracked through their associated AST node. This gives us finer
                 // granularity than using their associated target because each manifest type reference has a
                 // unique AST node.
-                return as_recursion_id(t.as_type_reference().node());
+                return as_recursion_id(t.node());
             }
             if symbol.is_some()
                 && !(object_flags.intersects(ObjectFlags::ANONYMOUS)

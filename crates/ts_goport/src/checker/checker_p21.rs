@@ -1043,7 +1043,7 @@ impl Checker {
         if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
             self.resolve_structured_type_members_slow(t);
         }
-        t.as_structured_type()
+        t
     }
 
     /// The member resolution dispatch of `resolve_structured_type_members`.
@@ -1928,8 +1928,7 @@ pub const AUGMENT_OBJECT: usize = 3;
 fn is_resolved_plain_object(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::OBJECT)
         && t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-        && (!t.object_flags().intersects(ObjectFlags::MAPPED)
-            || t.as_mapped_type().resolved_apparent_type() == t)
+        && (!t.object_flags().intersects(ObjectFlags::MAPPED) || t.resolved_apparent_type() == t)
 }
 
 /// True when `prop`, found in the member table of `t`, is the property (see

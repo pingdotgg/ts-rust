@@ -1217,7 +1217,8 @@ impl Checker {
     // Go: checker/checker.go:25476 isGenericTupleType
     pub fn is_generic_tuple_type(&self, t: TypeId) -> bool {
         self.is_tuple_type(t)
-            && t.target_tuple_type()
+            && t.target()
+                .as_tuple_type()
                 .combined_flags()
                 .intersects(ElementFlags::VARIADIC)
     }

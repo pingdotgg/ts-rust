@@ -483,16 +483,16 @@ impl Checker {
     pub fn get_regular_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            return t.as_literal_type().regular_type();
+            return t.regular_type();
         }
         if flags.intersects(TypeFlags::UNION) {
-            if t.as_union_type().regular_type().is_nil() {
+            if t.regular_type().is_nil() {
                 let regular = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                     c.get_regular_type_of_literal_type(t)
                 });
-                t.as_union_type().set_regular_type(regular);
+                t.set_regular_type(regular);
             }
-            return t.as_union_type().regular_type();
+            return t.regular_type();
         }
         t
     }
@@ -501,21 +501,21 @@ impl Checker {
     pub fn get_fresh_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            if t.as_literal_type().fresh_type().is_nil() {
+            if t.fresh_type().is_nil() {
                 let value = t.as_literal_type().literal_value();
                 let f = self.new_literal_type(flags, value, t);
                 f.set_symbol(t.symbol());
                 f.as_literal_type().set_fresh_type(f);
                 t.as_literal_type().set_fresh_type(f);
             }
-            return t.as_literal_type().fresh_type();
+            return t.fresh_type();
         }
         t
     }
 
     // Go: checker/checker.go:25889 isFreshLiteralType
     pub fn is_fresh_literal_type(&self, t: TypeId) -> bool {
-        t.flags().intersects(TypeFlags::FRESHABLE) && t.as_literal_type().fresh_type() == t
+        t.flags().intersects(TypeFlags::FRESHABLE) && t.fresh_type() == t
     }
 
     // Go: checker/checker.go:25893 getStringLiteralType
@@ -592,12 +592,7 @@ impl Checker {
 
     // Go: checker/checker.go:25934 getStringLiteralValue
     pub fn get_string_literal_value(&self, t: TypeId) -> &'static str {
-        let literal = t.as_literal_type();
-        assert!(
-            literal.literal_kind() == LiteralKind::String,
-            "interface conversion: interface {{}} is not string"
-        );
-        literal.literal_text().as_str()
+        crate::checker::literal_string_value(t).as_str()
     }
 
     // PORT: perf, no Go function. True when the string literal type `t` has
@@ -947,7 +942,7 @@ impl Checker {
         if !flags.intersects(TypeFlags::UNION) {
             return f(self, t);
         }
-        let origin = t.as_union_type().origin();
+        let origin = t.origin();
         let types = if origin.is_some() && origin.flags().intersects(TypeFlags::UNION) {
             origin.types()
         } else {

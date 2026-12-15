@@ -312,9 +312,8 @@ impl Checker {
                 self.get_propagating_flags_of_types(&alias.type_arguments(), TypeFlags::NONE);
             result.set_object_flags(result.object_flags() | flags);
         }
-        let d = result.as_object_type();
-        d.set_target(t);
-        d.set_mapper(m);
+        result.set_target(t);
+        result.set_mapper(m);
         result
     }
 
@@ -747,12 +746,11 @@ impl Checker {
     // Go: checker/checker.go:23196 getTypeParameterFromMappedType
     pub fn get_type_parameter_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         if t.as_mapped_type().type_parameter().is_nil() {
-            let declaration = t.as_mapped_type().declaration();
-            let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
+            let symbol = self.get_symbol_of_declaration(t.declaration().type_parameter());
             let type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            t.as_mapped_type().set_type_parameter(type_parameter);
+            t.set_type_parameter(type_parameter);
         }
-        t.as_mapped_type().type_parameter()
+        t.type_parameter()
     }
 
     // Go: checker/checker.go:23204 getConstraintTypeFromMappedType
@@ -807,7 +805,7 @@ impl Checker {
             };
             t.as_mapped_type().set_template_type(template_type);
         }
-        t.as_mapped_type().template_type()
+        t.template_type()
     }
 
     // Go: checker/checker.go:23235 isMappedTypeWithKeyofConstraintDeclaration
@@ -1308,9 +1306,8 @@ impl Checker {
 
     // Go: checker/checker.go:23571 getNonDistributedTypeParameter
     pub fn get_non_distributed_type_parameter(&self, t: TypeId) -> TypeId {
-        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
-        {
-            return t.as_type_parameter().constraint();
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.is_distributed() {
+            return t.constraint();
         }
         t
     }

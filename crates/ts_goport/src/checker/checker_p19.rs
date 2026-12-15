@@ -445,10 +445,10 @@ impl Checker {
             return TypeId::NIL;
         }
 
-        if t.as_type_parameter().constraint().is_nil() {
+        if t.constraint().is_nil() {
             let mut constraint: TypeId;
-            let tp_target = t.as_type_parameter().target();
-            let tp_mapper = t.as_type_parameter().mapper();
+            let tp_target = t.target();
+            let tp_mapper = t.mapper();
             if tp_target.is_some() {
                 let target_constraint = self.get_constraint_of_type_parameter(tp_target);
                 constraint = self.instantiate_type(target_constraint, tp_mapper);
@@ -474,9 +474,9 @@ impl Checker {
             if constraint.is_nil() {
                 constraint = self.no_constraint_type;
             }
-            t.as_type_parameter().set_constraint(constraint);
+            t.set_constraint(constraint);
         }
-        let constraint = t.as_type_parameter().constraint();
+        let constraint = t.constraint();
         if constraint != self.no_constraint_type {
             return constraint;
         }
@@ -1850,7 +1850,7 @@ impl Checker {
         if !self.is_non_deferred_type_reference(t) {
             return false;
         }
-        let type_arguments = t.as_type_reference().resolved_type_arguments();
+        let type_arguments = t.resolved_type_arguments();
         if type_arguments.is_empty() {
             let type_arguments = self.get_type_arguments(t);
             return self.has_generic_type_argument(type_arguments);
@@ -1882,7 +1882,7 @@ impl Checker {
 
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
-        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil()
     }
 
     // Go: checker/checker.go:18099 isNullOrUndefined

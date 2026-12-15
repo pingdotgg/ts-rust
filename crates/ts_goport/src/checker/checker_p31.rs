@@ -84,7 +84,7 @@ impl Checker {
     // Go: checker/checker.go:28631 getSimplifiedConditionalTypeWorker
     pub fn get_simplified_conditional_type_worker(&mut self, t: TypeId, writing: bool) -> TypeId {
         let check_type = t.as_conditional_type().check_type();
-        let extends_type = t.as_conditional_type().extends_type();
+        let extends_type = t.extends_type();
         let true_type = self.get_true_type_from_conditional_type(t);
         let false_type = self.get_false_type_from_conditional_type(t);
         // Simplifications for types of the form `T extends U ? T : never` and `T extends U ? never : T`.
@@ -298,7 +298,7 @@ impl Checker {
             }
             t.as_mapped_type().set_modifiers_type(modifiers_type);
         }
-        t.as_mapped_type().modifiers_type()
+        t.modifiers_type()
     }
 
     // Go: checker/checker.go:28780 extractTypesOfKind
