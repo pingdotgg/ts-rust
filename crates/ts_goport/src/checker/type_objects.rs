@@ -474,6 +474,17 @@ impl std::fmt::Display for LiteralValue {
 
 // ── Casts ─────────────────────────────────────────────────────────────
 
+// Go: checker/types.go:820 castType
+/// Go panics on a cast to the struct of another kind, and on a nil type.
+#[cold]
+#[inline(never)]
+fn invalid_type_cast(t: TypeId) -> ! {
+    if t.is_nil() {
+        crate::core::go_nil_dereference();
+    }
+    crate::core::go_panic("Invalid type cast".to_owned())
+}
+
 /// Go's casts to the struct of a kind. They return the same type.
 macro_rules! casts {
     ($($(#[$meta:meta])* $name:ident: $test:expr;)*) => {
@@ -483,12 +494,9 @@ macro_rules! casts {
                 #[inline(always)]
                 #[must_use]
                 pub fn $name(self) -> TypeId {
-                    debug_assert!(
-                        ($test)(self.kind()),
-                        "interface conversion: checker.TypeData is *checker.{}, for {}",
-                        self.kind().go_struct_name(),
-                        stringify!($name)
-                    );
+                    if !($test)(self.kind()) {
+                        invalid_type_cast(self);
+                    }
                     self
                 }
             )*
