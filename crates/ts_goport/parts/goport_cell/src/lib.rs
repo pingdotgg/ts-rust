@@ -14,6 +14,11 @@
 // of `.text`; this cell with a byte state compared with 2 (`movzx`, `cmp`) by
 // 2 bytes, +71 KB.
 
+pub mod atom;
+pub mod heap;
+pub mod list;
+pub mod map;
+
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicI32, Ordering};

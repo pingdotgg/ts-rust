@@ -8,7 +8,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.186"
 
 # Not the workspace lints: the cell needs `unsafe` (an UnsafeCell of a
 # MaybeUninit value, published by an atomic state). Each unsafe block has

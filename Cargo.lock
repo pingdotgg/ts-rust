@@ -139,6 +139,9 @@ dependencies = [
 [[package]]
 name = "goport_cell"
 version = "7.0.0-dev"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "goport_core"
