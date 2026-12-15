@@ -870,13 +870,11 @@ impl Checker {
             || contextual_type.is_some()
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
-                        || c.is_generic_mapped_type(t)
-                            && c.has_no_as_clause(t)
-                            && {
-                                let target = t.as_mapped_type().target();
-                                let base = if target.is_some() { target } else { t };
-                                c.get_homomorphic_type_variable(base).is_some()
-                            }
+                        || c.is_generic_mapped_type(t) && c.has_no_as_clause(t) && {
+                            let target = t.as_mapped_type().target();
+                            let base = if target.is_some() { target } else { t };
+                            c.get_homomorphic_type_variable(base).is_some()
+                        }
                 });
         let mut has_omitted_expression = false;
         for (i, e) in elements.iter().enumerate() {
