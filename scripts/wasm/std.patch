@@ -12,6 +12,9 @@ not free its memory, and it does not drop what it holds. For the code of the com
 One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
 knows its length.
 
+Three smaller changes: a plain search for a text in a text, no texts for the errors of the system,
+and thread locals without a destructor.
+
 --- a/alloc/src/boxed.rs
 +++ b/alloc/src/boxed.rs
 @@ -2056,4 +2056,6 @@
@@ -175,6 +178,72 @@ knows its length.
 +        vec
      }
  }
+--- a/core/src/str/pattern.rs
++++ b/core/src/str/pattern.rs
+@@ -1454,4 +1454,63 @@
+ 
+ */
++// ts-rust: a search for the first byte and then a compare, in place of the
++// two-way search. It is less code, and the needles of the compiler are short.
++impl TwoWaySearcher {
++    fn new(_: &[u8], end: usize) -> TwoWaySearcher {
++        TwoWaySearcher {
++            crit_pos: 0,
++            crit_pos_back: 0,
++            period: 0,
++            byteset: 0,
++            position: 0,
++            end,
++            memory: 0,
++            memory_back: 0,
++        }
++    }
++
++    fn next<S: TwoWayStrategy>(&mut self, haystack: &[u8], needle: &[u8], _: bool) -> S::Output {
++        let start = self.position;
++        while let Some(i) = haystack.get(self.position..).and_then(|h| memchr::memchr(needle[0], h))
++        {
++            self.position += i;
++            let found = self.position;
++            if S::use_early_reject() && found != start {
++                return S::rejecting(start, found);
++            }
++            if haystack[found..].starts_with(needle) {
++                self.position += needle.len();
++                return S::matching(found, self.position);
++            }
++            self.position += 1;
++        }
++        self.position = haystack.len();
++        S::rejecting(start, self.position)
++    }
++
++    fn next_back<S: TwoWayStrategy>(
++        &mut self,
++        haystack: &[u8],
++        needle: &[u8],
++        _: bool,
++    ) -> S::Output {
++        let end = self.end;
++        while self.end >= needle.len() {
++            if S::use_early_reject() && self.end != end {
++                return S::rejecting(self.end, end);
++            }
++            if haystack[..self.end].ends_with(needle) {
++                let found = self.end;
++                self.end -= needle.len();
++                return S::matching(self.end, found);
++            }
++            self.end -= 1;
++        }
++        self.end = 0;
++        S::rejecting(0, end)
++    }
++}
++
++#[cfg(false)]
+ impl TwoWaySearcher {
+     fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
 --- a/std/src/sys/env/wasi.rs
 +++ b/std/src/sys/env/wasi.rs
 @@ -27,8 +27,9 @@
@@ -189,3 +258,70 @@ knows its length.
 +        pub fn env_write_lock() -> Box<()> {
              Box::new(())
          }
+--- a/std/src/sys/io/error/unix.rs
++++ b/std/src/sys/io/error/unix.rs
+@@ -197,36 +197,6 @@
+ #[cfg(any(target_family = "unix", target_os = "wasi"))]
+ pub fn format_error(errno: i32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-    const TMPBUF_SZ: usize = if cfg!(target_os = "wasi") { 1024 } else { 128 };
+-
+-    unsafe extern "C" {
+-        #[cfg_attr(
+-            all(
+-                any(
+-                    target_os = "linux",
+-                    target_os = "hurd",
+-                    target_env = "newlib",
+-                    target_os = "cygwin",
+-                    target_env = "uclibc",
+-                ),
+-                not(target_env = "ohos")
+-            ),
+-            link_name = "__xpg_strerror_r"
+-        )]
+-        fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: libc::size_t) -> c_int;
+-    }
+-
+-    let mut buf = [0 as c_char; TMPBUF_SZ];
+-
+-    let p = buf.as_mut_ptr();
+-    unsafe {
+-        if strerror_r(errno as c_int, p, buf.len()) < 0 {
+-            panic!("strerror_r failure");
+-        }
+-
+-        let p = p as *const _;
+-        // We can't always expect a UTF-8 environment. When we don't get that luxury,
+-        // it's better to give a low-quality error message than none at all.
+-        write!(f, "{}", CStr::from_ptr(p).display())
+-    }
++    // ts-rust: only the number. The host of the module makes the error texts.
++    fmt::Display::fmt(&errno, f)
+ }
+ 
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -36,5 +36,6 @@
+ cfg_select! {
+     any(
+-        all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")),
++        // ts-rust: also on WASI. A thread local is then a plain static.
++        all(target_family = "wasm", not(target_feature = "atomics")),
+         target_os = "uefi",
+         target_os = "zkvm",
+@@ -67,5 +68,6 @@
+ #[cfg(all(
+     target_thread_local,
+-    not(all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")))
++    // ts-rust: as above.
++    not(all(target_family = "wasm", not(target_feature = "atomics")))
+ ))]
+ pub(crate) mod destructors {
+@@ -107,5 +109,6 @@
+         }
+         any(
+-            all(target_family = "wasm", not(target_os = "wasi")),
++            // ts-rust: also WASI. The end of the only thread is the end of the module.
++            target_family = "wasm",
+             target_os = "uefi",
+             target_os = "zkvm",
