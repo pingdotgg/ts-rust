@@ -5,6 +5,8 @@
 use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
 use goport_cell::atom::Known;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // ---------------------------------------------------------------------------
 // symbol.go
@@ -939,6 +941,10 @@ struct DiagnosticLocationKey {
     pos: i32,
     end: i32,
     code: i32,
+    /// PERF, not in Go: the hash of the message arguments. Equal diagnostics
+    /// have equal arguments. Without it each of a thousand program errors of
+    /// one code (they have no location) is compared with all before it.
+    args: u64,
 }
 
 // Go: ast/diagnostic.go:318 getDiagnosticLocationKey (#4825)
@@ -950,6 +956,7 @@ fn get_diagnostic_location_key(diagnostic: &Diagnostic) -> DiagnosticLocationKey
         pos: diagnostic.pos(),
         end: diagnostic.end(),
         code: diagnostic.code(),
+        args: FxBuildHasher.hash_one(diagnostic.message_args()),
     }
 }
 
@@ -996,7 +1003,10 @@ pub fn equal_diagnostics_no_related_info(d1: &Diagnostic, d2: &Diagnostic) -> bo
         && d1.category() == d2.category()
         && d1.source() == d2.source()
         // #4825
-        && get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2)
+        // PERF: the key of a message is slow to find, and a list can have
+        // thousands of diagnostics with one message.
+        && (d1.message == d2.message && d1.message_text() == d2.message_text()
+            || get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2))
         && d1.message_args() == d2.message_args()
         && d1.message_chain().len() == d2.message_chain().len()
         && d1

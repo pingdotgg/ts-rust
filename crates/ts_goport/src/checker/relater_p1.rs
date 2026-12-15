@@ -2585,16 +2585,35 @@ impl Checker {
             return self.get_recursion_identity_target(object_type);
         }
         if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
-            let target = self.get_modifiers_type_from_mapped_type(t);
-            if target.is_some()
-                && (target.symbol().is_some()
-                    || target.flags().intersects(TypeFlags::INTERSECTION)
-                        && target.types().into_iter().any(|t| t.symbol().is_some()))
-            {
-                return self.get_recursion_identity_target(target);
-            }
+            return self.get_recursion_identity_target_of_mapped_type(t);
         }
         t
+    }
+
+    // PORT: the second half of Go `getRecursionIdentityTarget`. Go calls
+    // itself. The modifiers type of a circular mapped type can be the type
+    // itself, and then the Go stack ends.
+    #[inline(never)]
+    fn get_recursion_identity_target_of_mapped_type(&mut self, mut t: TypeId) -> TypeId {
+        for _ in 0..1_000_000 {
+            if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                t = t.as_indexed_access_type().object_type();
+                continue;
+            }
+            if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+                return t;
+            }
+            let target = self.get_modifiers_type_from_mapped_type(t);
+            if target.is_nil()
+                || target.symbol().is_nil()
+                    && !(target.flags().intersects(TypeFlags::INTERSECTION)
+                        && target.types().into_iter().any(|t| t.symbol().is_some()))
+            {
+                return t;
+            }
+            t = target;
+        }
+        crate::core::go_panic("stack overflow".to_string())
     }
 
     // Go: checker/relater.go:840 getRecursionIdentityFromTarget

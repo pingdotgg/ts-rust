@@ -1062,16 +1062,45 @@ mod tests {
             .collect()
     }
 
-    /// Compares the layouts with the generated Go code: the order of
-    /// `ForEachChild`, the hooks of `VisitEachChild`, and the fields that
-    /// `New*`, `Update*` and `Clone` use. It needs Go's `ast_generated.go`:
-    /// `GO_AST_GENERATED=<file>`.
+    /// The structs that the Go struct `name` embeds.
+    fn go_bases<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
+        source
+            .split_once(&format!("\ntype {name} struct {{\n"))
+            .map_or("", |(_, body)| body)
+            .lines()
+            .take_while(|line| *line != "}")
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.contains(' '))
+            .collect()
+    }
+
+    /// `direct` and the bases of each base in it.
+    fn all_bases<'a>(
+        direct: Vec<&'a str>,
+        bases_of: &dyn Fn(&str) -> Vec<&'a str>,
+    ) -> BTreeSet<&'a str> {
+        let mut all = BTreeSet::new();
+        let mut open = direct;
+        while let Some(base) = open.pop() {
+            if all.insert(base) {
+                open.extend(bases_of(base));
+            }
+        }
+        all
+    }
+
+    /// Compares the descriptions and the layouts with the generated Go code:
+    /// the bases of each node, the order of `ForEachChild`, the hooks of
+    /// `VisitEachChild`, and the fields that `New*`, `Update*` and `Clone`
+    /// use. It needs the Go checkout `TS_GO_REPO`, as in CI.
     #[test]
     fn layouts_follow_go() {
-        let Ok(path) = std::env::var("GO_AST_GENERATED") else {
+        let Some(repo) = std::env::var_os("TS_GO_REPO") else {
             return;
         };
-        let functions = go_functions(&std::fs::read_to_string(path).expect("the Go file"));
+        let path = std::path::Path::new(&repo).join("internal/ast/ast_generated.go");
+        let source = std::fs::read_to_string(path).expect("the Go file");
+        let functions = go_functions(&source);
         let schema = schema();
         let layouts = Layouts::new(&schema).expect("layouts");
         let mut compared = 0;
@@ -1079,6 +1108,13 @@ mod tests {
             if node.hand_written || node.hand_written_visitor {
                 continue;
             }
+            let direct = node.extends.iter().map(String::as_str).collect();
+            let bases = all_bases(direct, &|base| {
+                let base = schema.bases.get(base).expect("a base");
+                base.extends.iter().map(String::as_str).collect()
+            });
+            let go = all_bases(go_bases(&source, name), &|base| go_bases(&source, base));
+            assert_eq!(bases, go, "the bases of {name}");
             let layout = &layouts.nodes[name.as_str()];
             let names = |fields: &[Field]| -> Vec<String> {
                 fields.iter().map(|field| field.name.clone()).collect()

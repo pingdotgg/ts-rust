@@ -925,7 +925,7 @@ pub fn handle_no_emit_options(files: Option<&[Node]>) -> Option<EmitResult> {
         let diagnostics = get_diagnostics_of_any_program(
             files,
             true,
-            &mut get_bind_diagnostics,
+            &mut bind_all,
             &mut get_semantic_diagnostics,
             &mut get_global_diagnostics,
             &mut get_declaration_diagnostics,

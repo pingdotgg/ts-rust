@@ -999,23 +999,30 @@ impl Orchestrator {
             // that compiles makes its program now. A built task frees its
             // builder (Go `close(task.built)`). The taken tasks start in
             // the order they were taken.
+            let can_start =
+                |states: &[State], index: usize| {
+                    states[index] == State::Waiting
+                        && (clean
+                            || self.get_task(&paths[index]).borrow().up_stream.iter().all(
+                                |upstream| {
+                                    let path = self.to_path(&upstream.task.borrow().config);
+                                    index_of
+                                        .get(&path)
+                                        .is_none_or(|&i| states[i] == State::Done)
+                                },
+                            ))
+                };
             let mut progressed = false;
-            for &index in &take_order[take_built..next_take] {
-                if states[index] != State::Waiting {
+            let taken = &take_order[take_built..next_take];
+            // PORT: not in Go. The programs that compile together share the
+            // threads of the emit.
+            let together = |&&i: &&usize| states[i] == State::Compiling || can_start(&states, i);
+            crate::program::share_emit_threads(taken.iter().filter(together).count());
+            for &index in taken {
+                if !can_start(&states, index) {
                     continue;
                 }
                 let task = self.get_task(&paths[index]);
-                if !clean {
-                    let upstream_done = task.borrow().up_stream.iter().all(|upstream| {
-                        let path = self.to_path(&upstream.task.borrow().config);
-                        index_of
-                            .get(&path)
-                            .is_none_or(|&i| states[i] == State::Done)
-                    });
-                    if !upstream_done {
-                        continue;
-                    }
-                }
                 let mut task = task.borrow_mut();
                 task.result = Some(TaskResult::new(
                     self.create_task_builder_status_reporter(),

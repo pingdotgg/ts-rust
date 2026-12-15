@@ -9,10 +9,6 @@
 //!   binary, and paths name them. Go's release builds and the shipped npm
 //!   packages are this build. `crates/ts_goport/scripts/copy-libs.sh` writes
 //!   the lib files.
-//!
-//! Both builds read the same lib parse and bind snapshots:
-//! `bundled_lib_name` gives the base name of a lib file in either form.
-//! The wasm build reads none (see `embed::bundled_lib_name`).
 
 use crate::frontend::prelude::*;
 
