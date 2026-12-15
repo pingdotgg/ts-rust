@@ -85,6 +85,28 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         }
     }
 
+    /// The slot of `key`, or the empty slot where it goes. `slots` is not
+    /// empty, and the load rule keeps an empty slot, so the search ends.
+    // PERF: always inlined, because a call costs as much as the search.
+    #[inline(always)]
+    fn slot(&self, key: &K) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut i = key.flat_hash() as usize & mask;
+        while self.slots[i].0 != *key && self.slots[i].0 != K::default() {
+            i = (i + 1) & mask;
+        }
+        i
+    }
+
+    /// `slot` for a key that the caller writes: it makes room for a new key.
+    #[inline(always)]
+    fn slot_to_write(&mut self, key: &K) -> usize {
+        if self.used >= max_used(self.slots.len()) {
+            self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
+        }
+        self.slot(key)
+    }
+
     #[inline]
     #[must_use]
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -94,18 +116,8 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         if self.slots.is_empty() {
             return None;
         }
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        loop {
-            let slot = &self.slots[i];
-            if slot.0 == *key {
-                return Some(&slot.1);
-            }
-            if slot.0 == K::default() {
-                return None;
-            }
-            i = (i + 1) & mask;
-        }
+        let slot = &self.slots[self.slot(key)];
+        (slot.0 == *key).then_some(&slot.1)
     }
 
     #[inline]
@@ -120,9 +132,13 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         if key == K::default() {
             return self.zero.replace(value);
         }
-        let (i, new) = self.place(key);
-        let old = std::mem::replace(&mut self.slots[i].1, value);
-        (!new).then_some(old)
+        let i = self.slot_to_write(&key);
+        let old = std::mem::replace(&mut self.slots[i], (key, value));
+        if old.0 == key {
+            return Some(old.1);
+        }
+        self.used += 1;
+        None
     }
 
     /// Go `m[key]` to write to: an absent key gets `V::default()`.
@@ -131,38 +147,12 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         if key == K::default() {
             return self.zero.get_or_insert_default();
         }
-        let (i, _) = self.place(key);
-        &mut self.slots[i].1
-    }
-
-    /// The slot of `key`, and whether `key` is new there.
-    // PERF: always inlined, because a call costs as much as the search.
-    #[inline(always)]
-    fn place(&mut self, key: K) -> (usize, bool) {
-        if !self.slots.is_empty() {
-            let max_used = max_used(self.slots.len());
-            let mask = self.slots.len() - 1;
-            let mut i = (key.flat_hash() as usize) & mask;
-            loop {
-                let slot = &mut self.slots[i];
-                if slot.0 == key {
-                    return (i, false);
-                }
-                if slot.0 == K::default() {
-                    if self.used < max_used {
-                        slot.0 = key;
-                        self.used += 1;
-                        return (i, true);
-                    }
-                    break;
-                }
-                i = (i + 1) & mask;
-            }
+        let i = self.slot_to_write(&key);
+        if self.slots[i].0 != key {
+            self.slots[i].0 = key;
+            self.used += 1;
         }
-        // The key is absent and the table is empty or full to its load.
-        self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
-        self.used += 1;
-        (self.insert_absent(key, V::default()), true)
+        &mut self.slots[i].1
     }
 
     /// Removes a key. Returns its value, like `HashMap::remove`.
@@ -180,20 +170,12 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        loop {
-            let slot = self.slots[i];
-            if slot.0 == *key {
-                break;
-            }
-            if slot.0 == K::default() {
-                return None;
-            }
-            i = (i + 1) & mask;
+        let mut hole = self.slot(key);
+        let (found, value) = self.slots[hole];
+        if found != *key {
+            return None;
         }
-        let value = self.slots[i].1;
-        let mut hole = i;
-        let mut j = (i + 1) & mask;
+        let mut j = (hole + 1) & mask;
         // The load rule keeps an empty slot, so the run ends.
         loop {
             let slot = self.slots[j];
@@ -252,24 +234,12 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     #[cold]
     fn rehash(&mut self, new_len: usize) {
         let old = std::mem::replace(&mut self.slots, empty_slots(new_len));
-        for &(k, v) in &*old {
-            if k != K::default() {
-                self.insert_absent(k, v);
+        for slot in &*old {
+            if slot.0 != K::default() {
+                let i = self.slot(&slot.0);
+                self.slots[i] = *slot;
             }
         }
-    }
-
-    /// Writes a key that is not in `slots` into its first empty slot. The
-    /// caller keeps `used` and makes sure an empty slot exists.
-    #[inline]
-    fn insert_absent(&mut self, key: K, value: V) -> usize {
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        while self.slots[i].0 != K::default() {
-            i = (i + 1) & mask;
-        }
-        self.slots[i] = (key, value);
-        i
     }
 }
 
@@ -315,63 +285,40 @@ impl<K, V> Default for ClearMap<K, V> {
 }
 
 impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
+    /// As `FlatMap::slot`.
+    #[inline(always)]
+    fn slot(&self, key: &K) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut i = key.flat_hash() as usize & mask;
+        while self.slots[i].generation == self.generation && self.slots[i].key != *key {
+            i = (i + 1) & mask;
+        }
+        i
+    }
+
     #[inline]
     #[must_use]
     pub fn get(&self, key: &K) -> Option<V> {
         if self.used == 0 {
             return None;
         }
-        let mask = self.slots.len() - 1;
-        let mut i = (key.flat_hash() as usize) & mask;
-        loop {
-            let slot = &self.slots[i];
-            if slot.generation != self.generation {
-                return None;
-            }
-            if slot.key == *key {
-                return Some(slot.value);
-            }
-            i = (i + 1) & mask;
-        }
+        let slot = &self.slots[self.slot(key)];
+        (slot.generation == self.generation).then_some(slot.value)
     }
 
     /// Inserts or overwrites.
     #[inline]
     pub fn insert(&mut self, key: K, value: V) {
-        let generation = self.generation;
-        if !self.slots.is_empty() {
-            let max_used = max_used(self.slots.len());
-            let mask = self.slots.len() - 1;
-            let mut i = (key.flat_hash() as usize) & mask;
-            loop {
-                let slot = &mut self.slots[i];
-                if slot.generation != generation {
-                    if self.used < max_used {
-                        *slot = ClearSlot {
-                            key,
-                            value,
-                            generation,
-                        };
-                        self.used += 1;
-                        return;
-                    }
-                    break;
-                }
-                if slot.key == key {
-                    slot.value = value;
-                    return;
-                }
-                i = (i + 1) & mask;
-            }
+        if self.used >= max_used(self.slots.len()) {
+            self.grow();
         }
-        // The key is absent and the table is empty or full to its load.
-        self.grow();
-        self.insert_absent(ClearSlot {
+        let i = self.slot(&key);
+        self.used += usize::from(self.slots[i].generation != self.generation);
+        self.slots[i] = ClearSlot {
             key,
             value,
-            generation,
-        });
-        self.used += 1;
+            generation: self.generation,
+        };
     }
 
     #[inline]
@@ -407,23 +354,12 @@ impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
         let len = (self.slots.len() * 2).max(MIN_SLOTS);
         let new = vec![ClearSlot::default(); len].into_boxed_slice();
         let old = std::mem::replace(&mut self.slots, new);
-        for &slot in &*old {
+        for slot in &*old {
             if slot.generation == self.generation {
-                self.insert_absent(slot);
+                let i = self.slot(&slot.key);
+                self.slots[i] = *slot;
             }
         }
-    }
-
-    /// Writes a slot whose key is absent into the first empty slot of its
-    /// probe run. The caller keeps `used` and makes sure an empty slot exists.
-    #[inline]
-    fn insert_absent(&mut self, slot: ClearSlot<K, V>) {
-        let mask = self.slots.len() - 1;
-        let mut i = (slot.key.flat_hash() as usize) & mask;
-        while self.slots[i].generation == self.generation {
-            i = (i + 1) & mask;
-        }
-        self.slots[i] = slot;
     }
 }
 

@@ -120,11 +120,23 @@ pub enum RelationKey {
 
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
     pub intersection_state: u32,
+}
+
+// PERF: at opt level z the derived code calls `memcmp` for 12 bytes.
+impl PartialEq for PlainRelationKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        (self.source ^ other.source)
+            | (self.target ^ other.target)
+            | (self.intersection_state ^ other.intersection_state)
+            == 0
+    }
 }
 
 /// Bits of the source and of the target id in a packed plain key.
