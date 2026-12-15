@@ -606,29 +606,24 @@ impl FilesParser {
             lock(&pool.shared.queue).redirects = redirects;
         }
         let prefetch = PrefetchGuard::install(pool.shared.clone());
-        crate::timeline::mark("start root tasks");
         // A content mapper adds its diagnostics in the order of the loads, so
         // with one the loader runs the tasks in Go's order.
         if loader.content_mapper_extensions.is_empty() && pool.workers > 0 {
             self.workers = Some(Arc::clone(&pool.shared));
         }
         self.start(loader, None, tasks, 0);
-        crate::timeline::mark("root tasks started");
         if !roots_queued {
             pool.shared
                 .rank_roots(tasks, ROOT_RANK_PER_WORKER * pool.workers);
         }
         // The root jobs are queued now, so the added workers start at once.
         pool.add_workers(extra_worker_count(large));
-        crate::timeline::mark("run queue");
         self.run_queue(loader, Some(&mut pool));
-        crate::timeline::mark("queue empty");
         self.workers = None;
         // Closes the queue, then waits for the workers.
         drop(prefetch);
         let shared = Arc::clone(&pool.shared);
         drop(pool);
-        crate::timeline::mark("workers joined");
         // The program keeps the lookups of the plain OS host's load for the
         // thread that finishes its symlink cache (`HostStatCache`). A `tsc
         // -b` host keeps its own (`CompilerHost::stat_cache`).

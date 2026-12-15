@@ -311,9 +311,7 @@ pub fn process_all_program_files(
         opts,
         host,
     };
-    crate::timeline::mark("loader made");
     loader.add_project_reference_tasks(single_threaded);
-    crate::timeline::mark("project references");
     let resolver_host: Rc<dyn ResolutionHost> = loader
         .project_reference_file_mapper
         .borrow()
@@ -401,7 +399,6 @@ pub fn process_all_program_files(
             false,
         )
     });
-    crate::timeline::mark("root tasks start");
     // PERF: an early pool starts right after the config parse. So the glob
     // listed its files just now, and Go's stat of each says that it exists.
     // VS Code has 7,000: 10 ms.
@@ -457,11 +454,9 @@ pub fn process_all_program_files(
         loader.add_automatic_type_directive_tasks();
     }
 
-    crate::timeline::mark("root tasks end");
     let mut root_tasks = std::mem::take(&mut loader.root_tasks);
     let mut files_parser = FilesParser::new(max_node_module_js_depth, single_threaded);
     files_parser.parse(&loader, &mut root_tasks);
-    crate::timeline::mark("parse end");
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -506,9 +501,7 @@ pub fn process_all_program_files(
         mapper.host = None;
     }
 
-    crate::timeline::mark("collect start");
     let processed_files = files_parser.get_processed_files(&loader, &root_tasks);
-    crate::timeline::mark("collect end");
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before

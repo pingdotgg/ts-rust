@@ -132,7 +132,6 @@ fn main() -> MainResult {
     let signals = go_runtime_start();
     // Go: `System.SinceStart` counts from the process start. The tunables
     // step above may exec the binary again, so the clock starts after it.
-    ts_goport::timeline::mark("main: before the work thread");
     let start = Instant::now();
     install_panic_hook();
     // The thread ends the process itself once `run_main` has written the
@@ -865,8 +864,6 @@ fn end_by_signal(signal: i32) {
 /// worker (see `launch`) flushes stdout and sends the code (`send_code`).
 /// On Windows it hands the code to the main thread (`windows_exit`).
 fn exit(code: i32) -> ! {
-    ts_goport::timeline::mark("exit");
-    ts_goport::timeline::dump();
     #[cfg(target_os = "linux")]
     if let Some(worker) = worker() {
         let _ = std::io::stdout().flush();
@@ -960,7 +957,6 @@ fn send_code(worker: Worker, code: i32) {
 // `scanner_util::GO_STRING_MARKER`). The system writer writes the Go bytes
 // of the output (`GoOutput`).
 fn run_main(start: Instant) -> i32 {
-    ts_goport::timeline::mark("run_main");
     let mut args: Vec<String> = ts_goport::frontend::osutil::args()[1..].to_vec();
 
     if let Some(first) = args.first() {

@@ -1487,11 +1487,9 @@ pub fn bind_all() {
                 bind_source_file(file);
             }
         } else {
-            crate::timeline::mark("bind_all");
             early
                 .get_or_insert_with(|| BindThreads::start(&unbound))
                 .finish();
-            crate::timeline::mark("bind joined");
             // The files that an early bind did not have.
             for &file in &unbound {
                 bind_source_file(file);
@@ -2031,7 +2029,6 @@ impl BindThreads {
             drop(bound);
             std::panic::resume_unwind(payload);
         }
-        crate::timeline::mark("bind threads end");
         for file in bound {
             file.install();
         }
@@ -3251,7 +3248,6 @@ fn checker_count() -> usize {
 // changes no state that the threads copied (`WorkerSeed`).
 fn create_checkers() -> CheckerPool {
     bind_all();
-    crate::timeline::mark("bound");
     // Go builds the include processor diagnostics at their first read, and
     // a checker reads them only after the bind that its creation runs. The
     // checker threads read the copy that this thread builds here, after the
@@ -3261,7 +3257,6 @@ fn create_checkers() -> CheckerPool {
     }
     let count = checker_count();
     let pool = start_checkers(count);
-    crate::timeline::mark("checkers started");
     let program = prog();
     let source_file_order = program.source_file_order();
     let associations = match go_frontend_program() {

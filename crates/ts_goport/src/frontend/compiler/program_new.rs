@@ -537,7 +537,6 @@ fn new_program_of_parts(
     };
     p.init_checker_pool();
     p.verify_compiler_options();
-    crate::timeline::mark("options verified");
     p
 }
 

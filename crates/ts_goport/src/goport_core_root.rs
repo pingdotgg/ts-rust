@@ -71,7 +71,6 @@ pub mod spanmap;
 #[cfg(test)]
 mod test_lock;
 pub mod thp_guard;
-pub mod timeline;
 pub mod tracing;
 pub mod transformers;
 pub mod transpile;
