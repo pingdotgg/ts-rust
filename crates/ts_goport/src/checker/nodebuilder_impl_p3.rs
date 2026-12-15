@@ -949,7 +949,8 @@ impl Checker {
             )]);
         }
         let mut type_elements: Vec<Node> = Vec::new();
-        for signature in resolved_type.call_signatures() {
+        let resolved = self.resolve_structured_type_members(resolved_type);
+        for signature in resolved.call_signatures() {
             type_elements.push(self.signature_to_signature_declaration_helper(
                 b,
                 signature,
@@ -957,7 +958,7 @@ impl Checker {
                 None,
             ));
         }
-        for signature in resolved_type.construct_signatures() {
+        for signature in resolved.construct_signatures() {
             if signature.flags().intersects(SignatureFlags::ABSTRACT) {
                 continue;
             }
@@ -968,7 +969,7 @@ impl Checker {
                 None,
             ));
         }
-        for info in resolved_type.index_infos() {
+        for info in resolved.index_infos() {
             // ts#64558 (Go N' nodebuilderimpl.go:2742): the placeholder is
             // made (and adds to approximateLength) only for a reverse mapped
             // type in display.
@@ -988,7 +989,7 @@ impl Checker {
             type_elements.extend(nodes);
         }
 
-        let properties = self.get_properties(resolved_type);
+        let properties = self.get_properties(resolved);
         if properties.is_empty() {
             return f.new_node_list(&type_elements);
         }
@@ -1149,9 +1150,7 @@ impl Checker {
             // and not `(abstract new () => {}) & {}`
             if type_element_count != 0 {
                 // create a copy of the object type without any abstract construct signatures.
-                types.push(
-                    self.get_resolved_type_without_abstract_construct_signatures(b, resolved),
-                );
+                types.push(self.get_resolved_type_without_abstract_construct_signatures(b, t));
             }
             let intersection = self.get_intersection_type(&types);
             return self.type_to_type_node(b, intersection);
@@ -1161,7 +1160,7 @@ impl Checker {
         nb_ctx_mut(b, |c| {
             c.flags = c.flags | NodeBuilderFlags::IN_OBJECT_TYPE_LITERAL
         });
-        let members = self.create_type_nodes_from_resolved_type(b, resolved);
+        let members = self.create_type_nodes_from_resolved_type(b, t);
         restore_flags();
         let type_literal_node = f.new_type_literal_node(members);
         nb_ctx_mut(b, |c| c.approximate_length += 2);

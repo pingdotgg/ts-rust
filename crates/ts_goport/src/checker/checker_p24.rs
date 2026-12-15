@@ -118,8 +118,8 @@ impl Checker {
     /// ids and hashes no text.
     pub fn get_property_of_object_type_key(&mut self, t: TypeId, name: TableKey<'_>) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            let symbol = self.get_member(t, name);
+            let resolved = self.resolve_structured_type_members(t);
+            let symbol = self.get_member(resolved, name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }
@@ -130,8 +130,8 @@ impl Checker {
     /// `get_property_of_object_type` as declared (`Properties::declared`).
     pub fn get_declared_property_of_object_type(&mut self, t: TypeId, name: Name) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            let symbol = t.layout_members().get(name);
+            let resolved = self.resolve_structured_type_members(t);
+            let symbol = resolved.layout_members().get(name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }

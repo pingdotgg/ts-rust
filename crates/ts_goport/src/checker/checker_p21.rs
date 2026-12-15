@@ -403,8 +403,8 @@ impl Checker {
     // Go: checker/checker.go:19290 getPropertiesOfObjectType
     pub fn get_properties_of_object_type(&mut self, t: TypeId) -> List<SymbolId> {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            return self.get_properties(t);
+            let resolved = self.resolve_structured_type_members(t);
+            return self.get_properties(resolved);
         }
         List::NIL
     }
@@ -421,7 +421,7 @@ impl Checker {
             let types = d.types();
             let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
                 && types.into_iter().all(|u| {
-                    is_resolved_plain_object(u)
+                    plain_object_members(u).is_some()
                         && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
                 });
             let cached = |name| UnionProperty {
@@ -446,10 +446,10 @@ impl Checker {
                     // property cache gets it only when a table can still
                     // change.
                     if has_tables
-                        && !types
-                            .into_iter()
-                            .enumerate()
-                            .any(|(j, u)| j != i && u.layout_members().get(prop_name).is_some())
+                        && !types.into_iter().enumerate().any(|(j, u)| {
+                            let members = u.known_members().layout_members();
+                            j != i && members.get(prop_name).is_some()
+                        })
                         && !self.is_declared_by_call(declared)
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
@@ -531,13 +531,14 @@ impl Checker {
         next: &mut u32,
         make: bool,
     ) -> SymbolId {
-        if is_resolved_plain_object(t) {
-            let members = t.layout_members();
+        let resolved = plain_object_members(t);
+        if resolved.is_some() {
+            let members = resolved.layout_members();
             let declared = members.get_at(*next, name);
             if is_value_member(t, declared) {
                 *next += 1;
                 return if make {
-                    self.member_at(t, *next - 1, declared)
+                    self.member_at(resolved, *next - 1, declared)
                 } else {
                     declared
                 };
@@ -560,16 +561,17 @@ impl Checker {
         next: &mut u32,
         make: bool,
     ) -> SymbolId {
-        if is_resolved_plain_object(t) {
-            let declared = t.layout_members().get_in_order(name, next);
+        let resolved = plain_object_members(t);
+        if resolved.is_some() {
+            let declared = resolved.layout_members().get_in_order(name, next);
             if is_value_member(t, declared) {
                 return if make {
-                    self.member_at(t, *next - 1, declared)
+                    self.member_at(resolved, *next - 1, declared)
                 } else {
                     declared
                 };
             }
-            if declared.is_nil() && self.augment_lookups_miss(t, &name) {
+            if declared.is_nil() && self.augment_lookups_miss(t, resolved, &name) {
                 return SymbolId::NIL;
             }
         }
@@ -629,7 +631,7 @@ impl Checker {
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);
-            let mut symbol = self.get_member(t, name);
+            let mut symbol = self.get_member(resolved, name);
             if symbol.is_some() {
                 let t_symbol = t.symbol();
                 if !include_type_only_members
@@ -657,7 +659,7 @@ impl Checker {
             // gives nil and changes no state. The filters return that nil
             // with no lookups. A text key takes the lookups.
             if let TableKey::Name(key) = name {
-                if self.augment_lookups_miss(t, &key) {
+                if self.augment_lookups_miss(t, resolved, &key) {
                     return SymbolId::NIL;
                 }
             }
@@ -706,25 +708,30 @@ impl Checker {
     }
 
     /// True when Go's lookups of `name` in the function type of `t` and in
-    /// Object give nil, by the filters of their member names. False when a
+    /// Object give nil, by the filters of their member names. `resolved` are
+    /// the members of `t`. False when a
     /// filter keeps the name, and while a type that the lookups read is
     /// not resolved: the lookups then run and resolve it, as in Go. No Go
     /// counterpart.
     #[inline]
-    fn augment_lookups_miss(&mut self, t: TypeId, name: &Name) -> bool {
+    fn augment_lookups_miss(&mut self, t: TypeId, resolved: ResolvedMembers, name: &Name) -> bool {
         let bits = augment_filter_bits(name);
         match &self.augment_filters.all {
             Some(all) => !augment_filter_has(all, bits),
-            None => self.augment_lookups_miss_partial(t, bits),
+            None => self.augment_lookups_miss_partial(t, resolved, bits),
         }
     }
 
     /// `augment_lookups_miss` while not all 4 filters are built: tests the
     /// filters of the two types that Go reads for `t`.
     #[inline(never)]
-    fn augment_lookups_miss_partial(&mut self, t: TypeId, bits: (usize, usize)) -> bool {
+    fn augment_lookups_miss_partial(
+        &mut self,
+        t: TypeId,
+        resolved: ResolvedMembers,
+        bits: (usize, usize),
+    ) -> bool {
         // The function type of checker.go:19329-19335.
-        let resolved = t.as_structured_type();
         let function_slot = if t == self.any_function_type {
             Some(AUGMENT_FUNCTION)
         } else if !resolved.call_signatures().is_empty() {
@@ -749,10 +756,11 @@ impl Checker {
             return false;
         }
         if self.augment_filters.of[slot] != g {
-            if g.flags().intersects(TypeFlags::OBJECT) && self.get(Members(g)).is_nil() {
+            let members = self.get(Members(g));
+            if g.flags().intersects(TypeFlags::OBJECT) && members.is_nil() {
                 return false;
             }
-            self.build_augment_filter(g);
+            self.build_augment_filter(g, members);
         }
         !augment_filter_has(&self.augment_filters.bits[slot], bits)
     }
@@ -773,9 +781,9 @@ impl Checker {
     /// needs `t`) sets members that the outer one then replaces, so each
     /// set builds again.
     #[inline]
-    pub(crate) fn augment_members_set(&mut self, t: TypeId) {
+    pub(crate) fn augment_members_set(&mut self, t: TypeId, members: ResolvedMembers) {
         if self.augment_globals().contains(&t) {
-            self.build_augment_filter(t);
+            self.build_augment_filter(t, members);
         }
     }
 
@@ -794,26 +802,24 @@ impl Checker {
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
             if g.is_some() && self.augment_filters.of[slot] != g {
-                self.build_augment_filter(g);
+                self.build_augment_filter(g, self.get(Members(g)));
             }
         }
     }
 
-    /// Builds the filter of `g` from its members table, in each slot of
+    /// Builds the filter of `g` from its members, in each slot of
     /// `g` (with `strictBindCallApply` off, the 3 function slots are all
     /// Function), and the union when all 4 types are set and their slots
     /// are built. While `initialize_checker` has not set a type, its slot
-    /// is nil, and a union then would miss its names when it is set. `g`
-    /// is resolved, or not an object type: then it has no table (Go
+    /// is nil, and a union then would miss its names when it is set. A type
+    /// that is not an object type has no members (Go
     /// `getPropertyOfObjectType` gives nil for it), and its filter is
     /// empty.
     #[cold]
     #[inline(never)]
-    fn build_augment_filter(&mut self, g: TypeId) {
+    fn build_augment_filter(&mut self, g: TypeId, members: ResolvedMembers) {
         let mut bits = [0u64; 4];
-        if g.flags().intersects(TypeFlags::OBJECT) {
-            augment_filter_add_members(&mut bits, g);
-        }
+        augment_filter_add_members(&mut bits, members);
         let globals = self.augment_globals();
         let filters = &mut self.augment_filters;
         for (slot, global) in globals.into_iter().enumerate() {
@@ -1073,21 +1079,24 @@ impl Checker {
     // PORT: the resolved case is the common one, so it stays inline and the
     // dispatch below is out of line.
     #[inline]
-    pub fn resolve_structured_type_members(&mut self, t: TypeId) -> TypeId {
-        if Members(t).load(self).is_none() {
-            self.resolve_structured_type_members_slow(t);
+    pub fn resolve_structured_type_members(&mut self, t: TypeId) -> ResolvedMembers {
+        let resolved = t.as_structured_type().known_members();
+        if resolved.is_some() {
+            return resolved;
         }
-        t.as_structured_type()
+        self.resolve_structured_type_members_slow(t)
     }
 
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
-    fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
+    fn resolve_structured_type_members_slow(&mut self, t: TypeId) -> ResolvedMembers {
         // The members are not final, or they are in work.
-        if self.get(Members(t)).is_some() {
-            return;
+        let resolved = self.get(Members(t));
+        if resolved.is_some() {
+            return resolved;
         }
         let frame = self.begin();
+        let resolved = self.new_members(t);
         let flags = t.flags();
         let object_flags = t.object_flags();
         self.members_in_progress += 1;
@@ -1095,22 +1104,22 @@ impl Checker {
         self.infer_memo.partial += 1;
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
-                self.resolve_type_reference_members(t);
+                self.resolve_type_reference_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE) {
-                self.resolve_class_or_interface_members(t);
+                self.resolve_class_or_interface_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
-                self.resolve_reverse_mapped_type_members(t);
+                self.resolve_reverse_mapped_type_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::ANONYMOUS) {
-                self.resolve_anonymous_type_members(t);
+                self.resolve_anonymous_type_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::MAPPED) {
-                self.resolve_mapped_type_members(t);
+                self.resolve_mapped_type_members(t, resolved);
             } else {
                 panic!("Unhandled case in resolveStructuredTypeMembers");
             }
         } else if flags.intersects(TypeFlags::UNION) {
-            self.resolve_union_type_members(t);
+            self.resolve_union_type_members(t, resolved);
         } else if flags.intersects(TypeFlags::INTERSECTION) {
-            self.resolve_intersection_type_members(t);
+            self.resolve_intersection_type_members(t, resolved);
         } else {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
@@ -1123,20 +1132,20 @@ impl Checker {
         // those reads are nested in this call.
         if flags.intersects(TypeFlags::OBJECT)
             && object_flags.intersects(ObjectFlags::ANONYMOUS)
-            && self.is_empty_resolved_type(t)
+            && self.is_empty_resolved_type(t, resolved)
         {
             self.empty_anonymous_resolves += 1;
         }
-        let _ = self.finish(frame, Members(t), t);
+        self.finish(frame, Members(t), resolved)
     }
 
     // Go: checker/checker.go:19530 resolveClassOrInterfaceMembers
-    pub fn resolve_class_or_interface_members(&mut self, t: TypeId) {
-        self.resolve_object_type_members(t, t, List::NIL, List::NIL);
+    pub fn resolve_class_or_interface_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
+        self.resolve_object_type_members(t, resolved, t, List::NIL, List::NIL);
     }
 
     // Go: checker/checker.go:19534 resolveTypeReferenceMembers
-    pub fn resolve_type_reference_members(&mut self, t: TypeId) {
+    pub fn resolve_type_reference_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let source = t.target();
         let type_parameters = source.as_interface_type().all_type_parameters();
         let type_arguments = self.get_type_arguments(t);
@@ -1144,22 +1153,29 @@ impl Checker {
         if type_arguments.len() + 1 == type_parameters.len() {
             padded_type_arguments = type_arguments.with(&self.heap, t);
         }
-        self.resolve_object_type_members(t, source, type_parameters, padded_type_arguments);
+        self.resolve_object_type_members(
+            t,
+            resolved,
+            source,
+            type_parameters,
+            padded_type_arguments,
+        );
     }
 
     // Go: checker/checker.go:19545 resolveObjectTypeMembers
     pub fn resolve_object_type_members(
         &mut self,
         t: TypeId,
+        resolved: ResolvedMembers,
         source: TypeId,
         type_parameters: List<TypeId>,
         type_arguments: List<TypeId>,
     ) {
-        let resolved = self.resolve_declared_members(source);
-        let declared_members = resolved.members();
-        let mut call_signatures = resolved.call_signatures();
-        let mut construct_signatures = resolved.construct_signatures();
-        let mut index_infos = resolved.index_infos();
+        let declared = self.resolve_declared_members(source);
+        let declared_members = declared.members();
+        let mut call_signatures = declared.call_signatures();
+        let mut construct_signatures = declared.construct_signatures();
+        let mut index_infos = declared.index_infos();
         let mut mapper = MapperId::NIL;
         let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
@@ -1185,13 +1201,13 @@ impl Checker {
             if base_types.is_empty() {
                 // The type shares the declared table.
                 self.write_type_members_ex(
-                    t,
+                    resolved,
                     declared_members,
                     self.concat_lists(call_signatures, construct_signatures),
                     call_signatures.len(),
                     index_infos,
                 );
-                self.augment_members_set(t);
+                self.augment_members_set(t, resolved);
                 return;
             }
             named_members = self.declared_named_members(declared_members);
@@ -1227,14 +1243,14 @@ impl Checker {
                 .collect();
             index_infos = self.append_to_list(index_infos, &new_index_infos);
         }
-        self.set_lazy_members(t, source, lazy, named_members, &bases);
-        t.set_signatures(
+        self.set_lazy_members(resolved, source, lazy, named_members, &bases);
+        resolved.set_signatures(
             self.concat_lists(call_signatures, construct_signatures),
             call_signatures.len() as i32,
             index_infos,
         );
-        t.clear_weak_bits();
-        self.augment_members_set(t);
+        resolved.clear_weak_bits();
+        self.augment_members_set(t, resolved);
     }
 
     /// Go `core.Concatenate(list, items)`.
@@ -1337,7 +1353,6 @@ impl Checker {
         // members partially resolved. Here we ensure any such partial resolution is reset.
         // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
         self.clear(Members(t));
-        t.clear_weak_bits();
         self.drop_augment_filter_of(t);
         self.infer_memo.partial -= 1;
         let (_, found) = (self.found_base_types.pop()).expect("it is added above");
@@ -1966,15 +1981,19 @@ pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
 
-/// An object type with a complete member table that is its own apparent
-/// type. For it, a lookup in that table is all that `get_property_of_type`
-/// does before the augment lookups.
+/// The members of an object type with a complete member table that is its own
+/// apparent type, else nil. For such a type, a lookup in that table is all that
+/// `get_property_of_type` does before the augment lookups.
 #[inline(always)]
-fn is_resolved_plain_object(t: TypeId) -> bool {
-    t.flags().intersects(TypeFlags::OBJECT)
-        && t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
+fn plain_object_members(t: TypeId) -> ResolvedMembers {
+    if t.flags().intersects(TypeFlags::OBJECT)
         && (!t.object_flags().intersects(ObjectFlags::MAPPED)
             || t.as_mapped_type().resolved_apparent_type().ready() == Some(t))
+    {
+        t.known_members()
+    } else {
+        ResolvedMembers::NIL
+    }
 }
 
 /// True when `prop`, found in the member table of `t`, is the property (see
@@ -1993,8 +2012,8 @@ pub(crate) fn augment_filter_bits(name: &Name) -> (usize, usize) {
     ((mixed >> 24) as usize, ((mixed >> 16) & 255) as usize)
 }
 
-/// Adds the names of the members of the resolved type `t` to `filter`.
-pub(crate) fn augment_filter_add_members(filter: &mut [u64; 4], t: TypeId) {
+/// Adds the names of the members of a resolved type to `filter`.
+pub(crate) fn augment_filter_add_members(filter: &mut [u64; 4], t: ResolvedMembers) {
     for (name, _) in t.layout_members() {
         let (a, b) = augment_filter_bits(&name);
         filter[a >> 6] |= 1 << (a & 63);
@@ -2143,7 +2162,7 @@ type T9 = string;
             c.global_newable_function_type,
             c.global_object_type,
         ] {
-            for (name, _) in g.layout_members() {
+            for (name, _) in g.known_members().layout_members() {
                 add(name);
             }
         }
@@ -2202,8 +2221,12 @@ type T9 = string;
         assert!(all_filters_built(c), "a filter was dropped");
         names
             .iter()
-            .filter(|name| c.augment_lookups_miss(types[1], name))
+            .filter(|name| misses(c, types[1], name))
             .count()
+    }
+
+    fn misses(c: &mut Checker, t: TypeId, name: &Name) -> bool {
+        c.augment_lookups_miss(t, t.known_members(), name)
     }
 
     /// True when `name` on `t` is found and declared in `a.ts` or `b.ts`.
@@ -2407,7 +2430,7 @@ declare class K {{ static s: number }}
             let any_function = c.any_function_type;
             let added = (0..)
                 .map(|i| Name::from(format!("addedLater{i}")))
-                .find(|name| c.augment_lookups_miss(any_function, name))
+                .find(|name| misses(c, any_function, name))
                 .unwrap();
             let declared = c.resolve_declared_members(function);
             let table = declared.members().copy(&c.heap);
@@ -2420,7 +2443,7 @@ declare class K {{ static s: number }}
             function.set_object_flags(flags);
             c.resolve_structured_type_members(function);
             assert!(all_filters_built(c));
-            assert!(!c.augment_lookups_miss(any_function, &added));
+            assert!(!misses(c, any_function, &added));
             let added_found =
                 c.get_property_of_type_ex(any_function, &added, false, false) == symbol;
 
@@ -2520,17 +2543,19 @@ type T2 = new () => {};
                 c.fixed.global_callable_function_type = TypeId::NIL;
                 c.fixed.global_newable_function_type = TypeId::NIL;
                 c.augment_filters = AugmentFilters::default();
-                c.build_augment_filter(globals[AUGMENT_OBJECT]);
+                let object = globals[AUGMENT_OBJECT];
+                c.build_augment_filter(object, object.known_members());
                 let early_union = c.augment_filters.all.is_some();
                 c.fixed.global_function_type = globals[AUGMENT_FUNCTION];
                 c.fixed.global_callable_function_type = globals[AUGMENT_CALLABLE];
                 c.fixed.global_newable_function_type = globals[AUGMENT_NEWABLE];
-                let function = globals[AUGMENT_FUNCTION].layout_members();
+                let function = globals[AUGMENT_FUNCTION].known_members();
+                let function = function.layout_members();
                 let names: Vec<Name> = function.iter().map(|(name, _)| name).collect();
                 let any_function = c.any_function_type;
                 let skipped: Vec<String> = names
                     .iter()
-                    .filter(|name| c.augment_lookups_miss(any_function, name))
+                    .filter(|name| misses(c, any_function, name))
                     .map(|name| name.as_str().to_string())
                     .collect();
                 assert_lookups_match_go(c, &types, &[]);

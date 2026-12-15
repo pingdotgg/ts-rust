@@ -1873,8 +1873,9 @@ impl Checker {
             return t.has_generic_arguments();
         }
         let result = self.has_generic_type_argument(type_arguments);
-        t.set_has_generic_arguments(result);
-        t.set_generic_arguments_known(true);
+        let shared = self.has_frames();
+        t.put_has_generic_arguments(result, shared);
+        t.put_generic_arguments_known(true, shared);
         result
     }
 

@@ -318,7 +318,9 @@ macro_rules! fact_field {
 /// The number after a field is its bit.
 #[macro_export]
 macro_rules! heap_bits {
-    ($name:ident at $offset:literal: $($(#[$meta:meta])* $get:ident, $set:ident = $bit:literal;)*) => {
+    ($name:ident at $offset:literal: $(
+        $(#[$meta:meta])* $get:ident, $set:ident $(, $put:ident)? = $bit:literal;
+    )*) => {
         #[allow(dead_code)]
         impl $name {
             $(
@@ -337,6 +339,19 @@ macro_rules! heap_bits {
                         if value { bits | 1 << $bit } else { bits & !(1 << $bit) },
                     );
                 }
+                $(
+                    /// Sets the bit when `value` is true. `shared`: other
+                    /// threads can set the other bits of the object now.
+                    #[inline]
+                    pub fn $put(self, value: bool, shared: bool) {
+                        if !value {
+                        } else if shared {
+                            $crate::heap::raw::or16(self.bits(), $offset, 1 << $bit);
+                        } else {
+                            self.$set(true);
+                        }
+                    }
+                )?
             )*
         }
     };

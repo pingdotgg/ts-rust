@@ -133,7 +133,7 @@ impl Checker {
             let steps = self.infer_memo.steps;
             self.infer_from_types(s, source, target);
             if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS {
-                target.set_long_inference(true);
+                target.put_long_inference(true, self.has_frames());
             }
             return;
         }

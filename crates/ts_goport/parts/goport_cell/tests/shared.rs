@@ -335,7 +335,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
             let last = writes[2];
             writes.insert(0, fact(group * 2 + 2).with(make(&heap, 9_999, t)));
             writes.push(last);
-            if commit(&mut writes, || {}) {
+            if commit(&mut writes) {
                 done.push(group);
             }
             read(random);
@@ -419,10 +419,10 @@ fn an_equal_value_does_not_stop_a_group() {
         let heap = Bump::new();
         let mine = make(&heap, 2 + t, t);
         let own = [holder.first_fact(), holder.third_fact()][t as usize];
-        assert!(commit(
-            &mut [holder.second_fact().with(both), own.with(mine)],
-            || {}
-        ));
+        assert!(commit(&mut [
+            holder.second_fact().with(both),
+            own.with(mine)
+        ]));
         check(holder.second(), 1);
         heap
     };
@@ -451,7 +451,7 @@ fn a_fact_has_large_numbers() {
         assert_eq!(fact.publish(value), value);
         assert_eq!((fact.published(), fact.ready()), (value, Some(value)));
         assert_eq!(table.get(index), value);
-        assert!(commit(&mut [fact.with(value)], || {}));
+        assert!(commit(&mut [fact.with(value)]));
     }
 }
 
@@ -684,7 +684,7 @@ fn wrong_arguments_panic() {
     panics(|| {
         let table = RecordTable::<u32>::shared();
         let mut group = [table.fact(1).with(5), table.fact(2).with(0)];
-        commit(&mut group, || {});
+        commit(&mut group);
     });
     panics(|| {
         let _ = Holder::NIL.publish_first(Thing::of(100));

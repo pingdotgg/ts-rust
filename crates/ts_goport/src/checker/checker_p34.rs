@@ -494,8 +494,8 @@ impl Checker {
                 && if object_flags.intersects(ObjectFlags::MAPPED) {
                     self.is_empty_object_type(t)
                 } else {
-                    self.resolve_structured_type_members(t);
-                    self.is_empty_resolved_type(t)
+                    let resolved = self.resolve_structured_type_members(t);
+                    self.is_empty_resolved_type(t, resolved)
                 }
             {
                 if strict {
@@ -620,7 +620,7 @@ impl Checker {
         // check. This gives us a quicker out in the common case where an object type is not a function.
         let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
-            || self.get_member(t, BIND).is_some()
+            || self.get_member(resolved, BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)
     }
 
@@ -1351,7 +1351,8 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    return self.get_member(t, "meta");
+                    let resolved = self.resolve_structured_type_members(t);
+                    return self.get_member(resolved, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;

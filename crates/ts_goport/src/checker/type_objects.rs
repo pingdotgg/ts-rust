@@ -16,8 +16,8 @@
 
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
-use goport_cell::fact::Fact;
-use goport_cell::heap::Bump;
+use goport_cell::fact::{Fact, Write};
+use goport_cell::heap::{Bump, raw};
 use goport_cell::list::{List, Span};
 use goport_cell::{heap_bits, heap_struct};
 use smallvec::SmallVec;
@@ -27,13 +27,16 @@ use smallvec::SmallVec;
 /// stack. The created type has its own `List`.
 pub type TypeSet = SmallVec<[TypeId; 16]>;
 
+const OBJECT_FLAGS: usize = 4;
+const SIGNATURES: usize = 48;
+
 heap_struct! {
     /// Go `*checker.Type`. The size here is the common part. `TypeKind::bytes`
     /// gives the size of each kind.
     pub struct TypeId: (24) {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
-        object_flags, set_object_flags: ObjectFlags = 4;
+        object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS;
         /// The number of this type in its checker, from 1 in creation order.
         id, set_id: u32 = 8;
         symbol, set_symbol: SymbolId = 12;
@@ -102,12 +105,7 @@ kind_fields! {
 
     // Go: checker/types.go:1115 StructuredType. KINDS: Object and the kinds
     // that embed it, Union, Intersection.
-    // 40 and 44: the members and the properties (`member_layout.rs`).
-    /// Signatures (call + construct).
-    signatures, set_signatures_list: List<SignatureId> = 48;
-    index_infos, set_index_infos: List<IndexInfoId> = 52;
-    /// Count of call signatures.
-    call_signature_count, set_call_signature_count: i32 = 56;
+    // 40 to 59: the members, see `ResolvedMembers`.
 
     // Go: checker/types.go:1215 TypeReference
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
@@ -293,27 +291,132 @@ heap_bits! {
     contains_error, set_contains_error = 2;
     // Tuple
     readonly, set_readonly = 3;
-    /// PERF: no Go field. `is_weak` holds the answer of `is_weak_type` for a
-    /// resolved object type. `set_signatures` and each other write of the
-    /// members clears it.
-    weak_known, set_weak_known = 6;
-    is_weak, set_is_weak = 7;
+    // 6 and 7: see `ResolvedMembers`.
     /// PERF: no Go field. `has_generic_arguments` holds the answer of
     /// `is_type_reference_with_generic_arguments`.
-    generic_arguments_known, set_generic_arguments_known = 8;
-    has_generic_arguments, set_has_generic_arguments = 9;
+    generic_arguments_known, set_generic_arguments_known, put_generic_arguments_known = 8;
+    has_generic_arguments, set_has_generic_arguments, put_has_generic_arguments = 9;
     /// PERF: no Go field. `go_plain` is true when the text of a string
     /// literal, or each text of a template literal, has no
     /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
-    go_plain_known, set_go_plain_known = 10;
-    go_plain, set_go_plain = 11;
-    /// PORT: the type has `LazyMembers` (`member_layout.rs`).
-    has_lazy_members, set_has_lazy_members = 13;
+    go_plain_known, set_go_plain_known, put_go_plain_known = 10;
+    go_plain, set_go_plain, put_go_plain = 11;
+    // 13: see `ResolvedMembers`.
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
-    long_inference, set_long_inference = 14;
+    long_inference, set_long_inference, put_long_inference = 14;
     /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
-    known_not_generic, set_known_not_generic = 15;
+    known_not_generic, set_known_not_generic, put_known_not_generic = 15;
+}
+
+heap_struct! {
+    /// The members of a structured type: the type itself, or an object of one
+    /// thread that has the same fields at the same places
+    /// (`Checker::new_members`). So two threads can resolve one type.
+    ///
+    /// Readers get it from `Checker::resolve_structured_type_members`, never
+    /// from the type.
+    // Go: checker/types.go:1115 StructuredType
+    pub struct ResolvedMembers: (64) {
+        /// Go `t.symbol`.
+        symbol, set_symbol: SymbolId = 12;
+        // 40 and 44: the members and the properties (`member_layout.rs`).
+        /// Signatures (call + construct).
+        signatures, set_signatures_list: List<SignatureId> = SIGNATURES;
+        index_infos, set_index_infos: List<IndexInfoId> = 52;
+        /// Count of call signatures.
+        call_signature_count, set_call_signature_count: i32 = 56;
+    }
+}
+
+heap_bits! {
+    ResolvedMembers at 22:
+    /// PERF: no Go field. `is_weak` holds the answer of `is_weak_type` for an
+    /// object type. `set_signatures` and each other write of the members
+    /// clears it.
+    weak_known, set_weak_known, put_weak_known = 6;
+    is_weak, set_is_weak, put_is_weak = 7;
+    /// PORT: there are `LazyMembers` (`member_layout.rs`).
+    has_lazy_members, set_has_lazy_members, put_has_lazy_members = 13;
+}
+
+impl TypeId {
+    /// The members when they are complete for all threads, else nil. With one
+    /// checker also when it resolves them now, as Go
+    /// `ObjectFlagsMembersResolved`.
+    // PERF: a fast path reads them here. Every other reader calls
+    // `resolve_structured_type_members`.
+    #[inline(always)]
+    #[must_use]
+    pub fn known_members(self) -> ResolvedMembers {
+        let flags = raw::load32_acquire(self.bits(), OBJECT_FLAGS);
+        if ObjectFlags(flags).intersects(ObjectFlags::MEMBERS_RESOLVED) {
+            ResolvedMembers::of(self.bits())
+        } else {
+            ResolvedMembers::NIL
+        }
+    }
+}
+
+impl ResolvedMembers {
+    /// The first step to give type `t`, which other threads see, the members
+    /// of `self`: the thread whose commit has this write is the one.
+    pub(super) fn claim(self, t: TypeId) -> Write<'static> {
+        let signatures = self.signatures();
+        let to: Fact<List<SignatureId>> = Fact::at(t.bits(), SIGNATURES);
+        to.with_first(if signatures.is_nil() {
+            List::EMPTY
+        } else {
+            signatures
+        })
+    }
+
+    /// The second step.
+    pub(super) fn publish(self, t: TypeId) {
+        let to = Self::of(t.bits());
+        to.set_call_signature_count(self.call_signature_count());
+        to.set_index_infos(self.index_infos());
+        to.put_has_lazy_members(self.has_lazy_members(), true);
+        to.copy_tables(self);
+        raw::or32(t.bits(), OBJECT_FLAGS, ObjectFlags::MEMBERS_RESOLVED.0);
+    }
+
+    /// Clears the answer of `is_weak_type`. Call it after each write of the
+    /// properties, signatures or index infos of a structured type, with no
+    /// code between the write and the clear.
+    #[inline]
+    pub fn clear_weak_bits(self) {
+        self.set_weak_known(false);
+    }
+
+    /// Sets the signatures and index infos.
+    #[inline]
+    pub fn set_signatures(
+        self,
+        signatures: List<SignatureId>,
+        call_signature_count: i32,
+        index_infos: List<IndexInfoId>,
+    ) {
+        self.set_signatures_list(signatures);
+        self.set_call_signature_count(call_signature_count);
+        self.set_index_infos(index_infos);
+    }
+
+    // Go: checker/types.go:1132 StructuredType.CallSignatures
+    #[inline]
+    #[must_use]
+    pub fn call_signatures(self) -> Span<SignatureId> {
+        self.signatures()
+            .span(0, self.call_signature_count() as usize)
+    }
+
+    // Go: checker/types.go:1139 StructuredType.ConstructSignatures
+    #[inline]
+    #[must_use]
+    pub fn construct_signatures(self) -> Span<SignatureId> {
+        let all = self.signatures();
+        all.span(self.call_signature_count() as usize, all.len())
+    }
 }
 
 /// The Go struct that a type's data is.
@@ -611,43 +714,6 @@ impl TypeId {
         })
     }
 
-    /// Clears the answer of `is_weak_type`. Call it after each write of the
-    /// properties, signatures or index infos of a structured type, with no
-    /// code between the write and the clear.
-    #[inline]
-    pub fn clear_weak_bits(self) {
-        self.set_weak_known(false);
-    }
-
-    /// Sets the signatures and index infos of a structured type.
-    #[inline]
-    pub fn set_signatures(
-        self,
-        signatures: List<SignatureId>,
-        call_signature_count: i32,
-        index_infos: List<IndexInfoId>,
-    ) {
-        self.set_signatures_list(signatures);
-        self.set_call_signature_count(call_signature_count);
-        self.set_index_infos(index_infos);
-    }
-
-    // Go: checker/types.go:1132 StructuredType.CallSignatures
-    #[inline]
-    #[must_use]
-    pub fn call_signatures(self) -> Span<SignatureId> {
-        self.signatures()
-            .span(0, self.call_signature_count() as usize)
-    }
-
-    // Go: checker/types.go:1139 StructuredType.ConstructSignatures
-    #[inline]
-    #[must_use]
-    pub fn construct_signatures(self) -> Span<SignatureId> {
-        let all = self.signatures();
-        all.span(self.call_signature_count() as usize, all.len())
-    }
-
     // Go: checker/types.go:1242 InterfaceType.OuterTypeParameters
     #[must_use]
     pub fn outer_type_parameters(self) -> Span<TypeId> {
@@ -895,8 +961,9 @@ heap_bits! {
     is_distributive, set_is_distributive = 0;
     /// PERF: no Go field. `distribution_dependent` holds the answer of
     /// `is_distribution_dependent`.
-    distribution_dependent_known, set_distribution_dependent_known = 1;
-    distribution_dependent, set_distribution_dependent = 2;
+    distribution_dependent_known, set_distribution_dependent_known,
+        put_distribution_dependent_known = 1;
+    distribution_dependent, set_distribution_dependent, put_distribution_dependent = 2;
 }
 
 impl SignatureId {

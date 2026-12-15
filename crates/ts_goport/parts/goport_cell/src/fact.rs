@@ -144,9 +144,11 @@ impl<'a, T: Word> FactIn<'a, T> {
         }
     }
 
-    /// As `with`, for a fact that stands for more words than itself: `fill` of
-    /// `commit` writes the others. The group is lost when the fact has a value,
-    /// also an equal one, because the other words can differ.
+    /// As `with`, for a fact that says which thread writes other words. The
+    /// group is lost when the fact has a value, also an equal one, because the
+    /// other words can differ. The winner writes them after the commit, and
+    /// then a flag with `or32`. Readers test only the flag. A loser that needs
+    /// the words calls `wait_for`.
     #[inline]
     #[must_use]
     pub fn with_first(self, value: T) -> Write<'a> {
@@ -185,14 +187,7 @@ impl FactIn<'_> {
     #[cold]
     #[inline(never)]
     fn wait(self) -> u32 {
-        let mut turn = 0;
-        loop {
-            let value = self.load();
-            if value != BUSY {
-                return value;
-            }
-            pause(&mut turn);
-        }
+        wait_for(|| Some(self.load()).filter(|&value| value != BUSY))
     }
 
     #[inline(never)]
@@ -227,31 +222,12 @@ impl FactIn<'_> {
 /// values sees all of them. For two writes of one fact, the last one counts.
 /// The order of `group` is not kept.
 ///
-/// `fill` runs when it is certain that the group gets in, and before a thread
-/// sees one of its values. It writes what the values stand for: the other
-/// words of an object, flags with `or32`, a list of work to do. A thread can
-/// see these before the values. `fill` must not read a fact, because it would
-/// wait for itself.
-///
 /// It takes each fact with `BUSY`, in the order of their places, so commits
 /// cannot wait for each other in a circle. A reader waits while a fact is
-/// `BUSY`. That is a few stores long, as only `fill` runs in it. The first
+/// `BUSY`. That is a few stores long, as no other code runs in it. The first
 /// value comes after the last `BUSY`, so who sees a value finds no fact of
 /// the group in its old state.
-pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
-    let Some(taken) = take_all(group) else {
-        return false;
-    };
-    fill();
-    for write in &group[..taken] {
-        write.fact.store(write.value);
-    }
-    true
-}
-
-/// Takes each fact of `group` that is nil, and moves these writes to the
-/// front. Returns their number, or `None` when the group is lost.
-fn take_all(group: &mut [Write<'_>]) -> Option<usize> {
+pub fn commit(group: &mut [Write<'_>]) -> bool {
     for write in &*group {
         write.fact.check(write.value);
     }
@@ -272,8 +248,22 @@ fn take_all(group: &mut [Write<'_>]) -> Option<usize> {
             for write in &group[..taken] {
                 write.fact.store(NIL);
             }
-            return None;
+            return false;
         }
     }
-    Some(taken)
+    for write in &group[..taken] {
+        write.fact.store(write.value);
+    }
+    true
+}
+
+/// Waits for a short step of another thread, until `ready` gives a value.
+pub fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> T {
+    let mut turn = 0;
+    loop {
+        if let Some(value) = ready() {
+            return value;
+        }
+        pause(&mut turn);
+    }
 }

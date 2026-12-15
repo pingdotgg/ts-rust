@@ -335,13 +335,13 @@ impl Checker {
         source: TypeId,
         target_props: Properties,
     ) -> Option<SmallVec<[u32; 32]>> {
-        let object_flags =
-            source.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        let members = source.known_members();
         if !source.flags().intersects(TypeFlags::OBJECT)
-            || object_flags != ObjectFlags::MEMBERS_RESOLVED
+            || members.is_nil()
+            || source.object_flags().intersects(ObjectFlags::MAPPED)
             || self.members_in_progress != 0
             || target_props.len() >= usize::from(u16::MAX)
-            || source.layout_members().slots() >= target_props.len()
+            || members.layout_members().slots() >= target_props.len()
         {
             return None;
         }
@@ -351,7 +351,7 @@ impl Checker {
             .entry(target_props.id())
             .or_insert_with(|| LongList::new(target_props, &filter));
         let mut asked: SmallVec<[u64; 8]> = SmallVec::from_slice(&list.asked);
-        for (name, _) in source.layout_members() {
+        for (name, _) in members.layout_members() {
             if let Some(i) = list.find(target_props, name) {
                 asked[i / 64] |= 1 << (i % 64);
             }

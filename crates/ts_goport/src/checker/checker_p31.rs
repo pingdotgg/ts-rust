@@ -353,9 +353,9 @@ impl Checker {
             &resolved.construct_signatures(),
             &resolved.index_infos(),
         );
-        regular.set_flags(resolved.flags());
+        regular.set_flags(t.flags());
         regular.set_object_flags(
-            regular.object_flags() | resolved.object_flags().without(ObjectFlags::FRESH_LITERAL),
+            regular.object_flags() | t.object_flags().without(ObjectFlags::FRESH_LITERAL),
         );
         self.finish(frame, slot, regular)
     }

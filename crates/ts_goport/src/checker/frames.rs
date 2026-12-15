@@ -35,7 +35,7 @@ use crate::checker::checker_p01::{
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::tables::Table;
 use crate::prelude::*;
-use goport_cell::fact::{Fact, commit};
+use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
@@ -48,10 +48,24 @@ pub trait Slot: Copy {
     fn load(self, c: &Checker) -> Option<Self::Value>;
     /// Writes the value into a slot that no other thread sees.
     fn store(self, c: &mut Checker, value: Self::Value);
-    /// The slot in the memory of all threads, when it is one word there.
-    fn fact(self, _: &Checker) -> Option<Fact> {
+
+    // For a slot that other threads see.
+    /// The part of the value that decides which thread is the first, for the
+    /// commit of a group. `None` when all threads write equal values.
+    fn write(self, _: &Checker, _: Self::Value) -> Option<Write<'static>> {
         None
     }
+    /// The rest of the value, after the commit.
+    fn complete(self, c: &mut Checker, value: Self::Value) {
+        self.store(c, value);
+    }
+    /// Gives the slot its value when it has none. Gives back the value that
+    /// it has then.
+    fn publish(self, c: &mut Checker, value: Self::Value) -> Self::Value {
+        self.complete(c, value);
+        value
+    }
+
     /// The slot, as a value for the private list.
     fn place(self) -> Place;
     /// A number that no other slot has. It is exact for a slot in an object,
@@ -89,8 +103,14 @@ impl<T: Word> Slot for Fact<T> {
         self.init(value);
     }
     #[inline(always)]
-    fn fact(self, _: &Checker) -> Option<Fact> {
-        Some(self.untyped())
+    fn write(self, _: &Checker, value: T) -> Option<Write<'static>> {
+        Some(self.with(value))
+    }
+    #[inline(always)]
+    fn complete(self, _: &mut Checker, _: T) {}
+    #[inline(always)]
+    fn publish(self, _: &mut Checker, value: T) -> T {
+        Fact::publish(self, value)
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -132,22 +152,19 @@ macro_rules! slot_kinds {
                 }
             }
 
-            /// `Slot::fact`.
-            fn fact(self, c: &Checker) -> Option<Fact> {
+            /// `Slot::write`.
+            fn write(self, c: &Checker, value: u32) -> Option<Write<'static>> {
                 match self {
-                    Self::Field(fact) => Some(fact),
-                    $(Self::$kind(slot) => slot.fact(c),)*
+                    Self::Field(fact) => Some(fact.with(value)),
+                    $(Self::$kind(slot) => slot.write(c, Word::from_bits(value)),)*
                 }
             }
 
-            /// `Slot::store`.
-            fn store(self, c: &mut Checker, value: u32) {
-                fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) {
-                    slot.store(c, Word::from_bits(value));
-                }
+            /// `Slot::complete`.
+            fn complete(self, c: &mut Checker, value: u32) {
                 match self {
-                    Self::Field(fact) => to(fact, c, value),
-                    $(Self::$kind(slot) => to(slot, c, value),)*
+                    Self::Field(_) => {}
+                    $(Self::$kind(slot) => slot.complete(c, Word::from_bits(value)),)*
                 }
             }
         }
@@ -204,8 +221,15 @@ macro_rules! fact_maps {
                 fn store(self, c: &mut Checker, value: $value) {
                     let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
                 }
-                fn fact(self, c: &Checker) -> Option<Fact> {
-                    c.frames.maps.$map.fact(&c.heap, self.0)
+                fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
+                    let fact = c.frames.maps.$map.fact(&c.heap, self.0)?;
+                    Some(fact.with(value.to_bits()))
+                }
+                fn complete(self, c: &mut Checker, value: $value) {
+                    c.frames.maps.$map.insert_own(self.0, value);
+                }
+                fn publish(self, c: &mut Checker, value: $value) -> $value {
+                    c.frames.maps.$map.insert(&c.heap, self.0, value)
                 }
                 #[inline(always)]
                 fn place(self) -> Place {
@@ -362,15 +386,50 @@ macro_rules! flag_slots {
     )*};
 }
 
-flag_slots! {
-    /// Go `ObjectFlagsMembersResolved`: the members, properties, signatures
-    /// and index infos.
-    Members: |t| t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED),
-        |resolved| t.set_object_flags(if resolved {
-            t.object_flags() | ObjectFlags::MEMBERS_RESOLVED
+/// Go `ObjectFlagsMembersResolved`: the members, properties, signatures and
+/// index infos of a structured type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Members(pub TypeId);
+
+impl Slot for Members {
+    type Value = ResolvedMembers;
+    #[inline(always)]
+    fn load(self, _: &Checker) -> Option<ResolvedMembers> {
+        Some(self.0.known_members())
+    }
+    #[inline(always)]
+    fn store(self, _: &mut Checker, value: ResolvedMembers) {
+        let flags = self.0.object_flags();
+        self.0.set_object_flags(if value.is_some() {
+            flags | ObjectFlags::MEMBERS_RESOLVED
         } else {
-            t.object_flags().without(ObjectFlags::MEMBERS_RESOLVED)
+            flags.without(ObjectFlags::MEMBERS_RESOLVED)
         });
+    }
+    fn write(self, _: &Checker, value: ResolvedMembers) -> Option<Write<'static>> {
+        Some(value.claim(self.0))
+    }
+    fn complete(self, _: &mut Checker, value: ResolvedMembers) {
+        value.publish(self.0);
+    }
+    fn publish(self, c: &mut Checker, value: ResolvedMembers) -> ResolvedMembers {
+        if commit(&mut [value.claim(self.0)]) {
+            self.complete(c, value);
+        }
+        // Another thread can be between its two steps.
+        wait_for(|| Some(self.0.known_members()).filter(|members| members.is_some()))
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::Members(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::Members, self.0.bits())
+    }
+}
+
+flag_slots! {
     /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode).
     NotGeneric: |t| t.known_not_generic(), |known| t.set_known_not_generic(known);
 }
@@ -739,20 +798,13 @@ impl Checker {
     /// The values go to their slots in one step, or none of them does because
     /// another thread was the first at one of the slots.
     fn publish(&mut self, values: &[Private<Place>]) -> bool {
-        let mut facts = Vec::with_capacity(values.len());
-        // These are only for this checker.
-        let mut own = Vec::new();
-        for private in values {
-            match private.place.fact(self) {
-                Some(fact) => facts.push(fact.with(private.value)),
-                None => own.push((private.place, private.value)),
-            }
-        }
-        if !commit(&mut facts, || {}) {
+        let mut group = Vec::with_capacity(values.len());
+        group.extend((values.iter()).filter_map(|it| it.place.write(self, it.value)));
+        if !commit(&mut group) {
             return false;
         }
-        for (place, value) in own {
-            place.store(self, value);
+        for private in values {
+            private.place.complete(self, private.value);
         }
         true
     }
@@ -951,11 +1003,7 @@ impl Checker {
             "a private value hides behind a final one: {:?}",
             slot.place()
         );
-        if let Some(fact) = slot.fact(self) {
-            return S::Value::from_bits(fact.publish(value.to_bits()));
-        }
-        slot.store(self, value);
-        value
+        slot.publish(self, value)
     }
 
     /// The fact has no value again, as when Go sets the slot to nil.

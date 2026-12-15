@@ -1162,11 +1162,11 @@ impl Checker {
     // Go: checker/checker.go:4583 getTypeWithoutSignatures
     pub fn get_type_without_signatures(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            self.resolve_structured_type_members(t);
-            if !t.signatures().is_empty() {
+            let resolved = self.resolve_structured_type_members(t);
+            if !resolved.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
-                result.share_members(t);
+                ResolvedMembers::of(result.bits()).share_members(resolved);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {
