@@ -59,9 +59,8 @@ pub struct SearchItem {
 }
 
 /// What phase 2 of an item needs on a search thread (plain data).
-struct SearchJob<Req> {
+struct SearchJob {
     item: SearchItem,
-    params: Req,
     project_id: crate::ls::autoimport::ProjectID,
     preferences: lsutil::UserPreferences,
     use_case_sensitive_file_names: bool,
@@ -69,17 +68,17 @@ struct SearchJob<Req> {
 }
 
 /// The result of phases 1 and 2 of an item, for its commit.
-pub struct ItemOutcome<Resp> {
+pub struct ItemOutcome {
     /// The original definition locations, in search order.
     pub locations: Vec<(lsproto::DocumentUri, lsproto::Position)>,
     /// The response or error; None where Go returns with neither (no
     /// language service, a canceled request, or a panic).
-    pub result: Option<Result<Resp, GoError>>,
+    pub result: Option<Result<AnyResp, GoError>>,
     /// Go `panicOccured` of the item.
     pub panic: Option<String>,
 }
 
-impl<Resp> ItemOutcome<Resp> {
+impl ItemOutcome {
     /// An item that returned before its search.
     pub fn skipped() -> Self {
         ItemOutcome {
@@ -99,14 +98,35 @@ impl<Resp> ItemOutcome<Resp> {
     }
 }
 
-/// Starts phase 2 of item number `item` on the search thread of the
-/// language service's program: `start_search::<K>`. The request's params come
-/// first.
-pub type StartSearch<Req, Resp> =
-    fn(&Req, &LanguageService, usize, SearchItem, mpsc::Sender<ToDispatch<Resp>>);
+/// Go `symbolAndEntriesToResp` for one item on a search thread. It holds the
+/// params of the request.
+pub type ThreadToResp = Box<
+    dyn FnOnce(
+            &LanguageService<SearchView>,
+            &Context,
+            SymbolAndEntriesData,
+            SymbolEntryTransformOptions,
+        ) -> Result<AnyResp, GoError>
+        + Send,
+>;
 
-/// Phase 2 of an item on a search thread: `run_search::<K>`.
-type SearchOnThread<Req, Resp> = fn(&Rc<SearchView>, SearchJob<Req>) -> ItemOutcome<Resp>;
+/// The `search` argument of `handle_cross_project`: runs the searches of the
+/// other projects on search threads. `to_resp` is the
+/// `symbol_and_entries_to_resp` of the request.
+pub fn on_search_thread<Req, Resp>(
+    to_resp: SymbolAndEntriesToResp<SearchView, Req, Resp>,
+) -> impl Fn(&Req) -> ThreadToResp
+where
+    Req: Clone + Send + 'static,
+    Resp: Send + 'static,
+{
+    move |params| {
+        let params = params.clone();
+        Box::new(move |ls, ctx, data, options| {
+            Ok(Box::new(to_resp(ls, ctx, &params, data, options)?))
+        })
+    }
+}
 
 /// A read that a search thread asks the dispatch thread for.
 pub enum HostQuery {
@@ -150,7 +170,7 @@ pub enum HostAnswer {
 }
 
 /// A message from a search thread to the dispatch thread.
-pub enum ToDispatch<Resp> {
+pub enum ToDispatch {
     Query {
         item: usize,
         query: HostQuery,
@@ -158,7 +178,7 @@ pub enum ToDispatch<Resp> {
     },
     Done {
         item: usize,
-        outcome: ItemOutcome<Resp>,
+        outcome: ItemOutcome,
     },
 }
 
@@ -171,13 +191,13 @@ type Job = Box<dyn FnOnce(&Rc<SearchView>) + Send>;
 /// Sends the result of a job once. If the job is dropped before it runs (its
 /// thread stopped), it sends a panic, so that the dispatch thread never waits
 /// for it forever.
-struct JobReply<Resp> {
-    sender: Option<mpsc::Sender<ToDispatch<Resp>>>,
+struct JobReply {
+    sender: Option<mpsc::Sender<ToDispatch>>,
     item: usize,
 }
 
-impl<Resp> JobReply<Resp> {
-    fn send(mut self, outcome: ItemOutcome<Resp>) {
+impl JobReply {
+    fn send(mut self, outcome: ItemOutcome) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(ToDispatch::Done {
                 item: self.item,
@@ -187,7 +207,7 @@ impl<Resp> JobReply<Resp> {
     }
 }
 
-impl<Resp> Drop for JobReply<Resp> {
+impl Drop for JobReply {
     fn drop(&mut self) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(ToDispatch::Done {
@@ -210,35 +230,23 @@ thread_local! {
         RefCell::new(FxHashMap::default());
 }
 
-/// `StartSearch` of request kind `K`. The result arrives on `sender` as
-/// `ToDispatch::Done`, after the host reads (`ToDispatch::Query`) that the
-/// search needs.
-pub fn start_search<K: CrossProjectSearch>(
-    params: &K::Req,
+/// Starts phase 2 of item number `item` on the search thread of the program
+/// of `ls`. The result arrives on `sender` as `ToDispatch::Done`, after the
+/// host reads (`ToDispatch::Query`) that the search needs.
+pub fn start_search(
     ls: &LanguageService,
     item: usize,
     search: SearchItem,
-    sender: mpsc::Sender<ToDispatch<K::Resp>>,
+    to_resp: ThreadToResp,
+    sender: mpsc::Sender<ToDispatch>,
 ) {
     let job = SearchJob {
         item: search,
-        params: params.clone(),
         project_id: ls.project_id.clone(),
         preferences: ls.active_config.clone(),
         use_case_sensitive_file_names: ls.use_case_sensitive_file_names(),
         position_encoding: ls.converters.position_encoding(),
     };
-    send_job(ls, item, job, run_search::<K>, sender);
-}
-
-/// Sends phase 2 of item `item` to the search thread of `ls`'s program.
-fn send_job<Req: Send + 'static, Resp: Send + 'static>(
-    ls: &LanguageService,
-    item: usize,
-    job: SearchJob<Req>,
-    search: SearchOnThread<Req, Resp>,
-    sender: mpsc::Sender<ToDispatch<Resp>>,
-) {
     let query_sender = sender.clone();
     let query: QueryFn = Box::new(move |query: HostQuery| -> HostAnswer {
         let (reply, answer) = mpsc::channel();
@@ -256,10 +264,11 @@ fn send_job<Req: Send + 'static, Resp: Send + 'static>(
     };
     let task: Job = Box::new(move |view: &Rc<SearchView>| {
         view.begin_job(query);
-        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| search(view, job))) {
-            Ok(outcome) => outcome,
-            Err(payload) => ItemOutcome::panicked(panic_occured_text(payload)),
-        };
+        let outcome =
+            match std::panic::catch_unwind(AssertUnwindSafe(|| run_search(view, job, to_resp))) {
+                Ok(outcome) => outcome,
+                Err(payload) => ItemOutcome::panicked(panic_occured_text(payload)),
+            };
         view.end_job();
         reply.send(outcome);
     });
@@ -384,12 +393,8 @@ fn search_thread_main(
     }
 }
 
-/// Phase 2 of an item of request kind `K` on a search thread
-/// (`SearchOnThread`).
-fn run_search<K: CrossProjectSearch>(
-    view: &Rc<SearchView>,
-    job: SearchJob<K::Req>,
-) -> ItemOutcome<K::Resp> {
+/// Phase 2 of an item on a search thread.
+fn run_search(view: &Rc<SearchView>, job: SearchJob, to_resp: ThreadToResp) -> ItemOutcome {
     let item = &job.item;
     // Go: the queued function returns at once when the request is canceled.
     if item.ctx.err().is_some() {
@@ -408,14 +413,9 @@ fn run_search<K: CrossProjectSearch>(
         );
         search_item(
             &ls,
-            &item.ctx,
-            &job.params,
-            &item.uri,
-            item.position,
-            item.is_rename,
-            item.implementations,
-            item.options,
-            |ls, ctx, params, data, options| K::to_resp(ls, ctx, params, data, options),
+            item,
+            None, /*symbolData*/
+            |ls, data| to_resp(ls, &item.ctx, data, item.options),
             &mut |_| {},
             &mut locations,
         )
@@ -784,7 +784,7 @@ struct WorkerHost {
 }
 
 impl WorkerHost {
-    fn new<Req>(view: &Rc<SearchView>, job: &SearchJob<Req>) -> Self {
+    fn new(view: &Rc<SearchView>, job: &SearchJob) -> Self {
         let line_map_view = Rc::clone(view);
         WorkerHost {
             view: Rc::clone(view),

@@ -90,7 +90,9 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_rename,
-            Some(start_search::<RenameSearch>),
+            Some(&on_search_thread(
+                LanguageService::symbol_and_entries_to_rename,
+            )),
             combine_rename_response,
             true,  /*isRename*/
             false, /*implementations*/
@@ -316,25 +318,6 @@ impl<P: ProgramView> LanguageService<P> {
             get_rename_info_success(node, source_file, &display_name, &self.converters),
             true,
         )
-    }
-}
-
-/// `ProvideRename` as a `CrossProjectSearch`: its searches in other projects
-/// run on search threads.
-pub struct RenameSearch;
-
-impl CrossProjectSearch for RenameSearch {
-    type Req = lsproto::RenameParams;
-    type Resp = lsproto::WorkspaceEditOrNull;
-
-    fn to_resp<P: ProgramView>(
-        ls: &LanguageService<P>,
-        ctx: &Context,
-        params: &Self::Req,
-        data: SymbolAndEntriesData,
-        options: SymbolEntryTransformOptions,
-    ) -> Result<Self::Resp, GoError> {
-        ls.symbol_and_entries_to_rename(ctx, params, data, options)
     }
 }
 

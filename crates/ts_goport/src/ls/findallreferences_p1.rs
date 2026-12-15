@@ -1145,43 +1145,6 @@ impl<P: ProgramView> LanguageService<P> {
     }
 }
 
-/// `ProvideReferences` as a `CrossProjectSearch`: its searches in other
-/// projects run on search threads.
-pub struct ReferencesSearch;
-
-impl CrossProjectSearch for ReferencesSearch {
-    type Req = lsproto::ReferenceParams;
-    type Resp = lsproto::ReferencesResponse;
-
-    fn to_resp<P: ProgramView>(
-        ls: &LanguageService<P>,
-        ctx: &Context,
-        params: &Self::Req,
-        data: SymbolAndEntriesData,
-        options: SymbolEntryTransformOptions,
-    ) -> Result<Self::Resp, GoError> {
-        ls.symbol_and_entries_to_references(ctx, params, data, options)
-    }
-}
-
-/// `ProvideImplementations` as a `CrossProjectSearch`.
-pub struct ImplementationsSearch;
-
-impl CrossProjectSearch for ImplementationsSearch {
-    type Req = lsproto::ImplementationParams;
-    type Resp = lsproto::ImplementationResponse;
-
-    fn to_resp<P: ProgramView>(
-        ls: &LanguageService<P>,
-        ctx: &Context,
-        params: &Self::Req,
-        data: SymbolAndEntriesData,
-        options: SymbolEntryTransformOptions,
-    ) -> Result<Self::Resp, GoError> {
-        ls.symbol_and_entries_to_implementations(ctx, params, data, options)
-    }
-}
-
 impl LanguageService {
     // Go: ls/findallreferences.go:747 ProvideReferences
     pub fn provide_references(
@@ -1196,7 +1159,9 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_references,
-            Some(start_search::<ReferencesSearch>),
+            Some(&on_search_thread(
+                LanguageService::symbol_and_entries_to_references,
+            )),
             combine_references,
             false, /*isRename*/
             false, /*implementations*/
@@ -1219,7 +1184,9 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_references,
-            Some(start_search::<ReferencesSearch>),
+            Some(&on_search_thread(
+                LanguageService::symbol_and_entries_to_references,
+            )),
             combine_references,
             false, /*isRename*/
             false, /*implementations*/
@@ -1690,7 +1657,9 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_implementations,
-            Some(start_search::<ImplementationsSearch>),
+            Some(&on_search_thread(
+                LanguageService::symbol_and_entries_to_implementations,
+            )),
             combine_implementations,
             false, /*isRename*/
             true,  /*implementations*/
@@ -1714,7 +1683,9 @@ impl LanguageService {
             params,
             orchestrator,
             LanguageService::symbol_and_entries_to_implementations,
-            Some(start_search::<ImplementationsSearch>),
+            Some(&on_search_thread(
+                LanguageService::symbol_and_entries_to_implementations,
+            )),
             combine_implementations,
             false, /*isRename*/
             true,  /*implementations*/
