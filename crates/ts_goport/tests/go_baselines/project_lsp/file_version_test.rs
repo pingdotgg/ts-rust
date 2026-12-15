@@ -273,7 +273,7 @@ child_test! {
         let p4 = program(&session, INDEX_URI);
         let a = root(&p4, A_FILE);
         assert_eq!(a.symbol(), a_symbol, "a.ts keeps its symbol");
-        assert_eq!(a_symbol.declarations().first(), Some(a));
+        assert_eq!(a_symbol.declarations().first().copied(), Some(a));
         assert_eq!(sem_diag_count(&p4, INDEX_FILE), 0);
     }
 }
