@@ -18,8 +18,8 @@ use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::{List, Span};
+use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::{heap_bits, heap_struct};
-use smallvec::SmallVec;
 
 /// Scratch list for the type set of a union or intersection under
 /// construction. Most sets have at most 16 members, so they stay on the
@@ -644,7 +644,7 @@ impl TypeId {
         if flags.intersects(TypeFlags::NEVER) {
             return TypeSet::new();
         }
-        smallvec::smallvec![self]
+        smallvec![self]
     }
 
     // Go: checker/types.go:1301 TupleType.IsReadonly

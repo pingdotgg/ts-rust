@@ -5,7 +5,7 @@
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::map::HSet;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // PORT: Go `core.AppendIfUnique` for type slices.
 fn append_if_unique_p22(list: &mut Vec<TypeId>, t: TypeId) {

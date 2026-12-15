@@ -622,7 +622,7 @@ impl Checker {
             && !self.is_tuple_type(source);
         let seen = lazy::changes();
         let mut target_props = self.lazy_properties_of_type(target);
-        let mut pairs = smallvec::SmallVec::new();
+        let mut pairs = goport_cell::small::SmallVec::new();
         let unmatched_property = self.pair_properties(
             source,
             target_props,

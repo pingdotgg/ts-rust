@@ -9,8 +9,8 @@
 //! (`ast.go:300`). The nodes here keep the joined text.
 
 use crate::frontend::prelude::*;
+use goport_cell::small::SmallVec;
 use goport_cell::window;
-use smallvec::SmallVec;
 use std::borrow::Cow;
 
 // Go: jsdoc.go:13 init

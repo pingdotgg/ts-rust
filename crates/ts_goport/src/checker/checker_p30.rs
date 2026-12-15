@@ -3,7 +3,7 @@
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// The flags of the types whose base constraint Go
 /// `getBaseConstraintOfType` resolves (with generic tuple types).

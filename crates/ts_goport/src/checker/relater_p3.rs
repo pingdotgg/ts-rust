@@ -4,7 +4,7 @@ use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
 use crate::gostd::strings::memmem;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 impl Checker {

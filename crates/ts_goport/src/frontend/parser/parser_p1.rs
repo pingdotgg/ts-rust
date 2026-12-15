@@ -16,7 +16,7 @@ use crate::frontend::scanner::scanner_p1::{
 };
 use goport_cell::heap::Pages;
 use goport_cell::once::LazyLock;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 

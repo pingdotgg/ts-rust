@@ -4,7 +4,7 @@
 //! applicability.
 
 use crate::prelude::*;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `*Relation` is shared and mutated across calls, so it is
 // `Rc<RefCell<Relation>>`; a `*Relation` param is `&Rc<RefCell<Relation>>`.

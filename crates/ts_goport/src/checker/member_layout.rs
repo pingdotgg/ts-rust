@@ -18,7 +18,7 @@
 use crate::prelude::*;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 /// The places of the two fields. KINDS: Object and the kinds that embed it,
 /// Union, Intersection. A type with `has_lazy_members` has its `LazyMembers`
@@ -628,7 +628,7 @@ impl Checker {
         named: List<SymbolId>,
         bases: &[LayoutBase],
     ) -> MemberLayout {
-        let mut key: SmallVec<[u32; 8]> = smallvec::smallvec![source.bits(), named.bits()];
+        let mut key: SmallVec<[u32; 8]> = smallvec![source.bits(), named.bits()];
         key.extend(bases.iter().map(|base| {
             if base.lazy.is_some() {
                 base.lazy.layout().bits()
