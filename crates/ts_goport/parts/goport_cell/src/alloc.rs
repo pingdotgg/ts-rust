@@ -1649,7 +1649,8 @@ mod tests {
             let mut random = Random(seed as u64 * 0x9E37_79B9);
             let mut own = Vec::new();
             for step in 1..=STEPS {
-                if step % (STEPS / 3) == 0 {
+                // Miri needs minutes for one `trim`.
+                if !cfg!(miri) && step % (STEPS / 3) == 0 {
                     trim();
                 }
                 match random.below(8) {
