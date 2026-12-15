@@ -521,10 +521,7 @@ impl Checker {
                     is_call_like_or_function_like_expression,
                 );
             }
-            // The kept contextual type can read a resolved signature.
-            self.popped_contextual_info = Default::default();
             let result = f(self);
-            self.popped_contextual_info = Default::default();
             for (links_node, resolved_signature) in cached_resolved_signatures {
                 self.link_signature(links_node, resolved_signature);
             }

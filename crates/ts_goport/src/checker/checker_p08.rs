@@ -1309,7 +1309,7 @@ impl Checker {
         if let Some(&cached_type) = self.flow_type_cache.get(&node) {
             if cached_type.is_some() {
                 // Some checks run with this cache empty.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 return cached_type;
             }
         }

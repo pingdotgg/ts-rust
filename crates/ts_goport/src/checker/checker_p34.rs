@@ -57,11 +57,12 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
-        let effects = self.effects();
+        let (effects, changes) = (self.effects(), lazy::changes());
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
         let is_settled = self.effects() == effects;
-        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
+        let info = self.contextual_infos.last_mut().unwrap();
+        (info.is_settled, info.changes) = (is_settled, changes);
     }
 
     // Go: checker/checker.go:31520 pushContextualType
@@ -101,20 +102,54 @@ impl Checker {
             + self.suggestion_diagnostics.count as u64
             + self.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
-            + u64::from(self.infer_memo.unsettled)
-            + self.const_type_variable_memo.mark
+            + self.touches()
+    }
+
+    /// `lazy::touches`. It is another value each time while a part of a result
+    /// can be seen (`InferMemo::open`).
+    #[inline]
+    pub(crate) fn touches(&self) -> u64 {
+        if self.infer_memo.partial != 0 {
+            lazy::touch();
+        }
+        lazy::touches()
+    }
+
+    /// True while a member table or another result can be seen that is not the
+    /// last one.
+    pub(crate) fn shows_part(&self) -> bool {
+        self.members_in_progress != 0 || self.infer_memo.partial != 0
     }
 
     /// PERF, not in Go: the index of the cached entry of `node`, when the
     /// stacks are as they were at its push: nothing is above it but the cached
     /// entry of a child that is checked now.
-    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
-        let infos = &self.contextual_infos;
-        (0..infos.len())
+    pub(crate) fn cached_contextual_info(&mut self, node: Node) -> Option<usize> {
+        let infos = &mut self.contextual_infos;
+        let index = (0..infos.len())
             .rev()
             .take(2)
             .take_while(|&i| infos[i].is_cache)
-            .find(|&i| infos[i].node == node)
+            .find(|&i| infos[i].node == node)?;
+        let (info, changes) = (&mut infos[index], lazy::changes());
+        if info.changes != changes {
+            *info = ContextualInfo {
+                node,
+                t: info.t,
+                is_cache: true,
+                changes,
+                ..Default::default()
+            };
+        }
+        Some(index)
+    }
+
+    /// PERF, not in Go: the cached entry that was popped last, when it is of
+    /// `node` and its type would be the same again.
+    #[inline]
+    pub(crate) fn popped_contextual_info(&self, node: Node) -> Option<&ContextualInfo> {
+        let info = &self.popped_contextual_info;
+        (info.node == node && info.is_settled && info.changes == lazy::changes()).then_some(info)
     }
 
     // Go: checker/checker.go:31530 findContextualNode
@@ -1202,9 +1237,6 @@ impl Checker {
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {
-                // constvar1: this call can read lazy state that
-                // `ConstTypeVariableMemo` does not guard.
-                self.const_type_variable_memo.mark += 1;
                 return self.get_indexed_access_type(object_type, index_type);
             }
         }

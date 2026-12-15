@@ -1015,9 +1015,9 @@ impl Checker {
     // PERF: Go walks up again from each child of an object or array literal.
     // Here the entry of the literal keeps the answer.
     fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
-        let popped = &self.popped_contextual_info;
-        if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
-            return popped.is_const_context == Some(true);
+        let popped = self.popped_contextual_info(node);
+        if let Some(answer) = popped.and_then(|info| info.is_const_context) {
+            return answer;
         }
         let Some(index) = self.cached_contextual_info(node) else {
             return self.is_const_context_worker(node, contextual_type);
@@ -1047,9 +1047,7 @@ impl Checker {
         if self.is_valid_const_assertion_argument(node) {
             let effects = self.effects();
             let t = self.get_contextual_type(node, ContextFlags::NONE);
-            // In the flow analysis of a loop no resolved signature is kept.
-            *contextual_type =
-                (self.effects() == effects && self.flow_loop_stack.is_empty()).then_some(t);
+            *contextual_type = (self.effects() == effects).then_some(t);
             if self.is_const_type_variable(t, 0) {
                 return true;
             }
@@ -1129,12 +1127,15 @@ impl Checker {
             return self.is_const_type_variable_walk(t, depth);
         }
         let key = ConstTypeVariableMemo::key(t, depth);
+        if self.const_type_variable_memo.changes != lazy::changes() {
+            self.const_type_variable_memo = Default::default();
+        }
         if let Some(answer) = self.const_type_variable_memo.get(key) {
             return answer;
         }
-        let mark = self.const_type_variable_memo.mark;
+        let touches = self.touches();
         let answer = self.is_const_type_variable_walk(t, depth);
-        if self.const_type_variable_memo.mark == mark {
+        if self.touches() == touches {
             self.const_type_variable_memo.put(key, answer);
         }
         answer
@@ -1328,8 +1329,9 @@ impl Checker {
                             .flags()
                             .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
                         // Another check can narrow here.
-                        self.infer_memo.unsettled += u32::from(is_in_check);
-                        if !is_in_check {
+                        if is_in_check {
+                            lazy::touch();
+                        } else {
                             self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
@@ -1545,7 +1547,7 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        let mut contextual_type = None;
+        let (mut contextual_type, changes) = (None, lazy::changes());
         if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
@@ -1553,6 +1555,7 @@ impl Checker {
         } else {
             // PERF: the test above mostly made the same call.
             let contextual_type = contextual_type
+                .filter(|_| changes == lazy::changes())
                 .unwrap_or_else(|| self.get_contextual_type(node, ContextFlags::NONE));
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
@@ -1786,21 +1789,9 @@ impl Checker {
 /// conditional types, keyed by (type, depth). Go walks again on every call.
 ///
 /// A stored answer equals a fresh Go walk (`isConstTypeVariable`,
-/// checker.go:13913), and that walk has no side effects, because a repeat
-/// walk reads only immutable type data and lazy fields that the first walk
-/// filled. Of those fields, the base constraint of a conditional type keeps
-/// its first value; the conditions below keep the others:
-/// - `mark` did not move during the first walk. It moves when
-///   `find_resolution_cycle_start_index` finds a cycle (a field read can give
-///   a value that is not cached), when `get_actual_type_variable` makes an
-///   indexed access again (that call can read lazy state that has no guard),
-///   and at the instantiation limits. An answer is stored only when `mark`
-///   did not move.
-/// - No later write replaced a non-nil value of a field that a walk reads:
-///   `resolved_default_constraint` and `resolved_constraint_of_distributive`
-///   of a conditional type, `constraint_type` of a mapped type and
-///   `resolved_type_arguments` of a type reference. These are last writer
-///   wins in Go. `overwrite` clears the memo when a write changes one.
+/// checker.go:13913), and that walk has no side effects: the first walk read
+/// only values that were there (`lazy::touches`), and none of them changed
+/// since (`lazy::changes`).
 ///
 /// A direct-mapped table: a slot holds `(key << 1) | answer`, and 0 is empty.
 pub(crate) struct ConstTypeVariableMemo {
@@ -1812,10 +1803,8 @@ pub(crate) struct ConstTypeVariableMemo {
     /// entry counts too), plus the entries that the growth copied in. The
     /// table grows when this reaches its length.
     added: usize,
-    /// Moves at each event that makes a walk in progress unsafe to store.
-    pub(crate) mark: u64,
-    /// The writes that changed a field (`overwrite`).
-    pub(crate) overwrites: u32,
+    /// The `lazy::changes` of the answers.
+    changes: u64,
 }
 
 impl Default for ConstTypeVariableMemo {
@@ -1835,8 +1824,7 @@ impl ConstTypeVariableMemo {
             slots: vec![0; len].into_boxed_slice(),
             shift: 64 - len.trailing_zeros(),
             added: 0,
-            mark: 0,
-            overwrites: 0,
+            changes: lazy::changes(),
         }
     }
 
@@ -1870,32 +1858,11 @@ impl ConstTypeVariableMemo {
     #[cold]
     fn grow(&mut self) {
         let old = std::mem::replace(self, Self::with_slots(self.slots.len() * 4));
-        self.mark = old.mark;
-        self.overwrites = old.overwrites;
         for &entry in old.slots.iter().filter(|&&entry| entry != 0) {
             let slot = self.slot(entry >> 1);
             self.slots[slot] = entry;
             self.added += 1;
         }
-    }
-
-    /// Call before a last-writer-wins write of a field that the walk reads,
-    /// with `changed`: the field holds a non-nil value that is not the new
-    /// one. A re-entrant computation wrote it, and stored answers can come
-    /// from it. The walks in progress do not store either.
-    #[inline]
-    pub(crate) fn overwrite(&mut self, changed: bool) {
-        if changed {
-            self.clear();
-        }
-    }
-
-    #[cold]
-    fn clear(&mut self) {
-        self.slots.fill(0);
-        self.added = 0;
-        self.mark += 1;
-        self.overwrites += 1;
     }
 }
 

@@ -71,7 +71,9 @@ pub struct ContextualInfo {
     pub t: TypeId,
     pub is_cache: bool,
     /// PERF, not in Go: the answers of a cached entry that can be given
-    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    /// again (see `Checker::effects`) while `lazy::changes` is `changes`.
+    /// `is_settled` is true when `t` is one.
+    pub changes: u64,
     pub is_settled: bool,
     pub is_const_context: Option<bool>,
     pub apparent_type: TypeId,
@@ -919,9 +921,9 @@ pub struct Checker {
     pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
-    pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
-    pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+    pub subtype_reduction_cache: LazyCacheKeyMap<Vec<TypeId>>,
+    pub cached_types: LazyMap<CachedTypeKey, TypeId>,
+    pub cached_signatures: LazyMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
@@ -935,13 +937,14 @@ pub struct Checker {
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
-    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
-    /// now. Such a type can have an incomplete member table.
+    /// Not in Go: the calls of `resolve_structured_type_members_slow` and
+    /// `get_base_types` that run now. A member table can be incomplete, or the
+    /// end of the call can replace it.
     pub members_in_progress: u32,
     pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
-    pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
-    pub reverse_homomorphic_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
+    pub reverse_mapped_cache: LazyMap<ReverseMappedTypeKey, TypeId>,
+    pub reverse_homomorphic_mapped_cache: LazyMap<ReverseMappedTypeKey, TypeId>,
     pub iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes>,
     pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashSet<SymbolId>,
@@ -966,13 +969,13 @@ pub struct Checker {
     pub globals_complete: bool,
     pub tuple_types: CacheKeyMap<TypeId>,
     pub union_types: FxHashMap<CacheHashKey, TypeId>,
-    pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
+    pub union_of_union_types: LazyMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub intersection_types: CacheKeyMap<TypeId>,
-    pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
+    pub intersection_types: LazyCacheKeyMap<TypeId>,
+    pub properties_types: LazyMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
@@ -1134,7 +1137,7 @@ pub struct Checker {
     pub assignable_relation: Rc<RefCell<Relation>>,
     pub comparable_relation: Rc<RefCell<Relation>>,
     pub identity_relation: Rc<RefCell<Relation>>,
-    pub enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
+    pub enum_relation: LazyMap<EnumRelationKey, RelationComparisonResult>,
     pub get_global_es_symbol_type: GlobalTypeFn,
     pub get_global_big_int_type: GlobalTypeFn,
     pub get_global_import_meta_type: GlobalTypeFn,
@@ -1259,7 +1262,7 @@ pub struct Checker {
     pub heap: Bump,
     /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
     /// every target, by `instantiation_key`.
-    pub instantiations: CacheKeyMap<TypeId>,
+    pub instantiations: LazyCacheKeyMap<TypeId>,
     /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
@@ -1395,9 +1398,9 @@ impl Checker {
             unique_es_symbol_types: FxHashMap::default(),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            subtype_reduction_cache: CacheKeyMap::default(),
-            cached_types: FxHashMap::default(),
-            cached_signatures: FxHashMap::default(),
+            subtype_reduction_cache: Default::default(),
+            cached_types: Default::default(),
+            cached_signatures: Default::default(),
             undefined_properties: FxHashMap::default(),
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
@@ -1408,8 +1411,8 @@ impl Checker {
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
-            reverse_mapped_cache: FxHashMap::default(),
-            reverse_homomorphic_mapped_cache: FxHashMap::default(),
+            reverse_mapped_cache: Default::default(),
+            reverse_homomorphic_mapped_cache: Default::default(),
             iteration_types_cache: FxHashMap::default(),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashSet::default(),
@@ -1427,11 +1430,11 @@ impl Checker {
             globals_complete: false,
             tuple_types: CacheKeyMap::default(),
             union_types: FxHashMap::default(),
-            union_of_union_types: FxHashMap::default(),
+            union_of_union_types: Default::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            intersection_types: CacheKeyMap::default(),
-            properties_types: FxHashMap::default(),
+            intersection_types: Default::default(),
+            properties_types: Default::default(),
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
@@ -1573,7 +1576,7 @@ impl Checker {
             assignable_relation: Rc::new(RefCell::new(Relation::default())),
             comparable_relation: Rc::new(RefCell::new(Relation::default())),
             identity_relation: Rc::new(RefCell::new(Relation::default())),
-            enum_relation: FxHashMap::default(),
+            enum_relation: Default::default(),
             get_global_es_symbol_type: nil_global_type_fn(),
             get_global_big_int_type: nil_global_type_fn(),
             get_global_import_meta_type: nil_global_type_fn(),
@@ -1659,7 +1662,7 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            instantiations: CacheKeyMap::default(),
+            instantiations: Default::default(),
             deferred_mapper_targets: Vec::new(),
             mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),

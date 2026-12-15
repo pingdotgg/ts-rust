@@ -719,10 +719,6 @@ impl Checker {
             } else {
                 self.get_union_type(&[true_constraint, false_constraint])
             };
-            // constvar1: the computation can write the field first.
-            let old = d.resolved_default_constraint();
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != resolved);
             d.set_resolved_default_constraint(resolved);
         }
         d.resolved_default_constraint()
@@ -767,20 +763,12 @@ impl Checker {
                         TypeAliasId::NIL,
                     );
                     if !instantiated.flags().intersects(TypeFlags::NEVER) {
-                        // constvar1: the instantiation can write the field first.
-                        let old = d.resolved_constraint_of_distributive();
-                        self.const_type_variable_memo
-                            .overwrite(old.is_some() && old != instantiated);
                         d.set_resolved_constraint_of_distributive(instantiated);
                         return instantiated;
                     }
                 }
             }
-            let no_constraint_type = self.no_constraint_type;
-            let old = d.resolved_constraint_of_distributive();
-            self.const_type_variable_memo
-                .overwrite(old.is_some() && old != no_constraint_type);
-            d.set_resolved_constraint_of_distributive(no_constraint_type);
+            d.set_resolved_constraint_of_distributive(self.no_constraint_type);
         }
         if d.resolved_constraint_of_distributive() != self.no_constraint_type {
             return d.resolved_constraint_of_distributive();

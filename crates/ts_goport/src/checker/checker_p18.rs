@@ -261,7 +261,7 @@ impl Checker {
             }
             links.set_table(resolution_kind, early_symbols);
             // The early symbols can be seen while this runs.
-            self.infer_memo.partial += 1;
+            self.infer_memo.open();
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -297,8 +297,8 @@ impl Checker {
                 }
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
-            links.set_table(resolution_kind, combined);
-            self.infer_memo.partial -= 1;
+            lazy::settle(|| links.set_table(resolution_kind, combined));
+            self.infer_memo.close();
         }
         links.table(resolution_kind)
     }
@@ -406,7 +406,7 @@ impl Checker {
                 if late_symbol.parent().is_nil() {
                     late_symbol.set_parent(parent);
                 }
-                self.link_symbol(decl, late_symbol);
+                lazy::settle(|| self.link_symbol(decl, late_symbol));
             }
         }
         self.linked_symbol(decl)
@@ -783,7 +783,7 @@ impl Checker {
             // getImmediateAliasedSymbol. A search that left nothing behind
             // gives the same answer again.
             let repeats = immediate_target.is_some()
-                && self.infer_memo.partial == 0
+                && !self.shows_part()
                 && effects == self.search_effects()
                 && self.serialization_level == 0
                 && self.globals_complete;

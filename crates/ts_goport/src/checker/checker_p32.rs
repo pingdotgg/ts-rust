@@ -689,8 +689,9 @@ impl Checker {
             return self.contextual_infos[index as usize].t;
         }
         // PERF: Go gets the type of an object or array literal again after its check.
-        let popped = &self.popped_contextual_info;
-        if popped.node == node && popped.is_settled && context_flags == ContextFlags::NONE {
+        if context_flags == ContextFlags::NONE
+            && let Some(popped) = self.popped_contextual_info(node)
+        {
             return popped.t;
         }
         let parent = node.parent();
@@ -1474,8 +1475,6 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.linked_signature(call_target) == self.resolving_signature {
-            // The answer is another one after the resolution.
-            self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);
