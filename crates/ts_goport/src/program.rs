@@ -30,6 +30,8 @@ use std::{
     sync::{Condvar, MutexGuard},
 };
 
+mod fast_check;
+pub use fast_check::OrderSigns;
 mod go_frontend;
 pub mod ls_program;
 
@@ -173,6 +175,10 @@ struct CheckerPool {
     /// checkers. wasm has none.
     #[cfg(not(target_family = "wasm"))]
     emit: Option<EmitPool>,
+    /// Fast mode: the split for the first check pass, until it starts.
+    split: Option<fast_check::Split>,
+    /// Fast mode: the first check pass.
+    pass: Option<Arc<fast_check::Pass>>,
 }
 
 impl CheckerPool {
@@ -221,6 +227,7 @@ impl CheckerPool {
             workers,
             mut threads,
             emit,
+            ..
         } = self;
         // A pool that only ends with the process forgets its checkers and
         // synthetic nodes (see `create_checkers`);
@@ -550,12 +557,9 @@ pub(crate) struct VersionTables {
     /// of a frontend program are in `go`.
     _kept_files: Vec<Arc<SourceFile>>,
     /// Checker index for each file index (Go `fileAssociations`). Set when
-    /// the checker pool is made. Only the work-stealing check pass of fast
-    /// mode changes an entry (`StealQueues`); Go never does.
+    /// the checker pool is made. Only the check pass of fast mode
+    /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
-    /// fastmode1: set by the first check pass of the pool, which is the
-    /// only one that steals (`start_stealing_group_do`). Not in Go.
-    steal_pass_done: AtomicBool,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
     /// Fast mode: see `with_shared_variances`. Not in Go.
@@ -596,7 +600,6 @@ impl VersionTables {
             source_files,
             _kept_files: Vec::new(),
             file_associations: OnceLock::new(),
-            steal_pass_done: AtomicBool::new(false),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             shared_variances: Mutex::default(),
             host_fs_cache: Default::default(),
@@ -2503,25 +2506,39 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
         })
 }
 
-// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count() -> usize {
     let program = prog();
     let files = held_tables(program).source_files.len();
+    let np = go_frontend_program();
+    checker_count_of(
+        program.single_threaded(),
+        program.options.checkers,
+        files,
+        || np.map_or(files, |np| source_file_count(&np)),
+    )
+}
+
+/// The files of `np` that are not declaration files.
+fn source_file_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let source_files = np.files.iter().filter(|file| !file.is_declaration_file);
+    source_files.count()
+}
+
+// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
+fn checker_count_of(
+    single_threaded: bool,
+    checkers: Option<i64>,
+    files: usize,
+    source_files: impl FnOnce() -> usize,
+) -> usize {
     let mut checker_count: i64 = 4;
-    if program.single_threaded() {
+    if single_threaded {
         checker_count = 1;
-    } else if let Some(count) = program.options.checkers {
-        checker_count = i64::from(count);
+    } else if let Some(count) = checkers {
+        checker_count = count;
     } else if crate::fast_mode::enabled() {
-        // PORT: not in Go (fastmode1): fast mode's count, from the files
-        // that are not declaration files.
-        let source_files = go_frontend_program().map_or(files, |np| {
-            np.files
-                .iter()
-                .filter(|file| !file.is_declaration_file)
-                .count()
-        });
-        checker_count = crate::fast_mode::checker_count(source_files) as i64;
+        // PORT: not in Go (fastmode1): fast mode's count.
+        checker_count = crate::fast_mode::checker_count(source_files()) as i64;
     }
     checker_count.min(files as i64).min(256).max(1) as usize
 }
@@ -2530,14 +2547,15 @@ fn checker_count() -> usize {
 // PORT: binding runs first on this thread, so no worker binds and every
 // worker starts from the same bound program and thread-local state.
 // The file associations (#4313) come from the Go frontend program
-// (`ls_program::take_checker_associations`, which a thread may have made
-// ahead). An alias resolver program has no frontend, so it keeps the
-// round-robin order; Go gives it no checker pool.
+// (`ls_program::take_checker_split`, which a thread may have made ahead).
+// An alias resolver program has no frontend, so it keeps the round-robin
+// order; Go gives it no checker pool.
 // Go makes the checkers (checkerpool.go:370), then the associations
 // (:383). PERF: the checker threads make their checkers while this thread
 // makes the associations. A checker reads them only in a job, and the jobs
 // come after this returns. Making the associations reads the program and
 // changes no state that the threads copied (`WorkerSeed`).
+// PORT: `restart_checkers` (not in Go) makes a second pool of the program.
 fn create_checkers() -> CheckerPool {
     bind_all();
     // Go builds the include processor diagnostics at their first read, and
@@ -2548,70 +2566,36 @@ fn create_checkers() -> CheckerPool {
         go_frontend::fill_include_diagnostics(&np);
     }
     let count = checker_count();
-    let pool = start_checkers(count);
+    let mut pool = start_checkers(count);
     let tables = held_tables(prog());
     let associations = match go_frontend_program() {
-        // PORT: not in Go (fastmode2 experiment, `GOPORT_FAST_SPLIT=cost`).
-        Some(np) if count > 1 && crate::fast_mode::cost_split_enabled() => {
-            fast_cost_split(&np, count)
+        Some(np) => {
+            let (associations, split) = ls_program::take_checker_split(&np, count);
+            pool.split = split;
+            associations
         }
-        Some(np) => ls_program::take_checker_associations(&np, count),
         None => (0..tables.source_files.len()).map(|i| i % count).collect(),
     };
-    let mut file_associations: Vec<AtomicUsize> = Vec::new();
-    file_associations.resize_with(tables.file_id_limit(), AtomicUsize::default);
+    let file_associations = tables.file_associations.get_or_init(|| {
+        let mut checkers = Vec::new();
+        checkers.resize_with(tables.file_id_limit(), AtomicUsize::default);
+        checkers
+    });
     for (file, checker) in tables.source_files.iter().zip(associations) {
-        file_associations[file.file_index()] = AtomicUsize::new(checker);
+        file_associations[file.file_index()].store(checker, Ordering::Relaxed);
     }
-    assert!(
-        tables.file_associations.set(file_associations).is_ok(),
-        "checker pool made twice"
-    );
     pool
 }
 
-/// fastmode2: `crate::fast_mode::cost_split` for the files of `np`, in file
-/// order. A file's cost is Go's base weight of the split, 0 when the check
-/// skips it; its imports are its resolved imports that are program files. Not
-/// in Go.
-fn fast_cost_split(np: &crate::frontend::compiler::NewProgram, count: usize) -> Vec<usize> {
-    let positions: FxHashMap<usize, usize> = np
-        .files
-        .iter()
-        .enumerate()
-        .map(|(i, file)| (file.id(), i))
-        .collect();
-    let mut weights = Vec::with_capacity(np.files.len());
-    let mut costs = Vec::with_capacity(np.files.len());
-    let mut imports = Vec::with_capacity(np.files.len());
-    for (position, file) in np.files.iter().enumerate() {
-        let weight = steal_file_weight(file.root);
-        weights.push(weight);
-        costs.push(if skip_type_checking(file.root, false) {
-            0
-        } else {
-            weight
-        });
-        let mut targets: Vec<usize> = np
-            .processed_files
-            .resolved_modules
-            .get(file.path())
-            .into_iter()
-            .flat_map(|resolved_modules| resolved_modules.values())
-            .filter(|resolved| resolved.is_resolved())
-            .filter_map(|resolved| {
-                let target = np.get_source_file_for_resolved_module(resolved)?;
-                positions
-                    .get(&target.id())
-                    .copied()
-                    .filter(|&target| target != position)
-            })
-            .collect();
-        crate::gostd::slices::stable_sort_by(&mut targets, Ord::cmp);
-        targets.dedup();
-        imports.push(targets);
-    }
-    crate::fast_mode::cost_split(&costs, &weights, &imports, count)
+/// PORT: not in Go. Ends the checkers of the current program and makes new
+/// ones, which check with Go's default split (`fast_mode::check_as_go`).
+fn restart_checkers() {
+    crate::fast_mode::check_as_go();
+    let id = prog().id;
+    let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
+    // This waits, so the old checkers do not see the new state.
+    pool.expect("checker pool").shut_down();
+    with_declaration_diagnostic_cache(FxHashMap::clear);
 }
 
 /// Starts `count` checker workers, each on its own thread with its own
@@ -2653,6 +2637,8 @@ fn start_checkers(count: usize) -> CheckerPool {
         workers,
         threads,
         emit: None,
+        split: None,
+        pass: None,
     }
 }
 
@@ -2662,6 +2648,8 @@ fn start_checkers(count: usize) -> CheckerPool {
 fn start_checkers(count: usize) -> CheckerPool {
     CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
+        split: None,
+        pass: None,
     }
 }
 
@@ -2963,7 +2951,13 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
-    let receivers = (0..checker_count())
+    // PORT: fast mode. The checkers of a new pool are all equal, so one
+    // answers for all, and the check starts before the others are ready.
+    let (is_new, pass) = with_pool(|pool| (pool.split.is_some(), pool.pass.clone()));
+    if let Some(pass) = pass {
+        return sort_and_deduplicate_diagnostics(pass.globals());
+    }
+    let receivers = (0..if is_new { 1 } else { checker_count() })
         .map(|index| send_job(index, |checker| checker.get_global_diagnostics()))
         .collect();
     sort_and_deduplicate_diagnostics(wait_jobs(receivers).into_iter().flatten().collect())
@@ -2985,6 +2979,8 @@ fn for_each_checker_group_do(
 // results later. Jobs for one checker run in the order they are sent, so
 // the results are the same as with an immediate wait.
 struct PendingCheckerGroup {
+    /// Fast mode: the pass that checks the files, and its check of a file.
+    pass: Option<(Arc<fast_check::Pass>, fast_check::Check)>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -2993,6 +2989,12 @@ impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
+        if let Some((pass, cb)) = self.pass {
+            return pass.wait().unwrap_or_else(|| {
+                restart_checkers();
+                for_each_checker_group_do(&self.files, cb)
+            });
+        }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
         for (i, result) in wait_jobs(self.receivers).into_iter().flatten() {
             diagnostics[i] = result;
@@ -3009,10 +3011,21 @@ fn start_checker_group_do(
 ) -> PendingCheckerGroup {
     let count = checker_count();
     let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
-    if stealing_check()
-        && let Some(queues) = StealQueues::first_pass(&files, count)
+    if !cfg!(target_family = "wasm")
+        && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        return start_stealing_group_do(files, cb, queues);
+        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split));
+        with_pool(|pool| pool.pass = Some(Arc::clone(&pass)));
+        for index in 0..count {
+            let pass = Arc::clone(&pass);
+            // The result comes from `Pass::wait`.
+            drop(send_thread_job(index, move || pass.run(index, cb)));
+        }
+        return PendingCheckerGroup {
+            pass: Some((pass, cb)),
+            files,
+            receivers: Vec::new(),
+        };
     }
     let receivers = (0..count)
         .map(|checker_index| {
@@ -3038,133 +3051,19 @@ fn start_checker_group_do(
             })
         })
         .collect();
-    PendingCheckerGroup { files, receivers }
+    PendingCheckerGroup {
+        pass: None,
+        files,
+        receivers,
+    }
 }
 
-/// True when the first check pass of the current program steals
-/// (`StealQueues`): fast mode with `GOPORT_FAST_STEAL=1`
-/// (`crate::fast_mode::steal`), more than one checker, and not `--noCheck`
-/// (that pass checks nothing). The early emit waits for the check then
+/// True when the check moves files between the checkers of the current
+/// program (`fast_check`). The early emit waits for the check then
 /// (`emitter::program_emit::early_emit_options_allow`): an emit job goes to
-/// the checker of its file when it is sent, and a stolen file moves to
-/// another checker. Loading thread only.
-pub(crate) fn stealing_check() -> bool {
-    crate::fast_mode::steal()
-        && !cfg!(target_family = "wasm")
-        && !options().no_check.is_true()
-        && checker_count() > 1
-}
-
-/// fastmode1: the queues of the work-stealing check pass of fast mode
-/// (`crate::fast_mode::steal`). Not in Go: Go checks each file on the
-/// checker of its static split, so a checker that ends early waits.
-// PERF (fastmode1, tsrs model): each checker starts with the files that
-// Go's split gives it, in the given order, and then takes the last file of
-// the queue with the most weight left. The stolen file moves to the taker
-// (`file_associations`), so its later work (emit, declaration diagnostics)
-// runs on the checker that has its types. Which checker checks a file then
-// depends on thread timing, and so can the output where Go's output depends
-// on the split. At 16 checkers on a 16 vCPU testbox, stealing took VS Code
-// from 2.61 to 2.20 s and Sentry from 2.68 to 2.28 s. The tsrs order (heavy
-// files first in each queue) gave the same times (fastmode1 ab2).
-struct StealQueues(Mutex<StealState>);
-
-struct StealState {
-    /// Positions in the pass's `files`, by checker, in the given order.
-    queues: Vec<std::collections::VecDeque<usize>>,
-    /// The weight of each queue.
-    left: Vec<u64>,
-    /// The weight of each file, by position.
-    weights: Vec<u64>,
-}
-
-impl StealQueues {
-    /// The queues of the first check pass of the current program's pool, or
-    /// None for any later pass: those keep the files where the first pass
-    /// put them.
-    fn first_pass(files: &[Node], count: usize) -> Option<Arc<Self>> {
-        // Makes the pool (and its split) when there is none yet.
-        let _ = checker_index_for_file(*files.first()?);
-        if with_tables(|tables| tables.steal_pass_done.swap(true, Ordering::Relaxed)) {
-            return None;
-        }
-        let mut queues = vec![std::collections::VecDeque::new(); count];
-        let mut left = vec![0; count];
-        let mut weights = Vec::with_capacity(files.len());
-        for (i, &file) in files.iter().enumerate() {
-            let checker = checker_index_for_file(file);
-            let weight = if skip_type_checking(file, false) {
-                0
-            } else {
-                steal_file_weight(file)
-            };
-            queues[checker].push_back(i);
-            left[checker] += weight;
-            weights.push(weight);
-        }
-        Some(Arc::new(StealQueues(Mutex::new(StealState {
-            queues,
-            left,
-            weights,
-        }))))
-    }
-
-    /// The position of the next file for checker `me`: the first of its own
-    /// queue, else the last of the queue with the most weight left, which
-    /// then moves to `me`. None when every queue is empty.
-    fn next(&self, me: usize, files: &[Node]) -> Option<usize> {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = &mut *state;
-        if let Some(i) = state.queues[me].pop_front() {
-            state.left[me] -= state.weights[i];
-            return Some(i);
-        }
-        let from = (0..state.queues.len())
-            .filter(|&q| !state.queues[q].is_empty())
-            .max_by_key(|&q| (state.left[q], std::cmp::Reverse(q)))?;
-        let i = state.queues[from].pop_back()?;
-        state.left[from] -= state.weights[i];
-        with_tables(|tables| {
-            tables
-                .file_associations
-                .get()
-                .expect("checker pool not made")[files[i].file_index()]
-            .store(me, Ordering::Relaxed);
-        });
-        Some(i)
-    }
-}
-
-/// The weight of `file` in fast mode (`StealQueues`, `fast_cost_split`): Go's
-/// base weight of the split, its node count plus a part of its text length.
-fn steal_file_weight(file: Node) -> u64 {
-    let file = source_file(file);
-    ls_program::get_checker_association_base_weight(file.node_count as i64, file.text.len() as i64)
-        as u64
-}
-
-/// `start_checker_group_do` with `StealQueues`: each checker takes files
-/// from the queues until all are empty.
-fn start_stealing_group_do(
-    files: Arc<Vec<Node>>,
-    cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
-    queues: Arc<StealQueues>,
-) -> PendingCheckerGroup {
-    let count = checker_count();
-    let receivers = (0..count)
-        .map(|me| {
-            let files = Arc::clone(&files);
-            let queues = Arc::clone(&queues);
-            send_job(me, move |checker| {
-                let mut results = Vec::new();
-                while let Some(i) = queues.next(me, &files) {
-                    results.push((i, cb(checker, files[i])));
-                }
-                results
-            })
-        })
-        .collect();
-    PendingCheckerGroup { files, receivers }
+/// the checker of its file when it is sent. Loading thread only.
+pub(crate) fn checkers_share_files() -> bool {
+    crate::fast_mode::shares_files() && !options().no_check.is_true() && checker_count() > 1
 }
 
 // ---------------------------------------------------------------------------

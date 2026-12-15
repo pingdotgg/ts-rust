@@ -876,6 +876,12 @@ pub struct Checker {
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
+    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
+    /// since the check of the current file started.
+    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode, not in Go: the types whose base constraint depends on a
+    /// cut (`OrderSigns::cut_constraint`).
+    pub cut_constraints: FxHashSet<TypeId>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1334,6 +1340,8 @@ impl Checker {
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
+            order_signs: Default::default(),
+            cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
