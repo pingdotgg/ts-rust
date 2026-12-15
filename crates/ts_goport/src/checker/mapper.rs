@@ -34,8 +34,8 @@ pub type TypeMapperFn = Rc<dyn Fn(&mut Checker, TypeId) -> TypeId>;
 /// keeps every mapper of a run (typebox: 21.4M), and 87% of them are simple,
 /// merged, composite or inference mappers with at most 9 bytes of data. The
 /// larger payloads are boxed. The `Array` bool is the cached Go
-/// `MapsThisOnly`; it is outside the box, so the box is 48 bytes, a jemalloc
-/// size class. Mapper ids and their order do not change.
+/// `MapsThisOnly`; it is outside the box, so the box is 48 bytes, a size
+/// of the allocator. Mapper ids and their order do not change.
 #[derive(Clone)]
 pub enum TypeMapper {
     Base(TypeMapperBase),

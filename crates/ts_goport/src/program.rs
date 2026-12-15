@@ -2007,7 +2007,7 @@ pub(crate) fn bind_thread_fingerprint() -> (usize, (u64, u64), u64, usize) {
 }
 
 /// Number of bind threads for `files` files to bind:
-/// `ThreadBudget::bind_threads` of the last program load on this thread
+/// `ThreadBudget::threads` of the last program load on this thread
 /// (`note_program_load`). On `WIDE_CORES` physical cores (`wide_cores`), a
 /// load with at least `WIDE_BIND_FILES` files to bind binds as a large load.
 /// `GOPORT_BIND_THREADS` sets it (below 2 binds serially).
@@ -2030,7 +2030,7 @@ fn bind_thread_count(files: usize) -> usize {
         return count;
     }
     let large = LARGE_LOAD.get() || files >= WIDE_BIND_FILES && wide_cores();
-    ThreadBudget::current().bind_threads(large)
+    ThreadBudget::current().threads(large)
 }
 
 #[cfg(test)]
@@ -2058,10 +2058,8 @@ const WIDE_BIND_FILES: usize = 300;
 // PERF (perf9 round 3, effect R3-E1): root tasks are query 27, hono 190,
 // elysia 241, zod 324 and effect 459. At 16 threads, 7 parse workers
 // parsed effect 12 ms and zod 9 ms faster than 4, and hono in the same
-// time. With glibc malloc, query gained nothing from more parse threads
-// (lib.dom bounds its parse), and its peak RSS was near the 1.15x rule.
-// With jemalloc, a load that is not large parses on 8 threads too
-// (`ThreadBudget::one_program`).
+// time. A load that is not large parses on up to 8 threads too
+// (`ThreadBudget::threads`).
 const LARGE_LOAD_ROOT_TASKS: usize = 128;
 
 thread_local! {
@@ -2071,9 +2069,8 @@ thread_local! {
 }
 
 /// Records whether a program load on this thread with `root_tasks` root
-/// tasks is large, and returns it. A large load gets more parse threads
-/// (`ThreadBudget::parse_threads`) and bind threads
-/// (`ThreadBudget::bind_threads`). Call it when the load starts.
+/// tasks is large, and returns it. A large load can get more parse and bind
+/// threads (`ThreadBudget::threads`). Call it when the load starts.
 pub(crate) fn note_program_load(root_tasks: usize) -> bool {
     let large = root_tasks >= LARGE_LOAD_ROOT_TASKS;
     LARGE_LOAD.set(large);
@@ -2137,7 +2134,7 @@ pub(crate) fn refuse_helper_threads<R>(f: impl FnOnce() -> R) -> R {
 
 /// From this many physical cores on (`wide_cores`), a large program load
 /// of a one-program process parses and binds on this many threads
-/// (`ThreadBudget::one_program`).
+/// (`ThreadBudget::ONE_PROGRAM`).
 const WIDE_CORES: usize = 16;
 
 /// True when this process may run on at least `WIDE_CORES` CPUs and
@@ -2203,94 +2200,27 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
     Some(cpus)
 }
 
-/// The most parse threads (the loading thread included) and bind threads
-/// of a program load, and the glibc malloc arenas of the process, in one
-/// budget. A large program load (`note_program_load`) has its own limits.
-///
-/// glibc gives each thread that mallocs its own arena until `arena_max`
-/// arenas exist. A new thread first takes the arena of a thread that
-/// ended, if there is one. When `arena_max` arenas exist, a later thread
-/// shares the arena of another thread, and when both malloc at once they
-/// wait on its lock. Each arena in use also adds peak RSS, because freed
-/// per-file data stays in it. The parse mallocs most (a quarter of the
-/// parse thread cycles), so the parse threads must fit the arenas: with 7
-/// arenas at 16 cores, the 7 parse workers of effect made 3,763 futex waits
-/// (19 at 4 cores). The bind threads malloc little (about 5% of their
-/// cycles), so they can share arenas: 8 bind threads bind effect in the
-/// same time with 7 arenas as with 16. In the check, the checkers and the
-/// loading thread malloc. Main, and in `tsgo` the signal and text hash
-/// threads, hold an arena too.
+/// The most threads that parse (the loading thread included) and that bind
+/// a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadBudget {
-    /// The most parse threads, the loading thread included.
-    pub parse: usize,
-    /// The most parse threads of a large program load (see `widen`).
-    pub parse_large: usize,
-    /// The most bind threads of a large program load (see `widen`).
-    pub bind: usize,
-    /// The most bind threads of other program loads.
-    pub bind_small: usize,
-    /// `glibc.malloc.arena_max`.
-    pub arena_max: usize,
     /// When the process may run on `WIDE_CORES` physical cores
-    /// (`wide_cores`), a large load parses and binds on `WIDE_CORES` threads
-    /// instead of `parse_large` and `bind`.
-    pub widen: bool,
+    /// (`wide_cores`), a large load (`note_program_load`) parses and binds
+    /// on `WIDE_CORES` threads instead of `LOAD_THREADS`.
+    widen: bool,
 }
 
 static THREAD_BUDGET: OnceLock<ThreadBudget> = OnceLock::new();
 
-/// Go's default checker count (`checker_count`).
-const DEFAULT_CHECKERS: usize = 4;
+/// The parse and bind threads of a load on enough cores.
+const LOAD_THREADS: usize = 8;
 
 impl ThreadBudget {
     /// A process that loads several programs at once (`goport_build`: about
-    /// 20 threads per program), and the counts of a process that installs
-    /// no budget.
-    pub const WIDE: ThreadBudget = ThreadBudget {
-        parse: 8,
-        parse_large: 8,
-        bind: 8,
-        bind_small: 8,
-        arena_max: 16,
-        widen: false,
-    };
+    /// 20 threads per program), and a process that installs no budget.
+    pub const WIDE: ThreadBudget = ThreadBudget { widen: false };
 
-    /// The budget of a one-program process (`tsgo`, `goport`) on the cores
-    /// of this process. `arena_max` gives one arena to each thread alive
-    /// while the checkers run (the checkers, main, the loading thread and
-    /// `extra`; `tsgo` has 1 extra, its signal thread), and one to each
-    /// parse worker that only a large load adds (the spare arenas).
-    /// - With glibc malloc (a build without the `jemalloc` feature), a load
-    ///   that is not large parses on as many threads as the check (4
-    ///   workers and the loading thread), which fit the check arenas. With
-    ///   spare arenas, it binds on as many threads as it had parse workers.
-    ///   The bind threads then take the arenas of the parse workers, which
-    ///   ended, and make no new ones.
-    /// - With jemalloc (the default feature and the shipped build), which
-    ///   does not read `arena_max`, a load that is not large parses and
-    ///   binds on up to 8 threads (7 parse workers and the loading thread).
-    /// - A large load parses on up to 8 threads (with glibc malloc, the 3
-    ///   workers more use the spare arenas) and binds on 8. When the
-    ///   process may run on `WIDE_CORES` physical cores or more
-    ///   (`wide_cores`), a large load parses and binds on `WIDE_CORES`
-    ///   threads (15 parse workers and the loading thread). The arenas do
-    ///   not change: `tsgo` and `goport` use jemalloc.
-    // PERF (perf9 round 2, env-only runs on cup2 and zbook): with 8 parse
-    // threads at 8 and 16 cores, the parse threads shared arena locks. With
-    // 5, the query parse on cup2 took 21 ms instead of 29 (wall 8% to 12%
-    // less) and query peak RSS was 135 MB instead of 136 to 137 (Go 119).
-    // 7 parse threads with 10 arenas were faster on effect, but query then
-    // needs 143 MB, over the 1.15x RSS rule. 4 bind threads cost zod 13 ms
-    // and effect 18 ms of bind.
-    // PERF (perf9 round 3, effect R3-E1): so only a large program starts
-    // more parse workers (7 workers with 12 arenas at 16 threads: effect
-    // parse -12 ms, zod -9 ms; 9 or 11 workers gave no more). tsgo query
-    // at 16 threads on zbook, env runs: `arena_max` 7 with 8 bind threads
-    // (round 2) makes 7 arenas and 131 MB peak RSS; `arena_max` 10 with 8
-    // bind threads makes 10 arenas and 135 MB, with 4 bind threads 7 arenas
-    // and 129 MB (5 bind threads: 8 arenas). At 4 cores nothing changes:
-    // the counts are the core count there, so there are no spare arenas.
+    /// A process that loads one program (`tsgo`, `goport`).
     // PERF (perf10 fix #4, effect-highcore.md section 8, env runs on dbook,
     // check mode): at 32 threads on 16 cores, 15 parse workers
     // (`GOPORT_PARSE_THREADS=15`) cut effect's parse from 38 to 31 ms and 16
@@ -2298,60 +2228,25 @@ impl ThreadBudget {
     // At 16 threads on 8 cores (mini-743d) more threads gave nothing, so the
     // rule counts physical cores. Query is not a large load.
     // PERF (perf11 Q12, qprof `knobs2`, dbook, 60 rounds, env-only on the
-    // perf10 release tsgo): the glibc arena locks of perf9 round 2 do not
-    // apply to jemalloc. Query (not large) with 7 parse workers and 8 bind
-    // threads: at 8 threads check -2.69 ms [-3.21, -2.07] and emit -2.47
-    // [-2.94, -2.08], at 16 and 32 threads -2.4 to -2.7 ms, peak RSS -1.5
-    // MiB. 15 workers and 16 bind threads were slower there than 7 and 8
-    // (-1.6 against -2.6 ms). At 4 cores the counts do not change.
+    // perf10 release tsgo): query (not large) with 7 parse workers and 8
+    // bind threads instead of 4 and 4: at 8 threads check -2.69 ms
+    // [-3.21, -2.07] and emit -2.47 [-2.94, -2.08], at 16 and 32 threads
+    // -2.4 to -2.7 ms, peak RSS -1.5 MiB. 15 workers and 16 bind threads
+    // were slower there than 7 and 8 (-1.6 against -2.6 ms).
     // PERF (progstart1): the physical cores are read at the first large
-    // load (`widen`), not here at process start: on 16 CPUs or more that is
-    // one sysfs file per core, which `tsgo --version` and small projects do
-    // not need.
-    pub fn one_program(extra: usize) -> Self {
-        let cores = available_cores();
-        let parse = DEFAULT_CHECKERS + 1;
-        let parse_large = parse + 3;
-        let spare = cores.min(parse_large) - cores.min(parse);
-        let jemalloc = cfg!(feature = "jemalloc");
-        ThreadBudget {
-            parse: if jemalloc { parse_large } else { parse },
-            parse_large,
-            bind: 8,
-            bind_small: if spare > 0 && !jemalloc { parse - 1 } else { 8 },
-            arena_max: DEFAULT_CHECKERS + 2 + extra + spare,
-            widen: true,
-        }
-    }
+    // load (`threads`), not here at process start: on 16 CPUs or more that
+    // is one sysfs file per core, which `tsgo --version` and small projects
+    // do not need.
+    pub const ONE_PROGRAM: ThreadBudget = ThreadBudget { widen: true };
 
-    /// Parse threads of a program load, the loading thread included: one
-    /// per core, up to `parse_large` for a large load and `parse` for others.
-    pub fn parse_threads(&self, large: bool) -> usize {
-        available_cores().min(if large {
-            self.large(self.parse_large)
-        } else {
-            self.parse
-        })
-    }
-
-    /// Bind threads of a program: one per core, up to `bind` for a large
-    /// load and `bind_small` for others.
-    pub fn bind_threads(&self, large: bool) -> usize {
-        available_cores().min(if large {
-            self.large(self.bind)
-        } else {
-            self.bind_small
-        })
-    }
-
-    /// The thread count of a large load: `WIDE_CORES` when `widen` and
-    /// `wide_cores`, else `count`.
-    fn large(&self, count: usize) -> usize {
-        if self.widen && wide_cores() {
+    /// The threads that parse a program (the loading thread included), or
+    /// bind it: one per core, up to the limit.
+    pub fn threads(self, large: bool) -> usize {
+        available_cores().min(if large && self.widen && wide_cores() {
             WIDE_CORES
         } else {
-            count
-        }
+            LOAD_THREADS
+        })
     }
 
     /// Makes this the budget of the program loads of this process. The
@@ -2363,30 +2258,6 @@ impl ThreadBudget {
     /// The installed budget, or `WIDE`.
     pub fn current() -> Self {
         THREAD_BUDGET.get().copied().unwrap_or(Self::WIDE)
-    }
-
-    /// The `GLIBC_TUNABLES` value of this budget (see `bin/goport.rs`
-    /// `set_malloc_tunables`), or `None` to set none.
-    /// - glibc malloc (a build without the `jemalloc` feature): the huge
-    ///   page settings, `arena_max` and the top pad.
-    /// - jemalloc: glibc malloc serves only glibc itself (the thread-local
-    ///   destructor list and the attributes of each thread), so it needs
-    ///   nothing with no limit.
-    ///
-    /// Under an address space or data limit (`gostd::stack::memory_limit`),
-    /// `arena_max` is 1. Each thread that calls glibc malloc gets its own
-    /// arena, up to 8 per core, and each arena reserves 64 MiB of address
-    /// space, which the limit counts in full. With jemalloc, effect at
-    /// `ulimit -v 2G` then gives Go's output (without it: out of memory).
-    pub fn glibc_tunables(&self) -> Option<String> {
-        let limited = crate::gostd::stack::memory_limit().is_some();
-        if cfg!(feature = "jemalloc") {
-            return limited.then(|| String::from("glibc.malloc.arena_max=1"));
-        }
-        let arena_max = if limited { 1 } else { self.arena_max };
-        Some(format!(
-            "glibc.malloc.hugetlb=1:glibc.malloc.arena_max={arena_max}:glibc.malloc.top_pad=67108864"
-        ))
     }
 }
 
@@ -4453,41 +4324,15 @@ fn carry_last_pool_symbol_ids() {
 /// checker, and returns the pool.
 #[cfg(not(target_family = "wasm"))]
 fn start_checkers(count: usize) -> CheckerPool {
-    // PERF (perfplan4 R7): with `--singleThreaded` the one checker allocates
-    // in the jemalloc arena of the loading thread, which waits for it. It
-    // then reuses the pages that the parse and the bind freed, where it
-    // faulted new ones in an arena of its own (spawn1 t1 and t4, stable
-    // builds: query check -2.9% to -3.6%, hono check -1.9% to -2.4%). With
-    // more checkers each keeps its own arena: they run at once.
-    let arena = if single_threaded() {
-        jemalloc_thread_arena()
-    } else {
-        None
-    };
-    // PERF (arenabind1): with more checkers, no two of them share an arena
-    // (`ArenaClaims`).
-    #[cfg(all(feature = "jemalloc", target_os = "linux"))]
-    let claims = arena
-        .is_none()
-        .then(Arc::<crate::jemalloc_layout::ArenaClaims>::default);
     let carry = symbol_id_carry_start(count);
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = std::sync::mpsc::channel::<Job>();
             let seed = WorkerSeed::take();
-            #[cfg(all(feature = "jemalloc", target_os = "linux"))]
-            let claims = claims.clone();
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
-                    if let Some(arena) = arena {
-                        set_jemalloc_thread_arena(arena);
-                    }
-                    // A manual arena of fast mode goes back to the process's
-                    // list when this thread ends (`ManualArena`).
-                    #[cfg(all(feature = "jemalloc", target_os = "linux"))]
-                    let _manual_arena = claims.and_then(|claims| claims.claim());
                     seed.install();
                     if let Some(count_block_ids) = carry.and_then(|carry| carry.log(count)) {
                         record_symbol_ids(count_block_ids);
@@ -4869,30 +4714,6 @@ pub fn checker_pool_created() -> bool {
             .as_deref()
             .is_some_and(created),
     }
-}
-
-/// The jemalloc arena of this thread (`thread.arena`), or None in a build
-/// without jemalloc.
-fn jemalloc_thread_arena() -> Option<u32> {
-    #[cfg(all(feature = "jemalloc", not(windows)))]
-    {
-        use tikv_jemalloc_ctl::{Access, AsName};
-        b"thread.arena\0".name().read().ok()
-    }
-    #[cfg(not(all(feature = "jemalloc", not(windows))))]
-    None
-}
-
-/// Makes this thread allocate in jemalloc arena `arena` (`thread.arena`,
-/// from `jemalloc_thread_arena`). A failure keeps its arena.
-fn set_jemalloc_thread_arena(arena: u32) {
-    #[cfg(all(feature = "jemalloc", not(windows)))]
-    {
-        use tikv_jemalloc_ctl::{Access, AsName};
-        let _ = b"thread.arena\0".name().write(arena);
-    }
-    #[cfg(not(all(feature = "jemalloc", not(windows))))]
-    let _ = arena;
 }
 
 /// The pool index of this thread's checker, or None off the worker threads.

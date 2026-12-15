@@ -231,10 +231,7 @@ impl OwnList {
 }
 
 /// Bytes per chunk of `SyntheticArena::slots`, `datas` and `lists`.
-// PERF: 14 KiB is jemalloc's largest small size class, and small classes
-// pack densely in slabs. A larger chunk is a large allocation, which starts
-// at a random cache line offset and so touches one page more (10% for a
-// 40 KiB chunk).
+// PERF: 14 KiB is a size of the allocator, so it packs chunks with no waste.
 const CHUNK_BYTES: usize = 14 * 1024;
 
 /// Slots per chunk of `SyntheticArena::slots`.

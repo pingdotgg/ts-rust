@@ -1279,7 +1279,7 @@ pub struct Symbol {
 }
 
 // PERF (memper1): a checker makes millions of symbols, in chunks of
-// `COW_CHUNK_LEN` (14 KiB at 56 bytes, a jemalloc size class).
+// `COW_CHUNK_LEN` (14 KiB at 56 bytes, a size of the allocator).
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Symbol>() == 56);
 
@@ -2340,8 +2340,8 @@ mod hole_tests {
 /// below write each 4 KiB page. A compile-time assert checks the size, and a
 /// debug assert checks that `T::default()` is 0.
 ///
-/// PERF: prefault1. `vec![0; len]` is calloc, and jemalloc does not write a
-/// fresh extent. A read first maps the huge zero page over its 2 MiB block.
+/// PERF: prefault1. `vec![0; len]` is calloc, and the allocator does not
+/// write fresh memory. A read first maps the huge zero page over its 2 MiB block.
 /// On Linux up to 6.12 (6.13: "Do not shatter hugezeropage on wp-fault")
 /// the first write splits it, and each 4 KiB page then takes a
 /// copy-on-write fault with a TLB shootdown to the other checker threads
@@ -4207,11 +4207,8 @@ impl<V> SparseLinkPage<V> {
     }
 
     /// Doubles the capacity of `records`, as `Vec::push` does.
-    // PERF: a new allocation, a copy and a sized free, not the `realloc` of
-    // `Vec::push`. jemalloc's `realloc` (`do_rallocx`) has no thread cache
-    // fast path, and a doubled small block always moves to another size
-    // class (linkgrow1: VS Code st, the `realloc` path was most of the 0.13%
-    // of instructions that record growth took). Same records, same order.
+    // PERF: a new allocation, a copy and a free, not the `realloc` of
+    // `Vec::push`: a doubled small block always moves to another size.
     #[cold]
     #[inline(never)]
     fn grow(&mut self) {
