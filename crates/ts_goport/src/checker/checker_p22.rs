@@ -1300,7 +1300,7 @@ impl Checker {
             } else {
                 diag::An_async_function_or_method_must_return_a_Promise_Make_sure_you_have_a_declaration_for_Promise_or_include_ES2015_in_your_lib_option
             };
-            self.error_for_reader(fn_, message, args![]);
+            self.report_to_reader(|c| c.error(fn_, message, args![]));
             return self.error_type;
         }
         if self.get_global_promise_constructor_symbol().is_nil() {
@@ -1309,7 +1309,7 @@ impl Checker {
             } else {
                 diag::An_async_function_or_method_in_ES5_requires_the_Promise_constructor_Make_sure_you_have_a_declaration_for_the_Promise_constructor_or_include_ES2015_in_your_lib_option
             };
-            self.error_for_reader(fn_, message, args![]);
+            self.report_to_reader(|c| c.error(fn_, message, args![]));
         }
         promise_type
     }

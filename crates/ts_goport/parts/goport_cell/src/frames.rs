@@ -368,11 +368,11 @@ impl<P: Copy + PartialEq> Frames<P> {
         running
     }
 
-    /// True when the running computation is a statement, or when none runs. So
-    /// what is found now belongs to no fact.
+    /// True when nothing but statements runs. So what is found now belongs to
+    /// no fact.
     #[must_use]
-    pub fn is_in_statement(&self) -> bool {
-        (self.running.last()).is_none_or(|running| running.mark == STATEMENT)
+    pub fn runs_only_statements(&self) -> bool {
+        (self.running.iter()).all(|running| running.mark == STATEMENT)
     }
 
     /// The start of the running computation.

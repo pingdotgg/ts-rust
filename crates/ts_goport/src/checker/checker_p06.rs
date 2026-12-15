@@ -1018,35 +1018,9 @@ impl Checker {
             self.error(module_name, diag::String_literal_expected, args![]);
             return false;
         }
-        let in_ambient_external_module =
-            is_module_block(node.parent()) && is_ambient_module(node.parent().parent());
-        if !is_source_file(node.parent()) && !in_ambient_external_module {
-            self.error(
-                module_name,
-                if is_export_declaration(node) {
-                    diag::Export_declarations_are_not_permitted_in_a_namespace
-                } else {
-                    diag::Import_declarations_in_a_namespace_cannot_reference_a_module
-                },
-                args![],
-            );
+        if let Some((location, message)) = misplaced_module_error(node, module_name) {
+            self.error(location, message, args![]);
             return false;
-        }
-        if in_ambient_external_module && is_external_module_name_relative(module_name.text()) {
-            // we have already reported errors on top level imports/exports in external module augmentations in checkModuleDeclaration
-            // no need to do this again.
-            if !is_top_level_in_external_module_augmentation(node) {
-                // TypeScript 1.0 spec (April 2013): 12.1.6
-                // An ExternalImportDeclaration in an AmbientExternalModuleDeclaration may reference
-                // other external modules only through top - level external module names.
-                // Relative external module names are not permitted.
-                self.error(
-                    node,
-                    diag::Import_or_export_declaration_in_an_ambient_module_declaration_cannot_reference_module_through_relative_module_name,
-                    args![],
-                );
-                return false;
-            }
         }
         if !is_import_equals_declaration(node) {
             let attributes = get_import_attributes(node);
@@ -1096,6 +1070,56 @@ impl Checker {
             }
         }
     }
+}
+
+/// The part of Go `checkExternalImportOrExportDeclaration` that looks at the
+/// place of an import or export of `module_name`: its error, or none.
+fn misplaced_module_error(node: Node, module_name: Node) -> Option<(Node, &'static Message)> {
+    let in_ambient_external_module =
+        is_module_block(node.parent()) && is_ambient_module(node.parent().parent());
+    if !is_source_file(node.parent()) && !in_ambient_external_module {
+        let message = if is_export_declaration(node) {
+            diag::Export_declarations_are_not_permitted_in_a_namespace
+        } else {
+            diag::Import_declarations_in_a_namespace_cannot_reference_a_module
+        };
+        return Some((module_name, message));
+    }
+    // we have already reported errors on top level imports/exports in external module augmentations in checkModuleDeclaration
+    // no need to do this again.
+    if in_ambient_external_module
+        && is_external_module_name_relative(module_name.text())
+        && !is_top_level_in_external_module_augmentation(node)
+    {
+        // TypeScript 1.0 spec (April 2013): 12.1.6
+        // An ExternalImportDeclaration in an AmbientExternalModuleDeclaration may reference
+        // other external modules only through top - level external module names.
+        // Relative external module names are not permitted.
+        let message = diag::Import_or_export_declaration_in_an_ambient_module_declaration_cannot_reference_module_through_relative_module_name;
+        return Some((node, message));
+    }
+    None
+}
+
+/// True when the check of its file stops at an error before it looks for the
+/// target of `alias`. So only who uses the alias finds the errors of that.
+pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
+    let mut statement = alias;
+    while !is_module_block(statement.parent()) {
+        statement = statement.parent();
+        if statement.is_nil() {
+            return false;
+        }
+    }
+    let module_name = match statement.kind() {
+        SyntaxKind::ImportDeclaration
+        | SyntaxKind::ImportEqualsDeclaration
+        | SyntaxKind::ExportDeclaration => get_external_module_name(statement),
+        _ => Node::NIL,
+    };
+    module_name.is_some()
+        && is_string_literal(module_name)
+        && misplaced_module_error(statement, module_name).is_some()
 }
 
 // Go: checker/checker.go:5548 hasTypeJsonImportAttribute

@@ -1704,6 +1704,13 @@ impl Checker {
         if node.is_nil() {
             return SymbolId::NIL;
         }
+        if self.has_frames() && is_misplaced_alias(node) {
+            return self.report_to_reader(|c| c.find_target_of_alias_declaration(node));
+        }
+        self.find_target_of_alias_declaration(node)
+    }
+
+    fn find_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration | SyntaxKind::VariableDeclaration => {
                 return self.get_target_of_import_equals_declaration(node);

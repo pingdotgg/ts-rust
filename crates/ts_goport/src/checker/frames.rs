@@ -1093,9 +1093,9 @@ impl Frames {
         self.values = goport_cell::frames::Frames::new(true);
     }
 
-    /// True when the innermost computation is a statement, not a fact.
-    pub(super) fn is_in_statement(&self) -> bool {
-        self.values.is_in_statement()
+    /// True when no fact is computed now.
+    pub(super) fn runs_only_statements(&self) -> bool {
+        self.values.runs_only_statements()
     }
 
     /// The check of a file has ended, and no other computation runs.

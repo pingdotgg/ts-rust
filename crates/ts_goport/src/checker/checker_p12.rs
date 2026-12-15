@@ -1554,11 +1554,13 @@ impl Checker {
                 if self.no_implicit_any {
                     let symbol_string = self.symbol_to_string(symbol);
                     let flow_type_string = self.type_to_string_exported(flow_type);
-                    self.error(
-                        get_name_of_declaration(declaration),
-                        diag::Variable_0_implicitly_has_type_1_in_some_locations_where_its_type_cannot_be_determined,
-                        args![symbol_string, flow_type_string],
-                    );
+                    self.report_to_reader(|c| {
+                        c.error(
+                            get_name_of_declaration(declaration),
+                            diag::Variable_0_implicitly_has_type_1_in_some_locations_where_its_type_cannot_be_determined,
+                            args![symbol_string, flow_type_string],
+                        );
+                    });
                     let symbol_string = self.symbol_to_string(symbol);
                     let flow_type_string = self.type_to_string_exported(flow_type);
                     self.error(

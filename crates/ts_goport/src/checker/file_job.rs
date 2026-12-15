@@ -49,8 +49,9 @@ pub struct FileJob {
     reported: Vec<usize>,
     /// The number of `Report`s.
     reports: u32,
-    /// See `Checker::report_first`.
-    reports_first: bool,
+    /// Who needs the errors of the code that runs, when their file does not
+    /// find each of them (`Checker::report_to_reader`, `report_first`).
+    special: Option<Reach>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// The number of errors before each check.
@@ -345,26 +346,22 @@ impl Checker {
 
     /// Runs a check that reports only the first place of its file, and what is
     /// first depends on the job. So each job must find these errors itself.
-    pub(crate) fn report_first(&mut self, check: impl FnOnce(&mut Self)) {
-        let outer = std::mem::replace(&mut self.job.reports_first, true);
-        check(self);
-        self.job.reports_first = outer;
+    pub(crate) fn report_first<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Job, check)
     }
 
-    /// Go `c.error`, for an error that the check of its file finds only when it
-    /// needs the fact. So each job that needs the fact must find it.
-    pub(crate) fn error_for_reader(
-        &mut self,
-        location: Node,
-        message: &'static crate::diagnostics::Message,
-        args: Vec<String>,
-    ) {
-        self.only_for_job();
-        let errors = self.job.reach.len();
-        self.error(location, message, args);
-        for reach in self.job.reach.iter_mut().skip(errors) {
-            *reach = Reach::Later;
-        }
+    /// Runs code with errors in the file of a declaration that only who uses
+    /// the declaration finds, not each check of that file. So each job that
+    /// needs the fact must find them.
+    pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Later, compute)
+    }
+
+    fn with_special_errors<T>(&mut self, reach: Reach, run: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.job.special.replace(reach);
+        let result = run(self);
+        self.job.special = outer;
+        result
     }
 
     /// True when the job did not run this check of a symbol or node before.
@@ -437,17 +434,24 @@ impl Checker {
         }
         // An error without a file is in the result of the job, too.
         let is_foreign = file.is_some() && file != self.checking_file;
-        if job.reports_first || CYCLE_CODES.contains(&code) {
-            self.only_for_job();
-        } else if !self.frames.is_in_statement() {
-            self.wait_to_share(Found::Error(at));
-        } else if job.statement == Reach::All {
-            return job.reported.push(at);
+        let special = if CYCLE_CODES.contains(&code) {
+            Some(Reach::Job)
         } else {
+            job.special
+        };
+        let in_statement = self.frames.runs_only_statements();
+        // The file of this job has all its errors. But it must find each one
+        // of the first place again when the computation around it is lost.
+        if let Some(reach) = special.filter(|&reach| is_foreign || reach == Reach::Job) {
+            job.reach[at] = job.reach[at].max(reach);
+            self.only_for_job();
+        } else if in_statement && job.statement == Reach::All {
+            return job.reported.push(at);
+        } else if in_statement && is_foreign {
             job.reach[at] = job.reach[at].max(job.statement);
-            if is_foreign {
-                self.only_for_job();
-            }
+            self.only_for_job();
+        } else {
+            self.wait_to_share(Found::Error(at));
         }
         if is_foreign && self.job.reach[at] != Reach::All {
             self.job.errors += 1;
@@ -455,7 +459,9 @@ impl Checker {
         }
     }
 
-    /// `found` belongs to the running fact, and is public when the fact is.
+    /// `found` belongs to the running computation, and is public when that one
+    /// is. Also in a statement: it can have set a value that is public then, and
+    /// so it would not find the error again.
     // Each time in a new place: a fact inside of this one can have found the
     // same error, and it can be public before this one.
     fn wait_to_share(&mut self, found: Found) {
@@ -499,14 +505,16 @@ impl Checker {
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
-        let is_in_fact = self.foreign_nodes.is_some() && !self.frames.is_in_statement();
         let at = self.job.deferred_diagnostic_callbacks.len();
+        let in_statement = self.frames.runs_only_statements();
         self.job.deferred_diagnostic_callbacks.push(Callback {
             run: callback,
-            reach: if is_in_fact { Reach::Job } else { Reach::Later },
+            reach: if in_statement { Reach::Later } else { Reach::Job },
         });
         self.log_change(Undo::Callback);
-        if is_in_fact {
+        if in_statement {
+            self.only_for_job();
+        } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
         }
     }
