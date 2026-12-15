@@ -62,7 +62,9 @@ impl<T: Copy + Default> SettledAnswers<T> {
     #[inline]
     pub fn put(&mut self, key: (u32, u32), answer: T) {
         if self.changes != lazy::changes() {
-            *self = Self::default();
+            // Not a new table: it would be on the stack of each nested call.
+            self.slots.fill(Default::default());
+            self.changes = lazy::changes();
         }
         self.slots[Self::slot(key)] = (key, answer);
     }

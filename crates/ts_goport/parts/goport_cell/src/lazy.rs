@@ -29,7 +29,7 @@ thread_local! {
 }
 
 /// Of all threads: a checker can move to another thread. It is seldom that a
-/// value changes (not one time in the 11 benchmark projects).
+/// value changes (1 to 67 times while a benchmark project is checked).
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 #[inline]

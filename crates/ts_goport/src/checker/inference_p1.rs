@@ -1944,7 +1944,8 @@ impl Checker {
         let generation = n.generation;
         let cache = n.definitely_unrelated.get_or_insert_with(Default::default);
         if cache.changes != lazy::changes() {
-            *cache = Default::default();
+            cache.slots.fill((0, 0));
+            cache.changes = lazy::changes();
         }
         let unrelated = match cache.get(pair, generation) {
             Some(unrelated) => unrelated,
