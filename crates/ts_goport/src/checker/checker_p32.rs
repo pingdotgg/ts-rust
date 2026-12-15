@@ -692,6 +692,7 @@ impl Checker {
         // PERF: Go gets the type of an object or array literal again after its check.
         let popped = &self.popped_contextual_info;
         if popped.node == node && popped.is_settled && context_flags == ContextFlags::NONE {
+            self.depends_on(popped.low);
             return popped.t;
         }
         let parent = node.parent();

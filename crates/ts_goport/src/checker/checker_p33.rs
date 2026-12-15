@@ -1014,9 +1014,9 @@ impl Checker {
         if let Some(prop_type) = self.settled_property_types.get(settled_key) {
             return prop_type;
         }
-        let effects = self.effects();
+        let effects = self.effects() + self.unfinished_reads();
         let prop_type = self.get_type_of_property_of_contextual_type_worker(t, key, name_type);
-        if self.effects() == effects {
+        if self.effects() + self.unfinished_reads() == effects {
             self.settled_property_types.put(settled_key, prop_type);
         }
         prop_type
@@ -1261,12 +1261,18 @@ impl Checker {
         else {
             return self.get_apparent_type_of_contextual_type_worker(node, context_flags);
         };
-        let mut t = self.contextual_infos[index].apparent_type;
-        if t.is_nil() {
+        let info = &self.contextual_infos[index];
+        let mut t = info.apparent_type;
+        if t.is_some() {
+            self.depends_on(info.low);
+        } else {
             let effects = self.effects();
             t = self.get_apparent_type_of_contextual_type_worker(node, context_flags);
             if self.effects() == effects {
-                self.contextual_infos[index].apparent_type = t;
+                let low = self.low();
+                let info = &mut self.contextual_infos[index];
+                info.low = info.low.min(low);
+                info.apparent_type = t;
             }
         }
         t

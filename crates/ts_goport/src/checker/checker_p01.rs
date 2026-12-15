@@ -70,6 +70,8 @@ pub struct TypeResolution {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ContextualInfo {
     pub time: Time,
+    /// `Checker::low` of the answers that a cached entry has.
+    pub low: Time,
     pub node: Node,
     pub t: TypeId,
     pub is_cache: bool,

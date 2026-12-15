@@ -1684,7 +1684,8 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
-            let signature = self.get(self.find_signature_links(cand.call).effects_signature());
+            let signature =
+                self.get_final(self.find_signature_links(cand.call).effects_signature());
             if signature.is_nil() {
                 return Settle::Unsettled;
             }
