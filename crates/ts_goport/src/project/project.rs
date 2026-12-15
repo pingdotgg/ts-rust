@@ -842,12 +842,9 @@ impl Project {
                                 .content_mapped_parse_cache
                                 .ref_(&content_mapped_parse_cache_key_for_duplicate(file));
                         } else {
-                            ref_program_file(
-                                &builder.parse_cache,
-                                &file.parse_options,
-                                file.source_hash(),
-                                file.script_kind,
-                            );
+                            builder
+                                .parse_cache
+                                .ref_(&parse_cache_key_for_duplicate(file));
                         }
                     }
                 }
@@ -856,17 +853,13 @@ impl Project {
                 // reuse the old program. If it falls back to a full rebuild, release that
                 // speculative acquire so the rebuilt program is the only remaining owner.
                 if !dirty_file.content_mapper().is_empty() {
-                    deref_content_mapped_file(
-                        &builder().content_mapped_parse_cache,
-                        &content_mapped_parse_cache_key_for_file(dirty_file),
-                    );
+                    builder()
+                        .content_mapped_parse_cache
+                        .deref(&content_mapped_parse_cache_key_for_file(dirty_file));
                 } else {
-                    deref_program_file(
-                        &builder().parse_cache,
-                        dirty_file.parse_options(),
-                        dirty_file.source_hash(),
-                        dirty_file.script_kind,
-                    );
+                    builder()
+                        .parse_cache
+                        .deref(&parse_cache_key_for_file(dirty_file));
                 }
             }
         } else {

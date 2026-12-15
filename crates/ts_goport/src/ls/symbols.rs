@@ -999,10 +999,7 @@ pub fn compare_declaration_infos(d1: &DeclarationInfo, d2: &DeclarationInfo) -> 
     let s1 = get_source_file_of_node(d1.declaration);
     let s2 = get_source_file_of_node(d2.declaration);
     if s1 != s2 {
-        return source_file_info(s1)
-            .path
-            .as_str()
-            .cmp(source_file_info(s2).path.as_str()) as i32;
+        return source_file_info(s1).path().cmp(source_file_info(s2).path()) as i32;
     }
     d1.declaration.pos() - d2.declaration.pos()
 }

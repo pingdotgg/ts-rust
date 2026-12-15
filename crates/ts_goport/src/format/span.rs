@@ -168,12 +168,10 @@ pub fn prepare_range_contains_error_function(
 }
 
 // Go: format/span.go:155 formatSpanWorker
-// PORT: Go keeps the NodeVisitor built in `execute` in `w.visitor`. The Rust
-// visitor holds `&mut FormatSpanWorker<'t>` as its ctx, so it cannot live in the
-// worker; `execute_process_node_visitor` builds one per call with the same
-// callbacks (`new_format_span_visitor`). The worker owns the formatting
-// scanner (see `new_formatting_scanner`), which borrows the file text
-// (`'t`).
+// PORT: Go has a NodeVisitor and its state (`visitor`, `visitingNode`, ..) in
+// the worker. `execute_process_node_visitor` is a loop over the children here.
+// The worker owns the formatting scanner (see `new_formatting_scanner`),
+// which borrows the file text (`'t`).
 pub struct FormatSpanWorker<'t> {
     pub original_range: TextRange,
     pub enclosing_node: Node,
@@ -197,11 +195,6 @@ pub struct FormatSpanWorker<'t> {
     pub child_context_node: Node,
     pub last_indented_line: i32,
     pub indentation_on_last_indented_line: i32,
-
-    pub visiting_node: Node,
-    pub visiting_indenter: Option<Rc<DynamicIndenter>>,
-    pub visiting_node_start_line: i32,
-    pub visiting_undecorated_node_start_line: i32,
 
     pub current_rules: Vec<&'static RuleImpl>,
 }
@@ -238,10 +231,6 @@ pub fn new_format_span_worker<'t>(
         child_context_node: Node::NIL,
         last_indented_line: 0,
         indentation_on_last_indented_line: 0,
-        visiting_node: Node::NIL,
-        visiting_indenter: None,
-        visiting_node_start_line: 0,
-        visiting_undecorated_node_start_line: 0,
         current_rules: Vec::with_capacity(32), // increaseInsertionIndex should assert there are no more than 32 rules in a given bucket
     }
 }
@@ -264,73 +253,6 @@ pub fn get_non_decorator_token_pos_of_node(node: Node, mut file: Node) -> i32 {
         return with_token_start(node, file).pos();
     }
     skip_trivia(&source_file_text(file), last_decorator.end())
-}
-
-/// Go `w.visitor` (built in `execute`).
-pub type FormatSpanVisitor<'a, 't> = NodeVisitor<'a, &'a mut FormatSpanWorker<'t>>;
-
-// Go: format/span.go:231 (the visitor built in execute)
-// PORT: see `FormatSpanWorker`. Go passes `&ast.NodeFactory{}`; `None` is the
-// visitor's own default factory.
-pub fn new_format_span_visitor<'a, 't>(
-    w: &'a mut FormatSpanWorker<'t>,
-) -> FormatSpanVisitor<'a, 't> {
-    let hooks: NodeVisitorHooks<'a, &'a mut FormatSpanWorker<'t>> = NodeVisitorHooks {
-        visit_nodes: Some(Rc::new(
-            |nodes: NodeList, v: &mut FormatSpanVisitor<'a, 't>| -> NodeList {
-                if nodes.is_nil() {
-                    return nodes;
-                }
-                let w = &mut *v.ctx;
-                let visiting_node = w.visiting_node;
-                let visiting_indenter = w.visiting_indenter.clone();
-                let visiting_node_start_line = w.visiting_node_start_line;
-                let visiting_undecorated_node_start_line = w.visiting_undecorated_node_start_line;
-                w.process_child_nodes(
-                    visiting_node,
-                    visiting_indenter.as_ref(),
-                    visiting_node_start_line,
-                    visiting_undecorated_node_start_line,
-                    nodes,
-                    visiting_node,
-                    visiting_node_start_line,
-                    visiting_indenter.as_ref(),
-                );
-                nodes
-            },
-        )),
-        ..NodeVisitorHooks::default()
-    };
-    new_node_visitor(
-        |child: Node, v: &mut FormatSpanVisitor<'a, 't>| -> Node {
-            if child.is_nil() {
-                return child;
-            }
-            let w = &mut *v.ctx;
-            let visiting_node = w.visiting_node;
-            let visiting_indenter = w.visiting_indenter.clone();
-            let visiting_node_start_line = w.visiting_node_start_line;
-            let visiting_undecorated_node_start_line = w.visiting_undecorated_node_start_line;
-            w.process_child_node(
-                visiting_node,
-                visiting_indenter.as_ref(),
-                visiting_node_start_line,
-                visiting_undecorated_node_start_line,
-                child,
-                -1,
-                visiting_node,
-                visiting_indenter.as_ref(),
-                visiting_node_start_line,
-                visiting_undecorated_node_start_line,
-                false,
-                false,
-            );
-            child
-        },
-        None,
-        hooks,
-        w,
-    )
 }
 
 impl<'t> FormatSpanWorker<'t> {
@@ -742,9 +664,7 @@ impl<'t> FormatSpanWorker<'t> {
         }
 
         let mut inherited_indentation = -1;
-        let children = nodes.nodes();
-        for i in 0..children.len() {
-            let child = children.get(i);
+        for (i, child) in nodes.nodes().iter().enumerate() {
             inherited_indentation = self.process_child_node(
                 node,
                 indenter,
@@ -810,22 +730,52 @@ impl<'t> FormatSpanWorker<'t> {
         node_start_line: i32,
         undecorated_node_start_line: i32,
     ) {
-        let old_node = self.visiting_node;
-        let old_indenter = self.visiting_indenter.take();
-        let old_start = self.visiting_node_start_line;
-        let old_undecorated_start = self.visiting_undecorated_node_start_line;
-        self.visiting_node = node;
-        self.visiting_indenter = indenter.cloned();
-        self.visiting_node_start_line = node_start_line;
-        self.visiting_undecorated_node_start_line = undecorated_node_start_line;
-        {
-            let mut visitor = new_format_span_visitor(self);
-            node.visit_each_child(&mut visitor);
+        let visit = |w: &mut Self, child: Node| {
+            w.process_child_node(
+                node,
+                indenter,
+                node_start_line,
+                undecorated_node_start_line,
+                child,
+                -1,
+                node,
+                indenter,
+                node_start_line,
+                undecorated_node_start_line,
+                false,
+                false,
+            );
+        };
+        for field in node.child_fields() {
+            let children = match field {
+                ChildField::List(list) => {
+                    if list.is_some() {
+                        self.process_child_nodes(
+                            node,
+                            indenter,
+                            node_start_line,
+                            undecorated_node_start_line,
+                            list,
+                            node,
+                            node_start_line,
+                            indenter,
+                        );
+                    }
+                    continue;
+                }
+                ChildField::Node(child) | ChildField::FullSignature(child) => {
+                    if child.is_some() {
+                        visit(self, child);
+                    }
+                    continue;
+                }
+                ChildField::Modifiers(modifiers) => modifiers.nodes(),
+                ChildField::Slice(children) => children,
+            };
+            for child in children {
+                visit(self, child);
+            }
         }
-        self.visiting_node = old_node;
-        self.visiting_indenter = old_indenter;
-        self.visiting_node_start_line = old_start;
-        self.visiting_undecorated_node_start_line = old_undecorated_start;
     }
 
     // Go: format/span.go:544 getCurrentIndentationAtPosition

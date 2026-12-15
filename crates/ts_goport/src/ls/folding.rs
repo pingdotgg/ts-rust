@@ -1177,7 +1177,7 @@ fn function_span(
 
 // Go: ls/folding.go:643 tryGetFunctionOpenToken
 fn try_get_function_open_token(node: Node, body: Node, source_file: Node) -> Node {
-    if is_node_array_multi_line(&node.parameters().to_vec(), source_file) {
+    if is_node_array_multi_line(&node.parameters(), source_file) {
         let open_paren_token =
             astnav::find_child_of_kind(node, SyntaxKind::OpenParenToken, source_file);
         if open_paren_token.is_some() {

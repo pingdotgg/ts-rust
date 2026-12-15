@@ -61,7 +61,7 @@ pub fn get_last_token(node: Node, source_file: Node) -> Node {
         return Node::NIL;
     }
 
-    if (last_child.kind() as u16) < (SyntaxKind::FIRST_NODE as u16) {
+    if last_child.kind() < SyntaxKind::FIRST_NODE {
         last_child
     } else {
         get_last_token(last_child, source_file)
@@ -74,31 +74,19 @@ pub fn get_last_token(node: Node, source_file: Node) -> Node {
 pub fn get_last_visited_child(node: Node, source_file: Node) -> Node {
     let last_child: Cell<Node> = Cell::new(Node::NIL);
 
-    let visit_node = |n: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
-        if n.is_some() && !n.flags().intersects(NodeFlags::REPARSED) {
+    let is_visible = |n: &Node| !n.flags().intersects(NodeFlags::REPARSED);
+    let visit_node = |n: Node| {
+        if is_visible(&n) {
             last_child.set(n);
         }
-        n
     };
-    let visit_node_list = |node_list: NodeList, _v: &mut NodeVisitor<'_, ()>| -> NodeList {
-        if node_list.is_some() && node_list.nodes().len() > 0 {
-            let nodes = node_list.nodes();
-            for i in (0..nodes.len()).rev() {
-                if !nodes.get(i).flags().intersects(NodeFlags::REPARSED) {
-                    last_child.set(nodes.get(i));
-                    break;
-                }
-            }
+    let visit_node_list = |node_list: NodeList| {
+        if let Some(n) = node_list.nodes().iter().rev().find(is_visible) {
+            last_child.set(n);
         }
-        node_list
     };
 
-    astnav::visit_each_child_and_js_doc(
-        node,
-        source_file,
-        Some(&visit_node),
-        Some(&visit_node_list),
-    );
+    astnav::visit_each_child_and_js_doc(node, source_file, visit_node, visit_node_list);
     last_child.get()
 }
 
@@ -146,7 +134,7 @@ pub fn get_first_token(node: Node, source_file: Node) -> Node {
     if first_child.is_nil() {
         return Node::NIL;
     }
-    if (first_child.kind() as u16) < (SyntaxKind::FIRST_NODE as u16) {
+    if first_child.kind() < SyntaxKind::FIRST_NODE {
         return first_child;
     }
     get_first_token(first_child, source_file)

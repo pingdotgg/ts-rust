@@ -1332,11 +1332,12 @@ impl ProjectCollectionBuilder {
                 }
 
                 // Load this child project since this is referenced
-                let child_config_path = child_config
+                let child_config_file = child_config
                     .config_file
                     .as_ref()
-                    .unwrap_or_else(|| crate::core::go_nil_dereference())
-                    .path
+                    .unwrap_or_else(|| crate::core::go_nil_dereference());
+                let child_config_path = source_file_info(child_config_file.source_file)
+                    .path()
                     .clone();
                 let child_project_entry = self
                     .find_or_create_project(

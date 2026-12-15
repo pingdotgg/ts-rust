@@ -9,6 +9,7 @@ use crate::api::prelude::*;
 
 use crate::api::encoder;
 use crate::api::requestfilesystem;
+use crate::ast::SourceFile;
 use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{self, EmitOptions, EmitResult, WriteFile, WriteFileData};
 use crate::execute::incremental::emit_files::fs_error_text;
@@ -16,7 +17,6 @@ use crate::frontend::compiler;
 use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::core_ls_ext::{diff_maps, diff_ordered_maps};
 use crate::frontend::json_ext::AnyValue;
-use crate::ast::SourceFile;
 use crate::frontend::tspath;
 use crate::frontend::vfs::Fs as _;
 use crate::gostd::{self, Context, GoError, errors};
@@ -123,12 +123,8 @@ impl Session {
             else {
                 return client_error("invalid file symbol reference".to_string());
             };
-            let lease = LeaseGuard(Some(self.acquire_cached_source_file(file)?));
-            let root = lease
-                .0
-                .as_ref()
-                .map_or(Node::NIL, |lease| lease.source_file());
-            let symbol = get_source_file_symbol_index(root)
+            let lease = LeaseGuard(self.acquire_cached_source_file(file)?);
+            let symbol = get_source_file_symbol_index(lease.0.source_file())
                 .get(&reference.id)
                 .copied();
             let Some(symbol) = symbol else {
@@ -172,15 +168,9 @@ impl Session {
                 vec![ERR_CLIENT_ERROR.clone()],
             ))
         };
-        let lease = self.acquire_cached_source_file(&params.file)?;
-        // Go: defer lease.Release()
-        let lease = LeaseGuard(Some(lease));
-        let source_file = lease
-            .0
-            .as_ref()
-            .map_or(Node::NIL, |lease| lease.source_file());
+        let lease = LeaseGuard(self.acquire_cached_source_file(&params.file)?);
 
-        let table = encoder::get_node_index_table(source_file);
+        let table = encoder::get_node_index_table(lease.0.source_file());
         if params.index == 0 || params.index as usize >= table.nodes.len() {
             return client_error(format!(
                 "declaration node index {} is out of range",
@@ -198,7 +188,7 @@ impl Session {
                 params.index
             ));
         }
-        Ok(lease.file_symbol_response(symbol))
+        Ok(new_file_symbol_response(symbol))
     }
 
     // Go: api/session.go:3318 resolveSymbolPropertyOfSymbol
@@ -212,12 +202,12 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let resolved = self.resolve_symbol_reference(&params.symbol)?;
         match &resolved {
-            ResolvedSymbolReference::File { symbol, lease } => {
+            ResolvedSymbolReference::File { symbol, .. } => {
                 let result = getter(*symbol);
                 if result.is_nil() {
                     return Ok(None);
                 }
-                Ok(Some(lease.file_symbol_response(result)))
+                Ok(Some(new_file_symbol_response(result)))
             }
             ResolvedSymbolReference::Snapshot {
                 sd,
@@ -250,7 +240,7 @@ impl Session {
         };
         let mut symbols: Vec<SymbolId> = getter(symbol).values().collect();
         let (sd, project) = match &resolved {
-            ResolvedSymbolReference::File { lease, .. } => {
+            ResolvedSymbolReference::File { .. } => {
                 // Binder tables of a file-owned symbol only contain symbols from the same file, so they
                 // can be ordered by declaration position without a checker.
                 if symbols.len() > 1 {
@@ -277,7 +267,7 @@ impl Session {
                 }
                 return Ok(symbols
                     .into_iter()
-                    .map(|sub| Some(lease.file_symbol_response(sub)))
+                    .map(|sub| Some(new_file_symbol_response(sub)))
                     .collect());
             }
             ResolvedSymbolReference::Snapshot { sd, project, .. } => (sd, project),
@@ -1165,14 +1155,11 @@ impl Session {
             format_options.editor_settings.indent_size,
             None,
         );
-        // PORT: Go passes `targetSourceFile.ParseOptions()`; the port keeps
-        // its file name and path (see `create_synthetic_source_file`).
         let synthetic_file = create_synthetic_source_file(
             &factory,
             node_with_pos,
             &text,
-            source_file_file_name(target_source_file),
-            &source_file_info(target_source_file).path,
+            source_file_info(target_source_file).parse_options(),
         );
 
         let is_at_line_start =
@@ -3352,25 +3339,11 @@ pub enum ResolvedSymbolReference {
 }
 
 /// Go `defer lease.Release()`: releases the lease when it drops.
-pub struct LeaseGuard(Option<Rc<project::SourceFileLease>>);
-
-impl LeaseGuard {
-    /// Go `newFileSymbolResponse(symbol)` for a symbol of the leased file
-    /// (`new_leased_file_symbol_response`).
-    fn file_symbol_response(&self, symbol: SymbolId) -> SymbolResponse {
-        match &self.0 {
-            Some(lease) => new_leased_file_symbol_response(symbol, lease.parsed_source_file()),
-            None => new_file_symbol_response(symbol),
-        }
-    }
-}
+pub struct LeaseGuard(pub Rc<project::SourceFileLease>);
 
 impl Drop for LeaseGuard {
     fn drop(&mut self) {
-        if let Some(lease) = self.0.take() {
-            lease.release();
-            project::drop_released_lease(lease);
-        }
+        self.0.release();
     }
 }
 

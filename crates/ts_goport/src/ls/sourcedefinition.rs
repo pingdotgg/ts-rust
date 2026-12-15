@@ -1,9 +1,6 @@
 //! Port of Go `ls/sourcedefinition.go`.
 //!
 //! PORT: Go `*compiler.Program` is `&compiler::NewProgram`.
-//! `getOrParseSourceFile` parses and binds a file outside the program as Go
-//! does; the file is published with no program first (node reads of a file
-//! need its published Go file).
 
 use crate::ls::prelude::*;
 
@@ -101,11 +98,8 @@ impl LanguageService {
         // If the cursor is directly on a module specifier string, resolve to the
         // implementation file's entry point.
         if node == containing_module_specifier {
-            // PORT: Go passes the file as an `ast.HasFileName`.
-            let specifier_mode = program.get_mode_for_usage_location(
-                &autoimport::source_file_has_file_name(file),
-                containing_module_specifier,
-            );
+            let specifier_mode = program
+                .get_mode_for_usage_location(&*source_file(file), containing_module_specifier);
             let implementation_file =
                 resolver.resolve_implementation(containing_module_specifier.text(), specifier_mode);
             if !implementation_file.is_empty() {
@@ -135,10 +129,8 @@ impl LanguageService {
         // the type checker entirely when the fast path succeeds.
         let mut resolved_impl_file = String::new();
         if containing_module_specifier.is_some() {
-            let specifier_mode = program.get_mode_for_usage_location(
-                &autoimport::source_file_has_file_name(file),
-                containing_module_specifier,
-            );
+            let specifier_mode = program
+                .get_mode_for_usage_location(&*source_file(file), containing_module_specifier);
             resolved_impl_file =
                 resolver.resolve_implementation(containing_module_specifier.text(), specifier_mode);
         }
@@ -232,7 +224,17 @@ pub struct SourceDefResolver<'a> {
     pub get_source_file: Box<dyn Fn(&str) -> Node + 'a>,
     pub resolve_from: String,
     pub resolver: module::DefaultResolver,
-    pub parsed_files: Option<FxHashMap<String, Node>>,
+    pub parsed_files: Option<FxHashMap<String, Option<Arc<SourceFile>>>>,
+}
+
+/// Not in Go: the parsed files are freed after the request, as Go's GC frees
+/// them.
+impl Drop for SourceDefResolver<'_> {
+    fn drop(&mut self) {
+        if self.parsed_files.is_some() {
+            crate::ast::release_file_version_pins_later();
+        }
+    }
 }
 
 impl LanguageService {
@@ -643,49 +645,35 @@ impl SourceDefResolver<'_> {
     }
 
     // Go: ls/sourcedefinition.go:452 getOrParseSourceFile
-    // PORT: the parsed file is published with no program
-    // (`program::publish_parsed_files`), then bound
-    // (`program::bind_file_outside_program`), which is Go `BindSourceFile`.
-    // The text is leaked, as in the parse cache.
     pub fn get_or_parse_source_file(&mut self, file_name: &str) -> Node {
         let source_file = (self.get_source_file)(file_name);
         if source_file.is_some() {
             return source_file;
         }
-        if let Some(parsed_files) = &self.parsed_files {
-            if let Some(&source_file) = parsed_files.get(file_name) {
-                return source_file;
-            }
-        }
-        let mut source_file = Node::NIL;
-        let (text, ok) = self.ls.read_file(file_name);
-        if ok {
-            // The file is published for good, so its nodes belong to the thread.
-            let _base = crate::ast::enter_base_synthetic_owner();
-            let text: &'static str = match text.as_static() {
-                Some(text) => text,
-                None => Box::leak(Box::from(&*text)),
-            };
-            let file = Rc::new(crate::frontend::parser::parse_source_file(
-                &crate::frontend::parser::SourceFileParseOptions {
-                    file_name: file_name.to_string(),
-                    path: self.ls.to_path(file_name),
-                    ..Default::default()
-                },
-                text,
-                // A declaration map's `sources` entries are arbitrary strings, so the
-                // file name here may not have a recognized extension.
-                crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name),
-            ));
-            crate::program::note_parsed_source_file(&file);
-            crate::program::publish_parsed_files(&self.ls.program.get_current_directory());
-            crate::program::bind_file_outside_program(file.root);
-            source_file = file.root;
-        }
-        self.parsed_files
-            .get_or_insert_with(FxHashMap::default)
-            .insert(file_name.to_string(), source_file);
-        source_file
+        let ls = self.ls;
+        let parsed_files = self.parsed_files.get_or_insert_default();
+        let source_file = parsed_files
+            .entry(file_name.to_string())
+            .or_insert_with(|| {
+                let (text, ok) = ls.read_file(file_name);
+                ok.then(|| {
+                    let _freeable = crate::ast::enter_freeable_parse();
+                    let file = crate::frontend::parser::parse_source_file(
+                        &crate::frontend::parser::SourceFileParseOptions {
+                            file_name: file_name.to_string(),
+                            path: ls.to_path(file_name),
+                            ..Default::default()
+                        },
+                        text,
+                        // A declaration map's `sources` entries are arbitrary strings, so the
+                        // file name here may not have a recognized extension.
+                        crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name),
+                    );
+                    crate::program::bind_file_outside_program(file.root);
+                    file
+                })
+            });
+        source_file.as_ref().map_or(Node::NIL, |file| file.root)
     }
 
     // Go: ls/sourcedefinition.go:479 inferImpliedNodeFormat

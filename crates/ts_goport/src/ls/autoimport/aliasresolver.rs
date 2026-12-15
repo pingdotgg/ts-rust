@@ -10,9 +10,6 @@ use crate::ls::autoimport::prelude::*;
 // methods are inherent methods with the Go logic. The `program.rs`
 // functions call the lazy ones through `program::AliasResolverProgram`, and
 // give Go's constant or panic for the others.
-// PORT: the registry host parses the files outside any program. Each file
-// is published with no program and bound, as sourcedefinition does
-// (`bind_alias_resolver_source_file`).
 
 use crate::frontend::core_ext::HasFileName;
 use crate::frontend::module;
@@ -79,16 +76,6 @@ pub fn new_alias_resolver(
     r
 }
 
-/// Go `binder.BindSourceFile(file)` on a file that the registry host parsed
-/// for the alias resolver. `current_directory` is the host's.
-// PORT: the file is in no program. It is published with no program
-// (`program::publish_parsed_files`), then bound
-// (`program::bind_file_outside_program`, Go `BindOnce`).
-pub fn bind_alias_resolver_source_file(current_directory: &str, file: Node) {
-    crate::program::publish_parsed_files(current_directory);
-    crate::program::bind_file_outside_program(file);
-}
-
 impl AliasResolver {
     /// Go `checker.NewChecker(aliasResolver, nil)`. The checker's program is
     /// current on this thread while the returned scope lives; keep the scope
@@ -128,13 +115,10 @@ impl AliasResolver {
         if self.root_files.iter().any(|file| file.is_nil()) {
             crate::core::go_nil_dereference();
         }
-        let current_directory = self.get_current_directory();
-        // The registry reads the second-pass root files from its host.
-        crate::program::publish_parsed_files(&current_directory);
         let mut files: Vec<Node> = Vec::new();
-        let mut seen: FxHashSet<usize> = FxHashSet::default();
+        let mut seen: FxHashSet<Node> = FxHashSet::default();
         for &file in self.root_files.iter().chain(reads) {
-            if file.is_some() && seen.insert(file.file_index()) {
+            if file.is_some() && seen.insert(file) {
                 crate::program::bind_file_outside_program(file);
                 files.push(file);
             }
@@ -147,18 +131,13 @@ impl AliasResolver {
             self.options(),
             &self.root_files,
             &files,
-            &current_directory,
+            &self.get_current_directory(),
             self.use_case_sensitive_file_names(),
             self.clone(),
         );
         self.checker_program.set(Some(scope.program()));
         let checker = ls_program::new_checker_for_version(scope.program());
         Some((Rc::new(RefCell::new(checker)), scope))
-    }
-
-    /// Go `binder.BindSourceFile(file)` in `GetSourceFile`.
-    fn bind_source_file(&self, file: Node) {
-        bind_alias_resolver_source_file(self.host.get_current_directory(), file);
     }
 
     // Go: ls/autoimport/aliasresolver.go:52 BindSourceFiles
@@ -213,7 +192,8 @@ impl AliasResolver {
         if file.is_nil() {
             return Node::NIL;
         }
-        self.bind_source_file(file);
+        // Go: binder.BindSourceFile(file)
+        crate::program::bind_file_outside_program(file);
         file
     }
 
@@ -267,7 +247,7 @@ impl AliasResolver {
         let cache = self
             .resolved_modules
             .borrow_mut()
-            .entry(current_source_file.path())
+            .entry(current_source_file.path().clone())
             .or_insert_with(|| Rc::new(RefCell::new(FxHashMap::default())))
             .clone();
         let key = module::ModeAwareCacheKey {
@@ -280,7 +260,7 @@ impl AliasResolver {
         }
         let (resolved, _, _) = self.module_resolver.resolve_module_name(
             module_reference,
-            &current_source_file.file_name(),
+            current_source_file.file_name(),
             mode,
             None,
         );
@@ -312,7 +292,7 @@ impl AliasResolver {
 
     // Go: ls/autoimport/aliasresolver.go:150 GetSymlinkCache
     // GetSymlinkCache implements checker.Program.
-    pub fn get_symlink_cache(&self) -> Rc<KnownSymlinks> {
+    pub fn get_symlink_cache(&self) -> Arc<KnownSymlinks> {
         go_panic("unimplemented".to_string())
     }
 
@@ -486,8 +466,6 @@ impl AliasResolverProgram for AliasResolver {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Arc<ResolvedModule> {
-        let info = source_file_info(file);
-        let current_source_file = new_has_file_name(&info.file_name, &info.path);
-        self.get_resolved_module(&current_source_file, module_reference, mode)
+        self.get_resolved_module(&*source_file(file), module_reference, mode)
     }
 }

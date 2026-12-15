@@ -258,7 +258,7 @@ pub fn new_content_mapper_host(init: &SessionInit) -> Option<Rc<dyn contentmappe
 // Go: project/session.go:213 NewSession
 pub fn new_session(init: &SessionInit) -> Rc<Session> {
     // Not in Go: a process with a session is a language server or API
-    // process, which frees the file versions it publishes again
+    // process, which frees each later parse of a file
     // (`ast::free_file_versions`).
     crate::ast::set_editor_process();
     let snapshot_host = new_snapshot_host(init);

@@ -1362,7 +1362,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> { n.element_list().nodes().to_vec() },
+            &Node::elements,
             &is_spread_element,
             &|expr: Node| -> Node { factory.new_spread_element(expr) },
             &|elements: &[Node]| -> Node {
@@ -1394,12 +1394,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> {
-                if n.property_list().is_some() {
-                    return n.property_list().nodes().to_vec();
-                }
-                Vec::new()
-            },
+            &Node::properties,
             &is_spread_assignment,
             &|expr: Node| -> Node { factory.new_spread_assignment(expr) },
             &|elements: &[Node]| -> Node {
@@ -1421,7 +1416,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         node: Node,
         name: &str,
         is_in_const_context: bool,
-        get_children: &dyn Fn(Node) -> Vec<Node>,
+        get_children: &dyn Fn(Node) -> NodeSlice,
         is_spread: &dyn Fn(Node) -> bool,
         create_spread: &dyn Fn(Node) -> Node,
         make_node_of_kind: &dyn Fn(&[Node]) -> Node,
@@ -1433,8 +1428,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
         let statement = find_ancestor(node, is_statement);
 
-        let children = get_children(node);
-        for prop in children {
+        for prop in get_children(node) {
             if is_spread(prop) {
                 self.finalizes_variable_part(
                     name,
@@ -1678,8 +1672,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if (cutoff as usize) < node_type_args.len() {
                     // Trim trailing default type arguments
                     let factory = self.change_tracker.node_factory();
-                    let trimmed_args =
-                        factory.new_node_list(&node_type_args.to_vec()[..cutoff as usize]);
+                    let trimmed_args = factory.new_node_list(&node_type_args[..cutoff as usize]);
                     type_node = factory.update_type_reference_node(
                         type_node,
                         type_node.type_name(),
@@ -1991,14 +1984,13 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             let named_bindings = import_clause.named_bindings();
             if named_bindings.is_some() && is_named_imports(named_bindings) {
                 // Add to existing named imports
-                let existing_elements = named_bindings.element_list().nodes().to_vec();
                 let factory = self.change_tracker.node_factory();
                 let new_specifier = factory.new_import_specifier(
                     false,
                     Node::NIL,
                     factory.new_identifier(symbol_name),
                 );
-                let mut new_elements = existing_elements;
+                let mut new_elements = named_bindings.elements().to_vec();
                 new_elements.push(new_specifier);
                 let new_named_imports =
                     factory.new_named_imports(factory.new_node_list(&new_elements));

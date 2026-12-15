@@ -34,6 +34,7 @@ use crate::ls::autoimport::prelude::*;
 //   where only `FileName()` and `Path()` are read, and `file.root` where a
 //   node is needed.
 
+use crate::ast::SourceFile;
 use crate::core::go_wait_group_goroutine;
 use crate::flags_macros::go_enum;
 use crate::frontend::compiler;
@@ -42,7 +43,6 @@ use crate::frontend::core_ls_ext::{diff_maps_func, unordered_equal};
 use crate::frontend::module;
 use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
-use crate::ast::SourceFile;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
 use crate::frontend::vfs::Fs as _;
@@ -2445,7 +2445,7 @@ impl RegistryBuilder {
                     .host
                     .get_source_file(&realpath_file_name, &realpath_path);
                 if file.is_some() {
-                    bind_alias_resolver_source_file(self.host.get_current_directory(), file);
+                    crate::program::bind_file_outside_program(file);
                 }
                 root_files[i] = file;
             });
@@ -2467,17 +2467,15 @@ impl RegistryBuilder {
             self.base.to_path.clone(),
             Rc::new(move |source: &dyn HasFileName, module_name: &str| {
                 failed_targets.borrow_mut().insert(module_name.to_string());
-                let source_path = source.path();
-                let exists = failed_sources.borrow().contains_key(&source_path);
-                if !exists {
-                    failed_sources.borrow_mut().insert(
-                        source_path,
+                failed_sources
+                    .borrow_mut()
+                    .entry(source.path().clone())
+                    .or_insert_with(|| {
                         Rc::new(RefCell::new(FailedAmbientModuleLookupSource {
-                            file_name: source.file_name(),
+                            file_name: source.file_name().to_string(),
                             package_name: String::new(),
-                        })),
-                    );
-                }
+                        }))
+                    });
             }),
         );
 
@@ -2493,7 +2491,7 @@ impl RegistryBuilder {
                 return None;
             }
             let file_exports = extractor.extract_from_file(entrypoint);
-            let entrypoint_path = tspath::Path(source_file_info(entrypoint).path.clone());
+            let entrypoint_path = source_file_info(entrypoint).path().clone();
             let entrypoint_file_name = source_file_file_name(entrypoint).to_string();
             for name in &source_file_info(entrypoint).ambient_module_names {
                 result

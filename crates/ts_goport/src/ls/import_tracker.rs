@@ -207,8 +207,8 @@ fn get_direct_imports_map_cached<P: ProgramView>(
     source_files: &[Node],
     checker: &mut Checker,
 ) -> Rc<FxHashMap<SymbolId, Vec<Node>>> {
-    let all_program_files =
-        ctx.err().is_none() && source_files == program.source_file_roots().as_slice();
+    let program_files = program.get_source_files().iter().map(|file| file.root);
+    let all_program_files = ctx.err().is_none() && source_files.iter().copied().eq(program_files);
     if !all_program_files {
         return Rc::new(get_direct_imports_map(ctx, program, source_files, checker));
     }
@@ -241,15 +241,13 @@ fn get_direct_imports_map_cached<P: ProgramView>(
 
 // Go: ls/importTracker.go:101 forEachImport
 // Calls `action` for each import, re-export, or require() in a file
-// PORT: Go `sourceFile.Path()` is the installed program's path of the file
-// (`source_file_info(file).path`).
 pub fn for_each_import<P: ProgramView>(
     program: &P,
     source_file: Node,
     action: &mut dyn FnMut(Node, Node), /*importStatement, imported*/
 ) {
     let mut implicit_imports: Vec<Node> = Vec::new();
-    let source_file_path = tspath::Path(source_file_info(source_file).path.clone());
+    let source_file_path = source_file_info(source_file).path().clone();
     let jsx_specifier = program.jsx_runtime_import_specifier(&source_file_path);
     if jsx_specifier.is_some() {
         implicit_imports.push(jsx_specifier);

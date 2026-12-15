@@ -547,7 +547,7 @@ pub fn get_documentation_from_declaration(
             get_mapped_location,
             &mut b,
             c,
-            &jsdoc.comments().to_vec(),
+            &jsdoc.comments(),
             is_markdown,
         );
         if jsdoc.kind() == SyntaxKind::JsDoc && !comment_only {
@@ -586,7 +586,7 @@ pub fn get_documentation_from_declaration(
                         }
                         _ => {}
                     }
-                    let comments = tag.comments().to_vec();
+                    let comments = tag.comments();
                     if tag.kind() == SyntaxKind::JsDocUnknownTag
                         && tag.tag_name().text() == "example"
                     {

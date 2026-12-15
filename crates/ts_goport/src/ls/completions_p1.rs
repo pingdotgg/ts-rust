@@ -1779,7 +1779,7 @@ impl GetCompletionDataState<'_> {
         self.completion_kind = CompletionKind::OBJECT_PROPERTY_DECLARATION;
 
         let mut type_members: Vec<SymbolId> = Vec::new();
-        let mut existing_members: Vec<Node> = Vec::new();
+        let mut existing_members = NodeSlice::NIL;
 
         if object_like_container.kind() == SyntaxKind::ObjectLiteralExpression {
             let instantiated_type =
@@ -1814,7 +1814,7 @@ impl GetCompletionDataState<'_> {
                 object_like_container,
                 self.type_checker,
             );
-            existing_members = object_like_container.properties().to_vec();
+            existing_members = object_like_container.properties();
 
             if type_members.is_empty() {
                 // Edge case: If NumberIndexType exists
@@ -1887,13 +1887,13 @@ impl GetCompletionDataState<'_> {
                         type_members.push(property_symbol);
                     }
                 }
-                existing_members = object_like_container.elements().to_vec();
+                existing_members = object_like_container.elements();
             }
         }
 
         if !type_members.is_empty() {
             // Go: core.CheckEachDefined
-            for member in &existing_members {
+            for member in existing_members {
                 if member.is_nil() {
                     crate::core::go_panic(
                         "object like properties or elements should all be defined".to_string(),
@@ -2182,10 +2182,7 @@ impl GetCompletionDataState<'_> {
             return Ok(GlobalsSearch::CONTINUE);
         }
 
-        let mut elements: Vec<Node> = Vec::new();
-        if !import_attributes.attribute_list().is_nil() {
-            elements = import_attributes.attribute_list().nodes().to_vec();
-        }
+        let elements = import_attributes.attribute_list().nodes();
         // Go: core.Map, collections.NewSetFromItems
         let existing: FxHashSet<&'static str> =
             elements.iter().map(|el| el.name().text()).collect();
@@ -2361,7 +2358,7 @@ impl GetCompletionDataState<'_> {
             let filtered = filter_class_members_list(
                 self.type_checker,
                 &base_symbols,
-                &decl.members().to_vec(),
+                &decl.members(),
                 class_element_modifier_flags,
                 self.file,
                 self.position,
@@ -2417,7 +2414,7 @@ impl GetCompletionDataState<'_> {
         );
         let (filtered_symbols, spread_member_names) = filter_jsx_attributes(
             &properties,
-            &jsx_container.attributes().properties().to_vec(),
+            &jsx_container.attributes().properties(),
             self.file,
             self.position,
             self.type_checker,

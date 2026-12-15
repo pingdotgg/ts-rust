@@ -242,11 +242,10 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
 
     // Go: project/autoimport.go:164 Dispose
     // Dispose implements autoimport.RegistryCloneHost.
-    // PORT: Go derefs every key, and its GC frees the parses. Here a file
-    // that the clone parsed is kept for good anyway: the alias resolver
-    // publishes it (`program::publish_parsed_files`) and binds it. A
-    // released entry only makes the next clone parse, bind and keep the
-    // same file again. An idle warm that the next edit cancels
+    // PORT: Go derefs every key, and its GC frees the parses. Here the first
+    // parse of a path is kept for good (`ast/file_version.rs`), so a
+    // released entry only makes the next clone parse and bind the same file
+    // again. An idle warm that the next edit cancels
     // then kept about 870 node_modules files (about 155 MiB) per edit. So the
     // session keeps one reference per path, for the newest key, and a newer
     // key for the same path releases the older one. A later clone gets the
@@ -257,7 +256,7 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
         let mut kept = self.kept_files.borrow_mut();
         for key in self.files.take() {
             // For the same key, this releases the clone's extra reference.
-            if let Some(older) = kept.insert(key.path.clone(), key) {
+            if let Some(older) = kept.insert(key.options.path.clone(), key) {
                 self.parse_cache.deref(&older);
             }
         }

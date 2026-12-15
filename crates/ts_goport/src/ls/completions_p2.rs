@@ -79,7 +79,7 @@ impl LanguageService {
             && (context_token.kind() == SyntaxKind::CaseKeyword
                 || is_node_descendant_of(context_token, case_clause.expression()))
         {
-            let clauses = case_clause.parent().clauses().nodes().to_vec();
+            let clauses = case_clause.parent().clauses().nodes();
             let tracker = new_case_clause_tracker(type_checker, &clauses);
             literals = literals
                 .into_iter()
@@ -1427,10 +1427,10 @@ impl LanguageService {
                 return PresentMemberModifiers::default();
             }
 
-            let modifier_nodes = context_token.parent().modifier_nodes().to_vec();
+            let modifier_nodes = context_token.parent().modifier_nodes();
             if !modifier_nodes.is_empty() {
                 modifiers |= modifiers_to_flags(&modifier_nodes) & ModifierFlags::MODIFIER;
-                for &modifier in &modifier_nodes {
+                for modifier in modifier_nodes {
                     if is_decorator(modifier) {
                         decorators.push(modifier);
                     }
@@ -2932,19 +2932,14 @@ thread_local! {
 
     // Go: ls/completions.go:3851 allKeywordCompletions (sync.OnceValue)
     static ALL_KEYWORD_COMPLETIONS: Vec<lsproto::CompletionItem> = {
-        let first = SyntaxKind::FIRST_KEYWORD as u16;
-        let last = SyntaxKind::LAST_KEYWORD as u16;
-        let mut result = Vec::with_capacity((last - first + 1) as usize);
-        for i in first..=last {
-            let kind = SyntaxKind::try_from(i).expect("keyword kind");
-            result.push(lsproto::CompletionItem {
-                label: token_to_string(kind).to_string(),
+        (SyntaxKind::FIRST_KEYWORD.0..=SyntaxKind::LAST_KEYWORD.0)
+            .map(|kind| lsproto::CompletionItem {
+                label: token_to_string(SyntaxKind(kind)).to_string(),
                 kind: Some(lsproto::CompletionItemKind::KEYWORD),
                 sort_text: Some(SORT_TEXT_GLOBALS_OR_KEYWORDS.to_string()),
                 ..Default::default()
-            });
-        }
-        result
+            })
+            .collect()
     };
 }
 

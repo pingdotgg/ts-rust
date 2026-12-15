@@ -674,17 +674,14 @@ fn detect_named_import_organization_by_sort(
         return None;
     }
 
-    let mut named_imports_by_decl: Vec<Vec<Node>> =
-        Vec::with_capacity(import_decls_with_named.len());
-    for &imp in &import_decls_with_named {
-        let clause = imp.import_clause();
-        let named_imports = clause.named_bindings();
-        named_imports_by_decl.push(named_imports.elements().to_vec());
-    }
+    let named_imports_by_decl: Vec<NodeSlice> = import_decls_with_named
+        .iter()
+        .map(|imp| imp.import_clause().named_bindings().elements())
+        .collect();
 
     if !both_named_imports || types_to_test.is_empty() {
         let mut names_list: Vec<Vec<String>> = Vec::with_capacity(named_imports_by_decl.len());
-        for imports in &named_imports_by_decl {
+        for &imports in &named_imports_by_decl {
             let mut names: Vec<String> = Vec::with_capacity(imports.len());
             for imp in imports {
                 names.push(imp.name().text().to_string());
@@ -894,7 +891,7 @@ pub fn get_named_import_specifier_comparer_with_detection(
                 detect_from_decl.named_import_comparer,
             );
         } else if source_file.is_some() {
-            let all_imports = filter_import_declarations(&source_file.statements().to_vec());
+            let all_imports = filter_import_declarations(&source_file.statements());
             let detect_from_file = detect_named_import_organization_by_sort(
                 &all_imports,
                 &comparers_to_test,

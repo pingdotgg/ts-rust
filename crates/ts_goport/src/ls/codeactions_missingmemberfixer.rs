@@ -677,9 +677,8 @@ impl<'a> MissingMemberFixer<'a> {
                 question_token = factory.new_token(SyntaxKind::QuestionToken);
             }
 
-            // PORT: Go appends to `parameters.Nodes` in place. A `NodeList`
-            // handle is fixed once made, so a new list with the same nodes
-            // replaces it. The list is not attached to any node yet.
+            // PORT: Go appends to `parameters.Nodes` in place. Here a new list
+            // replaces it: no node has the list yet.
             let mut parameter_nodes = parameters.nodes().to_vec();
             parameter_nodes.push(
                 factory.new_parameter_declaration(
@@ -795,14 +794,15 @@ impl<'a> MissingMemberFixer<'a> {
             return imported_type_node;
         }
 
-        let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-        // PORT: Go map order is random. This walks the builder's
-        // `FxHashMap` in its own order; the import adder sorts its edits.
-        for &symbol in id_to_symbol.values() {
-            if symbol.is_nil() || seen.contains(&symbol) {
-                continue;
-            }
-            seen.insert(symbol);
+        // Go walks its map in random order. Here the order is fixed.
+        let mut symbols: Vec<SymbolId> = id_to_symbol
+            .values()
+            .copied()
+            .filter(|symbol| symbol.is_some())
+            .collect();
+        self.type_checker.sort_symbols(&mut symbols);
+        symbols.dedup();
+        for symbol in symbols {
             let export_symbol = Self::get_exported_symbol(self.type_checker, symbol);
             if export_symbol.is_nil() {
                 continue;

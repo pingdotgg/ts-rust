@@ -15,7 +15,6 @@ use crate::ls::prelude::*;
 // - Go `slices.SortFunc` is `gostd::slices::sort_func` (Go pdqsort);
 //   `slices.SortStableFunc` is `gostd::slices::sort_stable_func`.
 
-use crate::astdata::NodeData;
 use crate::frontend::scanner::{Scanner, new_scanner};
 use crate::frontend::stringutil_ls;
 
@@ -45,8 +44,7 @@ impl LanguageService {
         let should_combine = should_sort;
         let should_remove = *kind == lsproto::CodeActionKind::SOURCE_REMOVE_UNUSED_IMPORTS_TS
             || *kind == lsproto::CodeActionKind::SOURCE_ORGANIZE_IMPORTS_TS;
-        let top_level_import_decls =
-            lsutil::filter_import_declarations(&source_file.statements().to_vec());
+        let top_level_import_decls = lsutil::filter_import_declarations(&source_file.statements());
         let top_level_import_group_decls =
             group_by_newline_contiguous(source_file, &top_level_import_decls);
 
@@ -135,7 +133,7 @@ impl LanguageService {
             let module_body = ambient_module.body();
 
             let ambient_module_import_decls =
-                lsutil::filter_import_declarations(&module_body.statements().to_vec());
+                lsutil::filter_import_declarations(&module_body.statements());
             let ambient_module_import_group_decls =
                 group_by_newline_contiguous(source_file, &ambient_module_import_decls);
 
@@ -403,7 +401,7 @@ fn remove_unused_imports(
                 SyntaxKind::NamedImports => {
                     let named_imports = named_bindings;
                     let original_bindings = named_bindings;
-                    let elements = named_imports.elements().to_vec();
+                    let elements = named_imports.elements();
                     let new_elements = filter_used_import_specifiers(
                         &elements,
                         type_checker,
@@ -497,7 +495,7 @@ fn has_module_declaration_matching_specifier(source_file: Node, module_specifier
     }
     let module_specifier_text = module_specifier.text();
 
-    for &module_name in &source_file_info(source_file).module_augmentations {
+    for module_name in source_file_info(source_file).module_augmentations {
         if is_string_literal(module_name) && module_name.text() == module_specifier_text {
             return true;
         }
@@ -985,7 +983,7 @@ fn get_new_import_specifiers(named_imports: &[Node], factory: &NodeFactory) -> V
 
 // Go: ls/organizeimports.go:746 tryGetNamedBindingElements
 // PORT: a Go nil slice is `None`.
-fn try_get_named_binding_elements(named_import: Node) -> Option<Vec<Node>> {
+fn try_get_named_binding_elements(named_import: Node) -> Option<NodeSlice> {
     if named_import.kind() != SyntaxKind::ImportDeclaration {
         return None;
     }
@@ -999,8 +997,7 @@ fn try_get_named_binding_elements(named_import: Node) -> Option<Vec<Node>> {
     let named_bindings = clause.named_bindings();
 
     if named_bindings.is_some() && named_bindings.kind() == SyntaxKind::NamedImports {
-        let named_imports_node = named_bindings;
-        return Some(named_imports_node.elements().to_vec());
+        return Some(named_bindings.elements());
     }
 
     None
@@ -1009,7 +1006,7 @@ fn try_get_named_binding_elements(named_import: Node) -> Option<Vec<Node>> {
 // Go: ls/organizeimports.go:767 getTopLevelExportGroups
 fn get_top_level_export_groups(source_file: Node) -> Vec<Vec<Node>> {
     let mut top_level_export_groups: Vec<Vec<Node>> = Vec::new();
-    let statements = source_file.statements().to_vec();
+    let statements = source_file.statements();
     let statements_len = statements.len();
 
     let mut i = 0;
@@ -1269,30 +1266,29 @@ fn get_categorized_exports(export_group: &[Node]) -> CategorizedExports {
 /// Go `node.Text()` of an import attribute value or an export module
 /// specifier. The parser allows any expression there, and Go panics for a
 /// kind with no text, so the request answers Go's InternalError.
-// PORT: `Node::text` gives "" for such a kind (node.rs PORT rule). Go's
-// text is `%T` of the node data, whose type name is the data schema name.
+// PORT: `Node::text` gives "" for such a kind. Go's text is `%T` of the node
+// data.
 fn go_node_text(node: Node) -> &'static str {
-    let unhandled = crate::ast::with_ast_data(node, |d| match d {
-        NodeData::Identifier(_)
-        | NodeData::PrivateIdentifier(_)
-        | NodeData::StringLiteral(_)
-        | NodeData::NumericLiteral(_)
-        | NodeData::BigIntLiteral(_)
-        | NodeData::MetaProperty(_)
-        | NodeData::NoSubstitutionTemplateLiteral(_)
-        | NodeData::TemplateHead(_)
-        | NodeData::TemplateMiddle(_)
-        | NodeData::TemplateTail(_)
-        | NodeData::JsxNamespacedName(_)
-        | NodeData::RegularExpressionLiteral(_)
-        | NodeData::JsDocText(_)
-        | NodeData::JsDocLink(_)
-        | NodeData::JsDocLinkCode(_)
-        | NodeData::JsDocLinkPlain(_) => None,
-        other => Some(other.schema_name()),
-    });
-    if let Some(data) = unhandled {
-        crate::core::go_panic(format!("Unhandled case in Node.Text: *ast.{data}"));
+    match node.kind() {
+        SyntaxKind::Identifier
+        | SyntaxKind::PrivateIdentifier
+        | SyntaxKind::StringLiteral
+        | SyntaxKind::NumericLiteral
+        | SyntaxKind::BigIntLiteral
+        | SyntaxKind::MetaProperty
+        | SyntaxKind::NoSubstitutionTemplateLiteral
+        | SyntaxKind::TemplateHead
+        | SyntaxKind::TemplateMiddle
+        | SyntaxKind::TemplateTail
+        | SyntaxKind::JsxNamespacedName
+        | SyntaxKind::RegularExpressionLiteral
+        | SyntaxKind::JsDocText
+        | SyntaxKind::JsDocLink
+        | SyntaxKind::JsDocLinkCode
+        | SyntaxKind::JsDocLinkPlain => node.text(),
+        kind => crate::core::go_panic(format!(
+            "Unhandled case in Node.Text: *ast.{}",
+            crate::ast::go_data_name(kind)
+        )),
     }
-    node.text()
 }
