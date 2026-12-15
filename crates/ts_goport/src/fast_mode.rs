@@ -11,15 +11,14 @@
 //!   at once);
 //! - lazy member tables (`GOPORT_LAZY_MEMBERS`, `checker/lazy_members.rs`);
 //! - the fast name order of `some_property_reduces_to_never`
-//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
-//! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
+//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`).
 //!
 //! `GOPORT_FAST_SPLIT=cost` (an experiment, off by default) replaces Go's
 //! split with `cost_split`.
 //!
-//! Each part also has its own switch: `GOPORT_LAZY_MEMBERS=0`,
-//! `GOPORT_FAST_NEVER_ORDER=0` and `GOPORT_FAST_ARENAS=0` turn that part off
-//! in fast mode, and `=1` turns the first two on without it.
+//! The last two parts also have their own switch: `GOPORT_LAZY_MEMBERS=0` and
+//! `GOPORT_FAST_NEVER_ORDER=0` turn that part off in fast mode, and `=1` turns
+//! it on without fast mode.
 //!
 //! Fast mode is deterministic: each file goes to the checker of Go's split
 //! for the chosen count (or of the cost split with `GOPORT_FAST_SPLIT=cost`,
@@ -172,12 +171,6 @@ pub fn part(name: &str) -> bool {
 pub fn steal() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| enabled() && std::env::var("GOPORT_FAST_STEAL").as_deref() == Ok("1"))
-}
-
-/// One jemalloc arena per checker (`GOPORT_FAST_ARENAS`). Read once.
-pub fn own_arenas() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && part("GOPORT_FAST_ARENAS"))
 }
 
 /// The checker count of fast mode for a program with `source_files` files

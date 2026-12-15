@@ -216,7 +216,7 @@ Run it on zbook:
 
 - for every integration candidate, before it merges
 - for every change to `crates/ts_goport/src/{ls,lsp,project,api}/`, `program.rs` or the allocator
-  (jemalloc features, `set_malloc_tunables` in `src/bin/tsgo.rs`)
+  (`parts/goport_cell/src/alloc.rs`)
 
 ```
 flock /tmp/goport-lsguard.lock scripts/goport/ls_edit_bench.py \
@@ -327,7 +327,7 @@ Root decision of 2026-10-11 (state note `tbxperf0-result-2026-10-11`; data in `t
   4; cup2: 3) perf runs under `sudo -n` and the binary under `setpriv` as the user.
 - Env: tsgo runs under `env -i` on every host, so sudo's env reset does not change what it sees. It gets HOME,
   `PATH=/usr/local/bin:/usr/bin:/bin`, `LC_ALL=C`, `GOPORT_LAUNCH=0` and the caller's `GOPORT_*` (not
-  `GOPORT_PIN*`), `_RJEM_MALLOC_CONF`, `MALLOC_*`, `GLIBC_TUNABLES`, `GOMAXPROCS`, `GOGC`, `GOMEMLIMIT` and
+  `GOPORT_PIN*`), `GOMAXPROCS`, `GOGC`, `GOMEMLIMIT` and
   `GODEBUG`. `perf.sh env` prints the ones set. host.txt records them on its `env` line (`none` when no one is
   set), and `compare` refuses two runs with a different env. `testbox.sh perf` passes them on to the testbox.
   For an A/B of a variable (for example `GOPORT_LIB_SNAPSHOT=0`), put both sides in one run: one side is a
@@ -457,13 +457,9 @@ scripts/goport/testbox.sh stop                                  # or release (se
   checkout's np-suite dir, and `perf` in the main checkout's perf dir. None replaces an existing dir.
 - `np-suite --bins <dir>` pushes `<dir>/tsgo` (checked against `<dir>/bins.sha256`) and runs on it, so
   meta.txt names its zbook path and sha256; another sha256 there is an error. Revision evidence uses it with
-  the candidate's release bins. Without `--bins` the step builds a stable release tsgo on the testbox, and
-  that build is not always byte-equal to another build of the same commit: jemalloc's configure takes
-  `LG_VADDR` from the build CPU's virtual address bits (cpuid). The perf host records show two testbox CPU
-  models: cpu family 26 model 68 (48 bits) and model 2 (EPYC Turin). On 2026-10-24 the npint98w build of
-  c428ad2d2 gave tsgo `6a4e7a3a7784`, the side build `54433ccd1aa8`; a rebuild with
-  `JEMALLOC_SYS_WITH_LG_VADDR=57` gives `6a4e7a3a7784` (npbuild1). `testbox-build.log` starts with the tree,
-  rustc and CPU, and `--expect <sha256>` warns when the built tsgo differs.
+  the candidate's release bins. Without `--bins` the step builds a stable release tsgo on the testbox.
+  `testbox-build.log` starts with the tree, rustc and CPU, and `--expect <sha256>` warns when the built
+  tsgo differs.
 - `perf`: pushes the bins to their zbook paths, runs `perf.sh --mode both` (3 rounds; `--mode` and `--rounds`
   pass through, and so do `-- <tsgo arg>...` and the variables of `perf.sh env`) and fetches the label dir. Without a saved testbox it warms one up
   (`TESTBOX_IDLE` 30) and stops it at the end. Read the instructions and the RSS: wall is not valid there.

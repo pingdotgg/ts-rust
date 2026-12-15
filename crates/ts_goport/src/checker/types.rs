@@ -538,8 +538,8 @@ pub const LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetMap =
 // doubles up to `ARENA_CHUNK_STEP` entries, then grows in steps of as many
 // until it is full. A first chunk made at full size was mostly allocated but
 // never written in a small program (query: about 5,300 of 8,192 `Type` slots
-// in each checker), and jemalloc gives the heap huge pages, which make such
-// memory resident. Later chunks are made at full size: a program that fills
+// in each checker), and the heap can have huge pages, which make such memory
+// resident. Later chunks are made at full size: a program that fills
 // the first chunk is large, and growing each chunk too cost about 1.5% of
 // check time on hono, zod and effect (rss2 grid: copies and page faults).
 pub struct ChunkedArena<T> {

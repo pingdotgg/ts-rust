@@ -33,11 +33,8 @@ use ts_goport::scanner_util::go_string_bytes;
 
 const UNPORTED_PREFIX: &str = "unported Go code";
 
-/// The opt-in `jemalloc` feature makes jemalloc the global allocator
-/// (see `goport.rs` `set_malloc_tunables`).
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
     let args: Vec<String> = ts_goport::frontend::vfs::os_args();
