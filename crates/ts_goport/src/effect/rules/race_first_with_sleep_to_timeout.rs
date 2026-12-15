@@ -1,138 +1,54 @@
-//! Port of Effect-TS/tsgo `internal/rules/race_first_with_sleep_to_timeout.go`.
+// Go: internal/rules/race_first_with_sleep_to_timeout.go
 
 use super::prelude::*;
 
-
-/// RaceFirstWithSleepToTimeout suggests timeoutOrElse when one side of an
-/// Effect first-completion race is a hand-rolled timer arm.
-// Go: rules/race_first_with_sleep_to_timeout.go RaceFirstWithSleepToTimeout
 pub static RACE_FIRST_WITH_SLEEP_TO_TIMEOUT: Rule = Rule {
     name: "raceFirstWithSleepToTimeout",
     default_severity: Severity::Suggestion,
     codes: &[377121],
-    only: None,
-    check: Check::File(run_race_first_with_sleep_to_timeout),
+    only: Some(EffectMajorVersion::V4),
+    check: Check::Steps(|ctx, step| {
+        let sides = if ctx.tp.is_effect_api(step.callee(), member!("raceFirst")) {
+            if step.args().len() != 1 {
+                return;
+            }
+            let before = &step.flow().transformations()[..step.index() as usize];
+            [is_timer(ctx.tp, before), is_timer_at(ctx.tp, step.args().at(0))]
+        } else if ctx.tp.is_effect_api(step.callee(), member!("raceAllFirst")) {
+            let both = skip_parentheses(step.flow().subject_node());
+            if both.kind() != SyntaxKind::ArrayLiteralExpression || both.elements().len() != 2 {
+                return;
+            }
+            [is_timer_at(ctx.tp, both.elements().at(0)), is_timer_at(ctx.tp, both.elements().at(1))]
+        } else {
+            return;
+        };
+        if sides[0] != sides[1] {
+            ctx.report_node(step.callee(), diag::This_Effect_first_completion_race_has_exactly_one_sleep_or_delay_based_timer_arm_Effect_timeoutOrElse_expresses_the_timeout_and_fallback_directly_effect_raceFirstWithSleepToTimeout, &[]);
+        }
+    }),
 };
 
-fn run_race_first_with_sleep_to_timeout(ctx: &mut RuleContext<'_, '_>) {
-    for m in analyze_race_first_with_sleep_to_timeout(ctx.tp, ctx.source_file) {
-        ctx.report(m.location, diag::This_Effect_first_completion_race_has_exactly_one_sleep_or_delay_based_timer_arm_Effect_timeoutOrElse_expresses_the_timeout_and_fallback_directly_effect_raceFirstWithSleepToTimeout, &[]);
-    }
+fn is_timer_at(tp: &mut TypeParser<'_>, node: Node) -> bool {
+    let flow = tp.longest_piping_flow_at(node, true);
+    flow.is_some_and(|flow| is_timer(tp, &flow.transformations()))
 }
 
-// Go: rules/race_first_with_sleep_to_timeout.go RaceFirstWithSleepToTimeoutMatch
-#[derive(Clone, Debug)]
-pub struct RaceFirstWithSleepToTimeoutMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-}
-
-/// AnalyzeRaceFirstWithSleepToTimeout finds Effect.raceFirst calls, and
-/// two-element literal Effect.raceAllFirst calls, with exactly one timer arm.
-// PORT: Go also returns nil for a nil `tp` or checker; the port has neither.
-// Go: rules/race_first_with_sleep_to_timeout.go AnalyzeRaceFirstWithSleepToTimeout
-pub fn analyze_race_first_with_sleep_to_timeout(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<RaceFirstWithSleepToTimeoutMatch> {
-    if sf.is_nil() || tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
-    }
-
-    let mut matches: Vec<RaceFirstWithSleepToTimeoutMatch> = Vec::new();
-    let flows = tp.piping_flows(sf, true);
-    for flow in flows {
-        for i in 0..flow.transformations().len() {
-            let transformation = flow.transformations()[i];
-            if transformation.callee().is_nil() {
-                continue;
-            }
-
-            let left;
-            let right;
-            if tp
-                .is_effect_api(transformation.callee(), member!("raceFirst"))
-            {
-                // An onWinner option has observable behavior that timeoutOrElse
-                // cannot carry over, so only match the two-arm form.
-                if transformation.args().len() != 1 {
-                    continue;
-                }
-                left = Some(flow.copy_prefix(&tp.checker.heap, i));
-                right = tp.longest_piping_flow_at(transformation.args()[0], true);
-            } else if tp.is_effect_api(
-                transformation.callee(),
-                member!("raceAllFirst"),
-            ) {
-                if flow.subject_node().is_nil() {
-                    continue;
-                }
-                let array = skip_parentheses(flow.subject_node());
-                if array.is_nil()
-                    || array.kind() != SyntaxKind::ArrayLiteralExpression
-                    || array.elements().len() != 2
-                {
-                    continue;
-                }
-                left = tp.longest_piping_flow_at(array.elements().at(0), true);
-                right = tp.longest_piping_flow_at(array.elements().at(1), true);
-            } else {
-                continue;
-            }
-
-            if is_race_first_timer_flow(tp, left)
-                == is_race_first_timer_flow(tp, right)
-            {
-                continue;
-            }
-            matches.push(RaceFirstWithSleepToTimeoutMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, transformation.callee()),
-            });
-        }
-    }
-    matches
-}
-
-// Go: rules/race_first_with_sleep_to_timeout.go isRaceFirstTimerFlow
-fn is_race_first_timer_flow(tp: &mut TypeParser<'_>, flow: Option<PipingFlow>) -> bool {
-    let Some(flow) = flow else {
-        return false;
-    };
-    if flow.transformations().is_empty() {
-        return false;
-    }
-
-    for i in 0..flow.transformations().len() {
-        let transformation = flow.transformations()[i];
-        if transformation.callee().is_nil() {
-            continue;
-        }
-        if tp.is_effect_api(transformation.callee(), member!("sleep")) {
-            return i == 0 && timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
-        }
-        if tp.is_effect_api(transformation.callee(), member!("delay")) {
-            return timer_trailing_transformations(tp, &flow.transformations()[i + 1..]);
+/// The steps wait and then only change the result.
+fn is_timer(tp: &mut TypeParser<'_>, steps: &[Step]) -> bool {
+    static CHANGES: [ExportMember; 4] = [
+        ExportMember::new("flatMap"),
+        ExportMember::new("andThen"),
+        ExportMember::new("as"),
+        ExportMember::new("map"),
+    ];
+    for (i, step) in steps.iter().enumerate() {
+        let is_sleep = tp.is_effect_api(step.callee(), member!("sleep"));
+        if is_sleep || tp.is_effect_api(step.callee(), member!("delay")) {
+            let mut after = steps[i + 1..].iter();
+            return (i == 0 || !is_sleep)
+                && after.all(|step| tp.is_one_of_effect(step.callee(), &CHANGES));
         }
     }
     false
-}
-
-// Go: rules/race_first_with_sleep_to_timeout.go timerTrailingTransformations
-fn timer_trailing_transformations(
-    tp: &mut TypeParser<'_>,
-    transformations: &[Step],
-) -> bool {
-    for t in transformations {
-        let callee = t.callee();
-        if callee.is_nil()
-            || !tp.is_effect_api(callee, member!("flatMap"))
-                && !tp.is_effect_api(callee, member!("andThen"))
-                && !tp.is_effect_api(callee, member!("as"))
-                && !tp.is_effect_api(callee, member!("map"))
-        {
-            return false;
-        }
-    }
-    true
 }

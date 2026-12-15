@@ -24,7 +24,6 @@ mod effect_fn;
 mod effect_fn_opportunity;
 mod effect_gen;
 mod effect_types;
-mod expected_and_real_type;
 mod expression_stability;
 mod function_node;
 mod get_type_at_location;
@@ -62,7 +61,6 @@ pub use effect_context::*;
 pub use effect_fn::*;
 pub use effect_fn_opportunity::*;
 pub use effect_gen::*;
-pub use expected_and_real_type::*;
 pub use expression_stability::*;
 pub use function_node::*;
 pub use get_type_at_location::*;
@@ -138,7 +136,6 @@ pub struct EffectLinks {
     pub detect_effect_version_value: EffectMajorVersion,
     pub package_json_for_source_file: FxHashMap<Node, Option<PackageJsonRef>>,
     pub effect_context_analyzed: FxHashMap<Node, bool>,
-    pub expected_and_real_types: FxHashMap<Node, Rc<Vec<ExpectedAndRealType>>>,
     /// Go `PipingFlowsWithEffectFn` and `PipingFlowsWithoutEffectFn`.
     pub piping_flows: FxHashMap<(Node, bool), List<PipingFlow>>,
 }

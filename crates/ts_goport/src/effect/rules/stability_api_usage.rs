@@ -73,7 +73,7 @@ fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) 
     // order.
     ctx.tp
         .node_order(sf)
-        .walk_preorder(|n| visit(ctx, &mut allow, wanted, n));
+        .walk_preorder(&mut |n| visit(ctx, &mut allow, wanted, n));
 }
 
 /// The body of Go's recursive `walk` closure, for one node.

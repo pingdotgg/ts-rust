@@ -1,146 +1,38 @@
-//! Port of Effect-TS/tsgo `internal/rules/schema_struct_with_tag.go`.
+// Go: internal/rules/schema_struct_with_tag.go
 
 use super::prelude::*;
 
-
-/// SchemaStructWithTag detects Schema.Struct(...) calls where the argument
-/// contains a _tag property assigned to Schema.Literal("someString"), and
-/// suggests using Schema.TaggedStruct instead.
-// Go: rules/schema_struct_with_tag.go SchemaStructWithTag
 pub static SCHEMA_STRUCT_WITH_TAG: Rule = Rule {
     name: "schemaStructWithTag",
     default_severity: Severity::Suggestion,
     codes: &[377036],
     only: None,
-    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, node| {
-        if let Some(m) = analyze_schema_struct_with_tag(ctx.tp, ctx.source_file, node) {
-        ctx.report_node(m.at, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
-    }
+    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, call| {
+        if tag_of_struct(ctx.tp, call).is_some() {
+            ctx.report_node(call, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
+        }
     }),
 };
 
-
-/// SchemaStructWithTagMatch holds the AST nodes needed by both the diagnostic rule
-/// and the quick-fix for the schemaStructWithTag pattern.
-// Go: rules/schema_struct_with_tag.go SchemaStructWithTagMatch
-#[derive(Clone, Debug, Default)]
-pub struct SchemaStructWithTagMatch {
-    /// Where the rule reports it.
-    pub at: Node,
-    /// The full Schema.Struct(...) call expression
-    pub call_node: Node,
-    /// The string value extracted from Schema.Literal("...")
-    pub tag_value: &'static str,
-    /// All property assignment nodes in the object literal except _tag
-    pub other_properties: Vec<Node>,
-    /// The expression node for the Schema part of Schema.Struct
-    pub schema_expr: Node,
-}
-
-/// AnalyzeSchemaStructWithTag finds all Schema.Struct({ _tag: Schema.Literal("..."), ... })
-/// call expressions and returns match structs for each.
-// Go: rules/schema_struct_with_tag.go AnalyzeSchemaStructWithTag
-pub fn analyze_schema_struct_with_tag(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> Option<SchemaStructWithTagMatch> {
-
-            if let (m, true) = analyze_schema_struct_with_tag_node(tp, sf, node) {
-                return Some(m);
-            }
-    None
-}
-
-/// analyzeSchemaStructWithTagNode checks a call expression for Schema.Struct({ _tag: Schema.Literal("...") }).
-// Go: rules/schema_struct_with_tag.go analyzeSchemaStructWithTagNode
-fn analyze_schema_struct_with_tag_node(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-    node: Node,
-) -> (SchemaStructWithTagMatch, bool) {
-    if node.kind() != SyntaxKind::CallExpression {
-        return (SchemaStructWithTagMatch::default(), false);
+/// The property `_tag: Schema.Literal("Tag")` in `Schema.Struct({ .. })`.
+pub fn tag_of_struct(tp: &mut TypeParser<'_>, call: Node) -> Node {
+    let fields = call.arguments().at(0);
+    if fields.kind() != SyntaxKind::ObjectLiteralExpression
+        || call.arguments().len() != 1
+        || !tp.is_schema_api(call.expression(), member!("Struct"))
+    {
+        return Node::NIL;
     }
-
-    // Check if this is Schema.Struct
-    if !tp.is_schema_api(node.expression(), member!("Struct")) {
-        return (SchemaStructWithTagMatch::default(), false);
-    }
-
-    // Must have exactly 1 argument
-    if node.argument_list().is_nil() || node.arguments().len() != 1 {
-        return (SchemaStructWithTagMatch::default(), false);
-    }
-
-    let arg = node.arguments().at(0);
-    if arg.is_nil() || arg.kind() != SyntaxKind::ObjectLiteralExpression {
-        return (SchemaStructWithTagMatch::default(), false);
-    }
-
-    if arg.is_nil() || arg.property_list().is_nil() {
-        return (SchemaStructWithTagMatch::default(), false);
-    }
-
-    // Look for a _tag property assignment
-    for prop in arg.properties() {
-        if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
-            continue;
-        }
-        if prop.is_nil() || prop.name().is_nil() {
-            continue;
-        }
-        if prop.name().kind() != SyntaxKind::Identifier || get_text_of_node(prop.name()) != "_tag" {
-            continue;
-        }
-
-        // Found _tag property — check if its initializer is Schema.Literal("...")
-        let init = prop.initializer();
-        if init.is_nil() || init.kind() != SyntaxKind::CallExpression {
-            return (SchemaStructWithTagMatch::default(), false);
-        }
-
-        if !tp.is_schema_api(init.expression(), member!("Literal"))
-        {
-            return (SchemaStructWithTagMatch::default(), false);
-        }
-
-        // Schema.Literal must have exactly 1 argument that is a string literal
-        if init.argument_list().is_nil() || init.arguments().len() != 1 {
-            return (SchemaStructWithTagMatch::default(), false);
-        }
-        if init.arguments().at(0).kind() != SyntaxKind::StringLiteral {
-            return (SchemaStructWithTagMatch::default(), false);
-        }
-
-        let tag_value = init.arguments().at(0).text().to_string();
-
-        // Collect all properties except _tag
-        let mut other_props: Vec<Node> = Vec::new();
-        for p in arg.properties() {
-            if p == prop {
-                continue;
-            }
-            other_props.push(p);
-        }
-
-        // Extract the Schema expression from Schema.Struct (the left side of the property access)
-        let mut schema_expr = Node::NIL;
-        if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
-            schema_expr = node.expression().expression();
-        }
-
-        return (
-            SchemaStructWithTagMatch {
-                at: node,
-                call_node: node,
-                tag_value: tp.text(&tag_value),
-                other_properties: other_props,
-                schema_expr,
-            },
-            true,
-        );
-    }
-
-    (SchemaStructWithTagMatch::default(), false)
+    let tag = fields.properties().into_iter().find(|field| {
+        field.kind() == SyntaxKind::PropertyAssignment
+            && field.name().kind() == SyntaxKind::Identifier
+            && get_text_of_node(field.name()) == "_tag"
+    });
+    let tag = tag.unwrap_or_default();
+    let literal = tag.initializer();
+    let is_text = literal.kind() == SyntaxKind::CallExpression
+        && literal.arguments().len() == 1
+        && literal.arguments().at(0).kind() == SyntaxKind::StringLiteral
+        && tp.is_schema_api(literal.expression(), member!("Literal"));
+    if is_text { tag } else { Node::NIL }
 }

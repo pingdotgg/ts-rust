@@ -1,71 +1,29 @@
-//! Port of Effect-TS/tsgo `internal/rules/global_error_in_effect_failure.go`.
+// Go: internal/rules/global_error_in_effect_failure.go
 
 use super::prelude::*;
 
-
-/// GlobalErrorInEffectFailure detects when `new Error(...)` expressions appear inside an Effect
-/// context where the failure channel (E type parameter) contains the global Error type.
 pub static GLOBAL_ERROR_IN_EFFECT_FAILURE: Rule = Rule {
     name: "globalErrorInEffectFailure",
     default_severity: Severity::Warning,
     codes: &[377023],
     only: None,
-    check: Check::File(run_global_error_in_effect_failure),
+    check: Check::Nodes(&[SyntaxKind::NewExpression], |ctx, new| {
+        let t = ctx.tp.get_type_at_location(new);
+        if t.is_nil() || !ctx.tp.is_of_kind(t, EffectKind::Error) {
+            return;
+        }
+        // The first Effect around the error has it as its failure.
+        let mut node = new.parent();
+        while node.is_some() {
+            let t = ctx.tp.get_type_at_location(node);
+            if let Some(effect) = ctx.tp.effect_type(t) {
+                let mut errors = ctx.tp.unroll_union_members(effect.e).into_iter();
+                if errors.any(|error| ctx.tp.is_of_kind(error, EffectKind::Error)) {
+                    ctx.report_node(new, diag::Global_Error_loses_type_safety_as_untagged_errors_merge_together_in_the_Effect_failure_channel_Consider_using_a_tagged_error_and_optionally_wrapping_the_original_in_a_cause_property_effect_globalErrorInEffectFailure, &[]);
+                }
+                return;
+            }
+            node = node.parent();
+        }
+    }),
 };
-
-fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) {
-    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-            check_global_error_in_effect_failure(ctx, n);
-        }
-
-    let sf = ctx.source_file;
-    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::NewExpression]) {
-        visit(ctx, n);
-    }
-}
-
-/// checkGlobalErrorInEffectFailure checks a single new expression for the global-error-in-failure pattern.
-fn check_global_error_in_effect_failure(
-    ctx: &mut RuleContext<'_, '_>,
-    node: Node,
-) {
-    // Get the type of the new expression
-    let new_expr_type = ctx.tp.get_type_at_location(node);
-    if new_expr_type.is_nil() {
-        return;
-    }
-
-    // Skip if not a global Error type
-    if !ctx.tp.is_of_kind(new_expr_type, EffectKind::Error) {
-        return;
-    }
-
-    // Walk up the parent chain to find an enclosing Effect type
-    let tp = &mut *ctx.tp;
-    let ancestor = find_ancestor_or_quit(node.parent(), |current| {
-        let current_type = tp.get_type_at_location(current);
-        if current_type.is_nil() {
-            return FindAncestorResult::FIND_ANCESTOR_FALSE;
-        }
-
-        let Some(effect_type) = tp.effect_type(current_type) else {
-            return FindAncestorResult::FIND_ANCESTOR_FALSE;
-        };
-
-        // Found an Effect type — check if the failure channel contains global Error
-        if tp
-            .unroll_union_members(effect_type.e)
-            .into_iter()
-            .any(|member| tp.is_of_kind(member, EffectKind::Error))
-        {
-            return FindAncestorResult::FIND_ANCESTOR_TRUE;
-        }
-
-        // Effect type found but failure channel doesn't contain global Error — stop searching
-        FindAncestorResult::FIND_ANCESTOR_QUIT
-    });
-
-    if ancestor.is_some() {
-        ctx.report_node(node, diag::Global_Error_loses_type_safety_as_untagged_errors_merge_together_in_the_Effect_failure_channel_Consider_using_a_tagged_error_and_optionally_wrapping_the_original_in_a_cause_property_effect_globalErrorInEffectFailure, &[]); return;
-    }
-}

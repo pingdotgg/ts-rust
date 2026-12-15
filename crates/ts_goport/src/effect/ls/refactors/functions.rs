@@ -179,23 +179,6 @@ pub fn declare(f: &NodeFactory, function: Node, value: Node, skipped: &[SyntaxKi
     f.new_variable_statement(modifiers, variables)
 }
 
-/// New modifiers of the same kinds.
-pub fn modifiers(f: &NodeFactory, old: ModifierList, skipped: &[SyntaxKind]) -> ModifierList {
-    if old.is_nil() {
-        return ModifierList::NIL;
-    }
-    let kinds = old.nodes().into_iter().map(|modifier| modifier.kind());
-    let new = kinds
-        .filter(|kind| !skipped.contains(kind))
-        .map(|kind| f.new_modifier(kind));
-    let new: Vec<Node> = new.collect();
-    if new.is_empty() {
-        ModifierList::NIL
-    } else {
-        f.new_modifier_list(&new)
-    }
-}
-
 /// Go `cloneNodeList` (in its `refactor` package).
 pub fn clone_list(f: &NodeFactory, list: NodeList) -> NodeList {
     if list.is_nil() {

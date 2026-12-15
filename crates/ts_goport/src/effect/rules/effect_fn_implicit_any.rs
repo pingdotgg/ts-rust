@@ -1,127 +1,39 @@
-//! Port of Effect-TS/tsgo `internal/rules/effect_fn_implicit_any.go`.
+// Go: internal/rules/effect_fn_implicit_any.go
 
 use super::prelude::*;
 
-
-/// EffectFnImplicitAny mirrors TypeScript's noImplicitAny behavior for
-/// Effect.fn-family callbacks, which are otherwise
-/// contextually typed by the helper's internal any[] fallback.
 pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
     name: "effectFnImplicitAny",
     default_severity: Severity::Error,
     codes: &[377062],
     only: None,
-    check: Check::File(run_effect_fn_implicit_any),
+    check: Check::Nodes(&[SyntaxKind::CallExpression], |ctx, call| {
+        let options = ctx.program.options;
+        if !options.get_strict_option_value(options.no_implicit_any) {
+            return;
+        }
+        let Some(found) = ctx.tp.effect_fn_call(call) else {
+            return;
+        };
+        if is_callback_expected(ctx.tp, found.call) {
+            return;
+        }
+        for parameter in found.function_node.parameters() {
+            if parameter.type_().is_some() || parameter.initializer().is_some() {
+                continue;
+            }
+            let name = parameter.name();
+            let mut text = declaration_name_to_string(name);
+            if text.is_empty() {
+                text.push_str("parameter");
+            }
+            ctx.report_node(name, diag::Parameter_0_implicitly_has_type_any_in_Effect_fn_Effect_fnUntraced_or_Effect_fnUntracedEager_No_parameter_type_is_available_from_an_explicit_annotation_or_contextual_function_type_effect_effectFnImplicitAny, &[&text]);
+        }
+    }),
 };
 
-fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) {
-    let options = ctx.program.options;
-    if !options.get_strict_option_value(options.no_implicit_any) {
-        return;
-    }
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-        if let Some(result) = ctx.tp.effect_fn_call(n) {
-            if result.is_generator() {
-                check_effect_fn_implicit_any(ctx, &result);
-            } else {
-                check_effect_fn_implicit_any_body(ctx, result.call, result.function_node);
-            }
-        }
-    }
-
-    let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, n);
-    }
-}
-
-// Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAny
-fn check_effect_fn_implicit_any(
-    ctx: &mut RuleContext<'_, '_>,
-    result: &EffectFnCallResult,
-) {
-    let gen_fn = result.generator_function();
-    if gen_fn.is_nil() || gen_fn.parameter_list().is_nil() {
-        return;
-    }
-    check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters())
-}
-
-// Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAnyBody
-fn check_effect_fn_implicit_any_body(
-    ctx: &mut RuleContext<'_, '_>,
-    call_node: Node,
-    fn_node: Node,
-) {
-    if fn_node.is_nil() {
-        return;
-    }
-
-    match fn_node.kind() {
-        SyntaxKind::ArrowFunction => {
-            if fn_node.parameter_list().is_nil() {
-                return;
-            }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
-        }
-        SyntaxKind::FunctionExpression => {
-            if fn_node.parameter_list().is_nil() {
-                return;
-            }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
-        }
-        _ => {}
-    }
-}
-
-// Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAnyParameters
-fn check_effect_fn_implicit_any_parameters(
-    ctx: &mut RuleContext<'_, '_>,
-    call_node: Node,
-    params: &[Node],
-) {
-    if has_outer_contextual_function_type(ctx.tp, call_node) {
-        return;
-    }
-    for &param in params {
-        if param.is_nil() || param.type_().is_some() || param.initializer().is_some() {
-            continue;
-        }
-
-        let mut name = declaration_name_to_string(param.name());
-        if name.is_empty() {
-            name = "parameter".to_string();
-        }
-
-        ctx.report_node(param.name(), diag::Parameter_0_implicitly_has_type_any_in_Effect_fn_Effect_fnUntraced_or_Effect_fnUntracedEager_No_parameter_type_is_available_from_an_explicit_annotation_or_contextual_function_type_effect_effectFnImplicitAny, &[&name]);
-    }
-}
-
-// Go: rules/effect_fn_implicit_any.go hasOuterContextualFunctionType
-fn has_outer_contextual_function_type(tp: &mut TypeParser<'_>, node: Node) -> bool {
-    if node.is_nil() || !is_expression(node) {
-        return false;
-    }
-
-    // Go `c.GetContextualType(node, ContextFlagsNone)`: without
-    // ContextFlagsIgnoreNodeInferences it calls getContextualType directly.
-    let contextual_type = tp.checker.get_contextual_type(node, ContextFlags::NONE);
-    if contextual_type.is_nil() {
-        return false;
-    }
-
-    for member in tp.unroll_union_members(contextual_type) {
-        if !tp
-            .checker
-            .get_signatures_of_type(member, SignatureKind::CALL)
-            .is_empty()
-        {
-            return true;
-        }
-    }
-
-    false
+/// The code around the call gives the types of the parameters.
+fn is_callback_expected(tp: &mut TypeParser<'_>, call: Node) -> bool {
+    let t = tp.checker.get_contextual_type(call, ContextFlags::NONE);
+    tp.unroll_union_members(t).into_iter().any(|member| tp.is_callable(member))
 }

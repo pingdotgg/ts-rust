@@ -1,99 +1,149 @@
-//! Port of Effect-TS/tsgo `internal/rules/effect_in_failure.go`.
+// Go: internal/rules/effect_in_failure.go, promise_in_effect_success.go
 
 use super::prelude::*;
 
+/// PromiseInEffectSuccess reports Effect values that silently contain promises.
+pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
+    name: "promiseInEffectSuccess",
+    default_severity: Severity::Warning,
+    codes: &[377108],
+    only: None,
+    check: Check::Innermost {
+        skips: is_type_node,
+        ends: is_function_like,
+        check: |ctx, node| {
+            if !is_expression(node)
+                || is_declaration_name(node)
+                || !ctx.tp.node_could_be_strict_effect(node)
+            {
+                return false;
+            }
+            let mut t = TypeId::NIL;
+            if node.kind() == SyntaxKind::CallExpression {
+                t = ctx.tp.type_of_call(node);
+            }
+            if t.is_nil() {
+                t = ctx.tp.get_type_at_location(node);
+            }
+            let is_lost = gives_promise(ctx.tp, t)
+                && !is_promise_declared_around(ctx.tp, node)
+                && !has_promise_type_argument(ctx.tp, node)
+                && !(node.kind() == SyntaxKind::CallExpression
+                    && ctx.tp.is_effect_api(node.expression(), member!("sync")));
+            if is_lost {
+                ctx.report_node(node, diag::The_Effect_success_channel_contains_a_Promise_that_is_not_awaited_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_promiseInEffectSuccess, &[]);
+            }
+            is_lost
+        },
+    },
+};
 
-/// EffectInFailure detects when an Effect type appears in the failure (E) channel
-/// of another Effect. Putting Effect computations in the failure channel is not
-/// intended; only failure types should appear there.
-// Go: rules/effect_in_failure.go EffectInFailure
 pub static EFFECT_IN_FAILURE: Rule = Rule {
     name: "effectInFailure",
     default_severity: Severity::Warning,
     codes: &[377054],
     only: None,
-    check: Check::File(run_effect_in_failure),
+    check: Check::Innermost {
+        skips: |_| false,
+        ends: |_| false,
+        check: |ctx, node| {
+            if !ctx.tp.node_could_be_strict_effect(node) {
+                return false;
+            }
+            let t = ctx.tp.get_type_at_location(node);
+            let Some(effect) = ctx.tp.strict_effect_type(t) else {
+                return false;
+            };
+            let failure = ctx.tp.first_effect_of(effect.e);
+            if failure.is_some() {
+                let text = ctx.tp.checker.type_to_string_exported(failure);
+                ctx.report_node(node, diag::The_error_channel_contains_an_Effect_0_Putting_Effect_computations_in_the_failure_channel_is_not_intended_keep_only_failure_types_there_effect_effectInFailure, &[&text]);
+            }
+            failure.is_some()
+        },
+    },
 };
 
-// Go: rules/effect_in_failure.go stackEntry (local type of the Run closure)
-// PERF: the node is a node order index.
-struct StackEntry {
-    index: u32,
-    visited: bool,
+/// `t` is an Effect that succeeds with a promise.
+fn gives_promise(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
+    let Some(effect) = tp.strict_effect_type(t) else {
+        return false;
+    };
+    let mut members = tp.unroll_union_members(effect.a).into_iter();
+    members.any(|member| tp.is_of_kind(member, EffectKind::Promise))
 }
 
-fn run_effect_in_failure(ctx: &mut RuleContext<'_, '_>) {
-    // Post-order AST walk using a stack with a visited set.
-    // Children are processed before parents so that the
-    // shouldSkipBecauseChildMatched mechanism can suppress
-    // redundant diagnostics on parent nodes.
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = ctx.tp.node_order(ctx.source_file);
-    let mut stack = vec![StackEntry {
-        index: 0,
-        visited: false,
-    }];
-    let mut should_skip: FxHashMap<Node, bool> = FxHashMap::default();
+fn is_promise_type(tp: &mut TypeParser<'_>, annotation: Node) -> bool {
+    let t = tp.get_type_at_location(annotation);
+    gives_promise(tp, t)
+}
 
-    while let Some(entry) = stack.pop() {
-        let node = order.node(entry.index);
-
-        // First visit: push self again (marked visited) then push children
-        if !entry.visited {
-            stack.push(StackEntry {
-                index: entry.index,
-                visited: true,
-            });
-            stack.extend(order.children(entry.index).map(|child| StackEntry {
-                index: child,
-                visited: false,
-            }));
-            continue;
-        }
-
-        // Second visit (post-order): check the node
-
-        // If a child already matched, propagate skip to parent and continue
-        if should_skip.get(&node).copied().unwrap_or(false) {
-            if node.parent().is_some() {
-                should_skip.insert(node.parent(), true);
+/// A type that somebody wrote around `node` has the promise.
+fn is_promise_declared_around(tp: &mut TypeParser<'_>, mut node: Node) -> bool {
+    while node.is_some() {
+        match node.kind() {
+            SyntaxKind::VariableDeclaration
+            | SyntaxKind::PropertyDeclaration
+            | SyntaxKind::Parameter => return is_promise_type(tp, node.type_()),
+            SyntaxKind::AsExpression | SyntaxKind::SatisfiesExpression => {
+                if is_promise_type(tp, node.type_()) {
+                    return true;
+                }
             }
-            continue;
+            SyntaxKind::ArrowFunction if node.body().kind() != SyntaxKind::Block => {
+                return is_promise_declared_for_result(tp, node);
+            }
+            SyntaxKind::ArrowFunction
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration => return false,
+            SyntaxKind::ReturnStatement => {
+                let function = get_containing_function(node);
+                return function.is_some() && is_promise_declared_for_result(tp, function);
+            }
+            _ => {}
         }
-
-        // Declared-type prefilter: skip the expensive flow-analysis query
-        // for reference nodes that conclusively cannot have a strict
-        // Effect flow type. Skipped nodes can never match, so no
-        // shouldSkip bookkeeping is needed.
-        if !ctx.tp.node_could_be_strict_effect(node) {
-            continue;
-        }
-
-        let node_type = ctx.tp.get_type_at_location(node);
-        if node_type.is_nil() {
-            continue;
-        }
-
-        let effect = ctx.tp.strict_effect_type(node_type);
-        let Some(effect) = effect else {
-            continue;
-        };
-
-        // Check if any union member of the failure channel (E) is a strict Effect type
-        let failure_members = ctx.tp.unroll_union_members(effect.e);
-        let member_with_effect =
-            super::effect_in_void_success::find_first_strict_effect(ctx.tp, &failure_members);
-        if member_with_effect.is_nil() {
-            continue;
-        }
-
-        let member_text = ctx.tp.checker.type_to_string_exported(member_with_effect);
-        ctx.report_node(node, diag::The_error_channel_contains_an_Effect_0_Putting_Effect_computations_in_the_failure_channel_is_not_intended_keep_only_failure_types_there_effect_effectInFailure, &[&member_text]);
-
-        // Mark parent to skip redundant reporting
-        if node.parent().is_some() {
-            should_skip.insert(node.parent(), true);
-        }
+        node = node.parent();
     }
+    false
+}
+
+/// The return type of the function, or the type of the variable that the
+/// function is the value of, has the promise.
+fn is_promise_declared_for_result(tp: &mut TypeParser<'_>, function: Node) -> bool {
+    if is_promise_type(tp, function.type_()) {
+        return true;
+    }
+    let mut parent = function.parent();
+    while parent.kind() == SyntaxKind::ParenthesizedExpression {
+        parent = parent.parent();
+    }
+    let t = tp.get_type_at_location(parent.type_());
+    tp.returns(t, &mut |tp, returned| gives_promise(tp, returned))
+}
+
+/// `Effect.succeed<Promise<A>>(..)`: the code says that it wants the promise.
+fn has_promise_type_argument(tp: &mut TypeParser<'_>, node: Node) -> bool {
+    static MAKERS: [ExportMember; 4] = [
+        ExportMember::new("succeed"),
+        ExportMember::new("as"),
+        ExportMember::new("map"),
+        ExportMember::new("zipWith"),
+    ];
+    let Some(flow) = tp.longest_piping_flow_at(node, true) else {
+        return false;
+    };
+    let steps = flow.transformations();
+    let Some(last) = steps.last() else {
+        return false;
+    };
+    let is_pipe = matches!(last.kind(), TransformationKind::Pipe | TransformationKind::Pipeable);
+    let first = if is_pipe { 0 } else { steps.len() - 1 };
+    steps[first..].iter().any(|step| {
+        let mut callee = skip_parentheses(step.callee());
+        if callee.kind() == SyntaxKind::CallExpression {
+            callee = callee.expression();
+        }
+        step.has_type_arguments() && tp.is_one_of_effect(callee, &MAKERS)
+    })
 }

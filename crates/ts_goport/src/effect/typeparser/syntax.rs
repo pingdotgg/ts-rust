@@ -1,7 +1,7 @@
 //! Short questions on syntax that many rules ask. The answer for a nil node is
 //! no.
 
-use crate::effect::typeparser::{ExportMember, TypeParser};
+use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 /// The parameter is one name without `...` and without a default value.
@@ -131,6 +131,87 @@ impl TypeParser<'_> {
             .iter()
             .map(|&signature| checker.get_return_type_of_signature_exported(signature));
         returned.collect()
+    }
+
+    /// What the first call signature of `t` returns.
+    pub fn first_return_type(&mut self, t: TypeId) -> TypeId {
+        if t.is_nil() {
+            return TypeId::NIL;
+        }
+        let signatures = self.checker.get_signatures_of_type(t, SignatureKind::CALL);
+        let Some(&first) = signatures.first() else {
+            return TypeId::NIL;
+        };
+        self.checker.get_return_type_of_signature(first)
+    }
+
+    /// `test` holds for what a call signature of a member of `t` returns.
+    pub fn returns(
+        &mut self,
+        t: TypeId,
+        test: &mut dyn FnMut(&mut TypeParser<'_>, TypeId) -> bool,
+    ) -> bool {
+        self.unroll_union_members(t).into_iter().any(|member| {
+            let signatures = self.checker.get_signatures_of_type(member, SignatureKind::CALL);
+            signatures.iter().any(|&signature| {
+                let returned = self.checker.get_return_type_of_signature(signature);
+                test(self, returned)
+            })
+        })
+    }
+
+    /// What the call gives. Nil for another node.
+    pub fn type_of_call(&mut self, call: Node) -> TypeId {
+        let signature = self.checker.get_resolved_signature_exported(call);
+        if signature.is_nil() {
+            return TypeId::NIL;
+        }
+        self.checker.get_return_type_of_signature(signature)
+    }
+
+    /// What a function with a body returns, for overloads the union of all.
+    /// `of_guard`: for `x is T` it is `T`.
+    // Go: typeparser/expected_and_real_type.go GetInferredReturnType
+    pub fn return_type_of(&mut self, function: Node, of_guard: bool) -> TypeId {
+        if function.body().is_nil() {
+            return TypeId::NIL;
+        }
+        let t = self.get_type_at_location(function);
+        let kind = SignatureKind::CALL;
+        // One signature can be of the value that a getter gives, so nothing asks
+        // for its return type here.
+        if t.is_some() && self.checker.get_signatures_of_type(t, kind).len() > 1 {
+            let returned = self.return_types(t);
+            return self.checker.get_union_type(&returned);
+        }
+        let signature = self.checker.get_signature_from_declaration(function);
+        if signature.is_nil() {
+            return TypeId::NIL;
+        }
+        if of_guard {
+            let guard = self.checker.get_type_predicate_of_signature(signature);
+            if guard.is_some() && guard.type_().is_some() {
+                return guard.type_();
+            }
+        }
+        self.checker.get_return_type_of_signature(signature)
+    }
+
+    /// The first member of the union `t` that is an Effect, or nil.
+    pub fn first_effect_of(&mut self, t: TypeId) -> TypeId {
+        let mut members = self.unroll_union_members(t).into_iter();
+        members.find(|&member| self.strict_is_effect_type(member)).unwrap_or_default()
+    }
+
+    /// `node` is one of these functions of the Effect module.
+    pub fn is_one_of_effect(&mut self, node: Node, members: &[ExportMember]) -> bool {
+        members.iter().any(|member| self.is_effect_api(node, member))
+    }
+
+    /// `node` is in the generator of an `Effect.gen` or an `Effect.fn`.
+    pub fn can_yield_effect(&mut self, node: Node) -> bool {
+        let flags = self.get_effect_context_flags(node);
+        flags.intersects(EffectContextFlags::CAN_YIELD_EFFECT)
     }
 
     /// What `t` returns when it has one call signature.

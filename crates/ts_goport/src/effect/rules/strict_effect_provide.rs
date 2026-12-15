@@ -1,57 +1,24 @@
-//! Port of Effect-TS/tsgo `internal/rules/strict_effect_provide.go`.
+// Go: internal/rules/strict_effect_provide.go
 
 use super::prelude::*;
 
-
-/// StrictEffectProvide warns when Effect.provide is called with a Layer argument.
-/// This rule is disabled by default.
-// Go: rules/strict_effect_provide.go StrictEffectProvide
 pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
     name: "strictEffectProvide",
     default_severity: Severity::Off,
     codes: &[377032],
     only: None,
-    check: Check::File(run_strict_effect_provide),
+    check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, call| {
+        if call.arguments().is_empty()
+            || !ctx.tp.is_effect_api(call.expression(), member!("provide"))
+        {
+            return;
+        }
+        let has_layer = call.arguments().into_iter().any(|argument| {
+            let t = ctx.tp.get_type_at_location(argument);
+            ctx.tp.layer_type(t).is_some()
+        });
+        if has_layer {
+            ctx.report_node(call, diag::Effect_provide_with_a_Layer_should_only_be_used_at_application_entry_points_If_this_is_an_entry_point_you_can_safely_disable_this_diagnostic_Otherwise_using_Effect_provide_may_break_scope_lifetimes_Compose_all_layers_at_your_entry_point_and_provide_them_at_once_effect_strictEffectProvide, &[]);
+        }
+    }),
 };
-
-fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) {
-    for node in ctx.tp.nodes_popped(ctx.source_file, &[SyntaxKind::CallExpression]) {
-
-            check_effect_provide_with_layer(ctx, node);
-    }
-}
-
-/// checkEffectProvideWithLayer checks if a call expression is Effect.provide(...) with a Layer argument.
-// Go: rules/strict_effect_provide.go checkEffectProvideWithLayer
-fn check_effect_provide_with_layer(
-    ctx: &mut RuleContext<'_, '_>,
-    node: Node,
-) {
-    if node.kind() != SyntaxKind::CallExpression {
-        return;
-    }
-    let args = node.argument_list();
-    if args.is_nil() || args.nodes().is_empty() {
-        return;
-    }
-
-    // Check if the expression references Effect.provide
-    if !ctx
-        .tp
-        .is_effect_api(node.expression(), member!("provide"))
-    {
-        return;
-    }
-
-    // Check if any argument is a Layer type
-    for arg in args.nodes() {
-        let arg_type = ctx.tp.get_type_at_location(arg);
-        if arg_type.is_nil() {
-            continue;
-        }
-        if ctx.tp.layer_type(arg_type).is_some() {
-            // Found a Layer argument — emit diagnostic on the call expression
-            ctx.report_node(node, diag::Effect_provide_with_a_Layer_should_only_be_used_at_application_entry_points_If_this_is_an_entry_point_you_can_safely_disable_this_diagnostic_Otherwise_using_Effect_provide_may_break_scope_lifetimes_Compose_all_layers_at_your_entry_point_and_provide_them_at_once_effect_strictEffectProvide, &[]); return;
-        }
-    }
-}

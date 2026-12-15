@@ -580,13 +580,14 @@ pub fn format_quick_info(tp: &mut TypeParser<'_>, graph: &LayerGraph, sf: Node) 
 /// The format is: `<baseUrl>pako:<base64url-no-padding(zlib-compress(json({code})))>`
 #[must_use]
 pub fn encode_mermaid_url(base_url: &str, diagram: &str) -> String {
-    let json = format!("{{\"code\":{}}}", encoding_json_marshal_string(diagram));
+    let json = format!("{{\"code\":{}}}", json_string(diagram));
     let encoded = base64_raw_url_encoding_encode_to_string(&zlib(json.as_bytes()));
     format!("{base_url}pako:{encoded}")
 }
 
+/// The text of a JSON string.
 // Go: encoding/json Marshal of a string (HTML escaping is on)
-fn encoding_json_marshal_string(s: &str) -> String {
+pub fn json_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in go_runes(s) {
         let short = match c {
@@ -924,7 +925,7 @@ mod tests {
             r#"{"code":"flowchart TD\n  0[\"Database.Default\"]\n  1[\"Cache.Default\"]\n  1 --\u003e 0"}"#
         );
         assert_eq!(
-            encoding_json_marshal_string("a\\b\u{8}\u{c}\r\t\u{1}<&>\u{2028}\u{2029}é"),
+            json_string("a\\b\u{8}\u{c}\r\t\u{1}<&>\u{2028}\u{2029}é"),
             r#""a\\b\b\f\r\t\u0001\u003c\u0026\u003e\u2028\u2029é""#
         );
     }

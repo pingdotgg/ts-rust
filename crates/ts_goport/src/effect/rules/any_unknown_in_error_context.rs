@@ -1,175 +1,90 @@
-//! Port of Effect-TS/tsgo `internal/rules/any_unknown_in_error_context.go`.
+// Go: internal/rules/any_unknown_in_error_context.go
 
 use super::prelude::*;
 
-
-/// AnyUnknownInErrorContext detects 'any' or 'unknown' types in the error (E) or
-/// requirements (R) channels of Effect and Layer types.
 pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
     name: "anyUnknownInErrorContext",
     default_severity: Severity::Off,
     codes: &[377030],
     only: None,
-    check: Check::File(run_any_unknown_in_error_context),
-};
-
-struct MatchEntry {
-    node: Node,
-    message_text: &'static str,
-    start: i32,
-    end: i32,
-}
-
-fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) {
-    let mut matches: Vec<MatchEntry> = Vec::new();
-
-    // Stack-based traversal
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = ctx.tp.node_order(ctx.source_file);
-    let mut node_to_visit: Vec<u32> = order.children(0).collect();
-
-    // Pop from the end (stack)
-    while let Some(i) = node_to_visit.pop() {
-        let node = order.node(i);
-
-        // Skip type nodes
-        if is_type_node(node) {
-            continue;
-        }
-        // Skip type alias declarations
-        if node.kind() == SyntaxKind::TypeAliasDeclaration {
-            continue;
-        }
-        // Skip interface declarations
-        if node.kind() == SyntaxKind::InterfaceDeclaration {
-            continue;
-        }
-        // Skip "as any" expressions
-        if node.kind() == SyntaxKind::AsExpression {
-            let type_node = node.type_();
-            if type_node.is_some() && type_node.kind() == SyntaxKind::AnyKeyword {
+    check: Check::File(|ctx| {
+        let order = ctx.tp.node_order(ctx.source_file);
+        let mut todo: Vec<u32> = order.children(0).collect();
+        let mut found: Vec<(Node, TextRange, &'static str)> = Vec::new();
+        while let Some(i) = todo.pop() {
+            let node = order.node(i);
+            if is_skipped(ctx.tp, node) {
                 continue;
             }
-        }
-
-        // If this is a parameter, property, or variable declaration with explicit
-        // Effect or Layer type annotation, skip it entirely (user intentionally typed it)
-        if node.kind() == SyntaxKind::Parameter
-            || node.kind() == SyntaxKind::PropertyDeclaration
-            || node.kind() == SyntaxKind::VariableDeclaration
-        {
-            let type_node = node.type_();
-            if type_node.is_some() {
-                let annotation_type = ctx.tp.get_type_at_location(type_node);
-                if annotation_type.is_some() {
-                    if ctx.tp.strict_effect_type(annotation_type).is_some() {
-                        continue;
-                    }
-                    if ctx.tp.layer_type(annotation_type).is_some() {
-                        continue;
-                    }
-                }
+            todo.extend(order.children(i));
+            if let Some(text) = untyped_channels(ctx.tp, node) {
+                let start = get_token_pos_of_node(node, ctx.source_file, false);
+                let place = TextRange::new(start, node.end());
+                // Only the inner one of two places is reported.
+                found.retain(|(_, outer, _)| outer.pos() > start || outer.end() < place.end());
+                found.push((node, place, text));
             }
         }
-
-        // Enqueue children for visiting
-        node_to_visit.extend(order.children(i));
-
-        // Get the type at this location
-        let mut t = ctx.tp.get_type_at_location(node);
-
-        // For call expressions, use the resolved signature's return type
-        if node.kind() == SyntaxKind::CallExpression {
-            let sig = ctx.tp.checker.get_resolved_signature_exported(node);
-            if sig.is_some() {
-                t = ctx.tp.checker.get_return_type_of_signature_exported(sig);
-            }
+        for (node, _, text) in found {
+            ctx.report_node(node, diag::X_0_effect_anyUnknownInErrorContext, &[text]);
         }
+    }),
+};
 
-        if t.is_nil() {
-            continue;
+/// The author of the code gave the type, so nothing in `node` is reported.
+fn is_skipped(tp: &mut TypeParser<'_>, node: Node) -> bool {
+    match node.kind() {
+        SyntaxKind::TypeAliasDeclaration | SyntaxKind::InterfaceDeclaration => true,
+        SyntaxKind::AsExpression => node.type_().kind() == SyntaxKind::AnyKeyword,
+        SyntaxKind::Parameter
+        | SyntaxKind::PropertyDeclaration
+        | SyntaxKind::VariableDeclaration => {
+            let t = tp.get_type_at_location(node.type_());
+            tp.strict_effect_type(t).is_some() || tp.layer_type(t).is_some()
         }
-
-        // Try strict Effect type first, then Layer type
-        let mut e_type = TypeId::NIL;
-        let mut r_type = TypeId::NIL;
-        if let Some(eff) = ctx.tp.strict_effect_type(t) {
-            e_type = eff.e;
-            r_type = eff.r;
-        } else if let Some(layer) = ctx.tp.layer_type(t) {
-            e_type = layer.e;
-            r_type = layer.r_in;
-        }
-
-        if e_type.is_nil() || r_type.is_nil() {
-            continue;
-        }
-
-        let r_flags = r_type.flags();
-        let e_flags = e_type.flags();
-        let has_any_unknown_r = r_flags.intersects(TypeFlags::ANY | TypeFlags::UNKNOWN);
-        let has_any_unknown_e = e_flags.intersects(TypeFlags::ANY | TypeFlags::UNKNOWN);
-
-        if !has_any_unknown_r && !has_any_unknown_e {
-            continue;
-        }
-
-        // Build the channel descriptions
-        let mut channels: Vec<String> = Vec::new();
-        if has_any_unknown_r {
-            let mut type_name = "unknown";
-            if r_flags.intersects(TypeFlags::ANY) {
-                type_name = "any";
-            }
-            channels.push(format!("{type_name} in the requirements channel"));
-        }
-        if has_any_unknown_e {
-            let mut type_name = "unknown";
-            if e_flags.intersects(TypeFlags::ANY) {
-                type_name = "any";
-            }
-            channels.push(format!("{type_name} in the error channel"));
-        }
-
-        // Compose the diagnostic message
-        let mut suggestions: Vec<String> = Vec::new();
-        suggestions.push(format!(
-            "This has {} which is not recommended.",
-            channels.join(" and ")
-        ));
-        if has_any_unknown_r {
-            suggestions.push(
-                "Only service identifiers should appear in the requirements channel.".to_string(),
-            );
-        }
-        if has_any_unknown_e {
-            suggestions.push("Having an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example.".to_string());
-        }
-        let message_text = suggestions.join("\n");
-
-        let node_start = get_token_pos_of_node(node, ctx.source_file, false);
-        let node_end = node.end();
-
-        // Innermost-node deduplication: remove parent nodes that contain this node
-        let mut i = matches.len();
-        while i > 0 {
-            i -= 1;
-            if matches[i].start <= node_start && matches[i].end >= node_end {
-                matches.remove(i);
-            }
-        }
-
-        matches.push(MatchEntry {
-            node,
-            message_text: ctx.tp.text(&message_text),
-            start: node_start,
-            end: node_end,
-        });
+        _ => is_type_node(node),
     }
+}
 
-    // Report all innermost matching nodes
-    for m in matches {
-        ctx.report_node(m.node, diag::X_0_effect_anyUnknownInErrorContext, &[m.message_text]);
+/// What is wrong when `node` is an Effect or a layer with `any` or `unknown` as
+/// its error or its requirements.
+fn untyped_channels(tp: &mut TypeParser<'_>, node: Node) -> Option<&'static str> {
+    let mut t = tp.get_type_at_location(node);
+    if node.kind() == SyntaxKind::CallExpression {
+        let returned = tp.type_of_call(node);
+        if returned.is_some() {
+            t = returned;
+        }
     }
+    let [error, required] = match tp.strict_effect_type(t) {
+        Some(effect) => [effect.e, effect.r],
+        None => tp.layer_type(t).map(|layer| [layer.e, layer.r_in])?,
+    };
+    let name = |t: TypeId| match t.flags() {
+        flags if flags.intersects(TypeFlags::ANY) => "any",
+        flags if flags.intersects(TypeFlags::UNKNOWN) => "unknown",
+        _ => "",
+    };
+    let (error, required) = (name(error), name(required));
+    let mut parts = vec!["This has "];
+    if !required.is_empty() {
+        parts.extend([required, " in the requirements channel"]);
+    }
+    if !required.is_empty() && !error.is_empty() {
+        parts.push(" and ");
+    }
+    if !error.is_empty() {
+        parts.extend([error, " in the error channel"]);
+    }
+    if parts.len() == 1 {
+        return None;
+    }
+    parts.push(" which is not recommended.");
+    if !required.is_empty() {
+        parts.push("\nOnly service identifiers should appear in the requirements channel.");
+    }
+    if !error.is_empty() {
+        parts.push("\nHaving an unknown or any error type is not useful. Consider instead using specific error types baked by Data.TaggedError for example.");
+    }
+    Some(tp.concat(&parts))
 }

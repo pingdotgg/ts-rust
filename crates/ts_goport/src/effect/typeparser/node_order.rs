@@ -102,7 +102,7 @@ impl NodeOrder {
 
     /// Go's recursive rule walk from the root: `f` sees each node in
     /// pre-order and says whether to visit its children.
-    pub fn walk_preorder(&self, mut f: impl FnMut(Node) -> Walk) {
+    pub fn walk_preorder(&self, f: &mut dyn FnMut(Node) -> Walk) {
         let mut i = 0;
         while i < self.nodes.len() {
             match f(self.nodes[i]) {
@@ -138,14 +138,22 @@ impl TypeParser<'_> {
         if let Some(found) = lists.iter().find(|l| l.0 == kinds && l.1 == popped) {
             return found.2;
         }
-        let mut found: Vec<usize> = (0..order.nodes.len())
-            .filter(|&i| kinds.contains(&order.nodes[i].kind()))
-            .collect();
+        let mut found = Vec::new();
+        let mut add = |node: Node| {
+            if kinds.contains(&node.kind()) {
+                found.push(node);
+            }
+        };
         if popped {
-            // A stack walk visits a node after the subtrees to the right of it.
-            found.sort_by_key(|&i| (std::cmp::Reverse(order.end[i]), i));
+            let mut stack = vec![0];
+            while let Some(i) = stack.pop() {
+                add(order.node(i));
+                stack.extend(order.children(i));
+            }
+        } else {
+            order.nodes.iter().copied().for_each(add);
         }
-        let list = List::build(&self.checker.heap, found.len(), |i| order.nodes[found[i]]);
+        let list = List::new(&self.checker.heap, &found);
         lists.push((kinds, popped, list));
         list
     }

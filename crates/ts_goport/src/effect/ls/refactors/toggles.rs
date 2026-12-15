@@ -46,7 +46,9 @@ pub static TOGGLE_RETURN_TYPE_ANNOTATION: Refactor = Refactor {
         }
         if end.is_some() {
             let description = "Toggle return type annotation";
-            toggle_type(ctx, description, function, end.end(), inferred_return_type);
+            toggle_type(ctx, description, function, end.end(), |tp, function| {
+                tp.return_type_of(function, false)
+            });
         }
     },
 };
@@ -120,31 +122,4 @@ fn toggle_type(
             tracker.insert_text(sf, start, &format!(": {text}"));
         }
     });
-}
-
-// Go: refactors/toggle_return_type_annotation.go getInferredReturnTypeFromChecker
-/// What the function returns. For overloads the union of all of them.
-fn inferred_return_type(tp: &mut TypeParser<'_>, function: Node) -> TypeId {
-    if function.body().is_nil() {
-        return TypeId::NIL;
-    }
-    let t = tp.get_type_at_location(function);
-    let c = &mut *tp.checker;
-    if t.is_some() {
-        let signatures = c.get_signatures_of_type_exported(t, SignatureKind::CALL);
-        if signatures.len() > 1 {
-            let returned = signatures
-                .iter()
-                .map(|&s| c.get_return_type_of_signature(s));
-            let returned: Vec<TypeId> = returned.filter(|t| t.is_some()).collect();
-            if !returned.is_empty() {
-                return c.get_union_type(&returned);
-            }
-        }
-    }
-    let signature = c.get_signature_from_declaration(function);
-    if signature.is_nil() {
-        return TypeId::NIL;
-    }
-    c.get_return_type_of_signature(signature)
 }

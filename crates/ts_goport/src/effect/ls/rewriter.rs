@@ -266,6 +266,31 @@ pub fn access(f: &NodeFactory, object: Node, name: &str) -> Node {
     f.new_property_access_expression(object, Node::NIL, name, NodeFlags::NONE)
 }
 
+/// Copies of the nodes, for a new parent.
+pub fn copies(f: &NodeFactory, nodes: impl IntoIterator<Item = Node>) -> Vec<Node> {
+    nodes
+        .into_iter()
+        .map(|node| f.deep_clone_node(node))
+        .collect()
+}
+
+/// New modifiers of the same kinds.
+pub fn modifiers(f: &NodeFactory, old: ModifierList, skipped: &[SyntaxKind]) -> ModifierList {
+    if old.is_nil() {
+        return ModifierList::NIL;
+    }
+    let kinds = old.nodes().into_iter().map(|modifier| modifier.kind());
+    let new = kinds
+        .filter(|kind| !skipped.contains(kind))
+        .map(|kind| f.new_modifier(kind));
+    let new: Vec<Node> = new.collect();
+    if new.is_empty() {
+        ModifierList::NIL
+    } else {
+        f.new_modifier_list(&new)
+    }
+}
+
 /// `callee(arguments)`
 pub fn call(f: &NodeFactory, callee: Node, arguments: &[Node]) -> Node {
     let arguments = f.new_node_list(arguments);

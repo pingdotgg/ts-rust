@@ -4,7 +4,7 @@
 use crate::diagnostics::Message;
 use crate::effect::directives::to_category;
 use crate::effect::etscore::{ResolvedEffectPluginOptions, Severity};
-use crate::effect::typeparser::{EffectMajorVersion, Step, TypeParser};
+use crate::effect::typeparser::{EffectMajorVersion, Step, TypeParser, Walk};
 use crate::gostd::Context;
 use crate::prelude::*;
 
@@ -43,6 +43,15 @@ pub enum Check {
         fn(&mut RuleContext<'_, '_>, Node) -> bool,
     ),
     Steps(fn(&mut RuleContext<'_, '_>, Step)),
+    /// All nodes, the last one first and each one after the nodes in it. A node
+    /// is not checked when `check` gave true for one in it, up to a node for
+    /// which `ends` gives true. Nothing in a node for which `skips` gives true
+    /// is checked.
+    Innermost {
+        skips: fn(Node) -> bool,
+        ends: fn(Node) -> bool,
+        check: fn(&mut RuleContext<'_, '_>, Node) -> bool,
+    },
 }
 
 pub const UNUSED_DIRECTIVE_NAME: &str = "unusedDirective";
@@ -113,6 +122,28 @@ impl RuleContext<'_, '_> {
             Check::Steps(check) => {
                 for step in self.tp.steps(sf) {
                     check(self, step);
+                }
+            }
+            Check::Innermost { skips, ends, check } => {
+                let mut nodes = Vec::new();
+                self.tp.node_order(sf).walk_preorder(&mut |node| {
+                    if skips(node) {
+                        return Walk::SkipChildren;
+                    }
+                    nodes.push(node);
+                    Walk::Descend
+                });
+                let mut holders: Vec<Node> = Vec::new();
+                for node in nodes.into_iter().rev() {
+                    let found = if holders.contains(&node) {
+                        holders.retain(|&holder| holder != node);
+                        !ends(node)
+                    } else {
+                        check(self, node)
+                    };
+                    if found {
+                        holders.push(node.parent());
+                    }
                 }
             }
         }
