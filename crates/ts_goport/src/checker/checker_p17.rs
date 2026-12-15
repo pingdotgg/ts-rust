@@ -1527,16 +1527,14 @@ impl Checker {
                 false, /*dontResolveAlias*/
                 module_specifier,
             );
-            if cached.is_some() {
-                // It follows the module kind of the first file that asked
-                // (checker.go:16057), and is `t` without a default. `any` is
-                // `t` in both cases.
-                if has_synthetic_default == (cached == t)
-                    && !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
-                {
-                    self.first_decides();
+            if self.shared_rules.creators {
+                self.ask_import_default(t, has_synthetic_default, module_specifier);
+                if !has_synthetic_default {
+                    return t;
                 }
-                return cached;
+                if cached.is_some() {
+                    return cached;
+                }
             }
             let synthetic_type;
             if has_synthetic_default {

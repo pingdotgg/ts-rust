@@ -8,7 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::shared_rules::{Instantiation, SharedRules};
+use crate::checker::shared_rules::{ImportDefault, Instantiation, SharedRules};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -943,6 +943,9 @@ pub struct Checker {
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
     pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
     pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
+    /// Who asked for the type of `import()`, by the type of the module
+    /// (`SharedRules::creators`).
+    pub import_defaults: FxHashMap<TypeId, ImportDefault>,
     pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
@@ -1406,6 +1409,7 @@ impl Checker {
             this_expando_locations: FxHashMap::default(),
             subtype_reduction_cache: CacheKeyMap::default(),
             cached_types: FxHashMap::default(),
+            import_defaults: FxHashMap::default(),
             cached_signatures: FxHashMap::default(),
             undefined_properties: FxHashMap::default(),
             narrowed_types: FxHashMap::default(),

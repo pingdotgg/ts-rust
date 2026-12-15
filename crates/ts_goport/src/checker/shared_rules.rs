@@ -74,8 +74,30 @@ impl From<TypeId> for Instantiation {
     }
 }
 
+/// The files that asked for the type of `import()` of one module.
+#[derive(Debug, Default)]
+pub struct ImportDefault {
+    files: Vec<Node>,
+    /// A file that gets a synthetic default asked, and one that does not.
+    with: bool,
+    without: bool,
+}
+
+/// True when the word `default` is in the text of `file`, so that its code
+/// can read the `default` of a module.
+fn names_default(file: Node) -> bool {
+    let info = source_file_info(file);
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let text = info.text();
+    !info.is_declaration_file
+        && text.match_indices("default").any(|(i, name)| {
+            !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word)
+        })
+}
+
 /// The recursion identity of a type reference that something else than a type
-/// node made (relater.go:849 and 856): what it refers to.
+/// node made (relater.go:849 and 856): what it refers to. `None` when each
+/// creator gives the same one: a deferred reference has its node (843).
 #[inline]
 fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
     let flags = t.object_flags();
@@ -84,6 +106,7 @@ fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
         || from_type_node
+        || t.as_type_reference().node().is_some()
     {
         return None;
     }
@@ -163,6 +186,23 @@ impl Checker {
     #[inline(never)]
     pub fn first_decides(&mut self) {
         self.order_signs.decided |= self.shared_rules.creators;
+    }
+
+    /// The file of `specifier` asks for the type of `import()`. `t` is the
+    /// type of the module. Whether it gets a synthetic default depends on the
+    /// module kind of the file, but in Go all files get what the first one
+    /// gets (checker.go:16057). That can show where a file names `default`.
+    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool, specifier: Node) {
+        let file = get_source_file_of_node(specifier);
+        let asked = self.import_defaults.entry(t).or_default();
+        asked.with |= has_default;
+        asked.without |= !has_default;
+        if asked.files.last() != Some(&file) {
+            asked.files.push(file);
+        }
+        if asked.with && asked.without && asked.files.iter().any(|&file| names_default(file)) {
+            self.first_decides();
+        }
     }
 
     /// After `is_deeply_nested_type` says no for the last source in `stack`.
