@@ -2336,6 +2336,7 @@ class Reducer:
     def __init__(self, lab, program, mode, seed, keys, with_main, go, seconds=150, tries=1):
         self.lab, self.program, self.mode, self.seed = lab, program, mode, seed
         self.broken = bool(parser_errors(go))  # a program without syntax errors stays so
+        self.valid = not diagnostics(go.out)[0]  # and valid code stays valid
         self.keys = {short(k) for k in keys}
         self.with_main = with_main  # main gives Go's answer, and it must stay so
         self.end, self.tests = time.time() + seconds, 0
@@ -2354,6 +2355,8 @@ class Reducer:
         if go.state != "ok":
             return False
         limit = min(20, max(3, 30 * go.wall)) if self.hang else 60
+        if self.valid and diagnostics(go.out)[0]:
+            return False
         if not self.broken and parser_errors(go) or not any(
                 {short(k) for k, _, _ in compare(go, self.lab.ask("ours", program, mode, self.seed, limit))} & self.keys
                 for _ in range(self.tries)):
