@@ -10,6 +10,9 @@
 /// The identifier and case tables of `scanner_util.rs`, packed.
 pub static SCANNER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scanner.bin"));
 
+/// The lists of `frontend/scanner/unicode_property_names.rs`, packed.
+pub static PROPERTY_NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/property_names.bin"));
+
 /// The tables of `locale/tables.rs` that parse a language tag, packed.
 pub static LOCALE_PARSE_TABLES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/locale_parse.bin"));

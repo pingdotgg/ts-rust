@@ -1482,9 +1482,12 @@ impl<'a, 't> RegExpParser<'a, 't> {
                             } else {
                                 self.may_contain_strings = true;
                             }
-                        } else if !GENERAL_CATEGORY_VALUES
+                        } else if !PROPERTY_NAMES
+                            .general_category
                             .contains(&property_name_or_value.as_str())
-                            && !BINARY_UNICODE_PROPERTIES.contains(&property_name_or_value.as_str())
+                            && !PROPERTY_NAMES
+                                .binary
+                                .contains(&property_name_or_value.as_str())
                         {
                             self.error(
                                 diag::Unknown_Unicode_property_name_or_value,
@@ -1560,9 +1563,10 @@ impl<'a, 't> RegExpParser<'a, 't> {
     fn get_spelling_suggestion_for_unicode_property_name_or_value(&self, name: &str) -> String {
         get_spelling_suggestion_for_strings(
             name,
-            GENERAL_CATEGORY_VALUES
+            PROPERTY_NAMES
+                .general_category
                 .iter()
-                .chain(BINARY_UNICODE_PROPERTIES.iter())
+                .chain(&PROPERTY_NAMES.binary)
                 .chain(BINARY_UNICODE_PROPERTIES_OF_STRINGS.iter())
                 .map(|v| v.to_string()),
         )

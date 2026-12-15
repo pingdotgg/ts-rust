@@ -7,6 +7,9 @@
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `scanner.bin`: the tables of `src/scanner_util/identifier_tables.rs` and
 //!   `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `property_names.bin`: the lists of
+//!   `src/frontend/scanner/unicode_property_names.rs`, for
+//!   `src/frontend/scanner/unicode_properties.rs`.
 //! - `locale_parse.bin` and `locale_match.bin`: the tables of
 //!   `src/locale/tables.rs`, for `src/locale.rs`.
 //! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
@@ -35,6 +38,8 @@ mod identifier_tables;
 mod js_case_tables;
 #[path = "../../src/locale/tables.rs"]
 mod locale_tables;
+#[path = "../../src/frontend/scanner/unicode_property_names.rs"]
+mod unicode_property_names;
 #[allow(dead_code)]
 #[path = "../../src/gostd/unicode_tables.rs"]
 mod unicode_tables;
@@ -51,6 +56,7 @@ fn main() {
     pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
     pack_unicode_tables();
     pack_scanner_tables();
+    pack_property_names();
     pack_locale_tables();
     pack_outdated_apis();
     pack_norm_tables();
@@ -195,6 +201,25 @@ fn pack_scanner_tables() {
         write_text(&mut out, upper);
     }
     write_out("scanner.bin", &pack(&out));
+}
+
+fn pack_property_names() {
+    use unicode_property_names::{
+        BINARY_UNICODE_PROPERTIES, GENERAL_CATEGORY_VALUES, SCRIPT_VALUES,
+    };
+    rerun_if_changed("frontend/scanner/unicode_property_names.rs");
+    let mut out = Vec::new();
+    for names in [
+        BINARY_UNICODE_PROPERTIES,
+        SCRIPT_VALUES,
+        GENERAL_CATEGORY_VALUES,
+    ] {
+        write_int(&mut out, names.len());
+        for name in names {
+            write_text(&mut out, name);
+        }
+    }
+    write_out("property_names.bin", &pack(&out));
 }
 
 fn pack_locale_tables() {
