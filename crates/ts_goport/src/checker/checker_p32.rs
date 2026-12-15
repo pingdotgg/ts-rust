@@ -13,6 +13,12 @@ use std::borrow::Cow;
 const MAX_TEMPLATE_LITERAL_TYPE_LENGTH: usize = 50_000_000;
 const MAX_TEMPLATE_LITERAL_TYPE_SPANS: usize = 100_000;
 
+/// The texts of a template literal type as `&str`, so all callers of
+/// `get_template_literal_type` share its body.
+fn as_strs<T: AsRef<str>>(texts: &[T]) -> SmallVec<[&str; 8]> {
+    texts.iter().map(AsRef::as_ref).collect()
+}
+
 impl Checker {
     // Go: checker/checker.go:29625 getTypeOfFirstParameterOfSignature
     pub fn get_type_of_first_parameter_of_signature(&mut self, signature: SignatureId) -> TypeId {
@@ -227,6 +233,10 @@ impl Checker {
         texts: &[T],
         types: &[TypeId],
     ) -> TypeId {
+        self.get_template_literal_type_of(&as_strs(texts), types)
+    }
+
+    fn get_template_literal_type_of(&mut self, texts: &[&str], types: &[TypeId]) -> TypeId {
         let union_index = types
             .iter()
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
@@ -238,7 +248,7 @@ impl Checker {
                 // Go: core.ReplaceElement(types, unionIndex, t)
                 let mut replaced = types.to_vec();
                 replaced[union_index] = t;
-                c.get_template_literal_type(texts, &replaced)
+                c.get_template_literal_type_of(texts, &replaced)
             });
         }
         if types.contains(&self.wildcard_type) {
@@ -265,10 +275,10 @@ impl Checker {
                 | TypeFlags::VOID.bits()
                 | TypeFlags::NON_PRIMITIVE.bits(),
         );
-        let mut capacity: usize = texts.iter().map(|text| text.as_ref().len()).sum();
+        let mut capacity: usize = texts.iter().map(|text| text.len()).sum();
         for &t in types {
             if t.flags().intersects(STRING_SPAN) {
-                capacity = texts[0].as_ref().len();
+                capacity = texts[0].len();
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
@@ -276,16 +286,16 @@ impl Checker {
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
-        buf.push_str(texts[0].as_ref());
+        buf.push_str(texts[0]);
         let mut text_length = 0usize; // combined length of the segments already moved into newTexts
         let mut too_large = false;
         // PORT: Go uses a recursive closure `addSpans` that captures `sb`,
         // `newTypes`, `newTexts`, `textLength` and `tooLarge`. Here the
         // captured state is passed explicitly. `text_length` is in Go bytes.
         #[allow(clippy::too_many_arguments)]
-        fn add_spans<T: AsRef<str>>(
+        fn add_spans(
             c: &mut Checker,
-            texts: &[T],
+            texts: &[&str],
             types: &[TypeId],
             buf: &mut String,
             ends: &mut SmallVec<[usize; 5]>,
@@ -297,13 +307,13 @@ impl Checker {
                 let flags = t.flags();
                 if flags.intersects(TypeFlags::LITERAL | TypeFlags::NULL | TypeFlags::UNDEFINED) {
                     c.get_template_string_for_type(t, buf);
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
                     let inner_texts = t.as_template_literal_type().texts();
                     buf.push_str(inner_texts[0].as_str());
                     if !add_spans(
                         c,
-                        &inner_texts,
+                        &as_strs(&inner_texts),
                         &t.types(),
                         buf,
                         ends,
@@ -313,7 +323,7 @@ impl Checker {
                     ) {
                         return false;
                     }
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else if c.is_generic_index_type(t) || c.is_pattern_literal_placeholder_type(t) {
                     new_types.push(t);
                     // Go: `textLength += sb.Len()`, the Go bytes of the segment
@@ -321,7 +331,7 @@ impl Checker {
                     let sb_start = ends.last().copied().unwrap_or(0);
                     *text_length += go_len(&buf[sb_start..]);
                     end_template_text(buf, ends);
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else {
                     return false;
                 }

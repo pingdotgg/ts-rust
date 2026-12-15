@@ -308,7 +308,7 @@ impl GoThread {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        self.start(f, std::thread::Builder::spawn, std::thread::sleep)
+        self.start(Box::new(f), std::thread::Builder::spawn, std::thread::sleep)
     }
 
     /// `std::thread::Builder::spawn_scoped`, with Go's retry and fatal
@@ -324,7 +324,7 @@ impl GoThread {
         T: Send + 'scope,
     {
         self.start(
-            f,
+            Box::new(f),
             |builder, run| builder.spawn_scoped(scope, run),
             std::thread::sleep,
         )
@@ -333,20 +333,18 @@ impl GoThread {
     /// Starts a thread that runs `f`: `clone` is `Builder::spawn` or
     /// `spawn_scoped`, and `sleep` is `std::thread::sleep`. The tests pass
     /// a `clone` that fails and a `sleep` that records.
+    // SIZE: `f` is in a box, so all threads with one result type share this
+    // code and the thread start of std (about 1 KB).
     #[cfg(not(target_family = "wasm"))]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        f: F,
+        f: ThreadMain<'a, T>,
         mut clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
-        match retry_on_eagain(|| clone(self.builder(), Box::new(take_once(&slot))), sleep) {
+        match retry_on_eagain(|| clone(self.builder(), take_once(&slot)), sleep) {
             Ok(handle) => handle,
             Err(err) => go_fatal_newosproc(&err),
         }
@@ -359,16 +357,12 @@ impl GoThread {
     // PORT: not in Go.
     #[cfg(target_family = "wasm")]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        _f: F,
+        _f: ThreadMain<'a, T>,
         _clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         _sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         go_fatal_newosproc(&std::io::ErrorKind::Unsupported.into())
     }
 
@@ -384,23 +378,23 @@ impl GoThread {
     }
 }
 
-/// The function of one try to start a thread (`GoThread::start`).
+/// The function of a thread (`GoThread::start`).
 type ThreadMain<'a, T> = Box<dyn FnOnce() -> T + Send + 'a>;
 
 /// The function of one try to start a thread. `Builder::spawn` drops the
 /// function of a thread that it could not start, so each try takes `f`
 /// from a shared slot, and only the started thread takes it.
-fn take_once<F: FnOnce() -> T, T>(
-    slot: &std::sync::Arc<std::sync::Mutex<Option<F>>>,
-) -> impl FnOnce() -> T + use<F, T> {
+fn take_once<'a, T: 'a>(
+    slot: &std::sync::Arc<std::sync::Mutex<Option<ThreadMain<'a, T>>>>,
+) -> ThreadMain<'a, T> {
     let slot = std::sync::Arc::clone(slot);
-    move || {
+    Box::new(move || {
         let f = slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         f.expect("only the started thread takes its function")()
-    }
+    })
 }
 
 // Go: runtime/retry.go:14 retryOnEAGAIN (go1.27.1)
@@ -738,10 +732,10 @@ mod tests {
         let mut tries = 0;
         let mut sleeps = Vec::new();
         let handle = GoThread::new().name("retry-test".to_string()).start(
-            move || {
+            Box::new(move || {
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::thread::current().name().map(str::to_string)
-            },
+            }),
             |builder, run| {
                 tries += 1;
                 if tries <= 5 {
@@ -765,10 +759,10 @@ mod tests {
         let mut sleeps = Vec::new();
         std::thread::scope(|scope| {
             let handle = GoThread::new().start(
-                || {
+                Box::new(|| {
                     value += 1;
                     value
-                },
+                }),
                 |builder, run| {
                     tries += 1;
                     if tries <= 19 {

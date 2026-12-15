@@ -1033,12 +1033,24 @@ fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
         {
             return f(tables);
         }
-        let tables = slot_tables(program.id, slot);
-        if let Ok(mut cached) = cache.try_borrow_mut() {
-            *cached = Some((program.id, Arc::clone(&tables)));
-        }
-        f(&tables)
+        f(&cache_tables(cache, program.id, slot))
     })
+}
+
+/// The tables in `slot` of program version `id`, also put in the cache of
+/// this thread when no caller reads it.
+#[cold]
+#[inline(never)]
+fn cache_tables(
+    cache: &RefCell<Option<(u32, Arc<VersionTables>)>>,
+    id: u32,
+    slot: &Mutex<Option<Arc<VersionTables>>>,
+) -> Arc<VersionTables> {
+    let tables = slot_tables(id, slot);
+    if let Ok(mut cached) = cache.try_borrow_mut() {
+        *cached = Some((id, Arc::clone(&tables)));
+    }
+    tables
 }
 
 /// The tables in `slot` of program version `id`. Panics when the version
@@ -1644,6 +1656,9 @@ where
     if REFUSE_HELPER_THREADS.get() {
         return None;
     }
+    // SIZE: in a box, so all helpers with one result type share the thread
+    // start of std (about 1 KB).
+    let f: Box<dyn FnOnce() -> T + Send + 'scope> = Box::new(f);
     std::thread::Builder::new()
         .name(name.to_string())
         .spawn_scoped(scope, f)
@@ -3511,11 +3526,17 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 /// it has none (`create_checkers`).
 fn with_pool<R>(f: impl FnOnce(&mut CheckerPool) -> R) -> R {
     let id = prog().id;
+    make_pool(id);
+    POOLS.with(|pools| f(pools.borrow_mut().get_mut(&id).expect("checker pool")))
+}
+
+/// Makes the checker pool of program `id`, the current one, when it has none.
+#[inline(never)]
+fn make_pool(id: u32) {
     if !POOLS.with(|pools| pools.borrow().contains_key(&id)) {
         let pool = create_checkers();
         POOLS.with(|pools| pools.borrow_mut().insert(id, pool));
     }
-    POOLS.with(|pools| f(pools.borrow_mut().get_mut(&id).expect("checker pool")))
 }
 
 /// Starts `f` with checker `index` on its thread and returns where the
