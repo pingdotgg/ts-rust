@@ -229,7 +229,7 @@ impl TypeParser<'_> {
                 self.is_pipeable_type(t)
                     && self
                         .checker
-                        .get_properties_of_type_exported(t)
+                        .get_properties_of_type(t)
                         .iter()
                         .any(|&property| is_mark(property) && has_text(property, "ScopeTypeId"))
             }
@@ -277,7 +277,7 @@ impl TypeParser<'_> {
             return self.type_arguments_of_mark(mark, marked);
         }
         // The property with the name comes first.
-        let properties = self.checker.get_properties_of_type_exported(t);
+        let properties = self.checker.get_properties_of_type(t);
         for has_name in [true, false] {
             for &property in &properties {
                 if is_mark(property) && has_text(property, marked.old_property) == has_name {
@@ -301,7 +301,7 @@ impl TypeParser<'_> {
                 return None;
             }
             let checker = &mut *self.checker;
-            let signatures = checker.get_signatures_of_type_exported(function, SignatureKind::CALL);
+            let signatures = checker.get_signatures_of_type(function, SignatureKind::CALL);
             let &[signature] = &*signatures else {
                 return None;
             };
@@ -331,9 +331,7 @@ impl TypeParser<'_> {
             return None;
         }
         let kind = SignatureKind::CALL;
-        let signatures = self
-            .checker
-            .get_signatures_of_type_exported(as_effect, kind);
+        let signatures = self.checker.get_signatures_of_type(as_effect, kind);
         signatures.iter().find_map(|&signature| {
             let t = self
                 .checker

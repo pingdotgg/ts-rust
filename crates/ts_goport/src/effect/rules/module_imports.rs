@@ -94,9 +94,8 @@ fn module_names(sf: Node) -> Vec<Node> {
                     let call = variable.initializer();
                     let callee = call.expression();
                     if call.kind() == SyntaxKind::CallExpression
-                        && callee.kind() == SyntaxKind::Identifier
                         && call.arguments().len() == 1
-                        && get_text_of_node(callee) == "require"
+                        && is_identifier_named(callee, "require")
                     {
                         names.push(call.arguments().at(0));
                     }

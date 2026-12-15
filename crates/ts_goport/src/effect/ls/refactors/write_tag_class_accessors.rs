@@ -58,7 +58,7 @@ fn accessors_of(ctx: &mut ActionContext<'_, '_>, class: Node) -> String {
         if shape.flags().intersects(primitive) {
             continue;
         }
-        for property in ctx.tp.checker.get_properties_of_type_exported(shape) {
+        for property in ctx.tp.checker.get_properties_of_type(shape) {
             let name = property.name().as_str();
             if seen.contains(&name) {
                 continue;

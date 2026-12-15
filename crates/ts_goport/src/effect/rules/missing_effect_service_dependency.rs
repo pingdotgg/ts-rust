@@ -23,7 +23,7 @@ pub static MISSING_EFFECT_SERVICE_DEPENDENCY: Rule = Rule {
     }),
 };
 
-fn missing_services(tp: &mut TypeParser<'_>, class: Node) -> Vec<String> {
+fn missing_services(tp: &mut TypeParser<'_>, class: Node) -> Vec<&'static str> {
     if class.name().is_nil() {
         return Vec::new();
     }
@@ -57,6 +57,6 @@ fn missing_services(tp: &mut TypeParser<'_>, class: Node) -> Vec<String> {
     required
         .iter()
         .filter(|i| !provided.contains(i))
-        .map(|&i| tp.checker.type_to_string_exported(services[i]))
+        .map(|&i| tp.type_text(services[i]))
         .collect()
 }

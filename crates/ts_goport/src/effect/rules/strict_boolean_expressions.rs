@@ -39,7 +39,7 @@ fn check_condition(ctx: &mut RuleContext<'_, '_>, node: Node) {
     }
     let constraint = ctx.tp.checker.get_base_constraint_of_type_exported(t);
     let mut todo = vec![if constraint.is_some() { constraint } else { t }];
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
     while let Some(t) = todo.pop() {
         if t.flags().intersects(TypeFlags::UNION) {
             todo.extend(ctx.tp.unroll_union_members(t));
@@ -49,9 +49,9 @@ fn check_condition(ctx: &mut RuleContext<'_, '_>, node: Node) {
         if t.flags().intersects(good) {
             continue;
         }
-        let name = ctx.tp.checker.type_to_string_exported(t);
+        let name = ctx.tp.type_text(t);
         if !seen.contains(&name) {
-            ctx.report_node(node, diag::Unexpected_0_type_in_condition_expected_strictly_a_boolean_instead_effect_strictBooleanExpressions, &[&name]);
+            ctx.report_node(node, diag::Unexpected_0_type_in_condition_expected_strictly_a_boolean_instead_effect_strictBooleanExpressions, &[name]);
             seen.push(name);
         }
     }

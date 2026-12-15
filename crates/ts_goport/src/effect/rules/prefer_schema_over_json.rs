@@ -16,8 +16,7 @@ pub static PREFER_SCHEMA_OVER_JSON: Rule = Rule {
                 let mut options = lazy.properties().into_iter();
                 let option = options.find(|option| {
                     option.kind() == SyntaxKind::PropertyAssignment
-                        && option.name().kind() == SyntaxKind::Identifier
-                        && get_text_of_node(option.name()) == "try"
+                        && is_identifier_named(option.name(), "try")
                 });
                 lazy = option.map_or(Node::NIL, |option| option.initializer());
             } else if is_v4 {
@@ -51,7 +50,6 @@ fn uses_json(call: Node) -> bool {
     let object = callee.expression();
     call.kind() == SyntaxKind::CallExpression
         && callee.kind() == SyntaxKind::PropertyAccessExpression
-        && object.kind() == SyntaxKind::Identifier
-        && get_text_of_node(object) == "JSON"
-        && matches!(&*get_text_of_node(callee.name()), "parse" | "stringify")
+        && is_identifier_named(object, "JSON")
+        && ["parse", "stringify"].contains(&name_or(callee.name(), ""))
 }

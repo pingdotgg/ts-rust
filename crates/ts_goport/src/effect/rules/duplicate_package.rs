@@ -31,15 +31,19 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
                 } else {
                     version
                 };
-                [version, " @ ", package.directory].concat()
+                ctx.tp.concat(&[version, " @ ", package.directory])
             });
-            let versions: Vec<String> = versions.collect();
+            let versions: Vec<&str> = versions.collect();
             if versions.len() < 2 || allowed.contains(&name) {
                 continue;
             }
             // The option that allows this one too.
-            let option = allowed.iter().copied().chain([name]).map(json_string);
-            let option = ["[", &option.collect::<Vec<_>>().join(","), "]"].concat();
+            let mut option = String::new();
+            for name in allowed.iter().chain([&name]) {
+                option += if option.is_empty() { "[" } else { "," };
+                option += &json_string(name);
+            }
+            option += "]";
             ctx.report_node(place, diag::Multiple_versions_of_package_0_were_detected_Colon_1_Package_duplication_can_change_runtime_identity_and_type_equality_across_Effect_modules_If_this_is_intentional_set_the_LSP_config_allowedDuplicatedPackages_to_2_effect_duplicatePackage, &[name, &versions.join(", "), &option]);
         }
     }),

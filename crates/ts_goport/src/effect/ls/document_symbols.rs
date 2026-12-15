@@ -508,9 +508,7 @@ fn classification_types(tp: &mut TypeParser<'_>, node: Node) -> (Node, Vec<TypeI
             types.push(return_type);
         }
     }
-    let call_signatures = tp
-        .checker
-        .get_signatures_of_type_exported(t, SignatureKind::CALL);
+    let call_signatures = tp.checker.get_signatures_of_type(t, SignatureKind::CALL);
     if let Some(&signature) = call_signatures.first() {
         let return_type = tp.checker.get_return_type_of_signature_exported(signature);
         if return_type.is_some() {

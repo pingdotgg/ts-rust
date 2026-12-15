@@ -61,12 +61,10 @@ fn match_handlers(tp: &mut TypeParser<'_>, step: Step) -> Option<OptionToEffect>
     }
     let (mut on_none, mut on_some) = (Node::NIL, Node::NIL);
     for property in handlers.properties() {
-        if property.kind() != SyntaxKind::PropertyAssignment
-            || property.name().kind() != SyntaxKind::Identifier
-        {
+        if property.kind() != SyntaxKind::PropertyAssignment {
             return None;
         }
-        match get_text_of_node(property.name()).as_str() {
+        match name_or(property.name(), "") {
             "onNone" => on_none = property.initializer(),
             "onSome" => on_some = property.initializer(),
             _ => return None,
@@ -114,7 +112,7 @@ fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEff
     let value = skip_parentheses(succeed.arguments().at(0));
     if value.kind() != SyntaxKind::PropertyAccessExpression
         || value.question_dot_token().is_some()
-        || get_text_of_node(value.name()) != "value"
+        || !is_identifier_named(value.name(), "value")
     {
         return None;
     }

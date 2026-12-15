@@ -29,13 +29,13 @@ pub enum Check {
     Nodes(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
     /// The same for a Go walk that keeps the nodes to visit on a stack.
     Popped(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
-    /// The steps of the piping flows, with the ones of `Effect.fn`.
     /// As `Popped`, but nothing inside a node for which the function gives
     /// true.
     Outermost(
         &'static [SyntaxKind],
         fn(&mut RuleContext<'_, '_>, Node) -> bool,
     ),
+    /// The steps of the piping flows, with the ones of `Effect.fn`.
     Steps(fn(&mut RuleContext<'_, '_>, Step)),
     /// All nodes, the last one first and each one after the nodes in it. A node
     /// is not checked when `check` gave true for one in it, up to a node for

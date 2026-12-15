@@ -60,20 +60,20 @@ fn providers_of(
     };
     let graph = extract_layer_graph(ctx.tp, layer, sf, options);
     let layers = extract_outline_graph(ctx.tp, &graph);
-    let mut seen: Vec<(String, i32)> = Vec::new();
+    let mut seen: Vec<(&str, i32)> = Vec::new();
     for &service in missing {
         if gives(ctx.tp, given, service) {
             continue;
         }
-        let name = ctx.tp.checker.type_to_string_exported(service);
+        let name = ctx.tp.type_text(service);
         for (_, layer) in layers.nodes() {
-            let key = (name.clone(), layer.display_node.pos());
+            let key = (name, layer.display_node.pos());
             if gives(ctx.tp, layer.actual_provides, service) && !seen.contains(&key) {
                 seen.push(key);
                 related.push(ctx.related(
                     layer.display_node,
                     diag::This_layer_provides_the_missing_service_0_effect_missingEffectContext,
-                    &[&name],
+                    &[name],
                 ));
             }
         }

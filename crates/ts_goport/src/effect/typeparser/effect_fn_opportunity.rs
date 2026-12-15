@@ -269,8 +269,7 @@ impl TypeParser<'_> {
         let service = module_of(call.expression());
         if call.kind() != SyntaxKind::CallExpression
             || call.arguments().at(0) != object
-            || method.is_nil()
-            || get_text_of_node(method) != "of"
+            || !is_identifier_named(method, "of")
         {
             return Node::NIL;
         }
@@ -299,8 +298,7 @@ impl TypeParser<'_> {
         if service.is_some()
             || parent.kind() != SyntaxKind::PropertyAssignment
             || parent.initializer() != call
-            || parent.name().kind() != SyntaxKind::Identifier
-            || get_text_of_node(parent.name()) != "make"
+            || !is_identifier_named(parent.name(), "make")
         {
             return service;
         }

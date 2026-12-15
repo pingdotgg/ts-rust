@@ -24,9 +24,7 @@ pub fn tag_of_struct(tp: &mut TypeParser<'_>, call: Node) -> Node {
         return Node::NIL;
     }
     let tag = fields.properties().into_iter().find(|field| {
-        field.kind() == SyntaxKind::PropertyAssignment
-            && field.name().kind() == SyntaxKind::Identifier
-            && get_text_of_node(field.name()) == "_tag"
+        field.kind() == SyntaxKind::PropertyAssignment && is_identifier_named(field.name(), "_tag")
     });
     let tag = tag.unwrap_or_default();
     let literal = tag.initializer();

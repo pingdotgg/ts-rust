@@ -31,7 +31,7 @@ pub fn pipe_of_pipe(tp: &mut TypeParser<'_>, node: Node) -> Option<[Applied; 2]>
     let callee = tp.get_type_at_location(inner.node().expression());
     let signatures = tp
         .checker
-        .get_signatures_of_type_exported(callee, SignatureKind::CALL);
+        .get_signatures_of_type(callee, SignatureKind::CALL);
     let accepts = signatures.iter().any(|signature| {
         count >= signature.min_argument_count()
             && (signature.has_rest_parameter() || count <= signature.parameters().len() as i32)

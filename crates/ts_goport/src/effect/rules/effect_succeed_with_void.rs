@@ -25,7 +25,7 @@ pub fn is_void_expression(node: Node) -> bool {
     let node = skip_parentheses(node);
     let operand = node.expression();
     match node.kind() {
-        SyntaxKind::Identifier => get_text_of_node(node) == "undefined",
+        SyntaxKind::Identifier => is_identifier_named(node, "undefined"),
         SyntaxKind::VoidExpression => {
             operand.kind() == SyntaxKind::NumericLiteral && get_text_of_node(operand) == "0"
         }

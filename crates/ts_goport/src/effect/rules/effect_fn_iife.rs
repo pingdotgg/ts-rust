@@ -12,11 +12,7 @@ pub static EFFECT_FN_IIFE: Rule = Rule {
         let Some(made) = ctx.tp.effect_fn_call(node.expression()) else {
             return;
         };
-        let module = if made.effect_module().kind() == SyntaxKind::Identifier {
-            get_text_of_node(made.effect_module())
-        } else {
-            "Effect".to_string()
-        };
+        let module = name_or(made.effect_module(), "Effect");
         let mut hint = String::new();
         let trace = made.trace_expression();
         if trace.is_some() {
@@ -26,6 +22,6 @@ pub static EFFECT_FN_IIFE: Rule = Rule {
                 " with Effect.withSpan({trace}) piped in the end to maintain tracing spans"
             );
         }
-        ctx.report_node(node, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[&module, made.method().as_str(), &hint]);
+        ctx.report_node(node, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[module, made.method().as_str(), &hint]);
     }),
 };

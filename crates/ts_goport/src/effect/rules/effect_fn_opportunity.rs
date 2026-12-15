@@ -88,20 +88,10 @@ pub fn forms(
 
 /// The short text of the function in its new form.
 fn new_text(sf: Node, function: EffectFnOpportunity, form: &EffectFnForm) -> String {
-    let module = if function.effect_module().kind() == SyntaxKind::Identifier {
-        get_text_of_node(function.effect_module())
-    } else {
-        "Effect".to_string()
-    };
+    let module = name_or(function.effect_module(), "Effect");
     let node = function.function();
     let names = |nodes: NodeSlice| {
-        let names = nodes.iter().map(|node| {
-            if node.name().kind() == SyntaxKind::Identifier {
-                get_text_of_node(node.name())
-            } else {
-                "_".to_string()
-            }
-        });
+        let names = nodes.iter().map(|node| name_or(node.name(), "_"));
         names.collect::<Vec<_>>().join(", ")
     };
     let mut type_parameters = names(get_function_like_type_parameters(node).nodes());

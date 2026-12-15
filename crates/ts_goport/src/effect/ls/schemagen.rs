@@ -684,7 +684,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
     ) -> Result<(Node, bool), &'static str> {
         let schemas = self.schemas;
         let mut properties = Vec::new();
-        for property in self.tp.checker.get_properties_of_type_exported(t) {
+        for property in self.tp.checker.get_properties_of_type(t) {
             let own = self.tp.checker.symbol_to_string(property);
             let own = if is_valid_identifier(&own) {
                 schemas.f.new_identifier(own)

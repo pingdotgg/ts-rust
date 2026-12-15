@@ -133,7 +133,7 @@ fn has_type_variable(c: &mut Checker, t: TypeId, seen: &mut FxHashMap<TypeId, bo
     {
         return true;
     }
-    for property in c.get_properties_of_type_exported(t) {
+    for property in c.get_properties_of_type(t) {
         let property = c.get_type_of_symbol_exported(property);
         if has_type_variable(c, property, seen) {
             return true;

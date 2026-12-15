@@ -2,7 +2,6 @@
 
 use super::prelude::*;
 use crate::effect::keybuilder;
-use std::collections::VecDeque;
 
 /// DeterministicKeys checks the keys of services, tags and errors against the
 /// key patterns of the plugin options.
@@ -74,8 +73,11 @@ fn key_of_class(
 /// A text argument in the heritage of the class whose parameter has the comment
 /// `@effect-identifier`.
 fn marked_key(c: &mut Checker, class: Node) -> Option<Node> {
-    let mut queue: VecDeque<Node> = class.heritage_clauses().nodes().iter().collect();
-    while let Some(node) = queue.pop_front() {
+    // The nodes in the order of a walk by levels.
+    let mut nodes = class.heritage_clauses().nodes().to_vec();
+    let mut next = 0;
+    while let Some(&node) = nodes.get(next) {
+        next += 1;
         if is_call_expression(node) {
             for (i, argument) in node.arguments().iter().enumerate() {
                 if !is_string_literal(argument) {
@@ -94,7 +96,7 @@ fn marked_key(c: &mut Checker, class: Node) -> Option<Node> {
             }
         }
         node.for_each_child(|child| {
-            queue.push_back(child);
+            nodes.push(child);
             false
         });
     }

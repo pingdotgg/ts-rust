@@ -80,11 +80,7 @@ fn check_service(ctx: &mut RuleContext<'_, '_>, class: Node) {
     if service.shape.is_nil() {
         return;
     }
-    for member in ctx
-        .tp
-        .checker
-        .get_properties_of_type_exported(service.shape)
-    {
+    for member in ctx.tp.checker.get_properties_of_type(service.shape) {
         let t = ctx.tp.checker.get_type_of_symbol_at_location(member, name);
         let service = get_text_of_node(name);
         let subject = format!("Service '{service}' member '{}'", member.name());
@@ -99,9 +95,7 @@ fn report_lazy(ctx: &mut RuleContext<'_, '_>, name: Node, t: TypeId, subject: &s
         return;
     }
     let tp = &mut *ctx.tp;
-    let signatures = tp
-        .checker
-        .get_signatures_of_type_exported(t, SignatureKind::CALL);
+    let signatures = tp.checker.get_signatures_of_type(t, SignatureKind::CALL);
     let &[signature] = &*signatures else {
         return;
     };

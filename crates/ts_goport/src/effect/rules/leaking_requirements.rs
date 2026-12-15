@@ -24,9 +24,9 @@ pub static LEAKING_REQUIREMENTS: Rule = Rule {
             let Some(service) = service else {
                 return false;
             };
-            let mut leaked: Vec<String> = leaked_requirements(ctx.tp, service.shape, node)
+            let mut leaked: Vec<&str> = leaked_requirements(ctx.tp, service.shape, node)
                 .into_iter()
-                .map(|t| ctx.tp.checker.type_to_string_exported(t))
+                .map(|t| ctx.tp.type_text(t))
                 .filter(|name| !is_leak_expected(at, name))
                 .collect();
             if !leaked.is_empty() {
@@ -92,7 +92,7 @@ fn leaked_requirements(tp: &mut TypeParser<'_>, shape: TypeId, at: Node) -> Vec<
     let mut services = Vec::new();
     let mut shared: Vec<usize> = Vec::new();
     let mut effects = 0;
-    for property in tp.checker.get_properties_of_type_exported(shape) {
+    for property in tp.checker.get_properties_of_type(shape) {
         let t = tp.checker.get_type_of_symbol_at_location(property, at);
         if t.is_nil() {
             continue;

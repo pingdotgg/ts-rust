@@ -54,9 +54,9 @@ pub fn merged_providers(tp: &mut TypeParser<'_>, node: Node) -> Vec<(usize, Stri
     }
     let mut found = Vec::new();
     for (i, arg) in args.iter().enumerate() {
-        let mut names: Vec<String> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
         for &(_, t) in used.iter().filter(|(provider, _)| *provider == arg) {
-            let name = tp.checker.type_to_string_exported(t);
+            let name = tp.type_text(t);
             if !names.contains(&name) {
                 names.push(name);
             }

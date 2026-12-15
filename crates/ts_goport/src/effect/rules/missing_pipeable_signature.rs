@@ -40,7 +40,7 @@ fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
     let signatures = ctx
         .tp
         .checker
-        .get_signatures_of_type_exported(t, SignatureKind::CALL);
+        .get_signatures_of_type(t, SignatureKind::CALL);
     let takes_two = |signature: &SignatureId| {
         !signature.has_rest_parameter() && signature.parameters().len() >= 2
     };

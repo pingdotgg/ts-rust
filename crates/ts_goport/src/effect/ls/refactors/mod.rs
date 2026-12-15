@@ -7,7 +7,6 @@
 use crate::effect::ls::prelude::*;
 use std::borrow::Cow;
 
-use crate::effect::ls::prelude::*;
 use crate::ls::CodeAction;
 use crate::lsp::lsproto;
 

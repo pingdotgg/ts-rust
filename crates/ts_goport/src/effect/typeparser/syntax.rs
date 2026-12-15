@@ -3,6 +3,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::atom::Atom;
 
 /// The parameter is one name without `...` and without a default value.
 #[must_use]
@@ -10,6 +11,21 @@ pub fn is_plain_parameter(parameter: Node) -> bool {
     parameter.name().kind() == SyntaxKind::Identifier
         && parameter.dot_dot_dot_token().is_nil()
         && parameter.initializer().is_nil()
+}
+
+/// The node is the identifier `name`.
+#[must_use]
+pub fn is_identifier_named(node: Node, name: &str) -> bool {
+    node.kind() == SyntaxKind::Identifier && get_text_of_node(node) == name
+}
+
+/// The text of an identifier. `other` for another node.
+#[must_use]
+pub fn name_or(node: Node, other: &'static str) -> &'static str {
+    match node.kind() {
+        SyntaxKind::Identifier => Atom::new(&get_text_of_node(node)).as_str(),
+        _ => other,
+    }
 }
 
 /// The expression without the parentheses, `as`, `satisfies` and `!` around it.
@@ -118,11 +134,7 @@ impl TypeParser<'_> {
 
     pub fn is_callable(&mut self, t: TypeId) -> bool {
         let kind = SignatureKind::CALL;
-        t.is_some()
-            && !self
-                .checker
-                .get_signatures_of_type_exported(t, kind)
-                .is_empty()
+        t.is_some() && !self.checker.get_signatures_of_type(t, kind).is_empty()
     }
 
     /// What the call signatures of `t` return.
@@ -131,7 +143,7 @@ impl TypeParser<'_> {
             return Vec::new();
         }
         let checker = &mut self.checker;
-        let signatures = checker.get_signatures_of_type_exported(t, SignatureKind::CALL);
+        let signatures = checker.get_signatures_of_type(t, SignatureKind::CALL);
         let returned = signatures
             .iter()
             .map(|&signature| checker.get_return_type_of_signature_exported(signature));
@@ -231,7 +243,7 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
         let kind = SignatureKind::CALL;
-        match *self.checker.get_signatures_of_type_exported(t, kind) {
+        match *self.checker.get_signatures_of_type(t, kind) {
             [one] => self.checker.get_return_type_of_signature_exported(one),
             _ => TypeId::NIL,
         }

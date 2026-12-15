@@ -204,8 +204,7 @@ fn parts_of(
     if node.kind() == SyntaxKind::CallExpression {
         let callee = node.expression();
         let is_layer_call = callee.kind() == SyntaxKind::PropertyAccessExpression
-            && callee.expression().kind() == SyntaxKind::Identifier
-            && get_text_of_node(callee.expression()) == layer_module;
+            && is_identifier_named(callee.expression(), layer_module);
         if is_layer_call || !options.explode_only_layer_calls {
             let parts = List::new(&tp.checker.heap, &node.arguments());
             return Some((EdgeRelationship::Call, parts));
