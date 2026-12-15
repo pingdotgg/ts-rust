@@ -16,8 +16,16 @@ use crate::frontend::json_indexmap::JsonMapKey;
 use std::marker::PhantomData;
 
 // Go: lsp.go:17 DocumentUri
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocumentUri(pub String); // !!!
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `DocumentUri`, and the
+// language server logs this text.
+impl std::fmt::Debug for DocumentUri {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DocumentUri").field(&self.0).finish()
+    }
+}
 
 impl DocumentUri {
     // Go: lsp.go:19 Path (ts#64159: N's FileName; FileName at :77 is the

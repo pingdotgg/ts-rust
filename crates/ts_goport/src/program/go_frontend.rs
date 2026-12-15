@@ -2216,11 +2216,11 @@ impl GoSharedState {
                 (!diagnostics.is_empty()).then_some((file.store, diagnostics))
             })
             .collect();
-        assert_same_include_diagnostics(
-            self.include_diagnostics
-                .get()
-                .expect("include processor diagnostics are built"),
+        let diagnostics = self.include_diagnostics.get();
+        assert_eq!(
+            diagnostics.expect("include processor diagnostics are built"),
             &each_file,
+            "include processor diagnostics"
         );
     }
 }
@@ -2246,27 +2246,6 @@ fn include_diagnostics_of(
                 .then(|| (file.store, collection.get_diagnostics_for_file_name(name)))
         })
         .collect()
-}
-
-/// Panics when two maps of include processor diagnostics by file id differ.
-// PORT: `Diagnostic` has no `==`; the debug text holds every field.
-fn assert_same_include_diagnostics(
-    diagnostics: &FxHashMap<usize, Vec<Diagnostic>>,
-    expected: &FxHashMap<usize, Vec<Diagnostic>>,
-) {
-    let text = |map: &FxHashMap<usize, Vec<Diagnostic>>| {
-        let mut entries: Vec<_> = map
-            .iter()
-            .map(|(store, list)| (*store, format!("{list:?}")))
-            .collect();
-        entries.sort_unstable();
-        entries
-    };
-    assert_eq!(
-        text(diagnostics),
-        text(expected),
-        "include processor diagnostics"
-    );
 }
 
 #[cfg(test)]

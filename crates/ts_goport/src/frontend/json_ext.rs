@@ -56,7 +56,7 @@ impl dyn AnyValue {
 /// Go `any` decoded from JSON (LSPAny): nil, `bool`, `float64`, `string`,
 /// `[]any` and `map[string]any`.
 /// PORT: `Object` keeps insertion order; Go map order is random.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub enum LspAny {
     #[default]
     Null,
@@ -65,6 +65,21 @@ pub enum LspAny {
     String(String),
     Array(Vec<LspAny>),
     Object(IndexMap<String, LspAny>),
+}
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to the variant
+// name, and the language server logs this text.
+impl std::fmt::Debug for LspAny {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LspAny::Null => f.write_str("Null"),
+            LspAny::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            LspAny::Number(v) => f.debug_tuple("Number").field(v).finish(),
+            LspAny::String(v) => f.debug_tuple("String").field(v).finish(),
+            LspAny::Array(v) => f.debug_tuple("Array").field(v).finish(),
+            LspAny::Object(v) => f.debug_tuple("Object").field(v).finish(),
+        }
+    }
 }
 
 /// Go `json.Value` (`jsontext.Value`): raw JSON bytes.

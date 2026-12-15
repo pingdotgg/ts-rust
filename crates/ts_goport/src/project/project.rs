@@ -27,8 +27,16 @@ pub const HR: &str = "-----------------------------------------------";
 // Go: project/project.go:32 ID (ts#64319)
 // PORT: Go `type ID string`. The derived `Ord` is Go's string order
 // (`cmp.Compare`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ID(pub String);
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `ID`, and the
+// language server logs this text.
+impl std::fmt::Debug for ID {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ID").field(&self.0).finish()
+    }
+}
 
 // Go: project/project.go:34 ConfiguredProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

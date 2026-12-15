@@ -12,8 +12,16 @@ use std::borrow::Cow;
 // PORT: Go `type Path string`. A newtype keeps the Go method set
 // (`GetDirectoryPath`, `ContainsPath`, ...). `Deref<Target = str>` and
 // `Borrow<str>` stand in for Go `string(p)`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Path(pub String);
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `Path`, and the
+// language server logs this text.
+impl std::fmt::Debug for Path {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Path").field(&self.0).finish()
+    }
+}
 
 impl Path {
     pub fn as_str(&self) -> &str {
