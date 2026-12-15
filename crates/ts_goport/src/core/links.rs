@@ -171,7 +171,11 @@ mod tests {
             };
             parse_source_file(&options, text, ScriptKind::TS).root
         });
-        let nodes = [&first.statements()[..], &second.statements()[..], &[synthetic(5), synthetic(6), Node::NIL]].concat();
+        let mut nodes = vec![synthetic(5), Node::NIL, synthetic(6)];
+        for file in [first, second] {
+            nodes.extend(file.statements().iter());
+        }
+        assert_eq!(nodes.len(), 7);
         let mut store = LinkStore::<u32>::default();
         for (i, &node) in nodes.iter().enumerate() {
             assert!(!store.has(node) && store.try_get(node).is_none(), "{i}");
