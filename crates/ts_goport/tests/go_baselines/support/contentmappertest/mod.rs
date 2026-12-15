@@ -68,6 +68,7 @@ mod prelude {
     };
     pub use ts_goport::frontend::json::json_unmarshal;
     pub use ts_goport::frontend::json_ext::{AnyValue, JsonValue};
+    pub use ts_goport::frontend::json_shape::{Json, Shaped};
     pub use ts_goport::gostd::{Context, GoError, errors, strconv};
     pub use ts_goport::ipc;
     pub use ts_goport::spanmap::{self, Feature, Kind, Segment, SpanMap};

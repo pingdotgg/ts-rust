@@ -1,9 +1,8 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::flags_macros::go_enum;
-use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
-};
+use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_unmarshal_decode};
+use crate::frontend::json_shape::{Custom, Json};
 use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
 };
@@ -488,34 +487,6 @@ impl FieldValue {
             FieldValue::WorkspaceSymbolsScope(v) => v.0.to_string(),
             FieldValue::String(v) => v.clone(),
             _ => format!("<{:?} Value>", self.type_()),
-        }
-    }
-
-    // PORT: Go `reflect.Value.IsZero`. An empty `Vec` stands for a nil slice
-    // (see the file note).
-    fn is_zero(&self) -> bool {
-        match self {
-            FieldValue::Tristate(v) => *v == Tristate::Unknown,
-            FieldValue::IndentStyle(v) => v.0 == 0,
-            FieldValue::SemicolonPreference(v) => v.0.is_empty(),
-            FieldValue::QuotePreference(v) => v.0.is_empty(),
-            FieldValue::JsxAttributeCompletionStyle(v) => v.0.is_empty(),
-            FieldValue::IncludeInlayParameterNameHints(v) => v.0.is_empty(),
-            FieldValue::OrganizeImportsSort(v) => v.0 == 0,
-            FieldValue::OrganizeImportsCollation(v) => !v.0,
-            FieldValue::OrganizeImportsCaseFirst(v) => v.0 == 0,
-            FieldValue::OrganizeImportsTypeOrder(v) => v.0 == 0,
-            FieldValue::ImportModuleSpecifierPreference(v) => {
-                *v == ImportModuleSpecifierPreference::None
-            }
-            FieldValue::ImportModuleSpecifierEndingPreference(v) => {
-                *v == ImportModuleSpecifierEndingPreference::None
-            }
-            FieldValue::WorkspaceSymbolsScope(v) => v.0.is_empty(),
-            FieldValue::Int(v) => *v == 0,
-            FieldValue::String(v) => v.is_empty(),
-            FieldValue::Bool(v) => !*v,
-            FieldValue::StringSlice(v) => v.is_empty(),
         }
     }
 }
@@ -1827,9 +1798,11 @@ fn set_field_from_value(p: &mut UserPreferences, info: &FieldInfo, val: &LspAny)
     }
 }
 
-// Go: ls/lsutil/userpreferences.go:793 (*UserPreferences).MarshalJSONTo (at 673a5f17d713; ts#64554 generates it: ls/lsutil/userpreferences_generated.go:1053 UserPreferences.MarshalJSONTo)
-impl MarshalerTo for UserPreferences {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for UserPreferences {
+    const NAME: &'static str = "lsutil.UserPreferences";
+
+    // Go: ls/lsutil/userpreferences_generated.go:1053 UserPreferences.MarshalJSONTo
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut config: IndexMap<String, LspAny> = IndexMap::new();
 
         for info in FIELD_INFO_CACHE.iter() {
@@ -1863,7 +1836,17 @@ impl MarshalerTo for UserPreferences {
         sort_keys_deterministic(&mut config);
         config.marshal_json_to(enc)
     }
+
+    // Go: ls/lsutil/userpreferences.go:184 (*UserPreferences).UnmarshalJSONFrom
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut config: IndexMap<String, LspAny> = IndexMap::new();
+        json_unmarshal_decode(dec, &mut config)?;
+        // Start with defaults, then overlay parsed values
+        *self = new_default_user_preferences().with_config(&config);
+        Ok(())
+    }
 }
+goport_cell::shape_custom!(Json, UserPreferences);
 
 // PORT: the Go `json.Deterministic(true)` map key order, applied to every
 // nested object. `String` `Ord` is the bytewise Go `slices.Sort` order.
@@ -1932,17 +1915,6 @@ fn serialize_field(field: &FieldValue) -> LspAny {
         // PORT: Go returns `field.Interface()`. Every field type of this kind
         // (`core.Tristate`) has a serializer, so this is not reached.
         FieldKind::Uint8 => unreachable!("core.Tristate has a type serializer"),
-    }
-}
-
-// Go: ls/lsutil/userpreferences.go:184 (*UserPreferences).UnmarshalJSONFrom
-impl UnmarshalerFrom for UserPreferences {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut config: IndexMap<String, LspAny> = IndexMap::new();
-        json_unmarshal_decode(dec, &mut config)?;
-        // Start with defaults, then overlay parsed values
-        *self = new_default_user_preferences().with_config(&config);
-        Ok(())
     }
 }
 

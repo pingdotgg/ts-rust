@@ -14,10 +14,7 @@
 
 use crate::contentmapper::prelude::*;
 
-use crate::frontend::json_ext::{
-    marshal_field, unmarshal_struct_fields, write_object_end, write_object_start,
-};
-use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
+use goport_util::json_struct;
 // PORT: the package's `Result` (host.go) comes with the glob import; this
 // file uses only `std::result::Result`, so the explicit import picks it.
 use std::collections::BTreeMap;
@@ -43,91 +40,13 @@ pub struct Definition {
     pub options: JsonValue,
 }
 
-// Go JSON v2 struct arshaler for `Definition` (tags `package`, `extensions`,
-// `outputExtensions,omitzero`, `options,omitempty`).
-impl MarshalerTo for Definition {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.marshal_fields(enc, first)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl Definition {
-    /// The members of `Definition`, for the structs that embed it (Go
-    /// inlines an embedded struct's fields).
-    fn marshal_fields(&self, enc: &mut String, first: &mut bool) -> Result<(), JsonError> {
-        marshal_field(enc, first, "package", &self.package)?;
-        marshal_field(enc, first, "extensions", &self.extensions)?;
-        // Go `omitzero`: only a nil map is zero.
-        if let Some(output_extensions) = &self.output_extensions {
-            if !*first {
-                enc.push(',');
-            }
-            *first = false;
-            "outputExtensions".marshal_json_to(enc)?;
-            enc.push(':');
-            marshal_string_map(enc, output_extensions)?;
-        }
-        marshal_field_omitempty(enc, first, "options", &self.options)
-    }
-
-    /// Decodes one member of `Definition`; false for an unknown name.
-    fn unmarshal_field(
-        &mut self,
-        name: &str,
-        dec: &mut JsonDecoder<'_>,
-    ) -> Result<bool, JsonError> {
-        match name {
-            "package" => json_unmarshal_decode(dec, &mut self.package)?,
-            "extensions" => json_unmarshal_decode(dec, &mut self.extensions)?,
-            "outputExtensions" => {
-                // PORT: decoded with the Go v2 map arshaler (`null` sets a
-                // nil map; an object merges into the existing map).
-                let mut map: Option<FxHashMap<String, String>> = self
-                    .output_extensions
-                    .take()
-                    .map(|map| map.into_iter().collect());
-                let result = json_unmarshal_decode(dec, &mut map);
-                self.output_extensions = map.map(|map| map.into_iter().collect());
-                result?;
-            }
-            "options" => json_unmarshal_decode(dec, &mut self.options)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-}
-
-/// Go v2 marshal of a `map[string]string`, keys in sorted order (Go
-/// `json.Deterministic(true)`; without it Go's order is unspecified).
-fn marshal_string_map(enc: &mut String, map: &BTreeMap<String, String>) -> Result<(), JsonError> {
-    enc.push('{');
-    for (i, (key, value)) in map.iter().enumerate() {
-        if i > 0 {
-            enc.push(',');
-        }
-        key.marshal_json_to(enc)?;
-        enc.push(':');
-        value.marshal_json_to(enc)?;
-    }
-    enc.push('}');
-    Ok(())
-}
-
-impl UnmarshalerFrom for Definition {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.Definition", |name, dec| {
-            self.unmarshal_field(name, dec)
-        })?;
-        if !is_object {
-            *self = Definition::default();
-        }
-        Ok(())
-    }
-}
+// Go JSON v2 struct arshaler for `Definition`.
+json_struct!("contentmapper" Definition {
+    package: "package" plain,
+    extensions: "extensions" plain,
+    output_extensions: "outputExtensions" omitzero,
+    options: "options" omitempty,
+});
 
 // Go: contentmapper/contentmapper.go:44 Manifest
 // Manifest is the content-mapper information read from a package's package.json: its name and version
@@ -174,27 +93,9 @@ impl PartialEq for Mapper {
 
 // Go JSON v2: the embedded `Definition` is inlined; the other fields are
 // `json:"-"`.
-impl MarshalerTo for Mapper {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        let first = &mut true;
-        write_object_start(enc);
-        self.definition.marshal_fields(enc, first)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-impl UnmarshalerFrom for Mapper {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "contentmapper.Mapper", |name, dec| {
-            self.definition.unmarshal_field(name, dec)
-        })?;
-        if !is_object {
-            *self = Mapper::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("contentmapper" Mapper {
+    definition: "" inline,
+} skip { manifest, package_directory, contribution_id });
 
 // Go: contentmapper/contentmapper.go:64 supportedVirtualExtensions
 static SUPPORTED_VIRTUAL_EXTENSIONS: LazyLock<FxHashSet<&'static str>> = LazyLock::new(|| {
@@ -322,7 +223,7 @@ impl Mapper {
             .as_ref()
             .filter(|map| !map.is_empty())
         {
-            let _ = marshal_string_map(&mut output_extensions_json, output_extensions);
+            let _ = output_extensions.marshal_json_to(&mut output_extensions_json);
         }
         let identity = self.identity();
         let mut buf: Vec<u8> = Vec::with_capacity(
@@ -380,7 +281,7 @@ impl Mapper {
 // compilerOptionFields maps each CompilerOptions option name (its json tag) to its struct field index.
 // PORT: Go reads the `json` tags by reflection and marshals each set field
 // by itself. The port has no reflection: it marshals the whole options with
-// the Go v2 struct marshaler (`options_json::CompilerOptionsJSON`, every member
+// the Go v2 struct marshaler (`options_json`, every member
 // `omitzero`) and returns each written member's raw JSON by its tag name.
 // A zero field writes no member, so it is absent here, as Go skips it with
 // `field.IsZero()`. Each member value is the same JSON that Go's
@@ -388,15 +289,9 @@ impl Mapper {
 fn compiler_option_fields(
     options: &CompilerOptions,
 ) -> Result<IndexMap<String, JsonValue>, GoError> {
-    let text = json_marshal(&CompilerOptionsJSON(options), &[]).map_err(errors::from_value)?;
-    let mut fields: IndexMap<String, JsonValue> = IndexMap::new();
-    let mut dec = crate::frontend::json::json_new_decoder(text.as_bytes());
-    unmarshal_struct_fields(&mut dec, "core.CompilerOptions", |name, dec| {
-        let raw = dec.read_value()?;
-        fields.insert(name.to_string(), JsonValue(raw.to_vec()));
-        Ok(true)
-    })
-    .map_err(errors::from_value)?;
+    let text = json_marshal(options, &[]).map_err(errors::from_value)?;
+    let mut fields = IndexMap::new();
+    json_unmarshal(text.as_bytes(), &mut fields, &[]).map_err(errors::from_value)?;
     Ok(fields)
 }
 

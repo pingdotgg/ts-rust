@@ -632,14 +632,8 @@ child_test! {
             .expect("a config file response");
 
         // Round-trip the parsed options through JSON as an API client would.
-        let encoded_options = json_marshal(
-            &parsed
-                .options
-                .as_ref()
-                .map(ts_goport::options_json::CompilerOptionsJSON),
-            &[],
-        )
-        .unwrap_or_else(|err| panic!("marshal: {err:?}"));
+        let encoded_options = json_marshal(&parsed.options, &[])
+            .unwrap_or_else(|err| panic!("marshal: {err:?}"));
         let create_params = CreateSnapshotParams {
             snapshot_request_changes_params: unmarshal_changes(&format!(
                 r#"{{"createPrograms":[{{"rootFiles":["{MAIN_FILE}"],"compilerOptions":{encoded_options}}}]}}"#

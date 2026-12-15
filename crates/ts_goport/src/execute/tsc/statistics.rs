@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::prelude::*;
 
 use super::compile::CompileTimes;
+use goport_util::json_struct;
 // PORT: testing (`report_to`)
 use super::compile::{CommandLineTesting, Writer, write_str};
 
@@ -85,6 +86,24 @@ pub struct Statistics {
     memory_allocs: u64,
     compile_times: Option<CompileTimes>,
 }
+
+// Go marshals the exported fields with their Go names.
+json_struct!("tsc" Statistics {
+    projects: "Projects" plain,
+    projects_built: "ProjectsBuilt" plain,
+    timestamp_updates: "TimestampUpdates" plain,
+} skip {
+    is_aggregate,
+    files,
+    lines,
+    identifiers,
+    symbols,
+    types,
+    instantiations,
+    memory_used,
+    memory_allocs,
+    compile_times,
+});
 
 /// Go `runtime.MemStats`, the two fields that `statisticsFromProgram` reads.
 #[derive(Clone, Copy, Debug, Default)]

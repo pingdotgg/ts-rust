@@ -39,6 +39,7 @@ use crate::execute::incremental::emit_files::ClientWrites;
 use crate::frontend::compiler;
 use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
@@ -1195,8 +1196,8 @@ impl CheckerSetup {
 /// PORT: Go returns a typed handler result as `any`. A typed nil pointer or
 /// slice is still a non-nil `any` (it marshals as `null` or `[]`), so every
 /// typed result is `Some`.
-pub fn to_any<T: AnyValue>(v: T) -> Option<Box<dyn AnyValue>> {
-    Some(Box::new(v))
+pub fn to_any<T: Shaped<Json> + Send + 'static>(v: T) -> Option<AnyValue> {
+    Some(AnyValue::new(v))
 }
 
 /// Go's cast of a type to the struct of `kind`. The client names the type, so
@@ -1249,14 +1250,16 @@ fn types_of_type(t: TypeId) -> List<TypeId> {
 
 /// PORT: Go `parsed.(*T)`. `unmarshallerFor[T]` always returns a `*T`, so the
 /// assertion holds; a failed one panics as in Go.
-fn assert_params<T: 'static>(parsed: &Option<Box<dyn AnyValue>>) -> &T {
-    match parsed.as_deref().and_then(|p| p.downcast_ref::<T>()) {
-        Some(p) => p,
-        None => panic!(
-            "interface conversion: interface {{}} is not *{}",
-            std::any::type_name::<T>()
-        ),
+fn assert_params<T: 'static>(parsed: &Option<AnyValue>) -> &T {
+    #[cold]
+    #[inline(never)]
+    fn wrong_type(name: &str) -> ! {
+        panic!("interface conversion: interface {{}} is not *{name}")
     }
+    parsed
+        .as_ref()
+        .and_then(|p| p.downcast_ref::<T>())
+        .unwrap_or_else(|| wrong_type(std::any::type_name::<T>()))
 }
 
 impl Session {
@@ -1424,7 +1427,7 @@ impl ipc::Handler for Session {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64163
         let ctx = &(self.with_locale)(ctx);
         // Handle simple methods that don't need param parsing
@@ -2148,7 +2151,7 @@ impl Session {
         if is_source_file_response_method(&request.method)
             && let Some(data) = response
                 .result
-                .as_deref()
+                .as_ref()
                 .and_then(|result| result.downcast_ref::<RawBinary>())
         {
             if data.0.is_empty() {
@@ -2197,7 +2200,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: Option<&ProfileParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| !params.dir.is_empty()) else {
             return Err(errors::errorf(
                 format!("{}: dir is required", *ERR_CLIENT_ERROR),
@@ -2979,7 +2982,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &DisposeBuildOrchestratorParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let removed = self
             .build_orchestrators
             .borrow_mut()
@@ -3108,7 +3111,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: Option<&ReleaseParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| params.snapshot.0 != 0) else {
             return Err(errors::errorf(
                 format!("{}: empty handle", *ERR_CLIENT_ERROR),
@@ -3275,7 +3278,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &CreateSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64544
         let file_name = self.resolve_create_source_file_name(&params.file_name)?;
         let lease = self.create_source_file(&file_name, &params.source_text, &params.options)?;
@@ -3287,7 +3290,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &CreateSourceFileFromFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64544
         let file_name = self.resolve_create_source_file_name(&params.file_name)?;
         let (source_text, ok) = self.snapshot_host.fs().read_file(&file_name);
@@ -3371,7 +3374,7 @@ impl Session {
     pub fn encode_leased_source_file(
         &self,
         lease: Rc<project::SourceFileLease>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let mut data = match encoder::encode_parsed_source_file(lease.parsed_source_file()) {
             Ok((data, _)) => data,
             Err(err) => {
@@ -3414,7 +3417,7 @@ impl Session {
     pub fn handle_get_cached_source_file(
         &self,
         params: &GetCachedSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let lease = self.acquire_cached_source_file(&params.file)?;
         // Go: defer lease.Release()
         let result = match encoder::encode_parsed_source_file(lease.parsed_source_file()) {
@@ -3511,7 +3514,7 @@ impl Session {
     pub fn handle_release_source_file(
         &self,
         params: Option<&ReleaseSourceFileParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| params.lease.0 != 0) else {
             return Err(errors::errorf(
                 format!("{}: empty source file lease", *ERR_CLIENT_ERROR),
@@ -3730,7 +3733,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &GetSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
         let program = &sd.get_program(&params.project)?;
@@ -3778,7 +3781,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &GetSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
         let program = sd.get_program(&params.project)?;
@@ -3836,7 +3839,7 @@ impl Session {
     pub fn encode_source_file_response(
         &self,
         source_file: Node,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         if source_file.is_nil() {
             if self.use_binary_responses {
                 return Ok(to_any(RawBinary(Vec::new())));
@@ -3862,7 +3865,7 @@ impl Session {
 
     /// The tail of Go `encodeSourceFileResponse`: the encoded file as raw
     /// binary or base64 JSON.
-    fn source_file_data_response(&self, data: Vec<u8>) -> Option<Box<dyn AnyValue>> {
+    fn source_file_data_response(&self, data: Vec<u8>) -> Option<AnyValue> {
         if self.use_binary_responses {
             return to_any(RawBinary(data));
         }

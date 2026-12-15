@@ -52,7 +52,9 @@ pub mod frontend {
     pub mod core_workgroup;
     pub mod json;
     pub mod json_ext;
-    pub mod json_indexmap;
+    pub mod json_map;
+    pub mod json_shape;
+    pub mod json_union;
     pub mod nativepath;
     pub mod osutil;
     #[path = "util_prelude.rs"]

@@ -681,7 +681,7 @@ impl Session {
         &self,
         ctx: &Context,
         params: &TypeToTypeNodeParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
@@ -726,7 +726,7 @@ impl Session {
         &self,
         ctx: &Context,
         params: &SignatureToSignatureDeclarationParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
@@ -781,7 +781,7 @@ impl Session {
         &self,
         ctx: &Context,
         params: &TypeToTypeNodeParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;

@@ -1,13 +1,12 @@
 //! Port of internal/lsp/lsproto/jsonrpc.go.
 //!
 //! PORT: Go `any` fields (`Message.msg`, `RequestMessage.Params`,
-//! `ResponseMessage.Result`) are `Option<Box<dyn AnyValue>>` (`None` is
-//! nil). An inbound message keeps its params as the raw `JsonValue`; the
+//! `ResponseMessage.Result`) are `Option<AnyValue>` (`None` is nil). An inbound message keeps its params as the raw `JsonValue`; the
 //! handler decodes them (`lsp.rs` `unmarshal_params`). Go `UnmarshalJSON`
 //! methods are kept as `unmarshal_json`, which returns the `GoError` chain
-//! (`errors::is(&err, &from_value(ErrorCode::X))` works on it). The
-//! `UnmarshalerFrom` impls call them and keep only the error text, so
-//! callers that test the error code call `unmarshal_json`.
+//! (`errors::is(&err, &from_value(ErrorCode::X))` works on it). `Custom` of
+//! `Message` calls it and keeps only the error text, so callers that test
+//! the error code call `unmarshal_json`.
 
 use crate::lsp::lsproto::prelude::*;
 
@@ -41,18 +40,26 @@ pub fn new_id(raw_value: &IntegerOrString) -> crate::jsonrpc::ID {
 #[derive(Debug, Default)]
 pub struct Message {
     pub kind: crate::jsonrpc::MessageKind,
-    msg: Option<Box<dyn AnyValue>>,
+    msg: Msg,
 }
 
-/// The Go runtime panic of a failed type assertion `m.msg.(want)`. The
-/// message holds nil, a `*RequestMessage` or a `*ResponseMessage`.
+/// Go `any` that holds nil, a `*RequestMessage` or a `*ResponseMessage`.
+#[derive(Debug, Default)]
+enum Msg {
+    #[default]
+    Nil,
+    Request(RequestMessage),
+    Response(ResponseMessage),
+}
+
+/// The Go runtime panic of a failed type assertion `m.msg.(want)`.
 #[cold]
 #[track_caller]
-fn interface_conversion_panic(msg: Option<&dyn AnyValue>, want: &str) -> ! {
+fn interface_conversion_panic(msg: &Msg, want: &str) -> ! {
     let have = match msg {
-        None => "nil",
-        Some(m) if m.downcast_ref::<RequestMessage>().is_some() => "*lsproto.RequestMessage",
-        Some(_) => "*lsproto.ResponseMessage",
+        Msg::Nil => "nil",
+        Msg::Request(_) => "*lsproto.RequestMessage",
+        Msg::Response(_) => "*lsproto.ResponseMessage",
     };
     crate::core::go_panic(format!(
         "interface conversion: interface {{}} is {have}, not {want}"
@@ -62,34 +69,36 @@ fn interface_conversion_panic(msg: Option<&dyn AnyValue>, want: &str) -> ! {
 impl Message {
     // Go: jsonrpc.go:24 AsRequest
     pub fn as_request(&self) -> &RequestMessage {
-        let msg = self.msg.as_deref();
-        msg.and_then(|m| m.downcast_ref::<RequestMessage>())
-            .unwrap_or_else(|| interface_conversion_panic(msg, "*lsproto.RequestMessage"))
+        match &self.msg {
+            Msg::Request(msg) => msg,
+            msg => interface_conversion_panic(msg, "*lsproto.RequestMessage"),
+        }
     }
 
     // Go: jsonrpc.go:28 AsResponse
     pub fn as_response(&self) -> &ResponseMessage {
-        let msg = self.msg.as_deref();
-        msg.and_then(|m| m.downcast_ref::<ResponseMessage>())
-            .unwrap_or_else(|| interface_conversion_panic(msg, "*lsproto.ResponseMessage"))
+        match &self.msg {
+            Msg::Response(msg) => msg,
+            msg => interface_conversion_panic(msg, "*lsproto.ResponseMessage"),
+        }
     }
 
     // PORT: Go shares the `*RequestMessage` pointer after `AsRequest`; Rust
     // moves the message out. It panics where `AsRequest` panics.
     pub fn into_request(self) -> RequestMessage {
-        self.as_request();
-        let msg: Box<dyn std::any::Any> = self.msg.expect("as_request checked it");
-        *msg.downcast::<RequestMessage>()
-            .expect("as_request checked it")
+        match self.msg {
+            Msg::Request(msg) => msg,
+            msg => interface_conversion_panic(&msg, "*lsproto.RequestMessage"),
+        }
     }
 
     // PORT: Go shares the `*ResponseMessage` pointer after `AsResponse`;
     // Rust moves the message out. It panics where `AsResponse` panics.
     pub fn into_response(self) -> ResponseMessage {
-        self.as_response();
-        let msg: Box<dyn std::any::Any> = self.msg.expect("as_response checked it");
-        *msg.downcast::<ResponseMessage>()
-            .expect("as_response checked it")
+        match self.msg {
+            Msg::Response(msg) => msg,
+            msg => interface_conversion_panic(&msg, "*lsproto.ResponseMessage"),
+        }
     }
 
     // Go: jsonrpc.go:32 UnmarshalJSON
@@ -104,20 +113,20 @@ impl Message {
         }
         if raw.id.is_some() && raw.method.0.is_empty() {
             self.kind = crate::jsonrpc::MessageKind::RESPONSE;
-            self.msg = Some(Box::new(ResponseMessage {
+            self.msg = Msg::Response(ResponseMessage {
                 id: raw.id,
                 // Go stores the json.Value in `any`: never a nil `any`, even
                 // when the member is missing.
-                result: Some(Box::new(raw.result)),
+                result: Some(AnyValue::new(raw.result)),
                 error: raw.error,
                 ..ResponseMessage::default()
-            }));
+            });
             return Ok(());
         }
 
-        let mut params: Option<Box<dyn AnyValue>> = None;
+        let mut params = None;
         if !raw.params.0.is_empty() {
-            params = Some(Box::new(raw.params));
+            params = Some(AnyValue::new(raw.params));
         }
 
         if raw.id.is_none() {
@@ -126,12 +135,12 @@ impl Message {
             self.kind = crate::jsonrpc::MessageKind::REQUEST;
         }
 
-        self.msg = Some(Box::new(RequestMessage {
+        self.msg = Msg::Request(RequestMessage {
             id: raw.id,
             method: raw.method,
             params,
             ..RequestMessage::default()
-        }));
+        });
 
         Ok(())
     }
@@ -140,30 +149,35 @@ impl Message {
     // PORT: Go returns bytes. The text is in the port form (see
     // `scanner_util::GO_STRING_MARKER`), so its Go bytes are returned.
     pub fn marshal_json(&self) -> Result<Vec<u8>, GoError> {
-        json_marshal(&self.msg, &[])
-            .map(|text| crate::scanner_util::go_string_bytes(&text).into_owned())
-            .map_err(gostd::errors::from_value)
+        match &self.msg {
+            Msg::Nil => Ok("null".to_string()),
+            Msg::Request(msg) => json_marshal(msg, &[]),
+            Msg::Response(msg) => json_marshal(msg, &[]),
+        }
+        .map(|text| crate::scanner_util::go_string_bytes(&text).into_owned())
+        .map_err(gostd::errors::from_value)
     }
 }
 
-// Go v2 calls MarshalJSON and writes its output with WriteValue.
-impl MarshalerTo for Message {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for Message {
+    const NAME: &'static str = "lsproto.Message";
+
+    // Go v2 calls MarshalJSON and writes its output with WriteValue.
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let data = self
             .marshal_json()
             .map_err(|e| JsonError { message: e.error() })?;
         write_value(enc, &data)
     }
-}
 
-// Go v2 calls UnmarshalJSON with the raw value.
-impl UnmarshalerFrom for Message {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+    // Go v2 calls UnmarshalJSON with the raw value.
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data)
             .map_err(|e| JsonError { message: e.error() })
     }
 }
+goport_cell::shape_custom!(Json, text_only Message);
 
 // Go: jsonrpc.go:34 the anonymous `raw` struct of Message.UnmarshalJSON.
 #[derive(Default)]
@@ -178,27 +192,7 @@ struct RawMessage {
     error: Option<crate::jsonrpc::ResponseError>,
 }
 
-// Go v2 default struct arshaler for the anonymous struct.
-impl UnmarshalerFrom for RawMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "struct", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "method" => json_unmarshal_decode(dec, &mut self.method)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "params" => json_unmarshal_decode(dec, &mut self.params)?,
-                "result" => json_unmarshal_decode(dec, &mut self.result)?,
-                "error" => json_unmarshal_decode(dec, &mut self.error)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = RawMessage::default();
-        }
-        Ok(())
-    }
-}
+json_struct!(struct RawMessage { jsonrpc: "jsonrpc" plain, method: "method" plain, id: "id" plain, params: "params" plain, result: "result" plain, error: "error" plain, });
 
 // Go: jsonrpc.go:80 RequestMessage
 #[derive(Debug, Default)]
@@ -206,7 +200,7 @@ pub struct RequestMessage {
     pub jsonrpc: crate::jsonrpc::JSONRPCVersion,
     pub id: Option<crate::jsonrpc::ID>,
     pub method: Method,
-    pub params: Option<Box<dyn AnyValue>>,
+    pub params: Option<AnyValue>,
 }
 
 impl RequestMessage {
@@ -219,7 +213,7 @@ impl RequestMessage {
         }
         Message {
             kind,
-            msg: Some(Box::new(self)),
+            msg: Msg::Request(self),
         }
     }
 
@@ -237,35 +231,21 @@ impl RequestMessage {
         self.id = raw.id;
         self.method = raw.method;
         if !raw.params.0.is_empty() {
-            self.params = Some(Box::new(raw.params));
+            self.params = Some(AnyValue::new(raw.params));
         }
 
         Ok(())
     }
 }
 
-// Go v2 default struct arshaler (no MarshalJSON method).
-impl MarshalerTo for RequestMessage {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "jsonrpc", &self.jsonrpc)?;
-        marshal_opt_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "method", &self.method)?;
-        marshal_opt_field(enc, &mut first, "params", &self.params)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// Go v2 calls UnmarshalJSON with the raw value.
-impl UnmarshalerFrom for RequestMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let data = dec.read_value()?;
-        self.unmarshal_json(data)
-            .map_err(|e| JsonError { message: e.error() })
-    }
-}
+// Go v2 default struct arshaler (no MarshalJSON method). A request is read
+// with `unmarshal_json`.
+json_struct!("lsproto" RequestMessage {
+    jsonrpc: "jsonrpc" plain,
+    id: "id" omitzero,
+    method: "method" plain,
+    params: "params" omitzero,
+});
 
 // Go: jsonrpc.go:103 the anonymous `raw` struct of RequestMessage.UnmarshalJSON.
 #[derive(Default)]
@@ -276,25 +256,7 @@ struct RawRequestMessage {
     params: JsonValue,
 }
 
-// Go v2 default struct arshaler for the anonymous struct.
-impl UnmarshalerFrom for RawRequestMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "struct", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "method" => json_unmarshal_decode(dec, &mut self.method)?,
-                "params" => json_unmarshal_decode(dec, &mut self.params)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = RawRequestMessage::default();
-        }
-        Ok(())
-    }
-}
+json_struct!(struct RawRequestMessage { jsonrpc: "jsonrpc" plain, id: "id" plain, method: "method" plain, params: "params" plain, });
 
 // Go: jsonrpc.go:118 ResponseMessage
 // PORT: `id` has no omitzero in Go, so a nil id writes `null`.
@@ -302,7 +264,7 @@ impl UnmarshalerFrom for RawRequestMessage {
 pub struct ResponseMessage {
     pub jsonrpc: crate::jsonrpc::JSONRPCVersion,
     pub id: Option<crate::jsonrpc::ID>,
-    pub result: Option<Box<dyn AnyValue>>,
+    pub result: Option<AnyValue>,
     pub error: Option<crate::jsonrpc::ResponseError>,
 }
 
@@ -312,41 +274,15 @@ impl ResponseMessage {
     pub fn message(self) -> Message {
         Message {
             kind: crate::jsonrpc::MessageKind::RESPONSE,
-            msg: Some(Box::new(self)),
+            msg: Msg::Response(self),
         }
     }
 }
 
 // Go v2 default struct arshaler.
-impl MarshalerTo for ResponseMessage {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "jsonrpc", &self.jsonrpc)?;
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_opt_field(enc, &mut first, "result", &self.result)?;
-        marshal_opt_field(enc, &mut first, "error", &self.error)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
-
-// Go v2 default struct arshaler.
-impl UnmarshalerFrom for ResponseMessage {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "lsproto.ResponseMessage", |name, dec| {
-            match name {
-                "jsonrpc" => json_unmarshal_decode(dec, &mut self.jsonrpc)?,
-                "id" => json_unmarshal_decode(dec, &mut self.id)?,
-                "result" => unmarshal_any_interface(dec, &mut self.result)?,
-                "error" => json_unmarshal_decode(dec, &mut self.error)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = ResponseMessage::default();
-        }
-        Ok(())
-    }
-}
+json_struct!("lsproto" ResponseMessage {
+    jsonrpc: "jsonrpc" plain,
+    id: "id" plain,
+    result: "result" omitzero,
+    error: "error" omitzero,
+});

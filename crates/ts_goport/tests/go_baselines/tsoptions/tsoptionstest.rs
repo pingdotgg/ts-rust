@@ -11,12 +11,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ts_goport::execute::build::command_line::BuildOptions;
-use ts_goport::execute::incremental::build_info::marshal_any;
 use ts_goport::execute::tsc::compile::{Writer, write_str};
 use ts_goport::execute::tsc::diagnostics::{
     FormattingOptions, format_diagnostic_with_color_and_context, write_format_diagnostics_to,
 };
-use ts_goport::frontend::json::{JsonError, MarshalerTo, json_marshal, json_marshal_indent};
+use ts_goport::frontend::json::{
+    JsonError, MarshalerTo, append_json_quote, json_marshal, json_marshal_indent,
+};
+use ts_goport::frontend::json_shape::{Custom, Json};
 use ts_goport::frontend::prelude::*;
 
 use crate::support::baseline;
@@ -405,17 +407,20 @@ pub fn marshal_indent_write<T: MarshalerTo>(
 /// (`*collections.OrderedMap[string, any]` and its members).
 pub struct AnyJson<'a>(pub &'a CompilerOptionsValue);
 
-impl MarshalerTo for AnyJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        marshal_any(enc, self.0)
+impl Custom<Json> for AnyJson<'_> {
+    const NAME: &'static str = "AnyJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        self.0.marshal_json_to(enc)
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} AnyJson<'a>);
 
 /// Go JSON v2 marshaling of `*collections.OrderedMap[string, any]`.
 pub struct OptionsMapJson<'a>(pub &'a IndexMap<String, CompilerOptionsValue>);
 
-impl MarshalerTo for OptionsMapJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for OptionsMapJson<'_> {
+    const NAME: &'static str = "OptionsMapJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('{');
         for (i, (key, value)) in self.0.iter().enumerate() {
             if i > 0 {
@@ -423,12 +428,13 @@ impl MarshalerTo for OptionsMapJson<'_> {
             }
             key.marshal_json_to(enc)?;
             enc.push(':');
-            marshal_any(enc, value)?;
+            value.marshal_json_to(enc)?;
         }
         enc.push('}');
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} OptionsMapJson<'a>);
 
 /// Writes the members of a Go struct with `omitzero` fields, in field order.
 struct OmitZeroWriter<'a> {
@@ -447,7 +453,7 @@ impl<'a> OmitZeroWriter<'a> {
             self.enc.push(',');
         }
         self.first = false;
-        name.marshal_json_to(self.enc)?;
+        append_json_quote(self.enc, name);
         self.enc.push(':');
         Ok(())
     }
@@ -458,9 +464,7 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         }
         self.name(name)?;
-        self.enc
-            .push_str(std::str::from_utf8(v.marshal_json()).expect("ascii"));
-        Ok(())
+        v.marshal_json_to(self.enc)
     }
 
     fn string(&mut self, name: &str, v: &str) -> Result<(), JsonError> {
@@ -468,7 +472,8 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         }
         self.name(name)?;
-        v.marshal_json_to(self.enc)
+        append_json_quote(self.enc, v);
+        Ok(())
     }
 
     // Go `[]string`: only a nil slice is zero; an empty slice is `[]`.
@@ -477,7 +482,7 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         };
         self.name(name)?;
-        v.marshal_json_to(self.enc)
+        v.to_vec().marshal_json_to(self.enc)
     }
 
     // Go `int32` enum types (`ModuleKind`, `ScriptTarget`, ...).
@@ -519,7 +524,7 @@ impl<'a> OmitZeroWriter<'a> {
             return Ok(());
         }
         self.name(name)?;
-        marshal_any(self.enc, &CompilerOptionsValue::Paths(v.clone()))
+        CompilerOptionsValue::Paths(v.clone()).marshal_json_to(self.enc)
     }
 
     fn end(self) -> Result<(), JsonError> {
@@ -699,8 +704,9 @@ pub const COMPILER_OPTIONS_JSON_FIELDS: &[(&str, &str)] = &[
 // the tags of `COMPILER_OPTIONS_JSON_FIELDS`.
 pub struct CompilerOptionsJson<'a>(pub &'a CompilerOptions);
 
-impl MarshalerTo for CompilerOptionsJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for CompilerOptionsJson<'_> {
+    const NAME: &'static str = "CompilerOptionsJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("allowJs", o.allow_js)?;
@@ -880,14 +886,16 @@ impl MarshalerTo for CompilerOptionsJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} CompilerOptionsJson<'a>);
 
 /// Go JSON v2 marshaling of `core.TypeAcquisition`.
 // PORT: the Rust `include` and `exclude` are `Vec`, so an empty list is
 // written as the nil slice (omitted). No test sets an empty list.
 pub struct TypeAcquisitionJson<'a>(pub &'a TypeAcquisition);
 
-impl MarshalerTo for TypeAcquisitionJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for TypeAcquisitionJson<'_> {
+    const NAME: &'static str = "TypeAcquisitionJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("enable", o.enable)?;
@@ -900,12 +908,14 @@ impl MarshalerTo for TypeAcquisitionJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} TypeAcquisitionJson<'a>);
 
 /// Go JSON v2 marshaling of `core.BuildOptions`.
 pub struct BuildOptionsJson<'a>(pub &'a BuildOptions);
 
-impl MarshalerTo for BuildOptionsJson<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for BuildOptionsJson<'_> {
+    const NAME: &'static str = "BuildOptionsJson";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let o = self.0;
         let mut w = OmitZeroWriter::new(enc);
         w.tristate("dry", o.dry)?;
@@ -917,3 +927,4 @@ impl MarshalerTo for BuildOptionsJson<'_> {
         w.end()
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} BuildOptionsJson<'a>);
