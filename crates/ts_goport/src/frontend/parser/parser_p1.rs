@@ -2196,3 +2196,68 @@ mod debug_site_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceFileParseOptions, parse_source_file};
+    use crate::frontend::prelude::*;
+
+    /// The parser looks at the next bytes, or keeps the last token, where Go
+    /// scans. Go's scan goes past the `*` of a JSDoc line and past a conflict
+    /// marker (error 1185). The errors (start, end, code) are Go's.
+    #[test]
+    fn a_shortcut_finds_the_token_that_go_scans() {
+        let cases: [(ScriptKind, &str, &[(i32, i32, i32)]); 6] = [
+            (
+                ScriptKind::JS,
+                "/**\n * @typedef {{\n *   [K in keyof T]?: T[K]\n * }} M\n */\n",
+                &[],
+            ),
+            (
+                ScriptKind::JS,
+                "/** @type {typeof\n * import('a')} */\nlet x;\n",
+                &[],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = typeof\n<<<<<<< a\nimport('a');\n",
+                &[(16, 23, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = {\n<<<<<<< a\n[K in keyof U]: K };\n",
+                &[(11, 18, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "async () => { await\n<<<<<<< a\nusing x = y; };\n",
+                &[(20, 27, 1185)],
+            ),
+            (
+                ScriptKind::TSX,
+                "<>{class {}\nclass D extends M\n<<<<<<< a\n.C {}\n",
+                &[
+                    (12, 17, 1005),
+                    (30, 37, 1185),
+                    (11, 39, 1005),
+                    (40, 41, 1128),
+                    (41, 42, 1434),
+                ],
+            ),
+        ];
+        for (kind, text, errors) in cases {
+            let options = SourceFileParseOptions {
+                file_name: "/a".to_string(),
+                path: "/a".into(),
+                ..Default::default()
+            };
+            let file = parse_source_file(&options, text, kind);
+            let found: Vec<_> = [&file.diagnostics, &file.jsdoc_diagnostics]
+                .into_iter()
+                .flatten()
+                .map(|d| (d.pos, d.end, d.code))
+                .collect();
+            assert_eq!(found, errors, "{text}");
+        }
+    }
+}
