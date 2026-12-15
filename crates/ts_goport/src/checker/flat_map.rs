@@ -43,12 +43,15 @@ impl<A: Word + Eq + Default, B: Word + Eq + Default> FlatKey for (A, B) {
     }
 }
 
-/// Growth load: the table grows before more than
-/// `slots * MAX_LOAD_NUM / MAX_LOAD_DEN` keys are in it.
-const MAX_LOAD_NUM: usize = 1;
-const MAX_LOAD_DEN: usize = 2;
 /// Slot count of the first allocation.
 const MIN_SLOTS: usize = 8;
+
+/// The most keys that `slots` slots hold: 3/4.
+// PERF: with 1/2, a search is a bit shorter, but the caches of the checker
+// take 40% more memory (3% of the peak of VS Code).
+const fn max_used(slots: usize) -> usize {
+    slots * 3 / 4
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct FlatMap<K, V> {
@@ -77,7 +80,7 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     /// keys move at most once, to a table sized as by `with_capacity`.
     pub fn reserve(&mut self, additional: usize) {
         let n = self.used + additional;
-        if n > self.max_used() {
+        if n > max_used(self.slots.len()) {
             self.rehash(slots_for(n));
         }
     }
@@ -137,7 +140,7 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     #[inline(always)]
     fn place(&mut self, key: K) -> (usize, bool) {
         if !self.slots.is_empty() {
-            let max_used = self.max_used();
+            let max_used = max_used(self.slots.len());
             let mask = self.slots.len() - 1;
             let mut i = (key.flat_hash() as usize) & mask;
             loop {
@@ -242,12 +245,7 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
     #[inline]
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.max_used()
-    }
-
-    #[inline]
-    fn max_used(&self) -> usize {
-        self.slots.len() * MAX_LOAD_NUM / MAX_LOAD_DEN
+        max_used(self.slots.len())
     }
 
     /// Moves every key to a new table of `new_len` slots.
@@ -278,9 +276,7 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
 /// The smallest power-of-two slot count that holds `n` keys under the load
 /// rule.
 fn slots_for(n: usize) -> usize {
-    (n * MAX_LOAD_DEN)
-        .div_ceil(MAX_LOAD_NUM)
-        .next_power_of_two()
+    (n * 4).div_ceil(3).next_power_of_two()
 }
 
 fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Box<[(K, V)]> {
@@ -339,12 +335,12 @@ impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
         }
     }
 
-    /// Inserts or overwrites. The table grows before it is half full.
+    /// Inserts or overwrites.
     #[inline]
     pub fn insert(&mut self, key: K, value: V) {
         let generation = self.generation;
         if !self.slots.is_empty() {
-            let max_used = self.slots.len() / 2;
+            let max_used = max_used(self.slots.len());
             let mask = self.slots.len() - 1;
             let mut i = (key.flat_hash() as usize) & mask;
             loop {
