@@ -535,10 +535,14 @@ impl Checker {
     }
 
     /// Go `links.typeOnlyExportStarMap[name]` of a module.
-    pub fn type_only_export_star(&self, module: SymbolId, name: &str) -> Node {
+    pub fn type_only_export_star(&self, module: SymbolId, name: TableKey<'_>) -> Node {
         let links = self.find_module_symbol_links(module);
         let export_stars = self.get(links.type_only_export_star_map());
-        export_stars.get_str(name).declaration()
+        match name.name() {
+            // Few modules have one.
+            Some(name) if export_stars.is_some() => export_stars.get(name.0).declaration(),
+            _ => Node::NIL,
+        }
     }
 
     // Go: checker/checker.go:16539 getExportsOfModule
@@ -553,6 +557,17 @@ impl Checker {
             exports = self.finish(frame, links.resolved_exports(), exports);
         }
         exports
+    }
+
+    /// True when the exports of the module are known, and none was merged into
+    /// another symbol.
+    pub fn has_only_unmerged_exports(&self, module_symbol: SymbolId) -> bool {
+        let links = self.find_module_symbol_links(module_symbol);
+        let exports = self.get(links.resolved_exports());
+        exports.is_some()
+            && exports
+                .values()
+                .all(|export| self.get_merged_symbol(export) == export)
     }
 
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
@@ -794,7 +809,16 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let mut target = self.get_target_of_alias_declaration(node);
+            let effects = self.search_effects();
+            let immediate_target = self.get_target_of_alias_declaration(node);
+            // PERF: Go searches for the target again in getTypeOfAlias and in
+            // getImmediateAliasedSymbol. A search that left nothing behind
+            // gives the same answer again.
+            let repeats = immediate_target.is_some()
+                && effects == self.search_effects()
+                && self.serialization_level == 0
+                && self.globals_complete;
+            let mut target = immediate_target;
             if is_non_local_alias(
                 target,
                 SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -808,6 +832,10 @@ impl Checker {
                 self.unknown_symbol
             };
             if self.pop_type_resolution() {
+                if repeats {
+                    let _ = self.set(links.immediate_target(), immediate_target);
+                    links.set_search_repeats(true);
+                }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {
                 // The text of the error can ask for the target.
@@ -822,6 +850,11 @@ impl Checker {
             }
         }
         alias_target
+    }
+
+    /// The numbers of symbols, types and errors that a search can change.
+    fn search_effects(&self) -> (u32, u32, i32) {
+        (self.symbol_count, self.type_count, self.diagnostics.count)
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias

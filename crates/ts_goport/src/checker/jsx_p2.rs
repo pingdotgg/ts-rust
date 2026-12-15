@@ -456,7 +456,7 @@ impl Checker {
             let intrinsic_elements_type = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, node);
             let index_info = self.get_applicable_index_info_for_name(
                 intrinsic_elements_type,
-                node.tag_name().text(),
+                node.tag_name().text().into(),
             );
             if index_info.is_some() {
                 let value_type = index_info.value_type();

@@ -14,7 +14,7 @@ fn info_has_inference_candidates(info: &InferenceInfo) -> bool {
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.
 pub struct EnteredExpression {
-    _trace: Option<crate::tracing::Pop>,
+    _trace: crate::tracing::Pop,
     save_current_node: Node,
 }
 
@@ -46,11 +46,11 @@ impl Checker {
                 false,
             )
         });
+        let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
-        // A checked expression can read and write any state.
-        self.infer_memo.unsettled += 1;
+        self.infer_memo.checked_expressions += 1;
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -78,6 +78,41 @@ impl Checker {
         }
         self.current_node = saved.save_current_node;
         drop(saved);
+        t
+    }
+
+    /// `check_expression` of the expression of a call or a `new`.
+    // PERF: Go checks this expression for the quick type of a variable, and
+    // again for the call. The second check gives the same type when the first
+    // had no effect (see `effects`) and read no contextual type (an enclosing
+    // function can have another one now), and when nothing that runs now can
+    // change the answer: a flow loop or a binding pattern.
+    pub fn check_callee(&mut self, node: Node) -> TypeId {
+        if !self.flow_loop_stack.is_empty()
+            || !self.contextual_binding_patterns.is_empty()
+            || self.flow_analysis_disabled
+            || self.tracer.is_some()
+        {
+            return self.check_expression(node);
+        }
+        let key = (node.bits(), 0);
+        if let Some((t, has_flow)) = self.settled_callees.get(key)
+            // `get_type_of_expression` has to see a flow analysis of this check.
+            && !(has_flow && self.flow_count_reader == self.flow_invocation_count)
+        {
+            self.instantiation_count = 0;
+            self.flow_invocation_count += i32::from(has_flow);
+            return t;
+        }
+        let (effects, flow) = (self.effects(), self.flow_invocation_count);
+        let contextual_type_reads = self.contextual_type_reads;
+        let t = self.check_expression(node);
+        let flow = self.flow_invocation_count - flow;
+        if self.effects() == effects + flow as u64
+            && self.contextual_type_reads == contextual_type_reads
+        {
+            self.settled_callees.put(key, (t, flow != 0));
+        }
         t
     }
 
@@ -400,13 +435,25 @@ impl Checker {
                 if self.is_skip_direct_inference_node(node) {
                     return self.blocked_string_type;
                 }
-                let t = self.get_string_literal_type(node.text());
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_string_literal_type(node.text());
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::NumericLiteral => {
-                self.check_grammar_numeric_literal(node);
-                let t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    let has_error = self.check_grammar_numeric_literal(node);
+                    t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    if !has_error {
+                        self.link_literal_type(node, t);
+                    }
+                }
+                return t;
             }
             SyntaxKind::BigIntLiteral => {
                 self.check_grammar_big_int_literal(node);
@@ -1521,6 +1568,8 @@ impl Checker {
         // This computation depends on an outer one for the same node.
         let cached = self.get(slot);
         let save_resolution_start = self.resolution_start;
+        // The answer can be another one after the resolution that runs now.
+        self.infer_memo.unsettled += u32::from(cached.is_some());
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
             // handle "inverted" situations where, for example, an API client asks for the type of a symbol

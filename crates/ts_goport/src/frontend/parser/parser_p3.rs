@@ -156,7 +156,7 @@ impl<'a> Parser<'a> {
         let result = self
             .factory
             .new_type_reference_node(type_name, type_arguments);
-        self.finish_node(result, pos)
+        self.finish_node_with_id(result, pos)
     }
 
     // Go: parser/parser.go:2950 parseEntityNameOfTypeReference
@@ -263,7 +263,7 @@ impl<'a> Parser<'a> {
         self.identifier_count = self.identifier_count.wrapping_add(1);
         if text.0 == goport_cell::known!("await") {
             self.statement_has_await_identifier = true;
-        } else if text == "arguments" {
+        } else if text.0 == goport_cell::known!("arguments") {
             self.has_arguments_identifier = true;
         }
         self.factory.new_identifier_of(text)
