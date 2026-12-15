@@ -66,6 +66,7 @@ pub fn get_symbol_id(symbol: SymbolId) -> u64 {
 
 /// The value of Go `GetSymbolId`, where Go shows it: in a text, or in the
 /// order of symbols. It gives an id as `get_symbol_id` does.
+#[inline(always)]
 pub fn symbol_number(symbol: SymbolId) -> u64 {
     get_symbol_id(symbol);
     let id = u64::from(symbol.go_id());
@@ -105,11 +106,14 @@ fn give_symbol_id(symbol: SymbolId, next: impl FnOnce() -> u32) {
 // PORT: `Cell`s, as the store's `TryGet` reads take `&self`.
 #[derive(Debug, Default)]
 pub struct SymbolIdGenerator {
-    /// The next id of the block. At the end of a block it is a multiple of
-    /// `BLOCK_ID_SIZE`.
     next: std::cell::Cell<u32>,
+    /// The end of the block of `next`.
+    end: std::cell::Cell<u32>,
     /// The number of ids that it gave from `OWN`.
     own: std::cell::Cell<u32>,
+    /// The next id of the block from `OF_FILES`, or a multiple of
+    /// `BLOCK_ID_SIZE` at its end.
+    of_file: std::cell::Cell<u32>,
 }
 
 impl SymbolIdGenerator {
@@ -118,7 +122,7 @@ impl SymbolIdGenerator {
     pub fn give_id(&self, symbol: SymbolId) {
         give_symbol_id(symbol, || {
             let own = symbol.flags().intersects(SymbolFlags::TRANSIENT);
-            self.take(&NEXT_BLOCK, own, 1).0
+            self.next(&NEXT_BLOCK, own)
         });
     }
 
@@ -126,48 +130,56 @@ impl SymbolIdGenerator {
     /// holds it.
     #[inline]
     pub(crate) fn next_id(&self) -> u32 {
-        self.take(&NEXT_BLOCK, true, 1).0
+        self.next(&NEXT_BLOCK, true)
     }
 
     /// `next_id` for `n` symbols: `add` gets the first one and the number of
     /// each run of ids that follow each other.
     pub(crate) fn next_ids(&self, mut n: u32, mut add: impl FnMut(u32, u32)) {
         while n != 0 {
-            let (first, count) = self.take(&NEXT_BLOCK, true, n);
-            add(first, count);
-            n -= count;
+            let first = self.next_id();
+            let more = (n - 1).min(self.end.get() - self.next.get());
+            self.next.set(self.next.get() + more);
+            add(first, more + 1);
+            n -= more + 1;
         }
     }
 
-    /// At most `n` ids that follow each other: the first one and their number.
-    /// `own`: they are for symbols that this checker makes.
+    /// The next id. `own`: it is for a symbol that this checker makes.
     #[inline]
-    fn take(&self, blocks: &AtomicU32, own: bool, n: u32) -> (u32, u32) {
-        let mut next = self.next.get();
-        let end = next.is_multiple_of(BLOCK_ID_SIZE);
-        let block = if end {
-            blocks.load(Ordering::Relaxed)
-        } else {
-            next
-        };
-        if own && block >= OF_FILES {
-            let given = self.own.get();
-            self.own.set(given + n);
-            return (OWN + given, n);
+    fn next(&self, blocks: &AtomicU32, own: bool) -> u32 {
+        let next = self.next.get();
+        if next == self.end.get() {
+            return self.next_of_block(blocks, own);
         }
-        if end {
-            next = next_block(blocks);
+        self.next.set(next + 1);
+        next
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn next_of_block(&self, blocks: &AtomicU32, own: bool) -> u32 {
+        if blocks.load(Ordering::Relaxed) < OF_FILES {
+            let next = take_block(blocks);
+            self.next.set(next + 1);
+            self.end.set(next + BLOCK_ID_SIZE);
+            return next;
         }
-        let n = n.min(BLOCK_ID_SIZE - next % BLOCK_ID_SIZE);
-        self.next.set(next + n);
-        (next, n)
+        if own {
+            return OWN + self.own.replace(self.own.get() + 1);
+        }
+        let mut next = self.of_file.get();
+        if next.is_multiple_of(BLOCK_ID_SIZE) {
+            next = take_block(blocks);
+        }
+        self.of_file.set(next + 1);
+        next
     }
 }
 
-/// The first id of the next block. After the last one before `OWN` comes
+/// The first id of a new block. After the last one before `OWN` comes
 /// `OF_FILES` again.
-#[cold]
-fn next_block(blocks: &AtomicU32) -> u32 {
+fn take_block(blocks: &AtomicU32) -> u32 {
     let block = blocks.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
     if block == OWN - BLOCK_ID_SIZE {
         blocks.store(OF_FILES, Ordering::Relaxed);
@@ -1350,16 +1362,18 @@ mod symbol_id_tests {
     fn own_symbols_take_no_block_after_the_common_ones() {
         let blocks = AtomicU32::new(OF_FILES - BLOCK_ID_SIZE);
         let [a, b] = [(); 2].map(|()| SymbolIdGenerator::default());
-        assert_eq!(a.take(&blocks, true, 300), (OF_FILES - BLOCK_ID_SIZE, 256));
-        for ids in [&a, &b] {
-            assert_eq!(ids.take(&blocks, true, 300), (OWN, 300));
-            assert_eq!(ids.take(&blocks, true, 1), (OWN + 300, 1));
+        for i in 0..BLOCK_ID_SIZE {
+            assert_eq!(a.next(&blocks, i % 2 == 0), OF_FILES - BLOCK_ID_SIZE + i);
         }
-        assert_eq!(a.take(&blocks, false, 1), (OF_FILES, 1));
+        for ids in [&a, &b] {
+            assert_eq!([(); 2].map(|()| ids.next(&blocks, true)), [OWN, OWN + 1]);
+        }
+        assert_eq!(a.next(&blocks, false), OF_FILES);
+        assert_eq!(a.next(&blocks, true), OWN + 2);
+        assert_eq!(a.next(&blocks, false), OF_FILES + 1);
         blocks.store(OWN - BLOCK_ID_SIZE, Ordering::Relaxed);
-        assert_eq!(b.take(&blocks, false, 1), (OWN - BLOCK_ID_SIZE, 1));
+        assert_eq!(b.next(&blocks, false), OWN - BLOCK_ID_SIZE);
         let c = SymbolIdGenerator::default();
-        assert_eq!(c.take(&blocks, false, 1), (OF_FILES, 1));
-        assert_eq!(a.take(&blocks, false, 1), (OF_FILES + 1, 1));
+        assert_eq!(c.next(&blocks, false), OF_FILES);
     }
 }

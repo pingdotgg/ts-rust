@@ -625,12 +625,14 @@ impl<T: Scalar> List<T> {
     /// # Panics
     ///
     /// When another object is where the room must be.
+    #[inline]
     #[must_use]
     pub fn push(self, heap: &Bump, item: T) -> Self
     where
         T: Word,
     {
         let n = self.len();
+        let at = Self::FIRST + n * T::SIZE;
         let mut list = self;
         // An empty list of `push` (`clear`) has room.
         if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
@@ -641,10 +643,10 @@ impl<T: Scalar> List<T> {
             for (i, &old) in self.iter().enumerate() {
                 T::store(list.0, Self::FIRST + i * T::SIZE, old);
             }
+        } else {
+            // New memory is zero.
+            assert!(raw::load32(self.0, at) == 0, "the list has no room");
         }
-        let at = Self::FIRST + n * T::SIZE;
-        // New memory is zero.
-        assert!(raw::load32(list.0, at) == 0, "the list has no room");
         T::store(list.0, at, item);
         raw::store32(list.0, 0, n as u32 + 1);
         list
@@ -840,14 +842,11 @@ impl<T: Word + Scalar> Slots<T> {
     ///
     /// # Panics
     ///
-    /// When it is not nil, or when there is no element `i`.
+    /// When there is no element `i`.
     #[inline]
     pub fn set(self, i: usize, value: T) {
-        assert!(
-            i < self.0.len() && self.get(i).to_bits() == heap::NIL,
-            "slot {i} of {} is not free",
-            self.0.len()
-        );
+        assert!(i < self.0.len(), "no such slot");
+        debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
         T::store(self.0.0, List::<T>::FIRST + i * T::SIZE, value);
     }
 

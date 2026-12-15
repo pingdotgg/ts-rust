@@ -382,10 +382,9 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
-        if self.sets_parents() {
+        if let (Some(memory), true) = (&self.memory, self.sets_parents()) {
             // A factory of a parsed file has no hooks.
-            let node =
-                self.with_heap(|heap| self.make_linked(heap, kind, class, bits, flags, slots));
+            let node = self.make_linked(&memory.nodes, kind, class, bits, flags, slots);
             if let Parse::Freeable(ids) = &self.parse {
                 ids.give(node);
             }

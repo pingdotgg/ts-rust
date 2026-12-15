@@ -1053,6 +1053,12 @@ pub fn type_key_no_alias(t: TypeId) -> CacheHashKey {
     CacheHashKey { hi, lo }
 }
 
+/// Go `CacheHashKey(xxh3.HashString128(text))`.
+pub fn text_key(text: &str) -> CacheHashKey {
+    let (hi, lo) = xxh3_hash128(text.as_bytes());
+    CacheHashKey { hi, lo }
+}
+
 /// Go `zeebo/xxh3.Hash128` (seed 0). Returns `(hi, lo)`.
 fn xxh3_hash128(p: &[u8]) -> (u64, u64) {
     let l = p.len();

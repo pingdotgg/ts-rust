@@ -530,9 +530,18 @@ impl TypeId {
     #[inline]
     #[must_use]
     pub fn literal_text(self) -> Name {
-        if !self.unnamed_text().is_empty() {
-            self.set_literal_name(Name::from(&*self.long_text()));
+        let name = self.literal_name();
+        if name.is_empty() {
+            return self.name_text();
         }
+        name
+    }
+
+    /// `literal_text` of an empty text, or the first one of a long text.
+    #[cold]
+    #[inline(never)]
+    fn name_text(self) -> Name {
+        self.set_literal_name(Name::from(&*self.unnamed_text()));
         self.literal_name()
     }
 
@@ -548,6 +557,7 @@ impl TypeId {
 
     /// Go `d.value` of a literal type.
     // Go: checker/types.go:1081 LiteralType.Value
+    #[inline]
     #[must_use]
     pub fn literal_value(self) -> Option<LiteralValue> {
         Some(match self.literal_kind() {

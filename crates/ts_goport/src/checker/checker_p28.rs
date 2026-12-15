@@ -535,7 +535,7 @@ impl Checker {
             return t;
         }
         let t = if value.len() > LONG_TEXT {
-            self.get_type_of_literal_text(value.as_str())
+            self.get_long_string_literal_type(value.as_str())
         } else {
             self.new_literal_type(
                 TypeFlags::STRING_LITERAL,
@@ -552,16 +552,21 @@ impl Checker {
     /// PORT: a long text becomes a name only when code reads the value of the
     /// type (`TypeId::literal_text`). A name is never freed, and in an editor
     /// each key gives another text.
+    #[inline]
     pub fn get_type_of_literal_text(&mut self, text: &str) -> TypeId {
-        if text.len() <= LONG_TEXT {
-            return self.get_string_literal_type(text);
+        if text.len() > LONG_TEXT {
+            return self.get_long_string_literal_type(text);
         }
-        if let Some(&t) = self.long_string_literal_types.get(text) {
+        self.get_string_literal_type(text)
+    }
+
+    fn get_long_string_literal_type(&mut self, text: &str) -> TypeId {
+        let key = text_key(text);
+        if let Some(&t) = self.long_string_literal_types.get(&key) {
             return t;
         }
-        let text = self.heap.str(text);
-        let t = self.new_long_string_literal_type(text, TypeId::NIL);
-        self.long_string_literal_types.insert(text.as_str(), t);
+        let t = self.new_long_string_literal_type(self.heap.str(text), TypeId::NIL);
+        self.long_string_literal_types.insert(key, t);
         t
     }
 
