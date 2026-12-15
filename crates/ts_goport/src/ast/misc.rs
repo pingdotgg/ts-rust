@@ -5,6 +5,8 @@
 use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
 use goport_cell::atom::Known;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // ---------------------------------------------------------------------------
 // symbol.go
@@ -911,6 +913,10 @@ struct DiagnosticLocationKey {
     pos: i32,
     end: i32,
     code: i32,
+    /// PERF, not in Go: the hash of the message arguments. Equal diagnostics
+    /// have equal arguments. Without it each of a thousand program errors of
+    /// one code (they have no location) is compared with all before it.
+    args: u64,
 }
 
 // Go: ast/diagnostic.go:318 getDiagnosticLocationKey (#4825)
@@ -922,6 +928,7 @@ fn get_diagnostic_location_key(diagnostic: &Diagnostic) -> DiagnosticLocationKey
         pos: diagnostic.pos(),
         end: diagnostic.end(),
         code: diagnostic.code(),
+        args: FxBuildHasher.hash_one(diagnostic.message_args()),
     }
 }
 
