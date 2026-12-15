@@ -2,6 +2,7 @@
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
+#![allow(clippy::missing_panics_doc)]
 
 use crate::heap::{self, Bump, raw};
 use std::marker::PhantomData;

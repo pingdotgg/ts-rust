@@ -30,6 +30,9 @@
 //! 0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts repeats
 //! much of lib.dom.d.ts. Native builds embed the libs as they are.
 
+// As in the root of the crate.
+#![allow(clippy::pedantic, clippy::all)]
+
 mod catalog_texts;
 
 // Generated tables of Go as Rust statics. Only this script and tests compile

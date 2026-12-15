@@ -45,10 +45,12 @@ impl<K, V> SortedMap<K, V> {
         self.entries.iter().map(|e| (&e.0, &e.1))
     }
 
+    #[must_use]
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator {
         self.entries.iter().map(|e| &e.0)
     }
 
+    #[must_use]
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator {
         self.entries.iter().map(|e| &e.1)
     }

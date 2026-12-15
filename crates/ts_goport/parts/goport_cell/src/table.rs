@@ -7,6 +7,7 @@
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
+#![allow(clippy::missing_panics_doc)]
 
 use crate::atom::Atom;
 use crate::heap::{Bump, NIL, raw, units};
@@ -374,7 +375,7 @@ fn index_mask(cap: u32) -> u32 {
 
 /// The size of the index of a map with this room, for `Bump::block`.
 fn index_size(cap: u32) -> u32 {
-    let slot = if cap <= u32::from(u8::MAX) { 1 } else { 4 };
+    let slot = if cap < 256 { 1 } else { 4 };
     ((index_mask(cap) + 1) * slot / 8).trailing_zeros()
 }
 
@@ -385,7 +386,7 @@ fn index_size(cap: u32) -> u32 {
 #[inline(always)]
 fn number_at(index: u32, cap: u32, slot: u32) -> u32 {
     let slot = (slot & index_mask(cap)) as usize;
-    if cap <= u32::from(u8::MAX) {
+    if cap < 256 {
         raw::load8(index, slot).into()
     } else {
         raw::load32(index, slot * 4)
