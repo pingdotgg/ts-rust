@@ -23,7 +23,6 @@
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
-use goport_cell::heap::units;
 use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -262,12 +261,11 @@ pub struct Links {
 }
 
 /// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
-// PERF: from the handle, so it needs no field and no hash. A symbol takes 64
-// bytes (8 units), so two symbols never start in the same 8 units.
+// PERF: from the handle, so it needs no field and no hash. Two symbols never
+// start in the same `SymbolId::BYTES`.
 #[inline(always)]
 fn other_index(symbol: SymbolId) -> u32 {
-    const { assert!(SymbolId::BYTES.next_multiple_of(8) >= 64) };
-    symbol.bits() / units(64) + 1
+    symbol.bits() / const { goport_cell::heap::units(SymbolId::BYTES) } + 1
 }
 
 impl Default for Links {

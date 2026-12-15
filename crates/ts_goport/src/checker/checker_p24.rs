@@ -602,7 +602,7 @@ impl Checker {
         );
         result.set_declarations(self.list(&declarations));
         if !has_non_uniform_value_declaration && first_value_declaration.is_some() {
-            result.set_value_declaration(first_value_declaration);
+            result.set_value_declaration(&self.heap, first_value_declaration);
             // Inherit information about parent type.
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
@@ -695,7 +695,7 @@ impl Checker {
         );
         symbol.set_declarations(source.declarations());
         symbol.set_parent(source.parent());
-        symbol.set_value_declaration(source.value_declaration());
+        symbol.set_value_declaration(&self.heap, source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
         let links = self.new_value_symbol_links(symbol);
         links.set_resolved_type(t);
