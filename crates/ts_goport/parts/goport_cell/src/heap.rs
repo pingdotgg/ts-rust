@@ -91,6 +91,15 @@ fn address(h: u32) -> usize {
     region::base() + ((h as usize) << UNIT_SHIFT)
 }
 
+/// True while nil and `EMPTY` read as zeros. On wasm they are at the far end
+/// of the stack: a stack that is full to its last KB writes over them, and
+/// the run goes on with garbage in nil.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn nil_is_zero() -> bool {
+    (0..1024).step_by(4).all(|at| raw::load32(NIL, at) == 0)
+}
+
 /// The handle of an address.
 #[cfg(not(target_pointer_width = "64"))]
 #[inline(always)]

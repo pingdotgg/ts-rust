@@ -131,7 +131,9 @@ mod exports {
     use ts_goport::execute::tsc::EXIT_UNPORTED;
     #[cfg(not(panic = "immediate-abort"))]
     use ts_goport::prelude::record_unported;
-    use ts_goport::prelude::{END_RUN, EXIT_GO_PANIC, print_go_panic, unported_report};
+    use ts_goport::prelude::{
+        END_RUN, EXIT_GO_PANIC, nil_is_zero, print_go_panic, unported_report,
+    };
 
     thread_local! {
         static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -157,7 +159,11 @@ mod exports {
     pub extern "C" fn ts_run() -> i32 {
         end_on_panic();
         let request = INPUT.with(|input| std::mem::take(&mut *input.borrow_mut()));
-        let (status, reply) = super::run(&String::from_utf8_lossy(&request));
+        let (mut status, reply) = super::run(&String::from_utf8_lossy(&request));
+        if !nil_is_zero() {
+            eprintln!("tsgo: the stack was full, so the output can be wrong");
+            status = EXIT_UNPORTED;
+        }
         OUTPUT.with(|output| *output.borrow_mut() = reply.into_bytes());
         status
     }

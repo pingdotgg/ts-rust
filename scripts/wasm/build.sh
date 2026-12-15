@@ -68,8 +68,6 @@ if [[ "$profile" == wasm ]]; then
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
     # Loop strength reduction adds locals: larger code on wasm.
     -Cllvm-args=-disable-lsr
-    # 16-byte constants and copies. No vector loops: they are larger.
-    -Ctarget-feature=+simd128 -Cno-vectorize-loops -Cno-vectorize-slp
   )
   # The multivalue ABI: a function returns a pair (a slice, an Option) as
   # two wasm results, not through memory. rustc has no option for it, but
@@ -92,7 +90,6 @@ if [[ "$profile" == wasm ]]; then
     link_args+=(-Clink-arg=-mllvm "-Clink-arg=$option")
   done
   rustflags="${size_flags[*]}${rustflags:+ $rustflags}"
-  features+=(--enable-simd)
 fi
 # -lmu: a constant under 1024 that is added to an address moves into the
 # offset of the load or store. An add wraps around at 4 GiB, an offset does

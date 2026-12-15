@@ -252,15 +252,6 @@ function scanCode(r, use) {
       r.p += 4;
     } else if (op === 0x44) {
       r.p += 8;
-    } else if (op === 0xfd) {
-      const sub = r.u();
-      if (sub > 255) throw new Error(`unknown opcode 0xfd ${sub}`);
-      if (sub <= 11 || (sub >= 84 && sub <= 93)) {
-        if (r.u() & 0x40) r.u(); // align, then a memory index
-        r.u(); // offset
-      }
-      if (sub === 12 || sub === 13) r.p += 16; // v128.const, i8x16.shuffle
-      if ((sub >= 21 && sub <= 34) || (sub >= 84 && sub <= 91)) r.p++; // lane
     } else if (op === 0xfc) {
       const sub = r.u();
       if (sub > 17) throw new Error(`unknown opcode 0xfc ${sub}`);
