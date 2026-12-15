@@ -876,7 +876,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         }
         // PERF: Go finds the file of the import first. Few files have an export
         // that was merged.
-        if !has_import_attributes(decl)
+        if get_import_attributes(decl).is_nil()
             && self.with_checker(|c| c.has_only_unmerged_exports(file_symbol))
         {
             return false;
