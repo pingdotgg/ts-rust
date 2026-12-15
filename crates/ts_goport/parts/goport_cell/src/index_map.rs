@@ -108,9 +108,11 @@ impl Core {
         unsafe { self.ptr.as_ptr().add(index * elem.size()) }
     }
 
-    /// The index of the entry that has `ptr` in it.
-    unsafe fn index_of(&self, ptr: *const u8, elem: &Elem) -> usize {
-        (ptr as usize - self.ptr.as_ptr() as usize) / elem.size().max(1)
+    /// The index of the entry that has its value at `value`.
+    fn index_of(&self, value: *const u8, elem: &Elem) -> usize {
+        // A value without size can be at the end of its entry.
+        let entry = value as usize - elem.value as usize;
+        (entry - self.ptr.as_ptr() as usize) / elem.size().max(1)
     }
 
     /// The layout of the array.
@@ -626,9 +628,7 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         Q: Hash + Eq + ?Sized,
     {
         let value = self.find(query);
-        // SAFETY: `value` is in an entry.
-        #[allow(unsafe_code)]
-        (!value.is_null()).then(|| unsafe { self.core.index_of(value.cast(), Self::ELEM) })
+        (!value.is_null()).then(|| self.core.index_of(value.cast(), Self::ELEM))
     }
 
     /// Sets the value of a key. A key that is in the map keeps its place.
@@ -851,7 +851,7 @@ impl<'a, K, V> Entry<'a, K, V> {
 impl<'a, K, V> OccupiedEntry<'a, K, V> {
     #[inline]
     pub fn get_mut(&mut self) -> &mut V {
-        // SAFETY: as in `get`.
+        // SAFETY: a value of the map, which this struct borrows.
         #[allow(unsafe_code)]
         unsafe {
             &mut *self.value
@@ -860,7 +860,7 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
 
     #[inline]
     pub fn into_mut(self) -> &'a mut V {
-        // SAFETY: as in `get`.
+        // SAFETY: as in `get_mut`.
         #[allow(unsafe_code)]
         unsafe {
             &mut *self.value
@@ -868,13 +868,8 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
     }
 
     pub fn index(&self) -> usize {
-        // SAFETY: as in `get`.
-        #[allow(unsafe_code)]
-        unsafe {
-            self.map
-                .core
-                .index_of(self.value.cast(), IndexMap::<K, V>::ELEM)
-        }
+        let elem = IndexMap::<K, V>::ELEM;
+        self.map.core.index_of(self.value.cast(), elem)
     }
 }
 
@@ -1141,6 +1136,16 @@ mod tests {
                 _ => map = map.into_iter().collect(),
             }
             assert_eq!(map.as_slice(), list);
+            // The value of a set has no size: it can be at the end of the entry.
+            if step % 16 == 0 {
+                let mut set: IndexSet<K> = map.keys().cloned().collect();
+                let k = key(random(range));
+                let at = list.iter().position(|e| e.0 == k);
+                assert_eq!(set.get_index_of(&k), at);
+                assert_eq!(set.shift_remove(&k), at.is_some());
+                let rest = list.iter().map(|e| &e.0).filter(|&e| *e != k);
+                assert!(set.iter().eq(rest));
+            }
         }
         drop(map);
         assert_eq!(Rc::strong_count(&count), list.len() + 1);
