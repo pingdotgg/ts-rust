@@ -320,6 +320,16 @@ impl SymbolTable {
         Self(NameMap::new(heap, room))
     }
 
+    /// A table of `n` symbols, each with another name, that takes no memory
+    /// for more (`NameMap::from_entries`).
+    #[must_use]
+    pub fn from_symbols(heap: &Bump, n: usize, mut symbol: impl FnMut(usize) -> SymbolId) -> Self {
+        Self(NameMap::from_entries(heap, n, |i| {
+            let symbol = symbol(i);
+            (symbol.name().0, symbol)
+        }))
+    }
+
     #[inline(always)]
     #[must_use]
     pub const fn is_nil(self) -> bool {
@@ -347,6 +357,28 @@ impl SymbolTable {
             Some(name) => self.0.get(name.0),
             None => SymbolId::NIL,
         }
+    }
+
+    /// The place of the name in insert order, for `symbol_at`. Only for a
+    /// table from which nothing is deleted.
+    #[inline]
+    #[must_use]
+    pub fn position<'a>(self, name: impl Into<TableKey<'a>>) -> Option<usize> {
+        self.0.position(name.into().name()?.0)
+    }
+
+    /// The symbol that was inserted as number `i`, from 0.
+    #[inline]
+    #[must_use]
+    pub fn symbol_at(self, i: usize) -> SymbolId {
+        self.0.entry_at(i).1
+    }
+
+    /// The number of entries, with deleted ones. PERF: `len` counts them.
+    #[inline(always)]
+    #[must_use]
+    pub fn slots(self) -> usize {
+        self.0.slots()
     }
 
     /// Go `_, ok := table[name]`.

@@ -19,6 +19,7 @@ pub struct NameMap<V>(u32, PhantomData<fn() -> V>);
 // The object: the entries in use, the room for entries, the entries (pairs
 // of name and value) and the index. A removed entry has the value nil.
 const LEN: usize = 0;
+/// A power of two. With `FULL`, the entries have no room after `LEN`.
 const CAP: usize = 4;
 const ENTRIES: usize = 8;
 /// Nil while the map has at most `SCAN` entries. Then a table of twice the
@@ -29,6 +30,10 @@ const BYTES: usize = 16;
 /// A map with this many entries or fewer has no index: a lookup compares
 /// each name.
 const SCAN: u32 = 8;
+
+/// The bit of `CAP` of a map that `from_entries` made. It has no effect on
+/// the size of the index, which is `CAP * 2` in 32 bits.
+const FULL: u32 = 1 << 31;
 
 impl<V> Clone for NameMap<V> {
     #[inline(always)]
@@ -142,6 +147,46 @@ impl<V: Word> NameMap<V> {
         }
     }
 
+    /// A map of `n` entries, each with another name. It takes only the
+    /// memory of these entries, so the next `set` of a new name copies them.
+    #[must_use]
+    pub fn from_entries(heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) -> Self {
+        let (map, entries) = (heap.alloc_bytes(BYTES), heap.alloc_bytes(n * 8));
+        for i in 0..n {
+            let (name, value) = entry(i);
+            raw::store32(entries, i * 8, name.bits());
+            raw::store32(entries, i * 8 + 4, value.to_bits());
+        }
+        raw::store32(map, LEN, n as u32);
+        raw::store32(map, ENTRIES, entries);
+        make_index(map, heap, (n as u32).next_power_of_two());
+        raw::store32(map, CAP, raw::load32(map, CAP) | FULL);
+        Self(map, PhantomData)
+    }
+
+    /// The place of `name` in insert order, for `entry_at`. Only for a map
+    /// from which nothing is removed.
+    #[inline]
+    #[must_use]
+    pub fn position(self, name: Atom) -> Option<usize> {
+        find(self.0, name).map(|i| i as usize)
+    }
+
+    /// The entry that was inserted as number `i`, from 0.
+    #[inline]
+    #[must_use]
+    pub fn entry_at(self, i: usize) -> (Atom, V) {
+        debug_assert!(
+            i < self.slots(),
+            "no entry {i} in a map of {}",
+            self.slots()
+        );
+        let entries = raw::load32(self.0, ENTRIES);
+        let value = raw::load32(entries, i * 8 + 4);
+        debug_assert!(value != NIL, "entry {i} was removed");
+        (Atom::of(raw::load32(entries, i * 8)), V::from_bits(value))
+    }
+
     /// Go `m[name] = value`.
     #[inline]
     pub fn set(self, heap: &Bump, name: Atom, value: V) {
@@ -253,6 +298,12 @@ fn first_slot(name: Atom) -> u32 {
     (name.bits().wrapping_mul(0x9E37_79B1)) >> 7
 }
 
+/// The number of slots of the index, less one.
+#[inline(always)]
+fn index_mask(map: u32) -> u32 {
+    raw::load32(map, CAP).wrapping_mul(2) - 1
+}
+
 /// The number of the entry with this name.
 #[inline(never)]
 fn find(map: u32, name: Atom) -> Option<u32> {
@@ -262,7 +313,7 @@ fn find(map: u32, name: Atom) -> Option<u32> {
         return (0..len).find(|&i| raw::load32(entries, i as usize * 8) == name.bits());
     }
     let index = raw::load32(map, INDEX);
-    let mask = raw::load32(map, CAP) * 2 - 1;
+    let mask = index_mask(map);
     let mut slot = first_slot(name);
     loop {
         let i = raw::load32(index, (slot & mask) as usize * 4);
@@ -284,7 +335,8 @@ fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
         return;
     }
     let len = raw::load32(map, LEN);
-    if len == raw::load32(map, CAP) {
+    let cap = raw::load32(map, CAP);
+    if len == cap || cap & FULL != 0 {
         grow(map, heap, len + 1);
     }
     let entries = raw::load32(map, ENTRIES);
@@ -292,7 +344,7 @@ fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
     raw::store32(entries, len as usize * 8 + 4, value);
     let index = raw::load32(map, INDEX);
     if index != NIL {
-        put(index, raw::load32(map, CAP) * 2 - 1, name, len + 1);
+        put(index, index_mask(map), name, len + 1);
     }
     raw::store32(map, LEN, len + 1);
 }
@@ -316,10 +368,16 @@ fn grow(map: u32, heap: &Bump, room: u32) {
         raw::store64(entries, i * 8, raw::load64(old, i * 8));
     }
     raw::store32(map, ENTRIES, entries);
+    make_index(map, heap, cap);
+}
+
+/// Sets the room of the map to `cap`, a power of two, and makes its index.
+fn make_index(map: u32, heap: &Bump, cap: u32) {
     raw::store32(map, CAP, cap);
     if cap > SCAN {
         let index = heap.alloc_bytes(cap as usize * 8);
-        for i in 0..len {
+        let entries = raw::load32(map, ENTRIES);
+        for i in 0..raw::load32(map, LEN) {
             let name = Atom::of(raw::load32(entries, i as usize * 8));
             put(index, cap * 2 - 1, name, i + 1);
         }
@@ -352,6 +410,14 @@ mod tests {
                 assert_eq!(map.get(name(n)), 0);
                 assert!(map.values().eq(1..=n));
                 let copy = map.copy(&heap);
+                let full = NameMap::from_entries(&heap, n as usize, |i| map.entry_at(i));
+                for i in 0..n {
+                    assert_eq!(full.position(name(i)), Some(i as usize));
+                    assert_eq!(full.entry_at(i as usize), (name(i), i + 1));
+                }
+                assert_eq!(full.position(name(n)), None);
+                full.set(&heap, name(n), n + 1);
+                assert!(full.values().eq(1..=n + 1) && full.get(name(n)) == n + 1);
                 for i in 0..n / 2 {
                     map.remove(name(i));
                     assert!(!map.contains(name(i)));
