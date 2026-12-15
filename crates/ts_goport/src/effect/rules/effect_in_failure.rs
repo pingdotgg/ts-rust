@@ -137,7 +137,10 @@ fn has_promise_type_argument(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let Some(last) = steps.last() else {
         return false;
     };
-    let is_pipe = matches!(last.kind(), TransformationKind::Pipe | TransformationKind::Pipeable);
+    let is_pipe = matches!(
+        last.kind(),
+        TransformationKind::Pipe | TransformationKind::Pipeable
+    );
     let first = if is_pipe { 0 } else { steps.len() - 1 };
     steps[first..].iter().any(|step| {
         let mut callee = skip_parentheses(step.callee());

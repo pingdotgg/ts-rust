@@ -11,7 +11,11 @@ pub static CLASS_SELF_MISMATCH: Rule = Rule {
     check: Check::Popped(&[SyntaxKind::ClassDeclaration], |ctx, class| {
         if let Some((node, _)) = wrong_self_type(ctx.tp, class) {
             let name = get_text_of_node(class.name());
-            ctx.report_node(node, diag::The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch, &[&name]);
+            ctx.report_node(
+                node,
+                diag::The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch,
+                &[&name],
+            );
         }
     }),
 };

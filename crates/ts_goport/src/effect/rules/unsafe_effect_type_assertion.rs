@@ -21,7 +21,13 @@ pub static UNSAFE_EFFECT_TYPE_ASSERTION: Rule = Rule {
         };
         let related = channels
             .iter()
-            .map(|names| ctx.related(at, diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion, names))
+            .map(|names| {
+                ctx.related(
+                    at,
+                    diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion,
+                    names,
+                )
+            })
             .collect();
         ctx.report_related(ctx.get_error_range(node), diag::This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion, &[], related);
     }),

@@ -30,8 +30,7 @@ pub fn catch_to_or_else_succeed(tp: &mut TypeParser<'_>, step: Step) -> Option<R
 /// `Effect.catchAll(handler)` returns. Nil for another step.
 pub fn caught_with(tp: &mut TypeParser<'_>, step: Step, flags: LazyExpressionFlags) -> Node {
     let callee = step.callee();
-    if tp.is_effect_api(callee, member!("catch")) || tp.is_effect_api(callee, member!("catchAll"))
-    {
+    if tp.is_effect_api(callee, member!("catch")) || tp.is_effect_api(callee, member!("catchAll")) {
         let handler = step.args().first().copied().unwrap_or(Node::NIL);
         lazy_expression(handler, flags)
     } else {

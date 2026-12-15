@@ -26,15 +26,9 @@ pub struct Rule {
 pub enum Check {
     File(fn(&mut RuleContext<'_, '_>)),
     /// The nodes of these kinds, in the order of a Go walk with `ForEachChild`.
-    Nodes(
-        &'static [SyntaxKind],
-        fn(&mut RuleContext<'_, '_>, Node),
-    ),
+    Nodes(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
     /// The same for a Go walk that keeps the nodes to visit on a stack.
-    Popped(
-        &'static [SyntaxKind],
-        fn(&mut RuleContext<'_, '_>, Node),
-    ),
+    Popped(&'static [SyntaxKind], fn(&mut RuleContext<'_, '_>, Node)),
     /// The steps of the piping flows, with the ones of `Effect.fn`.
     /// As `Popped`, but nothing inside a node for which the function gives
     /// true.
@@ -202,7 +196,9 @@ impl RuleContext<'_, '_> {
     #[must_use]
     pub fn related_nodes(&self, nodes: &[Node], message: &'static Message) -> Vec<Diagnostic> {
         let nodes = nodes.iter().filter(|node| node.is_some());
-        nodes.map(|&node| self.related(node, message, &[])).collect()
+        nodes
+            .map(|&node| self.related(node, message, &[]))
+            .collect()
     }
 
     // Go: rule.Context.NewDiagnostic

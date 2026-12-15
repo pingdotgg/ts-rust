@@ -20,6 +20,9 @@ pub fn has_make(tp: &mut TypeParser<'_>, class: Node) -> bool {
     let t = tp.get_type_at_location(class);
     t.is_some()
         && tp.is_of_kind(t, EffectKind::Schema)
-        && !tp.checker.get_signatures_of_type(t, SignatureKind::CONSTRUCT).is_empty()
+        && !tp
+            .checker
+            .get_signatures_of_type(t, SignatureKind::CONSTRUCT)
+            .is_empty()
         && tp.get_type_of_property_by_name(t, "make").is_some()
 }

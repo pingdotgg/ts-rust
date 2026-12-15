@@ -64,6 +64,8 @@ fn caught_tag(tp: &mut TypeParser<'_>, step: Step) -> Option<(TypeId, TypeId)> {
     let tag = tp.get_type_at_location(tag);
     let handler = tp.get_type_at_location(step.args().at(1));
     let returned = tp.single_return_type(handler);
-    let effect = tp.effect_type(returned).or_else(|| tp.stream_type(returned))?;
+    let effect = tp
+        .effect_type(returned)
+        .or_else(|| tp.stream_type(returned))?;
     (tag.is_some() && effect.e.is_some()).then_some((tag, effect.e))
 }

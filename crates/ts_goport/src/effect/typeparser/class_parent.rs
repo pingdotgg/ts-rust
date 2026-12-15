@@ -2,8 +2,8 @@
 //! what a function of Effect makes.
 
 use crate::effect::typeparser::{
-    CONTEXT, DATA, EFFECT, EffectMajorVersion, ExportMember, MODEL, Module, NodeAt, SCHEMA, SQL_MODEL,
-    TypeParser,
+    CONTEXT, DATA, EFFECT, EffectMajorVersion, ExportMember, MODEL, Module, NodeAt, SCHEMA,
+    SQL_MODEL, TypeParser,
 };
 use crate::prelude::*;
 
@@ -49,26 +49,20 @@ pub static EFFECT_SERVICE: ClassMaker = ClassMaker {
     ..maker(&EFFECT, "Service", First, Second)
 };
 /// `Context.Service<A>()("A")`
-pub static CONTEXT_SERVICE: ClassMaker =
-    maker(&CONTEXT, "Service", First, Second);
+pub static CONTEXT_SERVICE: ClassMaker = maker(&CONTEXT, "Service", First, Second);
 /// `Context.Tag("A")<A, Shape>()`
 pub static CONTEXT_TAG: ClassMaker = maker(&CONTEXT, "Tag", Second, First);
 pub static EFFECT_TAG: ClassMaker = maker(&EFFECT, "Tag", Second, First);
 /// `Schema.Class<A>("A")(fields)`
 pub static SCHEMA_CLASS: ClassMaker = maker(&SCHEMA, "Class", First, First);
-pub static SCHEMA_REQUEST_CLASS: ClassMaker =
-    maker(&SCHEMA, "RequestClass", First, First);
+pub static SCHEMA_REQUEST_CLASS: ClassMaker = maker(&SCHEMA, "RequestClass", First, First);
 /// `Schema.TaggedClass<A>("A")("tag", fields)`
-pub static SCHEMA_TAGGED_CLASS: ClassMaker =
-    maker(&SCHEMA, "TaggedClass", First, First);
-pub static SCHEMA_TAGGED_ERROR: ClassMaker =
-    maker(&SCHEMA, "TaggedError", First, First);
-pub static SCHEMA_TAGGED_REQUEST: ClassMaker =
-    maker(&SCHEMA, "TaggedRequest", First, First);
+pub static SCHEMA_TAGGED_CLASS: ClassMaker = maker(&SCHEMA, "TaggedClass", First, First);
+pub static SCHEMA_TAGGED_ERROR: ClassMaker = maker(&SCHEMA, "TaggedError", First, First);
+pub static SCHEMA_TAGGED_REQUEST: ClassMaker = maker(&SCHEMA, "TaggedRequest", First, First);
 /// `Schema.Opaque<A>()(schema)`
 pub static SCHEMA_OPAQUE: ClassMaker = maker(&SCHEMA, "Opaque", First, First);
-pub static SQL_MODEL_CLASS: ClassMaker =
-    maker(&SQL_MODEL, "Class", First, First);
+pub static SQL_MODEL_CLASS: ClassMaker = maker(&SQL_MODEL, "Class", First, First);
 pub static MODEL_CLASS: ClassMaker = maker(&MODEL, "Class", First, First);
 /// `Data.TaggedError("A")`
 pub static DATA_TAGGED_ERROR: ClassMaker = ClassMaker {

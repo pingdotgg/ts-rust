@@ -66,5 +66,6 @@ fn fallback_error(tp: &mut TypeParser<'_>, step: Step) -> TypeId {
 }
 
 fn error_of(tp: &mut TypeParser<'_>, t: TypeId) -> TypeId {
-    tp.strict_effect_type(t).map_or(TypeId::NIL, |effect| effect.e)
+    tp.strict_effect_type(t)
+        .map_or(TypeId::NIL, |effect| effect.e)
 }

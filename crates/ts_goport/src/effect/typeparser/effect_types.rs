@@ -2,8 +2,8 @@
 //! apart, for example `effect_type.go` and `layer_type.go`.
 
 use crate::effect::typeparser::{EffectMajorVersion, LinkKey, Topic, TypeParser};
-use goport_cell::atom::Known;
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 /// A type that a property marks. The type of this property has a function for
 /// each type argument.
@@ -222,10 +222,9 @@ impl TypeParser<'_> {
                     && self.is_pipeable_type(t);
                 return is_tag.then(|| self.marked_type(t, &TAG)).flatten();
             }
-            EffectKind::Scope if self.is_v4() => {
-                self.get_type_of_property_by_name(t, "~effect/Scope")
-                    .is_some()
-            }
+            EffectKind::Scope if self.is_v4() => self
+                .get_type_of_property_by_name(t, "~effect/Scope")
+                .is_some(),
             EffectKind::Scope => {
                 self.is_pipeable_type(t)
                     && self
@@ -332,9 +331,13 @@ impl TypeParser<'_> {
             return None;
         }
         let kind = SignatureKind::CALL;
-        let signatures = self.checker.get_signatures_of_type_exported(as_effect, kind);
+        let signatures = self
+            .checker
+            .get_signatures_of_type_exported(as_effect, kind);
         signatures.iter().find_map(|&signature| {
-            let t = self.checker.get_return_type_of_signature_exported(signature);
+            let t = self
+                .checker
+                .get_return_type_of_signature_exported(signature);
             self.type_of_kind(t, EffectKind::Effect)
         })
     }

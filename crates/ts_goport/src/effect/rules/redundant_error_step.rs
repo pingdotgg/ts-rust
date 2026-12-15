@@ -56,7 +56,10 @@ fn report_generators(
         }
     }
     for generator in generators {
-        let count = all.iter().filter(|yielded| yielded.generator == generator).count();
+        let count = all
+            .iter()
+            .filter(|yielded| yielded.generator == generator)
+            .count();
         if count < 2 {
             continue;
         }
@@ -69,7 +72,9 @@ fn report_generators(
                 return true;
             };
             if has_mapper && !can_be_after(ctx.tp, yielded.mapper, yielded.mapper, generator)
-                || steps.first().is_some_and(|first| first.text != yielded.text)
+                || steps
+                    .first()
+                    .is_some_and(|first| first.text != yielded.text)
             {
                 return true;
             }
@@ -117,7 +122,13 @@ fn yielded_with_step(
         }
         text = tp.text_of(mapper);
     }
-    Some(Yielded { node, generator, callee: step.callee(), mapper, text })
+    Some(Yielded {
+        node,
+        generator,
+        callee: step.callee(),
+        mapper,
+        text,
+    })
 }
 
 /// The call `Effect.gen(generator)`.
@@ -131,7 +142,9 @@ fn can_be_after(tp: &mut TypeParser<'_>, node: Node, mapper: Node, generator: No
     if is_value_name(node) {
         let mut symbol = SymbolId::NIL;
         if node.parent().kind() == SyntaxKind::ShorthandPropertyAssignment {
-            symbol = tp.checker.get_shorthand_assignment_value_symbol(node.parent());
+            symbol = tp
+                .checker
+                .get_shorthand_assignment_value_symbol(node.parent());
         }
         if symbol.is_nil() {
             symbol = tp.get_symbol_at_location(node);
@@ -139,10 +152,16 @@ fn can_be_after(tp: &mut TypeParser<'_>, node: Node, mapper: Node, generator: No
         if symbol.is_some() {
             let places = symbol.declarations();
             let is_own = !places.is_empty()
-                && places.iter().all(|&place| is_node_descendant_of(place, mapper));
+                && places
+                    .iter()
+                    .all(|&place| is_node_descendant_of(place, mapper));
             if !is_own
-                && (places.iter().any(|&place| is_node_descendant_of(place, generator))
-                    || !tp.checker.is_past_last_assignment(symbol, call_around(generator)))
+                && (places
+                    .iter()
+                    .any(|&place| is_node_descendant_of(place, generator))
+                    || !tp
+                        .checker
+                        .is_past_last_assignment(symbol, call_around(generator)))
             {
                 return false;
             }

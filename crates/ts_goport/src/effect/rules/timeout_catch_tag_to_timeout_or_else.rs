@@ -49,7 +49,9 @@ pub fn timeout_with_catch_tag(
     }
     let input = tp.strict_effect_type(timeout.input_type())?;
     if !timeout_error_excluded(tp, input.e)
-        || steps[start..=end].iter().any(|step| step.has_type_arguments())
+        || steps[start..=end]
+            .iter()
+            .any(|step| step.has_type_arguments())
     {
         return None;
     }
@@ -63,7 +65,8 @@ pub fn timeout_with_catch_tag(
 
 fn timeout_as_some(tp: &mut TypeParser<'_>, step: Step) -> bool {
     tp.step_calls(step, 0, member!("asSome"))
-        || tp.step_calls(step, 1, member!("map")) && tp.is_option_api(step.args()[0], member!("some"))
+        || tp.step_calls(step, 1, member!("map"))
+            && tp.is_option_api(step.args()[0], member!("some"))
 }
 
 fn timeout_returns_none(tp: &mut TypeParser<'_>, handler: Node) -> bool {
@@ -90,16 +93,18 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
     if error_type.flags().intersects(TypeFlags::NEVER) {
         return true;
     }
-    tp.unroll_union_members(error_type).into_iter().all(|member| {
-        let checker = &mut tp.checker;
-        let tag = checker.get_type_of_property_of_type_exported(member, "_tag");
-        tag.is_some()
-            && tp.unroll_union_members(tag).iter().all(|value| {
-                value.flags().intersects(TypeFlags::STRING_LITERAL)
-                    && matches!(value.as_literal_type().literal_value(),
+    tp.unroll_union_members(error_type)
+        .into_iter()
+        .all(|member| {
+            let checker = &mut tp.checker;
+            let tag = checker.get_type_of_property_of_type_exported(member, "_tag");
+            tag.is_some()
+                && tp.unroll_union_members(tag).iter().all(|value| {
+                    value.flags().intersects(TypeFlags::STRING_LITERAL)
+                        && matches!(value.as_literal_type().literal_value(),
                         Some(LiteralValue::String(text)) if text != "TimeoutError")
-            })
-    })
+                })
+        })
 }
 
 /// `handler` is an arrow function that does not read its parameter.

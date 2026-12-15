@@ -122,13 +122,7 @@ impl Matcher {
     }
 
     // Go: typeparser/pipeable_signature_shape.go compareType
-    fn compare_type(
-        &mut self,
-        c: &mut Checker,
-        left: TypeId,
-        right: TypeId,
-        depth: i32,
-    ) -> bool {
+    fn compare_type(&mut self, c: &mut Checker, left: TypeId, right: TypeId, depth: i32) -> bool {
         let left = known::non_distributed(c, left);
         let right = known::non_distributed(c, right);
         if left.is_nil() || right.is_nil() || left == right || depth > MAX_DEPTH {
@@ -155,13 +149,7 @@ impl Matcher {
         is_same
     }
 
-    fn compare_parts(
-        &mut self,
-        c: &mut Checker,
-        left: TypeId,
-        right: TypeId,
-        depth: i32,
-    ) -> bool {
+    fn compare_parts(&mut self, c: &mut Checker, left: TypeId, right: TypeId, depth: i32) -> bool {
         let (left_alias, right_alias) = (left.alias(), right.alias());
         if left_alias.is_some() || right_alias.is_some() {
             return same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
@@ -189,9 +177,8 @@ impl Matcher {
         if flags.intersects(TypeFlags::OBJECT) {
             return self.compare_object(c, left, right, depth + 1);
         }
-        let is_named = flags.intersects(
-            TypeFlags::STRING_MAPPING | TypeFlags::UNIQUE_ES_SYMBOL | TypeFlags::ENUM,
-        );
+        let is_named = flags
+            .intersects(TypeFlags::STRING_MAPPING | TypeFlags::UNIQUE_ES_SYMBOL | TypeFlags::ENUM);
         let is_literal = flags.intersects(TypeFlags::LITERAL);
         if is_named || is_literal && (left.symbol().is_some() || right.symbol().is_some()) {
             if !same_symbol_reference(c, left.symbol(), right.symbol()) {
@@ -205,8 +192,7 @@ impl Matcher {
         }
         let is_template = flags.intersects(TypeFlags::TEMPLATE_LITERAL);
         if is_template
-            && *left.as_template_literal_type().texts()
-                != *right.as_template_literal_type().texts()
+            && *left.as_template_literal_type().texts() != *right.as_template_literal_type().texts()
         {
             return false;
         }
@@ -248,13 +234,7 @@ impl Matcher {
     }
 
     // Go: typeparser/pipeable_signature_shape.go compareObject
-    fn compare_object(
-        &mut self,
-        c: &mut Checker,
-        left: TypeId,
-        right: TypeId,
-        depth: i32,
-    ) -> bool {
+    fn compare_object(&mut self, c: &mut Checker, left: TypeId, right: TypeId, depth: i32) -> bool {
         let (left_flags, right_flags) = (left.object_flags(), right.object_flags());
         // One of these flags on one type only makes the types different.
         for (flag, is_known) in [
@@ -372,11 +352,14 @@ impl Matcher {
         let left_calls = c.get_signatures_of_type(left, SignatureKind::CALL);
         let right_calls = c.get_signatures_of_type(right, SignatureKind::CALL);
         left_calls.len() == right_calls.len()
-            && left_calls.into_iter().zip(right_calls).all(|(left, right)| {
-                left.target().is_nil()
-                    && right.target().is_nil()
-                    && self.compare_signature(c, left, right, depth + 1)
-            })
+            && left_calls
+                .into_iter()
+                .zip(right_calls)
+                .all(|(left, right)| {
+                    left.target().is_nil()
+                        && right.target().is_nil()
+                        && self.compare_signature(c, left, right, depth + 1)
+                })
     }
 
     // Go: typeparser/pipeable_signature_shape.go compareSignature

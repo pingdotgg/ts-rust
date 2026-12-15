@@ -289,11 +289,7 @@ impl ApiStabilitySession {
     /// When the budget of the safety scan is spent, the last round can still
     /// have resolved a part of an earlier surface, so a few more rounds follow.
     pub fn settle(&mut self, tp: &mut TypeParser<'_>) {
-        if self
-            .surfaces
-            .iter()
-            .any(|(_, surface)| !surface.complete())
-        {
+        if self.surfaces.iter().any(|(_, surface)| !surface.complete()) {
             let mut rounds = 0;
             while rounds < MAX_SETTLE_ROUNDS && self.settle_round(tp) {
                 self.materialization_epoch += 1;
@@ -393,10 +389,7 @@ impl ApiStabilitySession {
     /// Notes a read that can resolve types; only the first one counts.
     // Go: typeparser/api_stability.go apiStabilityAnalysis.noteMaterializingSymbolRead, noteMaterializingNodeRead
     pub(super) fn note_read(&mut self, topic: Topic, of: impl Word) {
-        let is_new = self
-            .table
-            .insert(LinkKey::new(topic, of, 0), 1)
-            .is_none();
+        let is_new = self.table.insert(LinkKey::new(topic, of, 0), 1).is_none();
         self.materialization_epoch += i32::from(is_new);
     }
 
@@ -936,20 +929,24 @@ impl ApiStabilitySession {
     // Go: typeparser/api_stability.go apiStabilityAnalysis.computeSignatureParameterMap
     /// Finds the type arguments of a signature from its parameters and its
     /// return type that are only a type parameter.
-    fn bind_signature(
-        &mut self,
-        tp: &mut TypeParser<'_>,
-        raw: SignatureId,
-        concrete: SignatureId,
-    ) {
+    fn bind_signature(&mut self, tp: &mut TypeParser<'_>, raw: SignatureId, concrete: SignatureId) {
         if raw.parameters().len() == concrete.parameters().len() {
             for (parameter, bound) in raw.parameters().into_iter().zip(concrete.parameters()) {
                 self.bind_parameter(tp, parameter, bound, concrete);
             }
         }
-        self.bind_parameter(tp, raw.this_parameter(), concrete.this_parameter(), concrete);
+        self.bind_parameter(
+            tp,
+            raw.this_parameter(),
+            concrete.this_parameter(),
+            concrete,
+        );
         let returned = self.known_return_type(tp, raw, Substitution::default());
-        self.bind_type(returned.unwrap_or_default(), concrete.resolved_return_type(), concrete);
+        self.bind_type(
+            returned.unwrap_or_default(),
+            concrete.resolved_return_type(),
+            concrete,
+        );
     }
 
     fn bind_parameter(

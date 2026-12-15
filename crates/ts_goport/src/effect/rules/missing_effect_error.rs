@@ -12,7 +12,11 @@ pub static MISSING_EFFECT_ERROR: Rule = Rule {
     check: Check::File(|ctx| {
         for m in missing_errors(ctx.tp, ctx.source_file) {
             let missing = ctx.tp.union_text(&m.missing);
-            ctx.report_node(m.node, diag::Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError, &[&missing]);
+            ctx.report_node(
+                m.node,
+                diag::Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError,
+                &[&missing],
+            );
         }
     }),
 };

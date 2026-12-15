@@ -46,9 +46,8 @@ pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<Onl
     }
     let t = tp.get_type_at_location(effect);
     let effect_type = tp.effect_type(t);
-    let is_void = effect_type.is_some_and(|t| {
-        t.a.is_some() && t.a.flags().intersects(TypeFlags::VOID_LIKE)
-    });
+    let is_void =
+        effect_type.is_some_and(|t| t.a.is_some() && t.a.flags().intersects(TypeFlags::VOID_LIKE));
     Some(OnlyYield {
         effect,
         same_value: returns || is_void,

@@ -33,7 +33,9 @@ fn instance_symbol(tp: &mut TypeParser<'_>, class: Node) -> SymbolId {
     if t.is_nil() {
         return SymbolId::NIL;
     }
-    let signatures = tp.checker.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
+    let signatures = tp
+        .checker
+        .get_signatures_of_type(t, SignatureKind::CONSTRUCT);
     let Some(&signature) = signatures.first() else {
         return SymbolId::NIL;
     };

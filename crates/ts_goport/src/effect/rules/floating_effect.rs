@@ -41,7 +41,9 @@ pub fn floating_effect_type(tp: &mut TypeParser<'_>, expression: Node) -> Option
         return None;
     }
     let floats = if tp.is_of_kind(t, EffectKind::HasEffectId) {
-        tp.is_effect_type(t) && !tp.is_of_kind(t, EffectKind::Fiber) && !tp.is_of_kind(t, EffectKind::EffectSubtype)
+        tp.is_effect_type(t)
+            && !tp.is_of_kind(t, EffectKind::Fiber)
+            && !tp.is_of_kind(t, EffectKind::EffectSubtype)
     } else {
         tp.stream_type(t).is_some()
     };

@@ -85,7 +85,8 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
             SyntaxKind::ArrowFunction if node.body().kind() != SyntaxKind::Block => {
                 inside = node.body();
                 let expected = if node.type_parameters().is_empty() {
-                    tp.checker.get_contextual_type_exported(inside, ContextFlags::NONE)
+                    tp.checker
+                        .get_contextual_type_exported(inside, ContextFlags::NONE)
                 } else {
                     tp.return_type_of(node, true)
                 };
@@ -117,14 +118,19 @@ fn typed_places(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, TypeId, TypeId)
 fn type_of_member_name(tp: &mut TypeParser<'_>, name: Node) -> TypeId {
     let member = name.parent();
     let object = member.parent();
-    let kinds = [SyntaxKind::PropertyAssignment, SyntaxKind::ShorthandPropertyAssignment];
+    let kinds = [
+        SyntaxKind::PropertyAssignment,
+        SyntaxKind::ShorthandPropertyAssignment,
+    ];
     if !kinds.contains(&member.kind())
         || member.name() != name
         || object.kind() != SyntaxKind::ObjectLiteralExpression
     {
         return TypeId::NIL;
     }
-    let expected = tp.checker.get_contextual_type_exported(object, ContextFlags::NONE);
+    let expected = tp
+        .checker
+        .get_contextual_type_exported(object, ContextFlags::NONE);
     let text = match name.kind() {
         SyntaxKind::Identifier => tp.text_of(name),
         SyntaxKind::StringLiteral => name.text(),

@@ -1,7 +1,7 @@
 // Go: internal/rules/catch_tag_to_catch_reason.go
 
-use super::result_dispatch::{TagHandler, Tagged, tag_handler};
 use super::prelude::*;
+use super::result_dispatch::{TagHandler, Tagged, tag_handler};
 
 /// CatchTagToCatchReason suggests using Effect.catchReason or
 /// Effect.catchReasons when a handler selects on the `_tag` of the reason.
@@ -64,12 +64,7 @@ fn reason_handler(tp: &mut TypeParser<'_>, node: Node) -> Option<TagHandler> {
 
 /// Finds the branches whose result reads the error. False: something else reads
 /// it too.
-fn find_uses(
-    tp: &mut TypeParser<'_>,
-    handler: &TagHandler,
-    used: &mut [bool],
-    node: Node,
-) -> bool {
+fn find_uses(tp: &mut TypeParser<'_>, handler: &TagHandler, used: &mut [bool], node: Node) -> bool {
     if !tp.is_name_of(node, handler.symbol) {
         return !node.for_each_child(|child| !find_uses(tp, handler, used, child));
     }

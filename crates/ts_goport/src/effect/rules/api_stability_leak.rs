@@ -275,9 +275,10 @@ fn is_internal_in(
 ) -> bool {
     let is_in_module = |declaration: Node| {
         let file = get_source_file_of_node(declaration);
-        module.declarations().iter().any(|&module| {
-            is_module_node(module) && get_source_file_of_node(module) == file
-        })
+        module
+            .declarations()
+            .iter()
+            .any(|&module| is_module_node(module) && get_source_file_of_node(module) == file)
     };
     let mut found = false;
     for declaration in symbol.declarations() {

@@ -128,10 +128,15 @@ pub fn extract_layer_graph(
             }
             let layers = parts.iter().filter_map(|part| visits.get(part)?.layer);
             let layers: Vec<NodeIndex> = layers.collect();
-            let needs_all =
-                matches!(relationship, EdgeRelationship::Pipe | EdgeRelationship::Call);
+            let needs_all = matches!(
+                relationship,
+                EdgeRelationship::Pipe | EdgeRelationship::Call
+            );
             if needs_all && layers.len() == parts.len() || !needs_all && !layers.is_empty() {
-                let edge = |index| LayerGraphEdgeInfo { relationship, index };
+                let edge = |index| LayerGraphEdgeInfo {
+                    relationship,
+                    index,
+                };
                 let mut related = &*layers;
                 if relationship == EdgeRelationship::Pipe {
                     for (i, pair) in (0..).zip(layers.windows(2)) {
@@ -256,7 +261,8 @@ fn layer_node(tp: &mut TypeParser<'_>, node: Node, in_pipe: bool) -> LayerNode {
     if let Some(layer) = tp.layer_type(t) {
         let services = |tp: &mut TypeParser<'_>, t| -> Vec<TypeId> {
             let all = tp.unroll_union_members(t).into_iter();
-            all.filter(|t| !t.flags().intersects(TypeFlags::NEVER)).collect()
+            all.filter(|t| !t.flags().intersects(TypeFlags::NEVER))
+                .collect()
         };
         let provides = services(tp, layer.r_out);
         let requires = services(tp, layer.r_in);
@@ -315,12 +321,12 @@ pub fn extract_outline_graph(tp: &mut TypeParser<'_>, layers: &LayerGraph) -> La
     }
     let services = tp.sorted_by_name(services);
     for index in 0..outline.node_count() {
-        let requires = outline.get_node(index).map_or(List::NIL, |layer| layer.requires);
+        let requires = outline
+            .get_node(index)
+            .map_or(List::NIL, |layer| layer.requires);
         for required in requires {
             for service in services {
-                if required != service
-                    && !tp.checker.is_type_assignable_to(required, service)
-                {
+                if required != service && !tp.checker.is_type_assignable_to(required, service) {
                     continue;
                 }
                 for &(_, provider) in given.iter().filter(|given| given.0 == service) {
@@ -394,14 +400,20 @@ fn escape_mermaid_label(label: &str) -> String {
 }
 
 fn first_50_bytes(text: String) -> String {
-    if go_len(&text) > 50 { go_slice(&text, 0, 50).into_owned() } else { text }
+    if go_len(&text) > 50 {
+        go_slice(&text, 0, 50).into_owned()
+    } else {
+        text
+    }
 }
 
 // Go: layergraph/format.go mermaidSafe
 /// mermaidSafe collapses newlines/whitespace, truncates to 50 chars, and encodes quotes/angle brackets.
 fn mermaid_safe(value: &str) -> String {
     let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    escape(&first_50_bytes(value), &TAG_ENTITIES).trim().to_string()
+    escape(&first_50_bytes(value), &TAG_ENTITIES)
+        .trim()
+        .to_string()
 }
 
 // Go: layergraph/format.go getNodeText
@@ -451,11 +463,7 @@ const NESTED_KINDS: [(&str, &str, fn(&LayerNode) -> List<TypeId>); 2] = [
 // Go: layergraph/format.go FormatNestedLayerGraph
 /// Renders a layer graph as a nested mermaid flowchart. Each layer is a subgraph
 /// containing individual type nodes for provides and requires.
-pub fn format_nested_layer_graph(
-    tp: &mut TypeParser<'_>,
-    graph: &LayerGraph,
-    sf: Node,
-) -> String {
+pub fn format_nested_layer_graph(tp: &mut TypeParser<'_>, graph: &LayerGraph, sf: Node) -> String {
     let mut out = String::new();
     let mut line = |indent: usize, text: std::fmt::Arguments<'_>| {
         _ = write!(out, "\n{:indent$}{text}", "");
@@ -495,7 +503,10 @@ pub fn format_nested_layer_graph(
             for (i, source) in services(edge.source).into_iter().enumerate() {
                 if let Some(j) = targets.iter().position(|&t| t == source) {
                     let (source, target) = (edge.source, edge.target);
-                    line(2, format_args!("{source}_{kind}_{i} -.-> {target}_{kind}_{j}"));
+                    line(
+                        2,
+                        format_args!("{source}_{kind}_{i} -.-> {target}_{kind}_{j}"),
+                    );
                     connected = true;
                 }
             }
@@ -572,7 +583,11 @@ pub fn format_quick_info(tp: &mut TypeParser<'_>, graph: &LayerGraph, sf: Node) 
             }
         }
     }
-    if text.is_empty() { text } else { format!("/**{text}\n */") }
+    if text.is_empty() {
+        text
+    } else {
+        format!("/**{text}\n */")
+    }
 }
 
 // Go: layergraph/mermaidurl.go EncodeMermaidUrl
@@ -627,7 +642,9 @@ fn base64_raw_url_encoding_encode_to_string(src: &[u8]) -> String {
         }
     }
     if count > 0 {
-        out.push(char::from(ENCODE_URL[(bits << (6 - count)) as usize & 0x3F]));
+        out.push(char::from(
+            ENCODE_URL[(bits << (6 - count)) as usize & 0x3F],
+        ));
     }
     out
 }
@@ -702,7 +719,10 @@ pub fn layer_magic_from_output_types(
             nodes.push(LayerMagicNode { merges, layer });
         }
     }
-    LayerMagicResult { nodes, missing_output_types: missing }
+    LayerMagicResult {
+        nodes,
+        missing_output_types: missing,
+    }
 }
 
 // Go: layergraph/magic.go dfsPostOrderWithOrder
@@ -1005,16 +1025,27 @@ mod tests {
     // Go: types_test.go TestLayerGraphEdgeInfoMarshalJSON
     #[test]
     fn layer_graph_edge_info_marshal_json_cases() {
-        let edge = |relationship, index| LayerGraphEdgeInfo { relationship, index };
+        let edge = |relationship, index| LayerGraphEdgeInfo {
+            relationship,
+            index,
+        };
         let (call, array) = (EdgeRelationship::Call, EdgeRelationship::ArrayLiteral);
         let tests = [
-            ("call edge", edge(call, 0), r#"{"relationship":"call","argumentIndex":0}"#),
+            (
+                "call edge",
+                edge(call, 0),
+                r#"{"relationship":"call","argumentIndex":0}"#,
+            ),
             (
                 "call edge with index 2",
                 edge(call, 2),
                 r#"{"relationship":"call","argumentIndex":2}"#,
             ),
-            ("pipe edge", edge(EdgeRelationship::Pipe, 0), r#"{"relationship":"pipe"}"#),
+            (
+                "pipe edge",
+                edge(EdgeRelationship::Pipe, 0),
+                r#"{"relationship":"pipe"}"#,
+            ),
             (
                 "arrayLiteral edge",
                 edge(array, 0),
@@ -1025,7 +1056,11 @@ mod tests {
                 edge(array, 3),
                 r#"{"relationship":"arrayLiteral","index":3}"#,
             ),
-            ("symbol edge", edge(EdgeRelationship::Symbol, 0), r#"{"relationship":"symbol"}"#),
+            (
+                "symbol edge",
+                edge(EdgeRelationship::Symbol, 0),
+                r#"{"relationship":"symbol"}"#,
+            ),
         ];
         for (name, edge, expected) in tests {
             assert_eq!(edge.marshal_json(), expected, "{name}");
@@ -1037,11 +1072,7 @@ mod tests {
     // number of provides and requires (using nil types, sufficient for ordering tests).
     // PORT: Go makes a bare CallExpression node; the port makes an identifier
     // (also an expression), one new node per call as in Go.
-    fn make_outline_node(
-        f: &NodeFactory,
-        num_provides: usize,
-        num_requires: usize,
-    ) -> LayerNode {
+    fn make_outline_node(f: &NodeFactory, num_provides: usize, num_requires: usize) -> LayerNode {
         let node = f.new_identifier("n");
         LayerNode {
             node,

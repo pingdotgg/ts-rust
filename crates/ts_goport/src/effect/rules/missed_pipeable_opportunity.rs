@@ -1,7 +1,7 @@
 // Go: internal/rules/missed_pipeable_opportunity.go
 
-use std::ops::Range;
 use super::prelude::*;
+use std::ops::Range;
 
 /// MissedPipeableOpportunity detects nested calls that can be a pipe.
 pub static MISSED_PIPEABLE_OPPORTUNITY: Rule = Rule {

@@ -1,7 +1,7 @@
 // Go: internal/rules/catch_if_tag_to_catch_tag.go
 
-use super::result_dispatch::literal_tags;
 use super::prelude::*;
+use super::result_dispatch::literal_tags;
 
 /// CatchIfTagToCatchTag suggests using Effect.catchTag instead of
 /// Effect.catchIf with a predicate that compares the `_tag`.

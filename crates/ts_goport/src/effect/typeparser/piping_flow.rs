@@ -295,7 +295,9 @@ impl TypeParser<'_> {
             .iter()
             .map(|argument| self.get_type_at_location(argument))
             .collect();
-        let signatures = self.checker.get_signatures_of_type(callee, SignatureKind::CALL);
+        let signatures = self
+            .checker
+            .get_signatures_of_type(callee, SignatureKind::CALL);
         signatures.into_iter().any(|signature| {
             let other = self.symbol_of_signature(signature);
             let last = signature.parameters().len().saturating_sub(1);

@@ -51,14 +51,30 @@ pub fn forms(
     function: EffectFnOpportunity,
 ) -> Vec<EffectFnForm> {
     let has_span = function.explicit_trace().is_some();
-    let [inferred, suggested] = [function.inferred_trace(), function.suggested_trace()].map(Atom::as_str);
+    let [inferred, suggested] =
+        [function.inferred_trace(), function.suggested_trace()].map(Atom::as_str);
     let known = options.effect_fn_includes(EFFECT_FN_INFERRED_SPAN) && suggested == inferred;
     let all = [
         (EFFECT_FN_SPAN, has_span, "fn", ""),
-        (EFFECT_FN_UNTRACED, function.generator_function().is_some(), "fnUntraced", ""),
+        (
+            EFFECT_FN_UNTRACED,
+            function.generator_function().is_some(),
+            "fnUntraced",
+            "",
+        ),
         (EFFECT_FN_NO_SPAN, true, "fn", ""),
-        (EFFECT_FN_INFERRED_SPAN, !has_span && !inferred.is_empty(), "fn", inferred),
-        (EFFECT_FN_SUGGESTED_SPAN, !has_span && !suggested.is_empty() && !known, "fn", suggested),
+        (
+            EFFECT_FN_INFERRED_SPAN,
+            !has_span && !inferred.is_empty(),
+            "fn",
+            inferred,
+        ),
+        (
+            EFFECT_FN_SUGGESTED_SPAN,
+            !has_span && !suggested.is_empty() && !known,
+            "fn",
+            suggested,
+        ),
     ];
     let allowed = all.into_iter().enumerate();
     let allowed = allowed.filter(|(_, form)| form.1 && options.effect_fn_includes(form.0));
@@ -115,5 +131,7 @@ fn new_text(sf: Node, function: EffectFnOpportunity, form: &EffectFnForm) -> Str
         ", ...pipeTransformations"
     };
     let method = form.method;
-    format!("{module}.{method}{span}({keyword}{type_parameters}({parameters}){arrow} {{ ... }}{steps})")
+    format!(
+        "{module}.{method}{span}({keyword}{type_parameters}({parameters}){arrow} {{ ... }}{steps})"
+    )
 }

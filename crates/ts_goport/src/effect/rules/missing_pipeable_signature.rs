@@ -29,12 +29,18 @@ fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
         return;
     };
     let names = [target.value_declaration(), place].map(get_name_of_declaration);
-    let place = names.into_iter().find(|name| name.is_some()).unwrap_or(place);
+    let place = names
+        .into_iter()
+        .find(|name| name.is_some())
+        .unwrap_or(place);
     let t = ctx.tp.checker.get_type_of_symbol_at_location(target, place);
     if t.is_nil() {
         return;
     }
-    let signatures = ctx.tp.checker.get_signatures_of_type_exported(t, SignatureKind::CALL);
+    let signatures = ctx
+        .tp
+        .checker
+        .get_signatures_of_type_exported(t, SignatureKind::CALL);
     let takes_two = |signature: &SignatureId| {
         !signature.has_rest_parameter() && signature.parameters().len() >= 2
     };
@@ -47,7 +53,9 @@ fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
         let parameters = first.parameters();
         for at in [0, parameters.len() - 1] {
             let checker = &mut *ctx.tp.checker;
-            let types = parameters.iter().map(|&one| checker.get_type_of_symbol_exported(one));
+            let types = parameters
+                .iter()
+                .map(|&one| checker.get_type_of_symbol_exported(one));
             let mut types: Vec<TypeId> = types.collect();
             let subject = types.remove(at);
             for &other in &signatures {
@@ -60,7 +68,10 @@ fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
     for &signature in &signatures {
         if takes_two(&signature) && !paired.contains(&signature) {
             let flags = TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE;
-            let text = ctx.tp.checker.signature_to_string_ex(signature, place, flags, None);
+            let text = ctx
+                .tp
+                .checker
+                .signature_to_string_ex(signature, place, flags, None);
             ctx.report_node(place, diag::Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeableSignature, &[&export.name(), &text]);
         }
     }

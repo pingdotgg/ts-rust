@@ -91,7 +91,11 @@ fn any_js_doc_tag(declaration: Node, name: &str, test: &mut dyn FnMut(Node) -> b
     let list = declaration.parent();
     let is_variable = list.kind() == SyntaxKind::VariableDeclarationList
         && list.parent().kind() == SyntaxKind::VariableStatement;
-    let statement = if is_variable { list.parent() } else { Node::NIL };
+    let statement = if is_variable {
+        list.parent()
+    } else {
+        Node::NIL
+    };
     [declaration, statement].into_iter().any(|node| {
         node.flags().intersects(NodeFlags::HAS_JS_DOC)
             && (name != "stability" || possibly_contains_stability_tag(node))
@@ -157,8 +161,7 @@ impl TypeParser<'_> {
             }
             Topic::TagOfSignature => {
                 let signature = SignatureId::from_bits(key.id);
-                let declaration =
-                    LinkKey::new(Topic::TagOfDeclaration, signature.declaration(), 0);
+                let declaration = LinkKey::new(Topic::TagOfDeclaration, signature.declaration(), 0);
                 let tag = self.declared_tag(declaration);
                 found = self.tag(tag);
                 found.signature = signature;
@@ -261,7 +264,11 @@ pub fn api_stability_dependency_name(
 }
 
 // Go: typeparser/api_stability.go ApiStabilityDependencyName, apiStabilityDependencySortName
-fn dependency_name(c: &Checker, dependency: &ApiStabilityDependency, to_sort: bool) -> &'static str {
+fn dependency_name(
+    c: &Checker,
+    dependency: &ApiStabilityDependency,
+    to_sort: bool,
+) -> &'static str {
     let name = dependency.symbol.name().as_str();
     let is_plain = !name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX) && !name.starts_with("__@");
     if !name.is_empty() && is_plain {

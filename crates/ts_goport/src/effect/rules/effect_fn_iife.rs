@@ -22,7 +22,9 @@ pub static EFFECT_FN_IIFE: Rule = Rule {
         if trace.is_some() {
             let text = source_file_text(ctx.source_file);
             let trace = &text[trace.pos() as usize..trace.end() as usize];
-            hint = format!(" with Effect.withSpan({trace}) piped in the end to maintain tracing spans");
+            hint = format!(
+                " with Effect.withSpan({trace}) piped in the end to maintain tracing spans"
+            );
         }
         ctx.report_node(node, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[&module, made.method().as_str(), &hint]);
     }),

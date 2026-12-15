@@ -19,7 +19,9 @@ pub fn returns_effect_in_gen(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let returned = node.expression();
     if returned.is_nil()
         || returned.kind() == SyntaxKind::YieldExpression
-        || !tp.get_effect_context_flags(node).intersects(EffectContextFlags::CAN_YIELD_EFFECT)
+        || !tp
+            .get_effect_context_flags(node)
+            .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
     {
         return false;
     }

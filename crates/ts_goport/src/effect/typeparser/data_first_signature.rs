@@ -73,7 +73,10 @@ impl TypeParser<'_> {
             } else {
                 TransformationKind::DataLast
             };
-            found = Some((self.applied(node, kind, node, subject, &args), subject_index));
+            found = Some((
+                self.applied(node, kind, node, subject, &args),
+                subject_index,
+            ));
         }
         found.map(|(found, _)| found)
     }

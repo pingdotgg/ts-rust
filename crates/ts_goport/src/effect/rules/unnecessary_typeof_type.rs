@@ -10,7 +10,11 @@ pub static UNNECESSARY_TYPEOF_TYPE: Rule = Rule {
     check: Check::Nodes(&[SyntaxKind::TypeQuery], |ctx, query| {
         let name = name_of_same_type(ctx.tp, query);
         if name.is_some() {
-            ctx.report_node(query, diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType, &[&get_text_of_node(name)]);
+            ctx.report_node(
+                query,
+                diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType,
+                &[&get_text_of_node(name)],
+            );
         }
     }),
 };
@@ -46,7 +50,9 @@ fn symbol_and_type(tp: &mut TypeParser<'_>, name: Node, location: Node) -> (Symb
     let mut symbol = SymbolId::NIL;
     if name.kind() == SyntaxKind::Identifier {
         let flags = SymbolFlags::TYPE | SymbolFlags::NAMESPACE;
-        symbol = tp.checker.resolve_name_exported(name.text(), location, flags, false);
+        symbol = tp
+            .checker
+            .resolve_name_exported(name.text(), location, flags, false);
     } else if name.kind() == SyntaxKind::QualifiedName {
         let (owner, t) = symbol_and_type(tp, name.left(), location);
         symbol = member_of(tp.checker, owner, t, name.right().text());

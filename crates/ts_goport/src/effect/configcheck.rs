@@ -36,9 +36,8 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
         let severities = options.diagnostic_severity.iter();
         let names = severities.flat_map(|severities| severities.entries().map(|entry| entry.0));
         let known = [UNUSED_DIRECTIVE_NAME, UNKNOWN_RULE_NAME_NAME];
-        let unknown = names.filter(|name| {
-            !known.contains(name) && by_name(rules::ALL, name).is_none()
-        });
+        let unknown =
+            names.filter(|name| !known.contains(name) && by_name(rules::ALL, name).is_none());
         let mut unknown: Vec<&str> = unknown.collect();
         crate::gostd::slices::stable_sort_by(&mut unknown, Ord::cmp);
         for name in unknown {
@@ -58,10 +57,7 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
             result.push(diagnostic);
         }
     };
-    check(
-        &config.base,
-        property_value(plugin, "diagnosticSeverity"),
-    );
+    check(&config.base, property_value(plugin, "diagnosticSeverity"));
 
     let local_overrides: Vec<Node> = array_elements(property_value(plugin, "overrides"))
         .into_iter()

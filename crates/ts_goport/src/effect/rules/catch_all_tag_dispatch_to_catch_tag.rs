@@ -1,7 +1,7 @@
 // Go: internal/rules/catch_all_tag_dispatch_to_catch_tag.go
 
-use super::result_dispatch::{TagHandler, Tagged, tag_handler};
 use super::prelude::*;
+use super::result_dispatch::{TagHandler, Tagged, tag_handler};
 
 /// CatchAllTagDispatchToCatchTag suggests using Effect.catchTag or
 /// Effect.catchTags when the handler of a catch selects on the `_tag`.

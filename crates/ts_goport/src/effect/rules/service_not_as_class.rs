@@ -12,7 +12,8 @@ pub static SERVICE_NOT_AS_CLASS: Rule = Rule {
             return;
         }
         let call = variable.initializer();
-        let text = |node: Node| get_source_text_of_node_from_source_file(ctx.source_file, node, false);
+        let text =
+            |node: Node| get_source_text_of_node_from_source_file(ctx.source_file, node, false);
         let all = |nodes: NodeSlice| nodes.into_iter().map(text).collect::<Vec<_>>().join(", ");
         let (name, types) = (text(variable.name()), all(call.type_arguments()));
         let mut arguments = all(call.arguments());

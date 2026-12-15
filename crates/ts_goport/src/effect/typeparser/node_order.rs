@@ -127,12 +127,7 @@ impl TypeParser<'_> {
         self.node_list(sf, kinds, true)
     }
 
-    fn node_list(
-        &mut self,
-        sf: Node,
-        kinds: &'static [SyntaxKind],
-        popped: bool,
-    ) -> List<Node> {
+    fn node_list(&mut self, sf: Node, kinds: &'static [SyntaxKind], popped: bool) -> List<Node> {
         let order = self.node_order(sf);
         let mut lists = order.lists.borrow_mut();
         if let Some(found) = lists.iter().find(|l| l.0 == kinds && l.1 == popped) {

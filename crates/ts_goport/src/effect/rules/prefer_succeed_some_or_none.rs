@@ -23,10 +23,7 @@ pub struct SucceedOption {
     pub type_arguments: NodeList,
 }
 
-pub fn prefer_succeed_some_or_none(
-    tp: &mut TypeParser<'_>,
-    step: Step,
-) -> Option<SucceedOption> {
+pub fn prefer_succeed_some_or_none(tp: &mut TypeParser<'_>, step: Step) -> Option<SucceedOption> {
     if !step.args().is_empty()
         || step.has_type_arguments()
         || !tp.is_effect_api(step.callee(), member!("succeed"))

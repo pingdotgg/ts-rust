@@ -47,8 +47,7 @@ fn declared_type(tp: &mut TypeParser<'_>, node: Node) -> (Node, TypeId) {
         return (node.name(), tp.type_of_name(node.name(), node));
     }
     let method = method_of(node.expression());
-    if method.kind() == SyntaxKind::Identifier
-        && matches!(method.text(), "GenericTag" | "Service")
+    if method.kind() == SyntaxKind::Identifier && matches!(method.text(), "GenericTag" | "Service")
     {
         return (node, tp.get_type_at_location(node));
     }

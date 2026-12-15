@@ -12,7 +12,13 @@ pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
             return;
         };
         let callee = get_text_of_node(found.inner.expression());
-        let old = [&*get_text_of_node(call.expression()), "(", &callee, "(...))"].concat();
+        let old = [
+            &*get_text_of_node(call.expression()),
+            "(",
+            &callee,
+            "(...))",
+        ]
+        .concat();
         let new = [found.callee, "(...)"].concat();
         ctx.report_node(call, diag::X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor, &[&old, &new]);
     }),
@@ -71,7 +77,12 @@ pub fn unsafe_constructor(tp: &mut TypeParser<'_>, call: Node) -> Option<UnsafeC
         _ => text.strip_suffix(name.text()).unwrap_or(text),
     };
     let callee = tp.concat(&[object, new_name]);
-    Some(UnsafeConstructor { inner, name, new_name, callee })
+    Some(UnsafeConstructor {
+        inner,
+        name,
+        new_name,
+        callee,
+    })
 }
 
 /// The function `new_name` in the file of the Effect package that exports
@@ -94,12 +105,17 @@ fn unsafe_function(
         return SymbolId::NIL;
     }
     let mut export = |name: &str| {
-        let member = tp.checker.try_get_member_in_module_exports_and_properties(name, module);
+        let member = tp
+            .checker
+            .try_get_member_in_module_exports_and_properties(name, module);
         tp.resolve_aliased_symbol(member)
     };
     let old = export(&symbol.name());
     let new = export(new_name);
-    let is_same = tp.checker.get_symbol_if_same_reference(old, symbol).is_some();
+    let is_same = tp
+        .checker
+        .get_symbol_if_same_reference(old, symbol)
+        .is_some();
     if is_same { new } else { SymbolId::NIL }
 }
 
@@ -123,8 +139,7 @@ fn gives_the_same(tp: &mut TypeParser<'_>, call: Node, new: SymbolId, success: T
             &signature.parameters(),
             returned,
         );
-        let wanted =
-            checker.new_function_type(&[], SymbolId::NIL, &old.parameters(), success);
+        let wanted = checker.new_function_type(&[], SymbolId::NIL, &old.parameters(), success);
         checker.is_type_assignable_to(found, wanted)
             && (!signature.type_parameters().is_empty()
                 || checker.is_type_assignable_to(returned, success)
@@ -141,15 +156,20 @@ fn takes_arguments(tp: &mut TypeParser<'_>, signature: SignatureId, arguments: &
         return false;
     }
     arguments.len() as i32 >= signature.min_argument_count()
-        && arguments.iter().zip(&parameters[..count]).all(|(&argument, &parameter)| {
-            let mut parameter = tp.checker.get_type_of_symbol(parameter);
-            let argument = tp.get_type_at_location(argument);
-            while parameter.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                parameter = tp.checker.get_constraint_of_type_parameter_exported(parameter);
-                if parameter.is_nil() {
-                    return true;
+        && arguments
+            .iter()
+            .zip(&parameters[..count])
+            .all(|(&argument, &parameter)| {
+                let mut parameter = tp.checker.get_type_of_symbol(parameter);
+                let argument = tp.get_type_at_location(argument);
+                while parameter.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                    parameter = tp
+                        .checker
+                        .get_constraint_of_type_parameter_exported(parameter);
+                    if parameter.is_nil() {
+                        return true;
+                    }
                 }
-            }
-            tp.checker.is_type_assignable_to(argument, parameter)
-        })
+                tp.checker.is_type_assignable_to(argument, parameter)
+            })
 }

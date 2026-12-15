@@ -33,10 +33,14 @@ fn effect_api(module: &str, is_v3: bool) -> Option<[&'static str; 2]> {
     let [v3, v4] = match module {
         "fs" => [["FileSystem", "@effect/platform"], ["FileSystem", "effect"]],
         "path" => [["Path", "@effect/platform"], ["Path", "effect"]],
-        "child_process" => {
-            [["CommandExecutor", "@effect/platform"], ["ChildProcess", "effect/process"]]
-        }
-        "http" | "https" => [["HttpClient", "@effect/platform"], ["HttpClient", "effect/http"]],
+        "child_process" => [
+            ["CommandExecutor", "@effect/platform"],
+            ["ChildProcess", "effect/process"],
+        ],
+        "http" | "https" => [
+            ["HttpClient", "@effect/platform"],
+            ["HttpClient", "effect/http"],
+        ],
         "console" => [["Console", "effect"]; 2],
         "timers" => [["Effect", "effect"]; 2],
         "stream" => [["Stream", "effect"]; 2],
@@ -51,7 +55,9 @@ pub static OBSOLETE_MATCH_IMPORT: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377129],
     only: Some(EffectMajorVersion::V4),
-    check: Check::File(|ctx| report_package(ctx, "@effect/match", diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_pattern_matching_is_provided_directly_by_Match_from_effect_or_effect_SlashMatch_effect_obsoleteMatchImport)),
+    check: Check::File(|ctx| {
+        report_package(ctx, "@effect/match", diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_pattern_matching_is_provided_directly_by_Match_from_effect_or_effect_SlashMatch_effect_obsoleteMatchImport)
+    }),
 };
 
 pub static OBSOLETE_SCHEMA_IMPORT: Rule = Rule {
@@ -59,7 +65,9 @@ pub static OBSOLETE_SCHEMA_IMPORT: Rule = Rule {
     default_severity: Severity::Warning,
     codes: &[377128],
     only: Some(EffectMajorVersion::V4),
-    check: Check::File(|ctx| report_package(ctx, "@effect/schema", diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_Schema_is_provided_directly_by_Schema_from_effect_or_effect_SlashSchema_effect_obsoleteSchemaImport)),
+    check: Check::File(|ctx| {
+        report_package(ctx, "@effect/schema", diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_Schema_is_provided_directly_by_Schema_from_effect_or_effect_SlashSchema_effect_obsoleteSchemaImport)
+    }),
 };
 
 fn report_package(ctx: &mut RuleContext<'_, '_>, package: &str, message: &'static Message) {

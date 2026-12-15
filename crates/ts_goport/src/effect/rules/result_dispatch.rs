@@ -109,9 +109,7 @@ fn type_of_property(tp: &mut TypeParser<'_>, t: TypeId, name: &str) -> TypeId {
     if t.is_nil() {
         return TypeId::NIL;
     }
-    let property = tp
-        .checker
-        .get_type_of_property_of_type_exported(t, name);
+    let property = tp.checker.get_type_of_property_of_type_exported(t, name);
     if property.is_some() {
         property
     } else {
@@ -122,7 +120,6 @@ fn type_of_property(tp: &mut TypeParser<'_>, t: TypeId, name: &str) -> TypeId {
 impl TagHandler {
     /// The parts of the function can move to other functions.
     pub fn can_fix(&self, tp: &mut TypeParser<'_>) -> bool {
-        self.node.kind() == SyntaxKind::ArrowFunction
-            && !tp.checker.is_symbol_assigned(self.symbol)
+        self.node.kind() == SyntaxKind::ArrowFunction && !tp.checker.is_symbol_assigned(self.symbol)
     }
 }

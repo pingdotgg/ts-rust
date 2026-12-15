@@ -6,9 +6,15 @@ use super::prelude::*;
 /// an Effect.
 static METHODS: [(ExportMember, [&str; 2]); 4] = [
     (ExportMember::new("decodeSync"), ["decode", "decodeEffect"]),
-    (ExportMember::new("decodeUnknownSync"), ["decodeUnknown", "decodeUnknownEffect"]),
+    (
+        ExportMember::new("decodeUnknownSync"),
+        ["decodeUnknown", "decodeUnknownEffect"],
+    ),
     (ExportMember::new("encodeSync"), ["encode", "encodeEffect"]),
-    (ExportMember::new("encodeUnknownSync"), ["encodeUnknown", "encodeUnknownEffect"]),
+    (
+        ExportMember::new("encodeUnknownSync"),
+        ["encodeUnknown", "encodeUnknownEffect"],
+    ),
 ];
 
 pub static SCHEMA_SYNC: Rule = Rule {
@@ -47,14 +53,10 @@ pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     }),
 };
 
-fn effect_method(
-    tp: &mut TypeParser<'_>,
-    name: Node,
-    modules: &[&Module],
-) -> Option<&'static str> {
+fn effect_method(tp: &mut TypeParser<'_>, name: Node, modules: &[&Module]) -> Option<&'static str> {
     let is_v4 = tp.supported_effect_version() == EffectMajorVersion::V4;
     let mut methods = METHODS.iter();
-    let (_, new) = methods
-        .find(|(method, _)| modules.iter().any(|module| tp.is_api(name, module, method)))?;
+    let (_, new) =
+        methods.find(|(method, _)| modules.iter().any(|module| tp.is_api(name, module, method)))?;
     Some(new[usize::from(is_v4)])
 }

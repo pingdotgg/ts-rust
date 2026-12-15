@@ -89,7 +89,10 @@ impl TypeParser<'_> {
         {
             name = parent.name();
         }
-        if !matches!(name.kind(), SyntaxKind::Identifier | SyntaxKind::StringLiteral) {
+        if !matches!(
+            name.kind(),
+            SyntaxKind::Identifier | SyntaxKind::StringLiteral
+        ) {
             return None;
         }
         let trace = get_text_of_node(name);
@@ -183,7 +186,10 @@ impl TypeParser<'_> {
         let name = function.name();
         let symbol = self.get_symbol_at_location(name);
         let mut scope = function.parent();
-        if matches!(scope.kind(), SyntaxKind::CaseClause | SyntaxKind::DefaultClause) {
+        if matches!(
+            scope.kind(),
+            SyntaxKind::CaseClause | SyntaxKind::DefaultClause
+        ) {
             scope = scope.parent();
         }
         if symbol.is_nil() || scope.is_nil() {
@@ -196,7 +202,9 @@ impl TypeParser<'_> {
                 || node.kind() == SyntaxKind::Identifier && node.text() != name.text()
         };
         scope.for_each_child(|child| {
-            self.has_symbol(child, &skip, &|c, used| same_symbol_reference(c, used, symbol))
+            self.has_symbol(child, &skip, &|c, used| {
+                same_symbol_reference(c, used, symbol)
+            })
         })
     }
 

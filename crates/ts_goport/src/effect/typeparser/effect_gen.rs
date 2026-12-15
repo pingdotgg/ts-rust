@@ -104,8 +104,14 @@ impl TypeParser<'_> {
                 trace = callee.arguments().at(0);
                 callee = callee.expression();
             }
-            let methods = [member!("fn"), member!("fnUntraced"), member!("fnUntracedEager")];
-            let method = methods.into_iter().find(|method| tp.is_effect_api(callee, method))?;
+            let methods = [
+                member!("fn"),
+                member!("fnUntraced"),
+                member!("fnUntracedEager"),
+            ];
+            let method = methods
+                .into_iter()
+                .find(|method| tp.is_effect_api(callee, method))?;
             if method.name != "fn" && trace.is_some() {
                 return None;
             }

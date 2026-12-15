@@ -66,11 +66,7 @@ fn has_tag_of(tp: &mut TypeParser<'_>, node: Node, root: SymbolId) -> bool {
     }
     let symbol = tp.get_symbol_at_location(object);
     let checker = &mut tp.checker;
-    if symbol.is_nil()
-        || checker
-            .get_symbol_if_same_reference(symbol, root)
-            .is_nil()
-    {
+    if symbol.is_nil() || checker.get_symbol_if_same_reference(symbol, root).is_nil() {
         return false;
     }
     let owner = tp.get_type_at_location(unwrap_expression(node));
@@ -86,12 +82,7 @@ fn has_tag_of(tp: &mut TypeParser<'_>, node: Node, root: SymbolId) -> bool {
 }
 
 /// `node` is `Effect.fail(error)`.
-fn is_refail(
-    tp: &mut TypeParser<'_>,
-    node: Node,
-    fail: &ExportMember,
-    symbol: SymbolId,
-) -> bool {
+fn is_refail(tp: &mut TypeParser<'_>, node: Node, fail: &ExportMember, symbol: SymbolId) -> bool {
     let call = skip_parentheses(node);
     call.arguments().len() == 1
         && tp.is_effect_api(call.expression(), fail)

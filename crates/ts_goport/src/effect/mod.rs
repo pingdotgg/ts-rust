@@ -114,9 +114,7 @@ fn should_ignore_for_exit_code(
     use crate::diagnostics::Category;
     use etscore::Switch;
     match category {
-        Category::Suggestion | Category::Message => {
-            opts.is_on(Switch::IgnoreSuggestionsInExitCode)
-        }
+        Category::Suggestion | Category::Message => opts.is_on(Switch::IgnoreSuggestionsInExitCode),
         Category::Warning => opts.is_on(Switch::IgnoreWarningsInExitCode),
         Category::Error => opts.is_on(Switch::IgnoreErrorsInExitCode),
         _ => false,

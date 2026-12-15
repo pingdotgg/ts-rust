@@ -37,7 +37,11 @@ pub static PREFER_SCHEMA_OVER_JSON: Rule = Rule {
         } else {
             "Use `Schema.parseJson(Schema.Unknown)` for unknown shapes or `Schema.parseJson(schema)` for known ones."
         };
-        ctx.report_node(json, diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson, &[hint]);
+        ctx.report_node(
+            json,
+            diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson,
+            &[hint],
+        );
     }),
 };
 

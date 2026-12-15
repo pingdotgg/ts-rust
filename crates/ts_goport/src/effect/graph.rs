@@ -37,7 +37,10 @@ pub struct Graph<N, E> {
 impl<N, E> Graph<N, E> {
     #[must_use]
     pub fn new() -> Self {
-        Graph { nodes: Vec::new(), edges: Vec::new() }
+        Graph {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        }
     }
 
     pub fn add_node(&mut self, data: N) -> NodeIndex {
@@ -52,7 +55,8 @@ impl<N, E> Graph<N, E> {
 
     /// Removes the node and its edges.
     pub fn remove_node(&mut self, index: NodeIndex) {
-        self.edges.retain(|edge| edge.source != index && edge.target != index);
+        self.edges
+            .retain(|edge| edge.source != index && edge.target != index);
         self.nodes[index as usize] = None;
     }
 
@@ -63,12 +67,18 @@ impl<N, E> Graph<N, E> {
     }
 
     pub fn add_edge(&mut self, source: NodeIndex, target: NodeIndex, data: E) {
-        self.edges.push(Edge { source, target, data });
+        self.edges.push(Edge {
+            source,
+            target,
+            data,
+        });
     }
 
     #[must_use]
     pub fn has_edge(&self, source: NodeIndex, target: NodeIndex) -> bool {
-        self.edges.iter().any(|edge| edge.source == source && edge.target == target)
+        self.edges
+            .iter()
+            .any(|edge| edge.source == source && edge.target == target)
     }
 
     /// The nodes in the order of their index.
@@ -88,12 +98,15 @@ impl<N, E> Graph<N, E> {
             Direction::Outgoing => (edge.source, edge.target),
             Direction::Incoming => (edge.target, edge.source),
         });
-        ends.filter(|&(from, _)| from == node).map(|(_, to)| to).collect()
+        ends.filter(|&(from, _)| from == node)
+            .map(|(_, to)| to)
+            .collect()
     }
 
     /// The nodes that have no edges in this direction.
     pub fn externals(&self, direction: Direction) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        self.nodes().filter(move |&(node, _)| self.neighbors_directed(node, direction).is_empty())
+        self.nodes()
+            .filter(move |&(node, _)| self.neighbors_directed(node, direction).is_empty())
     }
 
     pub fn reverse(&mut self) {

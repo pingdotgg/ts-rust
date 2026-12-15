@@ -1,6 +1,7 @@
 // Go: internal/rules/missing_effect_context.go
 
-use crate::effect::layergraph::*;use super::prelude::*;
+use super::prelude::*;
+use crate::effect::layergraph::*;
 
 /// An Effect needs services that the expected Effect type does not have.
 pub static MISSING_EFFECT_CONTEXT: Rule = Rule {
@@ -48,7 +49,10 @@ fn providers_of(
         return related;
     }
     let t = ctx.tp.get_type_at_location(layer);
-    let given = ctx.tp.layer_type(t).map_or(TypeId::NIL, |layer| layer.r_out);
+    let given = ctx
+        .tp
+        .layer_type(t)
+        .map_or(TypeId::NIL, |layer| layer.r_out);
     let given = ctx.tp.unroll_union_members(given);
     let options = ExtractLayerGraphOptions {
         follow_symbols_depth: 2,
@@ -96,9 +100,7 @@ fn provide_before(tp: &mut TypeParser<'_>, sf: Node, error_node: Node) -> Option
         let failed = steps.iter().position(|step| {
             let callee = skip_parentheses(step.callee());
             callee == target
-                || callee.is_some()
-                    && callee.pos() == target.pos()
-                    && target.end() >= callee.end()
+                || callee.is_some() && callee.pos() == target.pos() && target.end() >= callee.end()
         });
         let before = steps.iter().take(failed.unwrap_or(0)).rev();
         for &step in before {

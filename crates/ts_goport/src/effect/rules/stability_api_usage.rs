@@ -100,11 +100,7 @@ fn check_usage(
 /// Is the API with this declaration in the list `allowed`? Gives also its
 /// name, as `effect/unstable/http/HttpClient#get`. An entry of the list is
 /// such a name, or a module with all modules in it.
-fn find_api(
-    tp: &mut TypeParser<'_>,
-    declaration: Node,
-    allowed: &[&str],
-) -> (bool, &'static str) {
+fn find_api(tp: &mut TypeParser<'_>, declaration: Node, allowed: &[&str]) -> (bool, &'static str) {
     let source_file = get_source_file_of_node(declaration);
     let module_name = api_module_name(tp, source_file);
     if module_name.is_empty() {
@@ -174,11 +170,7 @@ pub fn api_module_name(tp: &mut TypeParser<'_>, source_file: Node) -> &'static s
 // Go: rules/stability_api_usage.go stabilityApiModuleName
 /// `effect/http/HttpClient` for the file `dist/dts/http/HttpClient.d.ts` of the
 /// package `effect`. "" for a file that is not in `directory`.
-fn stability_api_module_name(
-    package_name: &str,
-    directory: &str,
-    file_name: &str,
-) -> &'static str {
+fn stability_api_module_name(package_name: &str, directory: &str, file_name: &str) -> &'static str {
     let directory = normalize_path(directory);
     let file_name = normalize_path(file_name);
     let relative = file_name

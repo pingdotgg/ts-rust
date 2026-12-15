@@ -21,5 +21,6 @@ pub fn constant_thunk(tp: &mut TypeParser<'_>, call: Node) -> Option<ParsedLazyE
         return None;
     }
     let lazy = parse_lazy_expression(call.arguments().at(0), LazyExpressionFlags::THUNK)?;
-    tp.is_expression_value_stable_at_location(lazy.expression, call).then_some(lazy)
+    tp.is_expression_value_stable_at_location(lazy.expression, call)
+        .then_some(lazy)
 }

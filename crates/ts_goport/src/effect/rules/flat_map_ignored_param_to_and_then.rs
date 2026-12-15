@@ -16,10 +16,7 @@ pub static FLAT_MAP_IGNORED_PARAM_TO_AND_THEN: Rule = Rule {
     }),
 };
 
-pub fn flat_map_ignored_param_to_and_then(
-    tp: &mut TypeParser<'_>,
-    step: Step,
-) -> Option<Renamed> {
+pub fn flat_map_ignored_param_to_and_then(tp: &mut TypeParser<'_>, step: Step) -> Option<Renamed> {
     if !tp.step_calls(step, 1, member!("flatMap")) {
         return None;
     }

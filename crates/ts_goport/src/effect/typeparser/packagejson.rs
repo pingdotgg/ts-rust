@@ -35,7 +35,8 @@ pub fn package_json_for_source_file(file: Node) -> Option<Arc<PackageJson>> {
     if file.is_nil() {
         return None;
     }
-    let directory = get_source_file_meta_data(&source_file_info(file).path()).package_json_directory;
+    let directory =
+        get_source_file_meta_data(&source_file_info(file).path()).package_json_directory;
     if directory.is_empty() {
         return None;
     }
@@ -68,9 +69,8 @@ impl TypeParser<'_> {
             };
             let (name, version) = (&json.fields.name, &json.fields.version);
             let version = version.valid.then_some(version.value.as_str());
-            let is_known = |known: &DiscoveredPackage| {
-                known.name == name.value && known.version == version
-            };
+            let is_known =
+                |known: &DiscoveredPackage| known.name == name.value && known.version == version;
             if !name.valid || packages.iter().any(is_known) {
                 continue;
             }
@@ -103,7 +103,11 @@ impl TypeParser<'_> {
                 }
             });
             let first = majors.next().unwrap_or(0);
-            if majors.all(|major| major == first) { first } else { 0 }
+            if majors.all(|major| major == first) {
+                first
+            } else {
+                0
+            }
         });
         match version {
             3 => EffectMajorVersion::V3,

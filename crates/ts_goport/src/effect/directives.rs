@@ -50,7 +50,11 @@ impl Directive {
     /// Whether it sets severities from its line on. One with `skip-file`
     /// does not.
     fn is_section(&self) -> bool {
-        !self.is_next_line && !self.rules.iter().any(|rs| rs.severity == Severity::SkipFile)
+        !self.is_next_line
+            && !self
+                .rules
+                .iter()
+                .any(|rs| rs.severity == Severity::SkipFile)
     }
 }
 
@@ -248,7 +252,11 @@ impl DirectiveSet {
                 return severity;
             }
         }
-        let mut sections = self.all.iter().rev().filter(|d| d.is_section() && d.line <= line);
+        let mut sections = self
+            .all
+            .iter()
+            .rev()
+            .filter(|d| d.is_section() && d.line <= line);
         let severity = sections.find_map(|d| d.severity_of(rule));
         severity.unwrap_or(default_severity)
     }
@@ -268,10 +276,7 @@ mod tests {
     use super::*;
 
     fn rules(d: &Directive) -> Vec<(&str, Severity)> {
-        d.rules
-            .iter()
-            .map(|r| (r.rule, r.severity))
-            .collect()
+        d.rules.iter().map(|r| (r.rule, r.severity)).collect()
     }
 
     #[test]

@@ -31,9 +31,8 @@ pub fn overridden_constructor(tp: &mut TypeParser<'_>, class: Node) -> Node {
         return Node::NIL;
     }
     let mut members = class.members().iter();
-    let found = members.find(|&member| {
-        member.kind() == SyntaxKind::Constructor && !only_calls_super(member)
-    });
+    let found = members
+        .find(|&member| member.kind() == SyntaxKind::Constructor && !only_calls_super(member));
     found.unwrap_or(Node::NIL)
 }
 

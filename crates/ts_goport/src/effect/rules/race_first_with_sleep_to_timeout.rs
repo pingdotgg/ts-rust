@@ -13,13 +13,19 @@ pub static RACE_FIRST_WITH_SLEEP_TO_TIMEOUT: Rule = Rule {
                 return;
             }
             let before = &step.flow().transformations()[..step.index() as usize];
-            [is_timer(ctx.tp, before), is_timer_at(ctx.tp, step.args().at(0))]
+            [
+                is_timer(ctx.tp, before),
+                is_timer_at(ctx.tp, step.args().at(0)),
+            ]
         } else if ctx.tp.is_effect_api(step.callee(), member!("raceAllFirst")) {
             let both = skip_parentheses(step.flow().subject_node());
             if both.kind() != SyntaxKind::ArrayLiteralExpression || both.elements().len() != 2 {
                 return;
             }
-            [is_timer_at(ctx.tp, both.elements().at(0)), is_timer_at(ctx.tp, both.elements().at(1))]
+            [
+                is_timer_at(ctx.tp, both.elements().at(0)),
+                is_timer_at(ctx.tp, both.elements().at(1)),
+            ]
         } else {
             return;
         };

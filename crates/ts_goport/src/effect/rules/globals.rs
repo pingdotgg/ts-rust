@@ -27,7 +27,14 @@ const fn global(
     messages: [&'static Message; 2],
     args: &'static [&'static str],
 ) -> Global {
-    Global { kind, name, member, messages, args, at_name: false }
+    Global {
+        kind,
+        name,
+        member,
+        messages,
+        args,
+        at_name: false,
+    }
 }
 
 /// The code that a rule looks at.
@@ -45,7 +52,13 @@ const fn rule(
     check: fn(&mut RuleContext<'_, '_>),
 ) -> Rule {
     let default_severity = Severity::Off;
-    Rule { name, default_severity, codes, only: None, check: Check::File(check) }
+    Rule {
+        name,
+        default_severity,
+        codes,
+        only: None,
+        check: Check::File(check),
+    }
 }
 
 static ABORT_CONTROLLER: &[Global] =
@@ -65,11 +78,14 @@ static RANDOM_UUID: &[Global] = &[global(
     &[],
 )];
 
-pub static CRYPTO_RANDOM_UUID: Rule =
-    rule("cryptoRandomUUID", &[377078], |ctx| report(ctx, RANDOM_UUID, Code::Outside));
+pub static CRYPTO_RANDOM_UUID: Rule = rule("cryptoRandomUUID", &[377078], |ctx| {
+    report(ctx, RANDOM_UUID, Code::Outside)
+});
 
 pub static CRYPTO_RANDOM_UUID_IN_EFFECT: Rule =
-    rule("cryptoRandomUUIDInEffect", &[377079], |ctx| report(ctx, RANDOM_UUID, Code::InEffect));
+    rule("cryptoRandomUUIDInEffect", &[377079], |ctx| {
+        report(ctx, RANDOM_UUID, Code::InEffect)
+    });
 
 const fn console(method: &'static str, args: &'static [&'static str]) -> Global {
     let messages = [diag::This_code_uses_console_1_the_corresponding_Effect_logging_API_is_0_effect_globalConsole, diag::This_Effect_code_uses_console_1_logging_in_Effect_code_is_represented_through_0_effect_globalConsoleInEffect];
@@ -85,26 +101,33 @@ static CONSOLE: &[Global] = &[
     console("trace", &["Effect.logTrace or Logger", "trace"]),
 ];
 
-pub static GLOBAL_CONSOLE: Rule =
-    rule("globalConsole", &[377064], |ctx| report(ctx, CONSOLE, Code::Outside));
+pub static GLOBAL_CONSOLE: Rule = rule("globalConsole", &[377064], |ctx| {
+    report(ctx, CONSOLE, Code::Outside)
+});
 
-pub static GLOBAL_CONSOLE_IN_EFFECT: Rule =
-    rule("globalConsoleInEffect", &[377065], |ctx| report(ctx, CONSOLE, Code::InEffect));
+pub static GLOBAL_CONSOLE_IN_EFFECT: Rule = rule("globalConsoleInEffect", &[377065], |ctx| {
+    report(ctx, CONSOLE, Code::InEffect)
+});
 
 static DATE: &[Global] = &[
     global(CALL, ["Date", "now"], [diag::This_code_uses_Date_now_time_access_is_represented_through_Clock_from_Effect_effect_globalDate, diag::This_Effect_code_uses_Date_now_time_access_in_Effect_code_is_represented_through_Clock_from_Effect_effect_globalDateInEffect], &[]),
     global(NEW, ["Date", ""], [diag::This_code_constructs_new_Date_date_values_are_represented_through_DateTime_from_Effect_effect_globalDate, diag::This_Effect_code_constructs_new_Date_date_values_in_Effect_code_are_represented_through_DateTime_from_Effect_effect_globalDateInEffect], &[]),
 ];
 
-pub static GLOBAL_DATE: Rule =
-    rule("globalDate", &[377066, 377068], |ctx| report(ctx, DATE, Code::Outside));
+pub static GLOBAL_DATE: Rule = rule("globalDate", &[377066, 377068], |ctx| {
+    report(ctx, DATE, Code::Outside)
+});
 
-pub static GLOBAL_DATE_IN_EFFECT: Rule =
-    rule("globalDateInEffect", &[377067, 377069], |ctx| report(ctx, DATE, Code::InEffect));
+pub static GLOBAL_DATE_IN_EFFECT: Rule = rule("globalDateInEffect", &[377067, 377069], |ctx| {
+    report(ctx, DATE, Code::InEffect)
+});
 
 const fn fetch(package: &'static [&'static str]) -> Global {
     let messages = [diag::This_code_uses_the_global_fetch_function_HTTP_requests_are_represented_through_HttpClient_from_0_effect_globalFetch, diag::This_Effect_code_calls_the_global_fetch_function_HTTP_requests_in_Effect_code_are_represented_through_HttpClient_from_0_effect_globalFetchInEffect];
-    Global { at_name: true, ..global(CALL, ["fetch", ""], messages, package) }
+    Global {
+        at_name: true,
+        ..global(CALL, ["fetch", ""], messages, package)
+    }
 }
 
 static FETCH: &[Global] = &[fetch(&["effect/http"])];
@@ -115,20 +138,24 @@ fn report_fetch(ctx: &mut RuleContext<'_, '_>, code: Code) {
     report(ctx, if is_v3 { FETCH_V3 } else { FETCH }, code);
 }
 
-pub static GLOBAL_FETCH: Rule =
-    rule("globalFetch", &[377061], |ctx| report_fetch(ctx, Code::Outside));
+pub static GLOBAL_FETCH: Rule = rule("globalFetch", &[377061], |ctx| {
+    report_fetch(ctx, Code::Outside)
+});
 
-pub static GLOBAL_FETCH_IN_EFFECT: Rule =
-    rule("globalFetchInEffect", &[377063], |ctx| report_fetch(ctx, Code::InEffect));
+pub static GLOBAL_FETCH_IN_EFFECT: Rule = rule("globalFetchInEffect", &[377063], |ctx| {
+    report_fetch(ctx, Code::InEffect)
+});
 
 static RANDOM: &[Global] =
     &[global(CALL, ["Math", "random"], [diag::This_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_globalRandom, diag::This_Effect_code_uses_Math_random_randomness_is_represented_through_the_Effect_Random_service_effect_globalRandomInEffect], &[])];
 
-pub static GLOBAL_RANDOM: Rule =
-    rule("globalRandom", &[377070], |ctx| report(ctx, RANDOM, Code::Outside));
+pub static GLOBAL_RANDOM: Rule = rule("globalRandom", &[377070], |ctx| {
+    report(ctx, RANDOM, Code::Outside)
+});
 
-pub static GLOBAL_RANDOM_IN_EFFECT: Rule =
-    rule("globalRandomInEffect", &[377071], |ctx| report(ctx, RANDOM, Code::InEffect));
+pub static GLOBAL_RANDOM_IN_EFFECT: Rule = rule("globalRandomInEffect", &[377071], |ctx| {
+    report(ctx, RANDOM, Code::InEffect)
+});
 
 const fn timer(name: &'static str, args: &'static [&'static str]) -> Global {
     let messages = [diag::This_code_uses_1_the_corresponding_Effect_timer_API_is_0_from_Effect_effect_globalTimers, diag::This_Effect_code_uses_1_the_corresponding_timer_API_in_this_context_is_0_from_Effect_effect_globalTimersInEffect];
@@ -140,19 +167,23 @@ static TIMERS: &[Global] = &[
     timer("setInterval", &["Schedule or Effect.repeat", "setInterval"]),
 ];
 
-pub static GLOBAL_TIMERS: Rule =
-    rule("globalTimers", &[377072], |ctx| report(ctx, TIMERS, Code::Outside));
+pub static GLOBAL_TIMERS: Rule = rule("globalTimers", &[377072], |ctx| {
+    report(ctx, TIMERS, Code::Outside)
+});
 
-pub static GLOBAL_TIMERS_IN_EFFECT: Rule =
-    rule("globalTimersInEffect", &[377073], |ctx| report(ctx, TIMERS, Code::InEffect));
+pub static GLOBAL_TIMERS_IN_EFFECT: Rule = rule("globalTimersInEffect", &[377073], |ctx| {
+    report(ctx, TIMERS, Code::InEffect)
+});
 
 static PROMISE: &[Global] = &[global(NEW, ["Promise", ""], [diag::This_code_constructs_new_Promise_prefer_Effect_APIs_such_as_Effect_async_Effect_promise_or_Effect_tryPromise_instead_of_manual_Promise_construction_effect_newPromise; 2], &[])];
 
-pub static NEW_PROMISE: Rule =
-    rule("newPromise", &[377080], |ctx| report(ctx, PROMISE, Code::All));
+pub static NEW_PROMISE: Rule = rule("newPromise", &[377080], |ctx| {
+    report(ctx, PROMISE, Code::All)
+});
 
-pub static PROCESS_ENV: Rule =
-    rule("processEnv", &[377076], |ctx| report_process_env(ctx, Code::Outside, diag::This_code_reads_from_process_env_environment_configuration_is_represented_through_Config_from_Effect_effect_processEnv));
+pub static PROCESS_ENV: Rule = rule("processEnv", &[377076], |ctx| {
+    report_process_env(ctx, Code::Outside, diag::This_code_reads_from_process_env_environment_configuration_is_represented_through_Config_from_Effect_effect_processEnv)
+});
 
 pub static PROCESS_ENV_IN_EFFECT: Rule = rule("processEnvInEffect", &[377077], |ctx| {
     report_process_env(ctx, Code::InEffect, diag::This_Effect_code_reads_from_process_env_environment_configuration_in_Effect_code_is_represented_through_Config_from_Effect_effect_processEnvInEffect);
@@ -188,7 +219,11 @@ fn report(ctx: &mut RuleContext<'_, '_>, globals: &'static [Global], code: Code)
         });
         if let Some((global, _)) = found {
             let message = global.messages[usize::from(code == Code::InEffect)];
-            ctx.report_node(if global.at_name { name } else { node }, message, global.args);
+            ctx.report_node(
+                if global.at_name { name } else { node },
+                message,
+                global.args,
+            );
         }
     }
 }
@@ -199,7 +234,10 @@ fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'stat
     if process.is_nil() {
         return;
     }
-    let kinds = &[SyntaxKind::PropertyAccessExpression, SyntaxKind::ElementAccessExpression];
+    let kinds = &[
+        SyntaxKind::PropertyAccessExpression,
+        SyntaxKind::ElementAccessExpression,
+    ];
     for node in ctx.tp.nodes_of(ctx.source_file, kinds) {
         let env = node.expression();
         if is_in(ctx.tp, node, code)
@@ -213,7 +251,8 @@ fn report_process_env(ctx: &mut RuleContext<'_, '_>, code: Code, message: &'stat
 }
 
 fn symbol_of_global(tp: &mut TypeParser<'_>, name: &str) -> SymbolId {
-    tp.checker.resolve_name_exported(name, Node::NIL, SymbolFlags::VALUE, false)
+    tp.checker
+        .resolve_name_exported(name, Node::NIL, SymbolFlags::VALUE, false)
 }
 
 fn global_used_by(tp: &mut TypeParser<'_>, name: Node) -> SymbolId {

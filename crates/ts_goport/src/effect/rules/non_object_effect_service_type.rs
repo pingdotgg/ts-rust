@@ -46,7 +46,8 @@ fn makes_primitive(tp: &mut TypeParser<'_>, property: Node) -> bool {
         "succeed" => is_primitive_type(tp, value),
         "sync" => {
             let made = tp.return_types(value);
-            made.into_iter().any(|t| t.is_some() && is_primitive_type(tp, t))
+            made.into_iter()
+                .any(|t| t.is_some() && is_primitive_type(tp, t))
         }
         _ => {
             if let Some(effect) = tp.effect_type(value) {

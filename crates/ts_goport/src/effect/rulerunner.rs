@@ -90,8 +90,7 @@ pub fn run(
         program.options.config_file_path.as_str(),
         use_case_sensitive_file_names(),
     );
-    let mut directives =
-        build_directive_set(collect_effect_directives(&source_file_text(sf)));
+    let mut directives = build_directive_set(collect_effect_directives(&source_file_text(sf)));
     if directives.is_skip_file("*") {
         return Vec::new();
     }
@@ -171,7 +170,9 @@ fn transform_diagnostics(
     } in found
     {
         let line = compute_line_of_position(&line_map, diagnostic.pos);
-        let severity = options.severity_of(rule.name).unwrap_or(rule.default_severity);
+        let severity = options
+            .severity_of(rule.name)
+            .unwrap_or(rule.default_severity);
         let severity = directives.get_effective_severity_and_mark_used(rule.name, line, severity);
         if severity.is_off() || !severity.at_least_as_visible_as(min_severity) {
             continue;

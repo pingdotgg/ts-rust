@@ -46,7 +46,8 @@ pub fn provide_layer_succeed_to_provide_service(
     let service = layer.args()[0];
     let service_type = tp.get_type_at_location(service);
     let is_service = service_type.is_some()
-        && (tp.is_of_kind(service_type, EffectKind::Service) || tp.is_of_kind(service_type, EffectKind::Tag));
+        && (tp.is_of_kind(service_type, EffectKind::Service)
+            || tp.is_of_kind(service_type, EffectKind::Tag));
     is_service.then_some(Replaced {
         method,
         arguments: [service, flow.subject_node()],

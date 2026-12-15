@@ -125,7 +125,15 @@ fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEff
     let fail = tp.effect_call(none, member!("fail"));
     let from = (dispatch.node, option);
     let step = Step::NIL;
-    option_to_effect(tp, test.expression(), step, from, succeed.expression(), fail, true)
+    option_to_effect(
+        tp,
+        test.expression(),
+        step,
+        from,
+        succeed.expression(),
+        fail,
+        true,
+    )
 }
 
 fn option_to_effect(

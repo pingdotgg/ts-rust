@@ -101,12 +101,7 @@ impl TypeParser<'_> {
     /// a global value. ReferenceSymbolAtNode follows import and const aliases, so
     /// callers do not need to constrain the source expression to property-access
     /// syntax merely to recognize the global API.
-    pub fn is_global_member(
-        &mut self,
-        node: Node,
-        global_name: &str,
-        member_name: &str,
-    ) -> bool {
+    pub fn is_global_member(&mut self, node: Node, global_name: &str, member_name: &str) -> bool {
         if node.is_nil() {
             return false;
         }

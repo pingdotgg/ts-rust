@@ -1,8 +1,8 @@
 // Go: internal/rules/deterministic_keys.go
 
+use super::prelude::*;
 use crate::effect::keybuilder;
 use std::collections::VecDeque;
-use super::prelude::*;
 
 /// DeterministicKeys checks the keys of services, tags and errors against the
 /// key patterns of the plugin options.
@@ -55,12 +55,7 @@ fn key_of_class(
     class: Node,
     extended: bool,
 ) -> Option<(Node, &'static str)> {
-    let services = [
-        &EFFECT_SERVICE,
-        &CONTEXT_TAG,
-        &EFFECT_TAG,
-        &CONTEXT_SERVICE,
-    ];
+    let services = [&EFFECT_SERVICE, &CONTEXT_TAG, &EFFECT_TAG, &CONTEXT_SERVICE];
     let errors = [&DATA_TAGGED_ERROR, &SCHEMA_TAGGED_ERROR];
     for maker in services {
         if let Some(parent) = tp.class_parent(class, maker) {
@@ -91,9 +86,9 @@ fn marked_key(c: &mut Checker, class: Node) -> Option<Node> {
                     continue;
                 }
                 let parameter = signature.parameters().get(i).copied();
-                if parameter.is_some_and(|parameter| {
-                    declaration_mentions(parameter, "@effect-identifier")
-                }) {
+                if parameter
+                    .is_some_and(|parameter| declaration_mentions(parameter, "@effect-identifier"))
+                {
                     return Some(argument);
                 }
             }

@@ -15,10 +15,8 @@ pub static SCHEMA_NUMBER: Rule = Rule {
     }),
 };
 
-pub static NUMBER_REFERENCES: &[SyntaxKind] = &[
-    SyntaxKind::PropertyAccessExpression,
-    SyntaxKind::Identifier,
-];
+pub static NUMBER_REFERENCES: &[SyntaxKind] =
+    &[SyntaxKind::PropertyAccessExpression, SyntaxKind::Identifier];
 
 /// The name of a schema that accepts each number, and the schema of the finite
 /// ones.

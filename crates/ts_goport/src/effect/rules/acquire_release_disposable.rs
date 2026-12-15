@@ -54,11 +54,7 @@ fn global_disposable_union(c: &mut Checker) -> TypeId {
     }
 }
 
-fn is_definitely_disposable(
-    tp: &mut TypeParser<'_>,
-    success: TypeId,
-    disposable: TypeId,
-) -> bool {
+fn is_definitely_disposable(tp: &mut TypeParser<'_>, success: TypeId, disposable: TypeId) -> bool {
     let no_value = TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER;
     success.is_some()
         && !tp
@@ -77,9 +73,10 @@ fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node) -> bool {
         return false;
     };
     if !matches!(release.params.len(), 1 | 2)
-        || !release.params.iter().all(|parameter| {
-            is_plain_parameter(parameter) && parameter.question_token().is_nil()
-        })
+        || !release
+            .params
+            .iter()
+            .all(|parameter| is_plain_parameter(parameter) && parameter.question_token().is_nil())
     {
         return false;
     }

@@ -99,7 +99,8 @@ impl TypeParser<'_> {
         if symbol.is_nil() {
             return TypeId::NIL;
         }
-        self.checker.get_type_of_symbol_at_location(symbol, location)
+        self.checker
+            .get_type_of_symbol_at_location(symbol, location)
     }
 
     /// The type of the property `name` of `t`, as `location` sees it.
@@ -117,7 +118,11 @@ impl TypeParser<'_> {
 
     pub fn is_callable(&mut self, t: TypeId) -> bool {
         let kind = SignatureKind::CALL;
-        t.is_some() && !self.checker.get_signatures_of_type_exported(t, kind).is_empty()
+        t.is_some()
+            && !self
+                .checker
+                .get_signatures_of_type_exported(t, kind)
+                .is_empty()
     }
 
     /// What the call signatures of `t` return.
@@ -152,7 +157,9 @@ impl TypeParser<'_> {
         test: &mut dyn FnMut(&mut TypeParser<'_>, TypeId) -> bool,
     ) -> bool {
         self.unroll_union_members(t).into_iter().any(|member| {
-            let signatures = self.checker.get_signatures_of_type(member, SignatureKind::CALL);
+            let signatures = self
+                .checker
+                .get_signatures_of_type(member, SignatureKind::CALL);
             signatures.iter().any(|&signature| {
                 let returned = self.checker.get_return_type_of_signature(signature);
                 test(self, returned)
@@ -200,12 +207,16 @@ impl TypeParser<'_> {
     /// The first member of the union `t` that is an Effect, or nil.
     pub fn first_effect_of(&mut self, t: TypeId) -> TypeId {
         let mut members = self.unroll_union_members(t).into_iter();
-        members.find(|&member| self.strict_is_effect_type(member)).unwrap_or_default()
+        members
+            .find(|&member| self.strict_is_effect_type(member))
+            .unwrap_or_default()
     }
 
     /// `node` is one of these functions of the Effect module.
     pub fn is_one_of_effect(&mut self, node: Node, members: &[ExportMember]) -> bool {
-        members.iter().any(|member| self.is_effect_api(node, member))
+        members
+            .iter()
+            .any(|member| self.is_effect_api(node, member))
     }
 
     /// `node` is in the generator of an `Effect.gen` or an `Effect.fn`.
@@ -235,7 +246,9 @@ impl TypeParser<'_> {
 
     /// `A | B`
     pub fn union_text(&mut self, types: &[TypeId]) -> String {
-        let names = types.iter().map(|&t| self.checker.type_to_string_exported(t));
+        let names = types
+            .iter()
+            .map(|&t| self.checker.type_to_string_exported(t));
         names.collect::<Vec<_>>().join(" | ")
     }
 }

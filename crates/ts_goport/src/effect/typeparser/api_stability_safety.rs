@@ -405,20 +405,18 @@ impl ApiStabilitySession {
 
     /// Binds `parameters` to type syntax in `env`, or to `types`. The first one
     /// is the inner bound, so parameter `i` is at `bounds - 1 - i`.
-    fn bind(
-        &mut self,
-        parameters: &[TypeId],
-        nodes: NodeSlice,
-        types: &[TypeId],
-        env: Env,
-    ) -> Env {
+    fn bind(&mut self, parameters: &[TypeId], nodes: NodeSlice, types: &[TypeId], env: Env) -> Env {
         let mut inner = env;
         for (i, &parameter) in parameters.iter().enumerate().rev() {
             self.bounds.push(Bound {
                 parameter,
                 t: types.get(i).copied().unwrap_or_default(),
                 node: nodes.at(i),
-                env: if types.is_empty() { env } else { Env::default() },
+                env: if types.is_empty() {
+                    env
+                } else {
+                    Env::default()
+                },
                 next: inner.bounds,
             });
             inner.bounds = self.bounds.len() as u32;
@@ -727,7 +725,11 @@ impl ApiStabilitySession {
         project: bool,
     ) -> ApiStabilitySafety {
         let mut safety = Safe;
-        for part in [MappedPart::Constraint, MappedPart::Name, MappedPart::Template] {
+        for part in [
+            MappedPart::Constraint,
+            MappedPart::Name,
+            MappedPart::Template,
+        ] {
             safety = safety.max(self.type_value(tp, known::mapped_part(t, part), env, project));
         }
         safety
@@ -830,11 +832,11 @@ impl ApiStabilitySession {
         let is_safe = !self.type_mentions(tp, check, Ask::Replaced, env)
             && !self.type_mentions(tp, extends, Ask::Replaced, env)
             && self.scan(true, &mut |session| {
-            if session.type_value(tp, check, env, true) != Safe {
-                return Unknown;
-            }
-            session.type_value(tp, extends, env, true)
-        });
+                if session.type_value(tp, check, env, true) != Safe {
+                    return Unknown;
+                }
+                session.type_value(tp, extends, env, true)
+            });
         if !is_safe {
             return None;
         }
@@ -885,13 +887,7 @@ impl ApiStabilitySession {
         found
     }
 
-    fn type_mentions_in(
-        &mut self,
-        tp: &mut TypeParser<'_>,
-        t: TypeId,
-        ask: Ask,
-        env: Env,
-    ) -> bool {
+    fn type_mentions_in(&mut self, tp: &mut TypeParser<'_>, t: TypeId, ask: Ask, env: Env) -> bool {
         let t = known::non_distributed(tp.checker, t);
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1413,10 +1409,7 @@ mod tests {
         );
         assert!(annotation_of(members.at(2)).is_nil());
         let alias = root.statements().at(1);
-        assert_eq!(
-            annotation_of(alias).kind(),
-            SyntaxKind::TypeReference
-        );
+        assert_eq!(annotation_of(alias).kind(), SyntaxKind::TypeReference);
         let parameters = alias.type_parameter_list().nodes();
         assert!(parameters.at(0).default_type().is_nil());
         assert_eq!(

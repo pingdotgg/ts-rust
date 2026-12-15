@@ -549,7 +549,9 @@ fn overrides(value: Option<&Value>) -> Vec<Override> {
         Override {
             include: texts(values.get("include"), true).unwrap_or_default(),
             exclude: texts(values.get("exclude"), true).unwrap_or_default(),
-            options: options.map(|o| OverrideOptions::read(o, false)).unwrap_or_default(),
+            options: options
+                .map(|o| OverrideOptions::read(o, false))
+                .unwrap_or_default(),
         }
     });
     overrides.collect()
@@ -592,15 +594,36 @@ impl OverrideOptions {
     /// The options that are set, by name, in the order of the build info.
     fn values(&self) -> [(&'static str, Option<Value>); 8] {
         // A nil slice is written as `[]` (json v2), as a non-nil one.
-        let list = |list: &SlicePtr<&'static str>| list.as_ref().map(|l| list_value(names_of(Some(l))));
+        let list =
+            |list: &SlicePtr<&'static str>| list.as_ref().map(|l| list_value(names_of(Some(l))));
         [
-            ("diagnosticSeverity", self.diagnostic_severity.as_ref().map(severities_value)),
-            ("pipeableMinArgCount", self.pipeable_min_arg_count.map(Value::Int)),
-            ("keyPatterns", self.key_patterns.as_ref().map(|p| key_patterns_value(p.iter().flatten()))),
-            ("extendedKeyDetection", self.extended_key_detection.map(Value::Bool)),
+            (
+                "diagnosticSeverity",
+                self.diagnostic_severity.as_ref().map(severities_value),
+            ),
+            (
+                "pipeableMinArgCount",
+                self.pipeable_min_arg_count.map(Value::Int),
+            ),
+            (
+                "keyPatterns",
+                self.key_patterns
+                    .as_ref()
+                    .map(|p| key_patterns_value(p.iter().flatten())),
+            ),
+            (
+                "extendedKeyDetection",
+                self.extended_key_detection.map(Value::Bool),
+            ),
             ("allowedUnstableApis", list(&self.allowed_unstable_apis)),
-            ("allowedExperimentalApis", list(&self.allowed_experimental_apis)),
-            ("allowedDuplicatedPackages", list(&self.allowed_duplicated_packages)),
+            (
+                "allowedExperimentalApis",
+                list(&self.allowed_experimental_apis),
+            ),
+            (
+                "allowedDuplicatedPackages",
+                list(&self.allowed_duplicated_packages),
+            ),
             ("effectFn", list(&self.effect_fn)),
         ]
     }
@@ -623,35 +646,75 @@ impl EffectPluginOptions {
         let list = |names: &[&'static str]| (!names.is_empty()).then(|| list_value(names));
         let depth = self.layer_graph_follow_depth;
         put_switches(&mut out, 12);
-        put(&mut out, "mermaidProvider", text_value(self.mermaid_provider));
+        put(
+            &mut out,
+            "mermaidProvider",
+            text_value(self.mermaid_provider),
+        );
         put_switches(&mut out, 1);
-        put(&mut out, "layerGraphFollowDepth", (depth != 0).then_some(Value::Int(depth)));
+        put(
+            &mut out,
+            "layerGraphFollowDepth",
+            (depth != 0).then_some(Value::Int(depth)),
+        );
         put_switches(&mut out, 1);
-        put(&mut out, "namespaceImportPackages", list(&self.namespace_import_packages));
-        put(&mut out, "barrelImportPackages", list(&self.barrel_import_packages));
+        put(
+            &mut out,
+            "namespaceImportPackages",
+            list(&self.namespace_import_packages),
+        );
+        put(
+            &mut out,
+            "barrelImportPackages",
+            list(&self.barrel_import_packages),
+        );
         let mut aliases = Values::new();
         for (package, alias) in self.import_aliases.entries() {
-            put(&mut aliases, package, Some(Value::String(alias.to_string())));
+            put(
+                &mut aliases,
+                package,
+                Some(Value::String(alias.to_string())),
+            );
         }
-        put(&mut out, "importAliases", (!aliases.is_empty()).then_some(Value::Map(aliases)));
-        put(&mut out, "topLevelNamedReexports", text_value(self.top_level_named_reexports.as_str()));
+        put(
+            &mut out,
+            "importAliases",
+            (!aliases.is_empty()).then_some(Value::Map(aliases)),
+        );
+        put(
+            &mut out,
+            "topLevelNamedReexports",
+            text_value(self.top_level_named_reexports.as_str()),
+        );
         let mut base = self.base.values();
         // The order of the root is not the one of an override.
         for i in [2, 3, 1, 4, 5, 6, 7, 0] {
             put(&mut out, base[i].0, base[i].1.take());
         }
-        let overrides: Vec<Value> = self.overrides.iter().map(|o| {
-            let mut out = Values::new();
-            put(&mut out, "include", list(&o.include));
-            put(&mut out, "exclude", list(&o.exclude));
-            let mut options = Values::new();
-            for (name, value) in o.options.values() {
-                put(&mut options, name, value);
-            }
-            put(&mut out, "options", (!options.is_empty()).then_some(Value::Map(options)));
-            Value::Map(out)
-        }).collect();
-        put(&mut out, "overrides", (!overrides.is_empty()).then_some(Value::List(overrides)));
+        let overrides: Vec<Value> = self
+            .overrides
+            .iter()
+            .map(|o| {
+                let mut out = Values::new();
+                put(&mut out, "include", list(&o.include));
+                put(&mut out, "exclude", list(&o.exclude));
+                let mut options = Values::new();
+                for (name, value) in o.options.values() {
+                    put(&mut options, name, value);
+                }
+                put(
+                    &mut out,
+                    "options",
+                    (!options.is_empty()).then_some(Value::Map(options)),
+                );
+                Value::Map(out)
+            })
+            .collect();
+        put(
+            &mut out,
+            "overrides",
+            (!overrides.is_empty()).then_some(Value::List(overrides)),
+        );
         Value::Map(out)
     }
 
@@ -685,7 +748,12 @@ fn text_value(text: &str) -> Option<Value> {
 }
 
 fn list_value(texts: &[&'static str]) -> Value {
-    Value::List(texts.iter().map(|text| Value::String((*text).to_string())).collect())
+    Value::List(
+        texts
+            .iter()
+            .map(|text| Value::String((*text).to_string()))
+            .collect(),
+    )
 }
 
 fn severities_value(severities: &Named<Severity>) -> Value {
@@ -699,8 +767,16 @@ fn severities_value(severities: &Named<Severity>) -> Value {
 fn key_patterns_value<'a>(patterns: impl Iterator<Item = &'a KeyPattern>) -> Value {
     let patterns = patterns.map(|pattern| {
         let mut out = Values::new();
-        put(&mut out, "target", Some(Value::String(pattern.target.to_string())));
-        put(&mut out, "pattern", Some(Value::String(pattern.pattern.to_string())));
+        put(
+            &mut out,
+            "target",
+            Some(Value::String(pattern.target.to_string())),
+        );
+        put(
+            &mut out,
+            "pattern",
+            Some(Value::String(pattern.pattern.to_string())),
+        );
         // No `omitzero`: a nil list is written as `[]` (json v2).
         let folders = pattern.skip_leading_path.as_deref().unwrap_or_default();
         put(&mut out, "skipLeadingPath", Some(list_value(folders)));

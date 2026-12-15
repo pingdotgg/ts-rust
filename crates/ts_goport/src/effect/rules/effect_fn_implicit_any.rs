@@ -35,5 +35,7 @@ pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
 /// The code around the call gives the types of the parameters.
 fn is_callback_expected(tp: &mut TypeParser<'_>, call: Node) -> bool {
     let t = tp.checker.get_contextual_type(call, ContextFlags::NONE);
-    tp.unroll_union_members(t).into_iter().any(|member| tp.is_callable(member))
+    tp.unroll_union_members(t)
+        .into_iter()
+        .any(|member| tp.is_callable(member))
 }

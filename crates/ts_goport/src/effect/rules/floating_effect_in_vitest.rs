@@ -31,8 +31,17 @@ static HOOKS: [ExportMember; 4] = [
 /// `beforeAll`. None: Vitest does not call the arguments.
 fn first_callback(tp: &mut TypeParser<'_>, callee: Node) -> Option<usize> {
     const CHANGES: &[&str] = &[
-        "concurrent", "each", "fails", "for", "only", "prop", "runIf", "sequential", "skip",
-        "skipIf", "todo",
+        "concurrent",
+        "each",
+        "fails",
+        "for",
+        "only",
+        "prop",
+        "runIf",
+        "sequential",
+        "skip",
+        "skipIf",
+        "todo",
     ];
     let mut node = skip_parentheses(callee);
     // `["skip", "effect"]` for `it.effect.skip`.
@@ -66,7 +75,10 @@ fn first_callback(tp: &mut TypeParser<'_>, callee: Node) -> Option<usize> {
     {
         return Some(0);
     }
-    members.iter().all(|member| CHANGES.contains(member)).then_some(1)
+    members
+        .iter()
+        .all(|member| CHANGES.contains(member))
+        .then_some(1)
 }
 
 fn returns_effect(tp: &mut TypeParser<'_>, callback: Node) -> bool {

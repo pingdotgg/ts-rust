@@ -452,10 +452,7 @@ impl ApiStabilitySession {
         if self.index_is_tagged(tp, declaration, owner) {
             return;
         }
-        for node in [
-            declaration.parameters().at(0).type_(),
-            declaration.type_(),
-        ] {
+        for node in [declaration.parameters().at(0).type_(), declaration.type_()] {
             let t = self.type_from_node(tp, node, subst);
             self.add_known(tp, t, subst);
             self.collect_type_node(tp, node, t, subst);
@@ -1093,7 +1090,11 @@ pub(super) fn tagged_symbol_of(tp: &mut TypeParser<'_>, t: TypeId, target: TypeI
     if symbol.is_nil() {
         symbol = t.symbol();
     }
-    if has_tag(tp, symbol) { symbol } else { SymbolId::NIL }
+    if has_tag(tp, symbol) {
+        symbol
+    } else {
+        SymbolId::NIL
+    }
 }
 
 // Go: typeparser/api_stability.go apiStabilityAnalysis.declarationDeclaringSymbol

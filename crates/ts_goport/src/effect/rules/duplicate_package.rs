@@ -1,7 +1,7 @@
 // Go: internal/rules/duplicate_package.go
 
-use crate::effect::layergraph::json_string;
 use super::prelude::*;
+use crate::effect::layergraph::json_string;
 
 pub static DUPLICATE_PACKAGE: Rule = Rule {
     name: "duplicatePackage",
@@ -16,13 +16,21 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
         names.sort_unstable();
         names.dedup();
         let first = ctx.source_file.statements().at(0);
-        let place = if first.is_some() { first } else { ctx.source_file };
+        let place = if first.is_some() {
+            first
+        } else {
+            ctx.source_file
+        };
         let allowed = ctx.options.allowed_duplicated_packages();
         for name in names {
             let versions = packages.iter().filter(|package| package.name == name);
             let versions = versions.map(|package| {
                 let version = package.version.unwrap_or_default();
-                let version = if version.is_empty() { "(unknown)" } else { version };
+                let version = if version.is_empty() {
+                    "(unknown)"
+                } else {
+                    version
+                };
                 [version, " @ ", package.directory].concat()
             });
             let versions: Vec<String> = versions.collect();

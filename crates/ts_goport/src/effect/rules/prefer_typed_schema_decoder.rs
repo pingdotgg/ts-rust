@@ -82,7 +82,9 @@ fn typed_input(
         input_type = tp.get_type_at_location(input);
     }
     if input_type.is_nil()
-        || input_type.flags().intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
+        || input_type
+            .flags()
+            .intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
         || has_type_variable(tp.checker, input_type, &mut FxHashMap::default())
     {
         return None;
@@ -125,7 +127,10 @@ fn has_type_variable(c: &mut Checker, t: TypeId, seen: &mut FxHashMap<TypeId, bo
     if t.object_flags().intersects(ObjectFlags::REFERENCE) {
         parts.extend(c.get_type_arguments(t));
     }
-    if parts.into_iter().any(|part| has_type_variable(c, part, seen)) {
+    if parts
+        .into_iter()
+        .any(|part| has_type_variable(c, part, seen))
+    {
         return true;
     }
     for property in c.get_properties_of_type_exported(t) {
