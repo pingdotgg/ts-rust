@@ -227,10 +227,20 @@ fn fail(message: &dyn std::fmt::Display) -> ! {
     std::process::abort()
 }
 
-/// Ends the process when the system gives no more memory.
+/// Ends the process when the system gives no more memory. Names the limit
+/// when there is one.
 #[cold]
 #[inline(never)]
 pub(crate) fn out_of_memory() -> ! {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::io::Read;
+        let mut mode = [0];
+        let file = std::fs::File::open("/proc/sys/vm/overcommit_memory");
+        if file.is_ok_and(|mut file| file.read_exact(&mut mode).is_ok()) && mode == *b"2" {
+            fail(&"out of memory: the system gives no more (vm.overcommit_memory is 2)");
+        }
+    }
     #[cfg(unix)]
     for (kind, option) in [(libc::RLIMIT_AS, 'v'), (libc::RLIMIT_DATA, 'd')] {
         let mut limit = libc::rlimit {
