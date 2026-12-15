@@ -13,8 +13,8 @@ use crate::api::encoder::prelude::*;
 use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::scanner_util::contains_go_string_marker;
-use std::cell::{LazyCell, OnceCell};
-use std::sync::LazyLock;
+use std::cell::LazyCell;
+use std::sync::{Arc, LazyLock, OnceLock};
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: api/encoder/encoder.go:16 init
@@ -364,23 +364,23 @@ fn encode_parse_options(opts: ExternalModuleIndicatorOptions) -> u32 {
 
 // Go: api/encoder/encoder.go:330 NodeIndexTable
 /// NodeIndexTable maps between AST nodes and their encoder indices for O(1) node handle resolution.
-// PORT: Go `sortedOnce sync.Once` and `sortedIdx []uint32` are one `OnceCell`.
+// PORT: Go `sortedOnce sync.Once` and `sortedIdx []uint32` are one `OnceLock`.
 pub struct NodeIndexTable {
     /// index → node (for resolution). `Node::NIL` for a NodeList slot.
     pub nodes: Vec<Node>,
     /// indices into Nodes, sorted by node; built lazily
-    sorted_idx: OnceCell<Vec<u32>>,
+    sorted_idx: OnceLock<Vec<u32>>,
 }
 
 // Go: api/encoder/encoder.go:336 nodeIndexTableKey
-static NODE_INDEX_TABLE_KEY: LazyLock<SourceFileDataKey<Rc<NodeIndexTable>>> =
-    LazyLock::new(new_source_file_data_key::<Rc<NodeIndexTable>>);
+static NODE_INDEX_TABLE_KEY: LazyLock<SourceFileDataKey<Arc<NodeIndexTable>>> =
+    LazyLock::new(new_source_file_data_key::<Arc<NodeIndexTable>>);
 
 impl NodeIndexTable {
-    fn new(nodes: Vec<Node>) -> Rc<Self> {
-        Rc::new(Self {
+    fn new(nodes: Vec<Node>) -> Arc<Self> {
+        Arc::new(Self {
             nodes,
-            sorted_idx: OnceCell::new(),
+            sorted_idx: OnceLock::new(),
         })
     }
 
@@ -412,7 +412,7 @@ impl NodeIndexTable {
 /// a NodeIndexTable without performing the full binary encoding. This is used to
 /// eagerly create index tables for files that need node handles before getSourceFile
 /// is called. The indices produced are guaranteed to match those from EncodeSourceFile.
-pub fn build_node_index_table(source_file: Node) -> Rc<NodeIndexTable> {
+pub fn build_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     fn visit(node: Node, source_file: Node, nodes: &mut Vec<Node>) {
         nodes.push(node);
         for field in node.child_fields() {
@@ -452,7 +452,7 @@ pub fn build_node_index_table(source_file: Node) -> Rc<NodeIndexTable> {
 }
 
 // Go: api/encoder/encoder.go:416 GetNodeIndexTable
-pub fn get_node_index_table(source_file: Node) -> Rc<NodeIndexTable> {
+pub fn get_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
         &NODE_INDEX_TABLE_KEY,
@@ -463,7 +463,7 @@ pub fn get_node_index_table(source_file: Node) -> Rc<NodeIndexTable> {
 // Go: api/encoder/encoder.go:422 EncodeSourceFile
 /// EncodeSourceFile encodes an entire source file AST into the binary format.
 /// Returns the encoded bytes and a NodeIndexTable mapping encoder indices to AST nodes.
-pub fn encode_source_file(source_file: Node) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
+pub fn encode_source_file(source_file: Node) -> Result<(Vec<u8>, Arc<NodeIndexTable>), GoError> {
     let (data, node_table) = encode_tree(source_file, source_file)?;
     let node_table = crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
@@ -496,7 +496,7 @@ pub fn set_source_file_id(data: &mut [u8], id: u64) {
 pub fn encode_node(
     node: Node,
     source_file: Node,
-) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
+) -> Result<(Vec<u8>, Arc<NodeIndexTable>), GoError> {
     encode_tree(node, source_file)
 }
 
@@ -504,7 +504,7 @@ pub fn encode_node(
 fn encode_tree(
     root_node: Node,
     source_file: Node,
-) -> Result<(Vec<u8>, Rc<NodeIndexTable>), GoError> {
+) -> Result<(Vec<u8>, Arc<NodeIndexTable>), GoError> {
     let root_file =
         (root_node.kind() == SyntaxKind::SourceFile).then(|| source_file_info(source_file));
     let strs = match &root_file {

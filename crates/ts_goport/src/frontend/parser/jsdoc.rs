@@ -27,17 +27,11 @@ use crate::frontend::prelude::*;
 // Go: jsdoc.go:19 parseJSDocForNode
 /// Lazily parses the JSDoc of `node` in a TS file. Go calls it on the first
 /// `Node.JSDoc()` access for a non-JS source file.
-// PORT: the caller passes the parse options, text and script kind of the
-// file. Go `getParser`/`putParser` pooling is not ported.
-pub fn parse_js_doc_for_node(
-    opts: &SourceFileParseOptions,
-    source_text: &str,
-    script_kind: ScriptKind,
-    node: Node,
-) -> NodeSlice {
+// PORT: Go `getParser`/`putParser` pooling is not ported.
+pub fn parse_js_doc_for_node(file: &SourceFile, node: Node) -> NodeSlice {
     let jsdoc_cut_text = std::cell::OnceCell::new();
     let mut p = new_parser();
-    p.initialize_state(opts, source_text, script_kind);
+    p.initialize_state(&file.parse_options, &file.text, file.script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
     p.factory = NodeFactory::new();
     let ranges = get_js_doc_comment_ranges(&p.factory, Vec::new(), node, p.source_text);

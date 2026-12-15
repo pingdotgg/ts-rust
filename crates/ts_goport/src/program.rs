@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 mod go_frontend;
-pub(crate) use go_frontend::{cached_lazy_js_doc, resolve_lazy_js_doc};
 pub mod ls_program;
 
 // ---------------------------------------------------------------------------
@@ -1138,13 +1137,6 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
     })
 }
 
-/// The state of this thread that a new emit pool copies: the number of lazy
-/// JSDoc entries. The early emit
-/// (`execute::incremental::Program::start_emit`) reads it.
-pub(crate) fn thread_state_fingerprint() -> usize {
-    go_frontend::lazy_jsdoc_count()
-}
-
 /// Number of bind threads for `files` files to bind:
 /// `ThreadBudget::bind_threads` of the last program load on this thread
 /// (`note_program_load`). On `WIDE_CORES` physical cores (`wide_cores`), a
@@ -1796,7 +1788,7 @@ pub fn use_case_sensitive_file_names() -> bool {
 }
 
 // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
-pub fn get_global_typings_cache_location() -> String {
+pub(crate) fn get_global_typings_cache_location() -> String {
     // Go: ls/autoimport/aliasresolver.go:179 (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_global_typings_cache_location().to_string())
@@ -2587,15 +2579,13 @@ thread_local! {
 }
 
 /// The thread-local state that a checker worker starts from: the current
-/// program and its tables, and the lazy JSDoc of the loading thread when the
-/// pool is made. The language server's cross-project search threads start
-/// from it too (`ls/search_thread.rs`). The thread keeps its copy of the
+/// program and its tables. The language server's cross-project search
+/// threads start from it too (`ls/search_thread.rs`). The thread keeps the
 /// program tables until it ends, so it can finish its work after the program
 /// is released, as a Go goroutine that holds the program does.
 pub struct WorkerSeed {
     program: &'static GoProgram,
     tables: Option<(u32, Arc<VersionTables>)>,
-    lazy_jsdoc: PerFileMap<NodeSlice>,
 }
 
 impl WorkerSeed {
@@ -2613,7 +2603,6 @@ impl WorkerSeed {
         Self {
             program: prog(),
             tables: current_tables(),
-            lazy_jsdoc: go_frontend::lazy_jsdoc_seed(),
         }
     }
 
@@ -2622,7 +2611,6 @@ impl WorkerSeed {
         if let Some(tables) = self.tables {
             TABLES.with(|cache| *cache.borrow_mut() = Some(tables));
         }
-        go_frontend::install_lazy_jsdoc_seed(self.lazy_jsdoc);
     }
 }
 

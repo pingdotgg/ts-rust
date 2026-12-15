@@ -50,6 +50,7 @@ use crate::program::ls_program;
 use crate::project;
 use crate::transpile;
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Go: api/session.go:51 sessionIDCounter
@@ -57,12 +58,12 @@ pub static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Go: api/session.go:52 sourceFileSymbolIndexKey (ts#64518)
 static SOURCE_FILE_SYMBOL_INDEX_KEY: std::sync::LazyLock<
-    crate::ast::source_file_ls::SourceFileDataKey<Rc<FxHashMap<SymbolID, SymbolId>>>,
+    crate::ast::source_file_ls::SourceFileDataKey<Arc<FxHashMap<SymbolID, SymbolId>>>,
 > = std::sync::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
 
 // Go: api/session.go:55 getSourceFileSymbolIndex (ts#64518, ts#64691)
 // The binder symbols that a source file owns, by handle.
-pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID, SymbolId>> {
+pub fn get_source_file_symbol_index(source_file: Node) -> Arc<FxHashMap<SymbolID, SymbolId>> {
     crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
         &*SOURCE_FILE_SYMBOL_INDEX_KEY,
@@ -117,7 +118,7 @@ pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID,
                 work.push(module.symbol);
                 add_symbols(&mut work);
             }
-            Rc::new(index)
+            Arc::new(index)
         },
     )
 }

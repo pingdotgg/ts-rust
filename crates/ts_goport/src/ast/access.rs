@@ -265,24 +265,20 @@ impl Node {
     /// The JSDoc nodes of this node. Pass `Node::NIL` for `file` to walk up
     /// to the source file. The parse of `file` must be complete
     /// (`register_source_file`).
-    // PORT: Go resolves a lazy cache miss with the parser hook
-    // `parseJSDocForNode`. Here `program::resolve_lazy_js_doc` does it.
     #[must_use]
     pub fn js_doc(self, file: Node) -> NodeSlice {
-        self.js_doc_or(file, crate::program::resolve_lazy_js_doc)
+        self.js_doc_or(file, SourceFile::resolve_js_doc)
     }
 
     // Go: ast.go:1506 EagerJSDoc
     /// JSDoc nodes that are already parsed and cached. It never parses.
-    // PORT: Go keeps the JSDoc of a lazy parse in `jsdocCache`. Here each
-    // thread has its own (`program::cached_lazy_js_doc`).
     #[must_use]
     pub fn eager_js_doc(self, file: Node) -> NodeSlice {
-        self.js_doc_or(file, |_, node| crate::program::cached_lazy_js_doc(node))
+        self.js_doc_or(file, SourceFile::cached_js_doc)
     }
 
     /// The JSDoc in the cache of the parse, or `lazy(file, node)`.
-    fn js_doc_or(self, file: Node, lazy: fn(Node, Node) -> NodeSlice) -> NodeSlice {
+    fn js_doc_or(self, file: Node, lazy: fn(&SourceFile, Node) -> NodeSlice) -> NodeSlice {
         if !self.flags().intersects(NodeFlags::HAS_JS_DOC) {
             return NodeSlice::NIL;
         }
@@ -296,14 +292,11 @@ impl Node {
         if file.is_nil() || is_synthetic_node(file) {
             return NodeSlice::NIL;
         }
-        let (cached, is_lazy) = with_source_file_info(file, |info| {
-            (info.jsdoc_cache.get(&self).copied(), info.has_lazy_js_doc)
-        });
-        match cached {
-            Some(jsdocs) => jsdocs,
-            None if is_lazy => lazy(file, self),
+        with_source_file(file, |file| match file.jsdoc_cache.get(&self) {
+            Some(&jsdocs) => jsdocs,
+            None if file.has_lazy_js_doc => lazy(file, self),
             None => NodeSlice::NIL,
-        }
+        })
     }
 }
 

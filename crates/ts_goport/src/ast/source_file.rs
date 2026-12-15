@@ -5,13 +5,14 @@
 //! `source_file_*` function works for both kinds of SourceFile node.
 
 use super::file_version::note_dead_file;
+use super::source_file_ls::FileCaches;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::frontend::tspath::Path;
 use crate::prelude::*;
 use goport_cell::heap::Pages;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 
 /// Go `ast.PragmaArgument`.
 #[derive(Clone, Debug, Default)]
@@ -71,6 +72,9 @@ pub struct SourceFileInfo {
     // Fields set by NewSourceFile
     pub parse_options: SourceFileParseOptions,
     pub text: FileText,
+    /// The line starts of `text`, made by the first reader. The factory
+    /// SourceFiles of a file share it (Go computes it for each of them).
+    line_map: Arc<OnceLock<Vec<i32>>>,
 
     // Fields set by parser
     pub diagnostics: Vec<Diagnostic>,
@@ -171,11 +175,12 @@ pub struct SourceFile {
     copied_common_js_module_indicator: Node,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
     content_mapper_links: OnceLock<ContentMapperLinks>,
-    line_map: OnceLock<Vec<i32>>,
     name_table: OnceLock<FxHashMap<String, i32>>,
     position_map: OnceLock<PositionMap>,
     declaration_map: OnceLock<FxHashMap<String, Vec<Node>>>,
     identifiers: OnceLock<FxHashSet<&'static str>>,
+    /// Made by the first reader that caches something.
+    pub(super) caches: OnceLock<Box<Mutex<FileCaches>>>,
     /// The memory of the nodes. Empty for a factory SourceFile.
     nodes: Pages,
     /// In `FREEABLE_FILES` of the registry.
@@ -192,11 +197,11 @@ impl SourceFile {
             copied_common_js_module_indicator: Node::NIL,
             content_mapper: OnceLock::new(),
             content_mapper_links: OnceLock::new(),
-            line_map: OnceLock::new(),
             name_table: OnceLock::new(),
             position_map: OnceLock::new(),
             declaration_map: OnceLock::new(),
             identifiers: OnceLock::new(),
+            caches: OnceLock::new(),
             nodes,
             freeable,
         }
@@ -261,7 +266,8 @@ impl Drop for SourceFile {
     fn drop(&mut self) {
         if self.freeable {
             let nodes = std::mem::take(&mut self.nodes);
-            note_dead_file(self.id(), nodes, self.file_bind.take());
+            let memory = (nodes, self.file_bind.take(), self.caches.take());
+            note_dead_file(self.id(), memory);
         }
     }
 }
