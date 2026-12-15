@@ -994,7 +994,8 @@ pub fn is_declaration_node(node: Node) -> bool {
 }
 
 /// Go `node.FunctionLikeData() != nil`.
-pub(super) fn has_function_like_data(node: Node) -> bool {
+#[must_use]
+pub fn has_function_like_data(node: Node) -> bool {
     FULL_SIGNATURE[node.class()] != 0
 }
 
