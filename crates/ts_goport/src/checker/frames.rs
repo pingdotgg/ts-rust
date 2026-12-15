@@ -1720,7 +1720,10 @@ impl Checker {
     #[cold]
     pub(crate) fn lose(&mut self) {
         if self.has_frames() {
-            debug_assert!(!crate::fast_mode::is_one_thread(), "two answers in one thread");
+            debug_assert!(
+                !crate::fast_mode::is_one_thread(),
+                "two answers in one thread"
+            );
             Stats::add(|stats| &stats.other_answers, 1);
             self.frames.values.lose();
         }
