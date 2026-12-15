@@ -262,6 +262,8 @@ impl<'a> Parser<'a> {
         let id = self.factory.new_identifier(text);
         if text == "await" {
             self.statement_has_await_identifier = true;
+        } else if text == "arguments" {
+            self.has_arguments_identifier = true;
         }
         id
     }
