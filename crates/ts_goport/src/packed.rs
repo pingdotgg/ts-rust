@@ -7,6 +7,14 @@
 //! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
 // PORT: not in Go.
 
+#[cfg(target_family = "wasm")]
+mod model;
+#[cfg(target_family = "wasm")]
+mod text;
+
+#[cfg(target_family = "wasm")]
+use std::sync::{Mutex, PoisonError};
+
 /// The identifier tables of `scanner_util.rs`, for `Reader`, not packed.
 pub static IDENTIFIER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identifiers.bin"));
 
@@ -55,6 +63,69 @@ pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn unpack(packed: &[u8]) -> String {
     String::from_utf8(unpack_bytes(packed)).expect("a packed text is UTF-8")
+}
+
+/// The texts of the libs, in the order of `PACKED_LIBS`.
+#[cfg(target_family = "wasm")]
+pub static LIBS: LazyTexts =
+    LazyTexts::new(include_bytes!(concat!(env!("OUT_DIR"), "/libs.bin")), 14);
+
+/// The texts of the messages of the diagnostics (`unpack_messages`).
+#[cfg(target_family = "wasm")]
+static MESSAGES: LazyTexts = LazyTexts::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/messages.bin")),
+    12,
+);
+
+/// A pack of texts. The first read of a text unpacks the texts before it too.
+#[cfg(target_family = "wasm")]
+pub struct LazyTexts {
+    packed: &'static [u8],
+    /// For `Texts::new`.
+    size: usize,
+    /// The texts so far, and the reader of the rest.
+    unpacked: Mutex<Option<(Vec<&'static str>, text::Texts<model::Reader<'static>>)>>,
+}
+
+#[cfg(target_family = "wasm")]
+impl LazyTexts {
+    const fn new(packed: &'static [u8], size: usize) -> Self {
+        Self {
+            packed,
+            size,
+            unpacked: Mutex::new(None),
+        }
+    }
+
+    /// Text `index`. `size` gives the size of a text in bytes, or less.
+    pub fn text(&self, index: usize, size: &dyn Fn(usize) -> usize) -> &'static str {
+        let mut unpacked = self.unpacked.lock().unwrap_or_else(PoisonError::into_inner);
+        let (texts, rest) = unpacked.get_or_insert_with(|| {
+            let reader = model::Reader::new(self.packed);
+            (Vec::new(), text::Texts::new(reader, self.size))
+        });
+        while texts.len() <= index {
+            let text = rest.next(size(texts.len()));
+            texts.push(Box::leak(text.into_boxed_str()));
+        }
+        texts[index]
+    }
+}
+
+/// The texts of some messages of the diagnostics, as build.rs packed them.
+#[cfg(not(target_family = "wasm"))]
+pub type PackedMessages = &'static [u8];
+/// Their place in `MESSAGES`.
+#[cfg(target_family = "wasm")]
+pub type PackedMessages = usize;
+
+/// The texts of `packed`.
+#[must_use]
+pub fn unpack_messages(packed: PackedMessages) -> &'static str {
+    #[cfg(not(target_family = "wasm"))]
+    return unpack(packed).leak();
+    #[cfg(target_family = "wasm")]
+    return MESSAGES.text(packed, &|_| 0);
 }
 
 /// Reads the packed tables: what the writers of build.rs wrote (`write_int`,

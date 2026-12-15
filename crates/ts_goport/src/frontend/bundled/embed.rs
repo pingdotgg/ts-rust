@@ -6,11 +6,10 @@
 //! lib texts come from `crates/ts_goport/libs`, a copy of the pinned
 //! `internal/bundled/libs` (see its PROVENANCE.md).
 //!
-//! PORT: the wasm build embeds the libs packed and without most comments (one
-//! LZMA stream, 0.12 MB in place of 3.87 MB; see
-//! `parts/goport_util/build.rs`), and unpacks the stream at the first read of
-//! a lib. Blanks take the place of the comments, so all positions, line
-//! numbers and hashes stay.
+//! PORT: the wasm build embeds the libs packed and without most comments (0.09
+//! MB in place of 3.87 MB; see `parts/goport_util/build.rs`), and unpacks them
+//! up to the last one that a run reads. Blanks take the place of the comments,
+//! so all positions, line numbers and hashes stay.
 
 use crate::frontend::prelude::*;
 #[cfg(not(target_family = "wasm"))]
@@ -236,28 +235,16 @@ fn embedded_contents(rest: &str) -> Option<&'static str> {
 }
 
 // Go: embed_generated.go:244 embeddedContents
-// PORT: see `lib_texts`.
+// PORT: see `lib_text`.
 #[cfg(target_family = "wasm")]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
-    packed_lib_index(rest).map(|index| lib_texts()[index])
+    packed_lib_index(rest).map(lib_text)
 }
 
-/// wasm: the texts of the libs in `PACKED_LIBS` order. The first use unpacks
-/// them all.
+/// wasm: the text of lib `index` of `PACKED_LIBS`.
 #[cfg(target_family = "wasm")]
-fn lib_texts() -> &'static [&'static str] {
-    static TEXTS: goport_cell::once::OnceLock<Vec<&'static str>> =
-        goport_cell::once::OnceLock::new();
-    TEXTS.get_or_init(|| {
-        let pack = crate::unlzma::unlzma(include_bytes!(concat!(env!("OUT_DIR"), "/libs.lzma")));
-        let mut texts: &str = super::blanks::put_blanks(&pack, COMMENTS).leak();
-        let next_text = |&(_, size): &(&str, usize)| {
-            let (text, rest) = texts.split_at(size);
-            texts = rest;
-            text
-        };
-        PACKED_LIBS.iter().map(next_text).collect()
-    })
+fn lib_text(index: usize) -> &'static str {
+    crate::packed::LIBS.text(index, &|index| PACKED_LIBS[index].1)
 }
 
 /// wasm: the hash of lib `text` as it is in Go, with its comments. `None`
@@ -265,7 +252,7 @@ fn lib_texts() -> &'static [&'static str] {
 #[cfg(target_family = "wasm")]
 #[must_use]
 pub fn original_lib_hash(text: &str) -> Option<u128> {
-    let is_lib = |i: usize| PACKED_LIBS[i].1 == text.len() && lib_texts()[i] == text;
+    let is_lib = |i: usize| PACKED_LIBS[i].1 == text.len() && lib_text(i) == text;
     (0..PACKED_LIBS.len())
         .find(|&i| is_lib(i))
         .map(|i| LIB_HASHES[i])
@@ -294,15 +281,15 @@ fn packed_lib_index(rest: &str) -> Option<usize> {
     Some(index.expect("build.rs packs each bundled lib"))
 }
 
-// wasm: `PACKED_LIBS`, the path and size of each lib in `libs.lzma` order,
-// `LIB_HASHES` in the same order, and `COMMENTS`, their number.
+// wasm: `PACKED_LIBS`, the path and size of each lib in the order of
+// `libs.bin`, and `LIB_HASHES` in the same order.
 #[cfg(target_family = "wasm")]
 include!(concat!(env!("OUT_DIR"), "/libs.rs"));
 
 /// One `EMBEDDED_CONTENTS` entry (see `bundled_lib!`).
 #[cfg(not(target_family = "wasm"))]
 type EmbeddedLib = (&'static str, &'static str);
-/// wasm: the path. The texts are in one stream (`embedded_contents`).
+/// wasm: the path. The texts are in one pack (`lib_text`).
 #[cfg(target_family = "wasm")]
 type EmbeddedLib = &'static str;
 

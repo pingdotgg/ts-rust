@@ -1,9 +1,9 @@
 //! Packs data that most runs do not read. `src/packed.rs` unpacks each pack
 //! in `OUT_DIR` on its first use:
-//! - `TYPESCRIPT_TEXTS_<n>.bin` and `EFFECT_TEXTS_<n>.bin`: the texts of
-//!   `src/diagnostics/catalog.rs` and `effect_catalog.rs`, in catalog order,
-//!   each ended by NUL. `diagnostic_texts.rs` has the arrays of the packs, for
-//!   `src/diagnostics/mod.rs`.
+//! - `messages_<n>.bin`: the texts of `src/diagnostics/catalog.rs` and
+//!   `effect_catalog.rs`, in catalog order, each ended by U+001F. For wasm it
+//!   is one `messages.bin`. `diagnostic_texts.rs` has the arrays of the packs,
+//!   for `src/diagnostics/mod.rs`.
 //! - `unicode.bin`: the categories, the scripts and the folding tables of
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
@@ -23,20 +23,23 @@
 //! `src/scanner_util/identifier_tables.rs`, and `case_tables.bin` (2 KB) the
 //! case mapping of `src/gostd/unicode_tables.rs`.
 //!
-//! For a wasm target without `noembed`, `libs.lzma` has the
-//! `crates/ts_goport/libs/lib.*.d.ts` files without their comments as one
-//! LZMA stream, and `libs.rs` their paths, sizes and hashes in stream order.
-//! `src/frontend/bundled/embed.rs` unpacks the whole stream once, at the first
-//! lib that a run reads. One stream is 0.12 MB. With the comments it was 0.31
-//! MB, and with one stream per lib 0.48 MB: lib.webworker.d.ts repeats much of
-//! lib.dom.d.ts. Native builds embed the libs as they are.
+//! For a wasm target without `noembed`, `libs.bin` has the
+//! `crates/ts_goport/libs/lib.*.d.ts` files without their comments as one pack
+//! of `text_packer.rs`, and `libs.rs` their paths, sizes and hashes in the
+//! order of the pack. `src/frontend/bundled/embed.rs` unpacks the libs up to
+//! the last one that a run reads. The pack is 0.09 MB: lib.webworker.d.ts
+//! repeats much of lib.dom.d.ts, and most of a lib is comments. Native builds
+//! embed the libs as they are.
 
 // As in the crates whose files this script compiles.
 #![allow(clippy::pedantic, clippy::all)]
 
-#[path = "../../src/frontend/bundled/blanks.rs"]
-mod blanks;
 mod catalog_texts;
+#[path = "../../src/packed/model.rs"]
+mod model;
+#[path = "../../src/packed/text.rs"]
+mod text;
+mod text_packer;
 #[path = "../../src/unlzma.rs"]
 mod unlzma;
 
@@ -79,10 +82,9 @@ fn is_wasm() -> bool {
     std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm")
 }
 
-/// Packs the libs into one stream, the webworker libs last: first the size of
-/// each comment (`Comments`), then the texts. embed.rs unpacks all of it at
-/// the first lib that a run reads, so the order does not change what a run
-/// unpacks.
+/// Packs the libs. A run unpacks them up to the last one that it reads. The
+/// first ones are those of the default target without the DOM, then the DOM,
+/// then the libs of the newer targets, and last the webworker libs.
 fn pack_libs() {
     let libs = PathBuf::from(env("CARGO_MANIFEST_DIR")).join("../../libs");
     println!("cargo:rerun-if-changed={}", libs.display());
@@ -92,42 +94,45 @@ fn pack_libs() {
         .filter_map(|name| name.into_string().ok())
         .filter(|name| name.starts_with("lib.") && name.ends_with(".d.ts"))
         .collect();
-    let webworker = |name: &str| {
-        name.starts_with("lib.webworker.") && name != "lib.webworker.importscripts.d.ts"
+    let group = |name: &str| {
+        let is = |start: &str| name["lib.".len()..].starts_with(start);
+        if is("dom") || is("scripthost") || is("webworker.importscripts") {
+            1
+        } else if is("es2026") || is("esnext") {
+            2
+        } else if is("webworker") {
+            3
+        } else {
+            0
+        }
     };
-    names.sort_by(|a, b| (webworker(a), a).cmp(&(webworker(b), b)));
-    let (mut texts, mut originals) = (String::new(), String::new());
-    let mut comments = Comments::default();
+    names.sort_by(|a, b| (group(a), a).cmp(&(group(b), b)));
+    let (mut texts, mut comments) = (String::new(), Vec::new());
+    let mut originals = Vec::new();
     let mut index = String::from("static PACKED_LIBS: &[(&str, usize)] = &[\n");
     let mut hashes = String::from("static LIB_HASHES: &[u128] = &[\n");
     for name in &names {
         let path = libs.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
-        let text = std::fs::read_to_string(path).expect("read a lib");
-        writeln!(index, "    (\"libs/{name}\", {}),", text.len()).expect("write to a String");
-        let hash = xxhash_rust::xxh3::xxh3_128(text.as_bytes());
+        let lib = std::fs::read_to_string(path).expect("read a lib");
+        writeln!(index, "    (\"libs/{name}\", {}),", lib.len()).expect("write to a String");
+        let hash = xxhash_rust::xxh3::xxh3_128(lib.as_bytes());
         writeln!(hashes, "    {hash:#x},").expect("write to a String");
-        comments.take_out(&text, &mut texts);
-        originals.push_str(&text);
+        take_out_comments(&lib, &mut texts, &mut comments);
+        texts.push(text::END.into());
+        originals.push(lib);
     }
-    index.push_str("];\n");
-    let count = comments.lines.len();
-    writeln!(index, "{hashes}];\nconst COMMENTS: usize = {count};").expect("write to a String");
-    let stream = [
-        comments.lines,
-        comments.size_low,
-        comments.size_high,
-        comments.wide,
-        texts.into_bytes(),
-    ]
-    .concat();
-    // Each character is in its place, or a blank is.
-    let mut places = places(&originals);
-    let blanked = blanks::put_blanks(&stream, count);
-    assert_eq!(blanked.len(), originals.len());
-    assert!(self::places(&blanked).all(|place| places.any(|other| other == place)));
-    write_out("libs.lzma", &lzma(&stream));
-    write_out("libs.rs", index.as_bytes());
+    let packed = text_packer::pack_text(&texts, comments, 14);
+    let mut unpacked = text::Texts::new(model::Reader::new(&packed), 14);
+    for lib in originals {
+        // Each character is in its place, or a blank is.
+        let mut places = places(&lib);
+        let blanked = unpacked.next(lib.len());
+        assert_eq!(blanked.len(), lib.len());
+        assert!(self::places(&blanked).all(|place| places.any(|other| other == place)));
+    }
+    write_out("libs.bin", &packed);
+    write_out("libs.rs", format!("{index}];\n{hashes}];\n").as_bytes());
 }
 
 /// The characters of `text` that are not blank, each with its position, its
@@ -143,55 +148,31 @@ fn places(text: &str) -> impl Iterator<Item = (usize, usize, usize, char)> {
         .filter(|place| !place.3.is_whitespace())
 }
 
-/// The comments that are not in the pack, in the order of the texts: for
-/// each one its line breaks, its bytes (low and high byte), and how many
-/// bytes more than UTF-16 units it has. `blanks.rs` puts blanks in its place.
-#[derive(Default)]
-struct Comments {
-    lines: Vec<u8>,
-    size_low: Vec<u8>,
-    size_high: Vec<u8>,
-    wide: Vec<u8>,
-}
-
-impl Comments {
-    /// Appends the lib `text` to `out` with a 1 byte in place of each
-    /// comment that is alone on its lines. The 1 byte also stands for the line
-    /// break after it and the same indentation again.
-    fn take_out(&mut self, text: &str, out: &mut String) {
-        assert!(!text.contains('\u{1}') && !text.contains('\r'));
-        let mut rest = text;
-        while !rest.is_empty() {
-            let indent = rest.len() - rest.trim_start_matches(' ').len();
-            let next_line = format!("\n{}", &rest[..indent]);
-            out.push_str(&rest[..indent]);
-            rest = &rest[indent..];
-            while let Some((comment, after)) = split_comment(rest)
-                && let Some(after) = after.strip_prefix(&next_line)
-            {
-                self.add(comment);
-                out.push('\u{1}');
-                rest = after;
-            }
-            let (line, after) = rest.split_at(rest.find('\n').map_or(rest.len(), |i| i + 1));
-            out.push_str(line);
+/// Appends `lib` to `out` with a `COMMENT` in place of each comment that is
+/// alone on its lines. It also stands for the line break after the comment and
+/// the same indentation again. `comments` gets the two numbers of the comment
+/// (`text::COMMENTS`).
+fn take_out_comments(lib: &str, out: &mut String, comments: &mut Vec<usize>) {
+    assert!(!lib.contains(|c: char| c.is_control() && c != '\n'));
+    let mut rest = lib;
+    while !rest.is_empty() {
+        let indent = rest.len() - rest.trim_start_matches(' ').len();
+        let next_line = format!("\n{}", &rest[..indent]);
+        out.push_str(&rest[..indent]);
+        rest = &rest[indent..];
+        while let Some((comment, after)) = split_comment(rest)
+            && let Some(after) = after.strip_prefix(&next_line)
+        {
+            let lines = comment.matches('\n').count() + 1;
+            let wide = comment.len() - comment.encode_utf16().count();
+            assert!(lines < 32);
+            comments.extend([lines + 32 * wide, comment.len() + 1 - 2 * wide]);
+            out.push(text::COMMENT.into());
             rest = after;
         }
-    }
-
-    fn add(&mut self, comment: &str) {
-        let lines = comment.matches('\n').count();
-        let wide = comment.len() - comment.encode_utf16().count();
-        assert!(lines + 2 * wide <= comment.len());
-        let [low, high] = u16::try_from(comment.len())
-            .expect("a comment is below 64 KB")
-            .to_le_bytes();
-        self.lines
-            .push(u8::try_from(lines).expect("a comment has less than 256 lines"));
-        self.size_low.push(low);
-        self.size_high.push(high);
-        self.wide
-            .push(u8::try_from(wide).expect("a comment has few wide characters"));
+        let (line, after) = rest.split_at(rest.find('\n').map_or(rest.len(), |i| i + 1));
+        out.push_str(line);
+        rest = after;
     }
 }
 
@@ -211,31 +192,67 @@ fn split_comment(text: &str) -> Option<(&str, &str)> {
 
 /// Packs the message texts of the generated catalogs (`catalog_texts`), at most
 /// 256 in each pack: a run that prints one message, such as `--version`, then
-/// unpacks 17 KB and not 154 KB (0.5 ms). The parts add 7 KB to the packs. LZMA
-/// loses more, and a wasm build is about size, so it has one pack.
+/// unpacks 17 KB and not 154 KB (0.5 ms). The parts add 7 KB to the packs.
+///
+/// A wasm build has them in one pack, as texts of 64 messages. A run unpacks
+/// them up to the last one that it reads.
 fn pack_diagnostic_texts() {
-    let mut arrays = String::new();
-    for (name, catalog) in [
+    let per_text = if is_wasm() { 64 } else { 256 };
+    let catalogs = [
         ("TYPESCRIPT_TEXTS", "catalog.rs"),
         ("EFFECT_TEXTS", "effect_catalog.rs"),
-    ] {
+    ];
+    let catalogs = catalogs.map(|(name, catalog)| {
         let source = read_source(&format!("diagnostics/{catalog}"));
         let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
-        let texts = catalog_texts::catalog_texts(&source);
-        let texts: Vec<&str> = texts.split_inclusive('\0').collect();
-        let packs = if is_wasm() {
-            1
-        } else {
-            texts.len().div_ceil(256)
-        };
-        // `Catalog::text` divides the texts in the same way.
-        let packs = texts.chunks(texts.len().div_ceil(packs));
-        arrays += &format!("static {name}: [TextPack; {}] = [\n", packs.len());
-        for (i, texts) in packs.enumerate() {
-            write_out(&format!("{name}_{i}.bin"), &pack(texts.concat().as_bytes()));
-            arrays += &format!(
-                "    TextPack::new(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}_{i}.bin\"))),\n"
-            );
+        (name, catalog_texts::catalog_texts(&source))
+    });
+    let texts = catalogs
+        .iter()
+        .flat_map(|(_, texts)| texts.chunks(per_text));
+    let texts: Vec<&[(u32, String)]> = texts.collect();
+    let joined = |i: usize| -> String {
+        let texts = texts[i].iter();
+        texts.map(|(_, text)| format!("{text}\u{1f}")).collect()
+    };
+
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    if is_wasm() {
+        // `--version`, the last line of a run with errors, and some frequent
+        // errors. Then the other messages of the command line.
+        const FIRST: [u32; 9] = [6029, 6217, 2322, 2304, 2554, 2741, 7006, 1005, 18048];
+        order.sort_by_key(|&i| {
+            let has = |code| texts[i].iter().any(|text| text.0 == code);
+            let first = FIRST.into_iter().position(has);
+            (first.unwrap_or(FIRST.len()), texts[i][0].0 / 1000 != 6)
+        });
+        let mut messages = String::new();
+        for &i in &order {
+            messages += &joined(i);
+            messages.push(text::END.into());
+        }
+        let packed = text_packer::pack_text(&messages, Vec::new(), 12);
+        let mut unpacked = text::Texts::new(model::Reader::new(&packed), 12);
+        for &i in &order {
+            assert_eq!(unpacked.next(0), joined(i));
+        }
+        write_out("messages.bin", &packed);
+    }
+
+    let mut arrays = format!("const TEXTS_PER_PACK: usize = {per_text};\n");
+    let mut next = 0..;
+    for (name, texts) in &catalogs {
+        let packs = texts.chunks(per_text).len();
+        arrays += &format!("static {name}: [TextPack; {packs}] = [\n");
+        for i in next.by_ref().take(packs) {
+            let pack = if is_wasm() {
+                let place = order.iter().position(|&other| other == i);
+                place.expect("each text has a place").to_string()
+            } else {
+                write_out(&format!("messages_{i}.bin"), &pack(joined(i).as_bytes()));
+                format!("include_bytes!(concat!(env!(\"OUT_DIR\"), \"/messages_{i}.bin\"))")
+            };
+            arrays += &format!("    TextPack::new({pack}),\n");
         }
         arrays += "];\n";
     }

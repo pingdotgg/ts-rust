@@ -5,7 +5,7 @@
 mod catalog;
 mod effect_catalog;
 
-use crate::packed::unpack;
+use crate::packed::{PackedMessages, unpack_messages};
 use goport_cell::once::OnceLock;
 use std::{
     error::Error,
@@ -371,28 +371,28 @@ impl Error for FormatError {}
 struct Catalog {
     /// Sorted by code.
     messages: &'static [Message],
-    /// The texts in the order of `messages`: each pack has the same number of
-    /// texts, but the last one can have less.
+    /// The texts in the order of `messages`, `TEXTS_PER_PACK` in each pack.
     packs: &'static [TextPack],
     /// The keys, each made on its first read.
     keys: OnceLock<Vec<OnceLock<String>>>,
 }
 
-/// The texts of some messages, each ended by NUL, as
+/// The texts of some messages, each ended by U+001F, as
 /// `parts/goport_util/build.rs` packed them.
 struct TextPack {
-    packed: &'static [u8],
+    packed: PackedMessages,
     texts: OnceLock<Vec<&'static str>>,
 }
 
-// `TYPESCRIPT_TEXTS` and `EFFECT_TEXTS`, the packs of the two catalogs.
+// `TYPESCRIPT_TEXTS` and `EFFECT_TEXTS`, the packs of the two catalogs, and
+// `TEXTS_PER_PACK`.
 include!(concat!(env!("OUT_DIR"), "/diagnostic_texts.rs"));
 
 static TYPESCRIPT: Catalog = Catalog::new(&CATALOG, &TYPESCRIPT_TEXTS);
 static EFFECT: Catalog = Catalog::new(&EFFECT_CATALOG, &EFFECT_TEXTS);
 
 impl TextPack {
-    const fn new(packed: &'static [u8]) -> Self {
+    const fn new(packed: PackedMessages) -> Self {
         Self {
             packed,
             texts: OnceLock::new(),
@@ -401,8 +401,8 @@ impl TextPack {
 
     fn text(&self, index: usize) -> &'static str {
         self.texts.get_or_init(|| {
-            let texts: &'static str = unpack(self.packed).leak();
-            texts.split_terminator('\0').collect()
+            let texts = unpack_messages(self.packed);
+            texts.split_terminator('\u{1f}').collect()
         })[index]
     }
 }
@@ -432,8 +432,7 @@ impl Catalog {
     }
 
     fn text(&self, index: usize) -> &'static str {
-        let texts_per_pack = self.messages.len().div_ceil(self.packs.len());
-        self.packs[index / texts_per_pack].text(index % texts_per_pack)
+        self.packs[index / TEXTS_PER_PACK].text(index % TEXTS_PER_PACK)
     }
 
     fn key(&'static self, index: usize) -> &'static str {
