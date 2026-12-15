@@ -1451,9 +1451,8 @@ impl Checker {
         if self.get(slot) == NodeCheckFlags::NONE {
             self.set_unfinished(slot, NodeCheckFlags::CONTEXT_CHECKED);
             self.assign_contextual_types(node, contextual_signature, check_mode);
-            let _ = self.set(slot, NodeCheckFlags::CONTEXT_CHECKED);
         }
-        self.end(frame);
+        let _ = self.finish(frame, slot, NodeCheckFlags::CONTEXT_CHECKED);
     }
 
     /// The part of Go `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`
