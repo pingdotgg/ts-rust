@@ -388,8 +388,9 @@ impl Checker {
     #[cold]
     fn come_late(&self, node: Node) {
         // The job checks each type node where it is. Others leave the ones of
-        // another file to its job (`check_source_element`).
-        if !is_type_node(node) {
+        // another file to its job (`check_source_element`). A job that was
+        // stopped has not come to all its nodes.
+        if !is_type_node(node) && !self.is_canceled() {
             debug_assert!(false, "a node came after the end of its file");
             self.stop_workers("a node came after the end of its file");
         }
