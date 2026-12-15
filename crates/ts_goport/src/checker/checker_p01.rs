@@ -888,9 +888,6 @@ pub struct Checker {
     /// By the specifier node: the last `location`, its module symbol and the
     /// `merge_version` then (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FlatMap<(u32, TypeId), IndexInfoId>,
@@ -1194,6 +1191,7 @@ pub struct Checker {
     /// The index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
+    pub managed_memo: crate::checker::managed_memo::ManagedMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1370,7 +1368,6 @@ impl Checker {
             assignment_reduced_types: Default::default(),
             discriminated_contextual_types: Default::default(),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
             instantiation_expression_types: Default::default(),
@@ -1621,6 +1618,7 @@ impl Checker {
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
+            managed_memo: Default::default(),
             merge_version: 0,
             merges_at_start: u64::MAX,
             weak_bits_off: false,

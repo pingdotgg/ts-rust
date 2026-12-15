@@ -152,7 +152,8 @@ fn main() -> MainResult {
 /// memory. With 4 KiB pages that unmap takes about 50 ms for effect (1.3 GB);
 /// with huge pages it takes about 4 ms, less than a second process costs
 /// (about 1 ms on query check). So by default the worker runs only when
-/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false).
+/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false), and
+/// when something reaps the worker (`orphans_are_reaped`).
 /// `GOPORT_LAUNCH=0` never starts a worker and `GOPORT_LAUNCH=1` always
 /// does. None when this process runs the work: it is a worker, no worker is
 /// wanted, `--lsp`, `--api` or watch mode (`long_running`: they end on
@@ -171,7 +172,7 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let wanted = match std::env::var_os("GOPORT_LAUNCH") {
         Some(v) if v == "0" => false,
         Some(v) if v == "1" => true,
-        _ => !huge_pages,
+        _ => !huge_pages && ts_goport::alloc::orphans_are_reaped(),
     };
     if !wanted || worker().is_some() || long_running() {
         return None;
@@ -697,7 +698,7 @@ fn drop_go_signals() {
 /// limit goes up to one below the hard limit
 /// (`gostd::rlimit::raise_open_file_limit`), and fd 1 is checked for
 /// `O_NONBLOCK`, as Go `os.NewFile` does at start (`stdio::init`).
-/// Not Go: `set_data_limit_to_commit_limit`.
+/// Not Go: `set_data_limit_to_commit_limit` and `fit_stacks_to_memory`.
 /// Returns the thrown signals and SIGHUP, for which the main thread waits
 /// on a pipe (`wait_go_signals`). Go throws in the signal handler, with no
 /// thread. None when they cannot be registered.
@@ -709,6 +710,13 @@ fn go_runtime_start() -> Option<GoSignals> {
     #[cfg(target_os = "linux")]
     {
         set_data_limit_to_commit_limit();
+        fit_stacks_to_memory();
+        if ts_goport::gostd::stack::memory_limit().is_some() {
+            // `tsc -b` checks some programs at the same time, and the threads
+            // of their emit pools take most of the limit. Without a pool, the
+            // checkers write the files.
+            ts_goport::program::set_emit_threads(Some(0));
+        }
         drop_go_signals();
         let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
         let hup = (!hup_ignored()).then_some(signal_hook::consts::SIGHUP);
@@ -747,6 +755,35 @@ fn set_data_limit_to_commit_limit() {
     {
         let current = Some(bytes);
         let _ = setrlimit(Resource::Data, Rlimit { current, ..limit });
+    }
+}
+
+/// Linux refuses one mapping that is larger than all memory of the machine
+/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
+/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
+/// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
+/// 15,000 calls in each other. The data limit tells `gostd::stack`, which
+/// reads it once, so the old limit then comes back.
+/// PORT: not in Go (`set_data_limit_to_commit_limit`).
+#[cfg(target_os = "linux")]
+fn fit_stacks_to_memory() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let mut size = 2 << 30;
+    if ts_goport::alloc::can_map(size) {
+        return;
+    }
+    while size > 64 << 20 && !ts_goport::alloc::can_map(size) {
+        size /= 2;
+    }
+    let old = getrlimit(Resource::Data);
+    // A stack gets 1/64 of the limit.
+    let limit = size as u64 * 8;
+    if old.current.is_none_or(|old| limit < old) {
+        let current = Some(limit);
+        let maximum = old.maximum;
+        let _ = setrlimit(Resource::Data, Rlimit { current, maximum });
+        ts_goport::gostd::stack::max_stack_size();
+        let _ = setrlimit(Resource::Data, old);
     }
 }
 
