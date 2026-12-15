@@ -155,12 +155,24 @@ impl Checker {
     ) -> TypeId {
         let managed_sym = self.get_jsx_library_managed_attributes(ns);
         if managed_sym.is_some() {
-            let ctor_type = self.get_static_type_of_referenced_jsx_constructor(context);
-            let result = self.instantiate_alias_or_interface_with_defaults(
-                managed_sym,
-                &[ctor_type, attributes_type],
-                is_in_js_file(context),
-            );
+            let in_java_script = is_in_js_file(context);
+            let evaluate = |c: &mut Self| {
+                let ctor_type = c.get_static_type_of_referenced_jsx_constructor(context);
+                c.instantiate_alias_or_interface_with_defaults(
+                    managed_sym,
+                    &[ctor_type, attributes_type],
+                    in_java_script,
+                )
+            };
+            // PERF: see `managed_memo.rs`.
+            let result = if is_jsx_opening_fragment(context)
+                || !is_jsx_intrinsic_tag_name(context.tag_name())
+            {
+                evaluate(self)
+            } else {
+                let tag = self.get_intrinsic_attributes_type_from_jsx_opening_like_element(context);
+                self.managed_attributes((ns, tag, attributes_type, in_java_script), evaluate)
+            };
             if result.is_some() {
                 return result;
             }

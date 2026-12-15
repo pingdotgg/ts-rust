@@ -872,6 +872,10 @@ impl Checker {
                 );
                 rb.relation_count -= 1;
             }
+        } else if rb.maybe_keys.len() > maybe_start + 1 {
+            // The pairs below this one are not kept. The next comparison of
+            // one of them can find another state.
+            self.infer_memo.unsettled += 1;
         }
         // PORT: perf. The set deletes happen here, in one step when the
         // stack becomes small (see `Relater::truncate_maybe_keys`).

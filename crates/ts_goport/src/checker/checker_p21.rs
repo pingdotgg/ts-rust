@@ -407,11 +407,11 @@ impl Checker {
                 for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
                     // PERF: most names of an intersection are in the table of
                     // one constituent. That property is the property of the
-                    // intersection, and a later lookup finds it again. So the
-                    // property cache gets it only when a table can still
-                    // change, or when a lookup with the `Object` and
-                    // `Function` members would find more
-                    // (`get_type_of_property_in_type`).
+                    // intersection. Go keeps it in the property caches. Here
+                    // they get it only when a later lookup could give another
+                    // answer: a table can still change, or the name can be a
+                    // member of `Object` or `Function`, which a lookup without
+                    // `skip_object_function_property_augment` adds.
                     if has_tables
                         && !types
                             .into_iter()

@@ -75,6 +75,11 @@ pub struct InferMemo {
     pub steps: u32,
     /// Moves when a value is read that can still change.
     pub unsettled: u32,
+    /// The same for the cache of an active mapper, and for an inference
+    /// context from `first_own_context` on: the values that an evaluation of
+    /// `managed_attributes` made itself.
+    pub own_reads: u32,
+    pub first_own_context: u32,
     /// A checked expression can read and write any state.
     pub checked_expressions: u32,
     /// The open calls that show a part of their result before their end.

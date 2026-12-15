@@ -1793,7 +1793,7 @@ impl Checker {
             };
             if let Some(&cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                self.infer_memo.own_reads += 1;
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));

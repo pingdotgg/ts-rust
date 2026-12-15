@@ -131,6 +131,7 @@ impl Checker {
             + self.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
             + u64::from(self.infer_memo.unsettled)
+            + u64::from(self.infer_memo.own_reads)
             + self.const_type_variable_memo.mark
     }
 

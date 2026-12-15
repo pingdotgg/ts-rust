@@ -434,7 +434,11 @@ impl Checker {
             if t == inference.type_parameter {
                 let fix = fixing && !inference.is_fixed;
                 // The inferred type can change until the inference is fixed.
-                self.infer_memo.unsettled += 1;
+                if n.0 < self.infer_memo.first_own_context {
+                    self.infer_memo.unsettled += 1;
+                } else {
+                    self.infer_memo.own_reads += 1;
+                }
                 if fix {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.

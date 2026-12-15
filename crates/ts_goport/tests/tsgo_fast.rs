@@ -336,3 +336,39 @@ fn lookups_give_the_output_of_go_in_each_mode() {
         fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// Go evaluates `LibraryManagedAttributes` again for each `<div>`. Here a
+/// later evaluation only adds its counts (`checker/managed_memo.rs`).
+const ELEMENTS: &str = "interface Array<T> { length: number }
+interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {}
+interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}
+declare namespace JSX {
+  interface Element { e: 1 }
+  interface IntrinsicElements { div: { a?: (p: number) => void } }
+  type LibraryManagedAttributes<C, P> =
+    C extends { memo: infer M } ? M : C extends new (p: infer Q) => infer R ? P & { r?: R } : never;
+}
+const list = [<div />, <div a={p => p} />, <div a={p => p} />, <div a={p => p.toFixed} />];
+";
+
+/// The counts of `ELEMENTS` are those of Go.
+#[test]
+fn elements_add_the_counts_of_go() {
+    let dir = scratch("elements", &[("a.tsx".into(), ELEMENTS.into())]);
+    let args =
+        "a.tsx --noEmit --noLib --jsx preserve --strict --singleThreaded --extendedDiagnostics";
+    let text = stdout(&tsgo(&dir, &args.split(' ').collect::<Vec<_>>(), &[]));
+    let counts: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| ["Symbols", "Types", "Instantiations"].contains(name))
+        .map(|(name, count)| (name, count.trim()))
+        .collect();
+    let go = [
+        ("Symbols", "78"),
+        ("Types", "126"),
+        ("Instantiations", "106"),
+    ];
+    assert_eq!(counts, go, "{text}");
+    fs::remove_dir_all(&dir).unwrap();
+}
