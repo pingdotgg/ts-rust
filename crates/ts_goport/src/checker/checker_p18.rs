@@ -1200,7 +1200,21 @@ impl Checker {
         }
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        let resolved_type = self.instantiate_type(t, mapper);
+        // Fast mode: Go's `instantiateSymbol` keeps a symbol when its type is
+        // known and has no type variable. The checker of the file knows it,
+        // so another checker keeps the type here. It can have an alias with a
+        // type variable: `A<T>` of `type A<T> = 1`.
+        let declaration = target.value_declaration();
+        let is_kept = t.alias().is_some()
+            && declaration.is_some()
+            && self.is_foreign_file_node(declaration)
+            && !self.could_contain_type_variables(t)
+            && !crate::program::skip_type_checking(get_source_file_of_node(declaration), false);
+        let resolved_type = if is_kept {
+            t
+        } else {
+            self.instantiate_type(t, mapper)
+        };
         links.set_resolved_type(resolved_type);
         resolved_type
     }
