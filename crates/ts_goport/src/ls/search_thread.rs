@@ -26,9 +26,10 @@
 use crate::ls::prelude::*;
 
 use crate::frontend::json_ext::AnyValue;
+use crate::gostd::chan;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// A search thread drops its checker after this long with no job.
@@ -167,7 +168,7 @@ pub enum ToDispatch {
     Query {
         item: usize,
         query: HostQuery,
-        reply: mpsc::Sender<HostAnswer>,
+        reply: chan::Sender<HostAnswer>,
     },
     Done {
         item: usize,
@@ -185,7 +186,7 @@ type Job = Box<dyn FnOnce(&Rc<SearchView>) + Send>;
 /// thread stopped), it sends a panic, so that the dispatch thread never waits
 /// for it forever.
 struct JobReply {
-    sender: Option<mpsc::Sender<ToDispatch>>,
+    sender: Option<chan::Sender<ToDispatch>>,
     item: usize,
 }
 
@@ -219,7 +220,7 @@ impl Drop for JobReply {
 
 thread_local! {
     /// The job queue of each search thread, by program (`ProgramView::identity`).
-    static SEARCH_THREADS: RefCell<FxHashMap<usize, mpsc::Sender<Job>>> =
+    static SEARCH_THREADS: RefCell<FxHashMap<usize, chan::Sender<Job>>> =
         RefCell::new(FxHashMap::default());
 }
 
@@ -231,7 +232,7 @@ pub fn start_search(
     item: usize,
     search: SearchItem,
     to_resp: OnSearchThread,
-    sender: mpsc::Sender<ToDispatch>,
+    sender: chan::Sender<ToDispatch>,
 ) {
     let job = SearchJob {
         item: search,
@@ -243,7 +244,7 @@ pub fn start_search(
     };
     let query_sender = sender.clone();
     let query: QueryFn = Box::new(move |query: HostQuery| -> HostAnswer {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = chan::channel();
         if query_sender
             .send(ToDispatch::Query { item, query, reply })
             .is_err()
@@ -271,7 +272,7 @@ pub fn start_search(
         let jobs = threads
             .entry(program.identity())
             .or_insert_with(|| spawn_search_thread(program));
-        if let Err(mpsc::SendError(task)) = jobs.send(task) {
+        if let Err(chan::SendError(task)) = jobs.send(task) {
             // The thread stopped outside a job; start a new one.
             let new_jobs = spawn_search_thread(program);
             new_jobs.send(task).expect("a new search thread takes jobs");
@@ -337,7 +338,7 @@ pub fn answer_query(ls: &LanguageService, query: HostQuery) -> HostAnswer {
 }
 
 /// Starts the search thread of `program` and returns its job queue.
-fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
+fn spawn_search_thread(program: &compiler::NewProgram) -> chan::Sender<Job> {
     // Go binds every file before it makes a checker (`BindSourceFiles`).
     // Bind here, so that the seed holds what binding made on this thread.
     ls_program::bind_source_files(program);
@@ -346,7 +347,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
         let _program = ls_program::enter(program);
         crate::program::WorkerSeed::take()
     };
-    let (jobs, receiver) = mpsc::channel::<Job>();
+    let (jobs, receiver) = chan::channel::<Job>();
     crate::core::GoThread::new()
         .name("ls-search".to_string())
         .stack_size(crate::gostd::stack::max_stack_size())
@@ -361,7 +362,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
 fn search_thread_main(
     seed: crate::program::WorkerSeed,
     data: Arc<SearchProgramData>,
-    jobs: mpsc::Receiver<Job>,
+    jobs: chan::Receiver<Job>,
 ) {
     seed.install();
     let _program = ls_program::enter_version(data.version);
@@ -370,11 +371,11 @@ fn search_thread_main(
         let job = if view.has_checker() {
             match jobs.recv_timeout(CHECKER_IDLE_TIMEOUT) {
                 Ok(job) => job,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(chan::RecvTimeoutError::Timeout) => {
                     view.drop_checker();
                     continue;
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(chan::RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match jobs.recv() {

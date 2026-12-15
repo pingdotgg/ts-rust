@@ -801,9 +801,9 @@ fn free_in_background(garbage: Box<dyn Send>) {
         drop(garbage);
         return;
     }
-    static QUEUE: OnceLock<Option<std::sync::mpsc::Sender<Box<dyn Send>>>> = OnceLock::new();
+    static QUEUE: OnceLock<Option<crate::gostd::chan::Sender<Box<dyn Send>>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Box<dyn Send>>();
+        let (send, receive) = crate::gostd::chan::channel::<Box<dyn Send>>();
         std::thread::Builder::new()
             .name("goport-free-versions".to_string())
             .spawn(move || receive.into_iter().for_each(drop))

@@ -44,13 +44,13 @@ use crate::frontend::compiler;
 use crate::frontend::json_ext::AnyValue;
 use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tspath;
+use crate::gostd::chan;
 use crate::gostd::{Context, GoError};
 use crate::ls::search_thread;
 use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasLocation, HasLocations, HasTextDocumentPosition, HasTextDocumentURI};
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::sync::mpsc;
 
 // Go: ls/crossproject.go:17 Project
 // PORT: Go `GetProgram()` is nil for a project without a program (a
@@ -593,7 +593,7 @@ impl<'a> CrossProjectState<'a> {
     // threads at once (Go: GOMAXPROCS).
     fn run_and_wait(&self) {
         let limit = search_thread::max_in_flight();
-        let (sender, receiver) = mpsc::channel::<search_thread::ToDispatch>();
+        let (sender, receiver) = chan::channel::<search_thread::ToDispatch>();
         let mut window: VecDeque<Slot<'a>> = VecDeque::new();
         let mut next_number = 0usize;
         let mut in_flight = 0usize;
@@ -687,7 +687,7 @@ impl<'a> CrossProjectState<'a> {
         &self,
         number: usize,
         item: &ProjectAndTextDocumentPosition<'a>,
-        sender: &mpsc::Sender<search_thread::ToDispatch>,
+        sender: &chan::Sender<search_thread::ToDispatch>,
     ) -> SlotState<'a> {
         if self.ctx.err().is_some() {
             return SlotState::Done {

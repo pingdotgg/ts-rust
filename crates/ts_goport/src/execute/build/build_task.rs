@@ -434,10 +434,10 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
         return;
     }
     type Garbage = Box<dyn Send>;
-    static QUEUE: std::sync::OnceLock<Option<Mutex<std::sync::mpsc::Sender<Garbage>>>> =
+    static QUEUE: std::sync::OnceLock<Option<Mutex<crate::gostd::chan::Sender<Garbage>>>> =
         std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Garbage>();
+        let (send, receive) = crate::gostd::chan::channel::<Garbage>();
         std::thread::Builder::new()
             .name("goport-free".to_string())
             .spawn(move || {

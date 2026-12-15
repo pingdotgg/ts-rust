@@ -1662,7 +1662,7 @@ impl FileMaps {
             walk(&mut sink);
             return sink.maps;
         }
-        let (send, receive) = std::sync::mpsc::channel::<Vec<FileMapEntry>>();
+        let (send, receive) = crate::gostd::chan::channel::<Vec<FileMapEntry>>();
         std::thread::scope(|scope| {
             let Some(maps) = crate::program::helper_thread(scope, "goport-collect", move || {
                 let mut maps = FileMaps::default();
@@ -1692,7 +1692,7 @@ impl FileMaps {
 struct FileMapSink {
     maps: FileMaps,
     batch: Vec<FileMapEntry>,
-    send: Option<std::sync::mpsc::Sender<Vec<FileMapEntry>>>,
+    send: Option<crate::gostd::chan::Sender<Vec<FileMapEntry>>>,
 }
 
 impl FileMapSink {

@@ -109,6 +109,7 @@ use crate::frontend::json::UnmarshalerFrom;
 use crate::frontend::json_ext::{self, AnyType, AnyValue};
 use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
+use crate::gostd::chan::{Receiver, SyncSender, sync_channel};
 use crate::gostd::context::{self, CancelCauseFunc, CancelFunc};
 use crate::gostd::errors;
 use crate::ipc;
@@ -124,7 +125,6 @@ use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

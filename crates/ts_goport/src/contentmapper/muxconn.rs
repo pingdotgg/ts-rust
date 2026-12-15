@@ -14,6 +14,7 @@
 
 use crate::core::{go_after_recover, go_recover, go_wait_group_goroutine};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
+use crate::gostd::chan::{self, RecvTimeoutError, SyncSender};
 use crate::gostd::{Context, GoError, context, errors};
 use crate::ipc::{self, ERR_CONN_CLOSED, Message};
 use crate::jsonrpc;
@@ -21,7 +22,6 @@ use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -322,7 +322,7 @@ impl ipc::Conn for MuxConn {
             self.seq.fetch_add(1, Ordering::Relaxed) + 1
         ));
         // Register the response channel before the request is sent.
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = chan::sync_channel(1);
         {
             let mut calls = lock(&self.calls);
             if let Some(err) = &calls.terminal {
@@ -574,8 +574,8 @@ mod tests {
         want: &GoError,
     ) {
         let (conn, server) = connect();
-        let (read, request_read) = mpsc::channel();
-        let (late, answer_late) = mpsc::channel::<()>();
+        let (read, request_read) = chan::channel();
+        let (late, answer_late) = chan::channel::<()>();
         let peer = std::thread::spawn(move || {
             let first = read_framed(&server);
             read.send(()).unwrap();

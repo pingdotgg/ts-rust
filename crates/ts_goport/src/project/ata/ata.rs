@@ -28,6 +28,7 @@ use crate::frontend::core_ext::TypeAcquisition;
 use crate::frontend::json::{self, UnmarshalerFrom};
 use crate::frontend::json_ext::LspAny;
 use crate::frontend::{module, semver, tspath, vfs};
+use crate::gostd::chan::{Receiver, SyncSender, TrySendError};
 use crate::gostd::{self, Context, GoError};
 use crate::project::logging::{self, Logger as _};
 use goport_util::json_struct;
@@ -37,7 +38,6 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::task::{Poll, Waker};
 
 // Go: project/ata/ata.go:21 TypingsInfo
@@ -204,7 +204,9 @@ pub fn new_typings_installer(
         missing_typings_set: RefCell::new(FxHashMap::default()),
         types_registry: RefCell::new(FxHashMap::default()),
         install_run_count: Cell::new(0),
-        concurrency_semaphore: std::sync::mpsc::sync_channel::<()>(options.throttle_limit as usize),
+        concurrency_semaphore: crate::gostd::chan::sync_channel::<()>(
+            options.throttle_limit as usize,
+        ),
         semaphore_waiters: SemaphoreWaiters::default(),
     })
 }
@@ -556,7 +558,7 @@ impl TypingsInstaller {
         };
         // The result, and the waker of the request while it waits.
         let state: Rc<RefCell<(Option<NpmResult>, Option<Waker>)>> = Rc::default();
-        let (tx, rx) = std::sync::mpsc::channel::<NpmResult>();
+        let (tx, rx) = crate::gostd::chan::channel::<NpmResult>();
         let post = {
             let state = state.clone();
             gostd::local::post_later(Box::new(move || {
