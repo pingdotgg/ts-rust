@@ -61,7 +61,7 @@ impl Checker {
             }
             n >= max_depth
         };
-        let start = |t: TypeId| t.id() != 0 && t.id() <= self.start_type_count;
+        let start = |t: TypeId| self.start_number(t).is_some();
         let by_id = count(&|t, last| t.bits() > last.bits());
         let by_height = count(&|t, last| self.type_height(t) >= self.type_height(last));
         let by_higher = count(&|t, last| self.type_height(t) > self.type_height(last));
@@ -201,7 +201,7 @@ impl Checker {
                 .count();
             let from = if same || from < 60 { 0 } else { from - 40 };
             let (ta, tb) = (self.log_part(a, &ta, from), self.log_part(b, &tb, from));
-            let start = |t: TypeId| t.id() != 0 && t.id() <= self.start_type_count;
+            let start = |t: TypeId| self.start_number(t).is_some();
             let _ = writeln!(
                 out,
                 "PAIR {} {} n={n} {} {:?} | {ta} | {tb} @{file}",

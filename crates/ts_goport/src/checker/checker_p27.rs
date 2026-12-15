@@ -1398,8 +1398,10 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        if !self.shared_rules.heights || self.start_type_count == 0 {
-            t.set_id(self.type_count);
+        if !self.shared_rules.heights {
+            t.set_number(self.type_count);
+        } else if self.start_type_count == 0 {
+            t.set_number(TypeId::IS_HEIGHT | self.type_count);
         }
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(

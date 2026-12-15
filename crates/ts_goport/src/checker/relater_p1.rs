@@ -1990,9 +1990,9 @@ impl Checker {
     /// PERF: made at the first question, because few types get one.
     #[inline(always)]
     pub(crate) fn type_height(&self, t: TypeId) -> u32 {
-        let height = t.id();
-        if height != 0 {
-            return height;
+        let number = t.number();
+        if number != 0 {
+            return number;
         }
         self.make_type_height(t)
     }
@@ -2000,9 +2000,9 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn make_type_height(&self, t: TypeId) -> u32 {
-        let mut highest = self.start_type_count;
+        let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
         self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
-        t.set_id(highest + 1);
+        t.set_number(highest + 1);
         highest + 1
     }
 

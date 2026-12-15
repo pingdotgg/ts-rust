@@ -2517,7 +2517,7 @@ mod tests {
         (1..=count)
             .map(|id| {
                 let t = TypeId::alloc(heap);
-                t.set_id(id);
+                t.set_number(id);
                 t
             })
             .collect()

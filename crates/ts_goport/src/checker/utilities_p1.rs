@@ -1096,13 +1096,7 @@ impl Checker {
     fn compare_type_structure(&self, t1: TypeId, t2: TypeId) -> i32 {
         // Each run makes the types of the start in Go's order, before all
         // others.
-        let start = |t: TypeId| {
-            if t.id() != 0 && t.id() <= self.start_type_count || self.start_type_count == 0 {
-                t.id()
-            } else {
-                u32::MAX
-            }
-        };
+        let start = |t: TypeId| self.start_number(t).unwrap_or(u32::MAX);
         let mut c = start(t1).cmp(&start(t2)) as i32;
         if c == 0 && self.shared_rules.type_order {
             c = self.compare_given_parts(t1, t2);
@@ -1113,6 +1107,13 @@ impl Checker {
         }
         let place = |t: TypeId| self.shared_rules.place(t.bits());
         place(t1).cmp(&place(t2)) as i32
+    }
+
+    /// The number of `t` if the start of the checker made it.
+    pub(crate) fn start_number(&self, t: TypeId) -> Option<u32> {
+        let number = t.number() & !TypeId::IS_HEIGHT;
+        let is_start = number != 0 && number <= self.start_type_count;
+        (is_start || self.start_type_count == 0).then_some(number)
     }
 
     /// The parts of two types that their constructors set and that Go
