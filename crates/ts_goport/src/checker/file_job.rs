@@ -135,6 +135,7 @@ impl Checker {
         self.union_calls = Default::default();
         self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
+        self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
         self.settled_callees = Default::default();
         self.settled_property_types = Default::default();
