@@ -28,8 +28,8 @@ use crate::frontend::json::{
 };
 use crate::frontend::json_ext::{
     AnyValue, ErrorPos, IsZero, JsonValue, LspAny, SemanticError, go_type_name, marshal_field,
-    marshal_field_omitzero, marshal_opt_field, unmarshal_root, unmarshal_struct_fields,
-    wrap_method_error, write_object_end, write_object_start,
+    marshal_field_omitzero, marshal_opt_field, unmarshal_struct_fields, wrap_method_error,
+    write_object_end, write_object_start,
 };
 use crate::frontend::tspath;
 use crate::gostd::{GoError, errors, strconv};

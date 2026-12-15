@@ -17,7 +17,6 @@ use crate::ls::prelude::*;
 //   parameter is `&ExportInfo`.
 
 use crate::flags_macros::go_enum;
-use crate::frontend::tspath;
 use crate::gostd::Context;
 use std::rc::Weak;
 

@@ -218,20 +218,6 @@ impl ScriptElementKindModifier {
     }
 }
 
-// Go: ls/lsutil/symbol_display.go:149 FileExtensionKindModifiers
-pub const FILE_EXTENSION_KIND_MODIFIERS: ScriptElementKindModifier = ScriptElementKindModifier::DTS
-    .union(ScriptElementKindModifier::TS)
-    .union(ScriptElementKindModifier::TSX)
-    .union(ScriptElementKindModifier::JS)
-    .union(ScriptElementKindModifier::JSX)
-    .union(ScriptElementKindModifier::JSON)
-    .union(ScriptElementKindModifier::DMTS)
-    .union(ScriptElementKindModifier::MTS)
-    .union(ScriptElementKindModifier::MJS)
-    .union(ScriptElementKindModifier::DCTS)
-    .union(ScriptElementKindModifier::CTS)
-    .union(ScriptElementKindModifier::CJS);
-
 // Go: ls/lsutil/symbol_display.go:162 GetSymbolKind
 pub fn get_symbol_kind(
     type_checker: Option<&mut Checker>,

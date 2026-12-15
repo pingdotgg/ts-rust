@@ -6,11 +6,6 @@ use crate::ls::prelude::*;
 
 use crate::astnav;
 use crate::gostd::Context;
-use crate::scanner_util::{
-    GoOffsets, contains_go_string_marker, go_byte_offset, go_string_bytes, go_unit_at,
-    go_unit_before, go_unit_bytes,
-};
-use std::borrow::Cow;
 
 // PORT (whole file):
 // - The types of Go lines 29-473 (`ReferenceEntry`, `SymbolAndEntries`,

@@ -130,18 +130,6 @@ pub fn insert_space_before_type_annotation_option(
     options.insert_space_before_type_annotation
 }
 
-// Go: format/rulecontext.go:94 indentMultiLineObjectLiteralBeginningOnBlankLineOption
-pub fn indent_multi_line_object_literal_beginning_on_blank_line_option(
-    options: &lsutil::FormatCodeSettings,
-) -> Tristate {
-    options.indent_multi_line_object_literal_beginning_on_blank_line
-}
-
-// Go: format/rulecontext.go:98 indentSwitchCaseOption
-pub fn indent_switch_case_option(options: &lsutil::FormatCodeSettings) -> Tristate {
-    options.indent_switch_case
-}
-
 // Go: format/rulecontext.go:102 optionEquals
 // PORT: Go is generic over the option type; the one use is the semicolons
 // option, so this takes that type.
