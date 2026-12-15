@@ -1119,7 +1119,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:16901 getTypeOfSymbol
+    // PERF: most calls end in the test here, which needs no stack frame.
     pub fn get_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
+        if let Some(t) = self.known_type_of_symbol(symbol) {
+            return t;
+        }
+        self.get_type_of_other_symbol(symbol)
+    }
+
+    /// `get_type_of_symbol` when `known_type_of_symbol` does not find the type.
+    #[inline(never)]
+    fn get_type_of_other_symbol(&mut self, symbol: SymbolId) -> TypeId {
         if symbol.is_nil() {
             // Go reads `symbol.CheckFlags` and panics on nil, for example
             // on the target of an instantiated symbol of another checker,
@@ -1128,12 +1138,8 @@ impl Checker {
             crate::core::go_nil_dereference_at(0x4);
         }
         let (check_flags, flags) = (symbol.check_flags(), symbol.flags());
-        // PERF: each branch below starts with this read, and most calls end
-        // here. A symbol of another kind has the error type, also when its
-        // links have a type.
-        const TYPED: SymbolFlags = SymbolFlags(
-            (SymbolFlags::VALUE.0 | SymbolFlags::ALIAS.0) & !SymbolFlags::OBJECT_LITERAL.0,
-        );
+        // PERF: each branch below starts with this read. A symbol of another
+        // kind has the error type, also when its links have a type.
         if flags.intersects(TYPED) {
             let t = self.value_symbol_links(symbol).resolved_type();
             if t.is_some() {

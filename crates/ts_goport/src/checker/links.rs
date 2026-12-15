@@ -231,6 +231,9 @@ const OTHER_REFERENCES: SymbolFlags =
     SymbolFlags(!(SymbolFlags::VARIABLE.0 | SymbolFlags::TYPE_PARAMETER.0));
 /// `Checker::optional_parameter`, a `Tristate`.
 const OPTIONAL_PARAMETER: u32 = 3;
+/// The kinds of symbols that have a type for `Checker::get_type_of_symbol`.
+pub(crate) const TYPED: SymbolFlags =
+    SymbolFlags((SymbolFlags::VALUE.0 | SymbolFlags::ALIAS.0) & !SymbolFlags::OBJECT_LITERAL.0);
 
 /// The number of the last checker. A number is not used again, so the links
 /// of a dead checker stay with their symbols and no other checker reads them.
@@ -482,6 +485,18 @@ impl Checker {
     #[inline]
     pub fn value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
         self.links.value(&self.heap, symbol)
+    }
+
+    /// The type of `symbol` when a short test finds it: the links in the
+    /// symbol are those of this checker, and have the type.
+    #[inline(always)]
+    pub fn known_type_of_symbol(&self, symbol: SymbolId) -> Option<TypeId> {
+        let links = symbol.links();
+        if links.state() ^ self.links.state >= HAS_ID || !symbol.flags().intersects(TYPED) {
+            return None;
+        }
+        let t = links.resolved_type();
+        t.is_some().then_some(t)
     }
 
     /// `value_symbol_links` that gives no id: for a read that Go does not
