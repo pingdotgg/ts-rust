@@ -712,10 +712,7 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        let variances = self.variance_links.get(symbol).variances;
-        // A computation that is still open shows an empty list.
-        self.infer_memo.unsettled += u32::from(!variances.is_nil() && variances.is_empty());
-        if variances.is_nil() {
+        if self.variance_links.get(symbol).variances.is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -850,7 +847,10 @@ impl Checker {
             }
             drop(trace);
         }
-        self.variance_links.get(symbol).variances
+        let variances = self.variance_links.get(symbol).variances;
+        // An open computation can show an empty list.
+        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
