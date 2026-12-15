@@ -1608,6 +1608,42 @@ pub fn is_this_property(node: Node) -> bool {
 }
 
 #[cfg(test)]
+mod merged_declaration_tests {
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+
+    /// What one declaration of a symbol says is not true for the others. Two
+    /// marks of the binder gave a false error in these programs. Go prints
+    /// nothing.
+    #[test]
+    fn a_mark_holds_for_all_declarations_of_a_symbol() {
+        // Only one declaration of `List` is in the exports of the file.
+        let list = r#"interface List { items: number[]; }
+export interface List { [Symbol.iterator](): Iterator<number>; }
+declare const list: List;
+export default list;
+"#;
+        let iterates = r#"import list from "./list";
+for (const x of list) x.toFixed();
+"#;
+        // The `prototype` of a class is static, but it has no declaration.
+        let prototype = r#"declare class C { x: number }
+declare namespace C { type prototype = string }
+declare class D { prototype: any }
+declare const Base: typeof C & D;
+class S extends Base { static m() { return super.prototype; } }
+"#;
+        for a in [iterates, prototype] {
+            let files = [("list.d.ts", list.to_string()), ("a.ts", a.to_string())];
+            let options = r#""strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "noEmit": true"#;
+            let codes: Vec<i32> = with_diagnostics_of_a(&files, options, |_, diagnostics, _| {
+                diagnostics.iter().map(|d| d.code).collect()
+            });
+            assert!(codes.is_empty(), "{codes:?}: {a}");
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod union_sort_tests {
     use super::*;
     use crate::gostd::slices::{binary_search_func, sort_stable_func};

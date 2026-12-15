@@ -18,12 +18,12 @@
 //! `None`; an unchanged fix is the same `Rc`, as Go returns the same
 //! pointer.
 
-use crate::effect::etscore::{ResolvedEffectPluginOptions, TopLevelNamedReexportsMode};
-use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
+use crate::effect::etscore::{EffectPluginOptions, Named, TopLevelNamedReexportsMode};
 use crate::effect::rulerunner::enabled_options;
 use crate::gostd::strings;
 use crate::ls::autoimport::{Export, ExportSyntax, Fix, ModuleID};
 use crate::ls::prelude::*;
+use goport_cell::atom::Atom;
 
 /// Go `func(export *autoimport.Export) (string, modulespecifiers.ResultKind)`:
 /// the direct module specifier of a namespace reexport's target module.
@@ -33,9 +33,9 @@ pub type ResolveTarget = Box<dyn Fn(&Export) -> (String, modulespecifiers::Resul
 // stylePolicy applies auto-import style rewrites based on configured preferences.
 #[derive(Default)]
 struct StylePolicy {
-    namespace_packages: FxHashSet<String>,
-    barrel_packages: FxHashSet<String>,
-    aliases: FxHashMap<String, String>,
+    namespace_packages: Vec<&'static str>,
+    barrel_packages: Vec<&'static str>,
+    aliases: Named<&'static str>,
     follow_reexports: bool,
     resolve_target: Option<ResolveTarget>,
 }
@@ -51,7 +51,7 @@ pub struct FixTransformer {
 // Returns nil if the preferences are empty (no packages configured).
 // PORT: Go nil `resolved` is `None`.
 pub fn new_fix_transformer(
-    resolved: Option<&ResolvedEffectPluginOptions>,
+    resolved: Option<&EffectPluginOptions>,
     resolve_target: Option<ResolveTarget>,
 ) -> Option<FixTransformer> {
     let mut sp = new_style_policy(resolved);
@@ -96,26 +96,20 @@ fn namespace_fix_key(fix: &Fix) -> String {
 // Go: internal/autoimportstyle/stylepolicy.go:71 newStylePolicy
 // newStylePolicy creates a stylePolicy from the given resolved options.
 // Package names are lowercased for case-insensitive matching.
-fn new_style_policy(resolved: Option<&ResolvedEffectPluginOptions>) -> StylePolicy {
+fn new_style_policy(resolved: Option<&EffectPluginOptions>) -> StylePolicy {
     let Some(resolved) = resolved else {
         return StylePolicy::default();
     };
+    let lower = |package: &str| Atom::new(&strings::to_lower(package)).as_str();
+    let packages = |packages: &[&str]| packages.iter().map(|package| lower(package)).collect();
+    let mut aliases = Named::default();
+    for (package, alias) in resolved.import_aliases.entries() {
+        aliases.insert(lower(package), alias);
+    }
     StylePolicy {
-        namespace_packages: resolved
-            .namespace_import_packages
-            .iter()
-            .map(|pkg| strings::to_lower(pkg))
-            .collect(),
-        barrel_packages: resolved
-            .barrel_import_packages
-            .iter()
-            .map(|pkg| strings::to_lower(pkg))
-            .collect(),
-        aliases: resolved
-            .import_aliases
-            .iter()
-            .map(|(pkg, alias)| (strings::to_lower(pkg), alias.clone()))
-            .collect(),
+        namespace_packages: packages(&resolved.namespace_import_packages),
+        barrel_packages: packages(&resolved.barrel_import_packages),
+        aliases,
         follow_reexports: resolved.top_level_named_reexports == TopLevelNamedReexportsMode::Follow,
         resolve_target: None,
     }
@@ -152,8 +146,8 @@ impl StylePolicy {
             return Some(Rc::clone(fix));
         }
         if pkg_name == "effect"
-            && (self.namespace_packages.contains(&pkg_name)
-                || self.barrel_packages.contains(&pkg_name))
+            && (self.namespace_packages.contains(&"effect")
+                || self.barrel_packages.contains(&"effect"))
             && (fix.module_specifier.starts_with("effect/internal/")
                 || fix.module_specifier.contains("/internal/"))
         {
@@ -161,12 +155,12 @@ impl StylePolicy {
         }
 
         // Check namespace-import packages
-        if self.namespace_packages.contains(&pkg_name) {
+        if self.namespace_packages.contains(&&*pkg_name) {
             return self.apply_namespace_rewrite(export, fix);
         }
 
         // Check barrel-import packages
-        if self.barrel_packages.contains(&pkg_name) {
+        if self.barrel_packages.contains(&&*pkg_name) {
             return self.apply_barrel_rewrite(export, fix);
         }
 
@@ -314,7 +308,7 @@ impl StylePolicy {
     // the given package, or the namespace name itself if no alias is configured.
     fn resolve_alias(&self, pkg_name_lower: &str, namespace_name: &str) -> String {
         match self.aliases.get(pkg_name_lower) {
-            Some(alias) => alias.clone(),
+            Some(alias) => alias.to_string(),
             None => namespace_name.to_string(),
         }
     }
@@ -396,6 +390,8 @@ fn infer_namespace_name(module_specifier: &str) -> &str {
 /// The fix transformer of an auto-import view, or None when the program has
 /// no Effect plugin or the plugin sets no namespace or barrel package.
 /// `ls/autoimport/view.rs` `new_view` calls it (Effect-TS/tsgo patch 027).
+// PORT: Go resolves the options for the file, but no override changes one of
+// the 4 options that it reads.
 // PORT: Go registers the factory and `NewView` calls it when it is set. The
 // port calls it directly (no registry), as for the other hooks. The plugin
 // check is `enabled_options`, so a standalone API process without
@@ -406,16 +402,10 @@ pub fn new_view_fix_transformer(
     importing_file: Node,
 ) -> Option<FixTransformer> {
     let effect_config = enabled_options(program.options())?;
-    let resolved_options = resolve_effect_plugin_options_for_source_file(
-        effect_config,
-        source_file_file_name(importing_file),
-        &program.options().config_file_path,
-        program.use_case_sensitive_file_names(),
-    );
     let program = Rc::clone(program);
     let preferences = preferences.clone();
     new_fix_transformer(
-        Some(&resolved_options),
+        Some(effect_config),
         Some(Box::new(move |export: &Export| {
             let mut target_file_name = module_id_file_name(&export.target.module_id);
             if let Some(target_file) = program.get_source_file(&target_file_name) {
@@ -455,18 +445,19 @@ mod tests {
     }
 
     fn options(
-        namespace: &[&str],
-        barrel: &[&str],
-        aliases: &[(&str, &str)],
+        namespace: &[&'static str],
+        barrel: &[&'static str],
+        aliases: &[(&'static str, &'static str)],
         top_level_named_reexports: TopLevelNamedReexportsMode,
-    ) -> ResolvedEffectPluginOptions {
-        ResolvedEffectPluginOptions {
-            namespace_import_packages: namespace.iter().map(|s| s.to_string()).collect(),
-            barrel_import_packages: barrel.iter().map(|s| s.to_string()).collect(),
-            import_aliases: aliases
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
+    ) -> EffectPluginOptions {
+        let mut import_aliases = Named::default();
+        for (package, alias) in aliases {
+            import_aliases.insert(package, *alias);
+        }
+        EffectPluginOptions {
+            namespace_import_packages: namespace.to_vec(),
+            barrel_import_packages: barrel.to_vec(),
+            import_aliases,
             top_level_named_reexports,
             ..Default::default()
         }
@@ -536,10 +527,10 @@ mod tests {
             &[("effect", "Fx")],
             TopLevelNamedReexportsMode::Unset,
         )));
-        assert!(sp.namespace_packages.contains("effect"));
-        assert!(!sp.namespace_packages.contains("Effect"));
-        assert!(sp.barrel_packages.contains("@effect/platform"));
-        assert_eq!(sp.aliases.get("effect").map(String::as_str), Some("Fx"));
+        assert!(sp.namespace_packages.contains(&"effect"));
+        assert!(!sp.namespace_packages.contains(&"Effect"));
+        assert!(sp.barrel_packages.contains(&"@effect/platform"));
+        assert_eq!(sp.aliases.get("effect"), Some("Fx"));
     }
 
     // Go: TestStylePolicyIsEmpty
@@ -548,7 +539,7 @@ mod tests {
     #[test]
     fn style_policy_is_empty() {
         assert!(new_style_policy(None).is_empty());
-        assert!(new_style_policy(Some(&ResolvedEffectPluginOptions::default())).is_empty());
+        assert!(new_style_policy(Some(&EffectPluginOptions::default())).is_empty());
         assert!(!namespace_policy().is_empty());
     }
 
@@ -853,7 +844,7 @@ mod tests {
     // Go: TestNewFixTransformerNilForEmptyPrefs
     #[test]
     fn new_fix_transformer_none_for_empty_prefs() {
-        assert!(new_fix_transformer(Some(&ResolvedEffectPluginOptions::default()), None).is_none());
+        assert!(new_fix_transformer(Some(&EffectPluginOptions::default()), None).is_none());
     }
 
     // Go: TestNewFixTransformerAppliesPolicy

@@ -37,12 +37,7 @@ fn run_context_self_in_classes(
     let is_fully_qualified = context_identifier == accessed_text;
 
     if version == EffectMajorVersion::V3 {
-        if !is_fully_qualified
-            && !ctx.tp.is_node_reference_to_effect_context_module_api(
-                data.accessed_object,
-                member!("Tag"),
-            )
-        {
+        if !is_fully_qualified && !ctx.tp.is_context_api(data.accessed_object, member!("Tag")) {
             return Vec::new();
         }
 
@@ -62,10 +57,9 @@ fn run_context_self_in_classes(
     }
 
     if !is_fully_qualified
-        && !ctx.tp.is_node_reference_to_effect_context_module_api(
-            data.accessed_object,
-            member!("Service"),
-        )
+        && !ctx
+            .tp
+            .is_context_api(data.accessed_object, member!("Service"))
     {
         return Vec::new();
     }
@@ -118,11 +112,8 @@ pub fn compute_service_tag_key(
     sf: Node,
     class_name: &str,
 ) -> String {
-    let Some(pkg_json) = tp.package_json_for_source_file(sf) else {
-        return class_name.to_string();
-    };
-    let (package_name, ok) = pkg_json.fields.name.get_value();
-    if !ok || package_name.is_empty() {
+    let package_name = tp.package_name_of(sf);
+    if package_name.is_empty() {
         return class_name.to_string();
     }
 
@@ -140,11 +131,11 @@ pub fn compute_service_tag_key(
         &program.options().config_file_path,
         use_case_sensitive_file_names(),
     );
-    let key_patterns = resolved_options.get_key_patterns();
+    let key_patterns = resolved_options.key_patterns();
 
     let key = keybuilder::create_string(
         source_file_file_name(sf),
-        &package_name,
+        package_name,
         &package_directory,
         class_name,
         "service",
