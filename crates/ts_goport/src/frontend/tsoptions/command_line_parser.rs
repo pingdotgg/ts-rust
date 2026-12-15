@@ -74,6 +74,7 @@ pub fn parse_command_line(
         &options,
         CompilerOptionsParser {
             compiler_options: &mut compiler_options,
+            unresolved_paths: None,
         },
     );
     // ts#64159 (commandlineparser.go:55-58): the root file names are rooted

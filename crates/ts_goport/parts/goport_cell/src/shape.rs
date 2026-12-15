@@ -1518,6 +1518,8 @@ macro_rules! shape_struct {
                     );
                 static SHAPE: $crate::shape::Shape<$format> = {
                     const __NAME: &str = $name;
+                    // SAFETY: `FIELDS` has every field: the pattern above
+                    // does not compile when one is missing.
                     unsafe { $crate::shape::Shape::of_struct::<$ty>(__NAME, &FIELDS) }
                 };
                 $crate::shape::ShapeRef::new(&SHAPE)
@@ -1526,6 +1528,7 @@ macro_rules! shape_struct {
     };
     (@field $ty:ty, $field:tt, (opaque $flags:expr)) => {{
         const __FLAGS: u8 = $flags;
+        // SAFETY: the offset and the shape are of the same field.
         unsafe {
             $crate::shape::Field::new(
                 "",
@@ -1536,10 +1539,12 @@ macro_rules! shape_struct {
         }
     }};
     (@field $ty:ty, $field:tt, ($text:literal $flags:expr)) => {{
+        const __TEXT: &str = $text;
         const __FLAGS: u8 = $flags;
+        // SAFETY: the offset and the shape are of the same field.
         unsafe {
             $crate::shape::Field::new(
-                $text,
+                __TEXT,
                 ::std::mem::offset_of!($ty, $field),
                 $crate::shape::shape_of_field(|v: &$ty| &v.$field),
                 __FLAGS,
@@ -1564,6 +1569,7 @@ macro_rules! shape_newtype {
                 static SHAPE: $crate::shape::Shape<$format> = {
                     const __NAME: &str = $name;
                     assert!(::std::mem::offset_of!($ty, 0) == 0);
+                    // SAFETY: the only field of the type is at offset 0.
                     unsafe {
                         $crate::shape::Shape::of_newtype::<$ty>(
                             __NAME,
@@ -1605,6 +1611,7 @@ macro_rules! shape_custom {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::fmt::Write;
 
     /// A format that writes debug text.
     enum Text {}
@@ -1648,8 +1655,7 @@ mod tests {
     impl Custom<Text> for Counted {
         const NAME: &'static str = "Counted";
         fn write(&self, out: &mut String) -> Result<(), ()> {
-            out.push_str(&format!("#{}", self.0));
-            Ok(())
+            write!(out, "#{}", self.0).map_err(drop)
         }
         fn read(&mut self, input: &mut &str) -> Result<(), ()> {
             self.0 = input.len() as u8;
@@ -1684,6 +1690,7 @@ mod tests {
         maybe_int: Option<u32>,
         maybe_flag: Option<bool>,
         maybe_text: Option<String>,
+        #[allow(clippy::option_option)]
         maybe_maybe: Option<Option<u64>>,
         maybe_empty: Option<Empty>,
         empties: Vec<Empty>,
@@ -1707,11 +1714,11 @@ mod tests {
 
     fn show(v: Ref<'_, Text>, out: &mut String) {
         match v.view() {
-            View::Bool(v) => out.push_str(&format!("{v} ")),
-            View::Int(v) => out.push_str(&format!("{v} ")),
-            View::Uint(v) => out.push_str(&format!("{v}u ")),
-            View::Float(v) => out.push_str(&format!("{v:.1} ")),
-            View::Str(v) => out.push_str(&format!("{v:?} ")),
+            View::Bool(v) => write!(out, "{v} ").unwrap(),
+            View::Int(v) => write!(out, "{v} ").unwrap(),
+            View::Uint(v) => write!(out, "{v}u ").unwrap(),
+            View::Float(v) => write!(out, "{v:.1} ").unwrap(),
+            View::Str(v) => write!(out, "{v:?} ").unwrap(),
             View::Struct(v) => {
                 out.push('{');
                 for (f, v) in v.fields().filter(|(f, _)| f.flags == 0) {
@@ -1827,6 +1834,7 @@ mod tests {
 
     #[test]
     fn an_owned_value_keeps_its_type() {
+        const TYPE: OwnedType<Text> = OwnedType::of::<Node>();
         {
             let mut any = Owned::<Text>::new(node(1));
             assert!(any.downcast_ref::<Name>().is_none());
@@ -1842,7 +1850,6 @@ mod tests {
                 Some(String::new())
             );
 
-            const TYPE: OwnedType<Text> = OwnedType::of::<Node>();
             assert!(TYPE.is::<Node>() && !TYPE.is::<Name>());
             let zero = TYPE.default_value();
             assert_eq!(zero.into_value::<Node>(), Some(Node::default()));
