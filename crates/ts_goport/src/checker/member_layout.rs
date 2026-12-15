@@ -204,9 +204,9 @@ pub(crate) struct MemberLayouts {
     answers: Vec<Answers>,
     origins: Vec<u32>,
     places: ClearMap<Name, u32>,
-    /// The members that types made at once, when a merge could follow. Each
-    /// one is after its declared member.
-    made_at_once: Vec<(SymbolId, SymbolId)>,
+    /// The members that types made at once, when a merge could follow, by
+    /// their declared member.
+    made_at_once: FxHashMap<SymbolId, Vec<SymbolId>>,
 }
 
 /// Is `symbol` the result of a merge? A late bound symbol is not, and no
@@ -606,7 +606,8 @@ impl Checker {
         for symbol in symbols {
             let member = self.instantiate_symbol(symbol, mapper);
             if member != symbol && can_change_in_place(symbol) {
-                self.member_layouts.made_at_once.push((symbol, member));
+                let made = &mut self.member_layouts.made_at_once;
+                made.entry(symbol).or_default().push(member);
             }
             members.push(member);
         }
@@ -616,10 +617,9 @@ impl Checker {
     /// A merge changed `target` in place. In Go its instances have a pointer
     /// to its data, and only their flags are their own.
     pub(super) fn share_data_with_instances(&self, target: SymbolId) {
-        for &(declared, member) in &self.member_layouts.made_at_once {
-            if declared == target {
-                member.share_data(target);
-            }
+        let made = &self.member_layouts.made_at_once;
+        for member in made.get(&target).into_iter().flatten() {
+            member.share_data(target);
         }
     }
 
