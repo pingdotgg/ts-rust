@@ -710,9 +710,10 @@ impl Tracing {
 /// A trace event that has begun. It ends when it drops (Go calls the
 /// function that `Push` returns).
 ///
-/// PORT: the state is boxed so an `Option<Pop>` is one word on the stack of
-/// the recursive checker functions that hold one.
+/// PORT: the state is boxed so a `Pop` is one word on the stack of the
+/// recursive checker functions that hold one. The default is no event.
 #[must_use = "the trace event ends when this value drops; bind it to a named variable"]
+#[derive(Default)]
 pub struct Pop(Option<Box<PopState>>);
 
 struct PopState {
@@ -1312,7 +1313,7 @@ fn build_type_descriptor(
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::EVOLVING_ARRAY) {
         let data = t.as_evolving_array_type();
         desc.evolving_array_element_type = opt_id(data.element_type());
-        desc.evolving_array_final_type = opt_id(data.final_array_type());
+        desc.evolving_array_final_type = opt_id(data.final_array_type().published());
     }
 
     // Pattern (destructuring)

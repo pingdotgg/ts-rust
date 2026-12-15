@@ -49,123 +49,6 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:1187 getGlobalTypeResolver
-    // Resolve to the global class or interface by the given name and arity, or emptyObjectType/emptyGenericType otherwise
-    // PORT: Go `core.Memoize` becomes a closure over a `Cell` cache. Like Go,
-    // the value is computed on the first call and returned afterwards.
-    pub fn get_global_type_resolver(
-        &self,
-        name: &str,
-        arity: i32,
-        report_errors: bool,
-    ) -> Rc<dyn Fn(&mut Checker) -> TypeId> {
-        let name = name.to_string();
-        let cache: Cell<Option<TypeId>> = Cell::new(None);
-        Rc::new(move |c: &mut Checker| -> TypeId {
-            if let Some(value) = cache.get() {
-                return value;
-            }
-            let value = c.get_global_type(&name, arity, report_errors);
-            cache.set(Some(value));
-            value
-        })
-    }
-
-    // Go: checker/checker.go:1194 getGlobalTypeAliasResolver
-    // Resolve to the global type alias symbol by the given name and arity, or nil otherwise
-    pub fn get_global_type_alias_resolver(
-        &self,
-        name: &str,
-        arity: i32,
-        report_errors: bool,
-    ) -> Rc<dyn Fn(&mut Checker) -> SymbolId> {
-        let name = name.to_string();
-        let cache: Cell<Option<SymbolId>> = Cell::new(None);
-        Rc::new(move |c: &mut Checker| -> SymbolId {
-            if let Some(value) = cache.get() {
-                return value;
-            }
-            let value = c.get_global_type_alias_symbol(&name, arity, report_errors);
-            cache.set(Some(value));
-            value
-        })
-    }
-
-    // Go: checker/checker.go:1201 getGlobalValueSymbolResolver
-    // Resolve to the global value symbol by the given name, or nil otherwise
-    pub fn get_global_value_symbol_resolver(
-        &self,
-        name: &str,
-        report_errors: bool,
-    ) -> Rc<dyn Fn(&mut Checker) -> SymbolId> {
-        let name = name.to_string();
-        let cache: Cell<Option<SymbolId>> = Cell::new(None);
-        Rc::new(move |c: &mut Checker| -> SymbolId {
-            if let Some(value) = cache.get() {
-                return value;
-            }
-            let value = c.get_global_symbol(
-                &name,
-                SymbolFlags::VALUE,
-                if report_errors {
-                    Some(diag::Cannot_find_global_value_0)
-                } else {
-                    None
-                },
-            );
-            cache.set(Some(value));
-            value
-        })
-    }
-
-    // Go: checker/checker.go:1207 getGlobalTypeSymbolResolver
-    pub fn get_global_type_symbol_resolver(
-        &self,
-        name: &str,
-        report_errors: bool,
-    ) -> Rc<dyn Fn(&mut Checker) -> SymbolId> {
-        let name = name.to_string();
-        let cache: Cell<Option<SymbolId>> = Cell::new(None);
-        Rc::new(move |c: &mut Checker| -> SymbolId {
-            if let Some(value) = cache.get() {
-                return value;
-            }
-            let value = c.get_global_symbol(
-                &name,
-                SymbolFlags::TYPE,
-                if report_errors {
-                    Some(diag::Cannot_find_global_type_0)
-                } else {
-                    None
-                },
-            );
-            cache.set(Some(value));
-            value
-        })
-    }
-
-    // Go: checker/checker.go:1213 getGlobalTypesResolver
-    pub fn get_global_types_resolver(
-        &self,
-        names: &[&str],
-        arity: i32,
-        report_errors: bool,
-    ) -> Rc<dyn Fn(&mut Checker) -> Vec<TypeId>> {
-        let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
-        let cache: RefCell<Option<Vec<TypeId>>> = RefCell::new(None);
-        Rc::new(move |c: &mut Checker| -> Vec<TypeId> {
-            if let Some(value) = cache.borrow().as_ref() {
-                return value.clone();
-            }
-            let value: Vec<TypeId> = names
-                .iter()
-                .map(|name| c.get_global_type(name, arity, report_errors))
-                .collect();
-            *cache.borrow_mut() = Some(value.clone());
-            value
-        })
-    }
-
     // Go: checker/checker.go:1221 getGlobalTypeAliasSymbol
     pub fn get_global_type_alias_symbol(
         &mut self,
@@ -285,104 +168,24 @@ impl Checker {
         diagnostic: Option<&'static Message>,
     ) -> SymbolId {
         // Don't track references for global symbols anyway, so value if `isReference` is arbitrary
-        let resolve_name = self.resolve_name.clone();
-        resolve_name(
-            self,
+        self.resolve_name(
             Node::NIL,
-            name.into(),
+            name,
             meaning,
-            diagnostic.map(NameNotFound::Message),
+            diagnostic,
             false, /*isUse*/
             false, /*excludeGlobals*/
         )
     }
 
-    // Go: checker/checker.go:1282 initializeClosures
-    pub fn initialize_closures(&mut self) {
-        self.is_primitive_or_object_or_empty_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
-            t.flags()
-                .intersects(TypeFlags::PRIMITIVE | TypeFlags::NON_PRIMITIVE)
-                || c.is_empty_anonymous_object_type(t)
-        });
-        self.contains_missing_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
-            t == c.missing_type
-                || t.flags().intersects(TypeFlags::UNION) && t.types()[0] == c.missing_type
-        });
-        self.is_string_index_signature_only_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
-            c.is_string_index_signature_only_type_worker(t)
-        });
-        self.mark_node_assignments =
-            Rc::new(|c: &mut Checker, node: Node| -> bool { c.mark_node_assignments_worker(node) });
-    }
-
-    // Go: checker/checker.go:1295 initializeIterationResolvers
-    pub fn initialize_iteration_resolvers(&mut self) {
-        let sync_builtin = self.get_global_types_resolver(
-            &[
-                "ArrayIterator",
-                "MapIterator",
-                "SetIterator",
-                "StringIterator",
-            ],
-            1,
-            false, /*reportErrors*/
-        );
-        self.sync_iteration_types_resolver = Rc::new(IterationTypesResolver {
-            iterator_symbol_name: "iterator".to_string(),
-            get_global_iterator_type: self.get_global_iterator_type.clone(),
-            get_global_iterable_type: self.get_global_iterable_type.clone(),
-            get_global_iterable_type_checked: self.get_global_iterable_type_checked.clone(),
-            get_global_iterable_iterator_type: self.get_global_iterable_iterator_type.clone(),
-            get_global_iterable_iterator_type_checked: self
-                .get_global_iterable_iterator_type_checked
-                .clone(),
-            get_global_iterator_object_type: self.get_global_iterator_object_type.clone(),
-            get_global_generator_type: self.get_global_generator_type.clone(),
-            get_global_builtin_iterator_types: sync_builtin,
-            resolve_iteration_type: Rc::new(
-                |_c: &mut Checker, t: TypeId, _error_node: Node| -> TypeId { t },
-            ),
-            must_have_a_next_method_diagnostic: diag::An_iterator_must_have_a_next_method,
-            must_be_a_method_diagnostic: diag::The_0_property_of_an_iterator_must_be_a_method,
-            must_have_a_value_diagnostic:
-                diag::The_type_returned_by_the_0_method_of_an_iterator_must_have_a_value_property,
-        });
-        let async_builtin = self.get_global_types_resolver(
-            &["ReadableStreamAsyncIterator"],
-            1,
-            false, /*reportErrors*/
-        );
-        self.async_iteration_types_resolver = Rc::new(IterationTypesResolver {
-            iterator_symbol_name: "asyncIterator".to_string(),
-            get_global_iterator_type: self.get_global_async_iterator_type.clone(),
-            get_global_iterable_type: self.get_global_async_iterable_type.clone(),
-            get_global_iterable_type_checked: self.get_global_async_iterable_type_checked.clone(),
-            get_global_iterable_iterator_type: self.get_global_async_iterable_iterator_type.clone(),
-            get_global_iterable_iterator_type_checked: self.get_global_async_iterable_iterator_type_checked.clone(),
-            get_global_iterator_object_type: self.get_global_async_iterator_object_type.clone(),
-            get_global_generator_type: self.get_global_async_generator_type.clone(),
-            get_global_builtin_iterator_types: async_builtin,
-            resolve_iteration_type: Rc::new(|c: &mut Checker, t: TypeId, error_node: Node| -> TypeId {
-                c.get_awaited_type_ex(
-                    t,
-                    error_node,
-                    Some(diag::Type_of_await_operand_must_either_be_a_valid_promise_or_must_not_contain_a_callable_then_member),
-                    args![],
-                )
-            }),
-            must_have_a_next_method_diagnostic: diag::An_async_iterator_must_have_a_next_method,
-            must_be_a_method_diagnostic: diag::The_0_property_of_an_async_iterator_must_be_a_method,
-            must_have_a_value_diagnostic: diag::The_type_returned_by_the_0_method_of_an_async_iterator_must_be_a_promise_for_a_type_with_a_value_property,
-        });
-    }
-
     // Go: checker/checker.go:1332 initializeChecker
-    pub fn initialize_checker(&mut self) {
+    // PORT: `files` is Go `c.files`. Nothing else reads it.
+    pub fn initialize_checker(&mut self, files: &[Node]) {
         // Initialize global symbol table
         let mut ambient_module_symbols: Vec<SymbolId> = Vec::new();
-        let files = self.files.clone();
         let mut augmentations: Vec<Vec<Node>> = Vec::with_capacity(files.len());
-        for &file in &files {
+        let mut pattern_ambient_modules: Vec<PatternAmbientModule> = Vec::new();
+        for &file in files {
             if !is_external_or_common_js_module(file) {
                 // It is an error for a non-external-module (i.e. script) to declare its own `globalThis`.
                 let file_global_this_symbol = file.locals().get("globalThis");
@@ -407,18 +210,8 @@ impl Checker {
                     }
                 }
             }
-            {
-                let bind = file_bind_data(file);
-                let modules = &bind.pattern_ambient_modules;
-                self.pattern_ambient_modules.extend(modules.iter().cloned());
-                self.pattern_ambient_module_go_bytes
-                    .extend(modules.iter().map(|m| {
-                        (
-                            go_string_bytes(&m.pattern_prefix).into_owned(),
-                            go_string_bytes(&m.pattern_suffix).into_owned(),
-                        )
-                    }));
-            }
+            pattern_ambient_modules
+                .extend_from_slice(&file_bind_data(file).pattern_ambient_modules);
             augmentations.push(source_file_info(file).module_augmentations.to_vec());
             if file.symbol().is_some() {
                 // Merge in UMD exports with first-in-wins semantics (see #9771)
@@ -429,6 +222,7 @@ impl Checker {
                 }
             }
         }
+        self.set_pattern_ambient_modules(pattern_ambient_modules);
         // We do global augmentations separately from module augmentations (and before creating global types) because they
         //  1. Affect global types. We won't have the correct global types until global augmentations are merged. Also,
         //  2. Module augmentation instantiation requires creating the type of a module, which, in turn, can require
@@ -470,44 +264,45 @@ impl Checker {
             .resolved_type()
             .init(global_this_object_type);
         // Initialize special types
-        self.global_array_type =
+        self.fixed.global_array_type =
             self.get_global_type("Array", 1 /*arity*/, true /*reportErrors*/);
-        self.global_object_type =
+        self.fixed.global_object_type =
             self.get_global_type("Object", 0 /*arity*/, true /*reportErrors*/);
-        self.global_function_type =
+        self.fixed.global_function_type =
             self.get_global_type("Function", 0 /*arity*/, true /*reportErrors*/);
-        self.global_callable_function_type =
+        self.fixed.global_callable_function_type =
             self.get_global_strict_function_type("CallableFunction");
-        self.global_newable_function_type = self.get_global_strict_function_type("NewableFunction");
-        self.global_string_type =
+        self.fixed.global_newable_function_type =
+            self.get_global_strict_function_type("NewableFunction");
+        self.fixed.global_string_type =
             self.get_global_type("String", 0 /*arity*/, true /*reportErrors*/);
-        self.global_number_type =
+        self.fixed.global_number_type =
             self.get_global_type("Number", 0 /*arity*/, true /*reportErrors*/);
-        self.global_boolean_type =
+        self.fixed.global_boolean_type =
             self.get_global_type("Boolean", 0 /*arity*/, true /*reportErrors*/);
-        self.global_reg_exp_type =
+        self.fixed.global_reg_exp_type =
             self.get_global_type("RegExp", 0 /*arity*/, true /*reportErrors*/);
         let any_type = self.any_type;
-        self.any_array_type = self.create_array_type(any_type);
+        self.fixed.any_array_type = self.create_array_type(any_type);
         let auto_type = self.auto_type;
-        self.auto_array_type = self.create_array_type(auto_type);
+        self.fixed.auto_array_type = self.create_array_type(auto_type);
         if self.auto_array_type == self.empty_object_type {
             // autoArrayType is used as a marker, so even if global Array type is not defined, it needs to be a unique type
-            self.auto_array_type =
+            self.fixed.auto_array_type =
                 self.new_anonymous_type(SymbolId::NIL, SymbolTable::NIL, &[], &[], &[]);
         }
-        self.global_readonly_array_type = self.get_global_type(
+        self.fixed.global_readonly_array_type = self.get_global_type(
             "ReadonlyArray",
             1,     /*arity*/
             false, /*reportErrors*/
         );
         if self.global_readonly_array_type == self.empty_generic_type {
-            self.global_readonly_array_type = self.global_array_type;
+            self.fixed.global_readonly_array_type = self.global_array_type;
         }
         let global_readonly_array_type = self.global_readonly_array_type;
-        self.any_readonly_array_type =
+        self.fixed.any_readonly_array_type =
             self.create_type_from_generic_global_type(global_readonly_array_type, &[any_type]);
-        self.global_this_type =
+        self.fixed.global_this_type =
             self.get_global_type("ThisType", 1 /*arity*/, false /*reportErrors*/);
         // Now merge global ambient module declarations
         for symbol in ambient_module_symbols {
@@ -528,7 +323,7 @@ impl Checker {
         }
         // PORT: port-only. Lets `get_suggestion_for_symbol_name_lookup` keep
         // results from the globals table (see there).
-        self.globals_complete = true;
+        self.fixed.globals_complete = true;
     }
 
     // Go: checker/checker.go:1423 mergeGlobalSymbol
@@ -553,7 +348,7 @@ impl Checker {
         let pattern_ambient_modules = self.pattern_ambient_modules.clone();
         let mut grouped: Vec<PatternAmbientModule> =
             Vec::with_capacity(pattern_ambient_modules.len());
-        for module in &pattern_ambient_modules {
+        for module in pattern_ambient_modules.iter() {
             let pattern_text = format!("{}*{}", module.pattern_prefix, module.pattern_suffix);
             let attributes_type = self.get_type_of_module_import_attributes(module.symbol);
             let mut group_index: isize = -1;
@@ -585,17 +380,18 @@ impl Checker {
                     self.merge_symbol(target, module.symbol, false /*unidirectional*/);
             }
         }
-        for module in &pattern_ambient_modules {
+        for module in pattern_ambient_modules.iter() {
             let name = module.symbol.name();
             if self.globals.get(name).is_some() {
                 let merged = self.get_merged_symbol(module.symbol);
                 self.globals.set(&self.heap, name, merged);
             }
         }
-        self.pattern_ambient_modules = grouped;
-        // Keep pattern_ambient_module_go_bytes in the same order as the merged list.
-        self.pattern_ambient_module_go_bytes = self
-            .pattern_ambient_modules
+        self.set_pattern_ambient_modules(grouped);
+    }
+
+    fn set_pattern_ambient_modules(&mut self, modules: Vec<PatternAmbientModule>) {
+        self.fixed.pattern_ambient_module_go_bytes = modules
             .iter()
             .map(|m| {
                 (
@@ -604,6 +400,7 @@ impl Checker {
                 )
             })
             .collect();
+        self.fixed.pattern_ambient_modules = modules.into();
     }
 
     // Go: checker/checker.go:1462 mergeModuleAugmentation
@@ -669,12 +466,12 @@ impl Checker {
                     // moduleName will be a StringLiteral since this is not `declare global`.
                     let table = get_symbol_table(
                         &self.heap,
-                        &mut self.pattern_ambient_module_augmentations,
+                        &mut self.fixed.pattern_ambient_module_augmentations,
                     );
                     table.set(&self.heap, module_name.text(), merged);
                     let targets = get_symbol_table(
                         &self.heap,
-                        &mut self.pattern_ambient_module_augmentation_targets,
+                        &mut self.fixed.pattern_ambient_module_augmentation_targets,
                     );
                     targets.set(&self.heap, module_name.text(), main_module);
                 } else {
@@ -730,146 +527,6 @@ impl Checker {
             }
         } else {
             self.globals.set(&self.heap, name, self.undefined_symbol);
-        }
-    }
-
-    // Go: checker/checker.go:1533 createNameResolver
-    // PORT: Go binds checker methods as closures. Here each callback takes the
-    // checker as its first argument (see `nameresolver.rs`). Go
-    // `c.compilerOptions` is `program.Options()`, which is `self.compiler_options`.
-    pub fn create_name_resolver(&self) -> NameResolver {
-        let get_symbol_of_declaration: NameResolverGetSymbolOfDeclarationFn =
-            Rc::new(|c: &mut Checker, node: Node| -> SymbolId {
-                c.get_symbol_of_declaration(node)
-            });
-        let error: NameResolverErrorFn = Rc::new(
-            |c: &mut Checker,
-             location: Node,
-             message: &'static Message,
-             args: Vec<String>|
-             -> Diagnostic { c.error(location, message, args) },
-        );
-        let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
-                c.get_symbol(symbols, name, meaning)
-            },
-        );
-        let symbol_referenced: NameResolverSymbolReferencedFn =
-            Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
-                c.symbol_referenced(symbol, meaning)
-            });
-        let set_requires_scope_change_cache: NameResolverSetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node, value: Tristate| {
-                c.set_requires_scope_change_cache(node, value)
-            });
-        let get_requires_scope_change_cache: NameResolverGetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node| -> Tristate {
-                c.get_requires_scope_change_cache(node)
-            });
-        let on_property_with_invalid_initializer: NameResolverOnPropertyWithInvalidInitializerFn =
-            Rc::new(
-                |c: &mut Checker,
-                 error_location: Node,
-                 name: Name,
-                 property_with_invalid_initializer: Node,
-                 result: SymbolId|
-                 -> bool {
-                    c.check_and_report_error_for_invalid_initializer(
-                        error_location,
-                        name,
-                        property_with_invalid_initializer,
-                        result,
-                    )
-                },
-            );
-        let on_failed_to_resolve_symbol: NameResolverOnFailedToResolveSymbolFn = Rc::new(
-            |c: &mut Checker,
-             error_location: Node,
-             name: Name,
-             meaning: SymbolFlags,
-             name_not_found_message: &'static Message| {
-                c.on_failed_to_resolve_symbol(error_location, name, meaning, name_not_found_message)
-            },
-        );
-        let on_successfully_resolved_symbol: NameResolverOnSuccessfullyResolvedSymbolFn = Rc::new(
-            |c: &mut Checker,
-             error_location: Node,
-             result: SymbolId,
-             meaning: SymbolFlags,
-             last_location: Node,
-             associated_declaration_for_containing_initializer_or_binding_name: Node,
-             within_deferred_context: bool| {
-                c.on_successfully_resolved_symbol(
-                    error_location,
-                    result,
-                    meaning,
-                    last_location,
-                    associated_declaration_for_containing_initializer_or_binding_name,
-                    within_deferred_context,
-                )
-            },
-        );
-        NameResolver {
-            compiler_options: self.compiler_options,
-            get_symbol_of_declaration: Some(get_symbol_of_declaration),
-            error: Some(error),
-            globals: self.globals,
-            arguments_symbol: Cell::new(self.arguments_symbol),
-            require_symbol: self.require_symbol,
-            lookup: Some(lookup),
-            symbol_referenced: Some(symbol_referenced),
-            set_requires_scope_change_cache: Some(set_requires_scope_change_cache),
-            get_requires_scope_change_cache: Some(get_requires_scope_change_cache),
-            on_property_with_invalid_initializer: Some(on_property_with_invalid_initializer),
-            on_failed_to_resolve_symbol: Some(on_failed_to_resolve_symbol),
-            on_successfully_resolved_symbol: Some(on_successfully_resolved_symbol),
-        }
-    }
-
-    // Go: checker/checker.go:1551 createNameResolverForSuggestion
-    pub fn create_name_resolver_for_suggestion(&self) -> NameResolver {
-        let get_symbol_of_declaration: NameResolverGetSymbolOfDeclarationFn =
-            Rc::new(|c: &mut Checker, node: Node| -> SymbolId {
-                c.get_symbol_of_declaration(node)
-            });
-        let error: NameResolverErrorFn = Rc::new(
-            |c: &mut Checker,
-             location: Node,
-             message: &'static Message,
-             args: Vec<String>|
-             -> Diagnostic { c.error(location, message, args) },
-        );
-        let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
-                c.get_suggestion_for_symbol_name_lookup(symbols, name, meaning)
-            },
-        );
-        let symbol_referenced: NameResolverSymbolReferencedFn =
-            Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
-                c.symbol_referenced(symbol, meaning)
-            });
-        let set_requires_scope_change_cache: NameResolverSetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node, value: Tristate| {
-                c.set_requires_scope_change_cache(node, value)
-            });
-        let get_requires_scope_change_cache: NameResolverGetRequiresScopeChangeCacheFn =
-            Rc::new(|c: &mut Checker, node: Node| -> Tristate {
-                c.get_requires_scope_change_cache(node)
-            });
-        NameResolver {
-            compiler_options: self.compiler_options,
-            get_symbol_of_declaration: Some(get_symbol_of_declaration),
-            error: Some(error),
-            globals: self.globals,
-            arguments_symbol: Cell::new(self.arguments_symbol),
-            require_symbol: self.require_symbol,
-            lookup: Some(lookup),
-            symbol_referenced: Some(symbol_referenced),
-            set_requires_scope_change_cache: Some(set_requires_scope_change_cache),
-            get_requires_scope_change_cache: Some(get_requires_scope_change_cache),
-            on_property_with_invalid_initializer: None,
-            on_failed_to_resolve_symbol: None,
-            on_successfully_resolved_symbol: None,
         }
     }
 
@@ -1102,9 +759,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning == SymbolFlags::NAMESPACE {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE),
@@ -1177,9 +832,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE.without(SymbolFlags::TYPE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::NAMESPACE_MODULE,
@@ -1201,9 +854,7 @@ impl Checker {
                 return true;
             }
         } else if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::VALUE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::MODULE,
@@ -1274,9 +925,7 @@ impl Checker {
                 }
                 return true;
             }
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 SymbolFlags::TYPE.without(SymbolFlags::VALUE),
@@ -1354,9 +1003,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE)) {
-            let resolve_name = self.resolve_name.clone();
-            let resolved = resolve_name(
-                self,
+            let resolved = self.resolve_name(
                 error_location,
                 name,
                 !SymbolFlags::TYPE & SymbolFlags::VALUE,
@@ -1392,11 +1039,16 @@ impl Checker {
         outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        let resolve_name_for_symbol_suggestion = self.resolve_name_for_symbol_suggestion.clone();
-        resolve_name_for_symbol_suggestion(
-            self, location, outer_name, meaning, None,  /*nameNotFoundMessage*/
+        // Go: `c.resolveNameForSymbolSuggestion` (checker.go:1551 createNameResolverForSuggestion)
+        resolve(
+            self,
+            location,
+            outer_name,
+            meaning,
+            None,  /*nameNotFoundMessage*/
             false, /*isUse*/
             false, /*excludeGlobals*/
+            Lookup::Suggestion,
         )
     }
 

@@ -1247,8 +1247,7 @@ impl Checker {
     // Go: checker/checker.go:20784 createPromiseType
     pub fn create_promise_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `Promise<T>` type where `T` is the promisedType argument
-        let get_global_promise_type_checked = self.get_global_promise_type_checked.clone();
-        let global_promise_type = get_global_promise_type_checked(self);
+        let global_promise_type = self.get_global_promise_type_checked();
         if global_promise_type != self.empty_generic_type {
             // if the promised type is itself a promise, get the underlying type; otherwise, fallback to the promised type
             // Unwrap an `Awaited<T>` to `T` to improve inference.
@@ -1263,8 +1262,7 @@ impl Checker {
     // Go: checker/checker.go:20796 createPromiseLikeType
     pub fn create_promise_like_type(&mut self, promised_type: TypeId) -> TypeId {
         // creates a `PromiseLike<T>` type where `T` is the promisedType argument
-        let get_global_promise_like_type = self.get_global_promise_like_type.clone();
-        let global_promise_like_type = get_global_promise_like_type(self);
+        let global_promise_like_type = self.get_global_promise_like_type();
         if global_promise_like_type != self.empty_generic_type {
             // if the promised type is itself a promise, get the underlying type; otherwise, fallback to the promised type
             // Unwrap an `Awaited<T>` to `T` to improve inference.
@@ -1288,9 +1286,7 @@ impl Checker {
             self.error(fn_, message, args![]);
             return self.error_type;
         }
-        let get_global_promise_constructor_symbol =
-            self.get_global_promise_constructor_symbol.clone();
-        if get_global_promise_constructor_symbol(self).is_nil() {
+        if self.get_global_promise_constructor_symbol().is_nil() {
             let message: &'static Message = if is_import_call(fn_) {
                 diag::A_dynamic_import_call_in_ES5_requires_the_Promise_constructor_Make_sure_you_have_a_declaration_for_the_Promise_constructor_or_include_ES2015_in_your_lib_option
             } else {
@@ -1384,9 +1380,9 @@ impl Checker {
         is_async_generator: bool,
     ) -> TypeId {
         let resolver = if is_async_generator {
-            self.async_iteration_types_resolver.clone()
+            &ASYNC_ITERATION_TYPES_RESOLVER
         } else {
-            self.sync_iteration_types_resolver.clone()
+            &SYNC_ITERATION_TYPES_RESOLVER
         };
         let global_generator_type = (resolver.get_global_generator_type)(self);
         let resolved_yield =

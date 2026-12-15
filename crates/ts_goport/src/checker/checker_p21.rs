@@ -3,7 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
-use crate::checker::member_layout::{LayoutBase, LazyMembers};
+use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -42,7 +42,17 @@ impl Checker {
         {
             return t;
         }
-        self.get_union_type(&[t, missing_or_undefined])
+        if is_property {
+            return self.get_union_type(&[t, missing_or_undefined]);
+        }
+        // PERF: `check_identifier` asks for this at most references to a variable.
+        let key = (t.bits(), 0);
+        if let Some(optional_type) = self.settled_optional_types.get(key) {
+            return optional_type;
+        }
+        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
+        self.settled_optional_types.put(key, optional_type);
+        optional_type
     }
 
     // Go: checker/checker.go:19086 getNullableType
@@ -122,19 +132,25 @@ impl Checker {
             return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
-            let links = self.find_computed_name_links(node);
-            if links.has_name() != Tristate::Unknown {
-                return (
-                    Cow::Borrowed(links.name().as_str()),
-                    links.has_name().is_true(),
-                );
+            // PORT: the fact is `InternalSymbolNameMissing` for Go `hasName == TSFalse`. A name that is "" is
+            // computed at each read.
+            let mut name = self.get(self.find_computed_name_links(node).name());
+            if name.is_empty() {
+                let frame = self.begin();
+                let t = self.get_type_of_expression(node.expression());
+                let (type_name, exists) = self.try_get_name_from_type(t);
+                name = if exists {
+                    type_name
+                } else {
+                    INTERNAL_SYMBOL_NAME_MISSING.into()
+                };
+                let slot = self.computed_name_links(node).name();
+                name = self.finish(frame, slot, name);
             }
-            let t = self.get_type_of_expression(node.expression());
-            let (name, exists) = self.try_get_name_from_type(t);
-            let links = self.computed_name_links(node);
-            links.set_name(name);
-            links.set_has_name(bool_to_tristate(exists));
-            return (Cow::Borrowed(name.as_str()), exists);
+            if name == INTERNAL_SYMBOL_NAME_MISSING {
+                return (Cow::Borrowed(""), false);
+            }
+            return (Cow::Borrowed(name.as_str()), true);
         }
         (Cow::Borrowed(""), false)
     }
@@ -206,8 +222,6 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            // constvar1: `ConstTypeVariableMemo`.
-            self.const_type_variable_memo.mark += 1;
             for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
@@ -247,6 +261,8 @@ impl Checker {
             }
             if resolution.target == target && resolution.property_name == property_name {
                 self.depends_on(resolution.time);
+                // constvar1: `ConstTypeVariableMemo`.
+                self.const_type_variable_memo.mark += 1;
                 return i;
             }
             i -= 1;
@@ -399,28 +415,53 @@ impl Checker {
         let mut properties = self.get(d.resolved_properties());
         if properties.is_nil() {
             let frame = self.begin();
-            let t_flags = t.flags();
-            if t_flags.intersects(TypeFlags::INTERSECTION)
-                && d.types().into_iter().all(|u| {
-                    is_resolved_plain_object(u)
-                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
-                })
-            {
-                let props = self.get_properties_of_object_intersection(t);
-                properties = self.list_non_nil(&props);
-                return self.finish(frame, d.resolved_properties(), properties);
-            }
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            for current in d.types() {
+            let t_flags = t.flags();
+            let types = d.types();
+            let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
+                && types.into_iter().all(|u| {
+                    is_resolved_plain_object(u)
+                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+                });
+            let cached = |name| UnionProperty {
+                t,
+                name,
+                without_augment: true,
+            };
+            for (i, current) in types.into_iter().enumerate() {
                 let current_props = self.lazy_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
                 // union usually stops after its first constituent, so the set
                 // and the list grow once.
-                checked.reserve(current_props.len());
+                if !has_tables {
+                    checked.reserve(current_props.len());
+                }
                 props.reserve(current_props.len());
-                for prop_name in current_props.names() {
-                    if checked.insert(prop_name) {
+                let names = current_props.names();
+                for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
+                    // PERF: most names of an intersection are in the table of
+                    // one constituent. That property is the property of the
+                    // intersection, and a later lookup finds it again. So the
+                    // property cache gets it only when a table can still
+                    // change.
+                    if has_tables
+                        && !types
+                            .into_iter()
+                            .enumerate()
+                            .any(|(j, u)| j != i && u.layout_members().get(prop_name).is_some())
+                        && !self.is_declared_by_call(declared)
+                        && d.property_cache_without_function_property_augment()
+                            .get(prop_name)
+                            .is_nil()
+                        && self.get_private(cached(prop_name)).is_nil()
+                    {
+                        let mut prop = self.property_at(current_props, k, declared);
+                        if self.infer_memo.partial != 0 {
+                            prop = self.set(cached(prop_name), prop);
+                        }
+                        props.push(prop);
+                    } else if checked.insert(prop_name) {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
@@ -444,40 +485,6 @@ impl Checker {
             properties = self.finish(frame, d.resolved_properties(), properties);
         }
         properties
-    }
-
-    /// `get_properties_of_union_or_intersection_type` for an intersection of
-    /// object types with a complete member table. Not in Go.
-    // PERF: most names are in one constituent. Its property is the property
-    // of the intersection, so this looks in the other tables and does not
-    // fill the property cache.
-    fn get_properties_of_object_intersection(&mut self, t: TypeId) -> Vec<SymbolId> {
-        let types = t.types();
-        let mut props = Vec::new();
-        for (i, current) in types.into_iter().enumerate() {
-            let current_props = self.lazy_properties_of_type(current);
-            for (k, declared) in current_props.declared().enumerate() {
-                let name = declared.name();
-                let mut others = types.into_iter().enumerate();
-                match others
-                    .position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
-                {
-                    None => props.push(self.property_at(current_props, k, declared)),
-                    Some(j) if j < i => {} // in the list
-                    Some(_) => {
-                        let prop = self.get_property_of_union_or_intersection_type_key(
-                            t,
-                            TableKey::Name(name),
-                            true, /*skipObjectFunctionPropertyAugment*/
-                        );
-                        if prop.is_some() {
-                            props.push(prop);
-                        }
-                    }
-                }
-            }
-        }
-        props
     }
 
     // Go: checker/checker.go:19323 getPropertyOfType
@@ -628,7 +635,7 @@ impl Checker {
                 if !include_type_only_members
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
-                    && self.type_only_export_star(t_symbol, name.text()).is_some()
+                    && self.type_only_export_star(t_symbol, name).is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being
@@ -782,6 +789,7 @@ impl Checker {
     /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
         self.member_layouts.clear();
+        self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
@@ -934,8 +942,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
-    pub fn get_applicable_index_info_for_name(&mut self, t: TypeId, name: &str) -> IndexInfoId {
-        if is_late_bound_name(name) {
+    pub fn get_applicable_index_info_for_name(
+        &mut self,
+        t: TypeId,
+        name: TableKey<'_>,
+    ) -> IndexInfoId {
+        if is_late_bound_name(name.text()) {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);
         }
@@ -962,13 +974,16 @@ impl Checker {
         if ends.is_none() {
             return self.find_applicable_index_info_worker(index_infos, key_type, None);
         }
+        // `is_type_assignable_to` does the same with a fresh literal.
+        let key_type = if self.is_fresh_literal_type(key_type) {
+            key_type.as_literal_type().regular_type()
+        } else {
+            key_type
+        };
         let key = (index_infos.bits(), key_type);
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
-        // Fast mode does not keep the counts of `template_literal_rejects`,
-        // so it tests the text ends here.
-        let ends = ends.filter(|_| crate::fast_mode::enabled());
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
         if info.is_nil() || info.key_type() != self.unknown_type {
             self.applicable_index_infos.insert(key, info);
@@ -993,9 +1008,11 @@ impl Checker {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
-                && self.is_applicable_index_type(key_type, info_key_type)
-            {
+                continue;
+            }
+            let is_rejected = ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.count_template_failure(key_type, info_key_type, RelationKind::Assignable);
+            if !is_rejected && self.is_applicable_index_type(key_type, info_key_type) {
                 applicable_infos.push(info);
             }
         }
@@ -1141,7 +1158,7 @@ impl Checker {
         let mut construct_signatures = resolved.declared_construct_signatures();
         let mut index_infos = resolved.declared_index_infos();
         let mut mapper = MapperId::NIL;
-        let mut named_members = List::NIL;
+        let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
@@ -2493,15 +2510,15 @@ type T2 = new () => {};
             with_checked_a(&[("a.ts", a.to_string())], STRICT, |c, _, types| {
                 build_filter(c, &types);
                 let globals = c.augment_globals();
-                c.global_function_type = TypeId::NIL;
-                c.global_callable_function_type = TypeId::NIL;
-                c.global_newable_function_type = TypeId::NIL;
+                c.fixed.global_function_type = TypeId::NIL;
+                c.fixed.global_callable_function_type = TypeId::NIL;
+                c.fixed.global_newable_function_type = TypeId::NIL;
                 c.augment_filters = AugmentFilters::default();
                 c.build_augment_filter(globals[AUGMENT_OBJECT]);
                 let early_union = c.augment_filters.all.is_some();
-                c.global_function_type = globals[AUGMENT_FUNCTION];
-                c.global_callable_function_type = globals[AUGMENT_CALLABLE];
-                c.global_newable_function_type = globals[AUGMENT_NEWABLE];
+                c.fixed.global_function_type = globals[AUGMENT_FUNCTION];
+                c.fixed.global_callable_function_type = globals[AUGMENT_CALLABLE];
+                c.fixed.global_newable_function_type = globals[AUGMENT_NEWABLE];
                 let function = globals[AUGMENT_FUNCTION].layout_members();
                 let names: Vec<Name> = function.iter().map(|(name, _)| name).collect();
                 let any_function = c.any_function_type;
@@ -2731,10 +2748,7 @@ export = o.s;
         ];
         let options = format!(r#"{STRICT}, "module": "commonjs""#);
         let (a_codes, y_codes) = with_checked_a(&files, &options, |c, codes, _| {
-            let y = c
-                .files
-                .iter()
-                .copied()
+            let y = (c.file_index_map.keys().copied())
                 .find(|&file| source_file_file_name(file).ends_with("/y.ts"))
                 .expect("y.ts is not in the program");
             let ctx = crate::gostd::context::background();
@@ -2784,10 +2798,7 @@ export const o12 = { k0: 0, k1: 0, k2: 0, k3: 0, k4: 0, k5: 0, k6: 0, k7: 0, k8:
         let files = [("a.ts", a.to_string())];
         let options = r#""strict": true, "noEmit": true, "target": "es2022", "module": "commonjs""#;
         let lines = with_checked_a(&files, options, |c, _, _| {
-            let file = c
-                .files
-                .iter()
-                .copied()
+            let file = (c.file_index_map.keys().copied())
                 .find(|&file| source_file_file_name(file).ends_with("/a.ts"))
                 .expect("a.ts is not in the program");
             let ctx = crate::gostd::context::background();

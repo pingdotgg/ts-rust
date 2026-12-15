@@ -75,6 +75,8 @@ pub struct InferMemo {
     pub steps: u32,
     /// Moves when a value is read that can still change.
     pub unsettled: u32,
+    /// A checked expression can read and write any state.
+    pub checked_expressions: u32,
     /// The open calls that show a part of their result before their end.
     pub partial: u32,
     asked: std::cell::Cell<u32>,
@@ -90,17 +92,10 @@ impl InferMemo {
 }
 
 impl Checker {
-    /// Moves when the checker makes, instantiates or reports something, or
-    /// reads a value that can still change. A sum: each part only grows.
+    /// `effects`, with all that is made in the heap and the checked expressions.
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
-        self.heap.place()
-            + u64::from(self.type_count)
-            + u64::from(self.total_instantiation_count)
-            + self.diagnostics.count as u64
-            + self.suggestion_diagnostics.count as u64
-            + u64::from(self.infer_memo.unsettled)
-            + self.const_type_variable_memo.mark
+        self.heap.place() + self.effects() + u64::from(self.infer_memo.checked_expressions)
     }
 
     /// Appends all that a walk reads and writes of `inferences`.

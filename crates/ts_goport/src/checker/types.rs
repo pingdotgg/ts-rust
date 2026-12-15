@@ -110,6 +110,7 @@ heap_struct! {
         type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
     ] {
         referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
+        search_repeats, set_search_repeats: bool = 6; // PERF (not in Go): see `resolve_alias`
     }
 
     // Links for module symbols
@@ -137,9 +138,9 @@ heap_struct! {
     // Links for late-bound symbols
 
     // Go: checker/types.go:287 LateBoundLinks
-    pub struct LateBoundLinks: (12) {
-        late_symbol, set_late_symbol: SymbolId = 8;
-    }
+    pub struct LateBoundLinks: (12) [
+        late_symbol: SymbolId = 8;
+    ] {}
 
     // Links for export type symbols
 
@@ -177,8 +178,8 @@ heap_struct! {
 
 // Go: checker/types.go:319 ExhaustiveState
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ExhaustiveState(pub u8);
-goport_cell::scalar_newtype!(ExhaustiveState: u8;);
+pub struct ExhaustiveState(pub u32);
+goport_cell::word!(ExhaustiveState);
 
 #[allow(non_upper_case_globals)]
 impl ExhaustiveState {
@@ -190,12 +191,12 @@ impl ExhaustiveState {
 
 heap_struct! {
     // Go: checker/types.go:328 SwitchStatementLinks
-    pub struct SwitchStatementLinks: (16) {
-        exhaustive_state, set_exhaustive_state: ExhaustiveState = 5; // Switch statement exhaustiveness
+    pub struct SwitchStatementLinks: (20) [
         /// PORT: nil until computed, as `witnesses`. Go has a bool for each.
-        switch_types, set_switch_types: List<TypeId> = 8;
-        witnesses, set_witnesses: List<Name> = 12;
-    }
+        switch_types: List<TypeId> = 8;
+        witnesses: List<Name> = 12;
+        exhaustive_state: ExhaustiveState = 16; // Switch statement exhaustiveness
+    ] {}
 
     // Go: checker/types.go:336 ArrayLiteralLinks
     pub struct ArrayLiteralLinks: (16) {
@@ -283,10 +284,10 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:463 ComputedNameNodeLinks
-    pub struct ComputedNameNodeLinks: (12) {
-        has_name, set_has_name: Tristate = 5; // If the node has a computable name
-        name, set_name: Name = 8; // Resolved name associated with the type of the node
-    }
+    pub struct ComputedNameNodeLinks: (12) [
+        /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`.
+        name: Name = 8; // Resolved name associated with the type of the node
+    ] {}
 
     // Links for assertion expressions
 
@@ -299,12 +300,14 @@ heap_struct! {
 
     // Go: checker/types.go:498 SignatureLinks
     // PORT: Go `resolvedSignature` is `Checker::linked_signature`.
-    pub struct SignatureLinks: (16) {
-        effects_signature, set_effects_signature: SignatureId = 8; // Signature with possible control flow effects
-        decorator_signature, set_decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
-    }
+    pub struct SignatureLinks: (16) [
+        effects_signature: SignatureId = 8; // Signature with possible control flow effects
+        decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
+    ] {}
 
-    /// The place of `EnumMemberLinks` in its list (`links.rs`).
+    // Go: checker/types.go:470 EnumMemberLinks
+    /// The place of the constant value of an enum member in its list
+    /// (`Checker::enum_member_value`).
     pub struct EnumMemberPlace: (12) {
         place, set_place: u32 = 8;
     }
@@ -313,14 +316,6 @@ heap_struct! {
     pub struct SourceFilePlace: (12) {
         place, set_place: u32 = 8;
     }
-}
-
-// Links for enum members
-
-// Go: checker/types.go:470 EnumMemberLinks
-#[derive(Clone, Default)]
-pub struct EnumMemberLinks {
-    pub value: EvaluatorResult, // Constant value of enum member
 }
 
 // SourceFile links

@@ -121,8 +121,7 @@ impl Checker {
         if !self.maybe_type_of_kind(source, TypeFlags::UNDEFINED) {
             return false;
         }
-        let contains_missing_type = self.contains_missing_type.clone();
-        contains_missing_type(self, target)
+        self.contains_missing_type(target)
     }
 
     // Go: checker/checker.go:13371 checkReferenceExpression
@@ -166,8 +165,9 @@ impl Checker {
         let in_destructuring_pattern = is_assignment_target(node);
         // Grammar checking
         self.check_grammar_object_literal_expression(node, in_destructuring_pattern);
+        // PERF: only a spread reads this table. Go fills it for every literal.
         let mut all_properties_table = SymbolTable::NIL;
-        if self.strict_null_checks {
+        if self.strict_null_checks && node.properties().iter().any(is_spread_assignment) {
             all_properties_table = SymbolTable::new(&self.heap);
         }
         let properties_table = SymbolTable::new(&self.heap);
@@ -982,22 +982,50 @@ impl Checker {
         self.is_const_context_ex(node, &mut None)
     }
 
-    /// `is_const_context`. When the test needs the contextual type of `node`
-    /// and a second `get_contextual_type` call would do nothing new,
-    /// `contextual_type` gets it.
+    // PERF: Go walks up again from each child of an object or array literal.
+    // Here the entry of the literal keeps the answer.
     fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
+        let popped = &self.popped_contextual_info;
+        if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
+            self.depends_on(popped.low);
+            return popped.is_const_context == Some(true);
+        }
+        let Some(index) = self.cached_contextual_info(node) else {
+            return self.is_const_context_worker(node, contextual_type);
+        };
+        let info = &self.contextual_infos[index];
+        if let Some(answer) = info.is_const_context {
+            self.depends_on(info.low);
+            return answer;
+        }
+        let effects = self.effects();
+        let answer = self.is_const_context_worker(node, contextual_type);
+        if self.effects() == effects {
+            let low = self.low();
+            let info = &mut self.contextual_infos[index];
+            info.low = info.low.min(low);
+            info.is_const_context = Some(answer);
+        }
+        answer
+    }
+
+    /// Sets `contextual_type` when it gets the contextual type of `node`, and
+    /// the next request would give the same (see `effects`).
+    fn is_const_context_worker(
+        &mut self,
+        node: Node,
+        contextual_type: &mut Option<TypeId>,
+    ) -> bool {
         let parent = node.parent();
         if is_const_assertion(parent) || is_inline_import_attributes(node) {
             return true;
         }
         if self.is_valid_const_assertion_argument(node) {
-            let count = self.total_instantiation_count;
+            let effects = self.effects();
             let t = self.get_contextual_type(node, ContextFlags::NONE);
-            // A call that instantiates counts again the next time, and in the
-            // flow analysis of a loop no resolved signature is kept.
-            if count == self.total_instantiation_count && self.flow_loop_stack.is_empty() {
-                *contextual_type = Some(t);
-            }
+            // In the flow analysis of a loop no resolved signature is kept.
+            *contextual_type =
+                (self.effects() == effects && self.flow_loop_stack.is_empty()).then_some(t);
             if self.is_const_type_variable(t, 0) {
                 return true;
             }
@@ -1038,8 +1066,17 @@ impl Checker {
             }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 let expr = skip_parentheses(node.expression());
-                let mut symbol = SymbolId::NIL;
-                if is_entity_name_expression(expr) {
+                // PERF: a name that was resolved as a value resolves to the same symbol here.
+                let mut symbol = if is_identifier(expr) {
+                    self.linked_symbol(expr)
+                } else {
+                    SymbolId::NIL
+                };
+                if symbol.flags().intersects(SymbolFlags::VALUE)
+                    && !symbol.flags().intersects(SymbolFlags::ALIAS)
+                {
+                    symbol = self.get_merged_symbol(symbol);
+                } else if is_entity_name_expression(expr) {
                     symbol = self.resolve_entity_name(
                         expr,
                         SymbolFlags::VALUE,
@@ -1262,11 +1299,13 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        if !self
+                        let is_in_check = self
                             .find_node_links(parent)
                             .flags()
-                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
-                        {
+                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                        // Another check can narrow here.
+                        self.infer_memo.unsettled += u32::from(is_in_check);
+                        if !is_in_check {
                             self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
@@ -1505,14 +1544,18 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
+        self.get_resolved_symbol_slow(node)
+    }
+
+    // PERF: out of line, so the cached hit needs no stack frame.
+    #[inline(never)]
+    fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
             // `getCannotFindNameDiagnosticForName(node)` message only when
             // the name is not found (see `NameNotFound`).
-            let resolve_name = self.resolve_name.clone();
-            symbol = resolve_name(
-                self,
+            symbol = self.resolve_name_or(
                 node,
                 node.text_name(),
                 SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
@@ -1724,10 +1767,11 @@ impl Checker {
 /// filled. Of those fields, the base constraint of a conditional type keeps
 /// its first value; the conditions below keep the others:
 /// - `mark` did not move during the first walk. It moves when
-///   `push_type_resolution` fails (a field read gave a value that is not
-///   cached), when `get_actual_type_variable` makes an indexed access again
-///   (that call can read lazy state that has no guard), and at the
-///   instantiation limits. An answer is stored only when `mark` did not move.
+///   `find_resolution_cycle_start_index` finds a cycle (a field read can give
+///   a value that is not cached), when `get_actual_type_variable` makes an
+///   indexed access again (that call can read lazy state that has no guard),
+///   and at the instantiation limits. An answer is stored only when `mark`
+///   did not move.
 /// - No later write replaced a non-nil value of a field that a walk reads:
 ///   `resolved_default_constraint` and `resolved_constraint_of_distributive`
 ///   of a conditional type, `constraint_type` of a mapped type and
