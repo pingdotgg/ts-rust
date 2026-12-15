@@ -1,18 +1,35 @@
-//! Port of Effect-TS/tsgo `internal/completions/effect_diagnostics_comment.go`
-//! (effect-tsgo 0.51.1), with the comment `@` match that the codegens and
-//! JSDoc comment completions use too.
+//! What can follow an `@` in a comment. Port of Effect-TS/tsgo
+//! `internal/completions/effect_diagnostics_comment.go`,
+//! `effect_codegens_comment.go` and `effect_jsdoc_comment.go`.
 
-use super::effect_schema_self_in_classes::{byte_span_to_range, make_completion_item};
-use crate::effect::ls::completion::{Completion, CompletionContext};
-use crate::effect::rules;
+use crate::effect::ls::completion::CompletionContext;
+use crate::effect::{codegens, rules};
 use crate::ls::prelude::*;
 
-// Go: completions/effect_diagnostics_comment.go:16 effectDiagnosticsComment
-/// effectDiagnosticsComment provides completions for @effect-diagnostics and
-/// @effect-diagnostics-next-line directives when typing @ inside a comment.
-pub static EFFECT_DIAGNOSTICS_COMMENT: Completion = Completion {
-    run: run_effect_diagnostics_comment,
-};
+pub fn complete_comment(ctx: &mut CompletionContext<'_, '_>) {
+    let Some(at) = find_comment_at(ctx) else {
+        return;
+    };
+    let range = ctx.range_to_cursor(at);
+    let mut add = |label: &str, more: &str| {
+        let kind = lsproto::CompletionItemKind::CONSTANT;
+        let snippet = [label, more].concat();
+        ctx.add(range, kind, label.to_string(), snippet, None);
+    };
+    let rules = one_of(rules::ALL.iter().map(|rule| rule.name).collect());
+    let rules = format!(" {rules}:${{2|off,warning,error,message,suggestion|}}$0");
+    add("@effect-diagnostics", &rules);
+    add("@effect-diagnostics-next-line", &rules);
+    let codegens = one_of(codegens::ALL.iter().map(|codegen| codegen.name).collect());
+    add("@effect-codegens", &format!(" {codegens} $0"));
+    add("@effect-identifier", "");
+}
+
+/// The part of a snippet that lets the user take one of the names.
+fn one_of(mut names: Vec<&str>) -> String {
+    crate::gostd::slices::stable_sort_by(&mut names, Ord::cmp);
+    format!("${{1|{}|}}", names.join(","))
+}
 
 // Go: completions/effect_diagnostics_comment.go:23 commentAtRegex
 /// commentAtRegex matches `//`, `/*`, or `/**` followed by optional whitespace and `@` at end of string.
@@ -26,7 +43,7 @@ pub static EFFECT_DIAGNOSTICS_COMMENT: Completion = Completion {
 // `@` and the text before it, without its trailing `\s`, ends with the
 // opener (`//`, `/*` or `/**`). The `@` group then starts at that byte. The
 // match runs on bytes, as Go's `sourceText[:ctx.Position]` does.
-pub fn comment_at_regex_find(text_before_cursor: &[u8]) -> Option<usize> {
+fn comment_at_regex_find(text_before_cursor: &[u8]) -> Option<usize> {
     let is_space = |b: &u8| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ');
     let at = text_before_cursor.iter().rposition(|b| !is_space(b))?;
     if text_before_cursor[at] != b'@' {
@@ -47,52 +64,11 @@ pub fn comment_at_regex_find(text_before_cursor: &[u8]) -> Option<usize> {
 /// the byte offset of the `@` group start, or None.
 // PORT: Go's slice panics on a position past the text; the LSP converter
 // never gives one, and the port clamps instead of panicking.
-pub(super) fn find_comment_at(ctx: &CompletionContext<'_, '_>) -> Option<i32> {
+fn find_comment_at(ctx: &CompletionContext<'_, '_>) -> Option<i32> {
     let source_text = source_file_text(ctx.source_file);
     let bytes = source_text.as_bytes();
     let end = usize::try_from(ctx.position).unwrap_or(0).min(bytes.len());
     comment_at_regex_find(&bytes[..end]).map(|at| i32::try_from(at).unwrap_or(i32::MAX))
-}
-
-// Go: completions/effect_diagnostics_comment.go:25 runEffectDiagnosticsComment
-fn run_effect_diagnostics_comment(
-    ctx: &mut CompletionContext<'_, '_>,
-) -> Vec<lsproto::CompletionItem> {
-    let Some(at_start) = find_comment_at(ctx) else {
-        return Vec::new();
-    };
-
-    // loc[4] and loc[5] are the start/end byte offsets of the `@` capture group
-    let span_length = (ctx.position - at_start).max(0);
-
-    let replacement_range = byte_span_to_range(ctx, at_start, span_length);
-
-    // Collect and sort all diagnostic rule names
-    let mut names: Vec<&str> = rules::ALL.iter().map(|r| r.name).collect();
-    crate::gostd::slices::stable_sort_by(&mut names, Ord::cmp);
-
-    let all_diagnostics = names.join(",");
-    let disable_snippet =
-        format!("${{1|{all_diagnostics}|}}:${{2|off,warning,error,message,suggestion|}}$0");
-
-    let sort_text = "11";
-
-    vec![
-        make_completion_item(
-            "@effect-diagnostics".to_string(),
-            format!("@effect-diagnostics {disable_snippet}"),
-            sort_text,
-            replacement_range,
-            lsproto::CompletionItemKind::CONSTANT,
-        ),
-        make_completion_item(
-            "@effect-diagnostics-next-line".to_string(),
-            format!("@effect-diagnostics-next-line {disable_snippet}"),
-            sort_text,
-            replacement_range,
-            lsproto::CompletionItemKind::CONSTANT,
-        ),
-    ]
 }
 
 #[cfg(test)]

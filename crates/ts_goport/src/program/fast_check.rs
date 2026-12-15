@@ -156,15 +156,28 @@ pub struct OrderSigns {
     /// (`Checker::recursive_type_related_to`). The ids depend on the place
     /// where each type was made first.
     pub nested_error: bool,
+    /// The checker read a value that was not complete or that changes later,
+    /// or Go drops an error, and nothing in the output tells it. The result
+    /// depends on the type that was asked for first:
+    /// - the name of a computed member or the members of a type, while they
+    ///   are resolved;
+    /// - a value of a cycle that has another value in it
+    ///   (`Checker::push_type_resolution`);
+    /// - an early member that gets a late one with the same name;
+    /// - the callee of a call that has an error, before the call is checked;
+    /// - the text of a type in the text of a type, and a deferred check that a
+    ///   deferred check adds: Go drops errors there.
+    pub silent: bool,
 }
 
 /// True when the `diagnostics` of a file could be others after other files.
 fn order_can_show(signs: OrderSigns, diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        ORDER_CODES.contains(&diagnostic.code)
-            || signs.cut_constraint
-            || signs.nested_error && !diagnostic.message_chain().is_empty()
-    })
+    signs.silent
+        || diagnostics.iter().any(|diagnostic| {
+            ORDER_CODES.contains(&diagnostic.code)
+                || signs.cut_constraint
+                || signs.nested_error && !diagnostic.message_chain().is_empty()
+        })
 }
 
 /// One check of files by all checkers of a program.
