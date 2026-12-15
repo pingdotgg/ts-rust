@@ -449,8 +449,14 @@ impl Checker {
             }
         }
         self.erase(slot.place());
+        self.first_file_decides = false;
         self.alone(compute);
-        let new = self.get_final(slot);
+        // A program that does this is checked again without the store.
+        let new = if self.first_file_decides {
+            S::Value::from_bits(0)
+        } else {
+            self.get_final(slot)
+        };
         self.erase(slot.place());
         slot.store(self, old);
         if let Place::Related(Related(kind, _)) = slot.place() {
