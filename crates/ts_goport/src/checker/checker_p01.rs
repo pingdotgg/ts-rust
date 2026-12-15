@@ -862,9 +862,13 @@ pub struct Checker {
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
-    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
-    /// since the check of the current file started.
-    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
+    /// decided a result since the check of the current file started, or would
+    /// in a checker that knew less (`Checker::reach_limit`).
+    pub limit_decides: bool,
+    /// As `limit_decides`: the first file that asked for a value decided a
+    /// result (`Checker::first_decides`).
+    pub first_file_decides: bool,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
     /// PERF (identmatch1, not in Go): the count of member resolves of
@@ -1366,7 +1370,8 @@ impl Checker {
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
-            order_signs: Default::default(),
+            limit_decides: false,
+            first_file_decides: false,
             shared_rules: SharedRules::of_mode(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
