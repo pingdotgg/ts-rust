@@ -1069,13 +1069,19 @@ impl Checker {
             types,
         };
         let hash = call.hash();
-        if let Some(t) = self.union_calls.get(hash, &call) {
+        if let Some((t, makes_origin)) = self.union_calls.get(hash, &call) {
+            if makes_origin {
+                // Go makes the origin type again and drops it. Its id is used.
+                self.union_calls.origins += 1;
+                self.type_count += 1;
+            }
             return t;
         }
-        let mark = self.union_calls.mark;
+        let UnionCalls { mark, origins, .. } = self.union_calls;
         let t = self.get_union_type_worker(types, union_reduction, alias, TypeId::NIL);
         if self.union_calls.mark == mark && t != self.error_type {
-            self.union_calls.put(hash, &call, t);
+            let makes_origin = self.union_calls.origins != origins;
+            self.union_calls.put(hash, &call, t, makes_origin);
         }
         t
     }
@@ -1180,7 +1186,11 @@ impl Checker {
                     let (inserted, _) = self.insert_type(&reduced_types, t);
                     reduced_types = inserted;
                 }
-                self.union_calls.mark += 1;
+                self.union_calls.origins += 1;
+                if self.tracer.is_some() {
+                    // The trace has each origin type.
+                    self.union_calls.mark += 1;
+                }
                 origin = self.new_union_type(ObjectFlags::NONE, &reduced_types);
             }
         }
@@ -1667,7 +1677,9 @@ struct KeptUnionCall {
     types: u32,
     alias_type_arguments: u32,
     alias: SymbolId,
-    reduction: i32,
+    reduction: i16,
+    /// The worker makes an origin type (`UnionCalls::origins`).
+    makes_origin: bool,
     answer: TypeId,
 }
 
@@ -1716,13 +1728,14 @@ fn types_not_in_named_unions(
 ///   lazy symbol ids that the first call assigned.
 /// - `union_types` only grows, so its lookup in
 ///   `get_union_type_from_sorted_list` finds the union that the first call
-///   found or made. So a hit makes no type: type ids and creation order stay
+///   found or made.
+/// - The one type that the later worker can make is an origin type for named
+///   unions, which it drops when it finds that union. A hit gives the origin
+///   type its id and does not make it. So type ids and creation order stay
 ///   Go's.
 /// - A call is kept only if `mark` did not move during its worker. The
 ///   template literal and constrained type variable reductions move it (they
-///   relate and instantiate), and so does a new named-union origin (Go makes
-///   a new origin type on each such call). An `error_type` result is not
-///   kept.
+///   relate and instantiate). An `error_type` result is not kept.
 ///
 /// Direct-mapped, at most 4096 slots. The types of the kept calls take at
 /// most 2^18 places (1 MiB): when they are full, the types of overwritten
@@ -1739,7 +1752,9 @@ pub(crate) struct UnionCalls {
     types: Vec<TypeId>,
     /// Moves at each step of `get_union_type_worker` that makes its call
     /// unsafe to keep.
-    pub(crate) mark: u64,
+    pub(crate) mark: u32,
+    /// The origin types that Go's `getUnionTypeWorker` made so far.
+    pub(crate) origins: u32,
 }
 
 impl Default for UnionCalls {
@@ -1759,6 +1774,7 @@ impl UnionCalls {
             added: 0,
             types: Vec::new(),
             mark: 0,
+            origins: 0,
         }
     }
 
@@ -1768,22 +1784,23 @@ impl UnionCalls {
     }
 
     #[inline]
-    fn get(&self, hash: u64, call: &UnionCall<'_>) -> Option<TypeId> {
+    fn get(&self, hash: u64, call: &UnionCall<'_>) -> Option<(TypeId, bool)> {
         let kept = &self.slots[self.slot(hash)];
         let args = call.alias.type_arguments();
         if kept.hash != hash
             || kept.types as usize != call.types.len()
             || kept.alias_type_arguments as usize != args.len()
-            || kept.reduction != call.reduction.0
+            || i32::from(kept.reduction) != call.reduction.0
             || kept.alias != call.alias.symbol()
         {
             return None;
         }
         let (types, rest) = self.types[kept.start as usize..].split_at(call.types.len());
-        (types == call.types && rest[..args.len()] == *args).then_some(kept.answer)
+        (types == call.types && rest[..args.len()] == *args)
+            .then_some((kept.answer, kept.makes_origin))
     }
 
-    fn put(&mut self, hash: u64, call: &UnionCall<'_>, answer: TypeId) {
+    fn put(&mut self, hash: u64, call: &UnionCall<'_>, answer: TypeId, makes_origin: bool) {
         let args = call.alias.type_arguments();
         let len = call.types.len() + args.len();
         if len > Self::MOST_TYPES / 4 {
@@ -1806,7 +1823,8 @@ impl UnionCalls {
             types: call.types.len() as u32,
             alias_type_arguments: args.len() as u32,
             alias: call.alias.symbol(),
-            reduction: call.reduction.0,
+            reduction: call.reduction.0 as i16,
+            makes_origin,
             answer,
         };
         self.types.extend_from_slice(call.types);

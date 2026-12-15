@@ -231,15 +231,29 @@ impl Checker {
             .iter()
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
         if let Some(union_index) = union_index {
+            // PERF: Go makes the cross product again on each call. A repeat
+            // has no effect when the call had no error and each of its union
+            // calls can be kept without a count (`UnionCalls`). No other
+            // entry of the map has a union in its key.
+            let key = get_template_type_key(texts, types);
+            if let Some(&t) = self.template_literal_types.get(&key) {
+                return t;
+            }
+            let effects = |c: &Checker| (c.union_calls.mark, c.union_calls.origins);
+            let before = effects(self);
             if !self.check_cross_product_union(types) {
                 return self.error_type;
             }
-            return self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
-                // Go: core.ReplaceElement(types, unionIndex, t)
-                let mut replaced = types.to_vec();
+            // Go: core.ReplaceElement(types, unionIndex, t)
+            let mut replaced: SmallVec<[TypeId; 4]> = SmallVec::from_slice(types);
+            let t = self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
                 replaced[union_index] = t;
                 c.get_template_literal_type(texts, &replaced)
             });
+            if effects(self) == before && t != self.error_type {
+                self.template_literal_types.insert(key, t);
+            }
+            return t;
         }
         if types.contains(&self.wildcard_type) {
             return self.wildcard_type;
