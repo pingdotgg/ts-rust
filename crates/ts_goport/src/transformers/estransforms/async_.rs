@@ -663,12 +663,13 @@ impl AsyncTransformer<'_> {
         node: Node,
         has_receiver: bool,
     ) -> Node {
+        let f = self.emit_context.factory();
         self.hoist_variable_declaration_list(node);
 
-        let mut variables: Vec<Node> = Vec::new();
+        let mut variables = Nodes::new();
         for decl in node.declarations().nodes().iter() {
             if decl.initializer().is_some() {
-                variables.push(decl);
+                variables.push(f, decl);
             }
         }
 
@@ -685,11 +686,11 @@ impl AsyncTransformer<'_> {
             return Node::NIL;
         }
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let mut expressions = Nodes::new();
         for variable in variables {
-            expressions.push(self.transform_initialized_variable(variable));
+            expressions.push(f, self.transform_initialized_variable(variable));
         }
-        self.emit_context.factory().inline_expressions(&expressions)
+        f.inline_expressions(&expressions)
     }
 
     // Go: transformers/estransforms/async.go:556 asyncTransformer.hoistVariableDeclarationList
@@ -868,7 +869,7 @@ impl AsyncTransformer<'_> {
         }
 
         let f = self.emit_context.factory();
-        let mut new_parameters: Vec<Node> = Vec::new();
+        let mut new_parameters = Nodes::new();
         for param in node.parameters().iter() {
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
                 // for an arrow function, capture the remaining arguments in a rest parameter.
@@ -882,7 +883,7 @@ impl AsyncTransformer<'_> {
                         Node::NIL,
                         Node::NIL,
                     );
-                    new_parameters.push(rest_parameter);
+                    new_parameters.push(f, rest_parameter);
                 }
                 break;
             }
@@ -896,7 +897,7 @@ impl AsyncTransformer<'_> {
                 Node::NIL,
                 Node::NIL,
             );
-            new_parameters.push(new_parameter);
+            new_parameters.push(f, new_parameter);
         }
         f.new_node_list_with_loc(&new_parameters, node.parameter_list().loc())
     }
@@ -930,7 +931,7 @@ impl AsyncTransformer<'_> {
             if is_arrow {
                 // `node` does not have a simple parameter list, so `outerParameters` refers to placeholders that are
                 // forwarded to `innerParameters`, matching how they are introduced in `transformAsyncFunctionParameterList`.
-                let mut parameter_bindings: Vec<Node> = Vec::new();
+                let mut parameter_bindings = Nodes::new();
                 let outer_nodes = outer_parameters.nodes();
                 let outer_len = outer_nodes.len();
                 for (i, original_parameter) in node.parameters().iter().enumerate() {
@@ -941,10 +942,10 @@ impl AsyncTransformer<'_> {
                     if original_parameter.initializer().is_some()
                         || original_parameter.dot_dot_dot_token().is_some()
                     {
-                        parameter_bindings.push(f.new_spread_element(outer_parameter.name()));
+                        parameter_bindings.push(f, f.new_spread_element(outer_parameter.name()));
                         break;
                     }
-                    parameter_bindings.push(outer_parameter.name());
+                    parameter_bindings.push(f, outer_parameter.name());
                 }
                 arguments_expression =
                     f.new_array_literal_expression(f.new_node_list(&parameter_bindings), false);

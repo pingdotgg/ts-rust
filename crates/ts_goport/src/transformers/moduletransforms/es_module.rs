@@ -23,7 +23,7 @@ pub struct ESModuleTransformer<'a> {
 
 // Go: transformers/moduletransforms/esmodule.go:26 importRequireStatements
 struct ImportRequireStatements {
-    statements: Vec<Node>,
+    statements: Nodes,
     require_helper_name: Node,
 }
 
@@ -104,19 +104,19 @@ impl ESModuleTransformer<'_> {
             let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
-            let mut statements: Vec<Node> = prologue.to_vec();
-            statements.extend_from_slice(custom);
+            let mut statements = Nodes::of(f, &prologue);
+            statements.extend(f, custom);
             if external_helpers_import_declaration.is_some() {
                 // The helpers import must be visited so that `import x = require("tslib")`
                 // (TypeScript-only syntax) is transformed to `const x = require("tslib")`
                 // for CJS output files via visitImportEqualsDeclaration.
                 let visited = self.visit_node(external_helpers_import_declaration);
-                statements.push(visited);
+                statements.push(f, visited);
             }
             if let Some(irs) = &self.import_require_statements {
-                statements.extend_from_slice(&irs.statements);
+                statements.extend(f, &irs.statements);
             }
-            statements.extend_from_slice(rest);
+            statements.extend(f, rest);
             let statement_list =
                 f.new_node_list_with_loc(&statements, result.statement_list().loc());
             result = f.update_source_file(result, statement_list, node.end_of_file_token());
@@ -126,8 +126,8 @@ impl ESModuleTransformer<'_> {
             && self.compiler_options.get_emit_module_kind() != ModuleKind::PRESERVE
             && !result.statements().iter().any(is_external_module_indicator)
         {
-            let mut statements = result.statements().to_vec();
-            statements.push(create_empty_imports(f));
+            let mut statements = Nodes::of(f, &result.statements());
+            statements.push(f, create_empty_imports(f));
             let statement_list =
                 f.new_node_list_with_loc(&statements, result.statement_list().loc());
             result = f.update_source_file(result, statement_list, node.end_of_file_token());
@@ -199,7 +199,7 @@ impl ESModuleTransformer<'_> {
         ec.set_original(var_statement, node);
         ec.assign_comment_and_source_map_ranges(var_statement, node);
 
-        let mut statements = vec![var_statement];
+        let mut statements = Nodes::of(f, &[var_statement]);
         statements = self.append_exports_of_import_equals_declaration(statements, node);
         single_or_many(Some(&statements), f)
     }
@@ -207,22 +207,25 @@ impl ESModuleTransformer<'_> {
     // Go: transformers/moduletransforms/esmodule.go:155 ESModuleTransformer.appendExportsOfImportEqualsDeclaration
     fn append_exports_of_import_equals_declaration(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         node: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
             let f = self.emit_context.factory();
-            statements.push(f.new_export_declaration(
-                ModifierList::NIL, /*modifiers*/
-                false,             /*isTypeOnly*/
-                f.new_named_exports(f.new_node_list(&[f.new_export_specifier(
-                    false,     /*isTypeOnly*/
-                    Node::NIL, /*propertyName*/
-                    f.clone_node(node.name()),
-                )])),
-                Node::NIL, /*moduleSpecifier*/
-                Node::NIL, /*attributes*/
-            ));
+            statements.push(
+                f,
+                f.new_export_declaration(
+                    ModifierList::NIL, /*modifiers*/
+                    false,             /*isTypeOnly*/
+                    f.new_named_exports(f.new_node_list(&[f.new_export_specifier(
+                        false,     /*isTypeOnly*/
+                        Node::NIL, /*propertyName*/
+                        f.clone_node(node.name()),
+                    )])),
+                    Node::NIL, /*moduleSpecifier*/
+                    Node::NIL, /*attributes*/
+                ),
+            );
         }
         statements
     }
@@ -350,10 +353,10 @@ impl ESModuleTransformer<'_> {
             )
         };
 
-        let mut arguments = vec![argument];
+        let mut arguments = Nodes::of(f, &[argument]);
 
-        let (rest, _) = self.visit_slice(&args[1..]);
-        arguments.extend(rest);
+        let rest = self.visit_slice(&args[1..]);
+        arguments.extend(f, &rest);
 
         let argument_list = f.new_node_list_with_loc(&arguments, node.argument_list().loc());
         f.update_call_expression(
@@ -381,15 +384,18 @@ impl ESModuleTransformer<'_> {
             self.compiler_options,
         );
 
-        let mut args: Vec<Node> = Vec::new();
+        let mut args = Nodes::new();
         if module_name.is_some() {
-            args.push(rewrite_module_specifier(
-                ec,
-                module_name,
-                self.compiler_options,
-                &self.content_mapper_extension_rewrites,
-                self.use_case_sensitive_file_names,
-            ));
+            args.push(
+                f,
+                rewrite_module_specifier(
+                    ec,
+                    module_name,
+                    self.compiler_options,
+                    &self.content_mapper_extension_rewrites,
+                    self.use_case_sensitive_file_names,
+                ),
+            );
         }
 
         if self.compiler_options.get_emit_module_kind() == ModuleKind::PRESERVE {
@@ -459,7 +465,7 @@ impl ESModuleTransformer<'_> {
             );
             ec.add_emit_flags(require_statement, EmitFlags::CUSTOM_PROLOGUE);
             self.import_require_statements = Some(ImportRequireStatements {
-                statements: vec![import_statement, require_statement],
+                statements: Nodes::of(f, &[import_statement, require_statement]),
                 require_helper_name,
             });
         }

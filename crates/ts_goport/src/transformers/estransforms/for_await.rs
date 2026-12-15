@@ -408,20 +408,20 @@ impl ForawaitTransformer<'_> {
             f.new_expression_statement(exit_non_user_code_expression);
         ec.set_source_map_range(exit_non_user_code_statement, node.expression().loc());
 
-        let mut statements: Vec<Node> =
-            vec![iterator_value_statement, exit_non_user_code_statement];
+        let mut statements =
+            Nodes::of(f, &[iterator_value_statement, exit_non_user_code_statement]);
         let binding = f.create_for_of_binding_statement(node.initializer(), value);
-        statements.push(self.visit_node(binding));
+        statements.push(f, self.visit_node(binding));
 
         let mut body_location = TextRange::default();
         let mut statements_location = TextRange::default();
         let statement = self.visit_embedded_statement(node.statement());
         if is_block(statement) {
-            statements.extend(statement.statements().iter());
+            statements.extend(f, &statement.statements());
             body_location = statement.loc();
             statements_location = statement.statement_list().loc();
         } else {
-            statements.push(statement);
+            statements.push(f, statement);
         }
 
         let stmt_list = f.new_node_list_with_loc(&statements, statements_location);
@@ -821,7 +821,7 @@ impl ForawaitTransformer<'_> {
         }
         // Add fixed parameters to preserve the function's `length` property.
         let f = self.emit_context.factory();
-        let mut new_parameters: Vec<Node> = Vec::new();
+        let mut new_parameters = Nodes::new();
         for param in node.parameters().iter() {
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
                 break;
@@ -834,7 +834,7 @@ impl ForawaitTransformer<'_> {
                 Node::NIL,
                 Node::NIL,
             );
-            new_parameters.push(new_parameter);
+            new_parameters.push(f, new_parameter);
         }
         f.new_node_list_with_loc(&new_parameters, node.parameter_list().loc())
     }

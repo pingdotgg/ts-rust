@@ -564,6 +564,7 @@ impl EsDecoratorTransformer<'_> {
 
     // Go: transformers/estransforms/esdecorator.go:2211 esDecoratorTransformer.visitAssignmentPropertyNode
     pub(super) fn visit_assignment_property_node(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         // AssignmentProperty : PropertyName `:` AssignmentElement
         // AssignmentElement : DestructuringAssignmentTarget Initializer?
 
@@ -579,7 +580,7 @@ impl EsDecoratorTransformer<'_> {
         let initializer = node.initializer();
         if is_assignment_expression(initializer, true /*excludeCompoundAssignment*/) {
             let assignment_element = self.visit_assignment_element(initializer);
-            return self.emit_context.factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -590,7 +591,7 @@ impl EsDecoratorTransformer<'_> {
         }
         if is_left_hand_side_expression(initializer) {
             let assignment_element = self.visit_destructuring_assignment_target(initializer);
-            return self.emit_context.factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -728,13 +729,12 @@ impl EsDecoratorTransformer<'_> {
         if expression.is_nil() {
             return f.inline_expressions(pending);
         }
+        let mut exprs = Nodes::of(f, pending);
         if is_parenthesized_expression(expression) {
-            let mut exprs: Vec<Node> = pending.to_vec();
-            exprs.push(expression.expression());
+            exprs.push(f, expression.expression());
             return f.update_parenthesized_expression(expression, f.inline_expressions(&exprs));
         }
-        let mut exprs: Vec<Node> = pending.to_vec();
-        exprs.push(expression);
+        exprs.push(f, expression);
         f.inline_expressions(&exprs)
     }
 
@@ -743,7 +743,7 @@ impl EsDecoratorTransformer<'_> {
         let result = self.prepend_expressions(&self.pending_expressions, expression);
         go_assert!(result.is_some());
         if result != expression {
-            self.pending_expressions = Vec::new();
+            self.pending_expressions = Nodes::new();
         }
         result
     }
@@ -755,35 +755,28 @@ impl EsDecoratorTransformer<'_> {
         is_static: bool,
         expression: Node,
     ) -> Node {
+        let ci = &mut *ci.borrow_mut();
         let pending = if is_static {
-            ci.borrow().pending_static_initializers.clone()
+            &mut ci.pending_static_initializers
         } else {
-            ci.borrow().pending_instance_initializers.clone()
+            &mut ci.pending_instance_initializers
         };
-        let result = self.prepend_expressions(&pending, expression);
+        let result = self.prepend_expressions(pending, expression);
         if result != expression {
-            let mut ci = ci.borrow_mut();
-            if is_static {
-                ci.pending_static_initializers = Vec::new();
-            } else {
-                ci.pending_instance_initializers = Vec::new();
-            }
+            pending.clear();
         }
         result
     }
 
     // Go: transformers/estransforms/esdecorator.go:2374 esDecoratorTransformer.transformAllDecoratorsOfDeclaration
     /// Transforms all of the decorators for a declaration into an array of expressions.
-    pub(super) fn transform_all_decorators_of_declaration(
-        &mut self,
-        decorators: &[Node],
-    ) -> Vec<Node> {
+    pub(super) fn transform_all_decorators_of_declaration(&mut self, decorators: &[Node]) -> Nodes {
         if decorators.is_empty() {
-            return Vec::new();
+            return Nodes::new();
         }
-        let mut result: Vec<Node> = Vec::with_capacity(decorators.len());
+        let mut result = Nodes::new();
         for &d in decorators {
-            result.push(self.transform_decorator(d));
+            result.push(self.emit_context.factory(), self.transform_decorator(d));
         }
         result
     }
@@ -1022,7 +1015,7 @@ impl EsDecoratorTransformer<'_> {
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             member.name(),
             AutoGenerateOptions {
-                suffix: "_accessor_storage".to_string(),
+                suffix: "_accessor_storage".into(),
                 ..Default::default()
             },
         );
@@ -1255,21 +1248,21 @@ impl EsDecoratorTransformer<'_> {
                 f.new_identifier("enumerable"),
                 Node::NIL,
                 Node::NIL,
-                f.new_true_expression(),
+                f.new_boolean_expression(true),
             ),
             f.new_property_assignment(
                 ModifierList::NIL,
                 f.new_identifier("configurable"),
                 Node::NIL,
                 Node::NIL,
-                f.new_true_expression(),
+                f.new_boolean_expression(true),
             ),
             f.new_property_assignment(
                 ModifierList::NIL,
                 f.new_identifier("writable"),
                 Node::NIL,
                 Node::NIL,
-                f.new_true_expression(),
+                f.new_boolean_expression(true),
             ),
             f.new_property_assignment(
                 ModifierList::NIL,

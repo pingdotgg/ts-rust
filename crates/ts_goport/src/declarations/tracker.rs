@@ -348,14 +348,11 @@ impl SymbolTracker for SymbolTrackerImpl {
             .copied()
             .find(|&d| get_source_file_of_node(d) == containing_file)
             .unwrap_or(Node::NIL);
-        let augmenting_declarations: Vec<Node> = augmenting_symbol
-            .declarations()
-            .iter()
-            .copied()
-            .filter(|&d| get_source_file_of_node(d) != containing_file)
-            .collect();
-        if primary_declaration.is_some() && !augmenting_declarations.is_empty() {
-            for augmentations in augmenting_declarations {
+        if primary_declaration.is_some() {
+            for &augmentations in augmenting_symbol.declarations().iter() {
+                if get_source_file_of_node(augmentations) == containing_file {
+                    continue;
+                }
                 let mut diag = create_diagnostic_for_node(
                     augmentations,
                     diag::Declaration_augments_declaration_in_another_file_This_cannot_be_serialized,

@@ -196,16 +196,15 @@ impl DeclarationTransformer<'_> {
 
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
             let b = input.name();
-            let mut import_specifiers: Vec<Node> = Vec::new();
+            let mut import_specifiers = Nodes::new();
             for elem in b.elements().iter() {
                 if !is_identifier(elem.name()) {
                     continue; // nested destructuring, bail
                 }
-                import_specifiers.push(f.new_import_specifier(
-                    false,
-                    elem.property_name(),
-                    elem.name(),
-                ));
+                import_specifiers.push(
+                    f,
+                    f.new_import_specifier(false, elem.property_name(), elem.name()),
+                );
             }
             f.new_import_declaration(
                 ModifierList::NIL,
@@ -222,16 +221,17 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:902 DeclarationTransformer.recreateBindingPattern
     pub(super) fn recreate_binding_pattern(&mut self, input: Node) -> Node {
-        let mut results: Vec<Node> = Vec::new();
+        let f = self.emit_context.factory();
+        let mut results = Nodes::new();
         for elem in input.elements().iter() {
             let result = self.recreate_binding_element(elem);
             if result.is_nil() {
                 continue;
             }
             if result.kind() == SyntaxKind::SyntaxList {
-                results.extend(result.syntax_children());
+                results.extend(f, &result.syntax_children());
             } else {
-                results.push(result);
+                results.push(f, result);
             }
         }
         if results.is_empty() {
@@ -391,11 +391,11 @@ impl DeclarationTransformer<'_> {
     pub(super) fn update_accessor_param_list(&mut self, input: Node, is_private: bool) -> NodeList {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut new_params: Vec<Node> = Vec::new();
+        let mut new_params = Nodes::new();
         if !is_private {
             let this_param = get_this_parameter(input);
             if this_param.is_some() {
-                new_params.push(self.ensure_parameter(this_param));
+                new_params.push(f, self.ensure_parameter(this_param));
             }
         }
         if is_set_accessor_declaration(input) {
@@ -423,7 +423,7 @@ impl DeclarationTransformer<'_> {
                     Node::NIL,
                 );
             }
-            new_params.push(value_param);
+            new_params.push(f, value_param);
         }
         f.new_node_list(&new_params)
     }
@@ -681,9 +681,9 @@ impl DeclarationTransformer<'_> {
         );
         let new_id = self.get_name_of_exported_assigned_expression(unwrapped, is_export_equals);
         if is_class_expression(unwrapped) {
-            let mut mods: Vec<Node> = Vec::new();
+            let mut mods = Nodes::new();
             if self.needs_declare {
-                mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
             }
             let class_decl = self.transform_class_expression_to_declaration(
                 unwrapped,
@@ -700,9 +700,9 @@ impl DeclarationTransformer<'_> {
             return f.new_syntax_list(&[export_assignment, class_decl]);
         } else if is_function_like(unwrapped) {
             // Promote function or arrow function expressions to a function declaration
-            let mut mods: Vec<Node> = Vec::new();
+            let mut mods = Nodes::new();
             if self.needs_declare {
-                mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
             }
             let full_signature_type = assignment.type_();
             let func_decl = self.transform_function_like_to_declaration(
@@ -906,9 +906,9 @@ impl DeclarationTransformer<'_> {
 
                     if needs_isolation {
                         let ns_name = f.new_unique_name_ex("_ns", optimistic());
-                        let mut ns_mods: Vec<Node> = Vec::new();
+                        let mut ns_mods = Nodes::new();
                         if self.needs_declare {
-                            ns_mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                            ns_mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                         }
                         let ns_decl = f.new_module_declaration(
                             f.new_modifier_list(&ns_mods),
@@ -952,10 +952,10 @@ impl DeclarationTransformer<'_> {
 
                     // No isolation needed: names match and no self-references.
                     // Update modifiers to include declare if needed.
-                    let mut mods: Vec<Node> = Vec::new();
-                    mods.push(f.new_modifier(SyntaxKind::ExportKeyword));
+                    let mut mods = Nodes::new();
+                    mods.push(f, f.new_modifier(SyntaxKind::ExportKeyword));
                     if self.needs_declare {
-                        mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                        mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                     }
                     class_decl = f.update_class_declaration(
                         class_decl,
@@ -967,10 +967,10 @@ impl DeclarationTransformer<'_> {
                     );
                     return class_decl;
                 }
-                let mut mods: Vec<Node> = Vec::new();
-                mods.push(f.new_modifier(SyntaxKind::ExportKeyword));
+                let mut mods = Nodes::new();
+                mods.push(f, f.new_modifier(SyntaxKind::ExportKeyword));
                 if self.needs_declare {
-                    mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                    mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                 }
                 let mut class_name = name;
                 if !is_identifier(class_name) {

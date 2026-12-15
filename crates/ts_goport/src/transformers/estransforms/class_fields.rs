@@ -163,10 +163,10 @@ pub struct ClassFieldsTransformer<'a> {
 
     /// pendingExpressions tracks what computed name expressions originating from elided names
     /// must be inlined at the next execution site, in document order.
-    pub(super) pending_expressions: Vec<Node>,
+    pub(super) pending_expressions: Nodes,
     /// pendingStatements tracks what computed name expression statements and static property
     /// initializers must be emitted at the next execution site, in document order (for decorated classes).
-    pub(super) pending_statements: Vec<Node>,
+    pub(super) pending_statements: Nodes,
     pub(super) lexical_environment: Option<Rc<ClassLexicalEnv>>,
     pub(super) current_class_container: Node,
     pub(super) current_class_element: Node,
@@ -237,8 +237,8 @@ pub fn new_class_fields_transformer<'a>(opts: &TransformOptions<'a>) -> Option<T
         should_transform_super_in_static_initializers,
         should_transform_private_static_elements_in_file: false,
         legacy_decorators: opts.compiler_options.experimental_decorators.is_true(),
-        pending_expressions: Vec::new(),
-        pending_statements: Vec::new(),
+        pending_expressions: Nodes::new(),
+        pending_statements: Nodes::new(),
         lexical_environment: None,
         current_class_container: Node::NIL,
         current_class_element: Node::NIL,
@@ -690,16 +690,17 @@ impl ClassFieldsTransformer<'_> {
 
     // Go: transformers/estransforms/classfields.go:518 classFieldsTransformer.visitVariableStatement
     pub(super) fn visit_variable_statement(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         let saved_pending_statements = std::mem::take(&mut self.pending_statements);
 
         let visited_node = self.visit_each_child(node);
 
         if !self.pending_statements.is_empty() {
-            let mut result: Vec<Node> = Vec::with_capacity(1 + self.pending_statements.len());
-            result.push(visited_node);
-            result.extend_from_slice(&self.pending_statements);
+            let mut result = Nodes::new();
+            result.push(f, visited_node);
+            result.extend(f, &self.pending_statements);
             self.pending_statements = saved_pending_statements;
-            return self.emit_context.factory().new_syntax_list(&result);
+            return f.new_syntax_list(&result);
         }
 
         self.pending_statements = saved_pending_statements;
@@ -809,17 +810,16 @@ impl ClassFieldsTransformer<'_> {
             let ec = self.emit_context;
             let f = ec.factory();
             if is_parenthesized_expression(expression) {
-                self.pending_expressions.push(expression.expression());
+                self.pending_expressions.push(f, expression.expression());
                 expression = f.update_parenthesized_expression(
                     expression,
                     f.inline_expressions(&self.pending_expressions),
                 );
             } else {
-                let mut exprs = self.pending_expressions.clone();
-                exprs.push(expression);
-                expression = f.inline_expressions(&exprs);
+                self.pending_expressions.push(f, expression);
+                expression = f.inline_expressions(&self.pending_expressions);
             }
-            self.pending_expressions = Vec::new();
+            self.pending_expressions = Nodes::new();
         }
         expression
     }
@@ -1144,11 +1144,7 @@ impl ClassFieldsTransformer<'_> {
 
         // create a fresh copy of the modifiers so that we don't duplicate comments
         let setter_modifiers = if modifiers.is_some() {
-            let nodes =
-                create_modifiers_from_modifier_flags(modifiers.modifier_flags(), &mut |k| {
-                    f.new_modifier(k)
-                });
-            f.new_modifier_list(&nodes)
+            f.new_modifier_list(&f.new_modifiers(modifiers.modifier_flags()))
         } else {
             ModifierList::NIL
         };
@@ -1163,7 +1159,7 @@ impl ClassFieldsTransformer<'_> {
         ec.set_source_map_range(setter, source_map_range);
 
         // Visit the results in a second pass
-        let (visited, _) = self.with(Self::visit_accessor_field_result).visit_slice(&[
+        let visited = self.with(Self::visit_accessor_field_result).visit_slice(&[
             backing_field,
             getter,
             setter,
@@ -1263,9 +1259,7 @@ impl ClassFieldsTransformer<'_> {
                     || self.compiler_options.get_use_define_for_class_fields(),
             );
             if expr.is_some() {
-                for e in flatten_comma_list(expr) {
-                    self.add_pending_expressions(&[e]);
-                }
+                flatten_comma_list(f, expr, &mut self.pending_expressions);
             }
 
             // When target >= ES2022 (i.e., !shouldTransformPrivateElementsOrClassStaticBlocks) and we
@@ -1708,9 +1702,9 @@ impl ClassFieldsTransformer<'_> {
             let visited_target = self.visit_node(target);
             let visited_this_arg = self.visit_node(this_arg);
             let visited_args = self.visit_nodes(node.argument_list());
-            let mut all_args: Vec<Node> = Vec::with_capacity(1 + visited_args.nodes().len());
-            all_args.push(visited_this_arg);
-            all_args.extend(visited_args.nodes().iter());
+            let mut all_args = Nodes::new();
+            all_args.push(f, visited_this_arg);
+            all_args.extend(f, &visited_args.nodes());
             if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
                 return f.update_call_expression(
                     node,
@@ -1889,10 +1883,10 @@ impl ClassFieldsTransformer<'_> {
         &mut self,
         class_element: Node,
         statements: &[Node],
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let saved_current_class_element = self.current_class_element;
         self.current_class_element = class_element;
-        let (result, _) = self.visit_slice(statements);
+        let result = self.visit_slice(statements);
         self.current_class_element = saved_current_class_element;
         result
     }
@@ -1942,13 +1936,8 @@ impl ClassFieldsTransformer<'_> {
                 node.operator_token(),
                 right,
             );
-            let result = if !self.pending_expressions.is_empty() {
-                let mut exprs = self.pending_expressions.clone();
-                exprs.push(updated);
-                f.inline_expressions(&exprs)
-            } else {
-                updated
-            };
+            self.pending_expressions.push(f, updated);
+            let result = f.inline_expressions(&self.pending_expressions);
             self.pending_expressions = saved_pending_expressions;
             return result;
         }
@@ -2134,27 +2123,18 @@ pub(super) fn is_static_property_declaration_or_class_static_block(node: Node) -
 }
 
 // Go: transformers/estransforms/classfields.go:3548 flattenCommaList
+// Go: transformers/estransforms/classfields.go:3554 flattenCommaListWorker
 /// flattenCommaList decomposes a comma expression tree into a sequence of expressions.
 // PORT: Go returns an `iter.Seq`; every caller consumes it fully, so this
-// returns the sequence as a `Vec`.
-pub(super) fn flatten_comma_list(node: Node) -> Vec<Node> {
-    let mut result = Vec::new();
-    flatten_comma_list_worker(node, &mut |n| {
-        result.push(n);
-        true
-    });
-    result
-}
-
-// Go: transformers/estransforms/classfields.go:3554 flattenCommaListWorker
-fn flatten_comma_list_worker(node: Node, yield_: &mut dyn FnMut(Node) -> bool) -> bool {
+// adds the sequence to `result`.
+fn flatten_comma_list(f: &NodeFactory, node: Node, result: &mut Nodes) {
     if is_parenthesized_expression(node) && node_is_synthesized(node) {
-        flatten_comma_list_worker(node.expression(), yield_)
+        flatten_comma_list(f, node.expression(), result);
     } else if is_comma_expression(node) {
-        flatten_comma_list_worker(node.left(), yield_)
-            && flatten_comma_list_worker(node.right(), yield_)
+        flatten_comma_list(f, node.left(), result);
+        flatten_comma_list(f, node.right(), result);
     } else {
-        yield_(node)
+        result.push(f, node);
     }
 }
 

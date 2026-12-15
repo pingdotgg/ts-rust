@@ -699,9 +699,7 @@ impl Checker {
         nb_clear_flags(b, NodeBuilderFlags::WRITE_TYPE_PARAMETERS_IN_QUALIFIED_NAME); // Avoids potential infinite loop when building for a claimspace with a generic
         let e = nb_e(b);
         let modifier_flags = self.get_type_parameter_modifiers(type_parameter);
-        let modifiers = create_modifiers_from_modifier_flags(modifier_flags, &mut |k| {
-            e.factory.new_modifier(k)
-        });
+        let modifiers = e.factory.new_modifiers(modifier_flags);
         let mut modifiers_list = ModifierList::NIL;
         if !modifiers.is_empty() {
             modifiers_list = e.factory.new_modifier_list(&modifiers);
@@ -1466,10 +1464,10 @@ impl Checker {
             && signature.flags().intersects(SignatureFlags::ABSTRACT)
         {
             let flags = modifiers_to_flags(&modifiers);
-            modifiers =
-                create_modifiers_from_modifier_flags(flags | ModifierFlags::ABSTRACT, &mut |k| {
-                    e.factory.new_modifier(k)
-                });
+            modifiers = e
+                .factory
+                .new_modifiers(flags | ModifierFlags::ABSTRACT)
+                .to_vec();
         }
 
         let param_list = e.factory.new_node_list(&parameters);

@@ -54,7 +54,7 @@ pub fn flatten_destructuring_assignment(
 // Go: transformers/destructuring.go:46 pendingDecl
 // pendingDecl tracks a pending variable declaration during binding flattening.
 struct PendingDecl {
-    pending_expressions: Vec<Node>,
+    pending_expressions: Nodes,
     name: Node,
     value: Node,
     location: TextRange,
@@ -98,7 +98,7 @@ struct Flattener<'t, 'a> {
     level: FlattenLevel,
 
     // State
-    expressions: Vec<Node>,
+    expressions: Nodes,
     declarations: Vec<PendingDecl>,
     has_transformed_prior_element: bool,
     hoist_temp_variables: bool,
@@ -116,7 +116,7 @@ fn new_flattener<'t, 'a>(
         emit_context: tx.emit_context().expect("a transformer has a context"),
         tx,
         level,
-        expressions: Vec::new(),
+        expressions: Nodes::new(),
         declarations: Vec::new(),
         has_transformed_prior_element: false,
         hoist_temp_variables: false,
@@ -231,11 +231,11 @@ impl<'a> Flattener<'_, 'a> {
     fn emit_binding(&mut self, target: Node, mut value: Node, location: TextRange, original: Node) {
         if !self.expressions.is_empty() {
             let mut expressions = std::mem::take(&mut self.expressions);
-            expressions.push(value);
+            expressions.push(self.emit_context.factory(), value);
             value = self.factory().inline_expressions(&expressions);
         }
         self.declarations.push(PendingDecl {
-            pending_expressions: Vec::new(),
+            pending_expressions: Nodes::new(),
             name: target,
             value,
             location,
@@ -247,7 +247,7 @@ impl<'a> Flattener<'_, 'a> {
 
     // Go: transformers/destructuring.go:158 flattener.emitExpression
     fn emit_expression(&mut self, expr: Node) {
-        self.expressions.push(expr);
+        self.expressions.push(self.emit_context.factory(), expr);
     }
 
     // Go: transformers/destructuring.go:162 flattener.ensureIdentifier
@@ -362,7 +362,7 @@ impl<'a> Flattener<'_, 'a> {
             if self.expressions.is_empty() {
                 return value;
             }
-            self.expressions.push(value);
+            self.expressions.push(self.emit_context.factory(), value);
         }
 
         let res = self.factory().inline_expressions(&self.expressions);
@@ -379,6 +379,7 @@ impl<'a> Flattener<'_, 'a> {
         rval: Node,
         skip_initializer: bool,
     ) -> Node {
+        let f = self.emit_context.factory();
         if is_variable_declaration(node) {
             let mut initializer = get_initializer_of_binding_or_assignment_element(node);
             if initializer.is_some()
@@ -414,33 +415,27 @@ impl<'a> Flattener<'_, 'a> {
                     .expect("flattenDestructuringBinding: no declarations")
                     .value;
                 let assignment = self.factory().new_assignment_expression(temp, last_value);
-                let expressions = self.expressions.clone();
                 let last = self
                     .declarations
                     .last_mut()
                     .expect("flattenDestructuringBinding: no declarations");
-                last.pending_expressions.push(assignment);
-                last.pending_expressions.extend(expressions);
+                last.pending_expressions.push(f, assignment);
+                last.pending_expressions.extend(f, &self.expressions);
                 last.value = temp;
             }
         }
 
-        let mut decls: Vec<Node> = Vec::with_capacity(self.declarations.len());
-        for pending in &self.declarations {
-            let mut expr = pending.value;
-            if !pending.pending_expressions.is_empty() {
-                let mut expressions = pending.pending_expressions.clone();
-                expressions.push(pending.value);
-                expr = self.factory().inline_expressions(&expressions);
-            }
-            let decl =
-                self.factory()
-                    .new_variable_declaration(pending.name, Node::NIL, Node::NIL, expr);
+        let mut decls = Nodes::new();
+        for pending in std::mem::take(&mut self.declarations) {
+            let mut expressions = pending.pending_expressions;
+            expressions.push(f, pending.value);
+            let expr = f.inline_expressions(&expressions);
+            let decl = f.new_variable_declaration(pending.name, Node::NIL, Node::NIL, expr);
             set_node_loc(decl, pending.location);
             if pending.original.is_some() {
                 self.emit_context.set_original(decl, pending.original);
             }
-            decls.push(decl);
+            decls.push(f, decl);
         }
 
         if decls.len() == 1 {
@@ -513,6 +508,7 @@ impl<'a> Flattener<'_, 'a> {
         mut value: Node,
         location: TextRange,
     ) {
+        let f = self.emit_context.factory();
         let elements = get_elements_of_binding_or_assignment_pattern(pattern);
         let num_elements = elements.len();
         if num_elements != 1 {
@@ -520,8 +516,8 @@ impl<'a> Flattener<'_, 'a> {
                 !is_declaration_binding_element(parent) || num_elements != 0;
             value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
-        let mut binding_elements: Vec<Node> = Vec::new();
-        let mut computed_temp_variables: Vec<Node> = Vec::new();
+        let mut binding_elements = Nodes::new();
+        let mut computed_temp_variables = Nodes::new();
         let rest_facts = SubtreeFacts::SUBTREE_CONTAINS_REST_OR_SPREAD
             | SubtreeFacts::SUBTREE_CONTAINS_OBJECT_REST_OR_SPREAD;
         for (i, element) in elements.iter().enumerate() {
@@ -534,7 +530,7 @@ impl<'a> Flattener<'_, 'a> {
                         .intersects(rest_facts)
                     && !is_computed_property_name(property_name)
                 {
-                    binding_elements.push(self.visit_node(element));
+                    binding_elements.push(f, self.visit_node(element));
                 } else {
                     if !binding_elements.is_empty() {
                         let pattern_node =
@@ -544,7 +540,7 @@ impl<'a> Flattener<'_, 'a> {
                     }
                     let rhs_value = self.create_destructuring_property_access(value, property_name);
                     if is_computed_property_name(property_name) {
-                        computed_temp_variables.push(rhs_value.argument_expression());
+                        computed_temp_variables.push(f, rhs_value.argument_expression());
                     }
                     self.flatten_binding_or_assignment_element(
                         element,
@@ -563,7 +559,7 @@ impl<'a> Flattener<'_, 'a> {
                 let computed = if computed_temp_variables.is_empty() {
                     None
                 } else {
-                    Some(computed_temp_variables.as_slice())
+                    Some(&computed_temp_variables[..])
                 };
                 let rhs_value =
                     self.factory()
@@ -590,6 +586,7 @@ impl<'a> Flattener<'_, 'a> {
         mut value: Node,
         location: TextRange,
     ) {
+        let f = self.emit_context.factory();
         let elements = get_elements_of_binding_or_assignment_pattern(pattern);
         let num_elements = elements.len();
         if num_elements != 1 && (self.level < FlattenLevel::ObjectRest || num_elements == 0)
@@ -599,7 +596,7 @@ impl<'a> Flattener<'_, 'a> {
                 !is_declaration_binding_element(parent) || num_elements != 0;
             value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
-        let mut binding_elements: Vec<Node> = Vec::new();
+        let mut binding_elements = Nodes::new();
         // Go `restIdElemPair{id, element}`.
         let mut rest_containing_elements: Vec<(Node, Node)> = Vec::new();
         for (i, element) in elements.iter().enumerate() {
@@ -616,9 +613,9 @@ impl<'a> Flattener<'_, 'a> {
                         self.emit_context.add_variable_declaration(temp);
                     }
                     rest_containing_elements.push((temp, element));
-                    binding_elements.push(self.create_array_binding_or_assignment_element(temp));
+                    binding_elements.push(f, self.create_array_binding_or_assignment_element(temp));
                 } else {
-                    binding_elements.push(element);
+                    binding_elements.push(f, element);
                 }
             } else if is_omitted_expression(element) {
                 continue;

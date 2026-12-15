@@ -10,7 +10,6 @@ use crate::prelude::*;
 use super::factory::NodeFactory;
 use super::helpers::EmitHelper;
 use super::types::{EmitFlags, GeneratedIdentifierFlags};
-use super::utilities::{find_span_end, find_span_end_with_emit_context};
 use hashbrown::hash_map::Entry;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -52,9 +51,9 @@ pub(crate) const ENVIRONMENT_FLAGS_VARIABLES_HOISTED_IN_PARAMETERS: EnvironmentF
 /// Go `varScope`.
 #[derive(Default, Debug)]
 pub(crate) struct VarScope {
-    pub(crate) variables: Vec<Node>,
+    pub(crate) variables: Nodes,
     pub(crate) flags: EnvironmentFlags,
-    pub(crate) initialization_statements: Vec<Node>,
+    pub(crate) initialization_statements: Nodes,
 }
 
 // Go: printer/emitcontext.go:44 NewEmitContext
@@ -231,11 +230,10 @@ impl EmitContext {
     pub(crate) fn on_clone(&self, updated: Node, original: Node) {
         self.set_original(updated, original);
         if is_identifier(updated) || is_private_identifier(updated) {
-            let auto_generate = self.auto_generate.borrow().get(&original).cloned();
-            if let Some(auto_generate_copy) = auto_generate {
+            if let Some(auto_generate) = self.get_auto_generate_info(original) {
                 self.auto_generate
                     .borrow_mut()
-                    .insert(updated, auto_generate_copy);
+                    .insert(updated, auto_generate);
             }
         }
     }
@@ -257,15 +255,18 @@ impl EmitContext {
     // Ends the current VariableEnvironment, returning a list of statements that should be emitted at the start of the current scope.
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
-    pub fn end_variable_environment(&self) -> Vec<Node> {
+    pub fn end_variable_environment(&self) -> Nodes {
         let scope = self.var_scope_stack.borrow_mut().pop();
         let scope = scope.expect("stack is empty");
-        let mut statements = Vec::new();
+        let mut statements = Nodes::new();
         if !scope.variables.is_empty() {
-            statements.push(self.new_hoisted_statement(&scope.variables, NodeFlags::NONE));
+            statements.push(
+                self.factory(),
+                self.new_hoisted_statement(&scope.variables, NodeFlags::NONE),
+            );
         }
-        statements.extend(scope.initialization_statements);
-        statements.extend(self.end_lexical_environment());
+        statements.extend(self.factory(), &scope.initialization_statements);
+        statements.extend(self.factory(), &self.end_lexical_environment());
         statements
     }
 
@@ -287,7 +288,7 @@ impl EmitContext {
 
     // Go: printer/emitcontext.go:131 EndAndMergeVariableEnvironment
     // Invokes c.EndVariableEnvironment() and merges the results into `statements`
-    pub fn end_and_merge_variable_environment(&self, statements: &[Node]) -> Vec<Node> {
+    pub fn end_and_merge_variable_environment(&self, statements: &[Node]) -> Nodes {
         self.merge_environment(statements, &self.end_variable_environment())
     }
 
@@ -304,7 +305,7 @@ impl EmitContext {
         );
         self.set_emit_flags(var_decl, EmitFlags::NO_NESTED_SOURCE_MAPS);
         self.with_var_scope(|scope| {
-            scope.variables.push(var_decl);
+            scope.variables.push(self.factory(), var_decl);
             if scope.flags & ENVIRONMENT_FLAGS_IN_PARAMETERS != 0 {
                 scope.flags |= ENVIRONMENT_FLAGS_VARIABLES_HOISTED_IN_PARAMETERS;
             }
@@ -331,13 +332,16 @@ impl EmitContext {
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
     // NOTE: This is *not* the same as `endLexicalEnvironment` in Strada as that method is incorrectly named.
-    pub fn end_lexical_environment(&self) -> Vec<Node> {
+    pub fn end_lexical_environment(&self) -> Nodes {
         let scope = self.let_scope_stack.borrow_mut().pop();
         let variables = scope.expect("stack is empty").variables;
         if variables.is_empty() {
-            return Vec::new();
+            return Nodes::new();
         }
-        vec![self.new_hoisted_statement(&variables, NodeFlags::LET)]
+        Nodes::of(
+            self.factory(),
+            &[self.new_hoisted_statement(&variables, NodeFlags::LET)],
+        )
     }
 
     // Go: printer/emitcontext.go:216 AddLexicalDeclaration
@@ -352,7 +356,7 @@ impl EmitContext {
         self.set_emit_flags(var_decl, EmitFlags::NO_NESTED_SOURCE_MAPS);
         let mut stack = self.let_scope_stack.borrow_mut();
         let scope = stack.last_mut().expect("stack is empty");
-        scope.variables.push(var_decl);
+        scope.variables.push(self.factory(), var_decl);
     }
 
     // Go: printer/emitcontext.go:224 MergeEnvironmentList
@@ -368,14 +372,16 @@ impl EmitContext {
 
     // Go: printer/emitcontext.go:234 MergeEnvironment
     // Merges declarations produced by c.EndVariableEnvironment() or c.EndLexicalEnvironment() into a slice of statements
-    pub fn merge_environment(&self, statements: &[Node], declarations: &[Node]) -> Vec<Node> {
-        self.merge_environment_(statements, declarations)
-            .unwrap_or_else(|| statements.to_vec())
+    pub fn merge_environment(&self, statements: &[Node], declarations: &[Node]) -> Nodes {
+        match self.merge_environment_(statements, declarations) {
+            Some(result) => result,
+            None => Nodes::of(self.factory(), statements),
+        }
     }
 
     // Go: printer/emitcontext.go:239 mergeEnvironment
     /// `None`: nothing changed.
-    fn merge_environment_(&self, statements: &[Node], declarations: &[Node]) -> Option<Vec<Node>> {
+    fn merge_environment_(&self, statements: &[Node], declarations: &[Node]) -> Option<Nodes> {
         if declarations.is_empty() {
             return None;
         }
@@ -409,114 +415,50 @@ impl EmitContext {
         // NOTE: It is expected that new lexical init statements must be evaluated before existing lexical init statements,
         // as the prior transformation may depend on the evaluation of the lexical init statements to be in the correct state.
 
-        let mut changed = false;
-
-        // find standard prologues on left in the following order: standard directives, hoisted functions, hoisted variables, other custom
-        let left_standard_prologue_end = find_span_end(statements, is_prologue_directive, 0);
-        let left_hoisted_functions_end = find_span_end_with_emit_context(
-            self,
-            statements,
-            EmitContext::is_hoisted_function,
-            left_standard_prologue_end,
-        );
-        let left_hoisted_variables_end = find_span_end_with_emit_context(
-            self,
-            statements,
-            EmitContext::is_hoisted_variable_statement,
-            left_hoisted_functions_end,
-        );
-
-        // find standard prologues on right in the following order: standard directives, hoisted functions, hoisted variables, other custom
-        let right_standard_prologue_end = find_span_end(declarations, is_prologue_directive, 0);
-        let right_hoisted_functions_end = find_span_end_with_emit_context(
-            self,
-            declarations,
-            EmitContext::is_hoisted_function,
-            right_standard_prologue_end,
-        );
-        let right_hoisted_variables_end = find_span_end_with_emit_context(
-            self,
-            declarations,
-            EmitContext::is_hoisted_variable_statement,
-            right_hoisted_functions_end,
-        );
-        let right_custom_prologue_end = find_span_end_with_emit_context(
-            self,
-            declarations,
-            EmitContext::is_custom_prologue,
-            right_hoisted_variables_end,
-        );
-        if right_custom_prologue_end as usize != declarations.len() {
+        let left = self.prologue_ends(statements);
+        let right = self.prologue_ends(declarations);
+        if right[3] != declarations.len() {
             panic!("Expected declarations to be valid standard or custom prologues");
         }
 
-        let mut left: Vec<Node> = statements.to_vec();
-
-        // PORT: Go `core.Splice(left, at, 0, items...)` inserts `items` at `at`.
-        let splice = |left: &mut Vec<Node>, at: i32, items: &[Node]| {
-            let at = (at.max(0) as usize).min(left.len());
-            left.splice(at..at, items.iter().copied());
-        };
-
-        // splice other custom prologues from right into left
-        if right_custom_prologue_end > right_hoisted_variables_end {
-            splice(
-                &mut left,
-                left_hoisted_variables_end,
-                &declarations
-                    [right_hoisted_variables_end as usize..right_custom_prologue_end as usize],
-            );
-            changed = true;
+        let f = self.factory();
+        let left_prologues = &statements[..left[0]];
+        // standard prologues from right that are not already in left
+        let mut merged = Nodes::filter(f, &declarations[..right[0]], &mut |prologue| {
+            let text = prologue.expression().text();
+            !left_prologues
+                .iter()
+                .any(|left| left.expression().text() == text)
+        });
+        merged.extend(f, left_prologues);
+        // hoisted functions, then hoisted variables
+        for i in 0..2 {
+            merged.extend(f, &declarations[right[i]..right[i + 1]]);
+            merged.extend(f, &statements[left[i]..left[i + 1]]);
         }
+        merged.extend(f, &declarations[right[2]..]);
+        merged.extend(f, &statements[left[2]..]);
+        (merged.len() != statements.len()).then_some(merged)
+    }
 
-        // splice hoisted variables from right into left
-        if right_hoisted_variables_end > right_hoisted_functions_end {
-            splice(
-                &mut left,
-                left_hoisted_functions_end,
-                &declarations
-                    [right_hoisted_functions_end as usize..right_hoisted_variables_end as usize],
-            );
-            changed = true;
-        }
-
-        // splice hoisted functions from right into left
-        if right_hoisted_functions_end > right_standard_prologue_end {
-            splice(
-                &mut left,
-                left_standard_prologue_end,
-                &declarations
-                    [right_standard_prologue_end as usize..right_hoisted_functions_end as usize],
-            );
-            changed = true;
-        }
-
-        // splice standard prologues from right into left (that are not already in left)
-        if right_standard_prologue_end > 0 {
-            if left_standard_prologue_end == 0 {
-                splice(
-                    &mut left,
-                    0,
-                    &declarations[..right_standard_prologue_end as usize],
-                );
-                changed = true;
-            } else {
-                let mut left_prologues: FxHashSet<String> = FxHashSet::default();
-                for i in 0..left_standard_prologue_end as usize {
-                    let left_prologue = statements[i];
-                    left_prologues.insert(left_prologue.expression().text().to_string());
-                }
-                for i in (0..right_standard_prologue_end as usize).rev() {
-                    let right_prologue = declarations[i];
-                    if !left_prologues.contains(right_prologue.expression().text()) {
-                        left.insert(0, right_prologue);
-                        changed = true;
-                    }
-                }
+    // Go: printer/utilities.go:706 findSpanEndWithEmitContext
+    // Go: printer/utilities.go:714 findSpanEnd
+    /// Where the standard prologues, the hoisted functions, the hoisted
+    /// variables and the other custom prologues of `statements` end.
+    fn prologue_ends(&self, statements: &[Node]) -> [usize; 4] {
+        let mut end = 0;
+        let mut span_end = |test: &dyn Fn(Node) -> bool| {
+            while statements.get(end).is_some_and(|&node| test(node)) {
+                end += 1;
             }
-        }
-
-        changed.then_some(left)
+            end
+        };
+        [
+            span_end(&is_prologue_directive),
+            span_end(&|node| self.is_hoisted_function(node)),
+            span_end(&|node| self.is_hoisted_variable_statement(node)),
+            span_end(&|node| self.is_custom_prologue(node)),
+        ]
     }
 
     // Go: printer/emitcontext.go:333 isCustomPrologue
@@ -573,21 +515,19 @@ impl EmitContext {
         if name.is_nil() {
             return None;
         }
-        self.auto_generate.borrow().get(&name).cloned()
+        self.auto_generate.borrow().get(&name).copied()
     }
 
     // Go: printer/emitcontext.go:373 GetNodeForGeneratedName
     // Walks the associated AutoGenerateInfo entries of a name to find the root Nopde from which the name should be generated.
     #[must_use]
     pub fn get_node_for_generated_name(&self, name: Node) -> Node {
-        let auto_generate = self.auto_generate.borrow().get(&name).cloned();
-        if let Some(auto_generate) = auto_generate {
-            if auto_generate.flags.is_node() {
-                return self
-                    .get_node_for_generated_name_worker(auto_generate.node, auto_generate.id);
+        match self.get_auto_generate_info(name) {
+            Some(info) if info.flags.is_node() => {
+                self.get_node_for_generated_name_worker(info.node, info.id)
             }
+            _ => name,
         }
-        name
     }
 
     // Go: printer/emitcontext.go:380 getNodeForGeneratedNameWorker
@@ -721,11 +661,11 @@ fn is_hoisted_variable(node: Node) -> bool {
 }
 
 /// Go `AutoGenerateOptions`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct AutoGenerateOptions {
     pub flags: GeneratedIdentifierFlags,
-    pub prefix: String,
-    pub suffix: String,
+    pub prefix: Name,
+    pub suffix: Name,
 }
 
 impl AutoGenerateOptions {
@@ -754,12 +694,12 @@ pub fn next_auto_generate_id() -> AutoGenerateId {
 pub struct AutoGenerateId(pub u32);
 
 /// Go `AutoGenerateInfo`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct AutoGenerateInfo {
     pub flags: GeneratedIdentifierFlags, // Specifies whether to auto-generate the text for an identifier.
     pub id: AutoGenerateId, // Ensures unique generated identifiers get unique names, but clones get the same name.
-    pub prefix: String,     // Optional prefix to apply to the start of the generated name
-    pub suffix: String,     // Optional suffix to apply to the end of the generated name
+    pub prefix: Name,       // Optional prefix to apply to the start of the generated name
+    pub suffix: Name,       // Optional suffix to apply to the end of the generated name
     pub node: Node, // For a GeneratedIdentifierFlagsNode, the node from which to generate an identifier
 }
 
@@ -1128,12 +1068,15 @@ impl EmitContext {
         if node_list.is_nil() {
             return node_list;
         }
-        let mut result: Option<Vec<Node>> = None;
+        let mut result: Option<Nodes> = None;
         let nodes = node_list.nodes();
         for (i, parameter) in nodes.iter().enumerate() {
             let updated = self.add_default_value_assignment_if_needed(parameter);
             if updated != parameter {
-                result.get_or_insert_with(|| nodes.to_vec())[i] = updated;
+                result.get_or_insert_with(|| Nodes::of(self.factory(), &nodes[..i]));
+            }
+            if let Some(result) = &mut result {
+                result.push(self.factory(), updated);
             }
         }
         if let Some(result) = result {
@@ -1250,7 +1193,7 @@ impl EmitContext {
     // Go: printer/emitcontext.go:900 AddInitializationStatement
     pub fn add_initialization_statement(&self, node: Node) {
         self.add_emit_flags(node, EmitFlags::CUSTOM_PROLOGUE);
-        self.with_var_scope(|scope| scope.initialization_statements.push(node));
+        self.with_var_scope(|scope| scope.initialization_statements.push(self.factory(), node));
     }
 
     // Go: printer/emitcontext.go:909 ConvertToFunctionBlock
@@ -1314,12 +1257,12 @@ impl EmitContext {
         if !statements.is_empty() {
             let f = self.factory();
             if is_block(updated) {
-                statements.extend(updated.statements().iter());
+                statements.extend(f, &updated.statements());
                 let statements_list =
                     f.new_node_list_with_loc(&statements, updated.statement_list().loc());
                 return f.update_block(updated, statements_list, updated.multi_line());
             }
-            statements.push(updated);
+            statements.push(f, updated);
             return f.new_block(f.new_node_list(&statements), true /*multiLine*/);
         }
 

@@ -417,14 +417,9 @@ impl TypeEraserTransformer<'_> {
                 }
                 // preserve decorators for the decorator transforms
                 if has_decorators(node) {
-                    let (visited, _) = self.visit_slice(&node.decorators());
-                    if modifiers.is_nil() {
-                        modifiers = f.new_modifier_list(&visited);
-                    } else {
-                        let mut nodes = modifiers.nodes().to_vec();
-                        nodes.extend(visited);
-                        modifiers = f.new_modifier_list(&nodes);
-                    }
+                    let mut nodes = Nodes::of(f, &modifiers.nodes());
+                    nodes.extend(f, &self.visit_slice(&node.decorators()));
+                    modifiers = f.new_modifier_list(&nodes);
                 }
                 let name = self.visit_node(node.name());
                 let initializer = self.visit_node(node.initializer());

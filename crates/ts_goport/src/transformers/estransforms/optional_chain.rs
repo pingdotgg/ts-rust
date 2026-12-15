@@ -187,14 +187,15 @@ impl OptionalChainTransformer<'_> {
         capture_this_arg: bool,
         is_delete: bool,
     ) -> Node {
-        let (expression, chain) = flatten_chain(node);
-        let left = self.visit_non_optional_expression(
-            skip_partially_emitted_expressions(expression),
-            is_call_chain(chain[0]),
-            false,
-        );
         let ec = self.emit_context;
         let f = ec.factory();
+        let (expression, chain) = flatten_chain(f, node);
+        let first = chain[chain.len() - 1];
+        let left = self.visit_non_optional_expression(
+            skip_partially_emitted_expressions(expression),
+            is_call_chain(first),
+            false,
+        );
         let mut left_this_arg = Node::NIL;
         let mut captured_left = left;
         if is_synthetic_reference_expression(left) {
@@ -214,10 +215,10 @@ impl OptionalChainTransformer<'_> {
         let mut right_expression = captured_left;
         let mut this_arg = Node::NIL;
 
-        for (i, &segment) in chain.iter().enumerate() {
+        for &segment in chain.iter().rev() {
             match segment.kind() {
                 SyntaxKind::ElementAccessExpression | SyntaxKind::PropertyAccessExpression => {
-                    if i == chain.len() - 1 && capture_this_arg {
+                    if segment == chain[0] && capture_this_arg {
                         if !is_simple_copiable_expression(right_expression) {
                             this_arg = f.new_temp_variable();
                             ec.add_variable_declaration(this_arg);
@@ -246,7 +247,7 @@ impl OptionalChainTransformer<'_> {
                     }
                 }
                 SyntaxKind::CallExpression => {
-                    if i == 0 && left_this_arg.is_some() {
+                    if segment == first && left_this_arg.is_some() {
                         if !ec.has_auto_generate_info(left_this_arg) {
                             left_this_arg = f.clone_node(left_this_arg);
                             ec.add_emit_flags(left_this_arg, EmitFlags::NO_COMMENTS);
@@ -281,7 +282,7 @@ impl OptionalChainTransformer<'_> {
             f.new_conditional_expression(
                 create_not_null_condition(ec, left_expression, captured_left, true),
                 f.new_token(SyntaxKind::QuestionToken),
-                f.new_true_expression(),
+                f.new_boolean_expression(true),
                 f.new_token(SyntaxKind::ColonToken),
                 f.new_delete_expression(right_expression),
             )
@@ -310,13 +311,14 @@ fn is_non_null_chain(node: Node) -> bool {
 
 // Go: transformers/estransforms/optionalchain.go:135 flattenChain
 /// Returns Go `flattenResult{expression, chain}`.
-fn flatten_chain(mut chain: Node) -> (Node, Vec<Node>) {
+// PORT: the first link is the last of the list.
+fn flatten_chain(f: &NodeFactory, mut chain: Node) -> (Node, Nodes) {
     go_assert!(!is_non_null_chain(chain));
-    let mut links: Vec<Node> = vec![chain];
+    let mut links = Nodes::of(f, &[chain]);
     while !is_tagged_template_expression(chain) && chain.question_dot_token().is_nil() {
         chain = skip_partially_emitted_expressions(chain.expression());
         go_assert!(!is_non_null_chain(chain));
-        links.insert(0, chain);
+        links.push(f, chain);
     }
     (chain.expression(), links)
 }

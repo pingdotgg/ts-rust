@@ -124,7 +124,8 @@ impl MetadataSerializer<'_> {
             return f.new_array_literal_expression(f.new_node_list(&[]), false);
         }
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let f = self.ec.factory();
+        let mut expressions = Nodes::new();
         let parameters = get_parameters_of_decorated_declaration(value_declaration, container);
         for (i, parameter) in parameters.nodes().iter().enumerate() {
             if i == 0 && is_identifier(parameter.name()) && parameter.name().text() == "this" {
@@ -132,13 +133,13 @@ impl MetadataSerializer<'_> {
             }
             if parameter.dot_dot_dot_token().is_some() {
                 expressions.push(
+                    f,
                     self.serialize_type_node(get_rest_parameter_element_type(parameter.type_())),
                 );
             } else {
-                expressions.push(self.serialize_type_of_node(parameter, container));
+                expressions.push(f, self.serialize_type_of_node(parameter, container));
             }
         }
-        let f = self.f();
         f.new_array_literal_expression(f.new_node_list(&expressions), false)
     }
 

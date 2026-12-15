@@ -65,18 +65,18 @@ impl CommonJSModuleTransformer<'_> {
     pub(super) fn visit_top_level_variable_statement(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
         if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
             // export var a = b;
-            let mut variables: Vec<Node> = Vec::new();
-            let mut expressions: Vec<Node> = Vec::new();
+            let mut variables = Nodes::new();
+            let mut expressions = Nodes::new();
             let mut modifiers = ModifierList::NIL;
 
             // PORT: Go closures `commitPendingVariables`, `commitPendingExpressions`,
             // `pushVariable` and `pushExpression` share the locals above; they are
             // local fns over those locals here.
             let commit_pending_variables =
-                |statements: &mut Vec<Node>, variables: &mut Vec<Node>, modifiers: ModifierList| {
+                |statements: &mut Nodes, variables: &mut Nodes, modifiers: ModifierList| {
                     if !variables.is_empty() {
                         let variable_list = f.new_node_list(variables);
                         let statement = f.update_variable_statement(
@@ -91,24 +91,22 @@ impl CommonJSModuleTransformer<'_> {
                         if !statements.is_empty() {
                             ec.add_emit_flags(statement, EmitFlags::NO_COMMENTS);
                         }
-                        statements.push(statement);
+                        statements.push(f, statement);
                         variables.clear();
                     }
                 };
 
-            let commit_pending_expressions =
-                |statements: &mut Vec<Node>, expressions: &mut Vec<Node>| {
-                    if !expressions.is_empty() {
-                        let statement =
-                            f.new_expression_statement(f.inline_expressions(expressions));
-                        ec.assign_comment_and_source_map_ranges(statement, node);
-                        if !statements.is_empty() {
-                            ec.add_emit_flags(statement, EmitFlags::NO_COMMENTS);
-                        }
-                        statements.push(statement);
-                        expressions.clear();
+            let commit_pending_expressions = |statements: &mut Nodes, expressions: &mut Nodes| {
+                if !expressions.is_empty() {
+                    let statement = f.new_expression_statement(f.inline_expressions(expressions));
+                    ec.assign_comment_and_source_map_ranges(statement, node);
+                    if !statements.is_empty() {
+                        ec.add_emit_flags(statement, EmitFlags::NO_COMMENTS);
                     }
-                };
+                    statements.push(f, statement);
+                    expressions.clear();
+                }
+            };
 
             // If we're exporting these variables, then these just become assignments to 'exports.x'.
             for mut variable in node.declaration_list().declarations().nodes() {
@@ -145,7 +143,7 @@ impl CommonJSModuleTransformer<'_> {
 
                     // pushVariable
                     commit_pending_expressions(&mut statements, &mut expressions);
-                    variables.push(variable);
+                    variables.push(f, variable);
                 } else if v.initializer().is_some()
                     && !is_binding_pattern(v.name())
                     && (is_arrow_function(v.initializer())
@@ -157,12 +155,15 @@ impl CommonJSModuleTransformer<'_> {
                     let initializer = self.visit_node(v.initializer());
                     // pushVariable
                     commit_pending_expressions(&mut statements, &mut expressions);
-                    variables.push(f.new_variable_declaration(
-                        v.name(),
-                        v.exclamation_token(),
-                        v.type_(),
-                        initializer,
-                    ));
+                    variables.push(
+                        f,
+                        f.new_variable_declaration(
+                            v.name(),
+                            v.exclamation_token(),
+                            v.type_(),
+                            initializer,
+                        ),
+                    );
 
                     let property_access = f.new_property_access_expression(
                         f.new_identifier("exports"),
@@ -174,15 +175,17 @@ impl CommonJSModuleTransformer<'_> {
 
                     // pushExpression
                     commit_pending_variables(&mut statements, &mut variables, modifiers);
-                    expressions
-                        .push(f.new_assignment_expression(property_access, f.clone_node(v.name())));
+                    expressions.push(
+                        f,
+                        f.new_assignment_expression(property_access, f.clone_node(v.name())),
+                    );
                 } else if is_identifier(v.name()) {
                     let expression = self.transform_initialized_variable(v);
                     if expression.is_some() {
                         let expression = self.visit_node(expression);
                         // pushExpression
                         commit_pending_variables(&mut statements, &mut variables, modifiers);
-                        expressions.push(expression);
+                        expressions.push(f, expression);
                     }
                 } else if is_binding_pattern(v.name()) {
                     // For binding patterns with export modifier, use flattenDestructuringAssignment
@@ -191,7 +194,7 @@ impl CommonJSModuleTransformer<'_> {
                     if expression.is_some() {
                         // pushExpression
                         commit_pending_variables(&mut statements, &mut variables, modifiers);
-                        expressions.push(expression);
+                        expressions.push(f, expression);
                     }
                 } else {
                     // For binding patterns, we can't do exports.{pattern} = value
@@ -201,7 +204,7 @@ impl CommonJSModuleTransformer<'_> {
                         let expression = self.visit_node(expression);
                         // pushExpression
                         commit_pending_variables(&mut statements, &mut variables, modifiers);
-                        expressions.push(expression);
+                        expressions.push(f, expression);
                     }
                 }
             }
@@ -253,9 +256,10 @@ impl CommonJSModuleTransformer<'_> {
     /// Visits a top-level nested variable statement as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     fn visit_top_level_nested_variable_statement(&mut self, node: Node) -> Node {
-        let mut statements = vec![self.visit_each_child(node)];
+        let f = self.emit_context.factory();
+        let mut statements = Nodes::of(f, &[self.visit_each_child(node)]);
         statements = self.append_exports_of_variable_statement(statements, node);
-        single_or_many(Some(&statements), self.emit_context.factory())
+        single_or_many(Some(&statements), f)
     }
 
     // Go: transformers/moduletransforms/commonjsmodule.go:1150 CommonJSModuleTransformer.visitTopLevelNestedForStatement
@@ -270,7 +274,7 @@ impl CommonJSModuleTransformer<'_> {
             && !initializer.flags().intersects(NodeFlags::BLOCK_SCOPED)
         {
             let export_statements = self.append_exports_of_variable_declaration_list(
-                Vec::new(), /*statements*/
+                Nodes::new(), /*statements*/
                 initializer,
                 false, /*isForInOrOfInitializer*/
             );
@@ -283,14 +287,14 @@ impl CommonJSModuleTransformer<'_> {
                 //   exports.x = x;
                 //   for (; ;) { }
 
-                let mut statements: Vec<Node> = Vec::new();
+                let mut statements = Nodes::new();
                 let var_decl_list = self
                     .with(Self::visit_discarded_value)
                     .visit_node(initializer);
                 let var_statement =
                     f.new_variable_statement(ModifierList::NIL /*modifiers*/, var_decl_list);
-                statements.push(var_statement);
-                statements.extend(export_statements);
+                statements.push(f, var_statement);
+                statements.extend(f, &export_statements);
 
                 let condition = self.visit_node(node.condition());
                 let incrementor = self
@@ -299,13 +303,16 @@ impl CommonJSModuleTransformer<'_> {
                 let body = self
                     .with(Self::visit_top_level_nested)
                     .visit_iteration_body(node.statement());
-                statements.push(f.update_for_statement(
-                    node,
-                    Node::NIL, /*initializer*/
-                    condition,
-                    incrementor,
-                    body,
-                ));
+                statements.push(
+                    f,
+                    f.update_for_statement(
+                        node,
+                        Node::NIL, /*initializer*/
+                        condition,
+                        incrementor,
+                        body,
+                    ),
+                );
                 return single_or_many(Some(&statements), f);
             }
         }
@@ -333,7 +340,7 @@ impl CommonJSModuleTransformer<'_> {
             && !initializer.flags().intersects(NodeFlags::BLOCK_SCOPED)
         {
             let export_statements = self.append_exports_of_variable_declaration_list(
-                Vec::new(), /*statements*/
+                Nodes::new(), /*statements*/
                 initializer,
                 true, /*isForInOrOfInitializer*/
             );
@@ -359,13 +366,13 @@ impl CommonJSModuleTransformer<'_> {
                 if is_block(body) {
                     let block = body;
                     let mut body_statements = export_statements;
-                    body_statements.extend(block.statements().iter());
+                    body_statements.extend(f, &block.statements());
                     let body_statement_list =
                         f.new_node_list_with_loc(&body_statements, block.statement_list().loc());
                     body = f.update_block(block, body_statement_list, block.multi_line());
                 } else {
                     let mut body_statements = export_statements;
-                    body_statements.push(body);
+                    body_statements.push(f, body);
                     body = f.new_block(f.new_node_list(&body_statements), true /*multiLine*/);
                 }
                 return f.update_for_in_or_of_statement(
@@ -1226,14 +1233,17 @@ impl CommonJSModuleTransformer<'_> {
         let f = self.emit_context.factory();
         let need_sync_eval = arg.is_some() && !is_simple_inlineable_expression(arg);
 
-        let mut promise_resolve_arguments: Vec<Node> = Vec::new();
+        let mut promise_resolve_arguments = Nodes::new();
         if need_sync_eval {
-            promise_resolve_arguments = vec![f.new_template_expression(
-                f.new_template_head("", "", TokenFlags::NONE),
-                f.new_node_list(&[
-                    f.new_template_span(arg, f.new_template_tail("", "", TokenFlags::NONE)),
-                ]),
-            )];
+            promise_resolve_arguments = Nodes::of(
+                f,
+                &[f.new_template_expression(
+                    f.new_template_head("", "", TokenFlags::NONE),
+                    f.new_node_list(&[
+                        f.new_template_span(arg, f.new_template_tail("", "", TokenFlags::NONE))
+                    ]),
+                )],
+            );
         }
         let promise_resolve_call = f.new_call_expression(
             f.new_property_access_expression(
@@ -1248,11 +1258,11 @@ impl CommonJSModuleTransformer<'_> {
             NodeFlags::NONE,
         );
 
-        let mut require_arguments: Vec<Node> = Vec::new();
+        let mut require_arguments = Nodes::new();
         if need_sync_eval {
-            require_arguments = vec![f.new_identifier("s")];
+            require_arguments = Nodes::of(f, &[f.new_identifier("s")]);
         } else if arg.is_some() {
-            require_arguments = vec![arg];
+            require_arguments = Nodes::of(f, &[arg]);
         }
 
         let require_call = f.new_import_star_helper(f.new_call_expression(
@@ -1263,16 +1273,19 @@ impl CommonJSModuleTransformer<'_> {
             NodeFlags::NONE,
         ));
 
-        let mut parameters: Vec<Node> = Vec::new();
+        let mut parameters = Nodes::new();
         if need_sync_eval {
-            parameters = vec![f.new_parameter_declaration(
-                ModifierList::NIL, /*modifiers*/
-                Node::NIL,         /*dotDotDotToken*/
-                f.new_identifier("s"),
-                Node::NIL, /*questionToken*/
-                Node::NIL, /*type*/
-                Node::NIL, /*initializer*/
-            )];
+            parameters = Nodes::of(
+                f,
+                &[f.new_parameter_declaration(
+                    ModifierList::NIL, /*modifiers*/
+                    Node::NIL,         /*dotDotDotToken*/
+                    f.new_identifier("s"),
+                    Node::NIL, /*questionToken*/
+                    Node::NIL, /*type*/
+                    Node::NIL, /*initializer*/
+                )],
+            );
         }
 
         let function = f.new_arrow_function(
@@ -1329,10 +1342,10 @@ impl CommonJSModuleTransformer<'_> {
                 first_argument_changed = true;
             }
 
-            let (rest, rest_changed) = self.visit_slice(&args[1..]);
-            if first_argument_changed || rest_changed {
-                let mut arguments = vec![first_argument];
-                arguments.extend(rest);
+            let rest = self.visit_slice(&args[1..]);
+            if first_argument_changed || rest[..] != args[1..] {
+                let mut arguments = Nodes::of(f, &[first_argument]);
+                arguments.extend(f, &rest);
                 arguments_list = f.new_node_list_with_loc(&arguments, node.argument_list().loc());
             }
         }
@@ -1508,46 +1521,39 @@ impl CommonJSModuleTransformer<'_> {
 
     // Go: transformers/moduletransforms/commonjsmodule.go:2133 CommonJSModuleTransformer.getExports
     /// Gets the exported names of an identifier, if it is exported.
-    pub(super) fn get_exports(&self, name: Node) -> Vec<Node> {
+    pub(super) fn get_exports(&self, name: Node) -> Nodes {
         let ec = self.emit_context;
+        let f = ec.factory();
         let info = self.module_info();
+        let mut names = Nodes::new();
         if !is_generated_identifier(ec, name) {
             let import_declaration = self
                 .resolver
                 .get_referenced_import_declaration(ec.most_original(name));
             if import_declaration.is_some() {
-                return info.exported_bindings.get(&import_declaration);
+                names.extend(f, &info.exported_bindings.get(&import_declaration));
+                return names;
             }
 
             // An exported namespace or enum may merge with an ambient declaration, which won't show up in .js emit, so
             // we analyze all value exports of a symbol.
-            let mut bindings_set: FxHashSet<Node> = FxHashSet::default();
-            let mut bindings: Vec<Node> = Vec::new();
             let declarations = self
                 .resolver
                 .get_referenced_value_declarations(ec.most_original(name));
             // PORT: Go checks `declarations != nil`; an empty Rust vec is Go nil,
             // and both branches then return an empty result.
             for declaration in declarations {
-                let exported_bindings = info.exported_bindings.get(&declaration);
-                for binding in exported_bindings {
-                    if !bindings_set.contains(&binding) {
-                        bindings_set.insert(binding);
-                        bindings.push(binding);
+                for binding in info.exported_bindings.get(&declaration) {
+                    if !names.contains(&binding) {
+                        names.push(f, binding);
                     }
                 }
             }
-            return bindings;
         } else if is_file_level_reserved_generated_identifier(ec, name) {
-            let export_specifiers = info.export_specifiers.get(name.text());
-            if !export_specifiers.is_empty() {
-                let mut exported_names: Vec<Node> = Vec::new();
-                for export_specifier in export_specifiers {
-                    exported_names.push(export_specifier.name());
-                }
-                return exported_names;
+            for export_specifier in info.export_specifiers.get(name.text()) {
+                names.push(f, export_specifier.name());
             }
         }
-        Vec::new()
+        names
     }
 }

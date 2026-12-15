@@ -106,11 +106,11 @@ impl ClassFieldsTransformer<'_> {
     }
 
     // Go: transformers/estransforms/classfields.go:1686 classFieldsTransformer.getPrivateInstanceMethodsAndAccessors
-    pub(super) fn get_private_instance_methods_and_accessors(&self, node: Node) -> Vec<Node> {
-        node.members()
-            .iter()
-            .filter(|&m| is_non_static_method_or_accessor_with_private_name(m))
-            .collect()
+    pub(super) fn get_private_instance_methods_and_accessors(&self, node: Node) -> Nodes {
+        let f = self.emit_context.factory();
+        Nodes::filter(f, &node.members(), &mut |m| {
+            is_non_static_method_or_accessor_with_private_name(m)
+        })
     }
 
     // Go: transformers/estransforms/classfields.go:1695 classFieldsTransformer.memberContainsConstructorReference
@@ -454,17 +454,19 @@ impl ClassFieldsTransformer<'_> {
             .visit_nodes(node.heritage_clauses());
         let (members, members_prologue) = self.transform_class_members(node);
 
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
 
         if pending_class_reference_assignment.is_some() {
             self.pending_expressions
-                .insert(0, pending_class_reference_assignment);
+                .push_front(f, pending_class_reference_assignment);
         }
 
         // Write any pending expressions from elided or moved computed property names
         if !self.pending_expressions.is_empty() {
-            statements
-                .push(f.new_expression_statement(f.inline_expressions(&self.pending_expressions)));
+            statements.push(
+                f,
+                f.new_expression_statement(f.inline_expressions(&self.pending_expressions)),
+            );
         }
 
         // A class declaration without a name needs a generated name if it has static
@@ -504,7 +506,7 @@ impl ClassFieldsTransformer<'_> {
                 Node::NIL, /*typeNode*/
                 f.get_local_name(node),
             );
-            statements.push(export_assignment);
+            statements.push(f, export_assignment);
         }
 
         let updated_class = f.update_class_declaration(
@@ -516,12 +518,12 @@ impl ClassFieldsTransformer<'_> {
             members,
         );
 
-        let mut result: Vec<Node> = Vec::with_capacity(1 + statements.len() + 1);
+        let mut result = Nodes::new();
         if members_prologue.is_some() {
-            result.push(f.new_expression_statement(members_prologue));
+            result.push(f, f.new_expression_statement(members_prologue));
         }
-        result.push(updated_class);
-        result.extend(statements);
+        result.push(f, updated_class);
+        result.extend(f, &statements);
         f.new_syntax_list(&result)
     }
 
@@ -665,9 +667,9 @@ impl ClassFieldsTransformer<'_> {
             members,
         );
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let mut expressions = Nodes::new();
         if members_prologue.is_some() {
-            expressions.push(members_prologue);
+            expressions.push(f, members_prologue);
         }
 
         if !is_decorated_class_declaration {
@@ -692,31 +694,29 @@ impl ClassFieldsTransformer<'_> {
                     }
                 }
 
-                expressions.push(f.new_assignment_expression(temp, class_expression));
+                expressions.push(f, f.new_assignment_expression(temp, class_expression));
 
                 // Add any pending expressions leftover from elided or relocated computed property names
-                expressions.extend_from_slice(&self.pending_expressions);
+                expressions.extend(f, &self.pending_expressions);
 
                 let initialized = self
                     .generate_initialized_property_expressions_or_class_static_block(
                         &static_properties_or_class_static_blocks,
                         temp,
                     );
-                expressions.extend(initialized);
-                expressions.push(f.clone_node(temp));
+                expressions.extend(f, &initialized);
+                expressions.push(f, f.clone_node(temp));
             } else {
-                expressions.push(class_expression);
+                expressions.push(f, class_expression);
             }
         } else if has_transformable_statics || !self.pending_expressions.is_empty() {
             // Decorated class declaration path: emit static properties as separate statements
             // via pendingStatements, matching the class declaration output structure.
 
             // Write any pending expressions from elided or moved computed property names
-            if !self.pending_expressions.is_empty() {
-                for expr in self.pending_expressions.clone() {
-                    self.pending_statements
-                        .push(f.new_expression_statement(expr));
-                }
+            for &expr in &self.pending_expressions {
+                self.pending_statements
+                    .push(f, f.new_expression_statement(expr));
             }
 
             // Emit static properties as statements (via pendingStatements) using the class's
@@ -735,17 +735,19 @@ impl ClassFieldsTransformer<'_> {
             }
 
             if temp.is_some() {
-                expressions.push(f.new_assignment_expression(temp, class_expression));
+                expressions.push(f, f.new_assignment_expression(temp, class_expression));
             } else if self.should_transform_private_elements_or_class_static_blocks
                 && ec.class_this(node).is_some()
             {
-                expressions
-                    .push(f.new_assignment_expression(ec.class_this(node), class_expression));
+                expressions.push(
+                    f,
+                    f.new_assignment_expression(ec.class_this(node), class_expression),
+                );
             } else {
-                expressions.push(class_expression);
+                expressions.push(f, class_expression);
             }
         } else {
-            expressions.push(class_expression);
+            expressions.push(f, class_expression);
         }
 
         if expressions.len() > 1 {
@@ -852,7 +854,7 @@ impl ClassFieldsTransformer<'_> {
                         let storage_name = f.new_generated_private_name_for_node_ex(
                             member.name(),
                             AutoGenerateOptions {
-                                suffix: "_accessor_storage".to_string(),
+                                suffix: "_accessor_storage".into(),
                                 ..Default::default()
                             },
                         );
@@ -935,13 +937,13 @@ impl ClassFieldsTransformer<'_> {
             let block = f.new_block(f.new_node_list(&[statement]), false /*multiline*/);
             synthetic_static_block =
                 f.new_class_static_block_declaration(ModifierList::NIL /*modifiers*/, block);
-            self.pending_expressions = Vec::new();
+            self.pending_expressions = Nodes::new();
         }
 
         // If we created a synthetic constructor or class static block, add them to the visited members
         if synthetic_constructor.is_some() || synthetic_static_block.is_some() {
             let member_nodes = members.nodes();
-            let mut members_array: Vec<Node> = Vec::with_capacity(member_nodes.len() + 2);
+            let mut members_array = Nodes::new();
 
             // Find and preserve classThis assignment block and named evaluation helper block at the top
             let class_this_idx = member_nodes
@@ -952,21 +954,21 @@ impl ClassFieldsTransformer<'_> {
                 .position(|n| is_class_named_evaluation_helper_block(ec, n));
 
             if let Some(i) = class_this_idx {
-                members_array.push(member_nodes[i]);
+                members_array.push(f, member_nodes[i]);
             }
             if let Some(i) = named_eval_idx {
-                members_array.push(member_nodes[i]);
+                members_array.push(f, member_nodes[i]);
             }
             if synthetic_constructor.is_some() {
-                members_array.push(synthetic_constructor);
+                members_array.push(f, synthetic_constructor);
             }
             if synthetic_static_block.is_some() {
-                members_array.push(synthetic_static_block);
+                members_array.push(f, synthetic_static_block);
             }
 
             for (i, member) in member_nodes.iter().enumerate() {
                 if Some(i) != class_this_idx && Some(i) != named_eval_idx {
-                    members_array.push(member);
+                    members_array.push(f, member);
                 }
             }
             members = f.new_node_list_with_loc(&members_array, node.member_list().loc());
@@ -1069,29 +1071,28 @@ impl ClassFieldsTransformer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transform_constructor_body_worker(
         &mut self,
-        mut statements_out: Vec<Node>,
+        mut statements_out: Nodes,
         statements_in: &[Node],
         mut statement_offset: usize,
         super_path: &[usize],
         super_path_depth: usize,
         initializer_statements: &[Node],
         constructor: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
         let super_statement_index = super_path[super_path_depth];
         let super_statement = statements_in[super_statement_index];
 
         // Visit statements before super
-        let (visited, _) =
-            self.visit_slice(&statements_in[statement_offset..super_statement_index]);
-        statements_out.extend(visited);
+        let visited = self.visit_slice(&statements_in[statement_offset..super_statement_index]);
+        statements_out.extend(f, &visited);
         statement_offset = super_statement_index + 1;
 
         if is_try_statement(super_statement) {
             let try_block = super_statement.try_block();
             let try_block_statements = self.transform_constructor_body_worker(
-                Vec::new(),
+                Nodes::new(),
                 &try_block.statements(),
                 0, /*statementOffset*/
                 super_path,
@@ -1111,11 +1112,11 @@ impl ClassFieldsTransformer<'_> {
                 catch_clause,
                 finally_block,
             );
-            statements_out.push(updated);
+            statements_out.push(f, updated);
         } else {
-            let (visited, _) =
+            let visited =
                 self.visit_slice(&statements_in[super_statement_index..super_statement_index + 1]);
-            statements_out.extend(visited);
+            statements_out.extend(f, &visited);
 
             // Add the property initializers. Transforms this:
             //
@@ -1142,12 +1143,12 @@ impl ClassFieldsTransformer<'_> {
                 }
             }
 
-            statements_out.extend_from_slice(initializer_statements);
+            statements_out.extend(f, initializer_statements);
         }
 
         // Visit remaining statements
-        let (visited2, _) = self.visit_slice(&statements_in[statement_offset..]);
-        statements_out.extend(visited2);
+        let visited2 = self.visit_slice(&statements_in[statement_offset..]);
+        statements_out.extend(f, &visited2);
         statements_out
     }
 
@@ -1164,14 +1165,13 @@ impl ClassFieldsTransformer<'_> {
             container, false, /*requireInitializer*/
             false, /*isStatic*/
         );
-        let mut properties = instance_properties.clone();
-        if !self.compiler_options.get_use_define_for_class_fields() {
-            properties.retain(|&prop| {
-                prop.initializer().is_some()
-                    || is_private_identifier(prop.name())
-                    || has_accessor_modifier(prop)
-            });
-        }
+        let use_define = self.compiler_options.get_use_define_for_class_fields();
+        let properties = Nodes::filter(f, &instance_properties, &mut |prop| {
+            use_define
+                || prop.initializer().is_some()
+                || is_private_identifier(prop.name())
+                || has_accessor_modifier(prop)
+        });
 
         let private_methods_and_accessors =
             self.get_private_instance_methods_and_accessors(container);
@@ -1186,7 +1186,7 @@ impl ClassFieldsTransformer<'_> {
         ec.start_variable_environment();
 
         let needs_synthetic_constructor = constructor.is_nil() && is_derived_class;
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
 
         // Add the property initializers. Transforms this:
         //
@@ -1198,45 +1198,26 @@ impl ClassFieldsTransformer<'_> {
         //      this.x = 1;
         //  }
         //
-        let mut initializer_statements: Vec<Node> = Vec::new();
         let receiver = f.new_this_expression();
 
         // private methods can be called in property initializers, they should execute first
-        initializer_statements = self.add_instance_method_statements(
-            initializer_statements,
+        let mut initializer_statements = self.add_instance_method_statements(
+            Nodes::new(),
             &private_methods_and_accessors,
             receiver,
         );
 
-        if constructor.is_some() {
-            let parameter_properties: Vec<Node> = instance_properties
-                .iter()
-                .copied()
-                .filter(|&prop| {
-                    is_parameter_property_declaration(ec.most_original(prop), constructor)
-                })
-                .collect();
-            let non_parameter_properties: Vec<Node> = properties
-                .iter()
-                .copied()
-                .filter(|&prop| {
-                    !is_parameter_property_declaration(ec.most_original(prop), constructor)
-                })
-                .collect();
+        // the properties of the parameters are first
+        let is_parameter_property = |prop: Node| {
+            constructor.is_some()
+                && is_parameter_property_declaration(ec.most_original(prop), constructor)
+        };
+        for (properties, of_parameters) in [(&instance_properties, true), (&properties, false)] {
             initializer_statements = self.add_property_or_class_static_block_statements(
                 initializer_statements,
-                &parameter_properties,
-                receiver,
-            );
-            initializer_statements = self.add_property_or_class_static_block_statements(
-                initializer_statements,
-                &non_parameter_properties,
-                receiver,
-            );
-        } else {
-            initializer_statements = self.add_property_or_class_static_block_statements(
-                initializer_statements,
-                &properties,
+                &Nodes::filter(f, properties, &mut |prop| {
+                    is_parameter_property(prop) == of_parameters
+                }),
                 receiver,
             );
         }
@@ -1248,7 +1229,7 @@ impl ClassFieldsTransformer<'_> {
             // Copy prologue
             for stmt in body_statements {
                 if is_prologue_directive(stmt) {
-                    statements.push(stmt);
+                    statements.push(f, stmt);
                 } else {
                     break;
                 }
@@ -1278,9 +1259,9 @@ impl ClassFieldsTransformer<'_> {
                         break;
                     }
                 }
-                statements.extend_from_slice(&initializer_statements);
-                let (visited, _) = self.visit_slice(&body_statements[statement_offset..]);
-                statements.extend(visited);
+                statements.extend(f, &initializer_statements);
+                let visited = self.visit_slice(&body_statements[statement_offset..]);
+                statements.extend(f, &visited);
             }
         } else {
             if needs_synthetic_constructor {
@@ -1295,9 +1276,9 @@ impl ClassFieldsTransformer<'_> {
                     f.new_node_list(&[f.new_spread_element(f.new_identifier("arguments"))]),
                     NodeFlags::NONE,
                 ));
-                statements.push(super_call);
+                statements.push(f, super_call);
             }
-            statements.extend_from_slice(&initializer_statements);
+            statements.extend(f, &initializer_statements);
         }
 
         let statements = ec.end_and_merge_variable_environment(&statements);
@@ -1336,10 +1317,10 @@ impl ClassFieldsTransformer<'_> {
     /// addPropertyOrClassStaticBlockStatements generates assignment statements for property initializers.
     pub(super) fn add_property_or_class_static_block_statements(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         properties: &[Node],
         receiver: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         for &property in properties {
             if is_static(property) && !self.should_transform_private_elements_or_class_static_blocks
             {
@@ -1347,7 +1328,7 @@ impl ClassFieldsTransformer<'_> {
             }
             let statement = self.transform_property_or_class_static_block(property, receiver);
             if statement.is_some() {
-                statements.push(statement);
+                statements.push(self.emit_context.factory(), statement);
             }
         }
         statements
@@ -1408,9 +1389,9 @@ impl ClassFieldsTransformer<'_> {
         &mut self,
         properties_or_class_static_blocks: &[Node],
         receiver: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let ec = self.emit_context;
-        let mut expressions: Vec<Node> = Vec::new();
+        let mut expressions = Nodes::new();
         for &property in properties_or_class_static_blocks {
             let expression = if is_class_static_block_declaration(property) {
                 self.set_current_class_element_and(
@@ -1426,7 +1407,7 @@ impl ClassFieldsTransformer<'_> {
             }
             ec.set_original_ex(expression, property, true /*allowOverwrite*/);
             ec.assign_comment_and_source_map_ranges(expression, property);
-            expressions.push(expression);
+            expressions.push(self.emit_context.factory(), expression);
         }
         expressions
     }
@@ -1470,7 +1451,7 @@ impl ClassFieldsTransformer<'_> {
             property_name = f.new_generated_private_name_for_node_ex(
                 property.name(),
                 AutoGenerateOptions {
-                    suffix: "_accessor_storage".to_string(),
+                    suffix: "_accessor_storage".into(),
                     ..Default::default()
                 },
             );
@@ -1593,21 +1574,21 @@ impl ClassFieldsTransformer<'_> {
                     f.new_identifier("enumerable"),
                     Node::NIL,
                     Node::NIL,
-                    f.new_true_expression(),
+                    f.new_boolean_expression(true),
                 ),
                 f.new_property_assignment(
                     ModifierList::NIL,
                     f.new_identifier("configurable"),
                     Node::NIL,
                     Node::NIL,
-                    f.new_true_expression(),
+                    f.new_boolean_expression(true),
                 ),
                 f.new_property_assignment(
                     ModifierList::NIL,
                     f.new_identifier("writable"),
                     Node::NIL,
                     Node::NIL,
-                    f.new_true_expression(),
+                    f.new_boolean_expression(true),
                 ),
                 f.new_property_assignment(
                     ModifierList::NIL,
@@ -1626,10 +1607,10 @@ impl ClassFieldsTransformer<'_> {
     /// addInstanceMethodStatements generates brand-check initializer for private methods.
     pub(super) fn add_instance_method_statements(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         methods: &[Node],
         receiver: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if !self.should_transform_private_elements_or_class_static_blocks || methods.is_empty() {
             return statements;
         }
@@ -1644,6 +1625,7 @@ impl ClassFieldsTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         statements.push(
+            f,
             f.new_expression_statement(create_private_instance_method_initializer(
                 f,
                 receiver,
@@ -1773,7 +1755,8 @@ impl ClassFieldsTransformer<'_> {
 
     // Go: transformers/estransforms/classfields.go:2937 classFieldsTransformer.addPendingExpressions
     pub(super) fn add_pending_expressions(&mut self, exprs: &[Node]) {
-        self.pending_expressions.extend_from_slice(exprs);
+        self.pending_expressions
+            .extend(self.emit_context.factory(), exprs);
     }
 
     // Go: transformers/estransforms/classfields.go:2941 classFieldsTransformer.addPrivateIdentifierPropertyDeclarationToEnvironment
@@ -2082,7 +2065,7 @@ impl ClassFieldsTransformer<'_> {
         let options = AutoGenerateOptions {
             flags: GeneratedIdentifierFlags::OPTIMISTIC
                 | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-            suffix: suffix.to_string(),
+            suffix: suffix.into(),
             ..Default::default()
         };
         let f = self.emit_context.factory();
@@ -2105,9 +2088,9 @@ impl ClassFieldsTransformer<'_> {
         let env = self.get_private_identifier_environment();
         let class_name = env.borrow().data.class_name;
         let prefix = if class_name.is_some() {
-            format!("_{}_", class_name.text())
+            format!("_{}_", class_name.text()).into()
         } else {
-            "_".to_string()
+            "_".into()
         };
         let identifier = self.emit_context.factory().new_generated_name_for_node_ex(
             name,
@@ -2115,7 +2098,7 @@ impl ClassFieldsTransformer<'_> {
                 flags: GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
                 prefix,
-                suffix: suffix.to_string(),
+                suffix: suffix.into(),
             },
         );
         self.add_hoisted_declaration(identifier);
@@ -2178,7 +2161,7 @@ impl ClassFieldsTransformer<'_> {
             ec.add_variable_declaration(receiver);
             let visited = self.visit_node(node.expression());
             self.pending_expressions
-                .push(f.new_assignment_expression(receiver, visited));
+                .push(f, f.new_assignment_expression(receiver, visited));
         }
         let assign_expr = self.create_private_identifier_assignment(
             &info,
@@ -2249,6 +2232,7 @@ impl ClassFieldsTransformer<'_> {
 
     // Go: transformers/estransforms/classfields.go:3269 classFieldsTransformer.visitAssignmentProperty
     pub(super) fn visit_assignment_property(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         // AssignmentProperty : PropertyName `:` AssignmentElement
         // AssignmentElement : DestructuringAssignmentTarget Initializer?
 
@@ -2264,7 +2248,7 @@ impl ClassFieldsTransformer<'_> {
         let init = node.initializer();
         if is_assignment_expression(init, true /*excludeCompoundAssignment*/) {
             let assign_elem = self.visit_assignment_element(init);
-            return self.emit_context.factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -2275,7 +2259,7 @@ impl ClassFieldsTransformer<'_> {
         }
         if is_left_hand_side_expression(init) {
             let target = self.visit_destructuring_assignment_target(init);
-            return self.emit_context.factory().update_property_assignment(
+            return f.update_property_assignment(
                 node,
                 ModifierList::NIL,
                 name,
@@ -2381,30 +2365,22 @@ impl ClassFieldsTransformer<'_> {
         node: Node,
         require_initializer: bool,
         is_static: bool,
-    ) -> Vec<Node> {
-        let mut result: Vec<Node> = Vec::new();
-        for member in node.members().iter() {
-            if is_property_declaration(member)
+    ) -> Nodes {
+        let f = self.emit_context.factory();
+        Nodes::filter(f, &node.members(), &mut |member| {
+            is_property_declaration(member)
                 && (!require_initializer || member.initializer().is_some())
                 && has_static_modifier(member) == is_static
-            {
-                result.push(member);
-            }
-        }
-        result
+        })
     }
 
     // Go: transformers/estransforms/classfields.go:3413 classFieldsTransformer.getStaticPropertiesAndClassStaticBlock
-    pub(super) fn get_static_properties_and_class_static_block(&self, node: Node) -> Vec<Node> {
-        let mut result: Vec<Node> = Vec::new();
-        for member in node.members().iter() {
-            if is_class_static_block_declaration(member)
+    pub(super) fn get_static_properties_and_class_static_block(&self, node: Node) -> Nodes {
+        let f = self.emit_context.factory();
+        Nodes::filter(f, &node.members(), &mut |member| {
+            is_class_static_block_declaration(member)
                 || (is_property_declaration(member) && has_static_modifier(member))
-            {
-                result.push(member);
-            }
-        }
-        result
+        })
     }
 
     // Go: transformers/estransforms/classfields.go:3458 classFieldsTransformer.createCallBinding
@@ -2449,7 +2425,7 @@ impl ClassFieldsTransformer<'_> {
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             node.name(),
             AutoGenerateOptions {
-                suffix: "_accessor_storage".to_string(),
+                suffix: "_accessor_storage".into(),
                 ..Default::default()
             },
         );
@@ -2484,7 +2460,7 @@ impl ClassFieldsTransformer<'_> {
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             node.name(),
             AutoGenerateOptions {
-                suffix: "_accessor_storage".to_string(),
+                suffix: "_accessor_storage".into(),
                 ..Default::default()
             },
         );

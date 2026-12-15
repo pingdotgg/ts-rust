@@ -192,11 +192,11 @@ impl<'a> SuperAccessState<'a> {
             NodeFlags::NONE,
         );
 
-        let mut all_args: Vec<Node> = vec![f.new_this_expression()];
+        let mut all_args = Nodes::of(f, &[f.new_this_expression()]);
         if call.argument_list().is_some() {
             let visited_args = self.visit_nodes(call.argument_list());
             if visited_args.is_some() {
-                all_args.extend(visited_args.nodes().iter());
+                all_args.extend(f, &visited_args.nodes());
             }
         }
 
@@ -250,7 +250,7 @@ impl<'a> SuperAccessState<'a> {
     /// ```
     pub(crate) fn create_super_access_variable_statement(&self) -> Node {
         let f = self.emit_context.factory();
-        let mut accessors: Vec<Node> = Vec::new();
+        let mut accessors = Nodes::new();
 
         let names: Vec<String> = self
             .captured_super_properties
@@ -258,7 +258,7 @@ impl<'a> SuperAccessState<'a> {
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default();
         for name in &names {
-            let mut descriptor_properties: Vec<Node> = Vec::new();
+            let mut descriptor_properties = Nodes::new();
 
             // getter: get: () => super.name
             let getter_body = f.new_property_access_expression(
@@ -283,7 +283,7 @@ impl<'a> SuperAccessState<'a> {
                 Node::NIL,
                 getter_arrow,
             );
-            descriptor_properties.push(getter);
+            descriptor_properties.push(f, getter);
 
             if self.has_super_property_assignment {
                 // setter: set: v => super.name = v
@@ -318,7 +318,7 @@ impl<'a> SuperAccessState<'a> {
                     Node::NIL,
                     setter_arrow,
                 );
-                descriptor_properties.push(setter);
+                descriptor_properties.push(f, setter);
             }
 
             let descriptor =
@@ -330,7 +330,7 @@ impl<'a> SuperAccessState<'a> {
                 Node::NIL,
                 descriptor,
             );
-            accessors.push(accessor);
+            accessors.push(f, accessor);
         }
 
         let descriptors_object = f.new_object_literal_expression(f.new_node_list(&accessors), true);
@@ -414,7 +414,7 @@ pub(crate) fn create_accessor_property_backing_field(
         f.new_generated_private_name_for_node_ex(
             node.name(),
             AutoGenerateOptions {
-                suffix: "_accessor_storage".to_string(),
+                suffix: "_accessor_storage".into(),
                 ..Default::default()
             },
         ),

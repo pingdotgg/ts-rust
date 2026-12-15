@@ -14,7 +14,7 @@ use crate::frontend::parser::SourceFileParseOptions;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 use goport_cell::heap::raw;
-use goport_cell::list::{Scalar, Str};
+use goport_cell::list::{List, Scalar, Str};
 use std::cell::Cell;
 use std::rc::Weak;
 use std::sync::Arc;
@@ -532,6 +532,118 @@ impl NodeFactory {
     #[must_use]
     pub fn new_node_slice(&self, nodes: &[Node]) -> NodeSlice {
         self.with_heap(|heap| NodeSlice::new(heap, nodes))
+    }
+
+    /// `Nodes::push` of a list.
+    #[inline(never)]
+    fn append(&self, list: List<Node>, node: Node) -> List<Node> {
+        self.with_heap(|heap| list.push(heap, node))
+    }
+
+    /// `Nodes::extend` of a list.
+    #[inline(never)]
+    fn append_all(&self, list: List<Node>, nodes: &[Node]) -> List<Node> {
+        self.with_heap(|heap| nodes.iter().fold(list, |list, &node| list.push(heap, node)))
+    }
+}
+
+/// Go `[]*ast.Node` that `append` grows. The nodes are in the memory of the
+/// factory that `push` gets, so nothing is freed with the value: a `Vec`
+/// costs more code in each function that has one.
+///
+/// It is not `Clone`: a copy would see the nodes of a later `push`.
+#[derive(Debug, Default)]
+pub struct Nodes(List<Node>);
+
+impl Nodes {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(List::NIL)
+    }
+
+    /// Go `[]*ast.Node{...}`, and Go `slices.Clone`.
+    #[must_use]
+    pub fn of(f: &NodeFactory, nodes: &[Node]) -> Self {
+        Self(f.append_all(List::NIL, nodes))
+    }
+
+    /// Go `core.Filter`.
+    #[must_use]
+    pub fn filter(f: &NodeFactory, nodes: &[Node], keep: &mut dyn FnMut(Node) -> bool) -> Self {
+        let mut kept = Self::new();
+        for &node in nodes {
+            if keep(node) {
+                kept.push(f, node);
+            }
+        }
+        kept
+    }
+
+    /// Go `nodes = append(nodes, node)`.
+    #[inline(always)]
+    pub fn push(&mut self, f: &NodeFactory, node: Node) {
+        self.0 = f.append(self.0, node);
+    }
+
+    /// Go `if node != nil { nodes = append(nodes, node) }`.
+    pub fn push_some(&mut self, f: &NodeFactory, node: Node) {
+        if node.is_some() {
+            self.push(f, node);
+        }
+    }
+
+    /// The result of the visit of one node of a list: a SyntaxList gives its
+    /// children, and nil gives nothing.
+    pub fn push_visited(&mut self, f: &NodeFactory, visited: Node) {
+        if visited.kind() == SyntaxKind::SyntaxList {
+            self.extend(f, &visited.syntax_children());
+        } else {
+            self.push_some(f, visited);
+        }
+    }
+
+    /// Go `nodes = append(nodes, more...)`.
+    #[inline(always)]
+    pub fn extend(&mut self, f: &NodeFactory, more: &[Node]) {
+        self.0 = f.append_all(self.0, more);
+    }
+
+    /// Go `slices.Insert(nodes, 0, node)`.
+    pub fn push_front(&mut self, f: &NodeFactory, node: Node) {
+        let mut nodes = Self::of(f, &[node]);
+        nodes.extend(f, self);
+        *self = nodes;
+    }
+
+    /// Go `nodes = nodes[:0]`.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl std::ops::Deref for Nodes {
+    type Target = [Node];
+    #[inline]
+    fn deref(&self) -> &[Node] {
+        &self.0
+    }
+}
+
+impl IntoIterator for Nodes {
+    type Item = Node;
+    type IntoIter = NodeSliceIter;
+    #[inline]
+    fn into_iter(self) -> NodeSliceIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Nodes {
+    type Item = &'a Node;
+    type IntoIter = std::slice::Iter<'a, Node>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 

@@ -666,58 +666,38 @@ pub fn get_external_module_import_equals_declaration_expression(node: Node) -> N
     node.module_reference().expression()
 }
 
-// Go: ast/utilities.go:3371 CreateModifiersFromModifierFlags
-pub fn create_modifiers_from_modifier_flags(
-    flags: ModifierFlags,
-    create_modifier: &mut dyn FnMut(SyntaxKind) -> Node,
-) -> Vec<Node> {
-    let mut result: Vec<Node> = Vec::new();
-    if flags.intersects(ModifierFlags::EXPORT) {
-        result.push(create_modifier(SyntaxKind::ExportKeyword));
+/// The modifiers in the order of a declaration.
+static MODIFIERS: [(ModifierFlags, SyntaxKind); 15] = [
+    (ModifierFlags::EXPORT, SyntaxKind::ExportKeyword),
+    (ModifierFlags::AMBIENT, SyntaxKind::DeclareKeyword),
+    (ModifierFlags::DEFAULT, SyntaxKind::DefaultKeyword),
+    (ModifierFlags::CONST, SyntaxKind::ConstKeyword),
+    (ModifierFlags::PUBLIC, SyntaxKind::PublicKeyword),
+    (ModifierFlags::PRIVATE, SyntaxKind::PrivateKeyword),
+    (ModifierFlags::PROTECTED, SyntaxKind::ProtectedKeyword),
+    (ModifierFlags::ABSTRACT, SyntaxKind::AbstractKeyword),
+    (ModifierFlags::STATIC, SyntaxKind::StaticKeyword),
+    (ModifierFlags::OVERRIDE, SyntaxKind::OverrideKeyword),
+    (ModifierFlags::READONLY, SyntaxKind::ReadonlyKeyword),
+    (ModifierFlags::ACCESSOR, SyntaxKind::AccessorKeyword),
+    (ModifierFlags::ASYNC, SyntaxKind::AsyncKeyword),
+    (ModifierFlags::IN, SyntaxKind::InKeyword),
+    (ModifierFlags::OUT, SyntaxKind::OutKeyword),
+];
+
+impl NodeFactory {
+    // Go: ast/utilities.go:3371 CreateModifiersFromModifierFlags
+    /// Go `CreateModifiersFromModifierFlags(flags, f.NewModifier)`.
+    #[must_use]
+    pub fn new_modifiers(&self, flags: ModifierFlags) -> Nodes {
+        let mut modifiers = Nodes::new();
+        for &(flag, kind) in &MODIFIERS {
+            if flags.intersects(flag) {
+                modifiers.push(self, self.new_modifier(kind));
+            }
+        }
+        modifiers
     }
-    if flags.intersects(ModifierFlags::AMBIENT) {
-        result.push(create_modifier(SyntaxKind::DeclareKeyword));
-    }
-    if flags.intersects(ModifierFlags::DEFAULT) {
-        result.push(create_modifier(SyntaxKind::DefaultKeyword));
-    }
-    if flags.intersects(ModifierFlags::CONST) {
-        result.push(create_modifier(SyntaxKind::ConstKeyword));
-    }
-    if flags.intersects(ModifierFlags::PUBLIC) {
-        result.push(create_modifier(SyntaxKind::PublicKeyword));
-    }
-    if flags.intersects(ModifierFlags::PRIVATE) {
-        result.push(create_modifier(SyntaxKind::PrivateKeyword));
-    }
-    if flags.intersects(ModifierFlags::PROTECTED) {
-        result.push(create_modifier(SyntaxKind::ProtectedKeyword));
-    }
-    if flags.intersects(ModifierFlags::ABSTRACT) {
-        result.push(create_modifier(SyntaxKind::AbstractKeyword));
-    }
-    if flags.intersects(ModifierFlags::STATIC) {
-        result.push(create_modifier(SyntaxKind::StaticKeyword));
-    }
-    if flags.intersects(ModifierFlags::OVERRIDE) {
-        result.push(create_modifier(SyntaxKind::OverrideKeyword));
-    }
-    if flags.intersects(ModifierFlags::READONLY) {
-        result.push(create_modifier(SyntaxKind::ReadonlyKeyword));
-    }
-    if flags.intersects(ModifierFlags::ACCESSOR) {
-        result.push(create_modifier(SyntaxKind::AccessorKeyword));
-    }
-    if flags.intersects(ModifierFlags::ASYNC) {
-        result.push(create_modifier(SyntaxKind::AsyncKeyword));
-    }
-    if flags.intersects(ModifierFlags::IN) {
-        result.push(create_modifier(SyntaxKind::InKeyword));
-    }
-    if flags.intersects(ModifierFlags::OUT) {
-        result.push(create_modifier(SyntaxKind::OutKeyword));
-    }
-    result
 }
 
 // Go: ast/utilities.go:3421 GetThisParameter

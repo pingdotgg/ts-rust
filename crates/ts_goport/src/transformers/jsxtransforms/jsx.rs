@@ -200,8 +200,9 @@ impl JsxTransformer<'_> {
     }
 
     // Go: transformers/jsxtransforms/jsx.go:179 JSXTransformer.insertStatementAfterCustomPrologue
-    fn insert_statement_after_custom_prologue(&self, to: Vec<Node>, statement: Node) -> Vec<Node> {
-        insert_statement_after_prologue(to, statement, |n| self.is_any_prologue_directive(n))
+    fn insert_statement_after_custom_prologue(&self, to: Nodes, statement: Node) -> Nodes {
+        let f = self.emit_context.factory();
+        insert_statement_after_prologue(f, to, statement, |n| self.is_any_prologue_directive(n))
     }
 
     // Go: transformers/jsxtransforms/jsx.go:197 JSXTransformer.visitSourceFile
@@ -220,7 +221,7 @@ impl JsxTransformer<'_> {
         let f = ec.factory();
         let mut visited = self.visit_each_child(file);
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
-        let mut statements = visited.statements().to_vec();
+        let mut statements = Nodes::of(f, &visited.statements());
         let mut statements_updated = false;
         if self.filename_declaration.is_some() {
             let statement = f.new_variable_statement(
@@ -237,8 +238,7 @@ impl JsxTransformer<'_> {
         if !self.utilized_implicit_runtime_imports.is_empty() {
             if is_external_module(file) {
                 statements_updated = true;
-                let mut new_statements: Vec<Node> =
-                    Vec::with_capacity(self.utilized_implicit_runtime_imports.len());
+                let mut new_statements = Nodes::new();
                 for (import_source, import_specifiers_map) in
                     &self.utilized_implicit_runtime_imports
                 {
@@ -255,27 +255,29 @@ impl JsxTransformer<'_> {
                         Node::NIL,
                     );
                     set_parent_in_children(s);
-                    new_statements.push(s);
+                    new_statements.push(f, s);
                 }
                 for e in new_statements {
                     statements = self.insert_statement_after_custom_prologue(statements, e);
                 }
             } else if is_external_or_common_js_module(file) {
                 statements_updated = true;
-                let mut new_statements: Vec<Node> =
-                    Vec::with_capacity(self.utilized_implicit_runtime_imports.len());
+                let mut new_statements = Nodes::new();
                 for (import_source, import_specifiers_map) in
                     &self.utilized_implicit_runtime_imports
                 {
                     let sorted = get_sorted_specifiers(import_specifiers_map);
-                    let mut as_binding_elems: Vec<Node> = Vec::with_capacity(sorted.len());
+                    let mut as_binding_elems = Nodes::new();
                     for elem in sorted {
-                        as_binding_elems.push(f.new_binding_element(
-                            Node::NIL,
-                            elem.property_name(),
-                            elem.name(),
-                            Node::NIL,
-                        ));
+                        as_binding_elems.push(
+                            f,
+                            f.new_binding_element(
+                                Node::NIL,
+                                elem.property_name(),
+                                elem.name(),
+                                Node::NIL,
+                            ),
+                        );
                     }
                     let s = f.new_variable_statement(
                         ModifierList::NIL,
@@ -302,7 +304,7 @@ impl JsxTransformer<'_> {
                         ),
                     );
                     set_parent_in_children(s);
-                    new_statements.push(s);
+                    new_statements.push(f, s);
                 }
                 for e in new_statements {
                     statements = self.insert_statement_after_custom_prologue(statements, e);
@@ -436,7 +438,7 @@ impl JsxTransformer<'_> {
         }
         // For multiple children in the children property array, don't set StartOnNewLine
         // on child elements — the array literal is single-line.
-        let mut results: Vec<Node> = Vec::with_capacity(non_whitespce_children.len());
+        let mut results = Nodes::new();
         for child in non_whitespce_children {
             let res = self.transform_jsx_child_to_expression(child);
             if res.is_nil() {
@@ -446,7 +448,7 @@ impl JsxTransformer<'_> {
                 res,
                 ec.emit_flags(res).without(EmitFlags::START_ON_NEW_LINE),
             );
-            results.push(res);
+            results.push(f, res);
         }
         if results.is_empty() {
             return Node::NIL;
@@ -502,15 +504,15 @@ impl JsxTransformer<'_> {
                 self.convert_jsx_children_to_children_prop_assignment(&children.nodes());
         }
         let mut key_attr = Node::NIL;
-        let mut attrs = element.attributes().properties().to_vec();
-        for (i, p) in attrs.iter().copied().enumerate() {
+        let mut attrs = Nodes::of(f, &element.attributes().properties());
+        for p in element.attributes().properties() {
             if p.kind() == SyntaxKind::JsxAttribute
                 && p.name().is_some()
                 && is_identifier(p.name())
                 && p.name().text() == "key"
             {
                 key_attr = p;
-                attrs.remove(i);
+                attrs = Nodes::filter(f, &attrs, &mut |attr| attr != p);
                 break;
             }
         }
@@ -518,9 +520,9 @@ impl JsxTransformer<'_> {
         if !attrs.is_empty() {
             object = self.transform_jsx_attributes_to_object_props(&attrs, children_prop);
         } else {
-            let mut object_children: Vec<Node> = Vec::new();
+            let mut object_children = Nodes::new();
             if children_prop.is_some() {
-                object_children.push(children_prop);
+                object_children.push(f, children_prop);
             }
             object = f.new_object_literal_expression(f.new_node_list(&object_children), false); // When there are no attributes, React wants {}
         }
@@ -552,8 +554,9 @@ impl JsxTransformer<'_> {
         attrs: &[Node],
         children_prop: Node,
     ) -> Node {
-        let mut expressions: Vec<Node> = Vec::with_capacity(2);
-        let mut properties: Vec<Node> = Vec::with_capacity(attrs.len());
+        let f = self.emit_context.factory();
+        let mut expressions = Nodes::new();
+        let mut properties = Nodes::new();
 
         for &attr in attrs {
             if is_jsx_spread_attribute(attr) {
@@ -568,37 +571,36 @@ impl JsxTransformer<'_> {
                                 &mut properties,
                             );
                             let e = self.visit(prop.expression());
-                            expressions.push(e);
+                            expressions.push(f, e);
                             continue;
                         }
                         let p = self.visit(prop);
-                        properties.push(p);
+                        properties.push(f, p);
                     }
                     continue;
                 }
                 self.combine_properties_into_new_expression(&mut expressions, &mut properties);
                 let e = self.visit(attr.expression());
-                expressions.push(e);
+                expressions.push(f, e);
                 continue;
             }
             let p = self.transform_jsx_attribute_to_object_literal_element(attr);
-            properties.push(p);
+            properties.push(f, p);
         }
 
         if children_prop.is_some() {
-            properties.push(children_prop);
+            properties.push(f, children_prop);
         }
 
         self.combine_properties_into_new_expression(&mut expressions, &mut properties);
 
         let ec = self.emit_context;
-        let f = ec.factory();
         if !expressions.is_empty() && !is_object_literal_expression(expressions[0]) {
             // We must always emit at least one object literal before a spread attribute
             // as the JSX always factory expects a fresh object, so we need to make a copy here
             // we also avoid mutating an external reference by doing this (first expression is used as assign's target)
-            expressions.insert(
-                0,
+            expressions.push_front(
+                f,
                 f.new_object_literal_expression(f.new_node_list(&[]), false),
             );
         }
@@ -613,8 +615,8 @@ impl JsxTransformer<'_> {
     // PORT: Go returns the updated slices; this updates them in place.
     fn combine_properties_into_new_expression(
         &mut self,
-        expressions: &mut Vec<Node>,
-        props: &mut Vec<Node>,
+        expressions: &mut Nodes,
+        props: &mut Nodes,
     ) {
         if props.is_empty() {
             return;
@@ -622,40 +624,38 @@ impl JsxTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         let new_obj = f.new_object_literal_expression(f.new_node_list(props), false);
-        expressions.push(new_obj);
+        expressions.push(f, new_obj);
         props.clear();
     }
 
     // Go: transformers/jsxtransforms/jsx.go:465 JSXTransformer.transformJsxAttributesToProps
-    fn transform_jsx_attributes_to_props(
-        &mut self,
-        attrs: &[Node],
-        children_prop: Node,
-    ) -> Vec<Node> {
-        let mut props: Vec<Node> = Vec::with_capacity(attrs.len());
+    fn transform_jsx_attributes_to_props(&mut self, attrs: &[Node], children_prop: Node) -> Nodes {
+        let f = self.emit_context.factory();
+        let mut props = Nodes::new();
         for &attr in attrs {
             if attr.kind() == SyntaxKind::JsxSpreadAttribute {
                 let res = self.transform_jsx_spread_attributes_to_props(attr);
-                props.extend(res);
+                props.extend(f, &res);
             } else {
                 let p = self.transform_jsx_attribute_to_object_literal_element(attr);
-                props.push(p);
+                props.push(f, p);
             }
         }
         if children_prop.is_some() {
-            props.push(children_prop);
+            props.push(f, children_prop);
         }
         props
     }
 
     // Go: transformers/jsxtransforms/jsx.go:490 JSXTransformer.transformJsxSpreadAttributesToProps
-    fn transform_jsx_spread_attributes_to_props(&mut self, node: Node) -> Vec<Node> {
+    fn transform_jsx_spread_attributes_to_props(&mut self, node: Node) -> Nodes {
+        let f = self.emit_context.factory();
         let expression = node.expression();
         if is_object_literal_expression(expression) && !has_proto(expression) {
-            return self.visit_slice(&expression.properties()).0;
+            return self.visit_slice(&expression.properties());
         }
         let e = self.visit(expression);
-        vec![self.emit_context.factory().new_spread_assignment(e)]
+        Nodes::of(f, &[f.new_spread_assignment(e)])
     }
 
     // Go: transformers/jsxtransforms/jsx.go:498 JSXTransformer.transformJsxAttributeToObjectLiteralElement
@@ -697,7 +697,7 @@ impl JsxTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         if node.is_nil() {
-            return f.new_true_expression();
+            return f.new_boolean_expression(true);
         }
         if node.kind() == SyntaxKind::StringLiteral {
             // Always recreate the literal to escape any escape sequences or newlines which may be in the original jsx string and which
@@ -711,7 +711,7 @@ impl JsxTransformer<'_> {
         }
         if node.kind() == SyntaxKind::JsxExpression {
             if node.expression().is_nil() {
-                return f.new_true_expression();
+                return f.new_boolean_expression(true);
             }
             return self.visit(node.expression());
         }
@@ -736,22 +736,19 @@ impl JsxTransformer<'_> {
     ) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut non_whitespace_children: Vec<Node> = Vec::new();
-        if children.is_some() {
-            non_whitespace_children = get_semantic_jsx_children(&children.nodes());
-        }
+        let non_whitespace_children = get_semantic_jsx_children(&children.nodes());
         let is_static_children = non_whitespace_children.len() > 1
             || (non_whitespace_children.len() == 1
                 && is_jsx_expression(non_whitespace_children[0])
                 && non_whitespace_children[0].dot_dot_dot_token().is_some());
-        let mut args: Vec<Node> = Vec::with_capacity(3);
-        args.push(tag_name);
-        args.push(object);
+        let mut args = Nodes::new();
+        args.push(f, tag_name);
+        args.push(f, object);
         // function jsx(type, config, maybeKey) {}
         // "maybeKey" is optional. It is acceptable to use "_jsx" without a third argument
         if key_attr.is_some() {
             let key = self.transform_jsx_attribute_initializer(key_attr.initializer());
-            args.push(key);
+            args.push(f, key);
         }
 
         if self.compiler_options.jsx == JsxEmit::REACT_JSX_DEV {
@@ -759,52 +756,55 @@ impl JsxTransformer<'_> {
             if original_file.is_some() && is_source_file(original_file) {
                 // "maybeKey" has to be replaced with "void 0" to not break the jsxDEV signature
                 if key_attr.is_nil() {
-                    args.push(f.new_void_zero_expression());
+                    args.push(f, f.new_void_zero_expression());
                 }
                 // isStaticChildren development flag
                 if is_static_children {
-                    args.push(f.new_true_expression());
+                    args.push(f, f.new_boolean_expression(true));
                 } else {
-                    args.push(f.new_false_expression());
+                    args.push(f, f.new_boolean_expression(false));
                 }
                 // __source development flag
                 let (line, col) =
                     get_ecma_line_and_utf16_character_of_position(original_file, location.pos());
                 let file_name = self.get_current_file_name_expression();
-                args.push(f.new_object_literal_expression(
-                    f.new_node_list(&[
-                        f.new_property_assignment(
-                            ModifierList::NIL,
-                            f.new_identifier("fileName"),
-                            Node::NIL,
-                            Node::NIL,
-                            file_name,
-                        ),
-                        f.new_property_assignment(
-                            ModifierList::NIL,
-                            f.new_identifier("lineNumber"),
-                            Node::NIL,
-                            Node::NIL,
-                            f.new_numeric_literal(
-                                (i64::from(line) + 1).to_string(),
-                                TokenFlags::NONE,
+                args.push(
+                    f,
+                    f.new_object_literal_expression(
+                        f.new_node_list(&[
+                            f.new_property_assignment(
+                                ModifierList::NIL,
+                                f.new_identifier("fileName"),
+                                Node::NIL,
+                                Node::NIL,
+                                file_name,
                             ),
-                        ),
-                        f.new_property_assignment(
-                            ModifierList::NIL,
-                            f.new_identifier("columnNumber"),
-                            Node::NIL,
-                            Node::NIL,
-                            f.new_numeric_literal(
-                                (i64::from(col) + 1).to_string(),
-                                TokenFlags::NONE,
+                            f.new_property_assignment(
+                                ModifierList::NIL,
+                                f.new_identifier("lineNumber"),
+                                Node::NIL,
+                                Node::NIL,
+                                f.new_numeric_literal(
+                                    (i64::from(line) + 1).to_string(),
+                                    TokenFlags::NONE,
+                                ),
                             ),
-                        ),
-                    ]),
-                    false,
-                ));
+                            f.new_property_assignment(
+                                ModifierList::NIL,
+                                f.new_identifier("columnNumber"),
+                                Node::NIL,
+                                Node::NIL,
+                                f.new_numeric_literal(
+                                    (i64::from(col) + 1).to_string(),
+                                    TokenFlags::NONE,
+                                ),
+                            ),
+                        ]),
+                        false,
+                    ),
+                );
                 // __self development flag
-                args.push(f.new_this_expression());
+                args.push(f, f.new_this_expression());
             }
         }
 
@@ -943,13 +943,13 @@ impl JsxTransformer<'_> {
     /// Go: the children loop and the `StartOnNewLine` loop that
     /// `visitJsxOpeningLikeElementCreateElement` and
     /// `visitJsxOpeningFragmentCreateElement` both write inline.
-    fn transform_create_element_children(&mut self, children: NodeList) -> Vec<Node> {
-        let mut new_children: Vec<Node> = Vec::new();
+    fn transform_create_element_children(&mut self, children: NodeList) -> Nodes {
+        let mut new_children = Nodes::new();
         if children.is_some() && !children.nodes().is_empty() {
             for c in children.nodes().iter() {
                 let res = self.transform_jsx_child_to_expression(c);
                 if res.is_some() {
-                    new_children.push(res);
+                    new_children.push(self.emit_context.factory(), res);
                 }
             }
         }
@@ -971,6 +971,7 @@ impl JsxTransformer<'_> {
         children: NodeList,
         location: TextRange,
     ) -> Node {
+        let f = self.emit_context.factory();
         let tag_name = self.get_tag_name(element);
         let attrs = element.attributes().properties();
         let object_properties = if !attrs.is_empty() {
@@ -989,13 +990,12 @@ impl JsxTransformer<'_> {
 
         let new_children = self.transform_create_element_children(children);
 
-        let mut args: Vec<Node> = Vec::with_capacity(new_children.len() + 2);
-        args.push(tag_name);
-        args.push(object_properties);
-        args.extend(new_children);
+        let mut args = Nodes::new();
+        args.push(f, tag_name);
+        args.push(f, object_properties);
+        args.extend(f, &new_children);
 
         let ec = self.emit_context;
-        let f = ec.factory();
         let result = f.new_call_expression(
             callee,
             Node::NIL,
@@ -1025,10 +1025,10 @@ impl JsxTransformer<'_> {
 
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut args: Vec<Node> = Vec::with_capacity(new_children.len() + 2);
-        args.push(tag_name);
-        args.push(f.new_keyword_expression(SyntaxKind::NullKeyword));
-        args.extend(new_children);
+        let mut args = Nodes::new();
+        args.push(f, tag_name);
+        args.push(f, f.new_keyword_expression(SyntaxKind::NullKeyword));
+        args.extend(f, &new_children);
 
         let result = f.new_call_expression(
             callee,
@@ -1098,23 +1098,21 @@ fn has_key_after_props_spread(node: Node) -> bool {
 // Go: transformers/jsxtransforms/jsx.go:161 insertStatementAfterPrologue
 // PORT: Go passes a method expression plus its receiver; a closure does both here.
 fn insert_statement_after_prologue(
-    mut to: Vec<Node>,
+    f: &NodeFactory,
+    to: Nodes,
     statement: Node,
     is_prologue_directive: impl Fn(Node) -> bool,
-) -> Vec<Node> {
+) -> Nodes {
     if statement.is_nil() {
         return to;
     }
-    let mut statement_idx = 0;
     // skip all prologue directives to insert at the correct position
-    while statement_idx < to.len() {
-        if !is_prologue_directive(to[statement_idx]) {
-            break;
-        }
-        statement_idx += 1;
-    }
-    to.insert(statement_idx, statement);
-    to
+    let prologue = to.iter().take_while(|&&node| is_prologue_directive(node));
+    let index = prologue.count();
+    let mut statements = Nodes::of(f, &to[..index]);
+    statements.push(f, statement);
+    statements.extend(f, &to[index..]);
+    statements
 }
 
 // Go: transformers/jsxtransforms/jsx.go:183 sortImportSpecifiers

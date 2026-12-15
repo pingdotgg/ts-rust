@@ -76,7 +76,7 @@ pub(super) struct LexicalEntry {
     pub(super) kind: LexicalEntryKind,
     pub(super) next: Option<Box<LexicalEntry>>,
     pub(super) class_info_data: Option<ClassInfoRef>,
-    pub(super) saved_pending_expressions: Vec<Node>,
+    pub(super) saved_pending_expressions: Nodes,
     pub(super) class_this_data: Node,
     pub(super) class_super_data: Node,
     pub(super) depth: i32,
@@ -88,7 +88,7 @@ impl LexicalEntry {
             kind,
             next,
             class_info_data: None,
-            saved_pending_expressions: Vec::new(),
+            saved_pending_expressions: Nodes::new(),
             class_this_data: Node::NIL,
             class_super_data: Node::NIL,
             depth: 0,
@@ -119,15 +119,15 @@ pub(super) struct ClassInfo {
     pub(super) member_infos: IndexMap<Node, MemberInfo>, // used in class definition step 4.a, 12, and constructor evaluation
     pub(super) instance_method_extra_initializers_name: Node, // used in constructor evaluation step 1
     pub(super) static_method_extra_initializers_name: Node,   // used in class definition step 11
-    pub(super) static_non_field_decoration_statements: Vec<Node>,
-    pub(super) non_static_non_field_decoration_statements: Vec<Node>,
-    pub(super) static_field_decoration_statements: Vec<Node>,
-    pub(super) non_static_field_decoration_statements: Vec<Node>,
+    pub(super) static_non_field_decoration_statements: Nodes,
+    pub(super) non_static_non_field_decoration_statements: Nodes,
+    pub(super) static_field_decoration_statements: Nodes,
+    pub(super) non_static_field_decoration_statements: Nodes,
     pub(super) has_static_initializers: bool,
     pub(super) has_non_ambient_instance_fields: bool,
     pub(super) has_static_private_class_elements: bool,
-    pub(super) pending_static_initializers: Vec<Node>,
-    pub(super) pending_instance_initializers: Vec<Node>,
+    pub(super) pending_static_initializers: Nodes,
+    pub(super) pending_instance_initializers: Nodes,
 }
 
 /// Go `*classInfo`.
@@ -140,7 +140,7 @@ pub struct EsDecoratorTransformer<'a> {
     pub(super) class_info_stack: Option<ClassInfoRef>,
     pub(super) class_this: Node,
     pub(super) class_super: Node,
-    pub(super) pending_expressions: Vec<Node>,
+    pub(super) pending_expressions: Nodes,
     pub(super) outer_this: Node,
     pub(super) should_transform_private_static_elements_in_file: bool,
 }
@@ -164,7 +164,7 @@ pub fn new_es_decorator_transformer<'a>(opts: &TransformOptions<'a>) -> Option<T
         class_info_stack: None,
         class_this: Node::NIL,
         class_super: Node::NIL,
-        pending_expressions: Vec::new(),
+        pending_expressions: Nodes::new(),
         outer_this: Node::NIL,
         should_transform_private_static_elements_in_file: false,
     }))
@@ -706,7 +706,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         } else {
                             ec.set_source_map_range(initializer, move_range_past_decorators(node));
                         }
-                        ci.pending_static_initializers.push(initializer);
+                        ci.pending_static_initializers.push(f, initializer);
                     }
                 } else if ci.instance_method_extra_initializers_name.is_nil() {
                     ci.instance_method_extra_initializers_name =
@@ -722,7 +722,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     } else {
                         ec.set_source_map_range(initializer, move_range_past_decorators(node));
                     }
-                    ci.pending_instance_initializers.push(initializer);
+                    ci.pending_instance_initializers.push(f, initializer);
                 }
             }
 
@@ -784,9 +784,9 @@ impl<'a> EsDecoratorTransformer<'a> {
 
         let class_reference = f.get_local_name_ex(node, AssignedNameOptions::default());
         let ci = Rc::new(RefCell::new(self.create_class_info(node)));
-        let mut class_definition_statements: Vec<Node> = Vec::new();
-        let mut leading_block_statements: Vec<Node> = Vec::new();
-        let mut trailing_block_statements: Vec<Node> = Vec::new();
+        let mut class_definition_statements = Nodes::new();
+        let mut leading_block_statements = Nodes::new();
+        let mut trailing_block_statements = Nodes::new();
         let mut synthetic_constructor = Node::NIL;
         let mut heritage_clauses = NodeList::NIL;
         let mut should_transform_private_static_elements_in_class = false;
@@ -813,14 +813,20 @@ impl<'a> EsDecoratorTransformer<'a> {
 
             let decorators_array =
                 f.new_array_literal_expression(f.new_node_list(&class_decorators), false);
+            class_definition_statements.push(
+                f,
+                self.create_let(c.class_decorators_name, decorators_array),
+            );
             class_definition_statements
-                .push(self.create_let(c.class_decorators_name, decorators_array));
-            class_definition_statements.push(self.create_let(c.class_descriptor_name, Node::NIL));
-            class_definition_statements.push(self.create_let(
-                c.class_extra_initializers_name,
-                f.new_array_literal_expression(f.new_node_list(&[]), false),
-            ));
-            class_definition_statements.push(self.create_let(c.class_this, Node::NIL));
+                .push(f, self.create_let(c.class_descriptor_name, Node::NIL));
+            class_definition_statements.push(
+                f,
+                self.create_let(
+                    c.class_extra_initializers_name,
+                    f.new_array_literal_expression(f.new_node_list(&[]), false),
+                ),
+            );
+            class_definition_statements.push(f, self.create_let(c.class_this, Node::NIL));
 
             if !class_decorators.is_empty() && c.has_static_private_class_elements {
                 should_transform_private_static_elements_in_class = true;
@@ -861,7 +867,8 @@ impl<'a> EsDecoratorTransformer<'a> {
                     extends_expression,
                 );
             }
-            class_definition_statements.push(self.create_let(class_super, safe_extends_expression));
+            class_definition_statements
+                .push(f, self.create_let(class_super, safe_extends_expression));
 
             let updated_extends_element = f.update_expression_with_type_arguments(
                 extends_element,
@@ -903,7 +910,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             let c = ci.borrow();
             (c.metadata_reference, c.class_super)
         };
-        leading_block_statements.push(self.create_metadata(metadata_reference, class_super));
+        leading_block_statements.push(f, self.create_metadata(metadata_reference, class_super));
 
         // Since the constructor can appear anywhere in the class body and its transform depends on other class elements,
         // we must first visit all non-constructor members, then visit the constructor, all while maintaining document order.
@@ -921,7 +928,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             // class `static` block. We don't use substitution here because the size of the tree we are visiting
             // is likely to be small and doesn't justify the complexity of introducing substitution.
             self.outer_this = Node::NIL;
-            for mut expr in self.pending_expressions.clone() {
+            for mut expr in std::mem::take(&mut self.pending_expressions) {
                 // If a pending expression contains lexical `this`, capture it
                 if expr
                     .subtree_facts()
@@ -930,13 +937,12 @@ impl<'a> EsDecoratorTransformer<'a> {
                     expr = self.with(Self::outer_this_visit).visit_node(expr);
                 }
                 let statement = f.new_expression_statement(expr);
-                leading_block_statements.push(statement);
+                leading_block_statements.push(f, statement);
             }
             if self.outer_this.is_some() {
                 class_definition_statements
-                    .insert(0, self.create_let(self.outer_this, f.new_this_expression()));
+                    .push_front(f, self.create_let(self.outer_this, f.new_this_expression()));
             }
-            self.pending_expressions = Vec::new();
         }
         self.exit_class();
 
@@ -953,7 +959,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     )
                     .kind()
                         != SyntaxKind::NullKeyword;
-                let mut constructor_statements: Vec<Node> = Vec::new();
+                let mut constructor_statements = Nodes::new();
                 if is_derived_class {
                     let spread_arguments = f.new_spread_element(f.new_identifier("arguments"));
                     let super_call = f.new_call_expression(
@@ -963,9 +969,9 @@ impl<'a> EsDecoratorTransformer<'a> {
                         f.new_node_list(&[spread_arguments]),
                         NodeFlags::NONE,
                     );
-                    constructor_statements.push(f.new_expression_statement(super_call));
+                    constructor_statements.push(f, f.new_expression_statement(super_call));
                 }
-                constructor_statements.extend(initializer_statements);
+                constructor_statements.extend(f, &initializer_statements);
                 let constructor_body = f.new_block(f.new_node_list(&constructor_statements), true);
                 synthetic_constructor = f.new_constructor_declaration(
                     ModifierList::NIL,
@@ -982,41 +988,50 @@ impl<'a> EsDecoratorTransformer<'a> {
             let c = ci.borrow();
             // Used in class definition steps 5,7,11
             if c.static_method_extra_initializers_name.is_some() {
-                class_definition_statements.push(self.create_let(
-                    c.static_method_extra_initializers_name,
-                    f.new_array_literal_expression(f.new_node_list(&[]), false),
-                ));
+                class_definition_statements.push(
+                    f,
+                    self.create_let(
+                        c.static_method_extra_initializers_name,
+                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                    ),
+                );
             }
 
             // Used in class definition steps 6,8, and construction
             if c.instance_method_extra_initializers_name.is_some() {
-                class_definition_statements.push(self.create_let(
-                    c.instance_method_extra_initializers_name,
-                    f.new_array_literal_expression(f.new_node_list(&[]), false),
-                ));
+                class_definition_statements.push(
+                    f,
+                    self.create_let(
+                        c.instance_method_extra_initializers_name,
+                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                    ),
+                );
             }
 
             // Used in class definition steps 7, 8, 12, and construction.
             // Emit member info variable declarations; the reference implementation emits static member vars first, then non-static.
             if !c.member_infos.is_empty() {
-                class_definition_statements
-                    .extend(self.emit_member_info_declarations(&c, true /*isStatic*/));
-                class_definition_statements
-                    .extend(self.emit_member_info_declarations(&c, false /*isStatic*/));
+                class_definition_statements.extend(
+                    f,
+                    &self.emit_member_info_declarations(&c, true /*isStatic*/),
+                );
+                class_definition_statements.extend(
+                    f,
+                    &self.emit_member_info_declarations(&c, false /*isStatic*/),
+                );
             }
 
             // 5. Static non-field element decorators are applied
-            leading_block_statements.extend_from_slice(&c.static_non_field_decoration_statements);
+            leading_block_statements.extend(f, &c.static_non_field_decoration_statements);
 
             // 6. Non-static non-field element decorators are applied
-            leading_block_statements
-                .extend_from_slice(&c.non_static_non_field_decoration_statements);
+            leading_block_statements.extend(f, &c.non_static_non_field_decoration_statements);
 
             // 7. Static field element decorators are applied
-            leading_block_statements.extend_from_slice(&c.static_field_decoration_statements);
+            leading_block_statements.extend(f, &c.static_field_decoration_statements);
 
             // 8. Non-static field element decorators are applied
-            leading_block_statements.extend_from_slice(&c.non_static_field_decoration_statements);
+            leading_block_statements.extend(f, &c.non_static_field_decoration_statements);
 
             // 9. Class decorators are applied
             // 10. Class binding is initialized
@@ -1061,7 +1076,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 );
                 let es_decorate_statement = f.new_expression_statement(es_decorate_helper);
                 ec.set_source_map_range(es_decorate_statement, move_range_past_decorators(node));
-                leading_block_statements.push(es_decorate_statement);
+                leading_block_statements.push(f, es_decorate_statement);
 
                 // produces:
                 //   C = _classThis = _classDescriptor.value;
@@ -1076,14 +1091,16 @@ impl<'a> EsDecoratorTransformer<'a> {
                 let class_reference_assignment =
                     f.new_assignment_expression(class_reference, class_this_assignment);
                 leading_block_statements
-                    .push(f.new_expression_statement(class_reference_assignment));
+                    .push(f, f.new_expression_statement(class_reference_assignment));
             }
         }
 
         // produces:
         //   if (metadata) Object.defineProperty(C, Symbol.metadata, { configurable: true, writable: true, value: metadata });
-        leading_block_statements
-            .push(self.create_symbol_metadata(renamed_class_this, metadata_reference));
+        leading_block_statements.push(
+            f,
+            self.create_symbol_metadata(renamed_class_this, metadata_reference),
+        );
 
         // 11. Static extra initializers
         // 12. Static fields are initialized
@@ -1093,7 +1110,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             for initializer in pending_static_initializers {
                 let initializer_statement = f.new_expression_statement(initializer);
                 ec.set_source_map_range(initializer_statement, ec.source_map_range(initializer));
-                trailing_block_statements.push(initializer_statement);
+                trailing_block_statements.push(f, initializer_statement);
             }
         }
 
@@ -1115,7 +1132,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     move_range_past_decorators(node),
                 );
             }
-            trailing_block_statements.push(run_class_initializers_statement);
+            trailing_block_statements.push(f, run_class_initializers_statement);
         }
 
         // If there are no other static initializers to run, combine the leading and trailing block statements
@@ -1123,7 +1140,8 @@ impl<'a> EsDecoratorTransformer<'a> {
             && !trailing_block_statements.is_empty()
             && !ci.borrow().has_static_initializers
         {
-            leading_block_statements.append(&mut trailing_block_statements);
+            leading_block_statements.extend(f, &trailing_block_statements);
+            trailing_block_statements.clear();
         }
 
         // prepare a leading `static {}` block, if necessary
@@ -1172,7 +1190,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             || trailing_static_block.is_some()
         {
             let member_nodes = members.nodes();
-            let mut new_members: Vec<Node> = Vec::with_capacity(member_nodes.len() + 3);
+            let mut new_members = Nodes::new();
 
             // Find the existing NamedEvaluation helper block index
             // PORT: Go uses -1 for "not found" and slices at index + 1.
@@ -1184,21 +1202,21 @@ impl<'a> EsDecoratorTransformer<'a> {
             // add the leading `static {}` block
             if leading_static_block.is_some() {
                 // add the `static {}` block after any existing NamedEvaluation helper block, if one exists.
-                new_members.extend_from_slice(&member_nodes[..split]);
-                new_members.push(leading_static_block);
-                new_members.extend_from_slice(&member_nodes[split..]);
+                new_members.extend(f, &member_nodes[..split]);
+                new_members.push(f, leading_static_block);
+                new_members.extend(f, &member_nodes[split..]);
             } else {
-                new_members.extend_from_slice(&member_nodes);
+                new_members.extend(f, &member_nodes);
             }
 
             // append the synthetic constructor, if necessary
             if synthetic_constructor.is_some() {
-                new_members.push(synthetic_constructor);
+                new_members.push(f, synthetic_constructor);
             }
 
             // append a trailing `static {}` block, if necessary
             if trailing_static_block.is_some() {
-                new_members.push(trailing_static_block);
+                new_members.push(f, trailing_static_block);
             }
 
             members = f.new_node_list_with_loc(&new_members, members.loc());
@@ -1254,9 +1272,11 @@ impl<'a> EsDecoratorTransformer<'a> {
             } else {
                 class_reference
             };
-            class_definition_statements
-                .push(f.new_variable_statement(ModifierList::NIL, class_reference_var_decl_list));
-            class_definition_statements.push(f.new_return_statement(return_expr));
+            class_definition_statements.push(
+                f,
+                f.new_variable_statement(ModifierList::NIL, class_reference_var_decl_list),
+            );
+            class_definition_statements.push(f, f.new_return_statement(return_expr));
         } else {
             // produces:
             //   return <classExpression>;
@@ -1268,7 +1288,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 members,
             );
             ec.set_original(class_expression, node);
-            class_definition_statements.push(f.new_return_statement(class_expression));
+            class_definition_statements.push(f, f.new_return_statement(class_expression));
         }
 
         if should_transform_private_static_elements_in_class {
@@ -1293,32 +1313,34 @@ impl<'a> EsDecoratorTransformer<'a> {
 
     // Go: transformers/estransforms/esdecorator.go:993 esDecoratorTransformer.emitMemberInfoDeclarations
     /// Generates let declarations for member decorator info variables, filtered by static/non-static.
-    pub(super) fn emit_member_info_declarations(
-        &self,
-        ci: &ClassInfo,
-        is_static_: bool,
-    ) -> Vec<Node> {
+    pub(super) fn emit_member_info_declarations(&self, ci: &ClassInfo, is_static_: bool) -> Nodes {
         let f = self.emit_context.factory();
-        let mut stmts: Vec<Node> = Vec::new();
+        let mut stmts = Nodes::new();
         for (&member, mi) in &ci.member_infos {
             if is_static(member) != is_static_ {
                 continue;
             }
-            stmts.push(self.create_let(mi.member_decorators_name, Node::NIL));
+            stmts.push(f, self.create_let(mi.member_decorators_name, Node::NIL));
             if mi.member_initializers_name.is_some() {
-                stmts.push(self.create_let(
-                    mi.member_initializers_name,
-                    f.new_array_literal_expression(f.new_node_list(&[]), false),
-                ));
+                stmts.push(
+                    f,
+                    self.create_let(
+                        mi.member_initializers_name,
+                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                    ),
+                );
             }
             if mi.member_extra_initializers_name.is_some() {
-                stmts.push(self.create_let(
-                    mi.member_extra_initializers_name,
-                    f.new_array_literal_expression(f.new_node_list(&[]), false),
-                ));
+                stmts.push(
+                    f,
+                    self.create_let(
+                        mi.member_extra_initializers_name,
+                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                    ),
+                );
             }
             if mi.member_descriptor_name.is_some() {
-                stmts.push(self.create_let(mi.member_descriptor_name, Node::NIL));
+                stmts.push(f, self.create_let(mi.member_descriptor_name, Node::NIL));
             }
         }
         stmts
@@ -1329,7 +1351,7 @@ impl<'a> EsDecoratorTransformer<'a> {
         if is_decorated_class_like(node) {
             let ec = self.emit_context;
             let f = ec.factory();
-            let mut statements: Vec<Node> = Vec::new();
+            let mut statements = Nodes::new();
 
             let mut original_class = ec.most_original(node);
             if !is_class_like(original_class) {
@@ -1372,7 +1394,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         NodeFlags::LET,
                     );
                     let var_statement = f.new_variable_statement(ModifierList::NIL, var_decls);
-                    statements.push(var_statement);
+                    statements.push(f, var_statement);
 
                     let export_statement = f.new_export_default(f.get_declaration_name(class_node));
                     ec.set_original(export_statement, class_node);
@@ -1381,7 +1403,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         export_statement,
                         move_range_past_decorators(class_node),
                     );
-                    statements.push(export_statement);
+                    statements.push(f, export_statement);
                 } else {
                     // produces:
                     //   export default (() => { ... })();
@@ -1392,7 +1414,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         export_statement,
                         move_range_past_decorators(class_node),
                     );
-                    statements.push(export_statement);
+                    statements.push(f, export_statement);
                 }
             } else {
                 go_assert!(
@@ -1420,14 +1442,14 @@ impl<'a> EsDecoratorTransformer<'a> {
                 let var_statement = f.new_variable_statement(modifiers, var_decls);
                 ec.set_original(var_statement, class_node);
                 ec.assign_comment_range(var_statement, class_node);
-                statements.push(var_statement);
+                statements.push(f, var_statement);
 
                 if is_export {
                     // produces:
                     //   export { C };
                     let export_statement = f.new_external_module_export(decl_name);
                     ec.set_original(export_statement, class_node);
-                    statements.push(export_statement);
+                    statements.push(f, export_statement);
                 }
             }
 
@@ -1478,36 +1500,39 @@ impl<'a> EsDecoratorTransformer<'a> {
     }
 
     // Go: transformers/estransforms/esdecorator.go:1122 esDecoratorTransformer.prepareConstructor
-    pub(super) fn prepare_constructor(&self, ci: &ClassInfoRef) -> Vec<Node> {
+    pub(super) fn prepare_constructor(&self, ci: &ClassInfoRef) -> Nodes {
         // Decorated instance members can add "extra" initializers to the instance. If a class contains any instance
         // fields, we'll inject the `__runInitializers()` call for these extra initializers into the initializer of
         // the first class member that will be initialized. However, if the class does not contain any fields that
         // we can piggyback on, we need to synthesize a `__runInitializers()` call in the constructor instead.
         let pending = std::mem::take(&mut ci.borrow_mut().pending_instance_initializers);
         if pending.is_empty() {
-            return Vec::new();
+            return Nodes::new();
         }
         let f = self.emit_context.factory();
-        vec![f.new_expression_statement(f.inline_expressions(&pending))]
+        Nodes::of(
+            f,
+            &[f.new_expression_statement(f.inline_expressions(&pending))],
+        )
     }
 
     // Go: transformers/estransforms/esdecorator.go:1138 esDecoratorTransformer.transformConstructorBodyWorker
     pub(super) fn transform_constructor_body_worker(
         &mut self,
-        mut statements_out: Vec<Node>,
+        mut statements_out: Nodes,
         statements_in: &[Node],
         statement_offset: usize,
         super_path: &[usize],
         super_path_depth: usize,
         initializer_statements: &[Node],
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
         let super_statement_index = super_path[super_path_depth];
         // Visit statements before super
         if super_statement_index > statement_offset {
             for &s in &statements_in[statement_offset..super_statement_index] {
-                statements_out.push(self.visit_node(s));
+                statements_out.push(f, self.visit_node(s));
             }
         }
 
@@ -1516,7 +1541,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             // Recurse into try block
             let try_block_node = super_statement.try_block();
             let try_block_statements = self.transform_constructor_body_worker(
-                Vec::new(),
+                Nodes::new(),
                 &try_block_node.statements(),
                 0,
                 super_path,
@@ -1540,16 +1565,16 @@ impl<'a> EsDecoratorTransformer<'a> {
             }
             let updated =
                 f.update_try_statement(super_statement, new_try_block, catch_clause, finally_block);
-            statements_out.push(updated);
+            statements_out.push(f, updated);
         } else {
-            statements_out.push(self.visit_node(super_statement));
-            statements_out.extend_from_slice(initializer_statements);
+            statements_out.push(f, self.visit_node(super_statement));
+            statements_out.extend(f, initializer_statements);
         }
 
         // Visit statements after super
         if super_statement_index + 1 < statements_in.len() {
             for &s in &statements_in[super_statement_index + 1..] {
-                statements_out.push(self.visit_node(s));
+                statements_out.push(f, self.visit_node(s));
             }
         }
         statements_out
@@ -1572,10 +1597,10 @@ impl<'a> EsDecoratorTransformer<'a> {
             // field initializers
             let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
-                let mut stmts: Vec<Node> = Vec::new();
+                let mut stmts = Nodes::new();
                 let body_statements = ctor_body.statements();
                 let (prologue, rest) = f.split_standard_prologue(&body_statements);
-                stmts.extend_from_slice(prologue);
+                stmts.extend(f, prologue);
 
                 let super_statement_indices = find_super_statement_index_path(rest, 0);
                 if !super_statement_indices.is_empty() {
@@ -1588,9 +1613,9 @@ impl<'a> EsDecoratorTransformer<'a> {
                         &initializer_statements,
                     );
                 } else {
-                    stmts.extend(initializer_statements);
-                    let (visited, _) = self.visit_slice(rest);
-                    stmts.extend(visited);
+                    stmts.extend(f, &initializer_statements);
+                    let visited = self.visit_slice(rest);
+                    stmts.extend(f, &visited);
                 }
 
                 body = f.new_block(f.new_node_list(&stmts), true);
@@ -1678,7 +1703,8 @@ impl<'a> EsDecoratorTransformer<'a> {
                     ..Default::default()
                 },
             );
-            self.pending_expressions.push(member_decorators_assignment);
+            self.pending_expressions
+                .push(f, member_decorators_assignment);
 
             // 5. Static non-field (method/getter/setter/auto-accessor) element decorators are applied
             // 6. Non-static non-field (method/getter/setter/auto-accessor) element decorators are applied
@@ -1874,19 +1900,20 @@ impl<'a> EsDecoratorTransformer<'a> {
     /// appendDecorationStatement appends an __esDecorate statement to the appropriate
     /// decoration statement list on classInfo based on the member's kind and static-ness.
     pub(super) fn append_decoration_statement(&self, ci: &ClassInfoRef, member: Node, stmt: Node) {
+        let f = self.emit_context.factory();
         let mut ci = ci.borrow_mut();
         if is_method_or_accessor(member) || is_auto_accessor_property_declaration(member) {
             if is_static(member) {
-                ci.static_non_field_decoration_statements.push(stmt);
+                ci.static_non_field_decoration_statements.push(f, stmt);
             } else {
-                ci.non_static_non_field_decoration_statements.push(stmt);
+                ci.non_static_non_field_decoration_statements.push(f, stmt);
             }
         } else if is_property_declaration(member) && !is_auto_accessor_property_declaration(member)
         {
             if is_static(member) {
-                ci.static_field_decoration_statements.push(stmt);
+                ci.static_field_decoration_statements.push(f, stmt);
             } else {
-                ci.non_static_field_decoration_statements.push(stmt);
+                ci.non_static_field_decoration_statements.push(f, stmt);
             }
         } else {
             crate::gostd::debug::fail("Unexpected class element kind.");
@@ -2023,10 +2050,9 @@ impl<'a> EsDecoratorTransformer<'a> {
             if !var_statements.is_empty() {
                 // Inject var declarations at the start of the static block's body
                 let block_body = result.body();
-                let mut new_stmts: Vec<Node> =
-                    Vec::with_capacity(var_statements.len() + block_body.statements().len());
-                new_stmts.extend_from_slice(&var_statements);
-                new_stmts.extend(block_body.statements().iter());
+                let mut new_stmts = Nodes::new();
+                new_stmts.extend(f, &var_statements);
+                new_stmts.extend(f, &block_body.statements());
                 result = f.new_class_static_block_declaration(
                     ModifierList::NIL,
                     f.new_block(f.new_node_list(&new_stmts), block_body.multi_line()),
@@ -2039,11 +2065,11 @@ impl<'a> EsDecoratorTransformer<'a> {
                     // If we tried to inject the pending initializers into the current block, we might run into
                     // variable name collisions due to sharing this blocks scope. To avoid this, we inject a new
                     // static block that contains the pending initializers that precedes this block.
-                    let mut stmts: Vec<Node> = Vec::new();
+                    let mut stmts = Nodes::new();
                     for init in pending {
                         let init_stmt = f.new_expression_statement(init);
                         ec.set_source_map_range(init_stmt, ec.source_map_range(init));
-                        stmts.push(init_stmt);
+                        stmts.push(f, init_stmt);
                     }
                     let body = f.new_block(f.new_node_list(&stmts), true);
                     let static_block =
@@ -2129,9 +2155,9 @@ impl<'a> EsDecoratorTransformer<'a> {
 
         let declarations = ec.end_variable_environment();
         if !declarations.is_empty() {
-            let mut stmts: Vec<Node> = Vec::with_capacity(declarations.len() + 1);
-            stmts.extend_from_slice(&declarations);
-            stmts.push(f.new_return_statement(initializer));
+            let mut stmts = Nodes::new();
+            stmts.extend(f, &declarations);
+            stmts.push(f, f.new_return_statement(initializer));
             initializer = f.new_immediately_invoked_arrow_function(&stmts);
         }
 
@@ -2146,6 +2172,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         f.new_this_expression()
                     };
                     ci.borrow_mut().pending_static_initializers.push(
+                        f,
                         f.new_run_initializers_helper(
                             this_arg,
                             result.extra_initializers_name,
@@ -2157,6 +2184,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 initializer = self.inject_pending_initializers(&ci, false, initializer);
                 if result.extra_initializers_name.is_some() {
                     ci.borrow_mut().pending_instance_initializers.push(
+                        f,
                         f.new_run_initializers_helper(
                             f.new_this_expression(),
                             result.extra_initializers_name,
@@ -2347,9 +2375,9 @@ pub(super) fn inject_class_this_assignment_if_missing(
         ec.set_source_map_range(statement, node.name().loc());
     }
 
-    let mut new_members: Vec<Node> = Vec::with_capacity(1 + node.members().len());
-    new_members.push(static_block);
-    new_members.extend(node.members().iter());
+    let mut new_members = Nodes::new();
+    new_members.push(ec.factory(), static_block);
+    new_members.extend(ec.factory(), &node.members());
     let members_list = f.new_node_list_with_loc(&new_members, node.member_list().loc());
 
     let updated_node = if is_class_declaration(node) {

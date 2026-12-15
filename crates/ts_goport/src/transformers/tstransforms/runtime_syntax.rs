@@ -385,7 +385,7 @@ impl RuntimeSyntaxTransformer<'_> {
     }
 
     // Go: transformers/tstransforms/runtimesyntax.go:241 RuntimeSyntaxTransformer.addVarForDeclaration
-    fn add_var_for_declaration(&mut self, statements: &mut Vec<Node>, node: Node) -> bool {
+    fn add_var_for_declaration(&mut self, statements: &mut Nodes, node: Node) -> bool {
         self.record_declaration_in_scope(node);
         if !self.is_first_declaration_in_scope(node) {
             return false;
@@ -446,7 +446,7 @@ impl RuntimeSyntaxTransformer<'_> {
         //
         ec.set_comment_range(var_statement, node.loc());
         ec.add_emit_flags(var_statement, EmitFlags::NO_TRAILING_COMMENTS);
-        statements.push(var_statement);
+        statements.push(f, var_statement);
 
         true
     }
@@ -459,7 +459,7 @@ impl RuntimeSyntaxTransformer<'_> {
             return ec.new_not_emitted_statement(node);
         }
 
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
 
         // If needed, we should emit a variable declaration for the enum:
         //  var name;
@@ -533,7 +533,7 @@ impl RuntimeSyntaxTransformer<'_> {
         ec.set_original(enum_statement, node);
         ec.assign_comment_and_source_map_ranges(enum_statement, node);
         ec.add_emit_flags(enum_statement, emit_flags);
-        statements.push(enum_statement);
+        statements.push(f, enum_statement);
         f.new_syntax_list(&statements)
     }
 
@@ -546,7 +546,7 @@ impl RuntimeSyntaxTransformer<'_> {
         // visit the children of `node` in advance to capture any references to enum members
         let node = self.visit_each_child(node);
 
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
         for i in 0..node.member_list().nodes().len() {
             //  E[E["A"] = 0] = "A";
             self.transform_enum_member(&mut statements, node, i);
@@ -562,7 +562,7 @@ impl RuntimeSyntaxTransformer<'_> {
 
     // Go: transformers/tstransforms/runtimesyntax.go:371 RuntimeSyntaxTransformer.transformEnumMember
     /// Transforms an enum member into a statement. It is expected that `enum` has already been visited.
-    fn transform_enum_member(&mut self, statements: &mut Vec<Node>, enum_: Node, index: usize) {
+    fn transform_enum_member(&mut self, statements: &mut Nodes, enum_: Node, index: usize) {
         let ec = self.emit_context;
         let f = ec.factory();
         let member = enum_.member_list().nodes().get(index);
@@ -619,7 +619,7 @@ impl RuntimeSyntaxTransformer<'_> {
         let member_statement = f.new_expression_statement(expression);
         ec.assign_comment_and_source_map_ranges(expression, member);
         ec.assign_comment_and_source_map_ranges(member_statement, member);
-        statements.push(member_statement);
+        statements.push(f, member_statement);
 
         self.current_node = self.parent_node;
         self.parent_node = saved_parent;
@@ -633,7 +633,7 @@ impl RuntimeSyntaxTransformer<'_> {
             return ec.new_not_emitted_statement(node);
         }
 
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
 
         // If needed, we should emit a variable declaration for the module:
         //  var name;
@@ -708,7 +708,7 @@ impl RuntimeSyntaxTransformer<'_> {
         ec.set_original(module_statement, node);
         ec.assign_comment_and_source_map_ranges(module_statement, node);
         ec.add_emit_flags(module_statement, emit_flags);
-        statements.push(module_statement);
+        statements.push(f, module_statement);
         f.new_syntax_list(&statements)
     }
 
@@ -724,7 +724,7 @@ impl RuntimeSyntaxTransformer<'_> {
         self.current_namespace = node;
         self.current_scope_first_declarations_of_name = None;
 
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
         ec.start_variable_environment();
 
         let mut statements_location = TextRange::default();
@@ -735,14 +735,14 @@ impl RuntimeSyntaxTransformer<'_> {
                 // visit the children of `node` in advance to capture any references to namespace members
                 node = self.visit_each_child(node);
                 let body = node.body();
-                statements = body.statements().to_vec();
+                statements.extend(f, &body.statements());
                 statements_location = body.statement_list().loc();
                 block_location = body.loc();
             } else {
                 // node.Body.Kind == ast.KindModuleDeclaration
                 // !!! Strada didn't do this; why?
                 // tx.currentScope = node.AsNode()
-                let (visited, _) = self.visit_slice(&[node.body()]);
+                let visited = self.visit_slice(&[node.body()]);
                 statements = visited;
                 let module_block = get_innermost_module_declaration_from_dotted_module(node).body();
                 // Go: ast/ast_generated.go:12468 (*Node).AsModuleBlock. The
@@ -842,7 +842,7 @@ impl RuntimeSyntaxTransformer<'_> {
         if self.is_export_of_namespace(node) {
             let ec = self.emit_context;
             let f = ec.factory();
-            let mut expressions: Vec<Node> = Vec::new();
+            let mut expressions = Nodes::new();
             for declaration in node.declaration_list().declarations().nodes().iter() {
                 if declaration.initializer().is_nil() {
                     continue;
@@ -856,13 +856,13 @@ impl RuntimeSyntaxTransformer<'_> {
                         FlattenLevel::All,
                     );
                     if expression.is_some() {
-                        expressions.push(expression);
+                        expressions.push(f, expression);
                     }
                 } else {
                     let expression =
                         convert_variable_declaration_to_assignment_expression(ec, declaration);
                     if expression.is_some() {
-                        expressions.push(expression);
+                        expressions.push(f, expression);
                     }
                 }
             }
@@ -918,12 +918,12 @@ impl RuntimeSyntaxTransformer<'_> {
     }
 
     // Go: transformers/tstransforms/runtimesyntax.go:657 RuntimeSyntaxTransformer.getParameterProperties
-    fn get_parameter_properties(&self, constructor: Node) -> Vec<Node> {
-        let mut parameter_properties = Vec::new();
+    fn get_parameter_properties(&self, constructor: Node) -> Nodes {
+        let mut parameter_properties = Nodes::new();
         if constructor.is_some() {
             for parameter in constructor.parameters().iter() {
                 if is_parameter_property_declaration(parameter, constructor) {
-                    parameter_properties.push(parameter);
+                    parameter_properties.push(self.emit_context.factory(), parameter);
                 }
             }
         }
@@ -944,7 +944,7 @@ impl RuntimeSyntaxTransformer<'_> {
 
         let mut members = members;
         if !parameter_properties.is_empty() {
-            let mut new_members: Vec<Node> = Vec::new();
+            let mut new_members = Nodes::new();
             for parameter in parameter_properties {
                 if is_identifier(parameter.name()) {
                     let parameter_property = f.new_property_declaration(
@@ -955,11 +955,11 @@ impl RuntimeSyntaxTransformer<'_> {
                         Node::NIL, /*initializer*/
                     );
                     ec.set_original(parameter_property, parameter);
-                    new_members.push(parameter_property);
+                    new_members.push(f, parameter_property);
                 }
             }
             if !new_members.is_empty() {
-                new_members.extend(members.nodes().iter());
+                new_members.extend(f, &members.nodes());
                 members = f.new_node_list_with_loc(&new_members, node.member_list().loc());
             }
         }
@@ -1079,7 +1079,7 @@ impl RuntimeSyntaxTransformer<'_> {
         ec.start_variable_environment();
         let body_statements = body.statements();
         let (prologue, rest) = f.split_standard_prologue(&body_statements);
-        let mut statements: Vec<Node> = prologue.to_vec();
+        let mut statements = Nodes::of(f, &prologue);
 
         // Transform parameters into property assignments. Transforms this:
         //
@@ -1094,7 +1094,7 @@ impl RuntimeSyntaxTransformer<'_> {
         //  }
         //
 
-        let mut parameter_property_assignments: Vec<Node> = Vec::new();
+        let mut parameter_property_assignments = Nodes::new();
         for parameter in parameter_properties {
             if is_identifier(parameter.name()) {
                 let property_name = f.clone_node(parameter.name());
@@ -1121,7 +1121,7 @@ impl RuntimeSyntaxTransformer<'_> {
                 ));
                 ec.set_original(parameter_property, parameter);
                 ec.add_emit_flags(parameter_property, EmitFlags::START_ON_NEW_LINE);
-                parameter_property_assignments.push(parameter_property);
+                parameter_property_assignments.push(f, parameter_property);
             }
         }
 
@@ -1133,11 +1133,11 @@ impl RuntimeSyntaxTransformer<'_> {
                 &super_path,
                 &parameter_property_assignments,
             );
-            statements.extend(transformed);
+            statements.extend(f, &transformed);
         } else {
-            statements.extend(parameter_property_assignments);
-            let (visited, _) = self.visit_slice(rest);
-            statements.extend(visited);
+            statements.extend(f, &parameter_property_assignments);
+            let visited = self.visit_slice(rest);
+            statements.extend(f, &visited);
         }
 
         let statements = ec.end_and_merge_variable_environment(&statements);
@@ -1160,16 +1160,16 @@ impl RuntimeSyntaxTransformer<'_> {
         statements_in: &[Node],
         super_path: &[usize],
         initializer_statements: &[Node],
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut statements_out: Vec<Node> = Vec::new();
+        let mut statements_out = Nodes::new();
         let super_statement_index = super_path[0];
         let super_statement = statements_in[super_statement_index];
 
         // visit up to the statement containing `super`
-        let (visited, _) = self.visit_slice(&statements_in[..super_statement_index]);
-        statements_out.extend(visited);
+        let visited = self.visit_slice(&statements_in[..super_statement_index]);
+        statements_out.extend(f, &visited);
 
         // if the statement containing `super` is a `try` statement, transform the body of the `try` block
         if is_try_statement(super_statement) {
@@ -1202,28 +1202,31 @@ impl RuntimeSyntaxTransformer<'_> {
                 f.update_block(try_block, try_block_statement_list, try_block.multi_line());
             let catch_clause = self.visit_node(try_statement.catch_clause());
             let finally_block = self.visit_node(try_statement.finally_block());
-            statements_out.push(f.update_try_statement(
-                try_statement,
-                updated_try_block,
-                catch_clause,
-                finally_block,
-            ));
+            statements_out.push(
+                f,
+                f.update_try_statement(
+                    try_statement,
+                    updated_try_block,
+                    catch_clause,
+                    finally_block,
+                ),
+            );
 
             // restore hierarchy as we ascend to the parent of the `try` statement
             self.pop_node(grandparent_of_try_statement);
         } else {
             // visit the statement containing `super`
-            let (visited, _) =
+            let visited =
                 self.visit_slice(&statements_in[super_statement_index..super_statement_index + 1]);
-            statements_out.extend(visited);
+            statements_out.extend(f, &visited);
 
             // insert the initializer statements
-            statements_out.extend_from_slice(initializer_statements);
+            statements_out.extend(f, initializer_statements);
         }
 
         // visit the statements after `super`
-        let (visited, _) = self.visit_slice(&statements_in[super_statement_index + 1..]);
-        statements_out.extend(visited);
+        let visited = self.visit_slice(&statements_in[super_statement_index + 1..]);
+        statements_out.extend(f, &visited);
         statements_out
     }
 

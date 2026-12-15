@@ -311,7 +311,7 @@ impl CommonJSModuleTransformer<'_> {
                         f.new_identifier("value"),
                         Node::NIL, /*postfixToken*/
                         Node::NIL, /*typeNode*/
-                        f.new_true_expression(),
+                        f.new_boolean_expression(true),
                     )]),
                     false, /*multiLine*/
                 ),
@@ -331,16 +331,16 @@ impl CommonJSModuleTransformer<'_> {
         // emit standard prologue directives (e.g. "use strict")
         let node_statements = node.statements();
         let (prologue, rest) = f.split_standard_prologue(&node_statements);
-        let mut statements: Vec<Node> = prologue.to_vec();
+        let mut statements = Nodes::of(f, &prologue);
 
         // emit custom prologues from other transformations
         let (custom, rest) = f.split_custom_prologue(rest);
-        let (custom, _) = self.with(Self::visit_top_level).visit_slice(custom);
-        statements.extend(custom);
+        let custom = self.with(Self::visit_top_level).visit_slice(custom);
+        statements.extend(f, &custom);
 
         // emits `Object.defineProperty(exports, "__esModule", { value: true });` at the top of the file
         if self.should_emit_underscore_underscore_es_module() {
-            statements.push(self.create_underscore_underscore_es_module());
+            statements.push(f, self.create_underscore_underscore_es_module());
         }
 
         // initialize all exports to `undefined`, e.g.:
@@ -374,7 +374,7 @@ impl CommonJSModuleTransformer<'_> {
                 }
                 let statement = f.new_expression_statement(right);
                 ec.add_emit_flags(statement, EmitFlags::CUSTOM_PROLOGUE);
-                statements.push(statement);
+                statements.push(f, statement);
                 i += CHUNK_SIZE;
             }
         }
@@ -393,8 +393,8 @@ impl CommonJSModuleTransformer<'_> {
         }
 
         // visit the remaining statements in the source file
-        let (rest, _) = self.with(Self::visit_top_level).visit_slice(rest);
-        statements.extend(rest);
+        let rest = self.with(Self::visit_top_level).visit_slice(rest);
+        statements.extend(f, &rest);
 
         // emit `module.exports = ...` if needd
         statements = self.append_export_equals_if_needed(statements);
@@ -420,13 +420,13 @@ impl CommonJSModuleTransformer<'_> {
             let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
-            let mut statements: Vec<Node> = prologue.to_vec();
-            statements.extend_from_slice(custom);
+            let mut statements = Nodes::of(f, &prologue);
+            statements.extend(f, custom);
             let visited = self
                 .with(Self::visit_top_level)
                 .visit_node(external_helpers_import_declaration);
-            statements.push(visited);
-            statements.extend_from_slice(rest);
+            statements.push(f, visited);
+            statements.extend(f, rest);
             let statement_list =
                 f.new_node_list_with_loc(&statements, result.statement_list().loc());
             result = f.update_source_file(result, statement_list, node.end_of_file_token());
@@ -439,7 +439,7 @@ impl CommonJSModuleTransformer<'_> {
     /// Adds the down-level representation of `export=` to the statement list if one exists in the source file.
     ///
     /// - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
-    fn append_export_equals_if_needed(&mut self, mut statements: Vec<Node>) -> Vec<Node> {
+    fn append_export_equals_if_needed(&mut self, mut statements: Nodes) -> Nodes {
         let export_equals = self.module_info().export_equals;
         if export_equals.is_some() {
             let expression_result = self.visit_export_equals(export_equals);
@@ -458,7 +458,7 @@ impl CommonJSModuleTransformer<'_> {
 
                 ec.assign_comment_and_source_map_ranges(statement, export_equals);
                 ec.add_emit_flags(statement, EmitFlags::NO_COMMENTS);
-                statements.push(statement);
+                statements.push(f, statement);
             }
         }
         statements
@@ -477,11 +477,7 @@ impl CommonJSModuleTransformer<'_> {
     ///
     ///   - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
     ///   - The `decl` parameter is the declaration whose exports are to be recorded.
-    fn append_exports_of_import_declaration(
-        &mut self,
-        mut statements: Vec<Node>,
-        decl: Node,
-    ) -> Vec<Node> {
+    fn append_exports_of_import_declaration(&mut self, mut statements: Nodes, decl: Node) -> Nodes {
         if self.module_info().export_equals.is_some() {
             return statements;
         }
@@ -537,9 +533,9 @@ impl CommonJSModuleTransformer<'_> {
     ///   - The `node` parameter is the VariableStatement whose exports are to be recorded.
     pub(super) fn append_exports_of_variable_statement(
         &mut self,
-        statements: Vec<Node>,
+        statements: Nodes,
         node: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         self.append_exports_of_variable_declaration_list(
             statements,
             node.declaration_list(),
@@ -554,10 +550,10 @@ impl CommonJSModuleTransformer<'_> {
     ///   - The `node` parameter is the VariableDeclarationList whose exports are to be recorded.
     pub(super) fn append_exports_of_variable_declaration_list(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         node: Node,
         is_for_in_or_of_initializer: bool,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if self.module_info().export_equals.is_some() {
             return statements;
         }
@@ -580,10 +576,10 @@ impl CommonJSModuleTransformer<'_> {
     ///   - The `decl` parameter is the declaration whose exports are to be recorded.
     fn append_exports_of_binding_element(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         decl: Node, /*VariableDeclaration | BindingElement*/
         is_for_in_or_of_initializer: bool,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if self.module_info().export_equals.is_some() || decl.name().is_nil() {
             return statements;
         }
@@ -619,9 +615,9 @@ impl CommonJSModuleTransformer<'_> {
     ///   - The `decl` parameter is the declaration whose exports are to be recorded.
     pub(super) fn append_exports_of_class_or_function_declaration(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         decl: Node,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if self.module_info().export_equals.is_some() {
             return statements;
         }
@@ -667,11 +663,11 @@ impl CommonJSModuleTransformer<'_> {
     ///   - The `decl` parameter is the declaration to export.
     pub(super) fn append_exports_of_declaration(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         decl: Node,
         seen: Option<&mut FxHashSet<String>>,
         live_binding: bool,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let info = self.module_info();
         if info.export_equals.is_some() {
             return statements;
@@ -717,27 +713,30 @@ impl CommonJSModuleTransformer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn append_export_statement(
         &mut self,
-        mut statements: Vec<Node>,
+        mut statements: Nodes,
         seen: &mut FxHashSet<String>,
         export_name: Node,
         expression: Node,
         location: Option<TextRange>,
         allow_comments: bool,
         live_binding: bool,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         if export_name.kind() != SyntaxKind::StringLiteral {
             if seen.contains(export_name.text()) {
                 return statements;
             }
             seen.insert(export_name.text().to_string());
         }
-        statements.push(self.create_export_statement(
-            export_name,
-            expression,
-            location,
-            allow_comments,
-            live_binding,
-        ));
+        statements.push(
+            self.emit_context.factory(),
+            self.create_export_statement(
+                export_name,
+                expression,
+                location,
+                allow_comments,
+                live_binding,
+            ),
+        );
         statements
     }
 
@@ -812,7 +811,7 @@ impl CommonJSModuleTransformer<'_> {
                                 f.new_identifier("enumerable"),
                                 Node::NIL, /*postfixToken*/
                                 Node::NIL, /*typeNode*/
-                                f.new_true_expression(),
+                                f.new_boolean_expression(true),
                             ),
                             f.new_property_assignment(
                                 ModifierList::NIL, /*modifiers*/
@@ -876,7 +875,7 @@ impl CommonJSModuleTransformer<'_> {
     ) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut args: Vec<Node> = Vec::new();
+        let mut args = Nodes::new();
         let module_name = get_external_module_name_literal(
             f,
             node,
@@ -885,13 +884,16 @@ impl CommonJSModuleTransformer<'_> {
             self.compiler_options,
         );
         if module_name.is_some() {
-            args.push(rewrite_module_specifier(
-                ec,
-                module_name,
-                self.compiler_options,
-                &self.content_mapper_extension_rewrites,
-                self.use_case_sensitive_file_names,
-            ));
+            args.push(
+                f,
+                rewrite_module_specifier(
+                    ec,
+                    module_name,
+                    self.compiler_options,
+                    &self.content_mapper_extension_rewrites,
+                    self.use_case_sensitive_file_names,
+                ),
+            );
         }
         f.new_call_expression(
             f.new_identifier("require"),
@@ -945,20 +947,23 @@ impl CommonJSModuleTransformer<'_> {
             return statement;
         }
 
-        let mut statements: Vec<Node> = Vec::new();
-        let mut variables: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
+        let mut variables = Nodes::new();
         let namespace_declaration = get_namespace_declaration_node(node);
         if namespace_declaration.is_some() && !is_default_import(node) {
             // import * as n from "mod";
             let name = f.clone_node(namespace_declaration.name());
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(f.new_variable_declaration(
-                name,
-                Node::NIL, /*exclamationToken*/
-                Node::NIL, /*type*/
-                initializer,
-            ));
+            variables.push(
+                f,
+                f.new_variable_declaration(
+                    name,
+                    Node::NIL, /*exclamationToken*/
+                    Node::NIL, /*type*/
+                    initializer,
+                ),
+            );
         } else {
             // import d from "mod";
             // import { x, y } from "mod";
@@ -967,20 +972,26 @@ impl CommonJSModuleTransformer<'_> {
             let name = f.new_generated_name_for_node(node);
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(f.new_variable_declaration(
-                name,
-                Node::NIL, /*exclamationToken*/
-                Node::NIL, /*type*/
-                initializer,
-            ));
-
-            if namespace_declaration.is_some() && is_default_import(node) {
-                variables.push(f.new_variable_declaration(
-                    f.clone_node(namespace_declaration.name()),
+            variables.push(
+                f,
+                f.new_variable_declaration(
+                    name,
                     Node::NIL, /*exclamationToken*/
                     Node::NIL, /*type*/
-                    f.new_generated_name_for_node(node),
-                ));
+                    initializer,
+                ),
+            );
+
+            if namespace_declaration.is_some() && is_default_import(node) {
+                variables.push(
+                    f,
+                    f.new_variable_declaration(
+                        f.clone_node(namespace_declaration.name()),
+                        Node::NIL, /*exclamationToken*/
+                        Node::NIL, /*type*/
+                        f.new_generated_name_for_node(node),
+                    ),
+                );
             }
         }
 
@@ -991,7 +1002,7 @@ impl CommonJSModuleTransformer<'_> {
 
         ec.set_original(var_statement, node);
         ec.assign_comment_and_source_map_ranges(var_statement, node);
-        statements.push(var_statement);
+        statements.push(f, var_statement);
         statements = self.append_exports_of_import_declaration(statements, node);
         single_or_many(Some(&statements), f)
     }
@@ -1007,7 +1018,7 @@ impl CommonJSModuleTransformer<'_> {
 
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
         if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
             // export import m = require("mod");
             let statement = f.new_expression_statement(self.create_export_expression(
@@ -1019,7 +1030,7 @@ impl CommonJSModuleTransformer<'_> {
 
             ec.set_original(statement, node);
             ec.assign_comment_and_source_map_ranges(statement, node);
-            statements.push(statement);
+            statements.push(f, statement);
         } else {
             // import m = require("mod");
             let statement = f.new_variable_statement(
@@ -1036,7 +1047,7 @@ impl CommonJSModuleTransformer<'_> {
             );
             ec.set_original(statement, node);
             ec.assign_comment_and_source_map_ranges(statement, node);
-            statements.push(statement);
+            statements.push(f, statement);
         }
 
         statements = self.append_exports_of_declaration(
@@ -1059,7 +1070,7 @@ impl CommonJSModuleTransformer<'_> {
         let generated_name = f.new_generated_name_for_node(node);
         if node.export_clause().is_some() && is_named_exports(node.export_clause()) {
             // export { x, y } from "mod";
-            let mut statements: Vec<Node> = Vec::new();
+            let mut statements = Nodes::new();
             let var_statement = f.new_variable_statement(
                 ModifierList::NIL, /*modifiers*/
                 f.new_variable_declaration_list(
@@ -1074,7 +1085,7 @@ impl CommonJSModuleTransformer<'_> {
             );
             ec.set_original(var_statement, node);
             ec.assign_comment_and_source_map_ranges(var_statement, node);
-            statements.push(var_statement);
+            statements.push(f, var_statement);
 
             for specifier in node.export_clause().elements() {
                 let specifier_name = specifier.property_name_or_name();
@@ -1115,7 +1126,7 @@ impl CommonJSModuleTransformer<'_> {
                 ));
                 ec.set_original(statement, specifier);
                 ec.assign_comment_and_source_map_ranges(statement, specifier);
-                statements.push(statement);
+                statements.push(f, statement);
             }
 
             return single_or_many(Some(&statements), f);
@@ -1197,23 +1208,26 @@ impl CommonJSModuleTransformer<'_> {
     fn visit_top_level_class_declaration(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
         if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
             let modifiers = extract_modifiers(ec, node.modifiers(), !ModifierFlags::EXPORT_DEFAULT);
             let modifiers = self.visit_modifiers(modifiers);
             let name = f.get_declaration_name(node);
             let heritage_clauses = self.visit_nodes(node.heritage_clauses());
             let members = self.visit_nodes(node.member_list());
-            statements.push(f.update_class_declaration(
-                node,
-                modifiers,
-                name,
-                NodeList::NIL, /*typeParameters*/
-                heritage_clauses,
-                members,
-            ));
+            statements.push(
+                f,
+                f.update_class_declaration(
+                    node,
+                    modifiers,
+                    name,
+                    NodeList::NIL, /*typeParameters*/
+                    heritage_clauses,
+                    members,
+                ),
+            );
         } else {
-            statements.push(self.visit_each_child(node));
+            statements.push(f, self.visit_each_child(node));
         }
         statements = self.append_exports_of_class_or_function_declaration(statements, node);
         single_or_many(Some(&statements), f)

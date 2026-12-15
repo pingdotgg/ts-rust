@@ -280,43 +280,42 @@ impl<'a> MetadataTransformer<'a> {
         )
     }
 
+    /// `list` with `metadata` after its decorators. The first `kept` modifiers
+    /// stay in front of the decorators.
+    fn insert_metadata(&self, list: ModifierList, kept: usize, metadata: &[Node]) -> ModifierList {
+        if metadata.is_empty() {
+            return list;
+        }
+        let f = self.emit_context.factory();
+        let nodes = list.nodes();
+        let mut modifiers = Nodes::of(f, &nodes[..kept]);
+        modifiers.extend(f, &Nodes::filter(f, &nodes, &mut is_decorator));
+        modifiers.extend(f, metadata);
+        modifiers.extend(f, &Nodes::filter(f, &nodes[kept..], &mut is_modifier));
+        let loc = if list.is_some() {
+            list.loc()
+        } else {
+            TextRange::undefined()
+        };
+        f.new_modifier_list_with_loc(&modifiers, loc)
+    }
+
     // Go: transformers/tstransforms/metadata.go:189 MetadataTransformer.injectClassTypeMetadata
     fn inject_class_type_metadata(&mut self, list: ModifierList, node: Node) -> ModifierList {
         let metadata = self.get_type_metadata(node, node);
-        if !metadata.is_empty() {
-            let f = self.emit_context.factory();
-            let original_nodes = list.nodes();
-            if original_nodes.is_empty() {
-                if list.is_some() {
-                    return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
-                }
-                return f.new_modifier_list(&metadata);
-            }
-            let mut modifiers_array: Vec<Node> = Vec::new();
-            if is_modifier(original_nodes[0])
-                && (original_nodes[0].kind() == SyntaxKind::DefaultKeyword
-                    || original_nodes[0].kind() == SyntaxKind::ExportKeyword)
-            {
-                modifiers_array.push(original_nodes[0]);
-                if original_nodes.len() > 1
-                    && (original_nodes[1].kind() == SyntaxKind::DefaultKeyword
-                        || original_nodes[1].kind() == SyntaxKind::ExportKeyword)
-                {
-                    modifiers_array.push(original_nodes[1]);
-                }
-            }
-            let rest_start = modifiers_array.len();
-            modifiers_array.extend(original_nodes.iter().filter(|&n| is_decorator(n)));
-            modifiers_array.extend(metadata);
-            modifiers_array.extend(
-                original_nodes[rest_start..]
-                    .iter()
-                    .copied()
-                    .filter(|&n| is_modifier(n)),
-            );
-            return f.new_modifier_list_with_loc(&modifiers_array, list.node_list().loc());
-        }
-        list
+        // `export` and `default` stay first.
+        let kept = list
+            .nodes()
+            .iter()
+            .take(2)
+            .take_while(|n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::DefaultKeyword | SyntaxKind::ExportKeyword
+                )
+            })
+            .count();
+        self.insert_metadata(list, kept, &metadata)
     }
 
     // Go: transformers/tstransforms/metadata.go:223 MetadataTransformer.injectClassElementTypeMetadata
@@ -337,32 +336,17 @@ impl<'a> MetadataTransformer<'a> {
             return list;
         }
         let metadata = self.get_type_metadata(node, container);
-        if !metadata.is_empty() {
-            let f = self.emit_context.factory();
-            let original_nodes = list.nodes();
-            if original_nodes.is_empty() {
-                if list.is_some() {
-                    return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
-                }
-                return f.new_modifier_list(&metadata);
-            }
-            let mut modifiers_array: Vec<Node> = Vec::new();
-            modifiers_array.extend(original_nodes.iter().filter(|&n| is_decorator(n)));
-            modifiers_array.extend(metadata);
-            modifiers_array.extend(original_nodes.iter().filter(|&n| is_modifier(n)));
-            return f.new_modifier_list_with_loc(&modifiers_array, list.node_list().loc());
-        }
-        list
+        self.insert_metadata(list, 0, &metadata)
     }
 
     // Go: transformers/tstransforms/metadata.go:261 MetadataTransformer.getTypeMetadata
     /// Gets optional type metadata for a declaration.
     ///
     /// @param node The declaration node.
-    fn get_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
+    fn get_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         // Decorator metadata is not yet supported for ES decorators.
         if !self.legacy_decorators {
-            return Vec::new();
+            return Nodes::new();
         }
         if USE_NEW_TYPE_METADATA_FORMAT {
             return self.get_new_type_metadata(node, container);
@@ -387,17 +371,17 @@ impl<'a> MetadataTransformer<'a> {
     }
 
     // Go: transformers/tstransforms/metadata.go:272 MetadataTransformer.getOldTypeMetadata
-    fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
+    fn get_old_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut decorators = Vec::new();
+        let mut decorators = Nodes::new();
         if self.should_add_type_metadata(node) {
             let ctx = self.serializer_context(container);
             let value = self
                 .serializer()
                 .serialize_type_of_node_exported(ctx, node, container);
             let type_metadata = f.new_metadata_helper("design:type", value);
-            decorators.push(f.new_decorator(type_metadata));
+            decorators.push(f, f.new_decorator(type_metadata));
         }
         if self.should_add_param_types_metadata(node) {
             let ctx = self.serializer_context(container);
@@ -405,7 +389,7 @@ impl<'a> MetadataTransformer<'a> {
                 .serializer()
                 .serialize_parameter_types_of_node_exported(ctx, node, container);
             let param_types_metadata = f.new_metadata_helper("design:paramtypes", value);
-            decorators.push(f.new_decorator(param_types_metadata));
+            decorators.push(f, f.new_decorator(param_types_metadata));
         }
         if self.should_add_return_type_metadata(node) {
             let ctx = self.serializer_context(container);
@@ -413,13 +397,13 @@ impl<'a> MetadataTransformer<'a> {
                 .serializer()
                 .serialize_return_type_of_node_exported(ctx, node);
             let return_type_metadata = f.new_metadata_helper("design:returntype", value);
-            decorators.push(f.new_decorator(return_type_metadata));
+            decorators.push(f, f.new_decorator(return_type_metadata));
         }
         decorators
     }
 
     // Go: transformers/tstransforms/metadata.go:289 MetadataTransformer.getNewTypeMetadata
-    fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Vec<Node> {
+    fn get_new_type_metadata(&mut self, node: Node, container: Node) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
         let mut properties = Vec::new();
@@ -491,9 +475,9 @@ impl<'a> MetadataTransformer<'a> {
                 "design:typeinfo",
                 f.new_object_literal_expression(f.new_node_list(&properties), true),
             );
-            return vec![f.new_decorator(type_info_metadata)];
+            return Nodes::of(f, &[f.new_decorator(type_info_metadata)]);
         }
-        Vec::new()
+        Nodes::new()
     }
 
     // Go: transformers/tstransforms/metadata.go:356 MetadataTransformer.shouldAddTypeMetadata

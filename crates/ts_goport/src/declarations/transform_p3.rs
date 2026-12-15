@@ -12,8 +12,8 @@ use crate::declarations::diagnostics::{
 };
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-    DeclarationTransformer, ThisPropertyAssignmentKey, create_empty_exports,
-    get_this_property_assignment_key, node_or_syntax_list_children,
+    DeclarationTransformer, ThisPropertyAssignmentKey, create_empty_exports, flatten_syntax_lists,
+    get_this_property_assignment_key,
 };
 use crate::declarations::util::{
     can_have_literal_initializer, can_produce_diagnostics, has_scope_marker,
@@ -33,17 +33,19 @@ impl DeclarationTransformer<'_> {
         }
         // Reuse the same name node so unique names resolve consistently with the class/export
         let ns_name = self.cjs_export_assignment_name;
-        let mut members = node_or_syntax_list_children(content);
         let ec = self.emit_context;
-        let mut ns_mods: Vec<Node> = Vec::new();
+        let mut members = flatten_syntax_lists(ec.factory(), &[content]);
+        let mut ns_mods = Nodes::new();
         if self.needs_declare {
-            ns_mods.push(ec.factory().new_modifier(SyntaxKind::DeclareKeyword));
+            ns_mods.push(
+                self.emit_context.factory(),
+                ec.factory().new_modifier(SyntaxKind::DeclareKeyword),
+            );
         }
         // PORT: `strip_declare_modifiers` is Go `stripDeclareModifiers` (transform.go:2689).
         members = self
             .with(Self::strip_declare_modifiers)
-            .visit_slice(&members)
-            .0;
+            .visit_slice(&members);
         let f = ec.factory();
         f.new_module_declaration(
             f.new_modifier_list(&ns_mods),
@@ -69,7 +71,7 @@ impl DeclarationTransformer<'_> {
         let previous_in_class_expression_declaration = self.in_class_expression_declaration;
         self.in_class_expression_declaration = true;
 
-        let mut extra_members: Vec<Node> = Vec::new();
+        let mut extra_members = Nodes::new();
         if is_in_js_file(class_expr) {
             extra_members = self.collect_this_property_assignments(class_expr);
         }
@@ -464,6 +466,7 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:1851 DeclarationTransformer.transformModuleDeclaration
     pub(crate) fn transform_module_declaration(&mut self, input: Node) -> Node {
+        let f = self.emit_context.factory();
         // !!! TODO: module declarations are now parsed into nested module objects with export modifiers
         // It'd be good to collapse those back in the declaration output, but the AST can't represent the
         // `namespace a.b.c` shape for the printer (without using invalid identifier names).
@@ -500,8 +503,8 @@ impl DeclarationTransformer<'_> {
                 && !has_scope_marker(late_statements)
             {
                 if self.needs_scope_fix_marker {
-                    let mut nodes = late_statements.nodes().to_vec();
-                    nodes.push(create_empty_exports(&ec.factory().ast));
+                    let mut nodes = Nodes::of(f, &late_statements.nodes());
+                    nodes.push(f, create_empty_exports(&ec.factory().ast));
                     late_statements = ec.factory().new_node_list(&nodes);
                 } else {
                     late_statements = self
@@ -578,13 +581,11 @@ impl DeclarationTransformer<'_> {
             return statement;
         }
         let new_flags = old_flags & ModifierFlags(ModifierFlags::ALL.0 ^ ModifierFlags::EXPORT.0);
-        let modifiers = create_modifiers_from_modifier_flags(new_flags, &mut |kind| {
-            ec.factory().new_modifier(kind)
-        });
+        let f = ec.factory();
         replace_modifiers(
-            ec.factory().as_node_factory(),
+            f,
             statement,
-            ec.factory().new_modifier_list(&modifiers),
+            f.new_modifier_list(&f.new_modifiers(new_flags)),
         )
     }
 
@@ -597,9 +598,10 @@ impl DeclarationTransformer<'_> {
         class_node: Node,
         extra_members: &[Node],
     ) -> NodeList {
+        let f = self.emit_context.factory();
         let ec = self.emit_context;
         let ctor = get_first_constructor_with_body(class_node);
-        let mut parameter_properties: Vec<Node> = Vec::new();
+        let mut parameter_properties = Nodes::new();
         if ctor.is_some() {
             let old_diag = self
                 .state
@@ -628,11 +630,11 @@ impl DeclarationTransformer<'_> {
                         initializer,
                     );
                     self.preserve_js_doc(updated, param);
-                    parameter_properties.push(updated);
+                    parameter_properties.push(f, updated);
                 } else {
                     // Pattern - this is currently an error, but we emit declarations for it somewhat correctly
                     let elems = self.walk_binding_pattern(param.name(), param);
-                    parameter_properties.extend(elems);
+                    parameter_properties.extend(f, &elems);
                 }
             }
             self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
@@ -663,16 +665,16 @@ impl DeclarationTransformer<'_> {
             self.emit_tracker(),
         );
 
-        let mut member_nodes: Vec<Node> = Vec::with_capacity(class_node.members().len());
+        let mut member_nodes = Nodes::new();
         if private_identifier.is_some() {
-            member_nodes.push(private_identifier);
+            member_nodes.push(f, private_identifier);
         }
-        member_nodes.extend(late_indexes);
-        member_nodes.extend(parameter_properties);
-        member_nodes.extend_from_slice(extra_members);
+        member_nodes.extend(f, &late_indexes);
+        member_nodes.extend(f, &parameter_properties);
+        member_nodes.extend(f, extra_members);
         let visit_result = self.visit_nodes(class_node.member_list());
         if visit_result.is_some() && !visit_result.nodes().is_empty() {
-            member_nodes.extend(visit_result.nodes().iter());
+            member_nodes.extend(f, &visit_result.nodes());
         }
         ec.factory().new_node_list(&member_nodes)
     }
@@ -693,7 +695,7 @@ impl DeclarationTransformer<'_> {
             let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
 
             // Collect this.x property assignments from constructors and static blocks in JS files
-            let mut extra_members: Vec<Node> = Vec::new();
+            let mut extra_members = Nodes::new();
             if is_in_js_file(input) {
                 extra_members = self.collect_this_property_assignments(input);
             }
@@ -760,11 +762,11 @@ impl DeclarationTransformer<'_> {
                     )]),
                 );
                 let retained_heritage_clauses = self.visit_nodes(input.heritage_clauses()); // should just be `implements`
-                let mut heritage_list = vec![new_heritage_clause];
+                let mut heritage_list = Nodes::of(f, &[new_heritage_clause]);
                 if retained_heritage_clauses.is_some()
                     && !retained_heritage_clauses.nodes().is_empty()
                 {
-                    heritage_list.extend(retained_heritage_clauses.nodes().iter());
+                    heritage_list.extend(f, &retained_heritage_clauses.nodes());
                 }
                 let f = ec.factory();
                 let heritage_clauses = f.new_node_list(&heritage_list);
@@ -848,12 +850,8 @@ impl DeclarationTransformer<'_> {
                 }
                 let mut mods = ModifierList::NIL;
                 if modifier_flags != ModifierFlags::NONE {
-                    mods = ec
-                        .factory()
-                        .new_modifier_list(&create_modifiers_from_modifier_flags(
-                            modifier_flags,
-                            &mut |kind| ec.factory().new_modifier(kind),
-                        ));
+                    let f = ec.factory();
+                    mods = f.new_modifier_list(&f.new_modifiers(modifier_flags));
                 }
                 if has_dynamic_name(node) {
                     if !is_simple_inlineable_expression(name) {
@@ -881,7 +879,8 @@ impl DeclarationTransformer<'_> {
                 if is_expression_statement(node.parent()) {
                     self.preserve_js_doc(prop, node.parent());
                 }
-                self.this_property_assignments_collected.push(prop);
+                self.this_property_assignments_collected
+                    .push(self.emit_context.factory(), prop);
             }
         }
         self.with(Self::visit_this_property_assignments)
@@ -891,7 +890,7 @@ impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:2195 DeclarationTransformer.collectThisPropertyAssignments
     // collectThisPropertyAssignments finds `this.x = expr` assignments in constructors, methods, and static blocks
     // of JS classes and synthesizes PropertyDeclaration nodes for each unique property name.
-    pub(crate) fn collect_this_property_assignments(&mut self, class_node: Node) -> Vec<Node> {
+    pub(crate) fn collect_this_property_assignments(&mut self, class_node: Node) -> Nodes {
         let members = class_node.members();
         let mut seen: FxHashSet<ThisPropertyAssignmentKey> = FxHashSet::default();
         // Pre-populate seen with existing direct member nodes to avoid duplicates
@@ -906,7 +905,7 @@ impl DeclarationTransformer<'_> {
             }
         }
         self.seen_properties = seen;
-        self.this_property_assignments_collected = Vec::new();
+        self.this_property_assignments_collected = Nodes::new();
 
         for n in members.iter() {
             self.with(Self::visit_this_property_assignments)

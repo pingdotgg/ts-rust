@@ -85,7 +85,7 @@ pub trait NodeVisitor<'a> {
         visit_modifiers(self, nodes)
     }
     /// The function `visit_slice`.
-    fn visit_slice(&mut self, nodes: &[Node]) -> (Vec<Node>, bool)
+    fn visit_slice(&mut self, nodes: &[Node]) -> Nodes
     where
         Self: Sized,
     {
@@ -243,33 +243,28 @@ pub fn visit_modifiers(v: &mut dyn NodeVisitor<'_>, nodes: ModifierList) -> Modi
 }
 
 // Go: ast/visitor.go:137 VisitSlice
-/// Visits a slice of Nodes, returning the resulting slice and a value indicating whether the slice was changed.
-// PORT: an unchanged result is a copy of the input, not the same slice.
-pub fn visit_slice(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> (Vec<Node>, bool) {
+/// Visits a slice of Nodes, returning the resulting slice.
+// PORT: an unchanged result is a copy of the input, not the same slice. Go
+// also returns whether the slice was changed.
+pub fn visit_slice(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Nodes {
     match visit_slice_changed(v, nodes) {
-        Some(updated) => (updated, true),
-        None => (nodes.to_vec(), false),
+        Some(updated) => updated,
+        None => Nodes::of(v.factory(), nodes),
     }
 }
 
 /// The body of `visit_slice`. `None` means "not changed".
-fn visit_slice_changed(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Option<Vec<Node>> {
-    let mut updated: Option<Vec<Node>> = None;
+fn visit_slice_changed(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Option<Nodes> {
+    let mut updated: Option<Nodes> = None;
     for (i, &node) in nodes.iter().enumerate() {
         let visited = v.visit(node);
         if updated.is_none() && visited == node && visited.is_some() {
             continue;
         }
-        let updated = updated.get_or_insert_with(|| {
-            let mut updated = Vec::with_capacity(nodes.len());
-            updated.extend_from_slice(&nodes[..i]);
-            updated
-        });
-        if visited.kind() == SyntaxKind::SyntaxList {
-            updated.extend(visited.syntax_children());
-        } else if visited.is_some() {
-            updated.push(visited);
-        }
+        let f = v.factory();
+        updated
+            .get_or_insert_with(|| Nodes::of(f, &nodes[..i]))
+            .push_visited(f, visited);
     }
     updated
 }

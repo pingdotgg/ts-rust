@@ -320,22 +320,22 @@ impl ObjectRestSpreadTransformer<'_> {
         if body.is_nil() {
             body = f.new_block(f.new_node_list(&[]), true);
         }
-        let mut prefix: Vec<Node> = Vec::new();
-        let mut suffix: Vec<Node> = Vec::new();
+        let mut prefix = Nodes::new();
+        let mut suffix = Nodes::new();
         if is_block(body) {
             let mut custom = false;
             let body_statements = body.statements();
             for (i, statement) in body_statements.iter().enumerate() {
                 if !custom && is_prologue_directive(statement) {
-                    prefix.push(statement);
+                    prefix.push(f, statement);
                 } else if ec
                     .emit_flags(statement)
                     .intersects(EmitFlags::CUSTOM_PROLOGUE)
                 {
                     custom = true;
-                    prefix.push(statement);
+                    prefix.push(f, statement);
                 } else {
-                    suffix = body_statements[i..].to_vec();
+                    suffix.extend(f, &body_statements[i..]);
                     break;
                 }
             }
@@ -344,13 +344,13 @@ impl ObjectRestSpreadTransformer<'_> {
             set_node_loc(ret, body.loc());
             let list = f.new_node_list_with_loc(&[], body.loc());
             body = f.new_block(list, true);
-            suffix.push(ret);
+            suffix.push(f, ret);
         }
 
-        let mut all: Vec<Node> = prefix;
-        all.extend(extras);
-        all.extend(new_statements);
-        all.extend(suffix);
+        let mut all: Nodes = prefix;
+        all.extend(f, &extras);
+        all.extend(f, &new_statements);
+        all.extend(f, &suffix);
         let new_statement_list = f.new_node_list_with_loc(&all, body.statement_list().loc());
         f.update_block(body, new_statement_list, body.multi_line())
     }
@@ -360,25 +360,29 @@ impl ObjectRestSpreadTransformer<'_> {
     // list is fixed at creation, so the list is made with the declarations.
     fn new_custom_prologue_var_statement(&self, declarations: Node) -> Node {
         let ec = self.emit_context;
-        let f = ec.factory();
-        let decls = if declarations.kind() == SyntaxKind::SyntaxList {
-            declarations.syntax_children().to_vec()
-        } else {
-            vec![declarations]
-        };
-        let declaration_list =
-            f.new_variable_declaration_list(f.new_node_list(&decls), NodeFlags::NONE);
-        let statement = f.new_variable_statement(ModifierList::NIL, declaration_list);
+        let statement = self.new_var_statement(declarations);
         ec.add_emit_flags(statement, EmitFlags::CUSTOM_PROLOGUE);
         statement
     }
 
+    /// A `var` statement for the flattened `declarations`: one declaration or
+    /// a SyntaxList of them.
+    fn new_var_statement(&self, declarations: Node) -> Node {
+        let f = self.emit_context.factory();
+        let mut nodes = Nodes::new();
+        nodes.push_visited(f, declarations);
+        f.new_variable_statement(
+            ModifierList::NIL,
+            f.new_variable_declaration_list(f.new_node_list(&nodes), NodeFlags::NONE),
+        )
+    }
+
     // Go: transformers/estransforms/objectrestspread.go:288 objectRestSpreadTransformer.collectObjectRestAssignments
-    fn collect_object_rest_assignments(&mut self, node: Node) -> Vec<Node> {
+    fn collect_object_rest_assignments(&mut self, node: Node) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
         let mut contains_preceding_object_rest_or_spread = false;
-        let mut results: Vec<Node> = Vec::new();
+        let mut results = Nodes::new();
         for parameter in node.parameters().iter() {
             if contains_preceding_object_rest_or_spread {
                 if is_binding_pattern(parameter.name()) {
@@ -395,7 +399,7 @@ impl ObjectRestSpreadTransformer<'_> {
                             false,
                         );
                         if declarations.is_some() {
-                            results.push(self.new_custom_prologue_var_statement(declarations));
+                            results.push(f, self.new_custom_prologue_var_statement(declarations));
                         }
                     } else if parameter.initializer().is_some() {
                         let name = f.new_generated_name_for_node(parameter);
@@ -403,7 +407,7 @@ impl ObjectRestSpreadTransformer<'_> {
                         let assignment = f.new_assignment_expression(name, initializer);
                         let statement = f.new_expression_statement(assignment);
                         ec.add_emit_flags(statement, EmitFlags::CUSTOM_PROLOGUE);
-                        results.push(statement);
+                        results.push(f, statement);
                     }
                 } else if parameter.initializer().is_some() {
                     // Converts a parameter initializer into a function body statement, i.e.:
@@ -453,7 +457,7 @@ impl ObjectRestSpreadTransformer<'_> {
                             | EmitFlags::NO_COMMENTS
                             | EmitFlags::START_ON_NEW_LINE,
                     );
-                    results.push(statement);
+                    results.push(f, statement);
                 }
             } else if parameter
                 .subtree_facts()
@@ -469,7 +473,7 @@ impl ObjectRestSpreadTransformer<'_> {
                     true,
                 );
                 if declarations.is_some() {
-                    results.push(self.new_custom_prologue_var_statement(declarations));
+                    results.push(f, self.new_custom_prologue_var_statement(declarations));
                 }
             }
         }
@@ -507,17 +511,8 @@ impl ObjectRestSpreadTransformer<'_> {
             );
             let mut block = self.visit_node(node.block());
             if visited_bindings.is_some() {
-                let decls = if visited_bindings.kind() == SyntaxKind::SyntaxList {
-                    visited_bindings.syntax_children().to_vec()
-                } else {
-                    vec![visited_bindings]
-                };
-                let new_statement = f.new_variable_statement(
-                    ModifierList::NIL,
-                    f.new_variable_declaration_list(f.new_node_list(&decls), NodeFlags::NONE),
-                );
-                let mut statements: Vec<Node> = vec![new_statement];
-                statements.extend(block.statements().iter());
+                let mut statements = Nodes::of(f, &[self.new_var_statement(visited_bindings)]);
+                statements.extend(f, &block.statements());
                 let statement_list =
                     f.new_node_list_with_loc(&statements, block.statement_list().loc());
 
@@ -600,22 +595,22 @@ impl ObjectRestSpreadTransformer<'_> {
                 let temp = f.new_temp_variable();
                 let binding = f.create_for_of_binding_statement(initializer_without_parens, temp);
                 let res = self.visit_node(binding);
-                let mut statements: Vec<Node> = Vec::with_capacity(1);
+                let mut statements = Nodes::new();
                 if res.is_some() {
-                    statements.push(res);
+                    statements.push(f, res);
                 }
                 let statement = node.statement();
                 if is_block(statement) {
                     for s in statement.statements().iter() {
                         let visited = self.visit_each_child(s);
                         if visited.is_some() {
-                            statements.push(visited);
+                            statements.push(f, visited);
                         }
                     }
                     body_location = statement.loc();
                     statements_location = statement.statement_list().loc();
                 } else if statement.is_some() {
-                    statements.push(self.visit_each_child(statement));
+                    statements.push(f, self.visit_each_child(statement));
                     body_location = statement.loc();
                     statements_location = statement.loc();
                 }
@@ -712,8 +707,8 @@ impl ObjectRestSpreadTransformer<'_> {
         let f = ec.factory();
         let mut objects = self.chunk_object_literal_elements(node.property_list());
         if !objects.is_empty() && objects[0].kind() != SyntaxKind::ObjectLiteralExpression {
-            objects.insert(
-                0,
+            objects.push_front(
+                f,
                 f.new_object_literal_expression(f.new_node_list(&[]), false),
             );
         }
@@ -729,24 +724,25 @@ impl ObjectRestSpreadTransformer<'_> {
     }
 
     // Go: transformers/estransforms/objectrestspread.go:559 objectRestSpreadTransformer.chunkObjectLiteralElements
-    fn chunk_object_literal_elements(&mut self, list: NodeList) -> Vec<Node> {
+    fn chunk_object_literal_elements(&mut self, list: NodeList) -> Nodes {
         if list.is_nil() || list.nodes().is_empty() {
-            return Vec::new();
+            return Nodes::new();
         }
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut chunk_object: Vec<Node> = Vec::new();
-        let mut objects: Vec<Node> = Vec::with_capacity(1);
+        let mut chunk_object = Nodes::new();
+        let mut objects = Nodes::new();
         for e in list.nodes() {
             if e.kind() == SyntaxKind::SpreadAssignment {
                 if !chunk_object.is_empty() {
                     objects.push(
+                        f,
                         f.new_object_literal_expression(f.new_node_list(&chunk_object), false),
                     );
-                    chunk_object = Vec::new();
+                    chunk_object = Nodes::new();
                 }
                 let target = e.expression();
-                objects.push(self.visit_node(target));
+                objects.push(f, self.visit_node(target));
             } else {
                 let elem = if e.kind() == SyntaxKind::PropertyAssignment {
                     let initializer = self.visit_node(e.initializer());
@@ -760,11 +756,14 @@ impl ObjectRestSpreadTransformer<'_> {
                 } else {
                     self.visit_node(e)
                 };
-                chunk_object.push(elem);
+                chunk_object.push(f, elem);
             }
         }
         if !chunk_object.is_empty() {
-            objects.push(f.new_object_literal_expression(f.new_node_list(&chunk_object), false));
+            objects.push(
+                f,
+                f.new_object_literal_expression(f.new_node_list(&chunk_object), false),
+            );
         }
         objects
     }

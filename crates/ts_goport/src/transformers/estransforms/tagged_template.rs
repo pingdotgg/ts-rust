@@ -15,7 +15,7 @@ pub struct TaggedTemplateTransformer<'a> {
     emit_context: &'a EmitContext,
     current_source_file: Node,
 
-    tagged_template_string_declarations: Vec<Node>,
+    tagged_template_string_declarations: Nodes,
 }
 
 impl_transformer!(TaggedTemplateTransformer);
@@ -27,7 +27,7 @@ pub fn new_tagged_template_lift_restriction_transformer<'a>(
     Some(Box::new(TaggedTemplateTransformer {
         emit_context: opts.context,
         current_source_file: Node::NIL,
-        tagged_template_string_declarations: Vec::new(),
+        tagged_template_string_declarations: Nodes::new(),
     }))
 }
 
@@ -50,20 +50,23 @@ impl TaggedTemplateTransformer<'_> {
     // Go: transformers/estransforms/taggedtemplate.go:41 taggedTemplateTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
         self.current_source_file = node;
-        self.tagged_template_string_declarations = Vec::new();
+        self.tagged_template_string_declarations = Nodes::new();
         let mut visited = self.visit_each_child(node);
 
         let ec = self.emit_context;
         let f = ec.factory();
         if !self.tagged_template_string_declarations.is_empty() {
-            let mut statements: Vec<Node> = visited.statements().to_vec();
-            statements.push(f.new_variable_statement(
-                ModifierList::NIL, /*modifiers*/
-                f.new_variable_declaration_list(
-                    f.new_node_list(&self.tagged_template_string_declarations),
-                    NodeFlags::NONE,
+            let mut statements = Nodes::of(f, &visited.statements());
+            statements.push(
+                f,
+                f.new_variable_statement(
+                    ModifierList::NIL, /*modifiers*/
+                    f.new_variable_declaration_list(
+                        f.new_node_list(&self.tagged_template_string_declarations),
+                        NodeFlags::NONE,
+                    ),
                 ),
-            ));
+            );
             let stmt_list = f.new_node_list_with_loc(&statements, node.statement_list().loc());
             visited = f.update_source_file(visited, stmt_list, visited.end_of_file_token());
         }
@@ -90,21 +93,21 @@ impl TaggedTemplateTransformer<'_> {
         let f = ec.factory();
 
         // Build up the template arguments and the raw and cooked strings for the template.
-        let mut template_arguments: Vec<Node> = vec![Node::NIL]; // placeholder for the template object
-        let mut cooked_strings: Vec<Node> = Vec::new();
-        let mut raw_strings: Vec<Node> = Vec::new();
+        let mut template_arguments = Nodes::new();
+        let mut cooked_strings = Nodes::new();
+        let mut raw_strings = Nodes::new();
 
         if is_no_substitution_template_literal(template) {
-            cooked_strings.push(create_template_cooked(f, template));
-            raw_strings.push(get_raw_literal(f, template));
+            cooked_strings.push(f, create_template_cooked(f, template));
+            raw_strings.push(f, get_raw_literal(f, template));
         } else {
             let head = template.head();
-            cooked_strings.push(create_template_cooked(f, head));
-            raw_strings.push(get_raw_literal(f, head));
+            cooked_strings.push(f, create_template_cooked(f, head));
+            raw_strings.push(f, get_raw_literal(f, head));
             for span in template.template_spans().nodes().iter() {
-                cooked_strings.push(create_template_cooked(f, span.literal()));
-                raw_strings.push(get_raw_literal(f, span.literal()));
-                template_arguments.push(self.visit_node(span.expression()));
+                cooked_strings.push(f, create_template_cooked(f, span.literal()));
+                raw_strings.push(f, get_raw_literal(f, span.literal()));
+                template_arguments.push(f, self.visit_node(span.expression()));
             }
         }
 
@@ -113,20 +116,22 @@ impl TaggedTemplateTransformer<'_> {
             f.new_array_literal_expression(f.new_node_list(&raw_strings), false),
         );
 
+        let mut template_object = helper_call;
         // Create a variable to cache the template object if we're in a module.
         // Do not do this in the global scope, as any variable we currently generate could conflict with
         // variables from outside of the current compilation. In the future, we can revisit this behavior.
         if is_external_module(self.current_source_file) {
             let temp_var = f.new_unique_name("templateObject");
-            self.tagged_template_string_declarations
-                .push(f.new_variable_declaration(temp_var, Node::NIL, Node::NIL, Node::NIL));
-            template_arguments[0] = f.new_logical_or_expression(
+            self.tagged_template_string_declarations.push(
+                f,
+                f.new_variable_declaration(temp_var, Node::NIL, Node::NIL, Node::NIL),
+            );
+            template_object = f.new_logical_or_expression(
                 temp_var,
                 f.new_assignment_expression(temp_var, helper_call),
             );
-        } else {
-            template_arguments[0] = helper_call;
         }
+        template_arguments.push_front(f, template_object);
 
         let call = f.new_call_expression(
             tag,

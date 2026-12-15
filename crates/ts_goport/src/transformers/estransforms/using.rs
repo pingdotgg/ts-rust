@@ -16,7 +16,7 @@ pub struct UsingDeclarationTransformer<'a> {
     /// Go `map[string]*ast.ExportSpecifierNode`; `None` is the nil map.
     export_bindings: Option<FxHashMap<String, Node>>,
     export_binding_names: Vec<String>,
-    export_vars: Vec<Node>,
+    export_vars: Nodes,
     default_export_binding: Node,
     export_equals_binding: Node,
 }
@@ -31,7 +31,7 @@ pub fn new_using_declaration_transformer<'a>(
         emit_context: opts.context,
         export_bindings: None,
         export_binding_names: Vec::new(),
-        export_vars: Vec::new(),
+        export_vars: Nodes::new(),
         default_export_binding: Node::NIL,
         export_equals_binding: Node::NIL,
     }))
@@ -126,11 +126,11 @@ impl UsingDeclarationTransformer<'_> {
             ec.start_variable_environment();
 
             self.export_bindings = Some(FxHashMap::default());
-            self.export_vars = Vec::new();
+            self.export_vars = Nodes::new();
 
             let (prologue, rest) = f.split_standard_prologue(&node_statements);
-            let mut top_level_statements: Vec<Node> = Vec::new();
-            top_level_statements.extend(self.visit_slice(prologue).0);
+            let mut top_level_statements = Nodes::new();
+            top_level_statements.extend(f, &self.visit_slice(prologue));
 
             // Collect and transform any leading statements up to the first `using` or `await using`. This preserves
             // the original statement order much as is possible.
@@ -140,7 +140,7 @@ impl UsingDeclarationTransformer<'_> {
                 let statement = rest[pos];
                 if get_using_kind(statement) != UsingKind::None {
                     if pos > 0 {
-                        top_level_statements.extend(self.visit_slice(&rest[..pos]).0);
+                        top_level_statements.extend(f, &self.visit_slice(&rest[..pos]));
                     }
                     break;
                 }
@@ -162,48 +162,59 @@ impl UsingDeclarationTransformer<'_> {
             // add `export {}` declarations for any hoisted bindings.
             if self.export_bindings.as_ref().is_some_and(|b| !b.is_empty()) {
                 let bindings = self.export_bindings.as_ref().expect("export bindings");
-                let mut export_specifiers: Vec<Node> =
-                    Vec::with_capacity(self.export_binding_names.len());
+                let mut export_specifiers = Nodes::new();
                 for name in &self.export_binding_names {
                     let specifier = bindings.get(name).copied().unwrap_or(Node::NIL);
                     go_assert!(
                         specifier.is_some(),
                         "Missing export binding for hoisted export name"
                     );
-                    export_specifiers.push(specifier);
+                    export_specifiers.push(f, specifier);
                 }
-                top_level_statements.push(f.new_export_declaration(
-                    ModifierList::NIL, /*modifiers*/
-                    false,             /*isTypeOnly*/
-                    f.new_named_exports(f.new_node_list(&export_specifiers)),
-                    Node::NIL, /*moduleSpecifier*/
-                    Node::NIL, /*attributes*/
-                ));
+                top_level_statements.push(
+                    f,
+                    f.new_export_declaration(
+                        ModifierList::NIL, /*modifiers*/
+                        false,             /*isTypeOnly*/
+                        f.new_named_exports(f.new_node_list(&export_specifiers)),
+                        Node::NIL, /*moduleSpecifier*/
+                        Node::NIL, /*attributes*/
+                    ),
+                );
             }
 
-            top_level_statements.extend(ec.end_variable_environment());
+            top_level_statements.extend(f, &ec.end_variable_environment());
             if !self.export_vars.is_empty() {
-                top_level_statements.push(f.new_variable_statement(
-                    f.new_modifier_list(&[f.new_modifier(SyntaxKind::ExportKeyword)]),
-                    f.new_variable_declaration_list(
-                        f.new_node_list(&self.export_vars),
-                        NodeFlags::LET,
+                top_level_statements.push(
+                    f,
+                    f.new_variable_statement(
+                        f.new_modifier_list(&[f.new_modifier(SyntaxKind::ExportKeyword)]),
+                        f.new_variable_declaration_list(
+                            f.new_node_list(&self.export_vars),
+                            NodeFlags::LET,
+                        ),
                     ),
-                ));
+                );
             }
-            top_level_statements.extend(self.create_downlevel_using_statements(
-                &body_statements,
-                env_binding,
-                using_kind == UsingKind::Async,
-            ));
+            top_level_statements.extend(
+                f,
+                &self.create_downlevel_using_statements(
+                    &body_statements,
+                    env_binding,
+                    using_kind == UsingKind::Async,
+                ),
+            );
 
             if self.export_equals_binding.is_some() {
-                top_level_statements.push(f.new_export_assignment(
-                    ModifierList::NIL, /*modifiers*/
-                    true,              /*isExportEquals*/
-                    Node::NIL,         /*typeNode*/
-                    self.export_equals_binding,
-                ));
+                top_level_statements.push(
+                    f,
+                    f.new_export_assignment(
+                        ModifierList::NIL, /*modifiers*/
+                        true,              /*isExportEquals*/
+                        Node::NIL,         /*typeNode*/
+                        self.export_equals_binding,
+                    ),
+                );
             }
 
             visited = f.update_source_file(
@@ -215,7 +226,7 @@ impl UsingDeclarationTransformer<'_> {
             visited = self.visit_each_child(node);
         }
         ec.add_emit_helper(visited, &ec.read_emit_helpers());
-        self.export_vars = Vec::new();
+        self.export_vars = Nodes::new();
         self.export_bindings = None;
         self.export_binding_names = Vec::new();
         self.default_export_binding = Node::NIL;
@@ -232,18 +243,21 @@ impl UsingDeclarationTransformer<'_> {
             let f = ec.factory();
             let (prologue, rest) = f.split_standard_prologue(&node_statements);
             let env_binding = self.create_env_binding();
-            let mut statements: Vec<Node> = Vec::with_capacity(prologue.len() + 2);
-            statements.extend(self.visit_slice(prologue).0);
+            let mut statements = Nodes::new();
+            statements.extend(f, &self.visit_slice(prologue));
             let transformed = self.transform_using_declarations(
                 rest,
                 env_binding,
                 None, /*topLevelStatements*/
             );
-            statements.extend(self.create_downlevel_using_statements(
-                &transformed,
-                env_binding,
-                using_kind == UsingKind::Async,
-            ));
+            statements.extend(
+                f,
+                &self.create_downlevel_using_statements(
+                    &transformed,
+                    env_binding,
+                    using_kind == UsingKind::Async,
+                ),
+            );
             let statement_list = f.new_node_list_with_loc(&statements, node.statement_list().loc());
             return f.update_block(node, statement_list, node.multi_line());
         }
@@ -341,10 +355,9 @@ impl UsingDeclarationTransformer<'_> {
             let using_var_statement =
                 f.new_variable_statement(ModifierList::NIL /*modifiers*/, using_var_list);
             let statement = if is_block(node.statement()) {
-                let mut statements: Vec<Node> =
-                    Vec::with_capacity(node.statement().statements().len() + 1);
-                statements.push(using_var_statement);
-                statements.extend(node.statement().statements().iter());
+                let mut statements = Nodes::new();
+                statements.push(f, using_var_statement);
+                statements.extend(f, &node.statement().statements());
                 f.update_block(
                     node.statement(),
                     f.new_node_list(&statements),
@@ -377,7 +390,7 @@ impl UsingDeclarationTransformer<'_> {
     }
 
     /// Go `hoist` closure of `transformUsingDeclarations`.
-    fn hoist(&mut self, node: Node, top_level_statements: Option<&mut Vec<Node>>) -> Node {
+    fn hoist(&mut self, node: Node, top_level_statements: Option<&mut Nodes>) -> Node {
         let Some(top_level_statements) = top_level_statements else {
             return node;
         };
@@ -402,18 +415,18 @@ impl UsingDeclarationTransformer<'_> {
         &mut self,
         statements_in: &[Node],
         env_binding: Node,
-        mut top_level_statements: Option<&mut Vec<Node>>,
-    ) -> Vec<Node> {
+        mut top_level_statements: Option<&mut Nodes>,
+    ) -> Nodes {
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut statements: Vec<Node> = Vec::new();
+        let mut statements = Nodes::new();
 
         // Go `hoistOrAppendNode` closure.
         let hoist_or_append_node =
-            |tx: &mut Self, node: Node, top: Option<&mut Vec<Node>>, statements: &mut Vec<Node>| {
+            |tx: &mut Self, node: Node, top: Option<&mut Nodes>, statements: &mut Nodes| {
                 let node = tx.hoist(node, top);
                 if node.is_some() {
-                    statements.push(node);
+                    statements.push(f, node);
                 }
             };
 
@@ -421,11 +434,11 @@ impl UsingDeclarationTransformer<'_> {
             let using_kind = get_using_kind(statement);
             if using_kind != UsingKind::None {
                 let declaration_list = statement.declaration_list();
-                let mut declarations: Vec<Node> = Vec::new();
+                let mut declarations = Nodes::new();
                 for mut declaration in declaration_list.declarations().nodes().iter() {
                     if !is_identifier(declaration.name()) {
                         // Since binding patterns are a grammar error, we reset `declarations` so we don't process this as a `using`.
-                        declarations = Vec::new();
+                        declarations = Nodes::new();
                         break;
                     }
 
@@ -443,17 +456,20 @@ impl UsingDeclarationTransformer<'_> {
                     if initializer.is_nil() {
                         initializer = f.new_void_zero_expression();
                     }
-                    declarations.push(f.update_variable_declaration(
-                        declaration,
-                        declaration.name(),
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*type*/
-                        f.new_add_disposable_resource_helper(
-                            env_binding,
-                            initializer,
-                            using_kind == UsingKind::Async,
+                    declarations.push(
+                        f,
+                        f.update_variable_declaration(
+                            declaration,
+                            declaration.name(),
+                            Node::NIL, /*exclamationToken*/
+                            Node::NIL, /*type*/
+                            f.new_add_disposable_resource_helper(
+                                env_binding,
+                                initializer,
+                                using_kind == UsingKind::Async,
+                            ),
                         ),
-                    ));
+                    );
                 }
 
                 // Only replace the statement if it was valid.
@@ -507,10 +523,10 @@ impl UsingDeclarationTransformer<'_> {
     fn hoist_import_or_export_or_hoisted_declaration(
         &mut self,
         node: Node,
-        top_level_statements: &mut Vec<Node>,
+        top_level_statements: &mut Nodes,
     ) {
         // NOTE: `node` has already been visited
-        top_level_statements.push(node);
+        top_level_statements.push(self.emit_context.factory(), node);
     }
 
     // Go: transformers/estransforms/using.go:402 usingDeclarationTransformer.hoistExportAssignment
@@ -722,12 +738,12 @@ impl UsingDeclarationTransformer<'_> {
         // NOTE: `node` has already been visited
         let ec = self.emit_context;
         let f = ec.factory();
-        let mut expressions: Vec<Node> = Vec::new();
+        let mut expressions = Nodes::new();
         let is_exported = has_syntactic_modifier(node, ModifierFlags::EXPORT);
         for variable in node.declaration_list().declarations().nodes().iter() {
             self.hoist_binding_element(variable, is_exported, variable);
             if variable.initializer().is_some() {
-                expressions.push(self.hoist_initialized_variable(variable));
+                expressions.push(f, self.hoist_initialized_variable(variable));
             }
         }
         if !expressions.is_empty() {
@@ -817,7 +833,7 @@ impl UsingDeclarationTransformer<'_> {
                 if original.is_some() {
                     ec.set_original(var_decl, original);
                 }
-                self.export_vars.push(var_decl);
+                self.export_vars.push(f, var_decl);
                 return;
             }
 
@@ -852,9 +868,9 @@ impl UsingDeclarationTransformer<'_> {
         body_statements: &[Node],
         env_binding: Node,
         async_: bool,
-    ) -> Vec<Node> {
+    ) -> Nodes {
         let f = self.emit_context.factory();
-        let mut statements: Vec<Node> = Vec::with_capacity(2);
+        let mut statements = Nodes::new();
 
         // produces:
         //
@@ -881,7 +897,7 @@ impl UsingDeclarationTransformer<'_> {
                     f.new_identifier("hasError"),
                     Node::NIL, /*postfixToken*/
                     Node::NIL, /*typeNode*/
-                    f.new_false_expression(),
+                    f.new_boolean_expression(false),
                 ),
             ]),
             false, /*multiLine*/
@@ -896,7 +912,7 @@ impl UsingDeclarationTransformer<'_> {
             f.new_variable_declaration_list(f.new_node_list(&[env_var]), NodeFlags::CONST);
         let env_var_statement =
             f.new_variable_statement(ModifierList::NIL /*modifiers*/, env_var_list);
-        statements.push(env_var_statement);
+        statements.push(f, env_var_statement);
 
         // when `async` is `false`, produces:
         //
@@ -956,7 +972,7 @@ impl UsingDeclarationTransformer<'_> {
                             f.new_identifier("hasError"),
                             NodeFlags::NONE,
                         ),
-                        f.new_true_expression(),
+                        f.new_boolean_expression(true),
                     )),
                 ]),
                 true, /*multiLine*/
@@ -997,7 +1013,7 @@ impl UsingDeclarationTransformer<'_> {
         };
 
         let try_statement = f.new_try_statement(try_block, catch_clause, finally_block);
-        statements.push(try_statement);
+        statements.push(f, try_statement);
         statements
     }
 }

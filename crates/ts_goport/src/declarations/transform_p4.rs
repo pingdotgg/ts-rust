@@ -15,7 +15,7 @@ use crate::declarations::diagnostics::{
 };
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-    DeclarationTransformer,
+    DeclarationTransformer, flatten_syntax_lists,
 };
 use crate::declarations::util::{
     can_produce_diagnostics, can_reuse_modifier_nodes, get_binding_name_visible, is_always_type,
@@ -26,27 +26,31 @@ use crate::prelude::*;
 
 impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:2218 DeclarationTransformer.walkBindingPattern
-    pub(crate) fn walk_binding_pattern(&mut self, pattern: Node, param: Node) -> Vec<Node> {
-        let mut elems: Vec<Node> = Vec::new();
+    pub(crate) fn walk_binding_pattern(&mut self, pattern: Node, param: Node) -> Nodes {
+        let f = self.emit_context.factory();
+        let mut elems = Nodes::new();
         for elem in pattern.elements().iter() {
             if is_omitted_expression(elem) {
                 continue;
             }
             if is_binding_pattern(elem.name()) {
                 let nested = self.walk_binding_pattern(elem.name(), param);
-                elems.extend(nested);
+                elems.extend(f, &nested);
                 continue;
             }
             let ec = self.emit_context;
             let modifiers = self.ensure_modifiers(param);
             let type_node = self.ensure_type(elem, false);
-            elems.push(ec.factory().new_property_declaration(
-                modifiers,
-                elem.name(),
-                Node::NIL, /*questionOrExclamationToken*/
-                type_node,
-                Node::NIL, /*initializer*/
-            ));
+            elems.push(
+                f,
+                ec.factory().new_property_declaration(
+                    modifiers,
+                    elem.name(),
+                    Node::NIL, /*questionOrExclamationToken*/
+                    type_node,
+                    Node::NIL, /*initializer*/
+                ),
+            );
         }
         elems
     }
@@ -64,24 +68,24 @@ impl DeclarationTransformer<'_> {
             return Node::NIL;
         }
 
-        let mut input_nodes = input.declaration_list().declarations().nodes().to_vec();
-        let mut extra_imports: Vec<Node> = Vec::new();
+        let f = self.emit_context.factory();
+        let mut input_nodes = Nodes::of(f, &input.declaration_list().declarations().nodes());
+        let mut extra_imports = Nodes::new();
         let current_source_file = self.state.borrow().current_source_file;
         if source_file(current_source_file)
             .common_js_module_indicator()
             .is_some()
         {
-            let (imports, normal_declarations): (Vec<Node>, Vec<Node>) = input_nodes
-                .into_iter()
-                .partition(|&n| is_variable_declaration_initialized_to_require(n));
-            input_nodes = normal_declarations;
-            extra_imports = self.visit_slice(&imports).0;
+            let is_import = is_variable_declaration_initialized_to_require;
+            let imports = Nodes::filter(f, &input_nodes, &mut |n| is_import(n));
+            input_nodes = Nodes::filter(f, &input_nodes, &mut |n| !is_import(n));
+            extra_imports = self.visit_slice(&imports);
         }
 
-        let nodes = self.visit_slice(&input_nodes).0;
+        let nodes = self.visit_slice(&input_nodes);
         if nodes.is_empty() {
             if !extra_imports.is_empty() {
-                return self.emit_context.factory().new_syntax_list(&extra_imports);
+                return f.new_syntax_list(&extra_imports);
             }
             return Node::NIL;
         }
@@ -106,7 +110,7 @@ impl DeclarationTransformer<'_> {
         }
         let res = f.update_variable_statement(input, modifiers, decl_list);
         if !extra_imports.is_empty() {
-            extra_imports.push(res);
+            extra_imports.push(f, res);
             return f.new_syntax_list(&extra_imports);
         }
         res
@@ -119,7 +123,7 @@ impl DeclarationTransformer<'_> {
         let modifiers = self.ensure_modifiers(input);
         let name = input.name();
         // Go core.MapNonNil over input.Members.Nodes
-        let mut members: Vec<Node> = Vec::new();
+        let mut members = Nodes::new();
         for m in input.members().iter() {
             if self.should_strip_internal(m) {
                 continue;
@@ -171,7 +175,7 @@ impl DeclarationTransformer<'_> {
             };
             let result = f.update_enum_member(m, m.name(), new_initializer);
             self.preserve_js_doc(result, m);
-            members.push(result);
+            members.push(f, result);
         }
         f.update_enum_declaration(input, modifiers, name, f.new_node_list(&members))
     }
@@ -189,12 +193,11 @@ impl DeclarationTransformer<'_> {
                 return mods;
             }
             if can_reuse_modifier_nodes(&mods.nodes()) {
-                let modifiers: Vec<Node> =
-                    mods.nodes().iter().filter(|&m| is_modifier(m)).collect();
+                let modifiers = Nodes::filter(f, &mods.nodes(), &mut |m| is_modifier(m));
                 return f.new_modifier_list(&modifiers);
             }
         }
-        let result = create_modifiers_from_modifier_flags(new_flags, &mut |k| f.new_modifier(k));
+        let result = f.new_modifiers(new_flags);
         if result.is_empty() {
             return ModifierList::NIL;
         }
@@ -290,9 +293,9 @@ impl DeclarationTransformer<'_> {
         {
             return ec.factory().new_node_list(&[]);
         }
-        let mut results: Vec<Node> = Vec::with_capacity(params.nodes().len());
+        let mut results = Nodes::new();
         for p in params.nodes().iter() {
-            results.push(self.ensure_parameter(p));
+            results.push(self.emit_context.factory(), self.ensure_parameter(p));
         }
         ec.factory().new_node_list(&results)
     }
@@ -490,13 +493,11 @@ impl DeclarationTransformer<'_> {
             );
         }
         // Named imports (optionally with visible default)
-        let binding_list: Vec<Node> = decl
-            .import_clause()
-            .named_bindings()
-            .elements()
-            .iter()
-            .filter(|&b| self.resolver.is_declaration_visible(b))
-            .collect();
+        let binding_list = Nodes::filter(
+            f,
+            &decl.import_clause().named_bindings().elements(),
+            &mut |b| self.resolver.is_declaration_visible(b),
+        );
         if !binding_list.is_empty() || visible_default_binding.is_some() {
             let mut named_imports = Node::NIL;
             if !binding_list.is_empty() {
@@ -552,7 +553,7 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:2612 DeclarationTransformer.transformJSDocTypeLiteral
     pub(crate) fn transform_js_doc_type_literal(&mut self, input: Node) -> Node {
-        let (members, _) = self.visit_slice(&input.js_doc_property_tags());
+        let members = self.visit_slice(&input.js_doc_property_tags());
         let ec = self.emit_context;
         let f = ec.factory();
         let replacement = f.new_type_literal_node(f.new_node_list(&members));
@@ -661,12 +662,9 @@ impl DeclarationTransformer<'_> {
         if mods.is_some() {
             let flags = node.modifier_flags();
             if flags.intersects(ModifierFlags::AMBIENT) {
-                let filtered: Vec<Node> = mods
-                    .nodes()
-                    .iter()
-                    .filter(|&m| is_not_declare_modifier(m))
-                    .collect();
-                node.set_modifiers(self.emit_context.factory().new_modifier_list(&filtered));
+                let f = self.emit_context.factory();
+                let filtered = Nodes::filter(f, &mods.nodes(), &mut is_not_declare_modifier);
+                node.set_modifiers(f.new_modifier_list(&filtered));
             }
         }
         node // no need to recur into children, only strip at top-level
@@ -707,6 +705,7 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:2724 DeclarationTransformer.visitNestedExpression
     pub(crate) fn visit_nested_expression(&mut self, expression: Node) -> Node {
+        let f = self.emit_context.factory();
         if expression.is_some() {
             let (_, cleanup) = self.setup_diagnostic_context(expression);
             let kind = get_assignment_declaration_kind(expression);
@@ -723,7 +722,7 @@ impl DeclarationTransformer<'_> {
                     );
                     let result = self.transform_common_js_export(expression, name);
                     if result.is_some() {
-                        self.cjs_export_members.push(result);
+                        self.cjs_export_members.push(f, result);
                     }
                 }
             } else if kind == JSDeclarationKind::OBJECT_DEFINE_PROPERTY_EXPORTS {
@@ -736,7 +735,7 @@ impl DeclarationTransformer<'_> {
                         .get_name_expression_preferring_identifier(expression.arguments().get(1));
                     let result = self.transform_common_js_export(expression, name);
                     if result.is_some() {
-                        self.cjs_export_members.push(result);
+                        self.cjs_export_members.push(f, result);
                     }
                 }
             }
@@ -809,7 +808,7 @@ impl DeclarationTransformer<'_> {
             self.deferred_expando_assignments
                 .entry(host_id)
                 .or_default()
-                .push(node);
+                .push(f, node);
             return;
         }
 
@@ -851,7 +850,7 @@ impl DeclarationTransformer<'_> {
             self.expando_members
                 .entry(host_id)
                 .or_default()
-                .push(result);
+                .push(f, result);
             cleanup.run(self);
             return;
         }
@@ -859,10 +858,7 @@ impl DeclarationTransformer<'_> {
         let mut var_modifiers = ModifierList::NIL;
 
         if preexisting_expando_has_export {
-            var_modifiers = f.new_modifier_list(&create_modifiers_from_modifier_flags(
-                ModifierFlags::EXPORT,
-                &mut |k| f.new_modifier(k),
-            ));
+            var_modifiers = f.new_modifier_list(&f.new_modifiers(ModifierFlags::EXPORT));
         }
 
         let synthesized_namespace = f.new_module_declaration(
@@ -881,18 +877,21 @@ impl DeclarationTransformer<'_> {
         self.enclosing_declaration = synthesized_namespace;
 
         let type_node = self.ensure_type(node, false);
-        let mut statements: Vec<Node> = vec![f.new_variable_statement(
-            var_modifiers,
-            f.new_variable_declaration_list(
-                f.new_node_list(&[f.new_variable_declaration(
-                    local_name,
-                    Node::NIL, /*exclamationToken*/
-                    type_node,
-                    Node::NIL, /*initializer*/
-                )]),
-                NodeFlags::NONE,
-            ),
-        )];
+        let mut statements = Nodes::of(
+            f,
+            &[f.new_variable_statement(
+                var_modifiers,
+                f.new_variable_declaration_list(
+                    f.new_node_list(&[f.new_variable_declaration(
+                        local_name,
+                        Node::NIL, /*exclamationToken*/
+                        type_node,
+                        Node::NIL, /*initializer*/
+                    )]),
+                    NodeFlags::NONE,
+                ),
+            )],
+        );
 
         if local_name.text() != export_name.text() {
             let named_exports = f.new_named_exports(f.new_node_list(&[f.new_export_specifier(
@@ -900,13 +899,16 @@ impl DeclarationTransformer<'_> {
                 local_name,
                 export_name,
             )]));
-            statements.push(f.new_export_declaration(
-                ModifierList::NIL, /*modifiers*/
-                false,             /*isTypeOnly*/
-                named_exports,
-                Node::NIL, /*moduleSpecifier*/
-                Node::NIL, /*attributes*/
-            ));
+            statements.push(
+                f,
+                f.new_export_declaration(
+                    ModifierList::NIL, /*modifiers*/
+                    false,             /*isTypeOnly*/
+                    named_exports,
+                    Node::NIL, /*moduleSpecifier*/
+                    Node::NIL, /*attributes*/
+                ),
+            );
             if !preexisting_expando_has_export {
                 // Done before adding statements to expando members to keep the initial variable statement, before we rename anything, private
                 self.add_export_modifier_to_expando_members(host_id);
@@ -916,7 +918,7 @@ impl DeclarationTransformer<'_> {
         self.expando_members
             .entry(host_id)
             .or_default()
-            .extend(statements);
+            .extend(f, &statements);
 
         // Go defers run last-in first-out.
         self.enclosing_declaration = old_enclosing;
@@ -930,19 +932,10 @@ impl DeclarationTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         // Add an `export` modifier to all existing expando members so they remain exported after the `export {}` is added
-        let existing = self
-            .expando_members
-            .get(&host_id)
-            .cloned()
-            .unwrap_or_default();
-        for decl in existing {
+        for &decl in self.expando_members.get(&host_id).into_iter().flatten() {
             // only invoked when `tx.expandoMembers` does not *yet* contain an `export` declaration, so no need to skip one here to prevent `export export {}`
             let modifier_flags = ModifierFlags::EXPORT | get_combined_modifier_flags(decl);
-            let modifiers = f.new_modifier_list(&create_modifiers_from_modifier_flags(
-                modifier_flags,
-                &mut |k| f.new_modifier(k),
-            ));
-            decl.set_modifiers(modifiers);
+            decl.set_modifiers(f.new_modifier_list(&f.new_modifiers(modifier_flags)));
         }
     }
 
@@ -991,11 +984,8 @@ impl DeclarationTransformer<'_> {
 
         let ec = self.emit_context;
         let f = ec.factory();
-        let modifiers = f.new_modifier_list(&create_modifiers_from_modifier_flags(
-            modifier_flags,
-            &mut |k| f.new_modifier(k),
-        ));
-        let mut replacement: Vec<Node> = Vec::new();
+        let modifiers = f.new_modifier_list(&f.new_modifiers(modifier_flags));
+        let mut replacement = Nodes::new();
 
         if is_function_declaration(declaration) {
             let (type_parameters, parameters, asterisk_token) =
@@ -1003,17 +993,20 @@ impl DeclarationTransformer<'_> {
             let type_params = self.ensure_type_params(declaration, type_parameters);
             let params = self.update_param_list(declaration, parameters);
             let type_node = self.ensure_type(declaration, false);
-            replacement.push(f.update_function_declaration(
-                declaration,
-                modifiers,
-                asterisk_token,
-                declaration.name(),
-                type_params,
-                params,
-                type_node,
-                Node::NIL, /*fullSignature*/
-                Node::NIL, /*body*/
-            ));
+            replacement.push(
+                f,
+                f.update_function_declaration(
+                    declaration,
+                    modifiers,
+                    asterisk_token,
+                    declaration.name(),
+                    type_params,
+                    params,
+                    type_node,
+                    Node::NIL, /*fullSignature*/
+                    Node::NIL, /*body*/
+                ),
+            );
         } else if is_variable_declaration(declaration)
             && is_function_expression_or_arrow_function(declaration.initializer())
         {
@@ -1023,16 +1016,19 @@ impl DeclarationTransformer<'_> {
             let type_params = self.ensure_type_params(func, type_parameters);
             let params = self.update_param_list(func, parameters);
             let type_node = self.ensure_type(func, false);
-            replacement.push(f.new_function_declaration(
-                modifiers,
-                asterisk_token,
-                fn_name,
-                type_params,
-                params,
-                type_node,
-                Node::NIL, /*fullSignature*/
-                Node::NIL, /*body*/
-            ));
+            replacement.push(
+                f,
+                f.new_function_declaration(
+                    modifiers,
+                    asterisk_token,
+                    fn_name,
+                    type_params,
+                    params,
+                    type_node,
+                    Node::NIL, /*fullSignature*/
+                    Node::NIL, /*body*/
+                ),
+            );
         } else {
             let result = self.transform_top_level_declaration(declaration);
             self.expando_hosts.insert(id, result);
@@ -1050,12 +1046,15 @@ impl DeclarationTransformer<'_> {
                 self.result_has_external_module_indicator = true;
             }
             self.result_has_scope_marker = true;
-            replacement.push(f.new_export_assignment(
-                ModifierList::NIL, /*modifiers*/
-                false,             /*isExportEquals*/
-                Node::NIL,         /*typeNode*/
-                name,
-            ));
+            replacement.push(
+                f,
+                f.new_export_assignment(
+                    ModifierList::NIL, /*modifiers*/
+                    false,             /*isExportEquals*/
+                    Node::NIL,         /*typeNode*/
+                    name,
+                ),
+            );
         }
 
         // store host result to be added to the output when it's actually visited
@@ -1079,12 +1078,11 @@ impl DeclarationTransformer<'_> {
             }
         }
         let n = self.expando_hosts.get(&id).copied().unwrap_or(Node::NIL);
-        if let Some(add_ons) = self.expando_members.get(&id).cloned() {
+        if let Some(add_ons) = self.expando_members.get(&id) {
             let ec = self.emit_context;
             let f = ec.factory();
             let mut modifiers = ModifierList::NIL;
             let mut name = Node::NIL;
-            let mut host: Vec<Node> = Vec::new();
             if n.is_some() && n.kind() == SyntaxKind::SyntaxList {
                 // find the first named syntax list element and use its' name & modifiers
                 for c in n.syntax_children() {
@@ -1096,13 +1094,11 @@ impl DeclarationTransformer<'_> {
                         break;
                     }
                 }
-                host = n.syntax_children().to_vec();
             } else if n.is_some() {
                 name = f.clone_node(n.name());
                 if n.modifiers().is_some() {
                     modifiers = f.clone_modifier_list(n.modifiers());
                 }
-                host = vec![n];
             }
             if name.is_some() {
                 let module_decl = f.new_module_declaration(
@@ -1110,10 +1106,10 @@ impl DeclarationTransformer<'_> {
                     SyntaxKind::NamespaceKeyword,
                     name,
                     Node::NIL,
-                    f.new_module_block(f.new_node_list(&add_ons)),
+                    f.new_module_block(f.new_node_list(add_ons)),
                 );
-                let mut members = host;
-                members.push(module_decl);
+                let mut members = flatten_syntax_lists(f, &[n]);
+                members.push(f, module_decl);
                 return f.new_syntax_list(&members);
             }
         }

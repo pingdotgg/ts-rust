@@ -263,10 +263,9 @@ pub(crate) fn inject_class_named_evaluation_helper_block_if_missing(
     let leading = &node_members[..insertion_index];
     let trailing = &node_members[insertion_index..];
 
-    let mut members: Vec<Node> = Vec::with_capacity(node_members.len() + 1);
-    members.extend_from_slice(leading);
-    members.push(named_evaluation_block);
-    members.extend_from_slice(trailing);
+    let mut members = Nodes::of(factory, leading);
+    members.push(factory, named_evaluation_block);
+    members.extend(factory, trailing);
     let members_list = factory.new_node_list_with_loc(&members, node.member_list().loc());
 
     let old_node = node;

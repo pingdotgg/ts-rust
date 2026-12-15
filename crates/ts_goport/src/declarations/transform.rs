@@ -92,17 +92,17 @@ pub struct DeclarationTransformer<'a> {
     // store the result of transforming expando hosts so they can be inserted later if the host is actually referenced
     pub(crate) expando_hosts: FxHashMap<Node, Node>,
     // store any found expando _members_ after transforming them so *if* the host is referenced, they can be emitted alongside it
-    pub(crate) expando_members: FxHashMap<Node, Vec<Node>>,
+    pub(crate) expando_members: FxHashMap<Node, Nodes>,
     // expando assignments whose host wasn't visible when collected, processed if the host is late-marked visible
-    pub(crate) deferred_expando_assignments: FxHashMap<Node, Vec<Node>>,
+    pub(crate) deferred_expando_assignments: FxHashMap<Node, Nodes>,
     pub(crate) seen_properties: FxHashSet<ThisPropertyAssignmentKey>,
-    pub(crate) this_property_assignments_collected: Vec<Node>,
+    pub(crate) this_property_assignments_collected: Nodes,
     pub(crate) raw_referenced_files: Vec<ReferencedFilePair>,
     pub(crate) raw_type_reference_directives: Vec<FileReference>,
     pub(crate) raw_lib_reference_directives: Vec<FileReference>,
 
     pub(crate) cjs_export_assignment: Node,
-    pub(crate) cjs_export_members: Vec<Node>,
+    pub(crate) cjs_export_members: Nodes,
     // tracks the name node used for `export =` in CJS module.exports assignments
     pub(crate) cjs_export_assignment_name: Node,
     // true when serializing members of a class expression kept as a class declaration
@@ -152,12 +152,12 @@ pub fn new_declaration_transformer<'a>(
         expando_members: FxHashMap::default(),
         deferred_expando_assignments: FxHashMap::default(),
         seen_properties: FxHashSet::default(),
-        this_property_assignments_collected: Vec::new(),
+        this_property_assignments_collected: Nodes::new(),
         raw_referenced_files: Vec::new(),
         raw_type_reference_directives: Vec::new(),
         raw_lib_reference_directives: Vec::new(),
         cjs_export_assignment: Node::NIL,
-        cjs_export_members: Vec::new(),
+        cjs_export_members: Nodes::new(),
         cjs_export_assignment_name: Node::NIL,
         in_class_expression_declaration: false,
     }
@@ -395,24 +395,26 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:326 DeclarationTransformer.appendCjsExports
     fn append_cjs_exports(&self, combined_statements: NodeList) -> NodeList {
-        let mut result: Vec<Node> = Vec::new();
+        let f = self.emit_context.factory();
+        let mut result = Nodes::new();
         if self.cjs_export_assignment.is_some() {
-            result.push(self.cjs_export_assignment);
+            result.push(f, self.cjs_export_assignment);
         }
-        result.extend(self.cjs_export_members.iter().copied());
-        result.extend(combined_statements.nodes().iter());
-        let statement_nodes = flatten_syntax_lists(&result);
+        result.extend(f, &self.cjs_export_members);
+        result.extend(f, &combined_statements.nodes());
+        let statement_nodes = flatten_syntax_lists(f, &result);
         if statement_nodes.len() != combined_statements.nodes().len() {
-            return self.emit_context.factory().new_node_list(&statement_nodes);
+            return f.new_node_list(&statement_nodes);
         }
         combined_statements
     }
 
     // Go: transformers/declarations/transform.go:340 DeclarationTransformer.transformSourceFile
     fn transform_source_file(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         self.cjs_export_assignment = Node::NIL;
         self.cjs_export_assignment_name = Node::NIL;
-        self.cjs_export_members = Vec::new();
+        self.cjs_export_members = Nodes::new();
         // PORT: Go resets the three cjs fields again in a `defer`. The body
         // has one exit; the reset is at the end. A panic does not need it.
         //
@@ -470,9 +472,9 @@ impl DeclarationTransformer<'_> {
             if !self.result_has_external_module_indicator
                 || (self.needs_scope_fix_marker && !self.result_has_scope_marker)
             {
-                let marker = create_empty_exports(self.emit_context.factory().as_node_factory());
-                let mut new_list = combined_statements.nodes().to_vec();
-                new_list.push(marker);
+                let marker = create_empty_exports(f.as_node_factory());
+                let mut new_list = Nodes::of(f, &combined_statements.nodes());
+                new_list.push(f, marker);
                 combined_statements = self
                     .emit_context
                     .factory()
@@ -481,11 +483,7 @@ impl DeclarationTransformer<'_> {
         }
         // ts#64159 (transform.go:375): Go `tx.declarationFilePath.Directory()`.
         let output_file_path = tspath::get_directory_path(&self.declaration_file_path);
-        let result = self.emit_context.factory().update_source_file(
-            node,
-            combined_statements,
-            node.end_of_file_token(),
-        );
+        let result = f.update_source_file(node, combined_statements, node.end_of_file_token());
         let lib_reference_directives = self.get_lib_references();
         let type_reference_directives = self.get_type_references();
         let referenced_files = self.get_referenced_files(&output_file_path);
@@ -498,7 +496,7 @@ impl DeclarationTransformer<'_> {
         // Go: defer
         self.cjs_export_assignment = Node::NIL;
         self.cjs_export_assignment_name = Node::NIL;
-        self.cjs_export_members = Vec::new();
+        self.cjs_export_members = Nodes::new();
         result
     }
 
@@ -507,6 +505,7 @@ impl DeclarationTransformer<'_> {
         &mut self,
         statements: NodeList,
     ) -> NodeList {
+        let f = self.emit_context.factory();
         // This is a `while` loop because `handleSymbolAccessibilityError` can see additional import aliases marked as visible during
         // error handling which must now be included in the output and themselves checked for errors.
         // For example:
@@ -542,15 +541,15 @@ impl DeclarationTransformer<'_> {
 
         // And lastly, we need to get the final form of all those indetermine import declarations from before and add them to the output list
         // (and remove them from the set to examine for outter declarations)
-        let mut results: Vec<Node> = Vec::with_capacity(statements.nodes().len());
+        let mut results = Nodes::new();
         for statement in statements.nodes().iter() {
             if !is_late_visibility_painted_statement(statement) {
-                results.push(statement);
+                results.push(f, statement);
                 continue;
             }
             let original = self.emit_context.most_original(statement);
             let Some(&replacement) = self.late_statement_replacement_map.get(&original) else {
-                results.push(statement);
+                results.push(f, statement);
                 continue; // not replaced
             };
             if replacement.is_nil() {
@@ -569,7 +568,7 @@ impl DeclarationTransformer<'_> {
                         }
                     }
                 }
-                results.extend(children);
+                results.extend(f, &children);
             } else {
                 if needs_scope_marker(replacement) {
                     self.needs_scope_fix_marker = true;
@@ -577,11 +576,11 @@ impl DeclarationTransformer<'_> {
                 if is_source_file(statement.parent()) && is_external_module_indicator(replacement) {
                     self.result_has_external_module_indicator = true;
                 }
-                results.push(replacement);
+                results.push(f, replacement);
             }
         }
 
-        self.emit_context.factory().new_node_list(&results)
+        f.new_node_list(&results)
     }
 
     // Go: transformers/declarations/transform.go:462 DeclarationTransformer.getReferencedFiles
@@ -885,29 +884,24 @@ impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:737 DeclarationTransformer.transformHeritageClause
     fn transform_heritage_clause(&mut self, clause: Node) -> Node {
         let types = clause.types().nodes();
-        let retained_clauses: Vec<Node> = types
-            .iter()
-            .filter(|&t| {
-                // Go: the element is an ExpressionWithTypeArguments or a TypeReference (tsgo#4797).
-                let name = get_heritage_clause_element_name(t);
-                is_entity_name(name)
-                    || is_entity_name_expression(name)
-                    || (clause.token() == SyntaxKind::ExtendsKeyword
-                        && is_expression_with_type_arguments(t)
-                        && t.expression().kind() == SyntaxKind::NullKeyword)
-            })
-            .collect();
+        let f = self.emit_context.factory();
+        let retained_clauses = Nodes::filter(f, &types, &mut |t| {
+            // Go: the element is an ExpressionWithTypeArguments or a TypeReference (tsgo#4797).
+            let name = get_heritage_clause_element_name(t);
+            is_entity_name(name)
+                || is_entity_name_expression(name)
+                || (clause.token() == SyntaxKind::ExtendsKeyword
+                    && is_expression_with_type_arguments(t)
+                    && t.expression().kind() == SyntaxKind::NullKeyword)
+        });
         if retained_clauses.is_empty() {
             return Node::NIL; // elide empty clause
         }
         if retained_clauses.len() == types.len() {
             return self.visit_each_child(clause);
         }
-        let retained = self.emit_context.factory().new_node_list(&retained_clauses);
-        let types = self.visit_nodes(retained);
-        self.emit_context
-            .factory()
-            .update_heritage_clause(clause, clause.token(), types)
+        let types = self.visit_nodes(f.new_node_list(&retained_clauses));
+        f.update_heritage_clause(clause, clause.token(), types)
     }
 }
 
@@ -928,19 +922,14 @@ fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
 }
 
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
-pub(crate) fn node_or_syntax_list_children(node: Node) -> Vec<Node> {
-    if is_syntax_list(node) {
-        return node.syntax_children().to_vec();
-    }
-    vec![node]
-}
-
 // Go: transformers/declarations/transform.go:322 flattenSyntaxLists
-pub(crate) fn flatten_syntax_lists(nodes: &[Node]) -> Vec<Node> {
-    nodes
-        .iter()
-        .flat_map(|&n| node_or_syntax_list_children(n))
-        .collect()
+/// The nodes, with the children of a SyntaxList in its place.
+pub(crate) fn flatten_syntax_lists(f: &NodeFactory, nodes: &[Node]) -> Nodes {
+    let mut flat = Nodes::new();
+    for &node in nodes {
+        flat.push_visited(f, node);
+    }
+    flat
 }
 
 // Go: transformers/declarations/transform.go:380 createEmptyExports
