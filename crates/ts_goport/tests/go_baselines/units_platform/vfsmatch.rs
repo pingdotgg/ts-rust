@@ -13,7 +13,7 @@
 //! Blocked (private Rust items in `src/frontend/vfs/vfsmatch.rs`):
 //! `TestGetBasePathsCaseSensitivity` (`get_base_paths`), and the
 //! `TestGlobPatternInternals` subtests that call `nextPathPartParts`
-//! (`next_path_part_parts`) or `ensureTrailingSlash` (`ensure_trailing_slash`).
+//! (`next_path_part_parts`).
 
 use std::fmt::Debug;
 use std::rc::Rc;

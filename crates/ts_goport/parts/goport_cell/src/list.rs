@@ -371,10 +371,12 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
 #[derive(Clone, Copy)]
 pub struct Column<T> {
     object: u32,
-    /// The bytes before the first value, and from one value to the next.
-    first: u32,
-    step: u32,
     len: u32,
+    /// The bytes before the first value, and from one value to the next.
+    // PERF: with `u16` a column and a handle are 16 bytes, so a function
+    // returns the two in registers.
+    first: u16,
+    step: u16,
     value: PhantomData<fn() -> T>,
 }
 
@@ -383,9 +385,9 @@ impl<T: Word> Column<T> {
     pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
         Self {
             object,
-            first: first as u32,
-            step: step as u32,
             len: len as u32,
+            first: first as u16,
+            step: step as u16,
             value: PhantomData,
         }
     }
@@ -531,7 +533,7 @@ impl<T> List<T> {
 
 impl<T: Scalar> List<T> {
     /// The offset of element 0.
-    const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
+    pub const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
 
     /// A list of the elements of `items`; `EMPTY` when there are none.
     pub fn new(heap: &Bump, items: &[T]) -> Self {

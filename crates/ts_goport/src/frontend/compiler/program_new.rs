@@ -258,7 +258,7 @@ impl NewProgram {
     }
 
     // Go: program.go:178 (*Program).GetPackageJsonInfo
-    pub fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Rc<InfoCacheEntry>> {
+    pub fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         let directory = get_directory_path(pkg_json_path);
         let scoped = self.resolver_ref().get_package_scope_for_path(&directory);
         if let Some(scoped) = scoped

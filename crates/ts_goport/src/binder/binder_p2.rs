@@ -124,11 +124,6 @@ impl Binder<'_> {
         }
         if has_dynamic_name(node) {
             self.bind_anonymous_declaration(node, symbol_flags, INTERNAL_SYMBOL_NAME_COMPUTED);
-            let parent = self.container.symbol();
-            if parent.is_some() {
-                let flags = parent.check_flags();
-                parent.set_check_flags(flags.without(CheckFlags::NO_DYNAMIC_MEMBERS));
-            }
         } else {
             self.declare_symbol_and_add_to_symbol_table(node, symbol_flags, symbol_excludes);
         }
@@ -150,7 +145,7 @@ impl Binder<'_> {
         self.add_declaration_to_symbol(type_literal_symbol, node, SymbolFlags::TYPE_LITERAL);
         let members = SymbolTable::new(&self.heap);
         members.set(&self.heap, name, symbol);
-        type_literal_symbol.set_members(members);
+        type_literal_symbol.set_members(&self.heap, members);
     }
 
     // Go: binder/binder.go:1008 addLateBoundAssignmentDeclarationToSymbol
@@ -187,7 +182,7 @@ impl Binder<'_> {
                 flags,
                 SymbolFlags::NONE,
             );
-            set_value_declaration(symbol, node);
+            set_value_declaration(&self.heap, symbol, node);
         }
     }
 
@@ -981,18 +976,18 @@ impl Binder<'_> {
             );
             let declarations = List::NIL.push(&self.heap, self.file);
             symbol.set_declarations(declarations);
-            symbol.set_value_declaration(self.file);
+            symbol.set_value_declaration(&self.heap, self.file);
             if name == "module" {
                 let exports_property = self.new_symbol(
                     SymbolFlags::MODULE_EXPORTS | SymbolFlags::PROPERTY,
                     "exports",
                 );
                 exports_property.set_declarations(declarations);
-                exports_property.set_value_declaration(self.file);
+                exports_property.set_value_declaration(&self.heap, self.file);
                 exports_property.set_parent(symbol);
                 let members = SymbolTable::with_capacity(&self.heap, 1);
                 members.set(&self.heap, "exports", exports_property);
-                symbol.set_members(members);
+                symbol.set_members(&self.heap, members);
             }
             locals.set(&self.heap, name, symbol);
         }
