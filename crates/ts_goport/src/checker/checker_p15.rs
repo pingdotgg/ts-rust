@@ -471,8 +471,18 @@ impl Checker {
             );
             index_infos.push(info);
         }
-        let result =
-            self.new_anonymous_type(node.symbol(), st.properties_table, &[], &[], &index_infos);
+        // Each member has its own entry, in the order of the literal. In a JS
+        // file a member can have another declaration.
+        let in_order =
+            st.properties_table.slots() == st.properties_array.len() && !is_in_js_file(node);
+        let result = self.new_anonymous_type_ex(
+            node.symbol(),
+            st.properties_table,
+            in_order,
+            &[],
+            &[],
+            &index_infos,
+        );
         result.set_object_flags(
             result.object_flags()
                 | st.object_flags
@@ -646,6 +656,8 @@ impl Checker {
         } else {
             self.get_union_index_infos(&[left, right])
         };
+        // The members of one side only stay in their order.
+        let mut in_order = true;
         for right_prop in self.get_properties_of_type(right) {
             if self
                 .get_declaration_modifier_flags_from_symbol(right_prop)
@@ -658,6 +670,10 @@ impl Checker {
             }
         }
 
+        let of_right = members.slots();
+        if of_right != 0 {
+            in_order = self.has_plain_property_order(right);
+        }
         for left_prop in self.get_properties_of_type(left) {
             let left_name = left_prop.name();
             if skipped_private_members.contains(&left_name)
@@ -701,6 +717,7 @@ impl Checker {
                     let name_type = self.value_symbol_links(left_prop).name_type();
                     links.set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
+                    in_order = false;
                 }
             } else {
                 let spread_symbol = self.get_spread_symbol(left_prop, readonly);
@@ -712,7 +729,11 @@ impl Checker {
             let info = self.get_index_info_with_readonly(info, readonly);
             spread_index_infos.push(info);
         }
-        let spread = self.new_anonymous_type(symbol, members, &[], &[], &spread_index_infos);
+        if members.slots() != of_right {
+            in_order = of_right == 0 && self.has_plain_property_order(left);
+        }
+        let spread =
+            self.new_anonymous_type_ex(symbol, members, in_order, &[], &[], &spread_index_infos);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL
