@@ -202,6 +202,12 @@ jobs:
       - name: Package tests
         working-directory: npm/wasm
         run: npm test
+      # The same with the settings that ship: the size profile, its own toolchain and wasm-opt.
+      - name: Build the module that ships
+        run: scripts/wasm/build.sh
+      - name: Package tests of the module that ships
+        working-directory: npm/wasm
+        run: npm test
       # The wasm-only Rust tests, in Node: release_checker in crates/ts_wasm, and the WASI case
       # probe of goport_util's osvfs.rs (#89). The probe keeps its first answer, so its second test
       # runs alone (--ignored).
