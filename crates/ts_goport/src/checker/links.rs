@@ -371,14 +371,6 @@ impl Links {
     #[cold]
     #[inline(never)]
     fn first_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
-        if symbol.is_some() && symbol.go_id() == 0 && symbol.links_state() == 0 {
-            let id = self.ids.next_id();
-            if symbol.publish_id_and_links(id, self.state) {
-                return symbol.links();
-            }
-            // Another checker was faster with one of the two.
-            let _ = symbol.publish_go_id(id);
-        }
         let links = self.of(heap, symbol);
         self.ids.get_symbol_id(symbol);
         links.set_state(links.state() | HAS_ID);
