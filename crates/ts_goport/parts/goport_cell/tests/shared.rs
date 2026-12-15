@@ -308,9 +308,9 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
         }
     };
     // The number of a value says its group and its fact.
-    let number = |group: u32, i: u32| group * 1000 + i;
+    let number = |group: u32, i: u32| group * 10_000 + i;
     let read_all_of = |first: Thing| {
-        let group = first.number() / 1000;
+        let group = first.number() / 10_000;
         for i in group * 2..group * 2 + LEN {
             check(get(i), number(group, i));
         }
@@ -330,7 +330,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
                 .collect();
             // Two writes of one fact: the last one counts.
             let last = writes[2];
-            writes.insert(0, fact(group * 2 + 2).with(make(&heap, 999_999, t)));
+            writes.insert(0, fact(group * 2 + 2).with(make(&heap, 9_999, t)));
             writes.push(last);
             if commit(&mut writes) {
                 done.push(group);
@@ -348,7 +348,7 @@ fn group_round(threads: u32, groups: u32, seed: u64) {
         let found = get(i);
         if found.is_some() {
             read_all_of(found);
-            assert!(done.contains(&(found.number() / 1000)));
+            assert!(done.contains(&(found.number() / 10_000)));
             set += 1;
         }
     }
