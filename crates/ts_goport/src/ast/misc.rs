@@ -975,7 +975,10 @@ pub fn equal_diagnostics_no_related_info(d1: &Diagnostic, d2: &Diagnostic) -> bo
         && d1.category() == d2.category()
         && d1.source() == d2.source()
         // #4825
-        && get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2)
+        // PERF: the key of a message is slow to find, and a list can have
+        // thousands of diagnostics with one message.
+        && (d1.message == d2.message && d1.message_text() == d2.message_text()
+            || get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2))
         && d1.message_args() == d2.message_args()
         && d1.message_chain().len() == d2.message_chain().len()
         && d1
