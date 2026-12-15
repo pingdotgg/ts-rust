@@ -195,7 +195,7 @@ impl Checker {
                         &mut |c: &mut Checker, t: TypeId| {
                             !(t.flags().intersects(TypeFlags::NEVER)
                                 || t.flags().intersects(TypeFlags::STRING_LITERAL)
-                                    && c.get_string_literal_value_ref(t) == "undefined")
+                                    && c.get_string_literal_value(t) == "undefined")
                         },
                     );
                 }

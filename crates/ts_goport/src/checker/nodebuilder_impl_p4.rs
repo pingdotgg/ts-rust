@@ -414,7 +414,7 @@ impl Checker {
             expanding_enum = true;
         }
         if t_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(t);
+            let value = self.get_string_literal_value(t);
             // PORT: Go `len` counts Go bytes (see `scanner_util::go_len`).
             nb_add_length(b, go_len(value) as i32 + 2);
             let lit = self.nb_new_string_literal(b, value);

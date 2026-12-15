@@ -551,14 +551,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:25934 getStringLiteralValue
-    pub fn get_string_literal_value(&self, t: TypeId) -> String {
-        self.get_string_literal_value_ref(t).to_string()
-    }
-
-    // PORT: borrowing form of `getStringLiteralValue`. Callers that only read
-    // the value use it to skip the `String` clone.
-    // Go: checker/checker.go:25934 getStringLiteralValue
-    pub fn get_string_literal_value_ref(&self, t: TypeId) -> &'static str {
+    pub fn get_string_literal_value(&self, t: TypeId) -> &'static str {
         let literal = t.as_literal_type();
         assert!(
             literal.literal_kind() == LiteralKind::String,

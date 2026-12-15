@@ -345,7 +345,7 @@ impl Checker {
         if !self.is_error_type(intrinsic_elements_type) {
             let string_literal_type_name = self.get_string_literal_value(t);
             let intrinsic_prop =
-                self.get_property_of_type(intrinsic_elements_type, &string_literal_type_name);
+                self.get_property_of_type(intrinsic_elements_type, string_literal_type_name);
             if intrinsic_prop.is_some() {
                 return self.get_type_of_symbol(intrinsic_prop);
             }

@@ -928,7 +928,7 @@ impl Checker {
         target == self.number_type
             && (source == self.numeric_string_type
                 || source.flags().intersects(TypeFlags::STRING_LITERAL)
-                    && is_numeric_literal_name(self.get_string_literal_value_ref(source)))
+                    && is_numeric_literal_name(self.get_string_literal_value(source)))
     }
 
     // Go: checker/checker.go:19501 resolveStructuredTypeMembers

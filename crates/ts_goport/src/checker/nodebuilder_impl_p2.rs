@@ -676,9 +676,9 @@ impl Checker {
                 name_node = self.nb_new_string_literal(b, &name);
                 nb_add_approximate_length(b, 2);
             }
-            let value_node = self.nb_new_string_literal(b, &value);
+            let value_node = self.nb_new_string_literal(b, value);
             attributes.push(f.new_import_attribute(name_node, value_node));
-            nb_add_approximate_length(b, (go_len(&name) + go_len(&value) + 4) as i32); // `name: "value"`
+            nb_add_approximate_length(b, (go_len(&name) + go_len(value) + 4) as i32); // `name: "value"`
         }
         if attributes.is_empty() {
             return Node::NIL;

@@ -61,6 +61,13 @@ impl NodeMemory {
         }
     }
 
+    /// Frees the nodes. The next nodes take their memory.
+    pub fn clear(&mut self) {
+        forget_factory_files(&self.files.take());
+        self.nodes.clear();
+        self.print.clear();
+    }
+
     /// Notes a new factory SourceFile of this memory.
     pub(super) fn note_factory_file(&self, file: Node) {
         self.files.borrow_mut().push(file);
