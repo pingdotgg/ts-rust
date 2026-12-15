@@ -1258,13 +1258,15 @@ impl Checker {
         if parent.is_nil() {
             return;
         }
-        let links = self.node_links(parent);
-        if !links.flags().intersects(NodeCheckFlags::ASSIGNMENTS_MARKED) {
-            links.set_flags(links.flags() | NodeCheckFlags::ASSIGNMENTS_MARKED);
+        let slot = AssignmentsMarked(parent);
+        if self.get(slot) == NodeCheckFlags::NONE {
+            let frame = self.begin();
+            self.set_unfinished(slot, NodeCheckFlags::ASSIGNMENTS_MARKED);
             self.note_flow_effect();
             if !self.has_parent_with_assignments_marked(parent) {
                 self.mark_node_assignments(parent);
             }
+            let _ = self.finish(frame, slot, NodeCheckFlags::ASSIGNMENTS_MARKED);
         }
     }
 
@@ -1302,10 +1304,7 @@ impl Checker {
     pub fn has_parent_with_assignments_marked(&mut self, node: Node) -> bool {
         find_ancestor(node.parent(), |node: Node| -> bool {
             is_function_or_source_file(node)
-                && self
-                    .find_node_links(node)
-                    .flags()
-                    .intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
+                && self.get(AssignmentsMarked(node)) != NodeCheckFlags::NONE
         })
         .is_some()
     }
@@ -1339,7 +1338,7 @@ impl Checker {
                             } else {
                                 i32::MAX
                             };
-                            links.set_last_assignment_pos(last_assignment_pos);
+                            self.links.mark_last_assignment(links, last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
                             links.set_has_definite_assignment(true);
@@ -1365,7 +1364,7 @@ impl Checker {
                     );
                     if symbol.is_some() && self.is_parameter_or_mutable_local_variable(symbol) {
                         let links = self.marked_assignment_symbol_links(symbol);
-                        links.set_last_assignment_pos(i32::MAX);
+                        self.links.mark_last_assignment(links, i32::MAX);
                     }
                 }
                 return false;

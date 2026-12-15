@@ -1127,6 +1127,9 @@ pub struct Checker {
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
+    /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
+    /// tells what this checker does, so it is not in the links of the node.
+    pub in_check_identifier: Vec<Node>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -1310,7 +1313,7 @@ impl Checker {
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
         // The tables are for all checkers of the store.
         let store = crate::fast_mode::store();
-        let links = crate::checker::links::Links::default();
+        let links = crate::checker::links::Links::new(store);
         let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
@@ -1371,6 +1374,7 @@ impl Checker {
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
+            in_check_identifier: Vec::new(),
             external_module_containers: None,
             pattern_for_type: Table::new(store),
             reliability_flags: RelationComparisonResult::default(),

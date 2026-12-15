@@ -14,6 +14,8 @@
 //! PORT: all Go struct fields are `pub` so other port files can read and
 //! write them like Go code in the same package does.
 
+use crate::checker::type_objects::LiteralKind;
+use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Word};
@@ -66,17 +68,17 @@ heap_struct! {
     /// Links for value symbols, for one checker: a part of the symbol object
     /// (`SymbolId::links`), or an object of its own (`links.rs`).
     pub struct ValueSymbolLinks: (24) [
+        /// The number of the checker, and bits (`links.rs`). Not a fact.
+        state: u32 = 4;
         resolved_type: TypeId = 8; // Type of value symbol
+        /// The first record with more links of the symbol. Not a fact.
+        extra: LinkChain = 20;
     ] {
         /// In the symbol object `SymbolId::go_id`, else the number of the
         /// checker that has the links in the symbol object.
         id, set_id: u32 = 0;
-        /// The number of the checker, and bits (`links.rs`).
-        state, set_state: u32 = 4;
         target, set_target: SymbolId = 12;
         mapper, set_mapper: MapperId = 16;
-        /// The first record with more links of the symbol.
-        extra, set_extra: LinkChain = 20;
     }
 
     // Go: checker/types.go:190 valueSymbolExtra
@@ -224,14 +226,11 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
-    pub struct MarkedAssignmentSymbolLinks: (12) {
+    pub struct MarkedAssignmentSymbolLinks: (12) [
+        /// Not a fact (`Links::mark_last_assignment`).
+        last_pos: u32 = 8;
+    ] {
         has_definite_assignment, set_has_definite_assignment: bool = 5; // Symbol is definitely assigned somewhere
-        last_assignment_pos, set_last_assignment_pos: i32 = 8;
-    }
-
-    /// The place of `ContainingSymbolLinks` in its list (`links.rs`).
-    pub struct ContainingSymbolPlace: (12) {
-        place, set_place: u32 = 8;
     }
 }
 
@@ -260,12 +259,14 @@ heap_struct! {
     // Common links
 
     // Go: checker/types.go:430 NodeLinks
-    pub struct NodeLinks: (12) {
+    pub struct NodeLinks: (12) [
+        /// Go `flags`: set of flags specific to Node. Not a fact.
+        flag_bits: NodeCheckFlags = 8;
+    ] {
         declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
         // Go: checker/emitresolver.go:26 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
         is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
-        flags, set_flags: NodeCheckFlags = 8; // Set of flags specific to Node
     }
 
     // PORT: Go `SymbolNodeLinks` (types.go:436) is `Checker::linked_symbol`.
@@ -299,10 +300,18 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:470 EnumMemberLinks
-    /// The place of the constant value of an enum member in its list
-    /// (`Checker::enum_member_value`).
-    pub struct EnumMemberPlace: (12) {
-        place, set_place: u32 = 8;
+    pub struct EnumMemberLinks: (12) [
+        value: EnumMemberValue = 8; // Constant value of enum member
+    ] {}
+
+    /// The `EvaluatorResult` of an enum member. It does not change.
+    pub struct EnumMemberValue: (16) {
+        text, set_text: Name = 0;
+        kind, set_kind: LiteralKind = 4;
+        is_syntactically_string, set_is_syntactically_string: bool = 5;
+        resolved_other_files, set_resolved_other_files: bool = 6;
+        has_external_references, set_has_external_references: bool = 7;
+        number, set_number: Number = 8;
     }
 }
 
