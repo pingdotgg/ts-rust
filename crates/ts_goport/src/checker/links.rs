@@ -696,11 +696,11 @@ mod tests {
         assert!(find::<LateBoundLinks>(links.extra()).is_nil());
         links.set_name_type(&heap, TypeId::of(7));
         let late: LateBoundLinks = find_or_add(&heap, links);
-        late.set_late_symbol(symbol);
+        late.late_symbol().init(symbol);
         links.new_write_type(&heap).init(TypeId::of(8));
         assert_eq!(find::<LateBoundLinks>(links.extra()), late);
         assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
-        assert_eq!(late.late_symbol(), symbol);
+        assert_eq!(late.late_symbol().published(), symbol);
         assert_eq!(
             [
                 links.name_type(),
