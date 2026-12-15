@@ -646,9 +646,6 @@ impl Checker {
             Place::UnknownLikeUnion(slot) => {
                 test!(slot, of(slot.0), |c| c.is_unknown_like_union_type(slot.0));
             }
-            Place::NotGeneric(slot) => {
-                test!(slot, of(slot.0), |c| c.is_generic_mapped_type(slot.0));
-            }
             Place::ReducedIntersection(slot) => {
                 test!(slot, of(slot.0), |c| c.get_reduced_type(slot.0));
             }

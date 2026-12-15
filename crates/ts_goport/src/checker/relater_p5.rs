@@ -620,7 +620,8 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let target_props = self.lazy_properties_of_type(target);
+        let seen = self.changes();
+        let mut target_props = self.lazy_properties_of_type(target);
         let mut pairs = smallvec::SmallVec::new();
         let unmatched_property = self.pair_properties(
             source,
@@ -663,6 +664,16 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
+        // Go reads the list again here, and looks up each property of `source`
+        // again below. They are others only when a table was replaced since
+        // the walk: the compare of a property can resolve base types.
+        if self.changes() != seen {
+            target_props = self.lazy_properties_of_type(target);
+            let properties = target_props.declared().enumerate();
+            pairs = properties
+                .map(|(i, property)| (i as u32, property, SymbolId::NIL))
+                .collect();
+        }
         let mut next = 0;
         for &(i, declared, mut source_prop) in &pairs {
             let name = declared.name();
@@ -672,7 +683,7 @@ impl Checker {
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                if source_prop.is_nil() {
+                if source_prop.is_nil() || self.changes() != seen {
                     source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 }
                 if source_prop.is_nil() {
