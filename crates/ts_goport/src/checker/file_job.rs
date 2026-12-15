@@ -16,6 +16,7 @@
 
 use crate::prelude::*;
 use goport_cell::list::Word;
+use indexmap::map::Entry;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -26,7 +27,10 @@ pub struct FileJob {
     pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
-    checked: FxIndexSet<(Once, u32)>,
+    /// The number of errors before each check.
+    checked: FxIndexMap<(Once, u32), usize>,
+    /// How many errors the job has given, also in other files.
+    errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
@@ -123,13 +127,21 @@ impl Checker {
 
     /// True when the job did not run this check of a symbol or node before.
     pub(crate) fn first_check(&mut self, check: Once, object: impl Word) -> bool {
-        let first = self.job.checked.insert((check, object.to_bits()));
-        if !first {
-            // The check can have given an error, which belongs to each fact
-            // that needs the check (`add_error`).
-            self.never_final();
+        let job = &mut self.job;
+        match job.checked.entry((check, object.to_bits())) {
+            Entry::Vacant(entry) => {
+                entry.insert(job.errors);
+                true
+            }
+            Entry::Occupied(entry) => {
+                // An error of the check belongs to each fact that needs the
+                // check (`add_error`).
+                if *entry.get() != job.errors {
+                    self.never_final();
+                }
+                false
+            }
         }
-        first
     }
 
     /// Go `sourceFileLinks.Get(file)`.
@@ -148,6 +160,7 @@ impl Checker {
     // compute the fact itself.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
         self.never_final();
+        self.job.errors += 1;
         self.job.diagnostics.add(diagnostic)
     }
 

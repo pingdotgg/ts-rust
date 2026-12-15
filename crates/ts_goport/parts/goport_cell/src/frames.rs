@@ -45,14 +45,8 @@ pub type Time = u32;
 /// Newer than all: nothing unfinished was read.
 pub const FINAL: Time = Time::MAX;
 
-/// The number of chains of private values. Few under Miri, so they get long.
+/// The first number of chains of private values: a power of two.
 const CHAINS: usize = if cfg!(miri) { 4 } else { 1 << 11 };
-
-/// The chain of the place with this code.
-#[inline(always)]
-fn chain(code: u64) -> usize {
-    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CHAINS.ilog2())) as usize
-}
 
 /// A value that is not final, for the place `P`. A computation has at most one
 /// for a place. It hides the ones of the computations around it.
@@ -122,13 +116,12 @@ pub struct Frames<P> {
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
-    heads: Box<[u32; CHAINS]>,
+    heads: Vec<u32>,
 }
 
 impl<P: Copy + PartialEq> Frames<P> {
     /// `on`: other threads can see the values of this one.
     #[must_use]
-    #[allow(clippy::missing_panics_doc)]
     pub fn new(on: bool) -> Self {
         Self {
             on,
@@ -138,7 +131,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             time: if on { 0 } else { FINAL },
             running: Vec::new(),
             privates: Vec::new(),
-            heads: vec![0; CHAINS].try_into().expect("the length is right"),
+            heads: vec![0; CHAINS],
         }
     }
 
@@ -237,7 +230,8 @@ impl<P: Copy + PartialEq> Frames<P> {
         let mut values = Vec::with_capacity(self.privates.len() - older);
         while self.privates.len() > older {
             let private = self.privates.pop().expect("there is one");
-            self.heads[chain(private.code)] = private.next;
+            let chain = self.chain(private.code);
+            self.heads[chain] = private.next;
             // This value hides an older one of a computation that has ended.
             if let Some(at) = self.find(private.code).filter(|&at| at >= older) {
                 self.privates[at].value = 0;
@@ -336,7 +330,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn may_have(&self, code: u64) -> bool {
-        self.heads[chain(code)] != 0
+        self.heads[self.chain(code)] != 0
     }
 
     /// The private value of the place with this code, or 0. The running
@@ -352,9 +346,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         private.value
     }
 
+    /// The chain of the place with this code.
+    #[inline(always)]
+    fn chain(&self, code: u64) -> usize {
+        (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & (self.heads.len() - 1)
+    }
+
     #[inline(always)]
     fn find(&self, code: u64) -> Option<usize> {
-        let mut number = self.heads[chain(code)];
+        let mut number = self.heads[self.chain(code)];
         while number != 0 {
             let at = number as usize - 1;
             let private = &self.privates[at];
@@ -412,8 +412,22 @@ impl<P: Copy + PartialEq> Frames<P> {
 
     #[inline]
     fn add(&mut self, mut private: Private<P>) {
+        if self.privates.len() == self.heads.len() {
+            self.grow();
+        }
         let number = self.privates.len() as u32 + 1;
-        private.next = std::mem::replace(&mut self.heads[chain(private.code)], number);
+        let chain = self.chain(private.code);
+        private.next = std::mem::replace(&mut self.heads[chain], number);
         self.privates.push(private);
+    }
+
+    /// Twice the number of chains.
+    #[cold]
+    fn grow(&mut self) {
+        self.heads = vec![0; self.heads.len() * 2];
+        for at in 0..self.privates.len() {
+            let chain = self.chain(self.privates[at].code);
+            self.privates[at].next = std::mem::replace(&mut self.heads[chain], at as u32 + 1);
+        }
     }
 }
