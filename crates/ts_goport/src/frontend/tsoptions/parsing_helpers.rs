@@ -121,80 +121,57 @@ pub fn parse_project_reference(json: &CompilerOptionsValue) -> Option<ProjectRef
 }
 
 // Go: tsoptions/parsinghelpers.go:138 parseContentMapper (tsgo#4712, ts#64581)
-// PORT: Go returns a nilable `*contentmapper.Mapper`; that is an owned
-// `Option<Mapper>`, which the caller changes and then puts in an `Rc`.
-pub fn parse_content_mapper(value: &CompilerOptionsValue) -> (Option<Mapper>, Vec<Diagnostic>) {
+// PORT: Go returns a nilable `*contentmapper.Mapper` and the errors; the
+// mapper is nil when there is an error. All errors have the message
+// "Compiler option '{0}' requires a value of type {1}.": here each error is
+// its two arguments.
+pub(super) fn parse_content_mapper(
+    value: &CompilerOptionsValue,
+) -> Result<Option<Mapper>, Vec<(&'static str, &'static str)>> {
     let CompilerOptionsValue::Map(v) = value else {
-        return (None, Vec::new());
+        return Ok(None);
     };
-    let mut errors: Vec<Diagnostic> = Vec::new();
+    let mut errors = Vec::new();
     let mut mapper = Mapper::default();
-    if let Some(pkg) = v.get("package") {
-        match pkg {
-            CompilerOptionsValue::String(str) if !str.is_empty() => {
-                mapper.definition.package = str.clone();
-            }
-            _ => errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.package", "string"],
-            )),
+    let definition = &mut mapper.definition;
+    match v.get("package") {
+        Some(CompilerOptionsValue::String(package)) if !package.is_empty() => {
+            definition.package = package.clone();
         }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            diag::Compiler_option_0_requires_a_value_of_type_1,
-            args!["contentMapper.package", "string"],
-        ));
+        _ => errors.push(("contentMapper.package", "string")),
     }
-    if let Some(extensions) = v.get("extensions") {
-        if let Some(strs) = parse_string_array_strict(extensions) {
-            mapper.definition.extensions = strs;
-        } else {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.extensions", "string[]"],
-            ));
-        }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            diag::Compiler_option_0_requires_a_value_of_type_1,
-            args!["contentMapper.extensions", "string[]"],
-        ));
+    match v.get("extensions").and_then(parse_string_array_strict) {
+        Some(extensions) => definition.extensions = extensions,
+        None => errors.push(("contentMapper.extensions", "string[]")),
     }
     // A null `outputExtensions` leaves the map nil, and the caller then does
     // not apply the manifest default (ts#64581).
-    if let Some(output_extensions) = v
-        .get("outputExtensions")
-        .filter(|value| !matches!(value, CompilerOptionsValue::Nil))
+    if let Some(output_extensions) = v.get("outputExtensions")
+        && !output_extensions.is_nil()
     {
-        if let Some(values) = parse_string_string_map_strict(output_extensions) {
-            mapper.definition.output_extensions = Some(values);
-        } else {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.outputExtensions", "object or null"],
-            ));
+        definition.output_extensions = parse_string_string_map_strict(output_extensions);
+        if definition.output_extensions.is_none() {
+            errors.push(("contentMapper.outputExtensions", "object or null"));
         }
     }
-    if let Some(options) = v.get("options") {
-        if !matches!(options, CompilerOptionsValue::Map(_)) {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.options", "object"],
-            ));
-        } else {
+    match v.get("options") {
+        None => {}
+        Some(options @ CompilerOptionsValue::Map(_)) => {
             // Go: `mapper.Options, _ = json.Marshal(options)` (compact JSON v2).
             let mut json = String::new();
             super::tsconfig_p2::stringify_json(options, &mut json);
             // PORT: a `json.Value` holds Go bytes; the text is in the port
             // form.
-            mapper.definition.options =
+            definition.options =
                 JsonValue(crate::scanner_util::go_string_bytes(&json).into_owned());
         }
+        Some(_) => errors.push(("contentMapper.options", "object")),
     }
-    if !errors.is_empty() {
-        return (None, errors);
+    if errors.is_empty() {
+        Ok(Some(mapper))
+    } else {
+        Err(errors)
     }
-    (Some(mapper), errors)
 }
 
 // Go: tsoptions/parsinghelpers.go:183 parseStringStringMapStrict (ts#64581)
@@ -243,39 +220,21 @@ pub fn parse_json_to_string_key(
 ) -> Option<IndexMap<String, CompilerOptionsValue>> {
     let mut result = IndexMap::with_capacity(6);
     if let CompilerOptionsValue::Map(m) = json {
-        if let Some(v) = m.get("include") {
-            result.insert("include".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("exclude") {
-            result.insert("exclude".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("files") {
-            result.insert("files".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("references") {
-            result.insert("references".to_string(), v.clone());
-        }
-        // tsgo#4712
-        if let Some(v) = m.get("contentMappers") {
-            result.insert("contentMappers".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("extends") {
-            if let CompilerOptionsValue::String(str) = v {
-                result.insert(
-                    "extends".to_string(),
-                    CompilerOptionsValue::List(vec![CompilerOptionsValue::String(str.clone())]),
-                );
+        // Go sets a string `extends` two times: as a list, then as it is.
+        for key in [
+            "include",
+            "exclude",
+            "files",
+            "references",
+            "contentMappers", // tsgo#4712
+            "extends",
+            "compilerOptions",
+            "excludes",
+            "typeAcquisition",
+        ] {
+            if let Some(v) = m.get(key) {
+                result.insert(key.to_string(), v.clone());
             }
-            result.insert("extends".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("compilerOptions") {
-            result.insert("compilerOptions".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("excludes") {
-            result.insert("excludes".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("typeAcquisition") {
-            result.insert("typeAcquisition".to_string(), v.clone());
         }
     }
     Some(result)
