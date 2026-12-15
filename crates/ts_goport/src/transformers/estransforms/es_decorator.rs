@@ -821,8 +821,7 @@ impl EsDecoratorTransformer {
         //   of the mutated class.
         // - Since a class decorator can add extra initializers, we must define a variable to keep track of
         //   extra initializers.
-        let class_decorators =
-            self.transform_all_decorators_of_declaration(&node.decorators().to_vec());
+        let class_decorators = self.transform_all_decorators_of_declaration(&node.decorators());
         if !class_decorators.is_empty() {
             let mut c = ci.borrow_mut();
             go_assert!(c.class_this.is_some());
@@ -1194,14 +1193,14 @@ impl EsDecoratorTransformer {
             || synthetic_constructor.is_some()
             || trailing_static_block.is_some()
         {
-            let member_nodes = members.nodes().to_vec();
+            let member_nodes = members.nodes();
             let mut new_members: Vec<Node> = Vec::with_capacity(member_nodes.len() + 3);
 
             // Find the existing NamedEvaluation helper block index
             // PORT: Go uses -1 for "not found" and slices at index + 1.
             let split = member_nodes
                 .iter()
-                .position(|&m| is_class_named_evaluation_helper_block(&ec, m))
+                .position(|m| is_class_named_evaluation_helper_block(&ec, m))
                 .map_or(0, |i| i + 1);
 
             // add the leading `static {}` block
@@ -1540,7 +1539,7 @@ impl EsDecoratorTransformer {
             let try_block_node = super_statement.try_block();
             let try_block_statements = self.transform_constructor_body_worker(
                 Vec::new(),
-                &try_block_node.statements().to_vec(),
+                &try_block_node.statements(),
                 0,
                 super_path,
                 super_path_depth + 1,
@@ -1596,7 +1595,7 @@ impl EsDecoratorTransformer {
             let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
                 let mut stmts: Vec<Node> = Vec::new();
-                let body_statements = ctor_body.statements().to_vec();
+                let body_statements = ctor_body.statements();
                 let (prologue, rest) = f.split_standard_prologue(&body_statements);
                 stmts.extend_from_slice(prologue);
 
@@ -1679,8 +1678,7 @@ impl EsDecoratorTransformer {
         // so `this` should NOT be replaced with `_classThis`.
         let saved_class_this = self.class_this;
         self.class_this = Node::NIL;
-        let member_decorators =
-            self.transform_all_decorators_of_declaration(&member.decorators().to_vec());
+        let member_decorators = self.transform_all_decorators_of_declaration(&member.decorators());
         self.class_this = saved_class_this;
         let modifiers = self.modifier_visitor_visit_modifiers(member.modifiers());
 

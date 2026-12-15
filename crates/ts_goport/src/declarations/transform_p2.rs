@@ -13,7 +13,7 @@
 //! `ensureType`, `ensureModifiers`, `preserveJsDoc`, ...) are called with their
 //! Go snake names.
 
-use super::diagnostics::{SymbolAccessibilityDiagnostic, bound_symbol_declarations};
+use super::diagnostics::SymbolAccessibilityDiagnostic;
 use super::tracker::SymbolTrackerImpl;
 use super::transform::DeclarationTransformer;
 use super::transform_p3::is_common_js_alias_export;
@@ -494,7 +494,7 @@ impl DeclarationTransformer {
     pub(super) fn omit_private_method_type(&mut self, input: Node) -> Node {
         let symbol = input.symbol();
         if symbol.is_some() {
-            let declarations = bound_symbol_declarations(symbol);
+            let declarations = symbol.declarations();
             if !declarations.is_empty() && declarations[0] != input {
                 return Node::NIL;
             }

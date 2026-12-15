@@ -54,7 +54,7 @@ impl OptionalChainTransformer {
                     let res = f.new_function_call_call(
                         expression.expression(),
                         expression.this_arg(),
-                        &args.nodes().to_vec(),
+                        &args.nodes(),
                     );
                     set_node_loc(res, node.loc());
                     ec.set_original(res, node);
@@ -259,7 +259,7 @@ impl OptionalChainTransformer {
                         right_expression = f.new_function_call_call(
                             right_expression,
                             call_this_arg,
-                            &arguments.nodes().to_vec(),
+                            &arguments.nodes(),
                         );
                     } else {
                         let arguments = self.visit_nodes(segment.argument_list());

@@ -324,8 +324,8 @@ impl ObjectRestSpreadTransformer {
         let mut suffix: Vec<Node> = Vec::new();
         if is_block(body) {
             let mut custom = false;
-            let body_statements = body.statements().to_vec();
-            for (i, &statement) in body_statements.iter().enumerate() {
+            let body_statements = body.statements();
+            for (i, statement) in body_statements.iter().enumerate() {
                 if !custom && is_prologue_directive(statement) {
                     prefix.push(statement);
                 } else if ec
@@ -758,10 +758,9 @@ impl ObjectRestSpreadTransformer {
         }
         let ec = self.ec();
         let f = ec.factory();
-        let elements = list.nodes().to_vec();
         let mut chunk_object: Vec<Node> = Vec::new();
         let mut objects: Vec<Node> = Vec::with_capacity(1);
-        for e in elements {
+        for e in list.nodes() {
             if e.kind() == SyntaxKind::SpreadAssignment {
                 if !chunk_object.is_empty() {
                     objects.push(

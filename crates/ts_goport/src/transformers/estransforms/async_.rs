@@ -872,7 +872,7 @@ impl AsyncTransformer {
 
     // Go: transformers/estransforms/async.go:671 asyncTransformer.transformAsyncFunctionParameterList
     fn transform_async_function_parameter_list(&mut self, node: Node) -> NodeList {
-        if is_simple_parameter_list(&node.parameters().to_vec()) {
+        if is_simple_parameter_list(&node.parameters()) {
             return self.visit_parameters(node.parameter_list());
         }
 
@@ -933,7 +933,7 @@ impl AsyncTransformer {
         }
 
         let mut inner_parameters = NodeList::NIL;
-        if !is_simple_parameter_list(&node.parameters().to_vec()) {
+        if !is_simple_parameter_list(&node.parameters()) {
             inner_parameters = self.visit_parameters(node.parameter_list());
         }
 

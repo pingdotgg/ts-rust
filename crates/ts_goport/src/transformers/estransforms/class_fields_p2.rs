@@ -941,16 +941,16 @@ impl ClassFieldsTransformer {
 
         // If we created a synthetic constructor or class static block, add them to the visited members
         if synthetic_constructor.is_some() || synthetic_static_block.is_some() {
-            let member_nodes = members.nodes().to_vec();
+            let member_nodes = members.nodes();
             let mut members_array: Vec<Node> = Vec::with_capacity(member_nodes.len() + 2);
 
             // Find and preserve classThis assignment block and named evaluation helper block at the top
             let class_this_idx = member_nodes
                 .iter()
-                .position(|&n| is_class_this_assignment_block(&ec, n));
+                .position(|n| is_class_this_assignment_block(&ec, n));
             let named_eval_idx = member_nodes
                 .iter()
-                .position(|&n| is_class_named_evaluation_helper_block(&ec, n));
+                .position(|n| is_class_named_evaluation_helper_block(&ec, n));
 
             if let Some(i) = class_this_idx {
                 members_array.push(member_nodes[i]);
@@ -965,7 +965,7 @@ impl ClassFieldsTransformer {
                 members_array.push(synthetic_static_block);
             }
 
-            for (i, &member) in member_nodes.iter().enumerate() {
+            for (i, member) in member_nodes.iter().enumerate() {
                 if Some(i) != class_this_idx && Some(i) != named_eval_idx {
                     members_array.push(member);
                 }
@@ -1093,7 +1093,7 @@ impl ClassFieldsTransformer {
             let try_block = super_statement.try_block();
             let try_block_statements = self.transform_constructor_body_worker(
                 Vec::new(),
-                &try_block.statements().to_vec(),
+                &try_block.statements(),
                 0, /*statementOffset*/
                 super_path,
                 super_path_depth + 1,
@@ -1244,10 +1244,10 @@ impl ClassFieldsTransformer {
 
         if constructor.is_some() && constructor.body().is_some() {
             let body = constructor.body();
-            let body_statements = body.statements().to_vec();
+            let body_statements = body.statements();
 
             // Copy prologue
-            for &stmt in &body_statements {
+            for stmt in body_statements {
                 if is_prologue_directive(stmt) {
                     statements.push(stmt);
                 } else {

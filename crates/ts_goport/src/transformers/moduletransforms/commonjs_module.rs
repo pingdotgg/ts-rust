@@ -421,7 +421,7 @@ impl CommonJSModuleTransformer {
         ec.start_variable_environment();
 
         // emit standard prologue directives (e.g. "use strict")
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let (prologue, rest) = f.split_standard_prologue(&node_statements);
         let mut statements: Vec<Node> = prologue.to_vec();
 
@@ -509,7 +509,7 @@ impl CommonJSModuleTransformer {
                 false, /*hasImportDefault*/
             );
         if external_helpers_import_declaration.is_some() {
-            let result_statements = result.statements().to_vec();
+            let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
             let mut statements: Vec<Node> = prologue.to_vec();
@@ -605,7 +605,7 @@ impl CommonJSModuleTransformer {
                 }
 
                 SyntaxKind::NamedImports => {
-                    for import_binding in named_bindings.elements().to_vec() {
+                    for import_binding in named_bindings.elements() {
                         statements = self.append_exports_of_declaration(
                             statements,
                             import_binding,
@@ -653,7 +653,7 @@ impl CommonJSModuleTransformer {
             return statements;
         }
 
-        for decl in node.declarations().nodes().to_vec() {
+        for decl in node.declarations().nodes() {
             statements = self.append_exports_of_binding_element(
                 statements,
                 decl,
@@ -680,7 +680,7 @@ impl CommonJSModuleTransformer {
         }
 
         if is_binding_pattern(decl.name()) {
-            for element in decl.name().elements().to_vec() {
+            for element in decl.name().elements() {
                 if !is_omitted_expression(element) {
                     statements = self.append_exports_of_binding_element(
                         statements,
@@ -1167,7 +1167,7 @@ impl CommonJSModuleTransformer {
             ec.assign_comment_and_source_map_ranges(var_statement, node);
             statements.push(var_statement);
 
-            for specifier in node.export_clause().elements().to_vec() {
+            for specifier in node.export_clause().elements() {
                 let specifier_name = specifier.property_name_or_name();
                 let export_needs_import_default = module_export_name_is_default(specifier_name);
 

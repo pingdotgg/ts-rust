@@ -15,13 +15,13 @@ use crate::ast::visitor::NodeVisitor;
 use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::declarations::SymbolTrackerSharedState;
 use crate::declarations::diagnostics::{
-    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, bound_symbol_declarations,
+    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic,
     create_get_symbol_accessibility_diagnostic_for_node,
 };
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-    DeclarationTransformer, ThisPropertyAssignmentKey, get_this_property_assignment_key,
-    node_or_syntax_list_children,
+    DeclarationTransformer, ThisPropertyAssignmentKey, create_empty_exports,
+    get_this_property_assignment_key, node_or_syntax_list_children,
 };
 use crate::declarations::util::{
     can_have_literal_initializer, can_produce_diagnostics, has_scope_marker,
@@ -476,20 +476,9 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:1834 DeclarationTransformer.transformFunctionDeclaration
     pub(crate) fn transform_function_declaration(&mut self, input: Node) -> Node {
         if self.resolver.is_expando_function_declaration(input) {
-            // PORT: Go `p.ValueDeclaration` goes through the resolver, which
-            // holds the checker arena (see `report_expando_function_errors`).
-            let resolver = self.resolver.clone();
-            SymbolTrackerSharedState::report_expando_function_errors(
-                &self.state,
-                input,
-                &mut |n| {
-                    let props = resolver.get_properties_of_container_function(n);
-                    props
-                        .into_iter()
-                        .map(|p| resolver.symbol_value_declaration(p))
-                        .collect()
-                },
-            );
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+                self.resolver.get_properties_of_container_function(input)
+            });
         }
         let modifiers = self.ensure_modifiers(input);
         let name = input.name();
@@ -543,21 +532,13 @@ impl DeclarationTransformer {
             // 1. There's an export assignment or export declaration in the namespace - do nothing
             // 2. Everything is exported and there are no export assignments or export declarations - strip all export modifiers
             // 3. Some things are exported, some are not, and there's no marker - add an empty marker
-            let late_nodes = late_statements.nodes().to_vec();
             if !is_global_scope_augmentation(input)
                 && !self.result_has_scope_marker
-                && !has_scope_marker(if late_statements.is_some() {
-                    Some(&late_nodes)
-                } else {
-                    None
-                })
+                && !has_scope_marker(late_statements)
             {
                 if self.needs_scope_fix_marker {
-                    let mut nodes = late_nodes;
-                    // PORT: Go `createEmptyExports` (transform.go:380).
-                    nodes.push(crate::declarations::transform::create_empty_exports(
-                        &ec.factory().ast,
-                    ));
+                    let mut nodes = late_statements.nodes().to_vec();
+                    nodes.push(create_empty_exports(&ec.factory().ast));
                     late_statements = ec.factory().new_node_list(&nodes);
                 } else {
                     late_statements = with_tx_visitor(
@@ -991,8 +972,7 @@ impl DeclarationTransformer {
 pub(crate) fn is_common_js_alias_export(node: Node) -> bool {
     if is_binary_expression(node) && is_identifier(node.right()) {
         let symbol = node.symbol();
-        // PORT: Go reads `symbol.Declarations` of the bound symbol.
-        if symbol != SymbolId::NIL && bound_symbol_declarations(symbol).len() == 1 {
+        if symbol.is_some() && symbol.declarations().len() == 1 {
             return true;
         }
     }

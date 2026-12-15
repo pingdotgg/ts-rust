@@ -249,12 +249,6 @@ pub trait EmitResolver {
     fn get_referenced_value_declaration(&self, node: Node) -> Node;
     fn get_element_access_expression_name(&self, expression: Node) -> String;
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node;
-    /// PORT: not in Go. Go reads `symbol.ValueDeclaration` directly; here
-    /// symbols live in the checker arena, so callers outside the checker
-    /// read it through the resolver.
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node;
-    /// PORT: not in Go. Go `make(ast.SymbolTable)` plus `table[name] = symbol`; tables live in the checker arena.
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable;
 
     /// Go `EmitContext()` (ts#64649).
     // PORT: Go returns nil for a resolver with no context, and its callers

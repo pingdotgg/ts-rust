@@ -1748,11 +1748,8 @@ impl ClassFieldsTransformer {
             // converts `super.f(...)` into `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`
             let target = self.visit_node(node.expression());
             let arguments = self.visit_nodes(node.argument_list());
-            let invocation = f.new_function_call_call(
-                target,
-                data.class_constructor,
-                &arguments.nodes().to_vec(),
-            );
+            let invocation =
+                f.new_function_call_call(target, data.class_constructor, &arguments.nodes());
             ec.set_original(invocation, node);
             set_node_loc(invocation, node.loc());
             return invocation;
@@ -1844,10 +1841,8 @@ impl ClassFieldsTransformer {
             }
 
             ec.start_variable_environment();
-            let statements = self.set_current_class_element_and_visit_statements(
-                node,
-                &node.body().statements().to_vec(),
-            );
+            let statements = self
+                .set_current_class_element_and_visit_statements(node, &node.body().statements());
             let statements = ec.end_and_merge_variable_environment(&statements);
 
             // PORT: Go builds the IIFE with `NewImmediatelyInvokedArrowFunction` and then sets

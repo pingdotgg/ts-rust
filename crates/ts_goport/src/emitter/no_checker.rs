@@ -50,14 +50,6 @@ impl crate::printer::EmitResolver for NoCheckerEmitResolver {
         no_checker("get_referenced_member_value_declaration")
     }
 
-    fn symbol_value_declaration(&self, _symbol: SymbolId) -> Node {
-        no_checker("symbol_value_declaration")
-    }
-
-    fn make_symbol_table(&self, _entries: &[(&str, SymbolId)]) -> SymbolTable {
-        no_checker("make_symbol_table")
-    }
-
     fn is_referenced_alias_declaration(&self, _node: Node) -> bool {
         no_checker("is_referenced_alias_declaration")
     }

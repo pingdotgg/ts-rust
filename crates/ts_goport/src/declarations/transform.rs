@@ -12,13 +12,13 @@
 
 use super::DeclarationEmitHost;
 use super::diagnostics::{
-    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, bound_symbol_declarations,
-    create_diagnostic_for_node, create_get_symbol_accessibility_diagnostic_for_node,
+    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, create_diagnostic_for_node,
+    create_get_symbol_accessibility_diagnostic_for_node,
     create_get_symbol_accessibility_diagnostic_for_node_name,
 };
 use super::tracker::{SymbolTrackerImpl, SymbolTrackerSharedState, new_symbol_tracker};
 use super::util::{
-    can_produce_diagnostics_kind, is_declaration_and_not_visible, is_enclosing_declaration_kind,
+    can_produce_diagnostics, is_declaration_and_not_visible, is_enclosing_declaration,
     needs_scope_marker,
 };
 use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFlags};
@@ -359,7 +359,7 @@ impl DeclarationTransformer {
             | SyntaxKind::MissingDeclaration
             | SyntaxKind::ExpressionStatement => Node::NIL,
             // parts of things, things we just visit children of
-            kind => self.visit_declaration_subtree(node, kind),
+            _ => self.visit_declaration_subtree(node),
         }
     }
 
@@ -444,23 +444,19 @@ impl DeclarationTransformer {
         // binder gave an `ASSIGNMENT` symbol (`transform_expando_assignment`
         // returns early for any other node). Elsewhere they only walk: an
         // unchanged tree makes no node, and each diagnostic context is
-        // restored. So a parsed file with neither skips them. A factory
-        // SourceFile always walks.
-        let (cjs_walk, expando_walk) = if is_synthetic_node(node) {
-            (true, true)
-        } else {
-            let cjs = source_file(node).common_js_module_indicator().is_some();
-            let expando = node
-                .go_file()
-                .file_bind
-                .get()
-                .is_none_or(|bind| bind.has_expando_assignments);
-            (cjs, cjs || expando)
+        // restored. So a file with neither skips them.
+        let (cjs, expando) = {
+            let file = source_file(node);
+            let bind = file.file_bind.get();
+            (
+                file.common_js_module_indicator().is_some(),
+                bind.is_none_or(|bind| bind.has_expando_assignments),
+            )
         };
-        if cjs_walk {
+        if cjs {
             self.visit_cjs_export_assignments(node); // collect nested module.exports= assignments
         }
-        if expando_walk {
+        if cjs || expando {
             self.visit_nested_expression(node); // collect expando members (requires any export assignment be located in advance)
         }
         let source_statements = node.statement_list();
@@ -471,15 +467,14 @@ impl DeclarationTransformer {
         combined_statements.set_loc(statements.loc()); // setTextRange
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
-                let export_equals = {
-                    node.symbol()
-                        .exports()
-                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
-                };
+                let export_equals = node
+                    .symbol()
+                    .exports()
+                    .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
                 if export_equals.is_some() {
-                    let declarations = bound_symbol_declarations(export_equals);
+                    let declarations = export_equals.declarations();
                     if declarations.len() > 1 {
-                        for node in declarations {
+                        for &node in declarations.iter() {
                             self.state.borrow_mut().add_diagnostic(create_diagnostic_for_node(
                                 node,
                                 diag::Multiple_module_exports_assignments_cannot_be_serialized_for_declaration_emit,
@@ -511,8 +506,6 @@ impl DeclarationTransformer {
         let lib_reference_directives = self.get_lib_references();
         let type_reference_directives = self.get_type_references();
         let referenced_files = self.get_referenced_files(&output_file_path);
-        // PORT: the result is always a new factory SourceFile (the statement
-        // list above is always new), so the Go field writes go to its slot.
         update_source_file_info(result, |d| {
             d.lib_reference_directives = lib_reference_directives;
             d.type_reference_directives = type_reference_directives;
@@ -684,26 +677,15 @@ impl DeclarationTransformer {
         &mut self,
         input: Node,
     ) -> (bool, CleanupDiagnosticContext) {
-        self.setup_diagnostic_context_of_kind(input, input.kind())
-    }
-
-    /// `setup_diagnostic_context` of a node of kind `kind`.
-    // PERF: emitast2. The caller has read the kind (`visit_declaration_subtree`).
-    fn setup_diagnostic_context_of_kind(
-        &mut self,
-        input: Node,
-        kind: SyntaxKind,
-    ) -> (bool, CleanupDiagnosticContext) {
-        let can_produce_diagnostic = can_produce_diagnostics_kind(kind);
+        let can_produce_diagnostic = can_produce_diagnostics(input);
         let old_within_object_literal_type = self.suppress_new_diagnostic_contexts;
-        // PERF: pure kind tests; read each kind once. The parent kind is still
-        // read only for a type literal or mapped type, as in Go.
-        let should_enter_suppress_new_diagnostics_context_context =
-            matches!(kind, SyntaxKind::TypeLiteral | SyntaxKind::MappedType)
-                && !matches!(
-                    input.parent().kind(),
-                    SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration
-                );
+        let should_enter_suppress_new_diagnostics_context_context = matches!(
+            input.kind(),
+            SyntaxKind::TypeLiteral | SyntaxKind::MappedType
+        ) && !matches!(
+            input.parent().kind(),
+            SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration
+        );
 
         let old_diag = self
             .state
@@ -731,20 +713,11 @@ impl DeclarationTransformer {
     }
 
     // Go: transformers/declarations/transform.go:568 DeclarationTransformer.visitDeclarationSubtree
-    // PERF: emitast2. `kind` is the kind of `input`, which `visit` has read.
-    // The kind tests below use it: a kind read of a factory node goes to the
-    // synthetic arena each time.
-    fn visit_declaration_subtree(&mut self, input: Node, kind: SyntaxKind) -> Node {
+    fn visit_declaration_subtree(&mut self, input: Node) -> Node {
         if self.should_strip_internal(input) {
             return Node::NIL;
         }
-        // Go `ast.IsDeclaration(input)`.
-        let is_declaration = if kind == SyntaxKind::TypeParameter {
-            input.parent().is_some()
-        } else {
-            is_declaration_node(input)
-        };
-        if is_declaration {
+        if is_declaration(input) {
             if is_declaration_and_not_visible(&self.emit_context, &*self.resolver, input) {
                 return Node::NIL;
             }
@@ -790,15 +763,15 @@ impl DeclarationTransformer {
         }
 
         // Elide implementation signatures from overload sets
-        if is_function_like_kind(kind) && self.resolver.is_implementation_of_overload(input) {
+        if is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
             return Node::NIL;
         }
 
-        if kind == SyntaxKind::SemicolonClassElement {
+        if is_semicolon_class_element(input) {
             return Node::NIL;
         }
 
-        if kind == SyntaxKind::HeritageClause {
+        if is_heritage_clause(input) {
             let types = input.types().nodes();
             if types.len() == 0 || (types.len() == 1 && node_is_missing(types.get(0))) {
                 return Node::NIL;
@@ -806,14 +779,14 @@ impl DeclarationTransformer {
         }
 
         let previous_enclosing_declaration = self.enclosing_declaration;
-        if is_enclosing_declaration_kind(kind) {
+        if is_enclosing_declaration(input) {
             self.enclosing_declaration = input;
         }
 
         let (can_produce_diagnostic, cleanup_diagnostic_context) =
-            self.setup_diagnostic_context_of_kind(input, kind);
+            self.setup_diagnostic_context(input);
 
-        let result = match kind {
+        let result = match input.kind() {
             SyntaxKind::MappedType => self.transform_mapped_type_node(input),
             SyntaxKind::HeritageClause => self.transform_heritage_clause(input),
             SyntaxKind::MethodSignature => self.transform_method_signature_declaration(input),

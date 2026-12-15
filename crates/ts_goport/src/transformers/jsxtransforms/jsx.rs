@@ -522,7 +522,7 @@ impl JsxTransformer {
         let mut children_prop = Node::NIL;
         if children.is_some() && !children.nodes().is_empty() {
             children_prop =
-                self.convert_jsx_children_to_children_prop_assignment(&children.nodes().to_vec());
+                self.convert_jsx_children_to_children_prop_assignment(&children.nodes());
         }
         let mut key_attr = Node::NIL;
         let mut attrs = element.attributes().properties().to_vec();
@@ -675,9 +675,7 @@ impl JsxTransformer {
     fn transform_jsx_spread_attributes_to_props(&mut self, node: Node) -> Vec<Node> {
         let expression = node.expression();
         if is_object_literal_expression(expression) && !has_proto(expression) {
-            let properties = expression.properties().to_vec();
-            let (res, _) = self.with_visitor(|v| v.visit_slice(&properties));
-            return res;
+            return self.with_visitor(|v| v.visit_slice(&expression.properties()).0);
         }
         let e = self.visit(expression);
         vec![self.emit_context.factory().new_spread_assignment(e)]
@@ -763,7 +761,7 @@ impl JsxTransformer {
         let f = ec.factory();
         let mut non_whitespace_children: Vec<Node> = Vec::new();
         if children.is_some() {
-            non_whitespace_children = get_semantic_jsx_children(&children.nodes().to_vec());
+            non_whitespace_children = get_semantic_jsx_children(&children.nodes());
         }
         let is_static_children = non_whitespace_children.len() > 1
             || (non_whitespace_children.len() == 1
@@ -859,8 +857,7 @@ impl JsxTransformer {
     ) -> Node {
         let mut children_props = Node::NIL;
         if children.is_some() && !children.nodes().is_empty() {
-            let result =
-                self.convert_jsx_children_to_children_prop_object(&children.nodes().to_vec());
+            let result = self.convert_jsx_children_to_children_prop_object(&children.nodes());
             if result.is_some() {
                 children_props = result;
             }
@@ -998,7 +995,7 @@ impl JsxTransformer {
         location: TextRange,
     ) -> Node {
         let tag_name = self.get_tag_name(element);
-        let attrs = element.attributes().properties().to_vec();
+        let attrs = element.attributes().properties();
         let object_properties = if !attrs.is_empty() {
             self.transform_jsx_attributes_to_object_props(&attrs, Node::NIL)
         } else {

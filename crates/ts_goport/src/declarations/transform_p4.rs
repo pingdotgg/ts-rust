@@ -54,6 +54,13 @@ fn with_tx_visitor<R>(
     f(&mut v)
 }
 
+/// Go `tx.Visitor().VisitSlice(nodes)`.
+fn root_visit_slice(tx: &mut DeclarationTransformer, nodes: &[Node]) -> Vec<Node> {
+    with_tx_visitor(tx, DeclarationTransformer::visit, |v| {
+        v.visit_slice(nodes).0
+    })
+}
+
 /// Go `tx.tracker` passed to a resolver call.
 fn emit_tracker(tx: &DeclarationTransformer) -> EmitSymbolTracker {
     let tracker: Rc<dyn SymbolTracker> = tx.tracker.clone();
@@ -209,33 +216,21 @@ impl DeclarationTransformer {
             return Node::NIL;
         }
 
-        let mut input_nodes: Vec<Node> = input.declaration_list().declarations().nodes().to_vec();
+        let mut input_nodes = input.declaration_list().declarations().nodes().to_vec();
         let mut extra_imports: Vec<Node> = Vec::new();
         let current_source_file = self.state.borrow().current_source_file;
         if source_file(current_source_file)
             .common_js_module_indicator()
             .is_some()
         {
-            let mut normal_declarations: Vec<Node> = Vec::new();
-            let mut imports: Vec<Node> = Vec::new();
-            for &n in &input_nodes {
-                if is_variable_declaration_initialized_to_require(n) {
-                    imports.push(n);
-                } else {
-                    normal_declarations.push(n);
-                }
-            }
+            let (imports, normal_declarations): (Vec<Node>, Vec<Node>) = input_nodes
+                .into_iter()
+                .partition(|&n| is_variable_declaration_initialized_to_require(n));
             input_nodes = normal_declarations;
-            extra_imports = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
-                v.visit_slice_changed(imports.iter().copied())
-            })
-            .unwrap_or(imports);
+            extra_imports = root_visit_slice(self, &imports);
         }
 
-        let nodes = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
-            v.visit_slice_changed(input_nodes.iter().copied())
-        })
-        .unwrap_or(input_nodes);
+        let nodes = root_visit_slice(self, &input_nodes);
         if nodes.is_empty() {
             if !extra_imports.is_empty() {
                 return self.emit_context.factory().new_syntax_list(&extra_imports);
@@ -345,11 +340,10 @@ impl DeclarationTransformer {
             if mods.is_nil() {
                 return mods;
             }
-            let mod_nodes = mods.nodes().to_vec();
-            if can_reuse_modifier_nodes(&mod_nodes) {
-                let filtered: Vec<Node> =
-                    mod_nodes.into_iter().filter(|&m| is_modifier(m)).collect();
-                return f.new_modifier_list(&filtered);
+            if can_reuse_modifier_nodes(&mods.nodes()) {
+                let modifiers: Vec<Node> =
+                    mods.nodes().iter().filter(|&m| is_modifier(m)).collect();
+                return f.new_modifier_list(&modifiers);
             }
         }
         let result = create_modifiers_from_modifier_flags(new_flags, &mut |k| f.new_modifier(k));
@@ -985,10 +979,7 @@ impl DeclarationTransformer {
         set_node_parent(synthesized_namespace, self.enclosing_declaration);
         synthesized_namespace.set_symbol(host);
         // Go: containerData.Locals = make(ast.SymbolTable, 0); Locals[localName.Text()] = symbol
-        let locals = self
-            .resolver
-            .make_symbol_table(&[(local_name.text(), symbol)]);
-        synthesized_namespace.set_locals(locals);
+        synthesized_namespace.set_locals(f.new_symbol_table(local_name.text(), symbol));
 
         let old_enclosing = self.enclosing_declaration;
         self.enclosing_declaration = synthesized_namespace;
@@ -1153,20 +1144,10 @@ impl DeclarationTransformer {
             return;
         }
 
-        // PORT: Go `p.ValueDeclaration` goes through the resolver, which
-        // holds the checker arena (see `report_expando_function_errors`).
-        let resolver = self.resolver.clone();
-        SymbolTrackerSharedState::report_expando_function_errors(
-            &self.state,
-            declaration,
-            &mut |n| {
-                let props = resolver.get_properties_of_container_function(n);
-                props
-                    .into_iter()
-                    .map(|p| resolver.symbol_value_declaration(p))
-                    .collect()
-            },
-        );
+        SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+            self.resolver
+                .get_properties_of_container_function(declaration)
+        });
 
         if default_export {
             if is_source_file(declaration.parent()) {

@@ -83,7 +83,7 @@ impl UsingDeclarationTransformer {
         let ec = self.ec();
         let f = ec.factory();
         let visited;
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let using_kind = get_using_kind_of_statements(&node_statements);
         if using_kind != UsingKind::None {
             // Imports and exports must stay at the top level. This means we must hoist all imports, exports, and
@@ -226,7 +226,7 @@ impl UsingDeclarationTransformer {
 
     // Go: transformers/estransforms/using.go:192 usingDeclarationTransformer.visitBlock
     fn visit_block(&mut self, node: Node) -> Node {
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let using_kind = get_using_kind_of_statements(&node_statements);
         if using_kind != UsingKind::None {
             let ec = self.ec();

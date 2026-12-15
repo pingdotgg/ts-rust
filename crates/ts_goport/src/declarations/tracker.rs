@@ -49,13 +49,8 @@ impl SymbolTrackerImpl {
             return; // Nested error on a declaration in another file - ignore, will be reemitted if file is in the output file set
         }
         if self.resolver.is_expando_function_declaration_unsafe(node) {
-            let resolver = self.resolver.clone();
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, node, &mut |n| {
-                let props = resolver.get_properties_of_container_function(n);
-                props
-                    .into_iter()
-                    .map(|p| resolver.symbol_value_declaration(p))
-                    .collect()
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+                self.resolver.get_properties_of_container_function(node)
             });
         }
         if !self.is_child_of_bound_expando(None, node) {
@@ -293,11 +288,9 @@ impl SymbolTracker for SymbolTrackerImpl {
             .is_expando_function_declaration_unsafe_worker(c, node)
         {
             // within a node builder call that should already lock the checker, use the unsafe call
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, node, &mut |n| {
-                let props = c
-                    .get_emit_resolver()
-                    .get_properties_of_container_function_worker(c, n);
-                props.into_iter().map(|p| p.value_declaration()).collect()
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+                c.get_emit_resolver()
+                    .get_properties_of_container_function_worker(c, node)
             });
         }
         if !self.is_child_of_bound_expando(Some(&mut *c), node) {
@@ -468,23 +461,20 @@ impl SymbolTrackerSharedState {
     }
 
     // Go: transformers/declarations/transform.go:116 NewDeclarationTransformer.func1 (reportExpandoFunctionErrors)
-    // PORT: Go calls `resolver.GetPropertiesOfContainerFunction(node)` (not
-    // locked) and reads `p.ValueDeclaration` of each result. The symbols live
-    // in the checker arena, and the tracker path already holds the checker,
-    // so the caller supplies `prop_value_declarations`, which returns
-    // `p.ValueDeclaration` for each property in order.
+    // PORT: `properties` is Go `resolver.GetPropertiesOfContainerFunction(node)`
+    // (not locked): a caller in the node builder has the checker borrowed, so
+    // it asks that checker.
     pub(crate) fn report_expando_function_errors(
-        state: &Rc<RefCell<SymbolTrackerSharedState>>,
-        node: Node,
-        prop_value_declarations: &mut dyn FnMut(Node) -> Vec<Node>,
+        state: &RefCell<SymbolTrackerSharedState>,
+        properties: impl FnOnce() -> Vec<SymbolId>,
     ) {
         let isolated_declarations = state.borrow().isolated_declarations;
         if !isolated_declarations {
             return;
         }
-        for p_value_declaration in prop_value_declarations(node) {
-            if is_expando_property_declaration(p_value_declaration) {
-                let mut error_target = p_value_declaration;
+        for p in properties() {
+            if is_expando_property_declaration(p.value_declaration()) {
+                let mut error_target = p.value_declaration();
                 if is_binary_expression(error_target) {
                     error_target = error_target.left();
                 }

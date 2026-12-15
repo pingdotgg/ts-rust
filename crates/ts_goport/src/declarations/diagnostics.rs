@@ -101,8 +101,6 @@ fn select_diagnostic_based_on_module_name_no_name_check(
 }
 
 // Go: transformers/declarations/diagnostics.go:81 createGetSymbolAccessibilityDiagnosticForNodeName
-// PERF: the Go `ast.Is*` tests are pure kind compares, so one match on the kind
-// picks the same branch.
 pub fn create_get_symbol_accessibility_diagnostic_for_node_name(
     node: Node,
 ) -> GetSymbolAccessibilityDiagnostic {
@@ -174,9 +172,6 @@ fn get_method_name_visibility_diagnostic_message(
 }
 
 // Go: transformers/declarations/diagnostics.go:139 createGetSymbolAccessibilityDiagnosticForNode
-// PERF: Go chains up to 23 `ast.Is*` tests. Each one is a pure kind compare
-// and the branches test disjoint kinds, so one match on the kind picks the same
-// branch. The arms keep the Go order.
 pub fn create_get_symbol_accessibility_diagnostic_for_node(
     node: Node,
 ) -> GetSymbolAccessibilityDiagnostic {
@@ -670,8 +665,8 @@ fn add_parent_declaration_related_info(node: Node, diag: &mut Diagnostic) {
 
 // Go: transformers/declarations/diagnostics.go:586 createAccessorTypeError
 fn create_accessor_type_error(node: Node) -> Diagnostic {
-    let declarations = bound_symbol_declarations(node.symbol());
-    let all_declarations = get_all_accessor_declarations_for_declaration(node, &declarations);
+    let all_declarations =
+        get_all_accessor_declarations_for_declaration(node, &node.symbol().declarations());
     let get_accessor = all_declarations.get_accessor;
     let set_accessor = all_declarations.set_accessor;
     let mut target_node = node;
@@ -702,11 +697,6 @@ fn create_accessor_type_error(node: Node) -> Diagnostic {
         )));
     }
     diag
-}
-
-/// The declarations of a binder symbol. Go reads `symbol.Declarations`.
-pub(crate) fn bound_symbol_declarations(symbol: SymbolId) -> Vec<Node> {
-    symbol.declarations().to_vec()
 }
 
 // Go: transformers/declarations/diagnostics.go:604 createObjectLiteralError

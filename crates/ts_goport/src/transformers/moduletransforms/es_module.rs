@@ -109,7 +109,7 @@ impl ESModuleTransformer {
             );
         if external_helpers_import_declaration.is_some() || self.import_require_statements.is_some()
         {
-            let result_statements = result.statements().to_vec();
+            let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
             let mut statements: Vec<Node> = prologue.to_vec();
@@ -333,7 +333,7 @@ impl ESModuleTransformer {
 
     // Go: transformers/moduletransforms/esmodule.go:261 ESModuleTransformer.visitImportOrRequireCall
     fn visit_import_or_require_call(&mut self, node: Node) -> Node {
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if args.is_empty() {
             return self.with_visitor(|v| v.visit_each_child(node));
         }
