@@ -714,6 +714,7 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
+                self.reach_limit();
                 return Ternary::MAYBE;
             }
             let maybe_start = rb.maybe_keys.len() as i32;
@@ -730,6 +731,9 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
+                } else {
+                    rb.expanding_flags |=
+                        self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -743,6 +747,9 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
+                } else {
+                    rb.expanding_flags |=
+                        self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
                 }
             }
             if report_errors && !self.order_signs.nested_error && crate::fast_mode::shares_files() {
@@ -756,7 +763,7 @@ impl Checker {
         // Go `defer tr.Push(...)()` in the else branch: the event ends when
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        let result = if expanding_flags == ExpandingFlags::BOTH {
+        let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
                     let rb = r.borrow();
@@ -815,6 +822,10 @@ impl Checker {
             // we leave them on the stack such that when we hit depth zero
             // above, we can report all of them as successful.
         } else {
+            // With other first creators Go says `Maybe` here and does not compare.
+            if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
+                self.first_decides();
+            }
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let mut rb = r.borrow_mut();

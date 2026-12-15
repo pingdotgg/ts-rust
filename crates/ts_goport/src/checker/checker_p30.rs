@@ -1073,6 +1073,7 @@ impl Checker {
             return self.get_next_base_constraint(indexed, stack);
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
             if self.conditional_constraint_depth >= 100 {
+                self.reach_limit();
                 return TypeId::NIL;
             }
             self.conditional_constraint_depth += 1;

@@ -830,7 +830,7 @@ impl Checker {
                 let type_parameters = t.type_parameters();
                 t.set_resolved_type_arguments(self.list(&type_parameters));
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-                self.instantiations.insert(key, t);
+                self.instantiations.insert(key, t.into());
                 t.set_target(t);
             }
         }

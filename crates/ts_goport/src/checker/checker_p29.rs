@@ -1074,9 +1074,7 @@ impl Checker {
                     vec![("size", size.into())],
                 );
             }
-            let current_node = self.current_node;
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Expression_produces_a_union_type_that_is_too_complex_to_represent,
                 args![],
             );

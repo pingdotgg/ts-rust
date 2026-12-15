@@ -3,11 +3,25 @@
 //! type construction and reduction.
 
 use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
+use crate::checker::shared_rules::Instantiation;
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::hash::Hasher;
+
+/// The object flags of a union with the `includes` of `add_types_to_union`.
+fn union_object_flags(includes: TypeFlags) -> ObjectFlags {
+    (if includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
+        ObjectFlags::NONE
+    } else {
+        ObjectFlags::PRIMITIVE_UNION
+    }) | (if includes.intersects(TypeFlags::INTERSECTION) {
+        ObjectFlags::CONTAINS_INTERSECTIONS
+    } else {
+        ObjectFlags::NONE
+    })
+}
 
 impl Checker {
     // Go: checker/checker.go:25626 newUniqueESSymbolType
@@ -131,8 +145,15 @@ impl Checker {
         object_flags: ObjectFlags,
     ) -> TypeId {
         let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
-        if let Some(&t) = self.instantiations.get(&id) {
-            return t;
+        let mut object_flags = object_flags;
+        if self.shared_rules.creators && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE) {
+            object_flags |= ObjectFlags::NOT_FROM_TYPE_NODE;
+        }
+        if let Some(&Instantiation { result, .. }) = self.instantiations.get(&id) {
+            if self.shared_rules.creators && !result.object_flags().contains(object_flags) {
+                result.set_object_flags(result.object_flags() | object_flags);
+            }
+            return result;
         }
         let propagating = self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE);
         let t = self.new_object_type(
@@ -141,7 +162,7 @@ impl Checker {
         );
         t.set_target(target);
         t.set_resolved_type_arguments(self.list(type_arguments));
-        self.instantiations.insert(id, t);
+        self.instantiations.insert(id, t.into());
         t
     }
 
@@ -1222,16 +1243,7 @@ impl Checker {
                 origin = self.new_union_type(ObjectFlags::NONE, &reduced_types);
             }
         }
-        let object_flags = (if includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
-            ObjectFlags::NONE
-        } else {
-            ObjectFlags::PRIMITIVE_UNION
-        }) | (if includes.intersects(TypeFlags::INTERSECTION) {
-            ObjectFlags::CONTAINS_INTERSECTIONS
-        } else {
-            ObjectFlags::NONE
-        });
-        self.get_union_type_from_sorted_list(&type_set, object_flags, alias, origin)
+        self.get_union_type_from_sorted_list(&type_set, union_object_flags(includes), alias, origin)
     }
 
     // This function assumes the constituent type list is sorted and deduplicated.
@@ -1253,7 +1265,18 @@ impl Checker {
         let mut t = self.union_types.get(&key).copied().unwrap_or_default();
         if t.is_nil() {
             let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
-            t = self.new_union_type(precomputed_object_flags | propagating, types);
+            // The includes of the first creator can hold a type that it removed
+            // from the list. Then Go misses these flags (checker.go:26331).
+            let object_flags = if self.shared_rules.creators {
+                let mut includes = TypeFlags::NONE;
+                for &t in types {
+                    includes |= self.includes_of_union_member(t);
+                }
+                union_object_flags(includes)
+            } else {
+                precomputed_object_flags
+            };
+            t = self.new_union_type(object_flags | propagating, types);
             t.as_union_type().set_origin(origin);
             t.set_alias(alias);
             if types.len() == 2
@@ -1629,8 +1652,7 @@ impl Checker {
                                         vec![("estimatedCount", estimated_count.into())],
                                     );
                                 }
-                                let node = self.current_node;
-                                self.error(node, diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
+                                self.error_at_current_node(diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
                                 return false;
                             }
                         }

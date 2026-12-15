@@ -1535,10 +1535,9 @@ impl Checker {
                 kind: CachedTypeKind::SYNTHETIC_TYPE,
                 type_id: t,
             };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            let cached = self.cached_types.get(&key).copied().unwrap_or_default();
+            if cached.is_some() && !self.shared_rules.creators {
+                return cached;
             }
             let file = original_symbol
                 .declarations()
@@ -1552,6 +1551,15 @@ impl Checker {
                 false, /*dontResolveAlias*/
                 module_specifier,
             );
+            if self.shared_rules.creators {
+                self.ask_import_default(t, has_synthetic_default, module_specifier);
+                if !has_synthetic_default {
+                    return t;
+                }
+                if cached.is_some() {
+                    return cached;
+                }
+            }
             let synthetic_type;
             if has_synthetic_default {
                 let anonymous_symbol =

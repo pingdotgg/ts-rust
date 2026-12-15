@@ -9,6 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
+use crate::checker::shared_rules::{ImportDefault, Instantiation, SharedRules};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -864,6 +865,7 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
     pub order_signs: crate::program::OrderSigns,
+    pub shared_rules: SharedRules,
     /// Fast mode, not in Go: the types whose base constraint depends on a
     /// cut (`OrderSigns::cut_constraint`).
     pub cut_constraints: FxHashSet<TypeId>,
@@ -878,6 +880,10 @@ pub struct Checker {
     pub empty_anonymous_resolves: u32,
     pub instantiation_count: u32,
     pub instantiation_stack: Vec<TypeId>,
+    /// The greatest length of `instantiation_stack` in the instantiation that
+    /// is evaluated now, as if none was known (`SharedRules::limits`). At
+    /// most 100, Go's limit, and always 100 without that rule.
+    pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
@@ -922,6 +928,9 @@ pub struct Checker {
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
     pub subtype_reduction_cache: CacheKeyMap<Vec<TypeId>>,
     pub cached_types: FxHashMap<CachedTypeKey, TypeId>,
+    /// Who asked for the type of `import()`, by the type of the module
+    /// (`SharedRules::creators`).
+    pub import_defaults: FxHashMap<TypeId, ImportDefault>,
     pub cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
     pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
@@ -1271,7 +1280,7 @@ pub struct Checker {
     pub heap: Bump,
     /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
     /// every target, by `instantiation_key`.
-    pub instantiations: CacheKeyMap<TypeId>,
+    pub instantiations: CacheKeyMap<Instantiation>,
     /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
@@ -1352,10 +1361,12 @@ impl Checker {
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
+            shared_rules: SharedRules::from_env(),
             cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
+            deepest_instantiation: 100,
             conditional_constraint_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
@@ -1409,6 +1420,7 @@ impl Checker {
             this_expando_locations: FxHashMap::default(),
             subtype_reduction_cache: CacheKeyMap::default(),
             cached_types: FxHashMap::default(),
+            import_defaults: FxHashMap::default(),
             cached_signatures: FxHashMap::default(),
             undefined_properties: FxHashMap::default(),
             narrowed_types: FxHashMap::default(),
