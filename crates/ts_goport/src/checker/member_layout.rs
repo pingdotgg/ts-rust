@@ -11,9 +11,9 @@
 //! result here is the same, because the resolve keeps what the pin decides
 //! at that moment: which members the type shares with its source, how many
 //! symbols it makes (`Checker::symbol_count`) and their ids, and the members
-//! of each base. A member also gets the flags that its declared symbol has at
-//! that moment. A merge can change these flags later. While that is possible,
-//! the resolve makes the members at once (`MemberLayouts::open`).
+//! of each base. A member also has the flags that its declared symbol has at
+//! that moment. When a merge can still change these flags, the resolve makes
+//! all members (`Checker::merge_can_follow`).
 //!
 //! All reads and writes of the two fields go through this file.
 
@@ -521,7 +521,7 @@ impl Checker {
     /// of Go `instantiateSymbolTable`: which of the declared members does
     /// `instantiateSymbol` give back now? The others are new symbols of the
     /// type, so they count now and take their ids now, and are made when they
-    /// are read.
+    /// are read. `source` is the symbol that has the members.
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
@@ -793,9 +793,10 @@ mod tests {
     }
 
     /// The cases of microsoft/TypeScript#64475, #64915, #65093 and #65529,
-    /// and of the reviews of #64915. The errors are the output of Go at the
-    /// pin, which makes all members in the resolve. Later versions give other
-    /// errors for `inheritedMemberOrder` and `circularDeclaredPropertyAccess`.
+    /// of the reviews of #64915, and of merges after a resolve. The errors are
+    /// the output of Go at the pin, which makes all members in the resolve.
+    /// Later versions give other errors for `inheritedMemberOrder` and
+    /// `circularDeclaredPropertyAccess`.
     #[test]
     fn the_cases_give_the_errors_of_eager_members() {
         let cases = [
@@ -814,6 +815,9 @@ mod tests {
             case!("declaredMemberThroughInterfaces"),
             case!("inheritedMemberOverOther", errors),
             case!("augmentationAfterLayout", errors),
+            case!("mergeAfterResolve", errors),
+            case!("lateBindingAfterResolve", errors),
+            case!("lateBindingOfSharedMembers", errors),
         ];
         for (name, text, errors) in cases {
             // The option lines at the top are not a part of the file, and the
@@ -860,6 +864,24 @@ mod tests {
             }
             assert_eq!(found, expected, "{name}");
         }
+    }
+
+    /// Go shares the data of a declared member with its instances: they have
+    /// the declaration of a merge after the resolve, but not its flags.
+    #[test]
+    fn an_instance_has_the_declaration_of_a_later_merge() {
+        let text = include_str!("../../tests/fixtures/lazy_members/mergeAfterResolve.ts");
+        let mut files = Vec::new();
+        for file in text.split("// @filename: ").skip(1) {
+            let (name, text) = file.split_once('\n').expect("a name and a text");
+            files.push((name, text.to_string()));
+        }
+        files.push(("a.ts", "type T0 = typeof import(\"./foo\").foo;\n".into()));
+        with_diagnostics_of_a(&files, OPTIONS, |c, _, types| {
+            let changed = c.get_property_of_type(types[0], "changed");
+            assert_eq!(changed.declarations().len(), 3);
+            assert!(!changed.flags().intersects(SymbolFlags::OPTIONAL));
+        });
     }
 
     /// Two instantiations share the layout. A lookup makes one member, an

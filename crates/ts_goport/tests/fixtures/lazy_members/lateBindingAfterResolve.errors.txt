@@ -1,0 +1,9 @@
+lateBindingAfterResolve.ts(2,19): error TS2687: All declarations of '[k1]' must have identical modifiers.
+lateBindingAfterResolve.ts(2,19): error TS2717: Subsequent property declarations must have the same type.  Property '[k1]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingAfterResolve.ts(4,19): error TS2687: All declarations of '[N.k2]' must have identical modifiers.
+lateBindingAfterResolve.ts(4,19): error TS2717: Subsequent property declarations must have the same type.  Property '[N.k2]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingAfterResolve.ts(6,19): error TS2687: All declarations of '[k3]' must have identical modifiers.
+lateBindingAfterResolve.ts(6,19): error TS2717: Subsequent property declarations must have the same type.  Property '[k3]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingAfterResolve.ts(11,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G1<string>'.
+lateBindingAfterResolve.ts(12,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G2<string>'.
+lateBindingAfterResolve.ts(13,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G3<string>'.

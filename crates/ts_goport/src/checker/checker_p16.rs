@@ -342,6 +342,7 @@ impl Checker {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
                 if unidirectional {
+                    // `source` stays in use too.
                     self.mark_shared_members(source);
                     self.mark_shared_members(target);
                 }
@@ -652,9 +653,10 @@ impl Checker {
             .flags()
             .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
         {
+            // `source` gave its members to `other` too. Or `target` gave its
+            // members to another symbol before this merge.
             let other = before.filter(|&before| before != target);
             if let Some(other) = other {
-                // `source` gave its members to `other` too.
                 self.mark_shared_members(other);
             }
             if other.is_some() || self.shares_members(target) {
