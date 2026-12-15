@@ -37,18 +37,19 @@
 //!    also after the entry moved to other arrays.
 //!
 //! The arrays are objects of the heap, and each access is one atomic
-//! operation. A table writes only to its own memory, which no other object
-//! gets while the table lives. So a wrong handle, a wrong hash or two
+//! operation. A table writes only to its own arrays, which nothing else gets
+//! while the table lives (`arrays`). So a wrong handle, a wrong hash or two
 //! threads in a private table give wrong answers, but no undefined behavior.
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
-use crate::heap::{self, Bump, NIL, after, raw, units};
+use crate::arrays::Arrays;
+use crate::heap::{NIL, after, raw, units};
 use crate::list::Word;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicI32, AtomicU64};
 use std::sync::{Mutex, PoisonError};
 
 /// log2 of the shards. A thread that inserts into a shard waits while another
@@ -163,65 +164,26 @@ fn is_end<const WIDE: bool>(at: u32) -> bool {
 ///
 /// A private table has one array, which all shards show to the reads. So it
 /// seldom gets a larger one, and a small table is small.
-// PERF: inserts write `used`, so it is not in the cache lines of `arrays`,
+// PERF: inserts write `room`, so it is not in the cache lines of `arrays`,
 // which each read needs.
 #[repr(C, align(64))]
 struct Shards {
     /// An `Array` for each shard.
     arrays: [AtomicU64; SHARDS],
-    /// The entries of each shard, about (`count`).
-    used: [AtomicU32; SHARDS],
+    /// How many entries each shard takes until its array is 3/4 full, about
+    /// (`count`).
+    room: [AtomicI32; SHARDS],
     shared: bool,
-    memory: Mutex<Memory>,
-}
-
-/// The memory of all arrays of a table.
-struct Memory {
-    heap: Bump,
-    /// What is left of the last block.
-    next: u32,
-    end: u32,
-}
-
-/// An array of this many bytes is a part of a block, and a private table
-/// gives its memory back when the array is old.
-const LARGE: usize = 64 << 10;
-/// The heap takes address space for a large object in steps of 2 MiB, so a
-/// block is all of such a step. Its unused pages need no memory.
-const BLOCK: usize = 2 << 20;
-
-impl Memory {
-    /// Zeros, at a multiple of 16 bytes: no slot is in two cache lines.
-    fn take(&mut self, bytes: usize) -> u32 {
-        const ALIGN: u32 = units(16);
-        let bytes = bytes.next_multiple_of(16);
-        if bytes < LARGE {
-            return self.heap.alloc_bytes(bytes + 8).next_multiple_of(ALIGN);
-        }
-        if self.end - self.next < units(bytes) {
-            // The heap puts a header of 8 bytes before it.
-            let block = (bytes + 16).next_multiple_of(BLOCK) - 8;
-            let start = self.heap.alloc_bytes(block);
-            self.next = start.next_multiple_of(ALIGN);
-            self.end = start + units(block);
-        }
-        let slots = self.next;
-        self.next += units(bytes);
-        slots
-    }
+    memory: Mutex<Arrays>,
 }
 
 impl Shards {
     const fn new(shared: bool) -> Self {
         Self {
             arrays: [const { AtomicU64::new(NO_ARRAY.0) }; SHARDS],
-            used: [const { AtomicU32::new(0) }; SHARDS],
+            room: [const { AtomicI32::new(0) }; SHARDS],
             shared,
-            memory: Mutex::new(Memory {
-                heap: Bump::new(),
-                next: 0,
-                end: 0,
-            }),
+            memory: Mutex::new(Arrays::new()),
         }
     }
 
@@ -255,27 +217,54 @@ impl Shards {
         old
     }
 
+    /// The slot for an entry that a private table does not have. `None`: it
+    /// can have the entry (`other` is false for that one and for an empty
+    /// slot), it needs a larger array, or it is not private.
+    // PERF: this is all that most inserts of a private table do. It calls
+    // nothing, so they need no stack frame.
+    #[inline(always)]
+    fn new_slot<const WIDE: bool>(&self, m: u32, other: impl Fn(u64) -> bool) -> Option<u32> {
+        let array = self.array_of(0);
+        // By mistake another thread can make the first array now, and `room`
+        // is then the one of that array. No write may go to the nil page.
+        if self.shared || array.slots() == NIL {
+            return None;
+        }
+        let mut at = array.home_slot::<WIDE>(m);
+        let mut word = raw::load64(at, 0);
+        while other(word) {
+            at = slot::<WIDE>(at, 1);
+            word = raw::load64(at, 0);
+        }
+        let room = self.room[0].load(Relaxed);
+        // The end slot of a `PairMap` has only a cell.
+        if word != 0 || room <= 0 || WIDE && raw::load64(at, 8) != 0 {
+            return None;
+        }
+        self.room[0].store(room - 1, Relaxed);
+        Some(at)
+    }
+
     /// Counts the new entry in slot `at` of `array`, and makes a larger array
-    /// when this one is 3/4 full.
+    /// when this one had no room for it.
     #[inline(always)]
     fn count<const WIDE: bool>(&self, s: usize, array: Array, at: u32) {
-        let limit = (3 << 30) >> array.shift();
-        let used = if self.shared {
+        let room = if self.shared {
             // PERF: from 1024 home slots on, only the entries in each 16th
             // slot count, for 16 each. So the threads do not wait for each
             // other at the counter.
-            let step = if limit < 768 { 1 } else { 16 };
+            let step = if array.homes() < 1024 { 1 } else { 16 };
             let i = (at - array.slots()) / units(width::<WIDE>());
             if !i.is_multiple_of(step) {
                 return;
             }
-            self.used[s].fetch_add(step, Relaxed) + step
+            self.room[s].fetch_sub(step.cast_signed(), Relaxed)
         } else {
-            let used = self.used[s].load(Relaxed) + 1;
-            self.used[s].store(used, Relaxed);
-            used
+            let room = self.room[s].load(Relaxed);
+            self.room[s].store(room - 1, Relaxed);
+            room
         };
-        if used > limit {
+        if room <= 0 {
             self.grow::<WIDE>(s, array);
         }
     }
@@ -321,8 +310,9 @@ impl Shards {
                 end += 1;
             }
             tail = end - homes;
-            if self.used[s].load(Relaxed) >= homes / 2 {
-                homes *= 2;
+            if self.room[s].load(Relaxed) <= (homes / 4).cast_signed() {
+                // PERF: most tables are small, so they skip some sizes.
+                homes *= if homes < 256 && !self.shared { 4 } else { 2 };
             } else {
                 // Few entries, but one run of them is at the end: the hashes
                 // are equal or weak. More home slots would not help.
@@ -340,10 +330,8 @@ impl Shards {
         for array in &self.arrays {
             array.store(new.0, Release);
         }
-        let bytes = end as usize * width::<WIDE>();
-        if bytes >= LARGE {
-            heap::discard(old, bytes);
-        }
+        // Not the end slot: a search in the old array must still end there.
+        Arrays::retire(old, end as usize * width::<WIDE>());
         true
     }
 
@@ -352,11 +340,12 @@ impl Shards {
     ///
     /// They have room. Each entry has a slot of its own that is not before
     /// its home, so the homes from `k` on have at most `end - k` entries. The
-    /// new homes are the old ones, or two for each old one, and the tail is
+    /// new homes are the old ones, or 2 or 4 for each old one, and the tail is
     /// not shorter. So also in `new` these entries end before the `END` slot.
     fn copy<const WIDE: bool>(&self, s: usize, old: u32, end: u32, new: Array) {
         let shared = self.shared;
-        let mut used = 0;
+        // Miri has arrays with 2 home slots: both count.
+        let mut room = (new.homes() - new.homes() / 4).cast_signed();
         let mut from = old;
         while from != slot::<WIDE>(old, end as usize) {
             let at = from;
@@ -384,18 +373,17 @@ impl Shards {
             if WIDE {
                 raw::store64(to, 8, cell);
             }
-            used += 1;
+            room -= 1;
         }
-        self.used[s].store(used, Relaxed);
+        self.room[s].store(room, Relaxed);
     }
 
     /// An array of `n` empty slots and the end slot.
     fn allocate<const WIDE: bool>(&self, n: u32) -> u32 {
         let bytes = (n as usize + 1) * width::<WIDE>();
-        let slots = self.memory().take(bytes);
-        if bytes >= LARGE {
-            heap::fill(slots, bytes);
-        }
+        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        let slots = memory.take(bytes);
+        drop(memory);
         let end = slot::<WIDE>(slots, n as usize);
         if WIDE {
             raw::store64(end, 8, CELL_END);
@@ -403,10 +391,6 @@ impl Shards {
             raw::store64(end, 0, END);
         }
         slots
-    }
-
-    fn memory(&self) -> std::sync::MutexGuard<'_, Memory> {
-        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -528,6 +512,23 @@ impl Shards {
     fn insert(&self, hash: u32, same: &mut dyn FnMut(u32) -> bool, candidate: u32) -> u32 {
         assert!(candidate != NIL, "a set entry is nil");
         let m = mix(hash);
+        let other = |entry: u64| entry as u32 != NIL && (entry >> 32) as u32 != hash;
+        if let Some(at) = self.new_slot::<false>(m, other) {
+            raw::store64_release(at, 0, u64::from(hash) << 32 | u64::from(candidate));
+            return candidate;
+        }
+        self.insert_slowly(m, hash, same, candidate)
+    }
+
+    /// `insert` in all other cases.
+    #[inline(never)]
+    fn insert_slowly(
+        &self,
+        m: u32,
+        hash: u32,
+        same: &mut dyn FnMut(u32) -> bool,
+        candidate: u32,
+    ) -> u32 {
         let s = self.shard(m);
         'array: loop {
             let array = self.array_of(s);
@@ -666,6 +667,17 @@ impl Shards {
     fn write(&self, key: u64, value: u32, rule: Rule) -> u32 {
         assert!(key != 0, "a map key is nil");
         let m = mix_pair(key);
+        if let Some(at) = self.new_slot::<true>(m, |other| other != 0 && other != key) {
+            raw::store64(at, 0, key);
+            raw::store64_release(at, 8, PRESENT | u64::from(value));
+            return value;
+        }
+        self.write_slowly(m, key, value, rule)
+    }
+
+    /// `write` in all other cases.
+    #[inline(never)]
+    fn write_slowly(&self, m: u32, key: u64, value: u32, rule: Rule) -> u32 {
         let s = self.shard(m);
         loop {
             let array = self.array_of(s);
@@ -724,8 +736,24 @@ impl Shards {
 mod tests {
     use super::*;
 
+    /// The entries before the end slot of each array.
+    fn entries<const WIDE: bool>(shards: &Shards) -> usize {
+        let mut arrays: Vec<u32> = (0..SHARDS).map(|s| shards.array_of(s).slots()).collect();
+        // A private table has one array.
+        arrays.dedup();
+        arrays.retain(|&slots| slots != NIL);
+        let count = |slots| {
+            (0..)
+                .map(|i| slot::<WIDE>(slots, i))
+                .take_while(|&at| !is_end::<WIDE>(at))
+                .filter(|&at| raw::load64(at, 0) as u32 != NIL)
+                .count()
+        };
+        arrays.into_iter().map(count).sum()
+    }
+
     /// Keys with a home near the end of an array fill its tail up to the end
-    /// slot, long before the array is 3/4 full.
+    /// slot, long before the array is 3/4 full. No entry takes the end slot.
     #[test]
     fn many_keys_at_the_end_of_an_array() {
         let n = if cfg!(miri) { 24 } else { 1000 };
@@ -740,11 +768,15 @@ mod tests {
             (3, PairMap::shared(), HandleSet::shared()),
         ] {
             let fill = || {
-                for (&key, &hash) in keys.iter().zip(&hashes) {
+                for (i, (&key, &hash)) in keys.iter().zip(&hashes).enumerate() {
                     let value = key as u32 | 1;
                     assert_eq!(map.insert(key, value), value);
                     assert_eq!(set.insert(hash, |other| other == value, value), value);
                     assert_eq!(map.get(key), Some(value));
+                    if threads == 1 {
+                        assert_eq!(entries::<true>(&map.shards), i + 1);
+                        assert_eq!(entries::<false>(&set.shards), i + 1);
+                    }
                 }
             };
             std::thread::scope(|scope| {
@@ -757,6 +789,8 @@ mod tests {
                 assert_eq!(map.get(key), Some(value));
                 assert_eq!(set.find(hash, |other| other == value), value);
             }
+            assert_eq!(entries::<true>(&map.shards), n);
+            assert_eq!(entries::<false>(&set.shards), n);
         }
     }
 }

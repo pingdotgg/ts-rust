@@ -1,17 +1,19 @@
 //! Times the tables of `shared` and `record` against the maps of `map`.
 //!
-//! `shared_bench one [entries]...`: one thread, nanoseconds for each call.
+//! `shared_bench one [entries]...`: one thread, nanoseconds for each call. The
+//! inserts are for tables that are made, filled and dropped one by one.
+//! `shared_bench new [entries]...`: the same inserts in a process of its own
+//! that keeps all tables, and the memory of an entry.
 //! `shared_bench threads [entries]...`: 16 threads, 95% finds, 5% inserts.
 //! `shared_bench facts`: one thread, facts of objects and groups of them.
 //! `shared_bench perf <table> <hit|miss|insert> <entries>`: one measurement.
 //! It turns the counters of `perf stat --control` on and off through the
 //! fifos in `PERF_CTL` and `PERF_ACK`.
-//! `shared_bench memory <entries>`: the bytes of each table.
 
 #![allow(clippy::pedantic)]
 
 use goport_cell::fact::{Fact, commit};
-use goport_cell::heap::{Bump, live_bytes};
+use goport_cell::heap::Bump;
 use goport_cell::map::{self, HMap, HashIndex, hash_words};
 use goport_cell::record::RecordTable;
 use goport_cell::shared::{HandleSet, PairMap, pair};
@@ -146,7 +148,7 @@ macro_rules! tables {
         const NAMES: &[&str] = &[$(stringify!($name)),*];
         fn run(name: &str, bench: &mut Bench, operation: &str) {
             match name {
-                $(stringify!($name) => bench.run(name, operation, || $name($new)),)*
+                $(stringify!($name) => bench.run(operation, || $name($new)),)*
                 _ => panic!("no table {name}: {NAMES:?}"),
             }
         }
@@ -202,6 +204,10 @@ tables! {
 struct Random(u64);
 
 impl Random {
+    fn new() -> Self {
+        Self(0x9E37_79B9_7F4A_7C15)
+    }
+
     #[inline(always)]
     fn below(&mut self, n: u32) -> u32 {
         self.0 ^= self.0 << 13;
@@ -212,8 +218,7 @@ impl Random {
 }
 
 /// Two sets of `n` keys, each in a random order.
-fn keys(n: u32) -> [Vec<Key>; 2] {
-    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+fn keys(n: u32, random: &mut Random) -> [Vec<Key>; 2] {
     let mut handle = 5000;
     let mut all: Vec<Key> = (1..=n * 2)
         .map(|number| {
@@ -255,86 +260,101 @@ fn counters(command: &str) {
 }
 
 struct Bench {
-    /// The objects, in the order of the inserts.
+    /// The entries of a table.
+    n: usize,
+    /// The objects of many tables, in the order of the inserts. No table is
+    /// like another one, or the processor learns the way through it.
     things: Vec<(Key, Thing)>,
+    /// Keys of the first table, and keys that it does not have.
     hits: Vec<Key>,
     misses: Vec<Key>,
-    /// Calls for each measurement, at least.
-    calls: usize,
-    result: Vec<(String, f64)>,
+    result: Vec<f64>,
 }
 
 impl Bench {
     fn new(heap: &Bump, n: u32) -> Self {
-        let [mut hits, misses] = keys(n);
-        let things = hits.iter().map(|&key| (key, make(heap, key))).collect();
-        hits.reverse();
+        let mut random = Random::new();
+        let (mut things, mut misses) = (Vec::new(), Vec::new());
+        for _ in 0..1_000_000u32.div_ceil(n) {
+            let [first, second] = keys(n, &mut random);
+            things.extend(first.iter().map(|&key| (key, make(heap, key))));
+            if misses.is_empty() {
+                misses = second;
+            }
+        }
+        let calls = 0..n.max(100_000);
+        let mut some = |all: &dyn Fn(u32) -> Key| -> Vec<Key> {
+            calls.clone().map(|_| all(random.below(n))).collect()
+        };
         Self {
+            n: n as usize,
+            hits: some(&|i| things[i as usize].0),
+            misses: some(&|i| misses[i as usize]),
             things,
-            hits,
-            misses,
-            calls: 5_000_000,
             result: Vec::new(),
         }
     }
 
     #[inline(never)]
-    fn run<T: Table>(&mut self, name: &str, operation: &str, new: impl Fn() -> T) {
-        let fill = |table: &mut T| {
-            for &(key, thing) in &self.things {
+    fn run<T: Table>(&mut self, operation: &str, new: impl Fn() -> T) {
+        let make = |things: &[(Key, Thing)]| {
+            let mut table = new();
+            for &(key, thing) in things {
                 table.insert(key, thing);
             }
+            table
         };
-        let rounds = self.calls.div_ceil(self.things.len());
+        let tables = || self.things.chunks(self.n);
+        if operation == "new" {
+            let mut all = Vec::with_capacity(tables().len());
+            let before = resident();
+            let start = Instant::now();
+            all.extend(tables().map(make));
+            let nanos = start.elapsed().as_secs_f64() * 1e9;
+            let bytes = (resident() - before) as f64;
+            let entries = self.things.len() as f64;
+            self.result.extend([nanos / entries, bytes / entries]);
+            std::mem::forget(all);
+            return;
+        }
+        let repeats = if std::env::var("PERF_CTL").is_ok() {
+            1
+        } else {
+            5
+        };
         let mut nanos = Vec::new();
         if operation == "insert" {
-            let mut warm = new();
-            fill(&mut warm);
-            drop(warm);
-            let mut tables: Vec<T> = (0..rounds).map(|_| new()).collect();
+            drop(make(&self.things[..self.n]));
             counters("enable");
-            for table in &mut tables {
+            for _ in 0..repeats {
                 let start = Instant::now();
-                fill(table);
-                nanos.push(start.elapsed().as_secs_f64() * 1e9);
+                for things in tables() {
+                    black_box(make(things));
+                }
+                nanos.push(start.elapsed().as_secs_f64() * 1e9 / self.things.len() as f64);
             }
             counters("disable");
-            black_box(&tables);
         } else {
-            let keys = if operation == "hit" {
-                &self.hits
-            } else {
-                &self.misses
-            };
-            let mut table = new();
-            fill(&mut table);
-            let mut found = 0u32;
-            let repeats = if std::env::var("PERF_CTL").is_ok() {
-                1
-            } else {
-                5
-            };
+            let hit = operation == "hit";
+            let keys = if hit { &self.hits } else { &self.misses };
+            let table = make(&self.things[..self.n]);
+            let rounds = 5_000_000usize.div_ceil(keys.len());
+            let mut found = 0;
             counters("enable");
             for _ in 0..repeats {
                 let start = Instant::now();
                 for _ in 0..rounds {
                     for &key in keys {
-                        found += u32::from(table.find(key) != 0);
+                        found += usize::from(table.find(key) != 0);
                     }
                 }
-                nanos.push(start.elapsed().as_secs_f64() * 1e9 / rounds as f64);
+                nanos.push(start.elapsed().as_secs_f64() * 1e9 / (rounds * keys.len()) as f64);
             }
             counters("disable");
-            let want = if operation == "hit" {
-                keys.len() * rounds * repeats
-            } else {
-                0
-            };
-            assert_eq!(found, want as u32);
+            assert_eq!(found, usize::from(hit) * keys.len() * rounds * repeats);
         }
         nanos.sort_by(f64::total_cmp);
-        let middle = nanos[nanos.len() / 2] / self.things.len() as f64;
-        self.result.push((name.to_string(), middle));
+        self.result.push(nanos[nanos.len() / 2]);
     }
 }
 
@@ -350,8 +370,28 @@ fn one_thread(entries: &[u32]) {
             for operation in ["insert", "hit", "miss"] {
                 run(name, &mut bench, operation);
             }
-            let row: Vec<f64> = bench.result.drain(..).map(|(_, nanos)| nanos).collect();
+            let row = std::mem::take(&mut bench.result);
             println!("{name:24}{:8.2}{:8.2}{:8.2}", row[0], row[1], row[2]);
+        }
+    }
+}
+
+/// Each table in a new process, which gets all memory from the system. The
+/// fastest of 5.
+fn new_process(entries: &[u32]) {
+    let program = std::env::current_exe().unwrap();
+    for &n in entries {
+        println!("{n} entries: ns for an insert, bytes for an entry");
+        for name in NAMES {
+            let one = |_| -> (f64, f64) {
+                let mut child = std::process::Command::new(&program);
+                let output = child.args(["perf", name, "new", &n.to_string()]).output();
+                let text = String::from_utf8(output.unwrap().stdout).unwrap();
+                let (nanos, bytes) = text.trim().split_once(' ').unwrap();
+                (nanos.parse().unwrap(), bytes.parse().unwrap())
+            };
+            let (nanos, bytes) = (0..5).map(one).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            println!("{name:24}{nanos:8.2}{bytes:8.1}");
         }
     }
 }
@@ -368,7 +408,7 @@ fn mixed<T: Sync>(
     const CALLS: usize = 4_000_000;
     const NEW: usize = CALLS / 20 * THREADS / 2;
     let heap = Bump::new();
-    let [old, new] = keys(n.max(NEW as u32));
+    let [old, new] = keys(n.max(NEW as u32), &mut Random::new());
     let old = &old[..n as usize];
     for &key in old {
         insert(table, key, make(&heap, key));
@@ -475,7 +515,7 @@ fn threads(entries: &[u32]) {
                 .map(|t| {
                     let start = &start;
                     scope.spawn(move || {
-                        let [old, new] = keys(n.max(200_000));
+                        let [old, new] = keys(n.max(200_000), &mut Random::new());
                         let old = &old[..n as usize];
                         let mut map = HMap::<u32, u32>::new();
                         for key in old {
@@ -537,7 +577,7 @@ fn facts() {
             for facts in facts.chunks(size) {
                 group.clear();
                 group.extend(facts.iter().rev().map(|fact| fact.with(7)));
-                assert!(commit(&mut group));
+                assert!(commit(&mut group, || {}));
             }
         });
     }
@@ -548,42 +588,6 @@ fn resident() -> usize {
     let status = std::fs::read_to_string("/proc/self/statm").unwrap();
     let pages: usize = status.split(' ').nth(1).unwrap().parse().unwrap();
     pages * 4096
-}
-
-fn memory(n: u32) {
-    let heap = Bump::new();
-    let bench = Bench::new(&heap, n);
-    println!("{n} entries: MiB in memory, bytes for each entry, MiB of address space");
-    let mib = |bytes: usize| bytes as f64 / f64::from(1 << 20);
-    macro_rules! measure {
-        ($($name:literal: $new:expr, |$t:ident, $k:ident, $thing:ident| $insert:expr;)*) => {$({
-            let (before, address) = (resident(), live_bytes());
-            #[allow(unused_mut)]
-            let mut $t = $new;
-            for &($k, $thing) in &bench.things {
-                $insert;
-            }
-            let bytes = (resident() - before) as f64;
-            println!(
-                "{:24}{:8.1}{:8.1}{:8.1}",
-                $name,
-                mib(resident() - before),
-                bytes / f64::from(n),
-                mib(live_bytes() - address)
-            );
-            black_box(&$t);
-        })*};
-    }
-    measure! {
-        "HandleSet private": HandleSet::<Thing>::private(), |t, k, thing| set_insert(&t, k, thing);
-        "HandleSet shared": HandleSet::<Thing>::shared(), |t, k, thing| set_insert(&t, k, thing);
-        "HMap": HMap::<u32, Thing>::new(), |t, k, thing| t.insert(k.handle, thing);
-        "PairMap private": PairMap::<Thing>::private(), |t, k, thing| t.insert(pair(k.handle, 1u32), thing);
-        "PairMap shared": PairMap::<Thing>::shared(), |t, k, thing| t.insert(pair(k.handle, 1u32), thing);
-        "map::PairMap": map::PairMap::<u32, u32, Thing>::new(), |t, k, thing| t.insert(k.handle, 1, thing);
-        "RecordTable private": RecordTable::<Thing>::private(), |t, k, thing| t.publish(k.number, thing);
-        "RecordTable shared": RecordTable::<Thing>::shared(), |t, k, thing| t.publish(k.number, thing);
-    }
 }
 
 /// Keeps the functions of `uses` in the program.
@@ -623,7 +627,7 @@ fn main() {
             .map(|n| n.parse().unwrap())
             .collect();
         if given.is_empty() {
-            vec![10_000, 1_000_000, 5_000_000]
+            vec![100, 1000, 10_000, 1_000_000, 5_000_000]
         } else {
             given
         }
@@ -631,14 +635,17 @@ fn main() {
     keep_uses();
     match arguments.first().map(String::as_str) {
         Some("one") => one_thread(&numbers(1)),
+        Some("new") => new_process(&numbers(1)),
         Some("threads") => threads(&numbers(1)),
         Some("facts") => facts(),
-        Some("memory") => numbers(1).into_iter().for_each(memory),
         Some("perf") => {
             let heap = Bump::new();
             let mut bench = Bench::new(&heap, arguments[3].parse().unwrap());
             run(&arguments[1], &mut bench, &arguments[2]);
+            if let [nanos, bytes] = bench.result[..] {
+                println!("{nanos} {bytes}");
+            }
         }
-        _ => println!("shared_bench one|threads|facts|memory|perf ... (see the source)"),
+        _ => println!("shared_bench one|new|threads|facts|perf ... (see the source)"),
     }
 }

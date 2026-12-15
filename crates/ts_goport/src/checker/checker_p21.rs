@@ -757,7 +757,7 @@ impl Checker {
     }
 
     /// The types of the slots of `augment_filters`, in slot order.
-    fn augment_globals(&self) -> [TypeId; 4] {
+    pub(crate) fn augment_globals(&self) -> [TypeId; 4] {
         [
             self.global_function_type,
             self.global_callable_function_type,
@@ -1810,7 +1810,7 @@ impl Checker {
         signature: SignatureId,
         contextual_signature: SignatureId,
         inference_context: InferenceContextId,
-        compare_types: Option<TypeComparer>,
+        compare_types: TypeComparer,
     ) -> SignatureId {
         let type_parameters = self.get_type_parameters_for_mapper(signature);
         let context = self.new_inference_context(
@@ -1826,9 +1826,9 @@ impl Checker {
         let mut mapper = MapperId::NIL;
         if inference_context.is_some() {
             if rest_type.is_some() && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                mapper = self.inference_context(inference_context).non_fixing_mapper;
+                mapper = inference_context.non_fixing_mapper();
             } else {
-                mapper = self.inference_context(inference_context).mapper;
+                mapper = inference_context.mapper();
             }
         }
         let source_signature = if mapper.is_some() {
@@ -1841,7 +1841,13 @@ impl Checker {
             signature,
             &mut |c: &mut Checker, source: TypeId, target: TypeId| {
                 // Type parameters from outer context referenced by source type are fixed by instantiation of the source type
-                c.infer_types(context, source, target, InferencePriority::NONE, false);
+                c.infer_types(
+                    context.inferences(),
+                    source,
+                    target,
+                    InferencePriority::NONE,
+                    false,
+                );
             },
         );
         if inference_context.is_nil() {
@@ -1850,7 +1856,7 @@ impl Checker {
                 signature,
                 &mut |c: &mut Checker, source: TypeId, target: TypeId| {
                     c.infer_types(
-                        context,
+                        context.inferences(),
                         source,
                         target,
                         InferencePriority::RETURN_TYPE,

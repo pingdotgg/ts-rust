@@ -558,9 +558,7 @@ impl Checker {
         self.check_source_element(type_parameter_declaration_node);
         let symbol = self.get_symbol_of_declaration(type_parameter_declaration_node);
         if symbol.declarations().len() > 1 {
-            let links = self.declared_type_links(symbol);
-            if !links.type_parameters_checked() {
-                links.set_type_parameters_checked(true);
+            if self.first_check(Once::TypeParameters, symbol) {
                 let type_parameter = self.get_declared_type_of_type_parameter(symbol);
                 let declarations = self.get_declarations_of_kind(symbol, SyntaxKind::TypeParameter);
                 if !self.are_type_parameters_identical(
@@ -775,7 +773,7 @@ impl Checker {
             return;
         }
         // Only check the symbol once
-        if self.constructor_or_function_checked.insert(symbol) {
+        if self.first_check(Once::FunctionOrConstructor, symbol) {
             self.check_function_or_constructor_symbol_worker(symbol);
         }
     }

@@ -2,9 +2,9 @@
 //!
 //! A final fact must not depend on what its checker was doing when it
 //! computed it (`frames.rs`). `GOPORT_RECHECK=<part>:<seed>[:<file>]` tests
-//! that for one of `part` facts, with frames on. When the last file is
-//! checked, nothing is unfinished. Then the slot of the fact is made empty,
-//! the fact is computed again, and the two values must have the same content.
+//! that for one of `part` facts, in a store. When the last file is checked,
+//! nothing is unfinished. Then the slot of the fact is made empty, the fact is
+//! computed again, and the two values must have the same content.
 //! Each difference is a line. Direct ones go to the error output, or all go to
 //! `file`, with counts:
 //!
@@ -23,7 +23,7 @@ use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::list::{List, Scalar, Word};
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The arguments of a computation whose slot has only a hash of them.
 #[derive(Clone)]
@@ -60,7 +60,7 @@ pub(crate) fn settings() -> Option<&'static (u64, u64, Option<String>)> {
     SETTINGS.get_or_init(read).as_ref()
 }
 
-/// What the test needs to know of a checker.
+/// What the test needs to know of a checker, for one file.
 #[derive(Default)]
 pub(crate) struct Recheck {
     /// The chosen facts, and whether each came out of a group.
@@ -70,11 +70,14 @@ pub(crate) struct Recheck {
     calls: FxHashMap<u64, Call>,
     types: Vec<TypeId>,
     signatures: Vec<SignatureId>,
+    symbols: Vec<SymbolId>,
     report: Report,
 }
 
+/// The notes of the files that are checked.
+static NOTES: Mutex<Vec<Box<Recheck>>> = Mutex::new(Vec::new());
+
 impl Recheck {
-    /// For a checker with frames.
     pub(crate) fn new() -> Option<Box<Self>> {
         settings().map(|_| Box::default())
     }
@@ -108,6 +111,15 @@ impl Recheck {
     pub(crate) fn note_signature(&mut self, signature: SignatureId) {
         self.signatures.push(signature);
     }
+
+    fn add(&mut self, other: Self) {
+        self.places.extend(other.places);
+        self.fields.extend(other.fields);
+        self.calls.extend(other.calls);
+        self.types.extend(other.types);
+        self.signatures.extend(other.signatures);
+        self.symbols.extend(other.symbols);
+    }
 }
 
 /// The words of a fact of several words.
@@ -127,17 +139,27 @@ fn words_of(t: TypeId) -> impl Iterator<Item = Fact<u32>> {
 }
 
 impl Checker {
-    /// Computes the chosen facts again. After the last file.
-    pub(crate) fn recheck_facts(&mut self) {
+    /// The check of a file has ended. `is_last`: no other checker runs, and
+    /// the chosen facts of all files are computed again.
+    pub(crate) fn recheck_facts(&mut self, is_last: bool) {
         let Some(mut recheck) = self.recheck.take() else {
             return;
         };
+        recheck.symbols = self.links.symbols.take();
+        let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
+        if !is_last {
+            notes.push(recheck);
+            return;
+        }
         let r = &mut *recheck;
-        let diagnostics = std::mem::take(&mut self.diagnostics);
-        let suggestions = std::mem::take(&mut self.suggestion_diagnostics);
+        for other in notes.drain(..) {
+            r.add(*other);
+        }
+        drop(notes);
+        self.end_file();
         // First the variances: a relation of their marker types that is
         // computed alone does not know that it is unreliable.
-        for symbol in self.links.symbols.take() {
+        for symbol in std::mem::take(&mut r.symbols) {
             self.recheck_symbol(r, symbol);
         }
         for (place, in_group) in std::mem::take(&mut r.places) {
@@ -149,8 +171,6 @@ impl Checker {
         for sig in std::mem::take(&mut r.signatures) {
             self.recheck_signature(r, sig);
         }
-        self.diagnostics = diagnostics;
-        self.suggestion_diagnostics = suggestions;
         r.report.print();
     }
 
@@ -382,7 +402,10 @@ impl Checker {
         self.alone(compute);
         let new = self.get_final(slot);
         self.erase(slot.place());
-        let _ = slot.store(self, old);
+        slot.store(self, old);
+        if let Place::Related(Related(kind, _)) = slot.place() {
+            self.relation_of(kind).borrow_mut().again = None;
+        }
         let mut same = Same::new(&r.fields);
         let is_same = new.to_bits() == 0 || self.alone(|c| old.same(new, c, &mut same));
         let mut why = same.why;
@@ -771,9 +794,15 @@ impl Checker {
                         | NodeCheckFlags::INITIALIZER_IS_UNDEFINED,
                 ));
             }
-            _ => {
-                let _ = place.store(self, 0);
+            // A relation of a store keeps its first result.
+            Place::Related(Related(kind, key)) => {
+                let again = Some((key, RelationComparisonResult::NONE));
+                self.relation_of(kind).borrow_mut().again = again;
             }
+            _ => match place.fact(self) {
+                Some(fact) => fact.init(0),
+                None => place.store(self, 0),
+            },
         }
     }
 

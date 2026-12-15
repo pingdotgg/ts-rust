@@ -319,19 +319,19 @@ impl Checker {
                     &root.infer_type_parameters(),
                     SignatureId::NIL, /*signature*/
                     InferenceFlags::NONE,
-                    None,
+                    TypeComparer::Assignable,
                 );
                 if mapper.is_some() {
-                    let non_fixing_mapper = self.inference_context(context).non_fixing_mapper;
-                    let combined = self.combine_type_mappers(non_fixing_mapper, mapper);
-                    self.inference_context_mut(context).non_fixing_mapper = combined;
+                    context.set_non_fixing_mapper(
+                        self.combine_type_mappers(context.non_fixing_mapper(), mapper),
+                    );
                 }
                 if !check_type_deferred {
                     // We don't want inferences from constraints as they may cause us to eagerly resolve the
                     // conditional type instead of deferring resolution. Also, we always want strict function
                     // types rules (i.e. proper contravariance) for inferences.
                     self.infer_types(
-                        context,
+                        context.inferences(),
                         check_type,
                         extends_type,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
@@ -341,7 +341,7 @@ impl Checker {
                 // It's possible for 'infer T' type parameters to be given uninstantiated constraints when the
                 // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
                 // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
-                let context_mapper = self.inference_context(context).mapper;
+                let context_mapper = context.mapper();
                 if mapper.is_some() {
                     combined_mapper = self.combine_type_mappers(context_mapper, mapper);
                 } else {
@@ -991,12 +991,11 @@ impl Checker {
             return self.global_array_type;
         }
         let key = get_tuple_key(element_infos, readonly);
-        let mut t = self.tuple_types.get(&key).copied().unwrap_or_default();
-        if t.is_nil() {
-            t = self.create_tuple_target_type(element_infos, readonly);
-            self.tuple_types.insert(key, t);
+        if let Some(t) = self.tables.tuple_types.get(key) {
+            return t;
         }
-        t
+        let t = self.create_tuple_target_type(element_infos, readonly);
+        self.tables.tuple_types.insert(&self.heap, key, t)
     }
 
     // We represent tuple types as type references to synthesized generic interface types created by
@@ -1422,7 +1421,7 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        t.set_id(self.type_count);
+        t.set_id(self.type_ids.id(self.type_count));
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED

@@ -9,6 +9,9 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
+use crate::checker::member_layout::MemberLayouts;
+use crate::checker::tables::ObjectIds;
+use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -16,7 +19,7 @@ use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -99,7 +102,7 @@ pub struct InferenceContextInfo {
 // (it holds `f64`), so the key stores `LiteralValueKey`, which compares like
 // Go interface `==` (numbers as floats, -0 == +0). Build it with
 // `LiteralValueKey::from(&value)`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnumLiteralKey {
     pub enum_symbol: SymbolId,
     pub value: LiteralValueKey,
@@ -107,7 +110,7 @@ pub struct EnumLiteralKey {
 
 // PORT: hashable form of `LiteralValue` for Go map keys of type `any`.
 // NaN cannot match in Go; Go callers keep NaN out of these keys.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LiteralValueKey {
     String(Name),
     Number(NumberKey),
@@ -279,16 +282,6 @@ pub struct PropertiesTypesKey {
     pub include_origin: bool,
 }
 
-// NonExistentPropertyKey
-
-// Go: checker/checker.go:247 NonExistentPropertyKey
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NonExistentPropertyKey {
-    pub prop_node: Node,
-    pub containing_type: TypeId,
-    pub is_unchecked_js: bool,
-}
-
 // FlowLoopKey
 
 // Go: checker/checker.go:255 FlowLoopKey
@@ -304,234 +297,6 @@ pub struct FlowLoopInfo {
     pub time: Time,
     pub key: FlowLoopKey,
     pub types: Vec<TypeId>,
-}
-
-// InferenceContext
-
-// Go: checker/checker.go:279 InferenceContext
-// PERF: 56 bytes (asserted below), not 120. The port keeps every context
-// of a run (typebox: about 3.9M, almost all from conditional types with
-// `infer`), so the fields that those contexts never set are in `rare`, a box
-// that is made on the first write. The accessors give Go's zero values while
-// it is absent.
-#[derive(Clone)]
-pub struct InferenceContext {
-    /// Inferences made for each type parameter
-    // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
-    // never changes its length after the context is made.
-    pub inferences: Box<[InferenceInfo]>,
-    /// Generic signature for which inferences are made (if any)
-    pub signature: SignatureId,
-    /// Inference flags
-    pub flags: InferenceFlags,
-    /// Type comparer function
-    pub compare_types: TypeComparer,
-    /// Mapper that fixes inferences
-    pub mapper: MapperId,
-    /// Mapper that doesn't fix inferences
-    pub non_fixing_mapper: MapperId,
-    /// When the computation began that makes inferences in it. `FINAL` after
-    /// its end.
-    pub time: Time,
-    /// The other Go fields, or `None` while all of them are Go zero values.
-    pub rare: Option<Box<InferenceContextRare>>,
-}
-
-// 32-bit targets (wasm32) have smaller pointers and do not check this.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
-
-/// The fields of Go `InferenceContext` that only signature inference sets.
-#[derive(Clone, Default)]
-pub struct InferenceContextRare {
-    /// Type mapper for inferences from return types (if any)
-    pub return_mapper: MapperId,
-    /// Type mapper for inferences from return types of outer function (if any)
-    pub outer_return_mapper: MapperId,
-    /// Inferred type parameters for function result
-    pub inferred_type_parameters: List<TypeId>,
-    pub intra_expression_inference_sites: Vec<IntraExpressionInferenceSite>,
-}
-
-impl InferenceContext {
-    /// Go `n.returnMapper`.
-    #[must_use]
-    pub fn return_mapper(&self) -> MapperId {
-        self.rare
-            .as_ref()
-            .map_or(MapperId::NIL, |r| r.return_mapper)
-    }
-
-    /// Go `n.outerReturnMapper`.
-    #[must_use]
-    pub fn outer_return_mapper(&self) -> MapperId {
-        self.rare
-            .as_ref()
-            .map_or(MapperId::NIL, |r| r.outer_return_mapper)
-    }
-
-    /// Go `n.inferredTypeParameters`.
-    #[must_use]
-    pub fn inferred_type_parameters(&self) -> List<TypeId> {
-        self.rare
-            .as_ref()
-            .map_or(List::NIL, |r| r.inferred_type_parameters)
-    }
-
-    /// Go `n.intraExpressionInferenceSites`.
-    #[must_use]
-    pub fn intra_expression_inference_sites(&self) -> &[IntraExpressionInferenceSite] {
-        self.rare
-            .as_ref()
-            .map_or(&[], |r| &r.intra_expression_inference_sites)
-    }
-
-    /// The rare fields for a write. Makes the box on the first write.
-    pub fn rare_mut(&mut self) -> &mut InferenceContextRare {
-        self.rare.get_or_insert_default()
-    }
-}
-
-// PORT: `Default` exists only for the dummy entry at index 0 of
-// `Checker::inference_contexts`. Go never has a nil `compareTypes`, so the
-// placeholder comparer panics like a call of a nil Go func.
-impl Default for InferenceContext {
-    fn default() -> Self {
-        InferenceContext {
-            inferences: Box::default(),
-            signature: SignatureId::NIL,
-            flags: InferenceFlags::NONE,
-            compare_types: Rc::new(|_, _, _, _| panic!("call of nil func")),
-            mapper: MapperId::NIL,
-            non_fixing_mapper: MapperId::NIL,
-            time: FINAL,
-            rare: None,
-        }
-    }
-}
-
-// Go: checker/checker.go:293 InferenceInfo
-// PORT: Go `*InferenceInfo` is an index into `InferenceContext::inferences`.
-// PERF: 32 bytes (asserted below), not 72. The two candidate
-// lists are in one box that the second candidate makes (typebox: about 6M
-// infos, under a third of them with candidates). The first candidate is
-// kept inline in `first_candidate`, so a single candidate needs no box and
-// no list. `candidates()` and `contra_candidates()` give Go's
-// lists.
-#[derive(Clone, Debug, Default)]
-pub struct InferenceInfo {
-    /// Type parameter for which inferences are being made
-    pub type_parameter: TypeId,
-    /// Go `candidates` and `contraCandidates` when they hold more than one
-    /// candidate, else `None`. Written only through `push_candidate`,
-    /// `clear_candidates` and a copy (`clone_inference_info`, `Clone`).
-    pub(super) candidate_lists: Option<Box<InferenceCandidates>>,
-    /// The one candidate while `candidate_lists` is `None` (NIL when there
-    /// is none). `first_is_contra` tells its list.
-    pub(super) first_candidate: TypeId,
-    pub(super) first_is_contra: bool,
-    /// Cache for resolved inferred type
-    pub inferred_type: TypeId,
-    /// Priority of current inference set
-    pub priority: InferencePriority,
-    /// True if all inferences are to top level occurrences
-    pub top_level: bool,
-    /// True if inferences are fixed
-    pub is_fixed: bool,
-    /// Implied arity (or -1)
-    pub implied_arity: i32,
-}
-
-// 32-bit targets (wasm32) have smaller pointers and do not check this.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceInfo>() == 32);
-
-/// The candidate lists of an `InferenceInfo`.
-#[derive(Clone, Debug, Default)]
-pub struct InferenceCandidates {
-    /// Candidates in covariant positions in decreasing depth order
-    pub candidates: Vec<TypeId>,
-    /// Candidates in contravariant positions
-    pub contra_candidates: Vec<TypeId>,
-}
-
-impl InferenceInfo {
-    /// Go `info.candidates`.
-    #[inline]
-    #[must_use]
-    pub fn candidates(&self) -> &[TypeId] {
-        match &self.candidate_lists {
-            Some(l) => &l.candidates,
-            None if self.first_candidate.is_some() && !self.first_is_contra => {
-                std::slice::from_ref(&self.first_candidate)
-            }
-            None => &[],
-        }
-    }
-
-    /// Go `info.contraCandidates`.
-    #[inline]
-    #[must_use]
-    pub fn contra_candidates(&self) -> &[TypeId] {
-        match &self.candidate_lists {
-            Some(l) => &l.contra_candidates,
-            None if self.first_candidate.is_some() && self.first_is_contra => {
-                std::slice::from_ref(&self.first_candidate)
-            }
-            None => &[],
-        }
-    }
-
-    /// Go `info.candidates = append(info.candidates, t)`, or
-    /// `info.contraCandidates` when `contra`. The first candidate goes
-    /// inline; the second moves both into the box.
-    #[inline]
-    pub fn push_candidate(&mut self, t: TypeId, contra: bool) {
-        // A nil first candidate would read as no candidate. Go appends
-        // only inferred source types, which are never nil.
-        debug_assert!(t.is_some(), "nil inference candidate");
-        if self.candidate_lists.is_none() {
-            if self.first_candidate.is_nil() {
-                self.first_candidate = t;
-                self.first_is_contra = contra;
-                return;
-            }
-            self.spill_first_candidate();
-        }
-        let lists = self.candidate_lists.as_mut().unwrap();
-        if contra {
-            lists.contra_candidates.push(t);
-        } else {
-            lists.candidates.push(t);
-        }
-    }
-
-    /// Moves the inline candidate into a new box.
-    #[cold]
-    fn spill_first_candidate(&mut self) {
-        let mut lists = Box::<InferenceCandidates>::default();
-        let first = std::mem::take(&mut self.first_candidate);
-        if self.first_is_contra {
-            lists.contra_candidates.push(first);
-        } else {
-            lists.candidates.push(first);
-        }
-        self.candidate_lists = Some(lists);
-    }
-
-    /// Go `info.candidates = nil; info.contraCandidates = nil`.
-    #[inline]
-    pub fn clear_candidates(&mut self) {
-        self.candidate_lists = None;
-        self.first_candidate = TypeId::NIL;
-    }
-}
-
-// Go: checker/checker.go:325 IntraExpressionInferenceSite
-#[derive(Clone, Copy, Debug, Default)]
-pub struct IntraExpressionInferenceSite {
-    pub node: Node,
-    pub t: TypeId,
 }
 
 // Go: checker/checker.go:364 intrinsicTypeKinds
@@ -592,40 +357,35 @@ pub const MAX_SERIALIZATION_LEVEL: i32 = 2;
 
 // PORT: Go `map[jsnum.Number]*Type` key. `crate::jsnum::Number` is not `Hash`.
 // Go compares float map keys with `==`, so -0 and +0 are one key. NaN never
-// matches in Go; `getNumberLiteralType` caches NaN separately, so NaN never
-// reaches this key.
+// matches in Go, which keeps its types apart (`nanType`,
+// `enumNaNLiteralTypes`). Here each NaN is the same key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NumberKey(pub u64);
 
 impl From<Number> for NumberKey {
     fn from(n: Number) -> Self {
-        let v = if n.0 == 0.0 { 0.0 } else { n.0 };
+        let v = match n.0 {
+            0.0 => 0.0,
+            v if v.is_nan() => f64::NAN,
+            v => v,
+        };
         NumberKey(v.to_bits())
     }
 }
 
 // PORT: Go `map[jsnum.PseudoBigInt]*Type` key. `crate::jsnum::PseudoBigInt` is
 // not `Hash`. Go compares the struct fields, like this key.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PseudoBigIntKey {
     pub negative: bool,
-    pub base10_value: String,
+    pub base10_value: Name,
 }
 
 impl From<&PseudoBigInt> for PseudoBigIntKey {
     fn from(v: &PseudoBigInt) -> Self {
         PseudoBigIntKey {
             negative: v.negative,
-            base10_value: v.base10_value.clone(),
-        }
-    }
-}
-
-impl From<PseudoBigInt> for PseudoBigIntKey {
-    fn from(v: PseudoBigInt) -> Self {
-        PseudoBigIntKey {
-            negative: v.negative,
-            base10_value: v.base10_value,
+            base10_value: Name::from(v.base10_value.as_str()),
         }
     }
 }
@@ -1049,17 +809,15 @@ impl Fixed {
 pub struct Checker {
     pub id: u32,
     pub(crate) fixed: Fixed,
+    /// The tables of the objects that are found by their content.
+    pub(crate) tables: Tables,
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
-    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
-    /// every call (`class_local_type_parameters`).
-    pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    pub(super) type_ids: ObjectIds,
+    pub(super) signature_ids: ObjectIds,
     /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
     pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
-    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
-    /// type. Only the node builder fills it.
-    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
@@ -1090,19 +848,8 @@ pub struct Checker {
     pub is_inference_partially_blocked: bool,
     pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
     pub was_canceled: bool,
-    pub string_literal_types: FlatMap<Name, TypeId>,
-    pub number_literal_types: FxHashMap<NumberKey, TypeId>,
-    pub nan_type: TypeId,
-    pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
-    pub enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,
-    pub enum_nan_literal_types: FxHashMap<SymbolId, TypeId>,
-    pub indexed_access_types: CacheKeyMap<TypeId>,
-    pub template_literal_types: CacheKeyMap<TypeId>,
-    pub string_mapping_types: FxHashMap<StringMappingKey, TypeId>,
-    pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
@@ -1115,13 +862,8 @@ pub struct Checker {
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
-    pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
-    // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
-    pub constructor_or_function_checked: FxHashSet<SymbolId>,
-    pub unresolved_symbols: FxHashMap<String, SymbolId>,
-    pub error_types: CacheKeyMap<TypeId>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
     /// PORT: port-only memo of the spelling suggestion from the globals
@@ -1129,24 +871,25 @@ pub struct Checker {
     /// with the `merge_version` from before its scan. Read and filled only
     /// when `globals_complete` is set.
     pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
-    pub tuple_types: CacheKeyMap<TypeId>,
-    pub union_types: FxHashMap<CacheHashKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub diagnostics: DiagnosticsCollection,
-    pub suggestion_diagnostics: DiagnosticsCollection,
-    pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
-    // Go N' checker.go:673 mergedExportsChecked (ts#64566)
-    pub merged_exports_checked: FxHashSet<SymbolId>,
+    /// The errors, and what is checked.
+    pub job: FileJob,
+    /// What the start of this checker found, for the jobs of the files.
+    pub(crate) start_errors: Arc<Vec<Diagnostic>>,
+    /// Not nil when other checkers check the other files with the same types.
+    pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
+    /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
+    /// tells what this checker does, so it is not in the links of the node.
+    pub in_check_identifier: Vec<Node>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
-    pub pattern_for_type: FxHashMap<TypeId, Node>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
@@ -1189,7 +932,6 @@ pub struct Checker {
     /// The number of `get_effects_signature` calls that look for a signature.
     pub(crate) effects_lookups: u32,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
-    pub renamed_binding_elements_in_types: Vec<Node>,
     /// PERF, not in Go: the type of a callee, and whether its check can start
     /// a flow analysis (see `Checker::check_callee`).
     pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
@@ -1212,13 +954,15 @@ pub struct Checker {
     pub reverse_expanding_flags: ExpandingFlags,
     /// The start of the outermost base constraint that is computed now.
     pub constraint_start: Time,
-    pub free_relater: Option<Rc<RefCell<Relater>>>,
+    /// PORT: replaces Go `freeRelater`: the relaters by `Relater::number`. The
+    /// first `used_relaters` of them are in use.
+    pub relaters: Vec<Rc<RefCell<Relater>>>,
+    pub used_relaters: usize,
     pub subtype_relation: Rc<RefCell<Relation>>,
     pub strict_subtype_relation: Rc<RefCell<Relation>>,
     pub assignable_relation: Rc<RefCell<Relation>>,
     pub comparable_relation: Rc<RefCell<Relation>>,
     pub identity_relation: Rc<RefCell<Relation>>,
-    pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
     pub skip_direct_inference_nodes: FxHashSet<Node>,
@@ -1230,9 +974,6 @@ pub struct Checker {
     pub ambient_modules_once: bool,
     pub ambient_modules: Vec<SymbolId>,
     pub within_unreachable_code: bool,
-    pub reported_unreachable_nodes: FxHashSet<Node>,
-    pub non_existent_properties: FxHashSet<NonExistentPropertyKey>,
-    pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     /// Go `typeToStringNodeBuilder` (`getNodeBuilder` caches it).
     pub type_to_string_nodebuilder: Option<Rc<RefCell<NodeBuilder>>>,
     /// PORT: not in Go. Reusable buffers of `get_named_members`.
@@ -1241,7 +982,7 @@ pub struct Checker {
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
-    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    pub(crate) member_layouts: MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
     pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
@@ -1272,13 +1013,11 @@ pub struct Checker {
     /// The memory of the types, signatures, mappers and other objects that
     /// this checker makes. Go allocates each with `new`.
     pub heap: Bump,
+    /// The memory of the candidates of the inferences. An inference walk that
+    /// only adds candidates leaves `heap` as it was (`infer_memo.rs`).
+    pub inference_heap: Bump,
     /// Which facts are final, and the maps of facts.
     pub(crate) frames: Frames,
-    /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
-    pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
-    /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
-    pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
-    pub inference_contexts: ChunkedArena<InferenceContext>,
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
     /// events and type recording (for --generateTrace). None is Go nil.
@@ -1296,19 +1035,6 @@ pub struct Checker {
     /// recursion; here it gets a frame. Empty between checks, and it keeps
     /// the memory of at most `KEEP_BINARY_FRAMES` frames (checker_p14.rs).
     pub binary_frames: Vec<CheckBinaryFrame>,
-}
-
-impl Checker {
-    #[must_use]
-    pub fn inference_context(&self, c: InferenceContextId) -> &InferenceContext {
-        debug_assert!(c.is_some(), "nil inference context dereference");
-        &self.inference_contexts[c.index()]
-    }
-
-    pub fn inference_context_mut(&mut self, c: InferenceContextId) -> &mut InferenceContext {
-        debug_assert!(c.is_some(), "nil inference context dereference");
-        &mut self.inference_contexts[c.index()]
-    }
 }
 
 // Go: checker/checker.go:936 NewChecker
@@ -1329,21 +1055,41 @@ impl Checker {
 // PORT: Go `make(map...)` initializations are the `Default` values in the
 // struct literal; Go nil fields not set here keep their nil value.
 impl Checker {
-    pub fn new(checker_index: usize) -> Checker {
-        bind_all();
-        let program = prog();
-        let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let links = crate::checker::links::Links::default();
+    /// A checker that goes on after `start`. All that is not in it is empty.
+    pub(crate) fn with_start(checker_index: usize, start: Start) -> Checker {
+        let Start {
+            fixed,
+            tables,
+            frames,
+            links,
+            type_ids,
+            signature_ids,
+            member_layouts,
+            relations,
+            augment_filters,
+            weak_bits_off,
+            errors,
+            foreign_nodes,
+        } = start;
+        let [
+            subtype_relation,
+            strict_subtype_relation,
+            assignable_relation,
+            comparable_relation,
+            identity_relation,
+        ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
+        let job = FileJob::with_errors(errors.iter());
         let flow_bit = crate::ast::checker_bit(links.number());
-        let mut c = Checker {
+        Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
-            fixed: Fixed::new(program, &files),
+            fixed,
+            tables,
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
-            class_local_type_parameters: HMap::new(),
+            type_ids,
+            signature_ids,
             constituent_maps: FxHashMap::default(),
-            object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
             cut_constraints: FxHashSet::default(),
@@ -1360,48 +1106,30 @@ impl Checker {
             is_inference_partially_blocked: false,
             emit_resolver: None,
             was_canceled: false,
-            string_literal_types: FlatMap::default(),
-            number_literal_types: FxHashMap::default(),
-            nan_type: TypeId::NIL,
-            bigint_literal_types: FxHashMap::default(),
-            enum_literal_types: FxHashMap::default(),
-            enum_nan_literal_types: FxHashMap::default(),
-            indexed_access_types: CacheKeyMap::default(),
-            template_literal_types: CacheKeyMap::default(),
-            string_mapping_types: FxHashMap::default(),
-            unique_es_symbol_types: FxHashMap::default(),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            undefined_properties: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            substitution_types: FxHashMap::default(),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
-            constructor_or_function_checked: FxHashSet::default(),
-            unresolved_symbols: FxHashMap::default(),
-            error_types: CacheKeyMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
             global_spelling_suggestions: FxHashMap::default(),
-            tuple_types: CacheKeyMap::default(),
-            union_types: FxHashMap::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            diagnostics: DiagnosticsCollection::default(),
-            suggestion_diagnostics: DiagnosticsCollection::default(),
-            merged_symbols: FxHashMap::default(),
-            merged_exports_checked: FxHashSet::default(),
+            job,
+            start_errors: errors,
+            foreign_nodes,
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
+            in_check_identifier: Vec::new(),
             external_module_containers: None,
-            pattern_for_type: FxHashMap::default(),
             reliability_flags: RelationComparisonResult::default(),
             cached_arguments_referenced: FxHashMap::default(),
-            augment_filters: Default::default(),
+            augment_filters,
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
             resolution_start: 0,
@@ -1429,7 +1157,6 @@ impl Checker {
             flow_bit,
             effects_lookups: 0,
             flow_node_post_super: FxHashMap::default(),
-            renamed_binding_elements_in_types: Vec::new(),
             settled_callees: Default::default(),
             settled_property_types: Default::default(),
             settled_optional_types: Default::default(),
@@ -1443,15 +1170,13 @@ impl Checker {
             reverse_mapped_start: FINAL,
             reverse_expanding_flags: ExpandingFlags::default(),
             constraint_start: FINAL,
-            free_relater: None,
-            subtype_relation: Rc::new(RefCell::new(Relation::default())),
-            strict_subtype_relation: Rc::new(RefCell::new(Relation::default())),
-            assignable_relation: Rc::new(RefCell::new(Relation::default())),
-            comparable_relation: Rc::new(RefCell::new(Relation::default())),
-            identity_relation: Rc::new(RefCell::new(Relation::default())),
-            compare_types_assignable: Rc::new(|c, source, target, report_errors| {
-                c.compare_types_assignable_worker(source, target, report_errors)
-            }),
+            relaters: Vec::new(),
+            used_relaters: 0,
+            subtype_relation,
+            strict_subtype_relation,
+            assignable_relation,
+            comparable_relation,
+            identity_relation,
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),
@@ -1462,33 +1187,38 @@ impl Checker {
             ambient_modules_once: false,
             ambient_modules: Vec::new(),
             within_unreachable_code: false,
-            reported_unreachable_nodes: FxHashSet::default(),
-            non_existent_properties: FxHashSet::default(),
-            deferred_diagnostic_callbacks: Vec::new(),
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            member_layouts: Default::default(),
+            member_layouts,
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
-            weak_bits_off: false,
+            weak_bits_off,
             union_subset_answers: FxHashMap::default(),
-            frames: Frames::new(crate::fast_mode::store()),
+            frames,
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            deferred_mapper_targets: Vec::new(),
-            mapper_functions: Vec::new(),
-            inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
-            // Go: compiler/checkerpool.go:375 makes the tracer when the pool
-            // has a tracing session; NewChecker stores it (checker.go:941).
-            tracer: crate::tracing::new_checker_tracer(checker_index),
+            inference_heap: Bump::new(),
+            tracer: None,
             effect_links: None,
             effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
-        };
+        }
+    }
+
+    pub fn new(checker_index: usize) -> Checker {
+        bind_all();
+        let program = prog();
+        let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
+        let fixed = Fixed::new(program, &files);
+        let store = crate::program::uses_store();
+        let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
+        // Go: compiler/checkerpool.go:375 makes the tracer when the pool
+        // has a tracing session; NewChecker stores it (checker.go:941).
+        c.tracer = crate::tracing::new_checker_tracer(checker_index);
         c.fixed.array_variances = c.list(&[VarianceFlags::COVARIANT]);
         c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.
@@ -1587,26 +1317,12 @@ impl Checker {
         ]);
         // Special `never` flagged by union reduction to behave as a literal
         c.fixed.unique_literal_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.fixed.unique_literal_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.get_unique_literal_type_for_type_parameter(t)
-            }));
-        c.fixed.report_unreliable_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.report_unreliable_worker(t)
-            }));
+        c.fixed.unique_literal_mapper = c.new_function_type_mapper(MapperData::UniqueLiteral);
+        c.fixed.report_unreliable_mapper = c.new_function_type_mapper(MapperData::ReportUnreliable);
         c.fixed.report_unmeasurable_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.report_unmeasurable_worker(t)
-            }));
-        c.fixed.restrictive_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.restrictive_mapper_worker(t)
-            }));
-        c.fixed.permissive_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.permissive_mapper_worker(t)
-            }));
+            c.new_function_type_mapper(MapperData::ReportUnmeasurable);
+        c.fixed.restrictive_mapper = c.new_function_type_mapper(MapperData::Restrictive);
+        c.fixed.permissive_mapper = c.new_function_type_mapper(MapperData::Permissive);
         c.fixed.empty_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
@@ -1766,12 +1482,6 @@ impl Checker {
         .collect();
         c.fixed.typeof_type = c.get_union_type(&typeof_types);
         c.initialize_checker(&files);
-        // Not before: an alias that a module augmentation resolves has the
-        // module as it is between two merges.
-        #[cfg(debug_assertions)]
-        if crate::fast_mode::store() {
-            c.recheck = super::recheck::Recheck::new();
-        }
         c
     }
 }

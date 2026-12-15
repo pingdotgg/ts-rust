@@ -133,9 +133,9 @@ impl Checker {
             + u64::from(self.symbol_count)
             + u64::from(self.signature_count)
             + u64::from(self.total_instantiation_count)
-            + self.diagnostics.count as u64
-            + self.suggestion_diagnostics.count as u64
-            + self.deferred_diagnostic_callbacks.len() as u64
+            + self.job.diagnostics.count as u64
+            + self.job.suggestion_diagnostics.count as u64
+            + self.job.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
             + u64::from(self.infer_memo.unsettled)
             + self.const_type_variable_memo.mark
@@ -299,6 +299,10 @@ impl Checker {
         for v in self.inference_context_infos.iter().rev() {
             if is_node_descendant_of(node, v.node) {
                 self.depends_on(v.time);
+                debug_assert!(
+                    v.context.is_nil() || !self.is_closed(v.context),
+                    "only the running computation changes a context"
+                );
                 return v.context;
             }
         }

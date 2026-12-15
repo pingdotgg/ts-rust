@@ -26,7 +26,7 @@ impl Checker {
     ) -> Diagnostic {
         let mut diagnostic = new_diagnostic_for_node(location, message, args);
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            let stored = self.diagnostics.add(diagnostic);
+            let stored = self.add_error(diagnostic);
             stored.set_skipped_on_no_emit();
             return stored.clone();
         }
@@ -62,7 +62,7 @@ impl Checker {
             create_diagnostic_for_node(location, diag::Did_you_forget_to_use_await, args![])
         });
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            let stored = self.diagnostics.add(diagnostic);
+            let stored = self.add_error(diagnostic);
             stored.add_related_info(related);
             return stored.clone();
         }
@@ -121,7 +121,7 @@ impl Checker {
         }
         // Inlined `c.addSuggestionDiagnostic`, so the discarded diagnostic can be returned.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            return self.suggestion_diagnostics.add(diagnostic).clone();
+            return self.job.suggestion_diagnostics.add(diagnostic).clone();
         }
         diagnostic
     }
@@ -612,10 +612,7 @@ impl Checker {
 
     #[inline(never)]
     fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
-        match self.merged_symbols.get(&symbol) {
-            Some(&merged) if merged.is_some() => merged,
-            _ => symbol,
-        }
+        self.tables.merged_symbols.get(symbol).unwrap_or(symbol)
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -631,7 +628,10 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
-        self.merged_symbols.insert(source, target);
+        let _ = self
+            .tables
+            .merged_symbols
+            .insert(&self.heap, source, target);
         source.mark_merged();
     }
 

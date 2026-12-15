@@ -1217,7 +1217,6 @@ impl Checker {
         target: SignatureId,
         ignore_return_types: bool,
     ) -> bool {
-        let compare_types = self.compare_types_assignable.clone();
         self.compare_signatures_related(
             source,
             target,
@@ -1228,7 +1227,7 @@ impl Checker {
             },
             false, /*reportErrors*/
             None,  /*errorReporter*/
-            compare_types,
+            TypeComparer::Assignable,
             MapperId::NIL, /*reportUnreliableMarkers*/
         ) != Ternary::FALSE
     }
@@ -1297,7 +1296,7 @@ impl Checker {
                 source,
                 target,
                 InferenceContextId::NIL, /*inferenceContext*/
-                Some(compare_types.clone()),
+                compare_types,
             );
         }
         let source_count = self.get_parameter_count(source);
@@ -1331,16 +1330,20 @@ impl Checker {
                 // void sources are assignable to anything.
                 let mut related = Ternary::FALSE;
                 if !strict_variance {
-                    related = compare_types(
-                        self,
+                    related = self.compare_types_by(
+                        compare_types,
                         source_this_type,
                         target_this_type,
                         false, /*reportErrors*/
                     );
                 }
                 if related == Ternary::FALSE {
-                    related =
-                        compare_types(self, target_this_type, source_this_type, report_errors);
+                    related = self.compare_types_by(
+                        compare_types,
+                        target_this_type,
+                        source_this_type,
+                        report_errors,
+                    );
                 }
                 if related == Ternary::FALSE {
                     if report_errors {
@@ -1423,20 +1426,25 @@ impl Checker {
                             },
                         report_errors,
                         error_reporter.as_deref_mut().map(|r| r as ErrorReporter),
-                        compare_types.clone(),
+                        compare_types,
                         report_unreliable_markers,
                     );
                 } else {
                     if !check_mode.intersects(SignatureCheckMode::CALLBACK) && !strict_variance {
-                        related = compare_types(
-                            self,
+                        related = self.compare_types_by(
+                            compare_types,
                             source_type,
                             target_type,
                             false, /*reportErrors*/
                         );
                     }
                     if related == Ternary::FALSE {
-                        related = compare_types(self, target_type, source_type, report_errors);
+                        related = self.compare_types_by(
+                            compare_types,
+                            target_type,
+                            source_type,
+                            report_errors,
+                        );
                     }
                 }
                 // With strict arity, (x: number | undefined) => void is a subtype of (x?: number | undefined) => void
@@ -1444,8 +1452,12 @@ impl Checker {
                     && check_mode.intersects(SignatureCheckMode::STRICT_ARITY)
                     && i >= self.get_min_argument_count(source)
                     && i < self.get_min_argument_count(target)
-                    && compare_types(self, source_type, target_type, false /*reportErrors*/)
-                        != Ternary::FALSE
+                    && self.compare_types_by(
+                        compare_types,
+                        source_type,
+                        target_type,
+                        false, /*reportErrors*/
+                    ) != Ternary::FALSE
                 {
                     related = Ternary::FALSE;
                 }
@@ -1483,7 +1495,7 @@ impl Checker {
                         target_type_predicate,
                         report_errors,
                         error_reporter.as_deref_mut().map(|r| r as ErrorReporter),
-                        compare_types.clone(),
+                        compare_types,
                     );
                 } else if target_type_predicate.kind() == TypePredicateKind::IDENTIFIER
                     || target_type_predicate.kind() == TypePredicateKind::THIS
@@ -1505,16 +1517,20 @@ impl Checker {
                 // wouldn't be co-variant for T without this rule.
                 let mut related = Ternary::FALSE;
                 if check_mode.intersects(SignatureCheckMode::BIVARIANT_CALLBACK) {
-                    related = compare_types(
-                        self,
+                    related = self.compare_types_by(
+                        compare_types,
                         target_return_type,
                         source_return_type,
                         false, /*reportErrors*/
                     );
                 }
                 if related == Ternary::FALSE {
-                    related =
-                        compare_types(self, source_return_type, target_return_type, report_errors);
+                    related = self.compare_types_by(
+                        compare_types,
+                        source_return_type,
+                        target_return_type,
+                        report_errors,
+                    );
                 }
                 result &= related;
                 if result == Ternary::FALSE && report_errors {
@@ -1593,7 +1609,7 @@ impl Checker {
         let related: Ternary = if source.type_() == target.type_() {
             Ternary::TRUE
         } else if source.type_().is_some() && target.type_().is_some() {
-            compare_types(self, source.type_(), target.type_(), report_errors)
+            self.compare_types_by(compare_types, source.type_(), target.type_(), report_errors)
         } else {
             Ternary::FALSE
         };

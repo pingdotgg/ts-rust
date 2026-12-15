@@ -177,9 +177,9 @@ impl Checker {
         let mut contextual_type_has_pattern = false;
         if contextual_type.is_some() {
             let pattern = self
+                .tables
                 .pattern_for_type
-                .get(&contextual_type)
-                .copied()
+                .get(contextual_type)
                 .unwrap_or_default();
             if pattern.is_some()
                 && (is_object_binding_pattern(pattern) || is_object_literal_expression(pattern))
@@ -489,7 +489,7 @@ impl Checker {
             );
         }
         if st.in_destructuring_pattern {
-            self.pattern_for_type.insert(result, node);
+            self.set_pattern_for_type(result, node);
         }
         result
     }
@@ -1300,14 +1300,11 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        let is_in_check = self
-                            .find_node_links(parent)
-                            .flags()
-                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                        let is_in_check = self.in_check_identifier.contains(&parent);
                         // Another check can narrow here.
                         self.infer_memo.unsettled += u32::from(is_in_check);
                         if !is_in_check {
-                            self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                            self.in_check_identifier.push(parent);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1320,10 +1317,7 @@ impl Checker {
                                 );
                             }
                             // Guard parent-type resolution only; flow analysis should allow re-entrant narrowing
-                            let links = self.node_links(parent);
-                            links.set_flags(
-                                links.flags().without(NodeCheckFlags::IN_CHECK_IDENTIFIER),
-                            );
+                            self.in_check_identifier.pop();
                             if parent_type_constraint.is_some()
                                 && parent_type_constraint.flags().intersects(TypeFlags::UNION)
                                 && !(is_parameter_declaration(root_declaration)
@@ -1390,7 +1384,7 @@ impl Checker {
                         let mut mapper = MapperId::NIL;
                         let context = self.get_inference_context(func);
                         if context.is_some() {
-                            mapper = self.inference_context(context).non_fixing_mapper;
+                            mapper = context.non_fixing_mapper();
                         }
                         let rest_param = contextual_signature.parameters()[0];
                         let rest_param_type = self.get_type_of_symbol(rest_param);
@@ -1690,10 +1684,11 @@ impl Checker {
         }
         // Go (#4825) passes the source file, not its name.
         if is_suggestion {
-            self.suggestion_diagnostics
+            self.job
+                .suggestion_diagnostics
                 .get_diagnostics_for_file(source_file)
         } else {
-            self.diagnostics.get_diagnostics_for_file(source_file)
+            self.job.diagnostics.get_diagnostics_for_file(source_file)
         }
     }
 
@@ -1701,21 +1696,23 @@ impl Checker {
     pub fn get_global_diagnostics(&mut self) -> Vec<Diagnostic> {
         self.check_not_canceled();
         self.produce_deferred_diagnostics();
-        self.diagnostics.get_global_diagnostics()
+        self.job.diagnostics.get_global_diagnostics()
     }
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
-        self.deferred_diagnostic_callbacks.push(callback);
+        // It reports an error in most cases (`Checker::add_error`).
+        self.only_for_job();
+        self.job.deferred_diagnostic_callbacks.push(callback);
     }
 
     // Go: checker/checker.go:14247 produceDeferredDiagnostics
     pub fn produce_deferred_diagnostics(&mut self) {
-        let callbacks = self.deferred_diagnostic_callbacks.clone();
+        let callbacks = self.job.deferred_diagnostic_callbacks.clone();
         for cb in callbacks {
-            cb(self);
+            self.run_statement(|c| cb(c));
         }
-        self.deferred_diagnostic_callbacks = Vec::new();
+        self.job.deferred_diagnostic_callbacks = Vec::new();
     }
 
     // Go: checker/checker.go:14254 addDiagnostic
@@ -1727,7 +1724,7 @@ impl Checker {
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            return Some(self.diagnostics.add(diagnostic));
+            return Some(self.add_error(diagnostic));
         }
         None
     }
@@ -1737,7 +1734,7 @@ impl Checker {
     pub fn add_suggestion_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            return Some(self.suggestion_diagnostics.add(diagnostic));
+            return Some(self.job.suggestion_diagnostics.add(diagnostic));
         }
         None
     }
@@ -1755,7 +1752,7 @@ impl Checker {
         let diagnostic = new_diagnostic_for_node(location, message, args);
         // Inlined `c.addDiagnostic`, so the discarded diagnostic can be returned.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            return self.diagnostics.add(diagnostic).clone();
+            return self.add_error(diagnostic).clone();
         }
         diagnostic
     }

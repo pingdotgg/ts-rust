@@ -17,17 +17,15 @@
 //! what this fact depends on and what its caller has read before. A fact
 //! without them is also right, but it depends on all that its caller read.
 //!
-//! How it works: each `begin` has a number, its time. Unfinished state keeps
-//! the time at which it was made, so the computations with a higher number
-//! are inside of it. `low` is the lowest time that the running computation
-//! has read. When it is `FINAL`, `set` writes to the slot of the fact. Else
-//! the value goes to a private list with the `low` of that moment, where only
-//! this checker finds it. When a computation ends and depends on nothing that
-//! was made before it began, all private values that were made in it are
-//! final, and they go to their slots in one step.
+//! How it works, and what a lost group is: `goport_cell::frames`.
 //!
-//! With frames off (`Frames::new`) all times are `FINAL`, so each fact goes
-//! to its slot at once, as in Go.
+//! With frames off (exact mode, `Frames::new`) the checker shares nothing.
+//! Each fact goes to its slot at once, as in Go.
+//!
+//! With frames on, other threads see the slots. A final value goes out with a
+//! compare-and-swap. The first value wins, and `set` and `finish` give back
+//! the winner. The values that wait for the end of an outer computation go
+//! out in one step (`Checker::publish`).
 
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
@@ -35,26 +33,25 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
+use crate::checker::tables::Table;
 use crate::prelude::*;
-use goport_cell::fact::Fact;
+use goport_cell::fact::{Fact, commit};
+use goport_cell::frames::{Ended, Group, Private, Statement};
+pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
-use std::cell::Cell;
-
-/// How many computations began before something was made. 0 is older than all.
-pub type Time = u64;
-
-/// Newer than all: nothing unfinished was read.
-pub const FINAL: Time = Time::MAX;
 
 /// The slot of a fact: a field of an object, or a key of a map. Nil means
 /// that the fact is not computed.
 pub trait Slot: Copy {
     type Value: Word;
-    /// The value in the slot. A nil value is the same as none.
+    /// The value that all threads see. A nil value is the same as none.
     fn load(self, c: &Checker) -> Option<Self::Value>;
-    /// Gives back the value that the slot has now.
-    #[must_use]
-    fn store(self, c: &mut Checker, value: Self::Value) -> Self::Value;
+    /// Writes the value into a slot that no other thread sees.
+    fn store(self, c: &mut Checker, value: Self::Value);
+    /// The slot in the memory of all threads, when it is one word there.
+    fn fact(self, _: &Checker) -> Option<Fact> {
+        None
+    }
     /// The slot, as a value for the private list.
     fn place(self) -> Place;
     /// A number that no other slot has. It is exact for a slot in an object,
@@ -88,9 +85,12 @@ impl<T: Word> Slot for Fact<T> {
         self.ready()
     }
     #[inline(always)]
-    fn store(self, _: &mut Checker, value: T) -> T {
+    fn store(self, _: &mut Checker, value: T) {
         self.init(value);
-        value
+    }
+    #[inline(always)]
+    fn fact(self, _: &Checker) -> Option<Fact> {
+        Some(self.untyped())
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -129,10 +129,29 @@ macro_rules! slot_kinds {
                 }
             }
 
-            /// The value goes to its slot. Gives back what the slot has now.
-            pub(super) fn store(self, c: &mut Checker, value: u32) -> u32 {
-                fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) -> u32 {
-                    slot.store(c, Word::from_bits(value)).to_bits()
+            /// `Slot::load`, or 0.
+            fn load(self, c: &Checker) -> u32 {
+                fn from<S: Slot>(slot: S, c: &Checker) -> u32 {
+                    slot.load(c).map_or(0, Word::to_bits)
+                }
+                match self {
+                    Self::Field(fact) => from(fact, c),
+                    $(Self::$kind(slot) => from(slot, c),)*
+                }
+            }
+
+            /// `Slot::fact`.
+            pub(super) fn fact(self, c: &Checker) -> Option<Fact> {
+                match self {
+                    Self::Field(fact) => Some(fact),
+                    $(Self::$kind(slot) => slot.fact(c),)*
+                }
+            }
+
+            /// `Slot::store`.
+            pub(super) fn store(self, c: &mut Checker, value: u32) {
+                fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) {
+                    slot.store(c, Word::from_bits(value));
                 }
                 match self {
                     Self::Field(fact) => to(fact, c, value),
@@ -156,6 +175,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
+    AssignmentsMarked
 }
 
 /// `Kind(key) -> value` for each map, and `Slot::code` of a key.
@@ -163,9 +183,27 @@ macro_rules! fact_maps {
     ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty,
         |$k:ident| $code:expr;)*) => {
         /// The maps whose values are facts. Only their slots reach them.
-        #[derive(Default)]
         struct Maps {
-            $($map: $type,)*
+            $($map: Table<$type>,)*
+        }
+
+        impl Maps {
+            /// `shared`: for all checkers of a store.
+            fn new(shared: bool) -> Self {
+                let mut maps = Self {
+                    $($map: Table::new(shared),)*
+                };
+                // It is for the loops that this checker walks now.
+                maps.flow_loop_types = Table::default();
+                maps
+            }
+
+            /// For another checker of the store.
+            fn share(&self) -> Self {
+                Self {
+                    $($map: self.$map.share(),)*
+                }
+            }
         }
 
         $(
@@ -177,12 +215,14 @@ macro_rules! fact_maps {
                 type Value = $value;
                 #[inline(always)]
                 fn load(self, c: &Checker) -> Option<$value> {
-                    c.frames.maps.$map.get(&self.0).copied()
+                    c.frames.maps.$map.get(self.0)
                 }
                 #[inline(always)]
-                fn store(self, c: &mut Checker, value: $value) -> $value {
-                    c.frames.maps.$map.insert(self.0, value);
-                    value
+                fn store(self, c: &mut Checker, value: $value) {
+                    let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
+                }
+                fn fact(self, c: &Checker) -> Option<Fact> {
+                    c.frames.maps.$map.fact(&c.heap, self.0)
                 }
                 #[inline(always)]
                 fn place(self) -> Place {
@@ -323,10 +363,9 @@ macro_rules! flag_slots {
                 $get.then_some($t)
             }
             #[inline(always)]
-            fn store(self, _: &mut Checker, value: TypeId) -> TypeId {
+            fn store(self, _: &mut Checker, value: TypeId) {
                 let ($t, $set) = (self.0, value.is_some());
                 $write;
-                value
             }
             #[inline(always)]
             fn place(self) -> Place {
@@ -378,13 +417,12 @@ impl Slot for ReducedIntersection {
             Some(self.0)
         }
     }
-    fn store(self, c: &mut Checker, value: TypeId) -> TypeId {
+    fn store(self, c: &mut Checker, value: TypeId) {
         let mut flags = self.0.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED;
         if value == c.never_type {
             flags |= ObjectFlags::IS_NEVER_INTERSECTION;
         }
         self.0.set_object_flags(flags);
-        value
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -411,10 +449,9 @@ impl Slot for UnionProperty {
         let cache = c.property_cache_table(self.t, self.without_augment);
         Some(cache.get(self.name))
     }
-    fn store(self, c: &mut Checker, value: SymbolId) -> SymbolId {
+    fn store(self, c: &mut Checker, value: SymbolId) {
         let cache = c.property_cache_table(self.t, self.without_augment);
         cache.set(&c.heap, self.name, value);
-        value
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -511,10 +548,9 @@ macro_rules! bit_slots {
                 Some(self.0.load_flags(c) & Self::BITS)
             }
             #[inline(always)]
-            fn store(self, c: &mut Checker, value: $flags) -> $flags {
+            fn store(self, c: &mut Checker, value: $flags) {
                 debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.0.or_flags(c, value);
-                value
             }
             #[inline(always)]
             fn place(self) -> Place {
@@ -543,6 +579,9 @@ bit_slots! {
         NodeCheckFlags INITIALIZER_IS_UNDEFINED_COMPUTED | INITIALIZER_IS_UNDEFINED;
     /// The members of an enum declaration have their values.
     EnumValues(Node) = NodeCheckFlags ENUM_VALUES_COMPUTED;
+    /// The assignments in a function or a file are in the links of their
+    /// symbols.
+    AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
 }
 
 /// Facts of nodes with a table of their own.
@@ -556,12 +595,11 @@ macro_rules! node_slots {
             type Value = $value;
             #[inline(always)]
             fn load(self, c: &Checker) -> Option<$value> {
-                Some($value::of(c.links.$table.get(self.0.known_id())))
+                c.links.$table.find(self.0.known_id()).ready()
             }
             #[inline(always)]
-            fn store(self, c: &mut Checker, value: $value) -> $value {
-                c.links.$table.set(&c.heap, self.0.id(), value.bits());
-                value
+            fn store(self, c: &mut Checker, value: $value) {
+                c.links.$table.make(&c.heap, self.0.id()).init(value);
             }
             #[inline(always)]
             fn place(self) -> Place {
@@ -595,9 +633,9 @@ impl Slot for Related {
         Some(c.relation_of(self.0).borrow().get(self.1))
     }
     #[inline(always)]
-    fn store(self, c: &mut Checker, value: RelationComparisonResult) -> RelationComparisonResult {
-        c.relation_of(self.0).borrow_mut().set(self.1, value);
-        value
+    fn store(self, c: &mut Checker, value: RelationComparisonResult) {
+        let mut relation = c.relation_of(self.0).borrow_mut();
+        let _ = relation.set(&c.heap, self.1, value);
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -613,50 +651,9 @@ impl Slot for Related {
     }
 }
 
-/// The number of chains of private values.
-const CHAINS: usize = 1 << 11;
-
-/// The chain of the slot with this code.
-#[inline(always)]
-fn chain(code: u64) -> usize {
-    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CHAINS.ilog2())) as usize
-}
-
-/// A value that is not final. A slot has at most one.
-#[derive(Clone, Copy)]
-struct Private {
-    /// `Slot::code` of `place`.
-    code: u64,
-    place: Place,
-    value: u32,
-    /// The next older value of its chain (its number from 1), or 0.
-    next: u32,
-    /// The oldest unfinished state that it depends on.
-    low: Time,
-    /// It says "this is being computed".
-    unfinished: bool,
-}
-
-impl Private {
-    /// True when the slot can have the value.
-    #[inline]
-    fn is_finished(&self) -> bool {
-        self.value != 0 && !self.unfinished
-    }
-}
-
 /// The state of the frames of one checker, and the maps of facts.
 pub struct Frames {
-    on: bool,
-    /// The start of the newest computation.
-    time: Time,
-    low: Cell<Time>,
-    /// See `unfinished_reads`.
-    reads: Cell<u64>,
-    /// The private values, oldest first.
-    privates: Vec<Private>,
-    /// The newest private value of each chain: its number from 1, or 0.
-    heads: Box<[u32; CHAINS]>,
+    values: goport_cell::frames::Frames<Place>,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
@@ -664,19 +661,7 @@ pub struct Frames {
 
 /// A computation between `begin` and `end`.
 #[must_use]
-pub struct Frame {
-    start: Time,
-    /// `low` of the caller.
-    outer: Time,
-}
-
-/// A statement between `begin_statement` and `end_statement`.
-#[must_use]
-pub struct Statement {
-    frame: Frame,
-    /// The number of private values that are older.
-    older: usize,
-}
+pub struct Frame(());
 
 /// Finds a forgotten `end`.
 #[cfg(debug_assertions)]
@@ -687,194 +672,130 @@ impl Drop for Frame {
 }
 
 impl Frames {
+    /// `on`: other threads see the slots.
     pub fn new(on: bool) -> Self {
         Self {
-            on,
-            time: if on { 0 } else { FINAL },
-            low: Cell::new(FINAL),
-            reads: Cell::new(0),
-            privates: Vec::new(),
-            heads: vec![0; CHAINS].try_into().expect("the length is right"),
+            values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
-            maps: Maps::default(),
+            maps: Maps::new(on),
         }
+    }
+
+    /// For another checker of the store: with its values, and with nothing
+    /// that is not final.
+    pub(super) fn share(&self) -> Self {
+        Self {
+            maps: self.maps.share(),
+            ..Self::new(self.values.is_on())
+        }
+    }
+
+    /// Frames for a test that does not set `GOPORT_STORE`.
+    #[cfg(test)]
+    pub(super) fn turn_on(&mut self) {
+        self.values = goport_cell::frames::Frames::new(true);
+    }
+
+    /// The check of a file has ended, and no other computation runs.
+    pub(super) fn drop_private_values(&mut self) {
+        let _ = self.values.take_all();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
     /// a test whether they grew.
     #[cfg(test)]
     pub(super) fn facts(&self) -> usize {
-        self.maps.flow_loop_types.len() + self.maps.union_of_union_types.len() + self.privates.len()
-    }
-
-    /// The private value of the slot with this code.
-    #[inline(always)]
-    fn find(&self, code: u64) -> Option<usize> {
-        let mut number = self.heads[chain(code)];
-        while number != 0 {
-            let at = number as usize - 1;
-            let private = &self.privates[at];
-            if private.code == code {
-                return Some(at);
-            }
-            number = private.next;
-        }
-        None
-    }
-
-    /// Sets the private value of a slot. A nil value hides an older one.
-    #[inline(always)]
-    fn put<S: Slot>(&mut self, slot: S, value: S::Value, low: Time, unfinished: bool) {
-        let (code, value) = (slot.code(), value.to_bits());
-        if let Some(at) = self.find(code) {
-            let private = &mut self.privates[at];
-            debug_assert_eq!(private.place, slot.place(), "two slots have one code");
-            private.value = value;
-            private.low = low;
-            private.unfinished = unfinished;
-        } else if value != 0 {
-            self.add(Private {
-                code,
-                place: slot.place(),
-                value,
-                next: 0,
-                low,
-                unfinished,
-            });
-        }
-    }
-
-    #[inline(always)]
-    fn add(&mut self, mut private: Private) {
-        let number = self.privates.len() as u32 + 1;
-        private.next = std::mem::replace(&mut self.heads[chain(private.code)], number);
-        self.privates.push(private);
-    }
-
-    /// Takes the newest private value out.
-    #[inline(always)]
-    fn pop(&mut self) -> Private {
-        let private = self.privates.pop().expect("there is one");
-        self.heads[chain(private.code)] = private.next;
-        private
+        self.maps.flow_loop_types.own().len()
+            + self.maps.union_of_union_types.own().len()
+            + self.values.len()
     }
 }
 
+// PERF: in exact mode each call here is one test and at most one store. What
+// frames need is in functions of its own, so the callers stay small.
 impl Checker {
     /// The computation of a fact starts. Before it makes unfinished state.
     #[inline(always)]
     pub(crate) fn begin(&mut self) -> Frame {
-        self.frames.time += Time::from(self.frames.on);
-        Frame {
-            start: self.frames.time,
-            outer: self.frames.low.replace(FINAL),
+        if self.has_frames() {
+            self.frames.values.begin();
         }
+        Frame(())
     }
 
     /// The computation ends with the value of the fact. Gives back the value
     /// that the slot has now, as `set`.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
-    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn finish<S: Slot>(&mut self, frame: Frame, slot: S, value: S::Value) -> S::Value {
-        let value = self.set(slot, value);
-        self.end(frame);
-        value
+        std::mem::forget(frame);
+        if self.has_frames() {
+            self.finish_shared(slot, value)
+        } else {
+            slot.store(self, value);
+            value
+        }
     }
 
-    /// The computation ends, after the fact was written. The slot can have
-    /// another value than `set` gave back: `get` reads it.
+    #[inline(never)]
+    fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        let value = self.set_shared(slot, value);
+        if self.end_shared(Some(slot.code())) {
+            self.get(slot)
+        } else {
+            value
+        }
+    }
+
+    /// The computation ends, and its result is in no slot, or `get` reads it
+    /// after this.
     #[inline(always)]
     pub(crate) fn end(&mut self, frame: Frame) {
-        let Frame { start, outer } = frame;
         std::mem::forget(frame);
-        if self.frames.low.get() == FINAL {
-            debug_assert!(
-                (self.frames.privates.last())
-                    .is_none_or(|private| private.value == 0 || private.low < start),
-                "a statement has left a final value"
-            );
-            self.frames.low.set(outer);
-        } else {
-            self.end_unfinished(start, outer);
+        if self.has_frames() {
+            self.end_shared(None);
         }
     }
 
+    /// `head`: the code of the slot with the result. True when values went out
+    /// of the private list.
     #[inline(never)]
-    fn end_unfinished(&mut self, start: Time, outer: Time) {
-        self.close_inference_contexts(start);
-        let low = self.frames.low.get();
-        if low < start {
-            // It is a part of an outer computation, and so is its caller.
-            self.frames.low.set(low.min(outer));
-        } else {
-            self.publish_since(start);
-            self.frames.low.set(outer);
+    fn end_shared(&mut self, head: Option<u64>) -> bool {
+        if self.low() != FINAL {
+            self.close_inference_contexts(self.frames.values.start());
         }
+        let Some(group) = self.frames.values.end() else {
+            return false;
+        };
+        if !self.publish(&group.values) {
+            self.lose(group, head);
+        }
+        true
     }
 
-    /// The newest private values that depend on nothing before `start` go to
-    /// their slots. These are all that were made since `start`, except in a
-    /// statement: a value that was made before `start` depends on something
-    /// older than itself.
-    fn publish_since(&mut self, start: Time) {
-        while let Some(private) = self.frames.privates.last()
-            && private.low >= start
-        {
-            let private = self.frames.pop();
-            if private.is_finished() {
-                self.publish(private);
+    /// The values go to their slots in one step, or none of them does because
+    /// another thread was the first at one of the slots.
+    fn publish(&mut self, values: &[Private<Place>]) -> bool {
+        let mut facts = Vec::with_capacity(values.len());
+        // These are only for this checker.
+        let mut own = Vec::new();
+        for private in values {
+            match private.place.fact(self) {
+                Some(fact) => facts.push(fact.with(private.value)),
+                None => own.push((private.place, private.value)),
             }
         }
-    }
-
-    /// A statement starts: code that has no result.
-    #[inline]
-    pub(crate) fn begin_statement(&mut self) -> Statement {
-        Statement {
-            older: self.frames.privates.len(),
-            frame: self.begin(),
+        if !commit(&mut facts, || {}) {
+            return false;
         }
-    }
-
-    /// The statement ends. What it has read says nothing about the code
-    /// around it.
-    #[inline]
-    pub(crate) fn end_statement(&mut self, statement: Statement) {
-        let Statement { frame, older } = statement;
-        let Frame { start, outer } = frame;
-        std::mem::forget(frame);
-        // A statement inside can have read what this one made, and this one
-        // does not know it.
-        if self.frames.low.get() != FINAL || self.frames.privates.len() > older {
-            self.end_unfinished_statement(start, older);
+        for (place, value) in own {
+            place.store(self, value);
         }
-        self.frames.low.set(outer);
-    }
-
-    #[inline(never)]
-    fn end_unfinished_statement(&mut self, start: Time, older: usize) {
-        self.close_inference_contexts(start);
-        let low = self.frames.low.get();
-        let made: Vec<Private> = (older..self.frames.privates.len())
-            .map(|_| self.frames.pop())
-            .collect();
-        for mut private in made.into_iter().rev().filter(Private::is_finished) {
-            // A computation that stopped at a limit is never final, and so
-            // is each value that was made in it.
-            private.low = private.low.min(low);
-            if private.low < start {
-                self.frames.add(private);
-            } else {
-                self.publish(private);
-            }
-        }
-    }
-
-    fn publish(&mut self, private: Private) {
         #[cfg(debug_assertions)]
-        self.note_final(private.place, private.code, true);
-        let _ = private.place.store(self, private.value);
+        for private in values {
+            self.note_final(private.place, private.code, true);
+        }
+        true
     }
 
     /// For `recheck_facts`.
@@ -883,19 +804,6 @@ impl Checker {
         if let Some(recheck) = &mut self.recheck {
             recheck.note_final(place, code, in_group);
         }
-    }
-
-    /// For `recheck_facts`: a statement whose private values nobody needs.
-    #[cfg(debug_assertions)]
-    pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
-        let statement = self.begin_statement();
-        let older = statement.older;
-        let result = compute(self);
-        self.end_statement(statement);
-        while self.frames.privates.len() > older {
-            self.frames.pop();
-        }
-        result
     }
 
     /// For `recheck_facts`: the arguments of the computation of a slot whose
@@ -907,12 +815,90 @@ impl Checker {
         }
     }
 
+    /// For `recheck_facts`: a statement whose private values nobody needs.
+    /// No other computation runs.
+    #[cfg(debug_assertions)]
+    pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        let statement = self.frames.values.begin_statement();
+        let result = compute(self);
+        let _ = self.end_statement(statement);
+        self.frames.drop_private_values();
+        self.lose_memos();
+        result
+    }
+
+    /// The start of the first checker is over. Each checker of Go has these
+    /// values then. So all are final, also those with an error.
+    pub(super) fn publish_start(&mut self) {
+        if let Some(group) = self.frames.values.take_all() {
+            let is_first = self.publish(&group.values);
+            debug_assert!(is_first, "no other thread runs");
+        }
+    }
+
+    #[cold]
+    fn lose(&mut self, group: Group<Place>, head: Option<u64>) {
+        let known: Vec<bool> = (group.values.iter())
+            .map(|private| private.place.load(self) != 0)
+            .collect();
+        self.frames.values.lose(group, head, &known);
+        self.lose_memos();
+    }
+
+    /// Another thread was faster. The caches that keep a value with its `low`
+    /// can have values that refer to objects that nobody else has.
+    #[cold]
+    fn lose_memos(&mut self) {
+        self.flow_type_cache.retain(|_, &mut (_, low)| low == FINAL);
+        self.clear_active_mapper_caches();
+        for shared in &mut self.shared_flows {
+            if shared.low != FINAL {
+                // No flow node has this handle.
+                shared.flow = FlowNodeId::NIL;
+            }
+        }
+    }
+
+    /// Runs a statement: code of which only its errors are used. What it has
+    /// read says nothing about the code around it. When it is lost, its errors
+    /// can be wrong. It then runs again, and finds the values of the other
+    /// thread.
+    #[inline]
+    pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
+        if !self.has_frames() {
+            return run(self);
+        }
+        loop {
+            let mark = self.mark_job();
+            let statement = self.frames.values.begin_statement();
+            run(self);
+            if !self.end_statement(statement) {
+                return;
+            }
+            self.undo_job(mark);
+        }
+    }
+
+    /// True when the statement is lost.
+    fn end_statement(&mut self, statement: Statement) -> bool {
+        self.close_inference_contexts(self.frames.values.start());
+        let lost = match self.frames.values.end_statement(statement) {
+            Ended::Final => false,
+            Ended::Group(group) => !self.publish(&group.values),
+            Ended::Lost => true,
+        };
+        if lost {
+            self.lose_memos();
+        }
+        lost
+    }
+
     /// The running computation makes inferences in `context`. When it has
     /// ended, the context does not change any more.
     pub(crate) fn open_inference_context(&mut self, context: InferenceContextId) {
-        if self.frames.on {
-            let now = self.now();
-            self.inference_context_mut(context).time = now;
+        let now = self.now();
+        context.set_time(now);
+        if self.has_frames() {
             self.frames.contexts.push((now, context));
             // So `end` closes the context.
             self.depends_on(now);
@@ -924,22 +910,22 @@ impl Checker {
             && time >= start
         {
             self.frames.contexts.pop();
-            self.inference_context_mut(context).time = FINAL;
+            context.set_time(FINAL);
         }
     }
 
     /// The time for unfinished state that is made now.
     #[inline(always)]
     pub(crate) fn now(&self) -> Time {
-        self.frames.time
+        self.frames.values.now()
     }
 
     /// The oldest unfinished state that the running computation has read. A
     /// cache that is not a fact and ends with its computation keeps it with
-    /// its values, for `depends_on`.
+    /// its values, for `depends_on`. It must be in `lose_memos`.
     #[inline(always)]
     pub(crate) fn low(&self) -> Time {
-        self.frames.low.get()
+        self.frames.values.low()
     }
 
     /// Moves when unfinished state is read. A cache that is not a fact and
@@ -947,32 +933,27 @@ impl Checker {
     /// move while the value was computed: a time says nothing later.
     #[inline(always)]
     pub(crate) fn unfinished_reads(&self) -> u64 {
-        self.frames.reads.get()
+        self.frames.values.reads()
     }
 
     /// The running computation has read unfinished state that was made at
     /// `time`.
     #[inline(always)]
     pub(crate) fn depends_on(&self, time: Time) {
-        if time != FINAL {
-            let Frames { low, reads, .. } = &self.frames;
-            low.set(low.get().min(time));
-            reads.set(reads.get() + 1);
-        }
+        self.frames.values.depends_on(time);
     }
 
-    /// True when `depends_on` has an effect: for a search that only finds a
-    /// dependency.
+    /// True when other threads see the slots, so `depends_on` has an effect.
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
-        self.frames.on
+        self.frames.values.is_on()
     }
 
     /// The running computation has stopped at a limit, or its result is right
     /// for this checker only.
     #[inline]
     pub(crate) fn never_final(&self) {
-        if self.frames.on {
+        if self.has_frames() {
             self.depends_on(0);
         }
     }
@@ -994,31 +975,14 @@ impl Checker {
     }
 
     /// As `get`, when the slot was nil a moment ago.
-    // PERF: almost all chains are empty, so the test for it is here.
     #[inline(always)]
     pub(crate) fn get_private<S: Slot>(&self, slot: S) -> S::Value {
-        S::Value::from_bits(
-            if self.frames.on && self.frames.heads[chain(slot.code())] != 0 {
-                debug_assert!(
-                    (self.frames.find(slot.code()))
-                        .is_none_or(|at| self.frames.privates[at].place == slot.place()),
-                    "two slots have one code"
-                );
-                self.find_private(slot.code())
-            } else {
-                0
-            },
-        )
-    }
-
-    #[inline(never)]
-    fn find_private(&self, code: u64) -> u32 {
-        let Some(at) = self.frames.find(code) else {
-            return 0;
-        };
-        let private = &self.frames.privates[at];
-        self.depends_on(private.low);
-        private.value
+        let values = &self.frames.values;
+        S::Value::from_bits(if values.is_on() && values.may_have(slot.code()) {
+            values.get(slot.code())
+        } else {
+            0
+        })
     }
 
     /// Gives a fact its value, and gives back the value that the slot has
@@ -1027,21 +991,40 @@ impl Checker {
     /// it is `value`.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
-    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn set<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
-        if self.frames.low.get() == FINAL {
-            self.set_final(slot, value)
+        if self.has_frames() {
+            self.set_shared(slot, value)
         } else {
-            self.set_private(slot, value)
+            slot.store(self, value);
+            value
         }
+    }
+
+    #[inline(never)]
+    fn set_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.low() == FINAL && value.to_bits() != 0 {
+            return self.set_final(slot, value);
+        }
+        let values = &mut self.frames.values;
+        values.put(slot.code(), slot.place(), value.to_bits());
+        value
     }
 
     /// As `set`, for a value that does not depend on what the running
     /// computation has read.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
-    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.has_frames() {
+            self.publish_one(slot, value)
+        } else {
+            slot.store(self, value);
+            value
+        }
+    }
+
+    #[inline(never)]
+    fn publish_one<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         debug_assert!(
             self.get_private(slot).to_bits() == 0,
             "a private value hides behind a final one: {:?}",
@@ -1051,28 +1034,27 @@ impl Checker {
         if value.to_bits() != 0 {
             self.note_final(slot.place(), slot.code(), false);
         }
-        slot.store(self, value)
-    }
-
-    #[inline(never)]
-    fn set_private<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
-        let low = self.frames.low.get();
-        self.frames.put(slot, value, low, false);
+        if let Some(fact) = slot.fact(self) {
+            return S::Value::from_bits(fact.publish(value.to_bits()));
+        }
+        slot.store(self, value);
         value
     }
 
     /// The fact has no value again, as when Go sets the slot to nil.
     #[inline]
     pub(crate) fn clear<S: Slot>(&mut self, slot: S) {
-        self.forget_private(slot);
-        let _ = self.set(slot, S::Value::from_bits(0));
+        if self.has_frames() {
+            self.frames.values.forget(slot.code(), slot.place());
+        } else {
+            slot.store(self, S::Value::from_bits(0));
+        }
     }
 
     /// The fact is computed again.
     pub(crate) fn forget_private<S: Slot>(&mut self, slot: S) {
-        if self.frames.on {
-            let nil = S::Value::from_bits(0);
-            self.frames.put(slot, nil, FINAL, false);
+        if self.has_frames() {
+            self.frames.values.forget(slot.code(), slot.place());
         }
     }
 
@@ -1080,14 +1062,11 @@ impl Checker {
     /// changes it. Who reads it depends on the running computation.
     #[inline]
     pub(crate) fn set_unfinished<S: Slot>(&mut self, slot: S, value: S::Value) {
-        if self.frames.on {
-            let now = self.now();
-            self.frames.put(slot, value, now, true);
-            // So `set` changes the private value, and `end` takes it out. A
-            // value that is still unfinished then is lost.
-            self.depends_on(now);
+        if self.has_frames() {
+            let values = &mut self.frames.values;
+            values.put_unfinished(slot.code(), slot.place(), value.to_bits());
         } else {
-            let _ = slot.store(self, value);
+            slot.store(self, value);
         }
     }
 
@@ -1100,6 +1079,18 @@ impl Checker {
         } else {
             self.set_unfinished(slot, value);
         }
+    }
+
+    /// Go `relation.get(key)`, as `get(Related(kind, key))`.
+    // PERF: the key has several words, and each function that takes the slot
+    // by value writes it to the stack again. So only a private value has one.
+    #[inline(always)]
+    pub fn related(&self, kind: RelationKind, key: RelationKey) -> RelationComparisonResult {
+        let result = self.relation_of(kind).borrow().get(key);
+        if result == RelationComparisonResult::NONE && self.has_frames() {
+            return self.get_private(Related(kind, key));
+        }
+        result
     }
 
     /// Go `typeNodeLinks.Get(node).resolvedType`.
@@ -1125,7 +1116,6 @@ impl Checker {
     pub fn link_signature(&mut self, node: Node, signature: SignatureId) -> SignatureId {
         self.set(NodeSignature(node), signature)
     }
-
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
     #[inline(always)]

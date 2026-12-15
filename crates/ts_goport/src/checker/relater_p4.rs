@@ -650,8 +650,7 @@ impl Checker {
             let mut relation = self.relation_of(kind).borrow_mut();
             relation.compare_template(source, target);
         }
-        let slot = Related(kind, id);
-        let entry = self.get(slot);
+        let entry = self.related(kind, id);
         if entry != RelationComparisonResult::NONE {
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
@@ -659,7 +658,7 @@ impl Checker {
             {
                 // We are elaborating errors and the cached result is a failure not due to a comparison overflow,
                 // so we will do the comparison again to generate an error message.
-                self.forget_private(slot);
+                self.forget_private(Related(kind, id));
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -745,7 +744,6 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
-                    self.order_signs.nested_error |= report_errors;
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -759,8 +757,11 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
-                    self.order_signs.nested_error |= report_errors;
                 }
+            }
+            if report_errors && !self.order_signs.nested_error && crate::fast_mode::shares_files() {
+                self.order_signs.nested_error = self.nests_in_some_order(&rb.source_stack)
+                    && self.nests_in_some_order(&rb.target_stack);
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
@@ -832,7 +833,7 @@ impl Checker {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let _ = self.set(
-                slot,
+                Related(kind, id),
                 RelationComparisonResult::FAILED | propagating_variance_flags,
             );
             r.borrow_mut().relation_count -= 1;
@@ -840,6 +841,28 @@ impl Checker {
         }
         self.end(frame);
         result
+    }
+
+    /// Fast mode: true when `is_deeply_nested_type` is true at this depth of
+    /// `stack` for some order of the type ids: three types have the same
+    /// recursion identity.
+    fn nests_in_some_order(&mut self, stack: &[TypeId]) -> bool {
+        if stack.len() < 3 {
+            return false;
+        }
+        let mut types = stack.to_vec();
+        let mut identities = Vec::new();
+        while let Some(t) = types.pop() {
+            let target = self.get_recursion_identity_target(t);
+            if target.flags().intersects(TypeFlags::INTERSECTION) {
+                types.extend(target.types());
+            } else {
+                identities.push(self.get_recursion_identity_from_target(target));
+            }
+        }
+        identities
+            .iter()
+            .any(|identity| identities.iter().filter(|&other| other == identity).count() >= 3)
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
@@ -1620,14 +1643,9 @@ impl Checker {
             }
             // PERF (perffu1): most pairs fail Go's first test, which makes no
             // type, so it comes first.
+            let compare_types = r.borrow().comparer(IntersectionState::NONE);
             if !self.template_literal_match_fails_early(source, target)
-                && self.is_type_matched_by_template_literal_type(
-                    source,
-                    target,
-                    &mut |c: &mut Checker, s: TypeId, t: TypeId, report_errors: bool| {
-                        c.is_related_to_worker(r, s, t, report_errors)
-                    },
-                )
+                && self.is_type_matched_by_template_literal_type(source, target, compare_types)
             {
                 return Ternary::TRUE;
             }
@@ -1885,32 +1903,22 @@ impl Checker {
                 let mut mapper = MapperId::NIL;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
-                    let rr = r.clone();
-                    let compare_types: TypeComparer = Rc::new(
-                        move |c: &mut Checker,
-                              s: TypeId,
-                              t: TypeId,
-                              report_errors: bool|
-                              -> Ternary {
-                            c.is_related_to_worker(&rr, s, t, report_errors)
-                        },
-                    );
+                    let compare_types = r.borrow().comparer(IntersectionState::NONE);
                     let ctx = self.new_inference_context(
                         &source_params,
                         SignatureId::NIL, /*signature*/
                         InferenceFlags::NONE,
-                        Some(compare_types),
+                        compare_types,
                     );
                     self.infer_types(
-                        ctx,
+                        ctx.inferences(),
                         target_extends,
                         source_extends,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
                     );
-                    let ctx_mapper = self.inference_context(ctx).mapper;
-                    source_extends = self.instantiate_type(source_extends, ctx_mapper);
-                    mapper = ctx_mapper;
+                    mapper = ctx.mapper();
+                    source_extends = self.instantiate_type(source_extends, mapper);
                 }
                 if self.is_type_identical_to(source_extends, target_extends)
                     && (self.is_related_to(

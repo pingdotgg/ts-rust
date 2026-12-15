@@ -72,7 +72,7 @@ pub fn after_check_source_file(ctx: &Context, c: &mut Checker, source_file: Node
         return;
     };
     for diag in diagnostics {
-        c.diagnostics.add(diag);
+        c.add_error(diag);
     }
 }
 

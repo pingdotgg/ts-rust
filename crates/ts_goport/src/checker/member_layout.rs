@@ -16,8 +16,10 @@
 //! All reads and writes of the two fields go through this file.
 
 use crate::prelude::*;
+use goport_cell::fact::Fact;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
+use goport_cell::shared::{self, HandleSet, pair};
 use smallvec::SmallVec;
 
 /// The places of the two fields. KINDS: Object and the kinds that embed it,
@@ -40,7 +42,12 @@ goport_cell::heap_struct! {
 
     /// The members of one type.
     // Go: checker/types.go LazyState (ts#64915)
-    pub struct LazyMembers: (32) {
+    pub struct LazyMembers: (32) [
+        /// The members in the order of the layout. A slot is nil until its
+        /// member is made, and does not change after that. A checker of a
+        /// store also makes members of types of the others.
+        slots: Slots<SymbolId> = 12;
+    ] {
         layout, set_layout: MemberLayout = 0;
         /// Nil when the declared members are the members.
         mapper, set_mapper: MapperId = 4;
@@ -48,9 +55,6 @@ goport_cell::heap_struct! {
         /// for a base without a layout. Go `getBaseTypes` can make a base
         /// resolve again, and this type keeps the first members then.
         bases, set_bases: List<LazyMembers> = 8;
-        /// The members in the order of the layout. A slot is nil until its
-        /// member is made, and does not change after that.
-        slots, set_slots: Slots<SymbolId> = 12;
         /// A bit for each declared named member that is also the member of
         /// this type: here the first 32, then the others.
         shared, set_shared: u32 = 16;
@@ -193,8 +197,10 @@ impl NewIds {
 /// The layouts of one checker (Go `memberLayoutCache`), and the reused
 /// buffers of `create_member_layout`.
 #[derive(Default)]
-pub(crate) struct MemberLayouts {
+pub struct MemberLayouts {
     by_key: HashIndex,
+    /// In a store, instead of `by_key`.
+    store: Option<Arc<StoreLayouts>>,
     /// The place in `named_members`, by the declared table and its number of
     /// entries. Late binding can add entries.
     named: PairMap<SymbolTable, u32, u32>,
@@ -204,10 +210,60 @@ pub(crate) struct MemberLayouts {
     places: FxHashMap<Name, u32>,
 }
 
+/// What all checkers of a store have together.
+struct StoreLayouts {
+    by_key: HandleSet<MemberLayout>,
+    /// `NamedMembers::symbols`, by the declared table and its number of
+    /// entries. One list for each: it is a part of the key of a layout.
+    named: shared::PairMap<List<SymbolId>>,
+}
+
 impl MemberLayouts {
+    /// `shared`: for all checkers of a store.
+    pub(super) fn new(shared: bool) -> Self {
+        let store = || StoreLayouts {
+            by_key: HandleSet::shared(),
+            named: shared::PairMap::shared(),
+        };
+        Self {
+            store: shared.then(|| Arc::new(store())),
+            ..Self::default()
+        }
+    }
+
+    /// The layouts for another checker of the same store.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Go `mergeModuleAugmentation` can change a declared table in place.
+    /// (Only the first checker of a store does this, before the others.)
     pub(super) fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self::new(self.store.is_some());
+    }
+
+    /// The layout with this key, or nil.
+    fn find(&self, hash: u32, key: &[u32]) -> MemberLayout {
+        let same = |layout: MemberLayout| layout.key()[..] == *key;
+        match &self.store {
+            Some(store) => store.by_key.find(hash, same),
+            None => MemberLayout::of(self.by_key.find(hash, |h| same(MemberLayout::of(h)))),
+        }
+    }
+
+    /// Adds a layout that is complete. Returns the one that then has its key.
+    fn add(&mut self, hash: u32, layout: MemberLayout) -> MemberLayout {
+        let key = layout.key();
+        if let Some(store) = &self.store {
+            let same = |other: MemberLayout| other.key()[..] == key[..];
+            return store.by_key.insert(hash, same, layout);
+        }
+        self.by_key.add(hash, layout.bits());
+        layout
     }
 }
 
@@ -234,7 +290,12 @@ impl TypeId {
 
     #[inline]
     fn property_list(self) -> List<SymbolId> {
-        List::load(self.bits(), PROPERTIES)
+        self.property_field().published()
+    }
+
+    #[inline]
+    fn property_field(self) -> Fact<List<SymbolId>> {
+        Fact::at(self.bits(), PROPERTIES)
     }
 
     /// Go `t.properties` of a resolved type.
@@ -289,7 +350,7 @@ impl TypeId {
     /// Go `t.properties = properties`.
     #[inline]
     pub(super) fn set_properties(self, properties: List<SymbolId>) {
-        List::store(self.bits(), PROPERTIES, properties);
+        self.property_field().init(properties);
     }
 }
 
@@ -361,7 +422,9 @@ impl Checker {
             self.lazy_member_at(lazy, i);
         }
         if n != 0 {
-            t.set_properties(lazy.slots().as_list());
+            // Each checker that does this has the same list.
+            let list = lazy.slots().published().as_list();
+            let _ = t.property_field().put(list, self.links.is_shared());
         }
         t.property_list()
     }
@@ -406,9 +469,12 @@ impl Checker {
     // Go: checker/types.go getPropertyAt (ts#64915)
     #[inline]
     pub(super) fn lazy_member_at(&mut self, lazy: LazyMembers, i: usize) -> SymbolId {
-        let slots = lazy.slots();
-        if slots.is_some() && slots.get(i).is_some() {
-            return slots.get(i);
+        let slots = lazy.slots().published();
+        if slots.is_some() {
+            let member = slots.get(i);
+            if member.is_some() {
+                return member;
+            }
         }
         self.make_lazy_member(lazy, i)
     }
@@ -440,10 +506,17 @@ impl Checker {
             self.symbol_count -= 1;
             member
         };
-        if lazy.slots().is_nil() {
-            lazy.set_slots(Slots::new(&self.heap, layout.members().slots()));
+        let shared = self.links.is_shared();
+        let mut slots = lazy.slots().published();
+        if slots.is_nil() {
+            let new = Slots::new(&self.heap, layout.members().slots());
+            slots = lazy.slots().put(new, shared);
         }
-        lazy.slots().set(i, member);
+        if shared {
+            // Another checker can make the same member now.
+            return slots.publish(i, member);
+        }
+        slots.set(i, member);
         member
     }
 }
@@ -490,15 +563,22 @@ impl Checker {
         if let Some(place) = self.member_layouts.named.get(declared, count) {
             return self.member_layouts.named_members[place as usize];
         }
-        let mut named = Vec::with_capacity(declared.slots());
-        for (id, symbol) in declared {
-            if self.is_named_member(symbol, &id) {
-                named.push(symbol);
+        let key = pair(declared, count);
+        let store = self.member_layouts.store.clone();
+        let symbols = store.as_ref().and_then(|store| store.named.get(key));
+        let symbols = symbols.unwrap_or_else(|| {
+            let mut named = Vec::with_capacity(declared.slots());
+            for (id, symbol) in declared {
+                if self.is_named_member(symbol, &id) {
+                    named.push(symbol);
+                }
             }
-        }
+            let symbols = List::new(&self.heap, &named);
+            store.map_or(symbols, |store| store.named.insert(key, symbols))
+        });
         let layouts = &mut self.member_layouts;
         let named = NamedMembers {
-            symbols: List::new(&self.heap, &named),
+            symbols,
             answers: layouts.answers.len() as u32,
         };
         let answers = layouts.answers.len() + named.symbols.len().div_ceil(32) * 2;
@@ -638,17 +718,13 @@ impl Checker {
             }
         }));
         let hash = hash_words(key.iter().copied());
-        let found = self
-            .member_layouts
-            .by_key
-            .find(hash, |layout| MemberLayout::of(layout).key()[..] == key[..]);
-        if found != 0 {
-            return MemberLayout::of(found);
+        let found = self.member_layouts.find(hash, &key);
+        if found.is_some() {
+            return found;
         }
         let layout = self.create_member_layout(source, named, bases);
         layout.set_key(self.list(&key));
-        self.member_layouts.by_key.add(hash, layout.bits());
-        layout
+        self.member_layouts.add(hash, layout)
     }
 
     // Go: checker/checker.go createMemberLayout (ts#64915)
@@ -716,6 +792,38 @@ impl Checker {
 mod tests {
     use super::*;
     use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+    use crate::checker::tables::tests::threads;
+
+    /// The checkers of a store have one layout for each key.
+    #[test]
+    fn a_store_has_one_layout_for_each_key() {
+        const COUNT: u32 = if cfg!(miri) { 40 } else { 3000 };
+        // Some keys are the start of others.
+        let key = |i: u32| (0..2 + i % 3).map(|n| i / 3 + n + 8).collect::<Vec<u32>>();
+        let store = MemberLayouts::new(true);
+        let found = threads(|thread, heap| {
+            let mut layouts = store.share();
+            let mut found = vec![0; COUNT as usize];
+            for i in 0..COUNT {
+                let i = if thread % 2 == 0 { i } else { COUNT - 1 - i };
+                let key = key(i);
+                let hash = hash_words(key.iter().copied());
+                let mut layout = layouts.find(hash, &key);
+                if layout.is_nil() {
+                    let new = MemberLayout::alloc(heap);
+                    new.set_key(List::new(heap, &key));
+                    layout = layouts.add(hash, new);
+                }
+                assert_eq!(layout.key()[..], key[..]);
+                assert_eq!(layouts.find(hash, &key), layout);
+                found[i as usize] = layout.bits();
+            }
+            found
+        });
+        for (layouts, _) in &found {
+            assert!(*layouts == found[0].0, "a thread has other layouts");
+        }
+    }
 
     const OPTIONS: &str = r#""strict": true, "target": "esnext", "noEmit": true"#;
 
@@ -828,9 +936,9 @@ type T1 = Derived<string>;
                 assert_eq!(c.symbol_count - count, 2);
                 let lazy = t.lazy_members();
                 assert!(lazy.layout() == other.lazy_members().layout());
-                let made: Vec<SymbolId> = (0..3).map(|i| lazy.slots().get(i)).collect();
+                let made: Vec<SymbolId> = (0..3).map(|i| lazy.slots().published().get(i)).collect();
                 assert_eq!(made, [own, SymbolId::NIL, value]);
-                assert_eq!(lazy.bases()[0].slots().get(0), value);
+                assert_eq!(lazy.bases()[0].slots().published().get(0), value);
                 let properties: Vec<String> = c
                     .get_properties(t)
                     .into_iter()

@@ -202,7 +202,6 @@ impl Checker {
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
         let save_checking_file = std::mem::replace(&mut self.checking_file, source_file);
-        let statement = self.begin_statement();
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
@@ -219,11 +218,11 @@ impl Checker {
             self.effect_relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
-            self.renamed_binding_elements_in_types = Vec::new();
+            self.job.renamed_binding_elements_in_types = Vec::new();
             self.check_source_elements(source_file.statements());
             self.check_deferred_nodes(source_file);
             if is_external_or_common_js_module(source_file) {
-                self.check_external_module_exports(source_file);
+                self.run_statement(|c| c.check_external_module_exports(source_file));
                 self.register_for_unused_identifiers_check(source_file);
             }
             if !with_source_file_info(source_file, |info| info.is_declaration_file)
@@ -232,7 +231,7 @@ impl Checker {
                 self.check_unused_renamed_binding_elements();
             }
             self.produce_deferred_diagnostics();
-            self.reported_unreachable_nodes.clear();
+            self.job.reported_unreachable_nodes.clear();
             self.source_file_links(source_file).type_checked = true;
         }
         // Effect-TS/tsgo patch 002 runs the Effect rules inside the block above, before the
@@ -254,7 +253,7 @@ impl Checker {
                     .source_file_links(source_file)
                     .identifier_check_nodes
                     .clone();
-                self.check_unused_identifiers(&identifier_check_nodes);
+                self.run_statement(|c| c.check_unused_identifiers(&identifier_check_nodes));
             }
             self.source_file_links(source_file).unused_checked = true;
         }
@@ -263,12 +262,11 @@ impl Checker {
             // when `type_checked` is false, and every rule passes this file, which is
             // already type checked here.
             self.source_file_links(source_file).effect_checked = true;
-            crate::effect::after_check_source_file(ctx, self, source_file);
+            self.run_statement(|c| crate::effect::after_check_source_file(ctx, c, source_file));
         }
         if self.is_canceled() {
             self.was_canceled = true;
         }
-        self.end_statement(statement);
         self.checking_file = save_checking_file;
         self.ctx = None;
     }
@@ -304,10 +302,11 @@ impl Checker {
             let save_current_node = self.current_node;
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
-            self.instantiation_count = 0;
-            let statement = self.begin_statement();
-            self.check_source_element_worker(node);
-            self.end_statement(statement);
+            self.run_statement(|c| {
+                c.instantiation_count = 0;
+                c.within_unreachable_code = save_within_unreachable_code;
+                c.check_source_element_worker(node);
+            });
             self.current_node = save_current_node;
             self.within_unreachable_code = save_within_unreachable_code;
         }
@@ -516,7 +515,7 @@ impl Checker {
             return false;
         }
 
-        if self.reported_unreachable_nodes.contains(&node) {
+        if self.job.reported_unreachable_nodes.contains(&node) {
             return true;
         }
 
@@ -524,7 +523,7 @@ impl Checker {
             return false;
         }
 
-        self.reported_unreachable_nodes.insert(node);
+        self.job.reported_unreachable_nodes.insert(node);
 
         let source_file = get_source_file_of_node(node);
 
@@ -549,7 +548,7 @@ impl Checker {
                         break;
                     }
                     last = i;
-                    self.reported_unreachable_nodes.insert(next_node);
+                    self.job.reported_unreachable_nodes.insert(next_node);
                 }
 
                 start_node = statements[offset];
@@ -611,6 +610,9 @@ impl Checker {
     // Delaying the type check of the body ensures foo has been assigned a type.
     pub fn check_node_deferred(&mut self, node: Node) {
         let enclosing_file = get_source_file_of_node(node);
+        if self.leave_to_job(enclosing_file, node) {
+            return;
+        }
         let links = self.source_file_links(enclosing_file);
         if !links.type_checked {
             links.deferred_nodes.insert(node);
@@ -623,8 +625,10 @@ impl Checker {
     pub fn check_deferred_nodes(&mut self, context: Node) {
         let mut i = 0;
         loop {
-            let node = match self.source_file_links(context).deferred_nodes.get_index(i) {
-                Some(&node) => node,
+            let nodes = &self.source_file_links(context).deferred_nodes;
+            let node = match nodes.get_index(i).copied() {
+                Some(node) => node,
+                None if self.take_foreign_nodes(context) => continue,
                 None => break,
             };
             if self.is_canceled() {
@@ -649,8 +653,14 @@ impl Checker {
         });
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
-        let statement = self.begin_statement();
+        self.run_statement(|c| {
+            c.instantiation_count = 0;
+            c.check_deferred_node_worker(node);
+        });
+        self.current_node = save_current_node;
+    }
+
+    fn check_deferred_node_worker(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::CallExpression
             | SyntaxKind::NewExpression
@@ -700,8 +710,6 @@ impl Checker {
             kind if is_type_node_kind(kind) => self.check_source_element_worker(node),
             _ => {}
         }
-        self.end_statement(statement);
-        self.current_node = save_current_node;
     }
 
     // Go: checker/checker.go:2608 checkJSDocComments
@@ -1402,14 +1410,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node);
             let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
             let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
-            if getter.is_some()
-                && setter.is_some()
-                && !self
-                    .find_node_links(getter)
-                    .flags()
-                    .intersects(NodeCheckFlags::TYPE_CHECKED)
-            {
-                self.add_node_check_flags(getter, NodeCheckFlags::TYPE_CHECKED);
+            if getter.is_some() && setter.is_some() && self.first_check(Once::Node, getter) {
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)

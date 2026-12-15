@@ -397,7 +397,7 @@ impl Checker {
         let result = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos);
         result.set_object_flags(result.object_flags() | object_flags);
         if include_pattern_in_type {
-            self.pattern_for_type.insert(result, pattern);
+            self.set_pattern_for_type(result, pattern);
             result.set_object_flags(
                 result.object_flags() | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
             );
@@ -461,7 +461,7 @@ impl Checker {
         let mut result = self.create_tuple_type_ex(&element_types, &element_infos, false);
         if include_pattern_in_type {
             result = self.clone_type_reference(result);
-            self.pattern_for_type.insert(result, pattern);
+            self.set_pattern_for_type(result, pattern);
             result.set_object_flags(
                 result.object_flags() | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
             );
@@ -1267,16 +1267,20 @@ impl Checker {
 
     // Go: checker/checker.go:18929 getUndefinedProperty
     pub fn get_undefined_property(&mut self, prop: SymbolId) -> SymbolId {
-        if let Some(&cached) = self.undefined_properties.get(&prop) {
-            if cached.is_some() {
-                return cached;
-            }
+        if let Some(cached) = self.tables.undefined_properties.get(prop) {
+            return cached;
         }
         let undefined_or_missing_type = self.undefined_or_missing_type;
         let result = self.create_symbol_with_type(prop, undefined_or_missing_type);
         result.set_flags(result.flags() | SymbolFlags::OPTIONAL);
-        self.undefined_properties.insert(prop, result);
-        result
+        self.tables
+            .undefined_properties
+            .insert(&self.heap, prop, result)
+    }
+
+    /// Go `c.patternForType[t] = pattern`, for a new type.
+    pub fn set_pattern_for_type(&mut self, t: TypeId, pattern: Node) {
+        let _ = self.tables.pattern_for_type.insert(&self.heap, t, pattern);
     }
 
     // Go: checker/checker.go:18939 getTypeOfEnumMember

@@ -1,12 +1,13 @@
 //! Port of internal/lsp/lsproto/jsonrpc.go.
 //!
-//! PORT: Go `any` fields (`Message.msg`, `RequestMessage.Params`,
-//! `ResponseMessage.Result`) are `Option<AnyValue>` (`None` is nil). An inbound message keeps its params as the raw `JsonValue`; the
-//! handler decodes them (`lsp.rs` `unmarshal_params`). Go `UnmarshalJSON`
-//! methods are kept as `unmarshal_json`, which returns the `GoError` chain
-//! (`errors::is(&err, &from_value(ErrorCode::X))` works on it). `Custom` of
-//! `Message` calls it and keeps only the error text, so callers that test
-//! the error code call `unmarshal_json`.
+//! PORT: the Go `any` fields `RequestMessage.Params` and
+//! `ResponseMessage.Result` are `Option<AnyValue>` (`None` is nil), and
+//! `Message.msg` is `Msg`. An inbound message keeps its params as the raw
+//! `JsonValue`; the handler decodes them (`lsp.rs` `unmarshal_params`). Go
+//! `UnmarshalJSON` methods are kept as `unmarshal_json`, which returns the
+//! `GoError` chain (`errors::is(&err, &from_value(ErrorCode::X))` works on
+//! it). `Custom` calls it and keeps only the error text, so callers that
+//! test the error code call `unmarshal_json`.
 
 use crate::lsp::lsproto::prelude::*;
 
@@ -144,30 +145,33 @@ impl Message {
 
         Ok(())
     }
-
-    // Go: jsonrpc.go:76 MarshalJSON
-    // PORT: Go returns bytes. The text is in the port form (see
-    // `scanner_util::GO_STRING_MARKER`), so its Go bytes are returned.
-    pub fn marshal_json(&self) -> Result<Vec<u8>, GoError> {
-        match &self.msg {
-            Msg::Nil => Ok("null".to_string()),
-            Msg::Request(msg) => json_marshal(msg, &[]),
-            Msg::Response(msg) => json_marshal(msg, &[]),
-        }
-        .map(|text| crate::scanner_util::go_string_bytes(&text).into_owned())
-        .map_err(gostd::errors::from_value)
-    }
 }
 
 impl Custom<Json> for Message {
     const NAME: &'static str = "lsproto.Message";
 
-    // Go v2 calls MarshalJSON and writes its output with WriteValue.
+    // Go: jsonrpc.go:76 MarshalJSON
     fn write(&self, enc: &mut String) -> Result<(), JsonError> {
-        let data = self
-            .marshal_json()
-            .map_err(|e| JsonError { message: e.error() })?;
-        write_value(enc, &data)
+        let msg = match &self.msg {
+            Msg::Nil => {
+                enc.push_str("null");
+                return Ok(());
+            }
+            Msg::Request(msg) => Ref::new(msg),
+            Msg::Response(msg) => Ref::new(msg),
+        };
+        // PERF: Go v2 writes the output of MarshalJSON with WriteValue, which
+        // reads all of the text again. The text is already as WriteValue
+        // writes it. It can only have an error when two names of a map became
+        // equal, because U+FFFD is in the place of their invalid bytes.
+        let start = enc.len();
+        json_shape::write(msg, enc)?;
+        if has_replaced_text(&enc[start..]) {
+            enc.truncate(start);
+            let text = json_marshal_dyn(msg, &[])?;
+            write_value(enc, &crate::scanner_util::go_string_bytes(&text))?;
+        }
+        Ok(())
     }
 
     // Go v2 calls UnmarshalJSON with the raw value.
@@ -238,14 +242,30 @@ impl RequestMessage {
     }
 }
 
-// Go v2 default struct arshaler (no MarshalJSON method). A request is read
-// with `unmarshal_json`.
-json_struct!("lsproto" RequestMessage {
-    jsonrpc: "jsonrpc" plain,
-    id: "id" omitzero,
-    method: "method" plain,
-    params: "params" omitzero,
-});
+impl Custom<Json> for RequestMessage {
+    const NAME: &'static str = "lsproto.RequestMessage";
+
+    // Go v2 default struct arshaler (no MarshalJSON method).
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        json_shape::write_object(
+            enc,
+            &[
+                ("jsonrpc", 0, Ref::new(&self.jsonrpc)),
+                ("id", OMIT_ZERO, Ref::new(&self.id)),
+                ("method", 0, Ref::new(&self.method)),
+                ("params", OMIT_ZERO, Ref::new(&self.params)),
+            ],
+        )
+    }
+
+    // Go v2 calls UnmarshalJSON with the raw value.
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let data = dec.read_value()?;
+        self.unmarshal_json(data)
+            .map_err(|e| unmarshal_json_method_error(data, Self::NAME, e.error()))
+    }
+}
+goport_cell::shape_custom!(Json, text_only RequestMessage);
 
 // Go: jsonrpc.go:103 the anonymous `raw` struct of RequestMessage.UnmarshalJSON.
 #[derive(Default)]

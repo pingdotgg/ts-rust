@@ -90,7 +90,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `*TypePredicate` | `TypePredicateId` |
 | `*TypeMapper` | `MapperId` |
 | `*InferenceContext` | `InferenceContextId` |
-| `*InferenceInfo` | `usize` index into `inference_contexts[ctx].inferences` (pass the context id too) |
+| `*InferenceInfo` ; `[]*InferenceInfo` | `InferenceInfo` ; `Inferences` |
 | `*diagnostics.Message` | `&'static Message` (`diagnostics::Message`) |
 | `*ast.Diagnostic` | `Diagnostic` (owned, `core::Diagnostic`) |
 | `[]*T` param | `&[T]` ; `[]*T` field | `List<T>`, of nodes `NodeSlice` (Copy handle, `NIL` = nil) ; a new list as a return | `Vec<T>` |
@@ -116,8 +116,7 @@ Borrowing: types, symbols, signatures, nodes, their links and their lists are
 objects of the compiler heap. Their handles are `Copy`, and a read or a write
 of a field borrows nothing, so a loop over a list can call `&mut self`
 methods. Do not copy a list to a `Vec` for it. Only the caches of `Checker`
-and its `inference_contexts` are borrowed: do not hold a reference into one
-across a call.
+are borrowed: do not hold a reference into one across a call.
 
 ## Checker data (owned by checker_p01 and type_objects)
 
@@ -150,15 +149,17 @@ every object.
   handle. It is a good key of a map, but it depends on the memory: an order,
   a text or output never uses it.
 - Mappers (`checker/mapper.rs`): Go `*TypeMapper` is a `MapperId`, and
-  `m.Map(t)` is `self.mapper_map(m, t)`.
-- Inference contexts: `InferenceContextId` is an index into
-  `self.inference_contexts`, and entry 0 is nil. The port keeps every context
-  of a run (typebox: about 3.9 M), so `InferenceContext` is 56 bytes and
-  `InferenceInfo` is 32 bytes on a 64-bit target. A compile-time assert holds
-  each size. Keep the asserts: a field that few contexts set goes in the box
-  `rare`, and its accessor gives Go's zero value while the box is absent. The
-  first candidate of an `InferenceInfo` is inline, and the second one moves
-  both to a box (`candidates()`, `contra_candidates()`).
+  `m.Map(t)` is `self.mapper_map(m, t)`. A type can keep its mapper, and every
+  thread can read the type, so a mapper has no closure and nothing that only
+  one checker knows. Where Go passes a function, the mapper has the kind of
+  the function and its data.
+- Inference contexts (`checker/inference_context.rs`): a context, its two
+  mappers and its inferences are one object of the heap. The candidates grow
+  in lists of `self.inference_heap` (`add_candidate`), and nobody else holds
+  such a list. The comparer is a `TypeComparer`, not a function. With frames
+  a context is open until the computation that made it ends. Then it is
+  closed: nothing in it changes any more, a fixing read fixes nothing, and an
+  inferred type that is still missing is a fact.
 - Links (`checker/links.rs`): `self.alias_symbol_links(s)` is Go
   `c.aliasSymbolLinks.Get(s)`. It gives the handle of the struct, and makes
   the struct when there is none. Hold the handle, as Go holds the pointer.
@@ -1233,7 +1234,7 @@ program version:
 | `go f()` that waits for other-thread work (a child process, a channel), then touches dispatch-thread state | the wait on a `std::thread::spawn` thread that calls `post()` on the handle of `gostd::local::post_later(Box::new(rest))` when it ends; `rest` then runs in `local::run_pending()`, with no poll before (ATA npm) |
 | `sync.WaitGroup`, `wg.Go`, `core.WorkGroup`, `errgroup` over dispatch-thread state | serial, in Go start order, like Go's single-threaded `WorkGroup`; keep the `ctx.err()` checks (the cross-project search is the one exception, see "Threads") |
 | `errgroup.WithContext` over `Send` loops | `gostd::errgroup` (real threads) |
-| `chan T` with capacity n / unbuffered | `std::sync::mpsc::sync_channel(n)` / `sync_channel(0)`; `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
+| `chan T` with capacity n | `gostd::chan::sync_channel(n)` (the API of `std::sync::mpsc`, but one queue for all types; n is 1 or more); `select` with `default` is `try_send` / `try_recv`; `select` on `ctx.Done()` is a `recv_timeout` loop that checks `ctx.err()` (PORT note) |
 | `sync.Mutex`, `RWMutex`, `atomic.*` on dispatch-thread data | a plain field, `Cell` or `RefCell` (drop the lock) |
 | the same on cross-thread data | `std::sync::{Mutex, RwLock, atomic}` |
 | `sync.Once`, `OnceValue`, `OnceFunc` | `OnceCell`, `OnceLock`, `LazyLock`, or a `Cell<bool>` guard |
@@ -1418,7 +1419,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   a unit struct; `*Response` aliases are `pub type`; `(v *X) resolve()` is
   `X::resolve(v: Option<&X>)`.
 - Go `any` in `RequestMessage.Params` and `ResponseMessage.Result` is
-  `Box<dyn AnyValue>`. Read it with `downcast_ref::<HoverParams>()`.
+  `AnyValue`: a box that knows the shape of its type. Make it with
+  `AnyValue::new(v)`, read it with `downcast_ref::<HoverParams>()`.
 - Client capabilities in a context:
   `lsproto::with_client_capabilities(&ctx, caps) -> Context` and
   `lsproto::get_client_capabilities(&ctx) -> Arc<ResolvedClientCapabilities>`.
@@ -1428,18 +1430,24 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 
 ### JSON
 
-- All JSON uses `frontend/json.rs` (`MarshalerTo`, `UnmarshalerFrom`,
-  `JsonDecoder`) and `frontend/json_ext.rs` (the Go JSON v2 default
-  arshalers for integers, floats, `Option`, `Box`, `Vec`, `[u32; 2]`,
-  `IndexMap`, `LspAny`, `JsonValue`, one-line field helpers, and
-  `marshal_indent`). No serde.
-- A hand-written Go struct with `json:"..."` tags (Go marshals it by
-  reflection) gets a hand-written `MarshalerTo` and `UnmarshalerFrom` with
-  the v2 default rules: fields in declaration order; `omitzero` skips the
-  zero value; `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit
-  `None` writes `null`; a non-omit nil slice or map writes `[]` or `{}`;
-  input names match exactly and unknown names are skipped; `null` input
-  sets the zero value.
+- Each type with a JSON form has a table, its `Shape`
+  (`goport_cell::shape`): the kind of the type, and the offset, JSON name
+  and flags of each field. One engine reads and writes all of them, so a
+  new type adds data and no code: `frontend/json_shape.rs` (the Go JSON v2
+  default arshalers and the generated LSP methods), `json_map.rs` (maps),
+  `json_union.rs` (LSP unions), `json_ext.rs` (`LspAny`, `JsonValue`,
+  numbers and error texts) and `json.rs` (decoder and quote).
+  `MarshalerTo` and `UnmarshalerFrom` exist for every type with a shape. Do
+  not implement them by hand. No serde.
+- A Go struct with `json:"..."` tags gets a `json_struct!` table with the
+  fields in declaration order. A Go named string or number gets
+  `shape_newtype!`. A Go type with its own JSON methods gets `Custom<Json>`
+  and `shape_custom!`. Give each table the Go name of the type, also for a
+  private type (`"packagejson" "typeScriptFields"`): error texts show it.
+- The rules of the engine for a struct: `omitzero` skips the zero value;
+  `omitempty` skips `null`, `""`, `[]` and `{}`; a non-omit `None` writes
+  `null`; a non-omit nil slice or map writes `[]` or `{}`; input names match
+  exactly and unknown names are skipped; `null` input sets the zero value.
 - Go `json.Value` is `JsonValue(Vec<u8>)`. Go `map[string]any` is
   `IndexMap<String, LspAny>`.
 - A `float64` field writes the ES6 number text (as v2). An integer field

@@ -859,7 +859,11 @@ impl Checker {
 
     /// The numbers of symbols, types and errors that a search can change.
     fn search_effects(&self) -> (u32, u32, i32) {
-        (self.symbol_count, self.type_count, self.diagnostics.count)
+        (
+            self.symbol_count,
+            self.type_count,
+            self.job.diagnostics.count,
+        )
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias

@@ -1020,7 +1020,7 @@ impl Checker {
                         &candidate.type_parameters(),
                         candidate,
                         flags,
-                        None,
+                        TypeComparer::Assignable,
                     );
                     type_argument_types = self.infer_type_arguments(
                         s.node,
@@ -1029,9 +1029,8 @@ impl Checker {
                         s.arg_check_mode | CheckMode::SKIP_GENERIC_FUNCTIONS,
                         inference_context,
                     );
-                    if self
-                        .inference_context(inference_context)
-                        .flags
+                    if inference_context
+                        .flags()
                         .intersects(InferenceFlags::SKIPPED_GENERIC_FUNCTION)
                     {
                         s.arg_check_mode |= CheckMode::SKIP_GENERIC_FUNCTIONS;
@@ -1039,9 +1038,7 @@ impl Checker {
                 }
                 let mut inferred_type_parameters = List::NIL;
                 if inference_context.is_some() {
-                    inferred_type_parameters = self
-                        .inference_context(inference_context)
-                        .inferred_type_parameters();
+                    inferred_type_parameters = inference_context.inferred_type_parameters();
                 }
                 check_candidate = self.get_signature_instantiation(
                     candidate,
@@ -1091,14 +1088,11 @@ impl Checker {
                         s.arg_check_mode,
                         inference_context,
                     );
-                    let inferred_type_parameters = self
-                        .inference_context(inference_context)
-                        .inferred_type_parameters();
                     check_candidate = self.get_signature_instantiation(
                         candidate,
                         &type_argument_types,
                         is_in_js_file(candidate.declaration()),
-                        inferred_type_parameters,
+                        inference_context.inferred_type_parameters(),
                     );
                     // If the original signature has a generic rest type, instantiation may produce a
                     // signature with different arity and we need to perform another arity check.

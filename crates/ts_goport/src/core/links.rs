@@ -25,7 +25,8 @@ impl<V: Default> LinkStore<V> {
         if place == 0 {
             self.values.push(V::default());
             place = self.values.len();
-            self.places.set(&self.heap, node.id(), place as u32);
+            let entry = self.places.make(&self.heap, node.id());
+            entry.init(place as u32);
         }
         &mut self.values[place - 1]
     }
@@ -46,7 +47,7 @@ impl<V: Default> LinkStore<V> {
 
     #[inline]
     fn place(&self, node: Node) -> usize {
-        self.places.get(node.known_id()) as usize
+        self.places.find(node.known_id()).plain() as usize
     }
 }
 

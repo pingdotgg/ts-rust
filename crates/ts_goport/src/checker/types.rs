@@ -14,6 +14,8 @@
 //! PORT: all Go struct fields are `pub` so other port files can read and
 //! write them like Go code in the same package does.
 
+use crate::checker::type_objects::LiteralKind;
+use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Word};
@@ -66,17 +68,17 @@ heap_struct! {
     /// Links for value symbols, for one checker: a part of the symbol object
     /// (`SymbolId::links`), or an object of its own (`links.rs`).
     pub struct ValueSymbolLinks: (24) [
+        /// The number of the checker, and bits (`links.rs`). Not a fact.
+        state: u32 = 4;
         resolved_type: TypeId = 8; // Type of value symbol
+        /// The first record with more links of the symbol. Not a fact.
+        extra: LinkChain = 20;
     ] {
         /// In the symbol object `SymbolId::go_id`, else the number of the
         /// checker that has the links in the symbol object.
         id, set_id: u32 = 0;
-        /// The number of the checker, and bits (`links.rs`).
-        state, set_state: u32 = 4;
         target, set_target: SymbolId = 12;
         mapper, set_mapper: MapperId = 16;
-        /// The first record with more links of the symbol.
-        extra, set_extra: LinkChain = 20;
     }
 
     // Go: checker/types.go:190 valueSymbolExtra
@@ -119,9 +121,7 @@ heap_struct! {
     pub struct ModuleSymbolLinks: (16) [
         resolved_exports: SymbolTable = 8; // Resolved exports of module or combined early- and late-bound static members of a class.
         type_only_export_star_map: NameMap<StarExport> = 12; // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
-    ] {
-        exports_checked, set_exports_checked: bool = 5;
-    }
+    ] {}
 
     /// PORT: a value of `typeOnlyExportStarMap`.
     pub struct StarExport: (4) {
@@ -164,14 +164,10 @@ heap_struct! {
     // Links for declared types (type parameters, class types, interface types, enums)
 
     // Go: checker/types.go:309 DeclaredTypeLinks
-    pub struct DeclaredTypeLinks: (16) [
+    // PORT: the marks for checks that ran are in `FileJob`.
+    pub struct DeclaredTypeLinks: (12) [
         declared_type: TypeId = 8;
-    ] {
-        interface_checked, set_interface_checked: bool = 5;
-        index_signatures_checked, set_index_signatures_checked: bool = 6;
-        type_parameters_checked, set_type_parameters_checked: bool = 7;
-        enum_checked, set_enum_checked: bool = 12;
-    }
+    ] {}
 }
 
 // Links for switch clauses
@@ -230,14 +226,11 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
-    pub struct MarkedAssignmentSymbolLinks: (12) {
+    pub struct MarkedAssignmentSymbolLinks: (12) [
+        /// Not a fact (`Links::mark_last_assignment`).
+        last_pos: u32 = 8;
+    ] {
         has_definite_assignment, set_has_definite_assignment: bool = 5; // Symbol is definitely assigned somewhere
-        last_assignment_pos, set_last_assignment_pos: i32 = 8;
-    }
-
-    /// The place of `ContainingSymbolLinks` in its list (`links.rs`).
-    pub struct ContainingSymbolPlace: (12) {
-        place, set_place: u32 = 8;
     }
 }
 
@@ -266,13 +259,14 @@ heap_struct! {
     // Common links
 
     // Go: checker/types.go:430 NodeLinks
-    pub struct NodeLinks: (12) {
+    pub struct NodeLinks: (12) [
+        /// Go `flags`: set of flags specific to Node. Not a fact.
+        flag_bits: NodeCheckFlags = 8;
+    ] {
         declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
-        has_reported_statement_in_ambient_context, set_has_reported_statement_in_ambient_context: bool = 6; // Cache boolean if we report statements in ambient context
         // Go: checker/emitresolver.go:26 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
         is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
-        flags, set_flags: NodeCheckFlags = 8; // Set of flags specific to Node
     }
 
     // PORT: Go `SymbolNodeLinks` (types.go:436) is `Checker::linked_symbol`.
@@ -306,15 +300,18 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:470 EnumMemberLinks
-    /// The place of the constant value of an enum member in its list
-    /// (`Checker::enum_member_value`).
-    pub struct EnumMemberPlace: (12) {
-        place, set_place: u32 = 8;
-    }
+    pub struct EnumMemberLinks: (12) [
+        value: EnumMemberValue = 8; // Constant value of enum member
+    ] {}
 
-    /// The place of `SourceFileLinks` in its list (`links.rs`).
-    pub struct SourceFilePlace: (12) {
-        place, set_place: u32 = 8;
+    /// The `EvaluatorResult` of an enum member. It does not change.
+    pub struct EnumMemberValue: (16) {
+        text, set_text: Name = 0;
+        kind, set_kind: LiteralKind = 4;
+        is_syntactically_string, set_is_syntactically_string: bool = 5;
+        resolved_other_files, set_resolved_other_files: bool = 6;
+        has_external_references, set_has_external_references: bool = 7;
+        number, set_number: Number = 8;
     }
 }
 
@@ -332,6 +329,8 @@ pub struct SourceFileLinks {
     pub aliases_marked: bool, // if file has had alias visibility marked
     pub external_helpers_module: SymbolId,
     pub requested_external_emit_helpers: ExternalEmitHelpers,
+    /// PORT: not in Go. The ones that gave an error (`Checker::add_error`).
+    pub missing_external_emit_helpers: ExternalEmitHelpers,
     pub deferred_nodes: crate::core::FxIndexSet<Node>,
     pub identifier_check_nodes: Vec<Node>,
     pub local_jsx_namespace: Name,
@@ -455,10 +454,21 @@ impl std::ops::BitOrAssign for Ternary {
     }
 }
 
-// PORT: Go `TypeComparer` is a func value stored in checker fields and
-// inference contexts, so it is an `Rc<dyn Fn>` that gets the checker first.
 // Go: checker/types.go:1727 TypeComparer
-pub type TypeComparer = Rc<dyn Fn(&mut Checker, TypeId, TypeId, bool) -> Ternary>;
+/// PORT: a func value in Go. Only these two are kept in an inference context.
+/// `Checker::compare_types_by` calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeComparer {
+    /// Go `c.compareTypesAssignable`.
+    Assignable,
+    /// Go `r.isRelatedToWorker`, and the closure of `signatureRelatedTo`.
+    Related {
+        /// `Relater::number`.
+        relater: u32,
+        kind: RelationKind,
+        intersection_state: IntersectionState,
+    },
+}
 
 // Go: checker/types.go:1729 LanguageFeatureMinimumTargetMap
 #[derive(Clone, Copy, Debug)]
@@ -511,60 +521,3 @@ pub const LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetMap =
         class_and_class_element_decorators: ScriptTarget::ES_NEXT,
         regular_expression_flags_unicode_sets: ScriptTarget::ES_NEXT,
     };
-
-/// The inference contexts of a checker (Go allocates each on its own). It
-/// grows in chunks. Index 0 is the nil entry.
-// PERF: a `Vec` that doubles copies every entry and keeps up to half its room
-// unused (typebox: buffers of 512 and 256 MiB).
-pub struct ChunkedArena<T> {
-    chunks: Vec<Vec<T>>,
-}
-
-const ARENA_CHUNK_SHIFT: usize = 10;
-const ARENA_CHUNK_LEN: usize = 1 << ARENA_CHUNK_SHIFT;
-const ARENA_CHUNK_MASK: usize = ARENA_CHUNK_LEN - 1;
-
-impl<T> ChunkedArena<T> {
-    /// An arena that holds only the nil entry.
-    pub fn with_nil(nil: T) -> Self {
-        ChunkedArena {
-            chunks: vec![vec![nil]],
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        let full = self.chunks.len() - 1;
-        full * ARENA_CHUNK_LEN + self.chunks[full].len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn push(&mut self, value: T) {
-        let last = self.chunks.len() - 1;
-        if self.chunks[last].len() < ARENA_CHUNK_LEN {
-            self.chunks[last].push(value);
-        } else {
-            let mut chunk = Vec::with_capacity(ARENA_CHUNK_LEN);
-            chunk.push(value);
-            self.chunks.push(chunk);
-        }
-    }
-}
-
-impl<T> std::ops::Index<usize> for ChunkedArena<T> {
-    type Output = T;
-
-    #[inline]
-    fn index(&self, i: usize) -> &T {
-        &self.chunks[i >> ARENA_CHUNK_SHIFT][i & ARENA_CHUNK_MASK]
-    }
-}
-
-impl<T> std::ops::IndexMut<usize> for ChunkedArena<T> {
-    #[inline]
-    fn index_mut(&mut self, i: usize) -> &mut T {
-        &mut self.chunks[i >> ARENA_CHUNK_SHIFT][i & ARENA_CHUNK_MASK]
-    }
-}
