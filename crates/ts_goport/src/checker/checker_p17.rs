@@ -369,6 +369,7 @@ impl Checker {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
+        let errors = self.job.errors;
         let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
@@ -382,6 +383,9 @@ impl Checker {
             && import_attributes_type.is_nil()
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
             && self.globals_complete
+            // In a store each fact and each run of a statement must find its
+            // errors itself (`Checker::add_error`).
+            && (self.job.errors == errors || !self.has_frames())
         {
             self.resolved_specifiers.insert(
                 module_reference_expression,
