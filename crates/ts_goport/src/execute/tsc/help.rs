@@ -556,13 +556,13 @@ fn format_default_value(
 // JsxEmit and `*diagnostics.Message`); the other named integer types print
 // their number. Go prints the map and `*int` values as a struct dump or a
 // pointer address; help output never reaches them, so they call
-// `unported!`.
+// `unported!`. A `float64` is never a default value or an enum value.
 pub(super) fn format_value_v(value: &CompilerOptionsValue) -> String {
     match value {
         CompilerOptionsValue::Nil => "<nil>".to_string(),
         CompilerOptionsValue::Bool(value) => value.to_string(),
         CompilerOptionsValue::Int(value) => value.to_string(),
-        CompilerOptionsValue::Number(value) => format_float_v(*value),
+        CompilerOptionsValue::Number(_) => unported!("fmt %v of float64"),
         CompilerOptionsValue::String(value) => value.clone(),
         // Go: diagnostics/diagnostics.go:63 (*Message).String
         CompilerOptionsValue::Message(message) => message.text().to_string(),
@@ -591,32 +591,6 @@ pub(super) fn format_value_v(value: &CompilerOptionsValue) -> String {
         CompilerOptionsValue::Paths(Some(_)) => unported!("fmt %v of *collections.OrderedMap"),
         CompilerOptionsValue::IntPtr(Some(_)) => unported!("fmt %v of *int"),
         CompilerOptionsValue::EmptyStruct => "{}".to_string(),
-    }
-}
-
-/// Go `fmt.Sprintf("%v", f)` for a `float64`, which is
-/// `strconv.FormatFloat(f, 'g', -1, 64)`.
-// PORT: Go writes the shortest digits in `%e` form when the decimal
-// exponent is below -4 or at least 6 (with a sign and at least two exponent
-// digits, `1e+06`), else in `%f` form. Rust `{:e}` and `{}` also write the
-// shortest digits, so only the exponent spelling changes.
-fn format_float_v(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "+Inf" } else { "-Inf" }.to_string();
-    }
-    let shortest = format!("{value:e}");
-    let (mantissa, exponent) = shortest
-        .split_once('e')
-        .expect("Rust {:e} output has an exponent");
-    let exponent: i32 = exponent.parse().expect("Rust {:e} exponent is an integer");
-    if exponent < -4 || exponent >= 6 {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{mantissa}e{sign}{:02}", exponent.abs())
-    } else {
-        format!("{value}")
     }
 }
 

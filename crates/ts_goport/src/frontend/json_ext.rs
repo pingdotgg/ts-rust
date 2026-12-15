@@ -896,34 +896,12 @@ pub fn unmarshal_string_as(
 }
 
 // Go: jsonwire/encode.go:213 AppendFloat (bits == 64)
-// Go formats with strconv 'f' or 'e' and precision -1 (shortest digits that
-// round-trip). Rust `{}` and `{:e}` print the same shortest digits.
-fn append_float(dst: &mut String, src: f64) {
-    let abs = src.abs();
-    let mut fmt_e = false;
-    if abs != 0.0 && (abs < 1e-6 || abs >= 1e21) {
-        fmt_e = true;
-    }
-    if !fmt_e {
-        dst.push_str(&format!("{src}"));
-        return;
-    }
-    // Go 'e' writes the exponent sign and at least two digits; then
-    // "e-09" is cleaned up to "e-9".
-    let s = format!("{src:e}");
-    let (mantissa, exp) = s.split_once('e').expect("LowerExp output has an exponent");
-    let exp: i32 = exp.parse().expect("LowerExp exponent is an integer");
-    dst.push_str(mantissa);
-    dst.push('e');
-    if exp < 0 {
+// PORT: Go writes the number text of JavaScript (RFC 8785), and also "-0".
+pub fn append_float(dst: &mut String, src: f64) {
+    if src == 0.0 && src.is_sign_negative() {
         dst.push('-');
-    } else {
-        dst.push('+');
-        if exp < 10 {
-            dst.push('0');
-        }
     }
-    dst.push_str(&exp.unsigned_abs().to_string());
+    dst.push_str(&crate::jsnum::Number(src).to_string());
 }
 
 // ---------------------------------------------------------------------------

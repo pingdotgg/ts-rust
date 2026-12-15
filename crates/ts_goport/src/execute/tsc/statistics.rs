@@ -59,8 +59,21 @@ impl Table {
 }
 
 // Go: execute/tsc/statistics.go:44 formatDuration
+// PORT: `%.3f` of the seconds as a `float64`, rounded to nearest even. The
+// float formatter of `core` is 9 KB of the wasm module, for this place alone.
 fn format_duration(d: Duration) -> String {
-    format!("{:.3}s", d.as_secs_f64())
+    let bits = d.as_secs_f64().to_bits();
+    // The seconds are `mantissa / 2^shift`, and below 2^53.
+    let mantissa = bits & ((1 << 52) - 1) | 1 << 52;
+    let shift = 1075 - (bits >> 52);
+    let mut millis = 0;
+    if shift < 64 {
+        let (scaled, half) = (mantissa * 1000, (1 << shift) >> 1);
+        millis = scaled >> shift;
+        let rest = scaled - (millis << shift);
+        millis += u64::from(rest > half || rest == half && millis % 2 == 1);
+    }
+    format!("{}.{:03}s", millis / 1000, millis % 1000)
 }
 
 // PORT: Go execute/tsc/statistics.go:48 `identifierCount` has no caller

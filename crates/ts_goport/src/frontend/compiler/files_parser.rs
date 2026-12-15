@@ -3664,6 +3664,10 @@ impl PrefetchPool {
 
 impl Drop for PrefetchPool {
     fn drop(&mut self) {
+        // No pool exists on wasm (`NoThreads`).
+        if cfg!(target_family = "wasm") {
+            return;
+        }
         self.shared.close();
         // A discarded pool has no threads here and prints no counts.
         let used = !self.threads.is_empty();

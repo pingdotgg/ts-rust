@@ -287,20 +287,6 @@ fn marshal_int(enc: &mut String, v: i64) {
     enc.push_str(&v.to_string());
 }
 
-// Go v2 float64 marshaler (`jsonwire.AppendFloat`): ECMA-262 number
-// formatting, except that -0 is "-0".
-fn marshal_float(enc: &mut String, v: f64) -> Result<(), JsonError> {
-    if !v.is_finite() {
-        return Err(json_error(format!("unsupported value: {v}")));
-    }
-    if v == 0.0 && v.is_sign_negative() {
-        enc.push_str("-0");
-    } else {
-        enc.push_str(&crate::jsnum::Number::from(v).to_string());
-    }
-    Ok(())
-}
-
 // Go v2 marshaler for the `any` values stored in `BuildInfo.Options`: the
 // values read back from JSON, and the typed `core.CompilerOptions` field
 // values that `snapshotToBuildInfo` stores.
@@ -311,7 +297,7 @@ pub fn marshal_any(enc: &mut String, v: &CompilerOptionsValue) -> Result<(), Jso
         CompilerOptionsValue::Int(i) | CompilerOptionsValue::IntPtr(Some(i)) => {
             marshal_int(enc, i64::from(*i));
         }
-        CompilerOptionsValue::Number(f) => marshal_float(enc, *f)?,
+        CompilerOptionsValue::Number(f) => f.marshal_json_to(enc)?,
         CompilerOptionsValue::String(s) => s.marshal_json_to(enc)?,
         // Go v2 struct arshaler: `diagnostics.Message` has only unexported
         // fields and no `json` tags, so marshaling it fails with
