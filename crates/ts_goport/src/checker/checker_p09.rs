@@ -785,6 +785,17 @@ impl Checker {
         self.global_reg_exp_type
     }
 
+    /// Go `t.AsMappedType().nameType == nil` in checkArrayLiteral
+    /// (checker.go:8228). Go means "no `as` clause", but it reads the name type
+    /// that is made from the clause when somebody asks for it.
+    fn has_no_as_clause(&self, t: TypeId) -> bool {
+        let mapped = t.as_mapped_type();
+        if self.shared_rules.as_clause {
+            return mapped.declaration().name_type().is_nil();
+        }
+        self.get(mapped.mapped_name_type()).is_nil()
+    }
+
     // Go: checker/checker.go:8219 checkArrayLiteral
     pub fn check_array_literal(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         let elements = node.elements();
@@ -799,13 +810,11 @@ impl Checker {
             || contextual_type.is_some()
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
-                        || c.is_generic_mapped_type(t)
-                            && c.get(t.as_mapped_type().mapped_name_type()).is_nil()
-                            && {
-                                let target = t.as_mapped_type().target();
-                                let base = if target.is_some() { target } else { t };
-                                c.get_homomorphic_type_variable(base).is_some()
-                            }
+                        || c.is_generic_mapped_type(t) && c.has_no_as_clause(t) && {
+                            let target = t.as_mapped_type().target();
+                            let base = if target.is_some() { target } else { t };
+                            c.get_homomorphic_type_variable(base).is_some()
+                        }
                 });
         let mut has_omitted_expression = false;
         for (i, e) in elements.iter().enumerate() {

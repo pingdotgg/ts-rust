@@ -622,6 +622,7 @@ impl Checker {
             .as_type_parameter()
             .type_parameter_constraint()
             .init(no_constraint_type);
+        result.set_is_restrictive(true);
         self.set(slot, result)
     }
 

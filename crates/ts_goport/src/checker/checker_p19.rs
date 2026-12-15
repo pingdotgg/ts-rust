@@ -726,6 +726,65 @@ impl Checker {
         resolved
     }
 
+    /// Go `c.cachedTypes[restrictiveInstantiation of t] == t` in
+    /// getConstraintOfDistributiveConditionalType (checker.go:17707): is the
+    /// conditional type `t` made by getRestrictiveInstantiation?
+    ///
+    /// Go marks also a type that is its own restrictive form, but only when
+    /// somebody asked for that form (checker.go:25079). So the constraint of
+    /// `T extends A ? B : C` with an unconstrained `T` can go away in the
+    /// middle of a check. Rule `distributive`: only a type with a type
+    /// parameter that getRestrictiveTypeParameter made is restrictive.
+    fn is_restrictive_instantiation(&mut self, t: TypeId) -> bool {
+        if self.shared_rules.distributive {
+            return self.has_restrictive_parameter(t, &mut FxHashSet::default());
+        }
+        let form = self.get(CachedType(CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: t,
+        }));
+        form == t
+    }
+
+    /// Does `t` have a type parameter that getRestrictiveTypeParameter made?
+    /// `seen` has the types that this question visited.
+    #[inline(never)]
+    fn has_restrictive_parameter(&mut self, t: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+        if t.is_nil() || !self.could_contain_type_variables(t) || !seen.insert(t) {
+            return false;
+        }
+        let flags = t.flags();
+        let mut parts: Vec<TypeId> = Vec::new();
+        if flags.intersects(TypeFlags::TYPE_PARAMETER) {
+            return self.get_non_distributed_type_parameter(t).is_restrictive();
+        } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            parts.extend(t.types());
+        } else if flags.intersects(TypeFlags::INDEX) {
+            parts.push(t.as_index_type().target());
+        } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
+            let access = t.as_indexed_access_type();
+            parts.extend([access.object_type(), access.index_type()]);
+        } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+            parts.extend(t.as_template_literal_type().types());
+        } else if flags.intersects(TypeFlags::STRING_MAPPING) {
+            parts.push(t.as_string_mapping_type().target());
+        } else if flags.intersects(TypeFlags::SUBSTITUTION) {
+            let substitution = t.as_substitution_type();
+            parts.extend([substitution.base_type(), substitution.constraint()]);
+        } else if flags.intersects(TypeFlags::CONDITIONAL) {
+            t.as_conditional_type().mapper().append_targets(&mut parts);
+        } else if t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.as_type_reference().node().is_nil()
+        {
+            parts.extend(self.get_type_arguments(t));
+        } else {
+            t.as_object_type().mapper().append_targets(&mut parts);
+        }
+        parts
+            .into_iter()
+            .any(|part| self.has_restrictive_parameter(part, seen))
+    }
+
     // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         let slot = t
@@ -763,11 +822,7 @@ impl Checker {
             // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
             // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
             // likely doesn't need to exist.
-            let cached = self.get(CachedType(CachedTypeKey {
-                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                type_id: t,
-            }));
-            if d.root().is_distributive() && cached != t {
+            if d.root().is_distributive() && !self.is_restrictive_instantiation(t) {
                 let mut constraint =
                     self.get_simplified_type(d.check_type(), false /*writing*/);
                 if constraint == d.check_type() {
@@ -1946,7 +2001,14 @@ impl Checker {
         node: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        if check_mode == CheckMode::NORMAL {
+        // Rule `binding`: the type of the symbol is widened, so an element with
+        // a default can get an error from it that the type of the initializer
+        // does not give. Go reads it when somebody asked for it before. The
+        // rule reads it only for a parameter that has its type by contextual
+        // typing. For each other parameter the declaration gives the type.
+        if check_mode == CheckMode::NORMAL
+            && (!self.shared_rules.binding || is_parameter_typed_by_context(node))
+        {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
@@ -1963,6 +2025,14 @@ impl Checker {
             check_mode,
         )
     }
+}
+
+/// Does assignParameterType (checker.go:10632) give this parameter its type?
+fn is_parameter_typed_by_context(node: Node) -> bool {
+    is_parameter_declaration(node)
+        && node.type_().is_nil()
+        && (is_function_expression_or_arrow_function(node.parent())
+            || is_object_literal_method(node.parent()))
 }
 
 #[cfg(test)]

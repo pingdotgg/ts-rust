@@ -633,6 +633,8 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
+    /// What takes the place of "is this computed yet" (`shared_rules`).
+    pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
@@ -650,7 +652,8 @@ impl std::ops::Deref for Checker {
 }
 
 impl Fixed {
-    fn new(program: &'static GoProgram, files: &[Node]) -> Self {
+    /// `store`: the checkers share one store of types.
+    fn new(program: &'static GoProgram, files: &[Node], store: bool) -> Self {
         let compiler_options = &program.options;
         Self {
             program,
@@ -778,6 +781,7 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
+            shared_rules: crate::checker::shared_rules::SharedRules::new(store),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             lazy_globals: LazyGlobals::NIL,
         }
@@ -1205,8 +1209,8 @@ impl Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let fixed = Fixed::new(program, &files);
         let store = crate::program::uses_store();
+        let fixed = Fixed::new(program, &files, store);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).
