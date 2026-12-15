@@ -1660,9 +1660,9 @@ impl Checker {
     ) -> SymbolId {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         result.set_declarations(symbol.declarations());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().copy(&self.heap));
-        result.set_exports(symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
         result.set_parent(symbol.parent());
         let links = self.export_type_links(result);
         links.set_target(symbol);

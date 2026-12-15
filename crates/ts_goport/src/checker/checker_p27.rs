@@ -622,6 +622,7 @@ impl Checker {
             .as_type_parameter()
             .type_parameter_constraint()
             .init(no_constraint_type);
+        result.set_is_restrictive(true);
         self.set(slot, result)
     }
 
@@ -878,7 +879,7 @@ impl Checker {
             .resolved_type()
             .init(import_meta_type);
         let members = self.create_symbol_table(&[meta_property_symbol]);
-        symbol.set_members(members);
+        symbol.set_members(&self.heap, members);
         self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 

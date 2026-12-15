@@ -429,7 +429,7 @@ impl Checker {
                 if !declarations.is_empty() {
                     let symbol = self.new_symbol(SymbolFlags::PROPERTY, INTERNAL_SYMBOL_NAME_INDEX);
                     symbol.set_check_flags(symbol.check_flags() | CheckFlags::INDEX_SYMBOL);
-                    symbol.set_value_declaration(declarations[0]);
+                    symbol.set_value_declaration(&self.heap, declarations[0]);
                     symbol.set_declarations(self.list(&declarations));
                     symbol.set_parent(t.symbol());
                     self.value_symbol_links(symbol)

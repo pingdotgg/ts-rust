@@ -266,6 +266,9 @@ heap_bits! {
     // TypeParameter
     is_this_type, set_is_this_type = 0;
     is_distributed, set_is_distributed = 1;
+    /// PORT: `getRestrictiveTypeParameter` made it. A type parameter is never
+    /// a mapped type, so this can be the bit of `contains_error`.
+    is_restrictive, set_is_restrictive = 2;
     // Mapped
     contains_error, set_contains_error = 2;
     // Tuple

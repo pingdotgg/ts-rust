@@ -1525,6 +1525,45 @@ pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
     normalized
 }
 
+// Go: tspath/rooted_path.go:784 RootedDirectoryPath.ResolveDirectory (ts#64159)
+/// `path` in the rooted normal directory `directory`. Not always below it: a
+/// backslash is a separator, and "\\" and "c:" are roots.
+/// A relative `path` with a query or fragment in a URL directory, and a
+/// result with a URL query or fragment, are Go panics (a request handler
+/// answers `panic: <message>`).
+// PORT: Go `ResolveFile` (:727) is this function with a file as its result.
+pub fn resolve_directory(directory: &str, path: &str) -> String {
+    if directory.is_empty() {
+        crate::core::go_panic("cannot resolve from an empty directory name".to_string());
+    }
+    if path.is_empty() {
+        return directory.to_string();
+    }
+    let is_relative = get_encoded_root_length(path) == 0;
+    if is_relative && has_url_root(directory) && path.contains(['?', '#']) {
+        crate::core::go_panic("relative URL path must not contain a query or fragment".to_string());
+    }
+    // Go: tspath/rooted_path.go:847 isNormalizedSlashesRelativePath
+    if !is_relative || path.contains('\\') {
+        return to_rooted_path(path, directory);
+    }
+    // Go: tspath/rooted_path.go:853 appendPathToDirectory
+    let has_separator = has_trailing_directory_separator(directory);
+    let separator = if has_separator { "" } else { "/" };
+    let mut resolved = [directory, separator, path].concat();
+    // Go: tspath/rooted_path.go:841 canAppendPathWithoutNormalization
+    if has_relative_path_segment(path) || has_trailing_directory_separator(path) {
+        // Go `getNormalizedAbsolutePathFromNormalizedSlashes` (path.go:424):
+        // the rooted text has no backslash, so this is the same text.
+        resolved = get_normalized_absolute_path(&resolved, "");
+    }
+    // Go: tspath/rooted_path.go:803 rootedFilePathFromResolved
+    if has_rooted_url_suffix(&resolved) {
+        crate::core::go_panic("path must not contain a URL query or fragment".to_string());
+    }
+    resolved
+}
+
 // Go: tspath/rooted_path.go:575 CaseSensitivity.trimContainedPath (ts#64159)
 /// The rest of `child` below `parent` (both rooted and normalized), with no
 /// leading separator; `Some("")` when they are the same path. `None` when
