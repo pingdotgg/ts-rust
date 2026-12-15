@@ -775,7 +775,7 @@ mod tests {
         let file = parse_freeable("/dying.ts");
         let id = file.id();
         drop(file);
-        go_file(id);
+        let _ = go_file(id);
     }
 
     // A read of a freeable file pins it for the thread until the thread
