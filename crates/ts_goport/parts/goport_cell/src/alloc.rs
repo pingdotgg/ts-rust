@@ -706,6 +706,9 @@ pub fn start() -> bool {
     crate::thp::start()
 }
 
+#[cfg(target_os = "linux")]
+pub use crate::exit::unmap_after_exit;
+
 /// `thp::start` made its choice: asks for the part that is mapped already.
 #[cfg(target_os = "linux")]
 pub(crate) fn started() {

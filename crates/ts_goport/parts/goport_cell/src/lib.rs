@@ -16,6 +16,8 @@
 
 pub mod alloc;
 pub mod atom;
+#[cfg(target_os = "linux")]
+mod exit;
 pub mod heap;
 pub mod list;
 pub mod map;

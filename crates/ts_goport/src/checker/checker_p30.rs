@@ -874,6 +874,7 @@ impl Checker {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
             let resolved = t.as_constrained_type().resolved_base_constraint();
             if resolved.is_some() {
+                self.note_cut_constraint(t);
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -898,6 +899,15 @@ impl Checker {
         TypeId::NIL
     }
 
+    /// Fast mode: `t` gives its cached base constraint
+    /// (`OrderSigns::cut_constraint`).
+    #[inline]
+    fn note_cut_constraint(&mut self, t: TypeId) {
+        if !self.cut_constraints.is_empty() && self.cut_constraints.contains(&t) {
+            self.order_signs.cut_constraint = true;
+        }
+    }
+
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     pub fn get_resolved_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
         // Go `t.AsConstrainedType()` is nil.
@@ -908,6 +918,7 @@ impl Checker {
             return t;
         }
         if t.resolved_base_constraint().is_some() {
+            self.note_cut_constraint(t);
             return t.resolved_base_constraint();
         }
         if !self.push_type_resolution(
@@ -916,6 +927,7 @@ impl Checker {
         ) {
             return self.circular_constraint_type;
         }
+        let save_cut_constraint = std::mem::take(&mut self.order_signs.cut_constraint);
         let mut constraint = TypeId::NIL;
         // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
         // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
@@ -933,6 +945,8 @@ impl Checker {
             new_stack.extend_from_slice(stack);
             new_stack.push(identity);
             constraint = self.compute_base_constraint(simplified, &new_stack);
+        } else {
+            self.order_signs.cut_constraint = true;
         }
         if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -971,6 +985,10 @@ impl Checker {
         if t.resolved_base_constraint().is_nil() {
             t.set_resolved_base_constraint(constraint);
         }
+        if self.order_signs.cut_constraint && crate::fast_mode::shares_files() {
+            self.cut_constraints.insert(t);
+        }
+        self.order_signs.cut_constraint |= save_cut_constraint;
         constraint
     }
 

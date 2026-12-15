@@ -805,6 +805,8 @@ fn exit(code: i32) -> ! {
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
         send_code(worker, code);
+    } else {
+        ts_goport::alloc::unmap_after_exit();
     }
     #[cfg(windows)]
     windows_exit::hand_off(code);
