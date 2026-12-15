@@ -12,6 +12,7 @@ and the type files of --generateTrace. A program that differs is cut down to a f
   fuzz.py report [OUT...]                                      the differences by signature, with a small program for each
   fuzz.py check FILE|DIR... --ours TSC [--mode M]              runs stored programs in all modes; exit 1 = a difference
   fuzz.py shrink FILE --ours TSC [--mode M]                    cuts one program down and prints it
+  fuzz.py why FILE|DIR... --ours TSC --probe TSC --switches A,B=0,..   the switches that make each difference go away
   fuzz.py unpack FILE DIR                                      writes the files of a stored program, prints the commands
 
 Start it on a box of the snapshot goal-diff (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
@@ -27,6 +28,10 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   packages and imports), big (long lists of types, members, cases and overloads)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
+  --probe TSC --switches NAME,NAME=VALUE,..
+                  finds the cause of each difference: a build of our tsc in which an environment variable turns one
+                  suspect part off. The signature is then the first switch without the difference, and only 3 programs
+                  of it are cut down, so a known cause does not hide the others
 
 Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
 --fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
@@ -35,8 +40,9 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
-Counted apart, not as a difference: programs for which Go gives two answers in 5 runs, or stops with a panic, or needs more
-than 20 seconds, and in the fast modes those where the answer of Go itself depends on the number of checkers.
+Counted apart, not as a difference: programs for which Go gives two answers in 5 runs (40 for the counts and the trace), or
+stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself depends on the
+number of checkers.
 """
 import argparse
 import collections
@@ -2032,8 +2038,9 @@ CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overfl
 class Lab:
     """The work directory of one worker, and the runs in it."""
 
-    def __init__(self, base, bins, cores=None):
+    def __init__(self, base, bins, switches=None):
         self.base, self.bins = Path(base), bins
+        self.switches = switches.split(",") if switches else []
         shutil.rmtree(self.base, ignore_errors=True)
         self.dir = self.base / "p"
         self.dir.mkdir(parents=True)
@@ -2091,11 +2098,29 @@ class Lab:
             a.state = "crash"
         return a
 
-    def ask(self, which, program, mode, seed=0, limit=None):
+    def ask(self, which, program, mode, seed=0, limit=None, env=None):
         flags = MODES[mode][0 if which == "go" else 1]
         more = program.args if program else []
-        env = {"GOPORT_FAST_SPLIT": f"random:{seed}"} if mode == "split" and which != "go" else None
+        if mode == "split" and which != "go":
+            env = {"GOPORT_FAST_SPLIT": f"random:{seed}", **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
+
+    def causes(self, program, mode, seed, go, keys, all_=False):
+        """The switches of the probe binary that make the difference go away (the first one, or `all_`)."""
+        found, times = [], 3 if mode in ("fast", "split") else 1
+        for switch in self.switches if "probe" in self.bins else ():
+            name, _, value = switch.partition("=")
+            if name.startswith(("FAST_", "GOPORT_FAST")) and mode not in ("fast", "split"):
+                continue
+            for _ in range(times):
+                our = self.ask("probe", program, mode, seed, env={name: value or "1"})
+                if keys & {short(k) for k, _, _ in compare(go, our)}:
+                    break
+            else:
+                found.append(switch)
+                if not all_:
+                    break
+        return found
 
 
 def diagnostics(out):
@@ -2646,9 +2671,14 @@ class Fuzz:
         st["raw differences"] += 1
         # Go again: what changes between two runs of Go is not a difference of ours.
         moving = set()
-        for _ in range(4):
+        # The counts and the trace of a program without a check pass (after a syntax error) can depend on which checker
+        # emits first: up to 40 runs, until Go gives our answer.
+        soft = all(k.startswith(("count", "trace", "exit")) or k.startswith("file") and ".trace" in short(k) for k, _, _ in found)
+        for n in range(40 if soft and mode != "single" else 4):
             again = lab.ask("go", program, mode)
             moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == "ok" else {short(k) for k, _, _ in found}
+            if n >= 3 and moving >= {short(k) for k, _, _ in found}:
+                break
         if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
             found = left
         else:
@@ -2675,22 +2705,25 @@ class Fuzz:
             else:
                 found = [f for f in found if short(f[0]) not in old]
         st[state] += 1
-        self.save(program, mode, seed, found, state, go)
+        cause = ""
+        if state in ("new", "old") and found[0][0] not in ("crash", "hang"):
+            cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
+        self.save(program, mode, seed, found, state, go, cause)
 
-    def save(self, program, mode, seed, found, state, go):
+    def save(self, program, mode, seed, found, state, go, cause=""):
         """Writes the program, and its reduction when there are only a few with this signature."""
         rank = lambda f: (f[0].startswith(("count", "exit", "trace")), f[0].startswith("count"), f[0].endswith(".map"))
         found = sorted(found, key=rank)
         key = found[0][0]
-        sig = f"{state} {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
+        sig = f"{state} [{cause}]" if cause else f"{state} {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
         count = self.count(sig)
         id_ = f"{self.args.seed}-{self.block}-{self.part}"
-        rec = {"id": id_, "state": state, "sig": sig, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
+        rec = {"id": id_, "state": state, "sig": sig, "cause": cause, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
                "kind": self.kind, "seed": seed, "detail": found[0][2][:1500], "n": count}
         if count <= 40:
             (self.out / "raw" / f"{id_}.ts").write_bytes(encode(program.text(mode, f"split={seed}")))
-        limit = 8 if state == "new" else 3
-        other_line = key != short(key) and not parser_errors(go) and count <= 200 and self.count(f"{state} {key}") == 1
+        limit = 3 if cause or state == "old" else 8
+        other_line = key != short(key) and not parser_errors(go) and count <= 200 and not cause and self.count(f"{state} {key}") == 1
         if state in ("new", "old") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
             r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go)
             small = r.run({f for k, f, _ in found if k == key})
@@ -2750,7 +2783,7 @@ def make_bins(args, base):
         if f.is_file():
             shutil.copy2(f, lib / f.name)
     bins = {}
-    for name, path in (("go", DC.oracle_lib() / "tsc"), ("ours", args.ours), ("main", args.main)):
+    for name, path in (("go", DC.oracle_lib() / "tsc"), ("ours", args.ours), ("main", args.main), ("probe", getattr(args, "probe", None))):
         if path:
             shutil.copy2(path, lib / name)
             os.chmod(lib / name, 0o755)
@@ -2760,7 +2793,7 @@ def make_bins(args, base):
 
 def worker(k, args, pool, base, bins, out, end):
     limit_memory(k, args.j)
-    lab = Lab(base / f"w{k}", bins)
+    lab = Lab(base / f"w{k}", bins, args.switches)
     fuzz = Fuzz(args, pool, lab, out)
     state = out / f"worker{k}.json"
     n, before, spent = k, {}, 0.0
@@ -2805,7 +2838,7 @@ def cmd_run(args):
         pool = Pool(set(json.loads(slow.read_text())))
     print(f"{len(pool.units)} cases ({len(pool.batch)} for batches, {len(pool.js)} with JavaScript), {time.time() - t:.0f} s", flush=True)
     if args.block is not None:
-        lab = Lab(base / "w0", bins)
+        lab = Lab(base / "w0", bins, args.switches)
         fuzz = Fuzz(args, pool, lab, out)
         fuzz.run_block(args.block)
         print(json.dumps(fuzz.stats, indent=1))
@@ -2921,6 +2954,22 @@ def cmd_check(args):
     return 1 if bad else 0
 
 
+def cmd_why(args):
+    base = Path(f"/dev/shm/fuzz-why{os.getpid()}")
+    try:
+        lab = Lab(base / "w", make_bins(args, base), args.switches)
+        for f, program, mode, seed in programs_of(args.files):
+            mode = args.mode or mode
+            lab.write(program)
+            go = lab.ask("go", program, mode)
+            keys = {short(k) for _ in range(3) for k, _, _ in compare(go, lab.ask("ours", program, mode, seed))}
+            found = lab.causes(program, mode, seed, go, keys, True) if keys else ["no difference"]
+            print(f"{f.stem} {mode} {', '.join(sorted(keys))[:90]}: {', '.join(found) or 'none of the switches'}", flush=True)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    return 0
+
+
 def cmd_shrink(args):
     base = Path(f"/dev/shm/fuzz-shrink{os.getpid()}")
     try:
@@ -2960,6 +3009,8 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--ours", required=True)
     r.add_argument("--main")
+    r.add_argument("--probe")
+    r.add_argument("--switches")
     r.add_argument("--seed", default="1")
     r.add_argument("--hours", type=float, default=2)
     r.add_argument("--out")
@@ -2971,11 +3022,13 @@ def main():
     s.add_argument("out", nargs="?")
     s = sub.add_parser("report")
     s.add_argument("out", nargs="*")
-    for name in ("check", "shrink"):
+    for name in ("check", "shrink", "why"):
         s = sub.add_parser(name)
         s.add_argument("files", nargs="+")
         s.add_argument("--ours", required=True)
         s.add_argument("--main")
+        s.add_argument("--probe")
+        s.add_argument("--switches")
         s.add_argument("--mode")
         s.add_argument("--key")
         s.add_argument("--seconds", type=float, default=300)
