@@ -813,8 +813,7 @@ impl<'a> Parser<'a> {
         }
         let source_statements = source_file.statement_list().nodes().to_vec();
         let mut statements: Vec<Node> = Vec::new();
-        let saved_parse_diagnostics =
-            self.diagnostics.diagnostics.take();
+        let saved_parse_diagnostics = self.diagnostics.diagnostics.take();
 
         let mut after_await_statement: usize = 0;
         let mut i = 0;

@@ -548,13 +548,20 @@ impl Node {
     /// that it finishes.
     pub fn set_parent_of_children(self) {
         for (hook, word) in self.child_slots() {
-            if word == 0 {
-            } else if hook < hook::LIST {
-                Node::of(word).set_parent(self);
-            } else {
-                for child in NodeList::of(word).nodes() {
-                    child.set_parent(self);
-                }
+            self.adopt(hook, word);
+        }
+    }
+
+    /// Sets the parent of the children in `word`, a slot that `WALK` has
+    /// `hook` for.
+    #[inline(always)]
+    pub(super) fn adopt(self, hook: u32, word: u32) {
+        if hook == 0 || word == 0 {
+        } else if hook < hook::LIST {
+            Node::of(word).set_parent(self);
+        } else {
+            for child in NodeList::of(word).nodes() {
+                child.set_parent(self);
             }
         }
     }

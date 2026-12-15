@@ -645,7 +645,9 @@ impl<'a> Parser<'a> {
         }
         set_node_loc(node, loc);
         set_node_flags(node, node.flags() | flags);
-        self.override_parent_in_immediate_children(node);
+        if !self.factory.sets_parents() {
+            self.override_parent_in_immediate_children(node);
+        }
         node
     }
 
@@ -1181,8 +1183,7 @@ impl<'a> Parser<'a> {
     // Go: parser/parser.go:6321 isBindingIdentifier
     pub fn is_binding_identifier(&self) -> bool {
         // `let await`/`let yield` in [Yield] or [Await] are allowed here and disallowed in the binder.
-        self.token == SyntaxKind::Identifier
-            || self.token > SyntaxKind::LAST_RESERVED_WORD
+        self.token == SyntaxKind::Identifier || self.token > SyntaxKind::LAST_RESERVED_WORD
     }
 
     // Go: parser/parser.go:6326 isImportAttributeName
@@ -1361,8 +1362,7 @@ impl<'a> Parser<'a> {
 
 // Go: parser/parser.go:6447 isReservedWord
 pub fn is_reserved_word(token: SyntaxKind) -> bool {
-    SyntaxKind::FIRST_RESERVED_WORD <= token
-        && token <= SyntaxKind::LAST_RESERVED_WORD
+    SyntaxKind::FIRST_RESERVED_WORD <= token && token <= SyntaxKind::LAST_RESERVED_WORD
 }
 
 // Go: parser/parser.go:6451 attachFileToDiagnostics

@@ -5,7 +5,7 @@
 //! memory of the factory: that of a parsed file (`NodeFactory::for_file`), or
 //! the memory of the thread for synthetic nodes (`heaps.rs`).
 
-use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST};
+use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
 use super::heaps;
 use super::node::{HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
@@ -150,6 +150,19 @@ fn add(count: &Cell<usize>, n: usize) {
     count.set(count.get().wrapping_add(n));
 }
 
+/// A node with a header and empty slots.
+#[inline(always)]
+fn new_node(heap: &Bump, kind: SyntaxKind, class: u8, bits: NodeBits, flags: NodeFlags) -> Node {
+    let slots = SLOTS[usize::from(class) % SLOTS.len()];
+    let h = heap.alloc_bytes(HEADER + 4 * usize::from(slots));
+    let head = u32::from(kind.0) | u32::from(class) << 16 | u32::from(bits.0) << 24;
+    raw::store32(h, 0, head);
+    let node = Node::of(h);
+    node.set_flags(flags);
+    set_node_loc(node, TextRange::undefined());
+    node
+}
+
 // ── Make and update ───────────────────────────────────────────────────
 
 impl NodeFactory {
@@ -199,18 +212,60 @@ impl NodeFactory {
 
     // Go: ast.go:85 newNode
     /// A node of `kind` whose first slots are `slots`.
-    pub(super) fn make(&self, kind: SyntaxKind, slots: &[u32]) -> Node {
+    #[inline(always)]
+    pub(super) fn make<const N: usize>(&self, kind: SyntaxKind, slots: &[u32; N]) -> Node {
         self.make_with(kind, NodeBits::NONE, NodeFlags::NONE, slots)
     }
 
-    pub(super) fn make_with(
+    #[inline(always)]
+    pub(super) fn make_with<const N: usize>(
         &self,
         kind: SyntaxKind,
         bits: NodeBits,
         flags: NodeFlags,
-        slots: &[u32],
+        slots: &[u32; N],
     ) -> Node {
-        self.make_class(kind, CLASS[usize::from(kind.0)], bits, flags, slots)
+        self.make_as(kind, CLASS[usize::from(kind.0)], bits, flags, slots)
+    }
+
+    /// A new node. A node of the parser gets its parent links here, in one
+    /// step with its fields: Go's `finishNode` sets them just after this.
+    // PERF: `kind` is a constant in most constructors, so the size, the walk
+    // and the loop are constants too: a node is a few stores in a row.
+    #[inline(always)]
+    fn make_as<const N: usize>(
+        &self,
+        kind: SyntaxKind,
+        class: u8,
+        bits: NodeBits,
+        flags: NodeFlags,
+        slots: &[u32; N],
+    ) -> Node {
+        let Some(heap) = self.parse_heap() else {
+            return self.make_class(kind, class, bits, flags, slots);
+        };
+        let node = new_node(heap, kind, class, bits, flags);
+        let mut walk = WALK[usize::from(class) % WALK.len()];
+        for (i, &word) in slots.iter().enumerate() {
+            raw::store32(node.bits(), HEADER + 4 * i, word);
+            node.adopt((walk & 15) as u32, word);
+            walk >>= 4;
+        }
+        add(&self.node_count, 1);
+        node
+    }
+
+    /// The memory of a parsed file. Its factory has no hooks.
+    #[inline(always)]
+    fn parse_heap(&self) -> Option<&Bump> {
+        self.file.as_ref()
+    }
+
+    /// True when the constructors set the parent of the children.
+    #[inline(always)]
+    #[must_use]
+    pub fn sets_parents(&self) -> bool {
+        self.parse_heap().is_some()
     }
 
     #[inline(never)]
@@ -222,22 +277,13 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
-        let bytes = HEADER + 4 * usize::from(SLOTS[usize::from(class) % SLOTS.len()]);
-        let h = self.with_heap(|heap| heap.alloc_bytes(bytes));
-        raw::store32(
-            h,
-            0,
-            u32::from(kind.0) | u32::from(class) << 16 | u32::from(bits.0) << 24,
-        );
+        let node = self.with_heap(|heap| new_node(heap, kind, class, bits, flags));
         for (i, &word) in slots.iter().enumerate() {
-            raw::store32(h, HEADER + 4 * i, word);
+            raw::store32(node.bits(), HEADER + 4 * i, word);
         }
-        let node = Node::of(h);
         if self.print_owned.get() {
             heaps::note_print_node(node);
         }
-        node.set_flags(flags);
-        set_node_loc(node, TextRange::undefined());
         add(&self.node_count, 1);
         if let Some(on_create) = &self.hooks.on_create {
             on_create(node);
@@ -567,7 +613,7 @@ impl NodeFactory {
     ) -> Node {
         let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
         let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        self.make_class(kind, class, bits, NodeFlags::NONE, &slots)
+        self.make_as(kind, class, bits, NodeFlags::NONE, &slots)
     }
 
     // Go: ast/ast_generated.go:8734 UpdateJSDocParameterOrPropertyTag
