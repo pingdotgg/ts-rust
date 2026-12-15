@@ -96,11 +96,12 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
-        let effects = self.effects();
+        let (effects, changes) = (self.effects(), lazy::changes());
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
         let is_settled = self.effects() == effects;
-        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
+        let info = self.contextual_infos.last_mut().unwrap();
+        (info.is_settled, info.changes) = (is_settled, changes);
     }
 
     // Go: checker/checker.go:31520 pushContextualType
@@ -155,13 +156,32 @@ impl Checker {
     /// PERF, not in Go: the index of the cached entry of `node`, when the
     /// stacks are as they were at its push: nothing is above it but the cached
     /// entry of a child that is checked now.
-    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
-        let infos = &self.contextual_infos;
-        (0..infos.len())
+    pub(crate) fn cached_contextual_info(&mut self, node: Node) -> Option<usize> {
+        let infos = &mut self.contextual_infos;
+        let index = (0..infos.len())
             .rev()
             .take(2)
             .take_while(|&i| infos[i].is_cache)
-            .find(|&i| infos[i].node == node)
+            .find(|&i| infos[i].node == node)?;
+        let (info, changes) = (&mut infos[index], lazy::changes());
+        if info.changes != changes {
+            *info = ContextualInfo {
+                node,
+                t: info.t,
+                is_cache: true,
+                changes,
+                ..Default::default()
+            };
+        }
+        Some(index)
+    }
+
+    /// PERF, not in Go: the cached entry that was popped last, when it is of
+    /// `node` and its type would be the same again.
+    #[inline]
+    pub(crate) fn popped_contextual_info(&self, node: Node) -> Option<&ContextualInfo> {
+        let info = &self.popped_contextual_info;
+        (info.node == node && info.is_settled && info.changes == lazy::changes()).then_some(info)
     }
 
     // Go: checker/checker.go:31530 findContextualNode

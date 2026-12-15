@@ -70,6 +70,8 @@ impl FlatKey for InferenceKey {
 /// nothing is cleared between inferences.
 pub struct DefinitelyUnrelatedCache {
     slots: Box<[(u64, u64); Self::SLOTS]>,
+    /// The `lazy::changes` of the answers.
+    changes: u64,
 }
 
 impl DefinitelyUnrelatedCache {
@@ -101,6 +103,7 @@ impl Default for DefinitelyUnrelatedCache {
     fn default() -> Self {
         Self {
             slots: Box::new([(0, 0); Self::SLOTS]),
+            changes: lazy::changes(),
         }
     }
 }
@@ -1936,10 +1939,13 @@ impl Checker {
         // intersection properties that it reads were made and cached by the
         // first call, and the type resolutions under way are the same at
         // every call of one inference (a nested inference has its own
-        // state).
+        // state). It is not the same after a change of a value.
         let pair = (u64::from(source.bits()) << 32) | u64::from(target.bits());
         let generation = n.generation;
         let cache = n.definitely_unrelated.get_or_insert_with(Default::default);
+        if cache.changes != lazy::changes() {
+            *cache = Default::default();
+        }
         let unrelated = match cache.get(pair, generation) {
             Some(unrelated) => unrelated,
             None => {

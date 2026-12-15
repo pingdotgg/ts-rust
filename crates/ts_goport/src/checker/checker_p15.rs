@@ -986,9 +986,9 @@ impl Checker {
     // PERF: Go walks up again from each child of an object or array literal.
     // Here the entry of the literal keeps the answer.
     fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
-        let popped = &self.popped_contextual_info;
-        if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
-            return popped.is_const_context == Some(true);
+        let popped = self.popped_contextual_info(node);
+        if let Some(answer) = popped.and_then(|info| info.is_const_context) {
+            return answer;
         }
         let Some(index) = self.cached_contextual_info(node) else {
             return self.is_const_context_worker(node, contextual_type);
