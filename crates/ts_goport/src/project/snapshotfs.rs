@@ -1264,7 +1264,7 @@ impl SnapshotFSBuilder {
     /// read and no side effect: a cached file that needs no reload, else an
     /// open file. `None` when they are not known.
     // PORT: not in Go (parse workers, project/compilerhost.rs
-    // `cached_source_file_refs`).
+    // `cached_source_files`).
     pub fn known_file(&self, path: &tspath::Path) -> Option<(u128, ScriptKind)> {
         match self.cache_file_value(path) {
             Some(Some(file)) => {

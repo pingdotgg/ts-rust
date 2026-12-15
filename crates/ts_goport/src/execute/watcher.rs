@@ -185,23 +185,20 @@ impl CompilerHost for WatchCompilerHost {
     // and a build after an overflow or a config change. Go parses every
     // file of those builds on goroutines. After a config change the workers
     // skip the parses that `reuse_parse` probably gives
-    // (`cached_source_file_refs`), so they parse the files with old
+    // (`cached_source_files`), so they parse the files with old
     // diagnostics and the files whose parse read changed options.
     fn prefetch_parses(&self) -> bool {
         self.cache.borrow().is_empty() && self.compiler_host.prefetch_parses()
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`). The
-    // parses from before a config change, each for the module indicator
-    // options that its parse read, if any (`FileRefs::of_kept_parse`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
+    // PORT: not in Go (see `CompilerHost::cached_source_files`). The parses
+    // from before a config change.
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         self.config_parses
             .borrow()
             .values()
-            .map(|cached| {
-                let refs = FileRefs::of_kept_parse(&cached.file);
-                (cached.file.file_name().to_string(), Arc::new(refs))
-            })
+            .map(|cached| &cached.file)
+            .map(|file| (file.file_name().to_string(), CachedFile::kept_parse(file)))
             .collect()
     }
 }

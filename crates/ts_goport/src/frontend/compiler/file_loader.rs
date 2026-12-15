@@ -2439,7 +2439,7 @@ pub(crate) fn get_default_resolution_mode_for_file(
 // PORT: private, because program.rs has a public `get_mode_for_usage_location`
 // (Go program.go) with another shape. Go `options` can be nil (`None`). The
 // node reads are `import_usage`, and the rest is `mode_for_import_usage`,
-// so a parse worker can keep the node reads (`ImportName`).
+// so a parse worker can do the node reads first (`ImportName`).
 pub(crate) fn get_mode_for_usage_location(
     file_name: &str,
     meta: &SourceFileMetaData,
@@ -2564,9 +2564,9 @@ fn import_adds_file(import: Node) -> bool {
 /// worker keeps it, because the loader can free the parse while the worker
 /// resolves (`FileRefs`).
 // PORT: not in Go, where each parse task reads the nodes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ImportName {
-    pub(crate) text: String,
+    pub(crate) text: &'static str,
     pub(crate) usage: ImportUsage,
     /// `import_adds_file` of the name.
     pub(crate) adds_file: bool,
@@ -2576,7 +2576,7 @@ pub(crate) struct ImportName {
 impl ImportName {
     pub(crate) fn of(name: Node) -> Self {
         ImportName {
-            text: name.text().to_string(),
+            text: name.text(),
             usage: import_usage(name),
             adds_file: import_adds_file(name),
             is_source_phase: is_source_phase_import(name.parent()),

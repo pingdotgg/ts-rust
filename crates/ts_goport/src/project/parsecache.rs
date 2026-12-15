@@ -95,34 +95,14 @@ pub fn content_mapped_parse_cache_key_for_duplicate(
     }
 }
 
-/// The value the parse cache holds: Go `*ast.SourceFile`.
-#[derive(Clone, Debug)]
-pub struct CachedSourceFile {
-    pub file: Arc<SourceFile>,
-    /// The references of `file` for the parse workers, made on first use
-    /// (`refs`). The clones of one cache entry share it.
-    // PORT: not in Go (see `compiler::CompilerHost::cached_source_file_refs`).
-    file_refs: Rc<std::cell::OnceCell<Arc<compiler::FileRefs>>>,
-}
-
-impl CachedSourceFile {
-    /// The references of the file for the parse workers
-    /// (`compiler::FileRefs::of_file`), made once per cache entry.
-    pub fn refs(&self) -> Arc<compiler::FileRefs> {
-        self.file_refs
-            .get_or_init(|| Arc::new(compiler::FileRefs::of_file(&self.file)))
-            .clone()
-    }
-}
-
 // Go: project/parsecache.go:72 ParseCache
-pub type ParseCache = RefCountCache<ParseCacheKey, CachedSourceFile, Rc<dyn FileHandle>>;
+pub type ParseCache = RefCountCache<ParseCacheKey, Arc<SourceFile>, Rc<dyn FileHandle>>;
 
 // Go: project/parsecache.go:74 NewParseCache
 pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
     new_ref_count_cache(
         options,
-        |key: &ParseCacheKey, fh: Rc<dyn FileHandle>| -> CachedSourceFile {
+        |key: &ParseCacheKey, fh: Rc<dyn FileHandle>| -> Arc<SourceFile> {
             // The nodes that a factory makes here belong to the thread:
             // program versions share the parse.
             let _base = crate::ast::enter_base_synthetic_owner();
@@ -155,10 +135,7 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             // the program files. There is one dispatch thread, so the Go race
             // (two programs binding one shared file at once) does not exist
             // here.
-            CachedSourceFile {
-                file,
-                file_refs: Rc::default(),
-            }
+            file
         },
     )
 }
@@ -176,7 +153,7 @@ pub fn acquire_bound(
     key: ParseCacheKey,
     fh: Rc<dyn FileHandle>,
 ) -> Arc<SourceFile> {
-    let file = cache.acquire(key, fh).file;
+    let file = cache.acquire(key, fh);
     crate::program::bind_file_outside_program(file.root);
     file
 }
@@ -216,7 +193,7 @@ enum FileRef {
     None,
     /// The parse cache entry of a plain file. The program holds one count
     /// on it, so it stays the entry that the cache has for the file's key.
-    Entry(Rc<RefCountCacheEntry<CachedSourceFile>>),
+    Entry(Rc<RefCountCacheEntry<Arc<SourceFile>>>),
     /// A content-mapped file, or a plain file whose entry was not in the
     /// cache: refs and derefs go through the key, as in Go.
     Key,

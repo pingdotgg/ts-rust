@@ -316,7 +316,7 @@ impl compiler::CompilerHost for CompilerHost {
                 .borrow()
                 .clone()
                 .unwrap_or_else(|| crate::core::go_nil_dereference());
-            return Some(builder.parse_cache.acquire(key, fh).file);
+            return Some(builder.parse_cache.acquire(key, fh));
         }
         None
     }
@@ -449,12 +449,12 @@ impl compiler::CompilerHost for CompilerHost {
     // worker parse only on a miss. Parse workers would parse the whole
     // program again for nothing. The first load of a project still parses
     // ahead, except the files that the parse cache has
-    // (`cached_source_file_refs`).
+    // (`cached_source_files`).
     fn prefetch_parses(&self) -> bool {
         self.first_load
     }
 
-    // PORT: not in Go (see `compiler::CompilerHost::cached_source_file_refs`).
+    // PORT: not in Go (see `compiler::CompilerHost::cached_source_files`).
     // The parse cache files whose key `get_source_file` can make in this
     // project's load. The loader then takes them from the cache, so the
     // workers do not parse them. A project that one clone made and deleted
@@ -489,15 +489,15 @@ impl compiler::CompilerHost for CompilerHost {
     // - A file not in the map whose key hits the cache: a worker parses it
     //   for nothing. The matches above never leave out a key that the load
     //   can make.
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<compiler::FileRefs>> {
-        let mut refs = FxHashMap::default();
+    fn cached_source_files(&self) -> FxHashMap<String, compiler::CachedFile> {
+        let mut files = FxHashMap::default();
         let (Some(builder), Some(project)) =
             (self.builder.borrow().clone(), self.project.borrow().clone())
         else {
-            return refs;
+            return files;
         };
         let Some(command_line) = project.borrow().get_command_line_with_typings_files() else {
-            return refs;
+            return files;
         };
         let options = command_line.compiler_options();
         let has_references = !command_line.project_references().is_empty();
@@ -546,10 +546,14 @@ impl compiler::CompilerHost for CompilerHost {
                 continue;
             }
             if let Some(file) = &*entry.value.borrow() {
-                refs.insert(file_name.clone(), file.refs());
+                let cached = compiler::CachedFile {
+                    file: Arc::downgrade(file),
+                    options: None,
+                };
+                files.insert(file_name.clone(), cached);
             }
         }
-        refs
+        files
     }
 
     // PORT: not in Go (see `compiler::CompilerHost::release`). Go frees the

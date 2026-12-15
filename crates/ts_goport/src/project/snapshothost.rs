@@ -124,7 +124,7 @@ impl SnapshotHost {
     // `new_parse_cache`), so the file is bound here, as `acquire_bound` does
     // for `acquire_source_file`. A bound file is not bound again.
     pub fn acquire_existing_source_file(&self, key: ParseCacheKey) -> Option<Rc<SourceFileLease>> {
-        let source_file = self.parse_cache.acquire_existing(&key)?.file;
+        let source_file = self.parse_cache.acquire_existing(&key)?;
         crate::program::bind_file_outside_program(source_file.root);
         Some(self.new_lease(key, source_file))
     }
