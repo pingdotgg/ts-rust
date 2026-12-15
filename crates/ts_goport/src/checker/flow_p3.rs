@@ -276,10 +276,26 @@ impl Checker {
         self.never_type
     }
 
+    /// Go `c.getEffectsSignature(flow.Node)` of a call in the flow graph.
+    // PERF: most calls have none, and each walk asks all calls on its way.
+    #[inline]
+    pub(crate) fn get_effects_signature_of_flow(&mut self, flow: FlowNodeId) -> SignatureId {
+        if flow.has_no_effects(self.flow_bit) {
+            return SignatureId::NIL;
+        }
+        let signature = self.get_effects_signature(flow.node());
+        // A lookup that still runs can set the links again.
+        if signature.is_nil() && self.effects_lookups == 0 {
+            flow.set_has_no_effects(self.flow_bit);
+        }
+        signature
+    }
+
     // Go: checker/flow.go:2047 getEffectsSignature
     pub fn get_effects_signature(&mut self, node: Node) -> SignatureId {
         let mut signature = self.find_signature_links(node).effects_signature();
         if signature.is_nil() {
+            self.effects_lookups += 1;
             // flowskip1 verify: an effect site (flow_skip.rs).
             self.flow_skip.effects += 1;
             // A call expression parented by an expression statement is a potential assertion. Other call
@@ -325,6 +341,7 @@ impl Checker {
                 signature = self.unknown_signature;
             }
             self.signature_links(node).set_effects_signature(signature);
+            self.effects_lookups -= 1;
         }
         if signature == self.unknown_signature {
             return SignatureId::NIL;
@@ -1021,12 +1038,19 @@ impl Checker {
             let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 if !no_cache_check && f.reduce_labels.is_empty() {
+                    if flags.intersects(self.flow_bit) {
+                        return true;
+                    }
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
                         return reachable;
                     }
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    self.flow_node_reachable.insert(flow, reachable);
+                    if reachable && !self.flow_bit.is_empty() {
+                        flow.set_flags(flow.flags() | self.flow_bit);
+                    } else {
+                        self.flow_node_reachable.insert(flow, reachable);
+                    }
                     return reachable;
                 }
                 no_cache_check = false;
@@ -1034,9 +1058,9 @@ impl Checker {
             if flags.intersects(
                 FlowFlags::ASSIGNMENT | FlowFlags::CONDITION | FlowFlags::ARRAY_MUTATION,
             ) {
-                flow = flow.antecedent();
+                flow = flow.next();
             } else if flags.intersects(FlowFlags::CALL) {
-                let signature = self.get_effects_signature(flow.node());
+                let signature = self.get_effects_signature_of_flow(flow);
                 if signature.is_some() {
                     let predicate = self.get_type_predicate_of_signature(signature);
                     if predicate.is_some()
@@ -1057,7 +1081,7 @@ impl Checker {
                         return false;
                     }
                 }
-                flow = flow.antecedent();
+                flow = flow.next();
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
                 // A branching point is reachable if any branch is reachable.
                 let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);

@@ -6,11 +6,16 @@
 //! |---------------------------------------|-------|------------------|------------|--------------|------------|
 //! | unreachable, start                    | 8     | node             |            |              |            |
 //! | branch label, loop label              | 8     | antecedents      |            |              |            |
-//! | assignment, condition, call, mutation | 16    | node             | antecedent |              |            |
+//! | assignment, condition, call, mutation | 16    | node             | antecedent | notes        |            |
 //! | switch clause                         | 24    | switch statement | antecedent | clause start | clause end |
 //! | reduce label                          | 16    | target           | antecedent | antecedents  |            |
 //!
 //! As in Go, a field that the kind does not have reads as nil.
+//!
+//! PERF: Go's checker has maps from a flow node to what it found out about
+//! it. Here a checker sets its own bit (`checker_bit`) in the flow node,
+//! which a walk reads anyway. A bit only saves work: it can get lost when
+//! two threads write the same flow node.
 
 use crate::ast::Node;
 use crate::flags::FlowFlags;
@@ -32,8 +37,16 @@ const ANTECEDENTS: usize = 4;
 const TARGET: usize = 4;
 const ANTECEDENT: usize = 8;
 const REDUCED: usize = 12;
+const NOTES: usize = 12;
 const CLAUSE_START: usize = 12;
 const CLAUSE_END: usize = 16;
+
+/// The bit of the checker with this number (from 1) in the flow nodes: one
+/// that no Go flag has. Later checkers have none.
+#[must_use]
+pub fn checker_bit(number: u32) -> FlowFlags {
+    FlowFlags(FlowFlags::SHARED.0.checked_shl(number).unwrap_or(0))
+}
 
 impl FlowNodeId {
     /// Go `&FlowNode{Flags: flags}` for a kind without an antecedent.
@@ -95,6 +108,29 @@ impl FlowNodeId {
             return Self::NIL;
         }
         Scalar::load(self.bits(), ANTECEDENT)
+    }
+
+    /// Go `flow.Antecedent` of a kind that has one.
+    // PERF: no second read of the flags.
+    #[inline(always)]
+    #[must_use]
+    pub fn next(self) -> Self {
+        debug_assert!(self.antecedent().is_some(), "no antecedent");
+        Scalar::load(self.bits(), ANTECEDENT)
+    }
+
+    /// True when the checker with this bit knows that the call at this flow
+    /// node has no effects signature.
+    #[inline(always)]
+    #[must_use]
+    pub fn has_no_effects(self, checker: FlowFlags) -> bool {
+        debug_assert!(self.flags().intersects(FlowFlags::CALL), "not a call");
+        <FlowFlags as Scalar>::load(self.bits(), NOTES).intersects(checker)
+    }
+
+    pub fn set_has_no_effects(self, checker: FlowFlags) {
+        let checkers: FlowFlags = Scalar::load(self.bits(), NOTES);
+        Scalar::store(self.bits(), NOTES, checkers | checker);
     }
 
     /// Go `flow.Antecedents`: a list in the order of the Go linked list.

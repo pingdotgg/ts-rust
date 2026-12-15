@@ -239,13 +239,13 @@ impl Checker {
             if flags.intersects(FlowFlags::ASSIGNMENT) {
                 t = self.get_type_at_flow_assignment(f, flow);
                 if t.is_nil() {
-                    flow = flow.antecedent();
+                    flow = flow.next();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::CALL) {
                 t = self.get_type_at_flow_call(f, flow);
                 if t.is_nil() {
-                    flow = flow.antecedent();
+                    flow = flow.next();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::CONDITION) {
@@ -455,7 +455,7 @@ impl Checker {
 
     // Go: checker/flow.go:288 getTypeAtFlowCall
     pub fn get_type_at_flow_call(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
-        let signature = self.get_effects_signature(flow.node());
+        let signature = self.get_effects_signature_of_flow(flow);
         if signature.is_some() {
             let predicate = self.get_type_predicate_of_signature(signature);
             if predicate.is_some()

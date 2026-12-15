@@ -1101,7 +1101,12 @@ pub struct Checker {
     pub flow_type_cache: FxHashMap<Node, TypeId>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
+    /// PORT: has no reachable flow node with the bit of this checker.
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
+    /// The bit of this checker in the flow nodes (`ast/flow.rs`).
+    pub(crate) flow_bit: FlowFlags,
+    /// The number of `get_effects_signature` calls that look for a signature.
+    pub(crate) effects_lookups: u32,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub contextual_infos: Vec<ContextualInfo>,
@@ -1300,6 +1305,8 @@ impl Checker {
         let compiler_options = &program.options;
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
         let file_index_map = create_file_index_map(&files);
+        let links = crate::checker::links::Links::default();
+        let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
             program,
@@ -1410,7 +1417,7 @@ impl Checker {
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
-            links: Default::default(),
+            links,
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
             context_free_types: FxHashMap::default(),
@@ -1527,6 +1534,8 @@ impl Checker {
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
+            flow_bit,
+            effects_lookups: 0,
             flow_node_post_super: FxHashMap::default(),
             renamed_binding_elements_in_types: Vec::new(),
             contextual_infos: Vec::new(),
