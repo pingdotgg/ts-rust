@@ -1,0 +1,2688 @@
+#!/usr/bin/env python3
+"""fuzz.py: finds programs for which our tsc and the Go tsc (npm typescript@7.1.0-beta, linux-x64) give another output.
+
+The input is the test cases of TypeScript with random changes, random code (kind `gen`) and small random projects
+with packages (kind `project`). Each program runs in Go and in our tsc with the same tsconfig. The exit code, all
+diagnostics and all written files must be equal. A part of the runs also compares the counts of --extendedDiagnostics
+and the type files of --generateTrace. A program that differs is cut down to a few lines, without help.
+
+  fuzz.py run --ours TSC [--main TSC] [--seed S] [--hours H]   the fuzz run. The same command continues a stopped run
+  fuzz.py run --ours TSC --seed S --block N                    makes and compares one block of a run again
+  fuzz.py status [OUT]                                         the counts of a run
+  fuzz.py report [OUT...]                                      the differences by signature, with a small program for each
+  fuzz.py check FILE|DIR... --ours TSC [--mode M]              runs stored programs in all modes; exit 1 = a difference
+  fuzz.py shrink FILE --ours TSC [--mode M]                    cuts one program down and prints it
+  fuzz.py unpack FILE DIR                                      writes the files of a stored program, prints the commands
+
+Start it on a box of the snapshot goal-diff (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
+tool uses to read the test cases. The binary must have `--features noembed`, as the shipped tsc.
+  id=$(boat new --name fuzz-1 --type xlarge --from goal-diff --ttl 28800 --json | jq -r 'select(.event=="ready").id')
+  boat scp scripts/goal/fuzz.py $id:/home/user/diff/fuzz.py; boat scp TSC $id:/home/user/ours
+  boat exec $id --detach -- 'python3 ~/diff/fuzz.py run --ours ~/ours --main ~/diff/bins/main/tsc --seed box1 --hours 3'
+
+`run` options:
+  --out DIR       results (default ~/fuzz/<seed>)
+  --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
+                  options and files), gen (random typed code), project (random packages and imports), big (long
+                  lists of types, members, cases and overloads)
+  -j N            worker processes (default: the core count)
+  --modes M,..    only these modes
+
+Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
+--fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
+
+Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the program and small/<id>.ts the program after the
+reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
+in the first line. `check` runs such files again, so a directory of them is a regression test.
+A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
+Counted apart, not as a difference: programs for which Go gives two answers in 5 runs, or stops with a panic, or needs more
+than 20 seconds, and in the fast modes those where the answer of Go itself depends on the number of checkers.
+"""
+import argparse
+import collections
+import hashlib
+import importlib.util
+import json
+import os
+import posixpath
+import random
+import re
+import resource
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+
+def neighbor():
+    """diff-corpus.py: the reader of test cases and the rules of the options."""
+    for path in (Path(__file__).resolve().parent / "diff-corpus.py", Path.home() / "diff/diff-corpus.py"):
+        if path.exists():
+            spec = importlib.util.spec_from_file_location("diff_corpus", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    sys.exit("diff-corpus.py is not next to fuzz.py and not in ~/diff")
+
+
+DC = neighbor()
+
+# ---------------------------------------------------------------------------------------------------------------
+# Tokens. Rough: a wrong bracket or statement only makes a change useless.
+
+TOKEN = re.compile(r"""
+   (?P<space>(?:\s+|//[^\n]*|/\*.*?(?:\*/|\Z))+)
+ | (?P<text>"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|`(?:[^`\\]|\\.)*`?)
+ | (?P<number>\.?\d(?:[eE][+-]|[\w.])*)
+ | (?P<name>\#?[^\W\d][\w$]*|\#?\$[\w$]*)
+ | (?P<sign>=>|\?\?=|\?\?|\?\.(?!\d)|\.\.\.|===|!==|==|!=|<=|&&=|\|\|=|&&|\|\||\+\+|--|\*\*=?|[-+*/%&|^]=|<<=?|.)
+""", re.X | re.S)
+REGEX = re.compile(r"/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/\w*")
+PAIR = {"(": ")", "[": "]", "{": "}"}
+ENDS = {"}", ")", "]", ">", "++", "--", "!"}  # with names and literals: what can end a statement
+NOT_AN_END = set("extends implements keyof typeof readonly return throw new case in of as is satisfies infer".split())
+NOT_A_START = set(""") ] } , . ?. ? : ; = => && || ?? | & === == !== != <= > + - * / % ^ ** else catch finally extends
+implements instanceof in of as satisfies is""".split())
+MODIFIERS = set("""export default declare abstract async const static readonly public private protected override accessor
+in out""".split())
+TYPE_WORDS = "string number boolean any unknown never void object symbol bigint undefined null".split()
+WORDS = set("""abstract accessor any as asserts async await bigint boolean break case catch class const continue debugger
+declare default delete do else enum export extends false finally for from function get global if implements import in infer
+instanceof interface is keyof let module namespace never new null number object of out override package private protected
+public readonly require return satisfies set static string super switch symbol this throw true try type typeof undefined
+unique unknown using var void while with yield""".split())
+
+
+class Source:
+    """The tokens of a text. lead[i] is the white space and the comments before token i."""
+
+    def __init__(self, text):
+        self.lead, self.text, self.kind = [], [], []
+        pos, lead, last = 0, "", ""
+        while pos < len(text):
+            m = TOKEN.match(text, pos)
+            kind = m.lastgroup
+            if kind == "space":
+                lead, pos = lead + m[0], m.end()
+                continue
+            if m[0][0] == "/" and (not last or last in "([{};,=:?!&|=>&&||??" or last in ("return", "typeof", "case")):
+                if r := REGEX.match(text, pos):
+                    m, kind = r, "text"
+            last, pos = m[0], m.end()
+            self.lead.append(lead)
+            self.text.append(last)
+            self.kind.append(kind)
+            lead = ""
+        self.tail = lead
+        self.close, stack = {}, []
+        for i, t in enumerate(self.text):
+            if t in PAIR:
+                stack.append(i)
+            elif t in (")", "]", "}") and stack and PAIR[self.text[stack[-1]]] == t:
+                self.close[stack.pop()] = i
+        for i, t in enumerate(self.text):
+            if t == "<":
+                self.angle(i)
+
+    def __len__(self):
+        return len(self.text)
+
+    def angle(self, i):
+        j, depth = i + 1, 1
+        while j < min(len(self), i + 300):
+            t = self.text[j]
+            if t in PAIR:
+                j = self.close.get(j, 1 << 30)
+            elif t == "<":
+                depth += 1
+            elif t == ">":
+                depth -= 1
+                if not depth:
+                    self.close[i] = j
+                    return
+            elif t in (";", ")", "]", "}", "&&", "||", "===", "=="):
+                return
+            j += 1
+
+    def span(self, i, j):
+        return "".join([x for k in range(i, min(j, len(self))) for x in (self.lead[k], self.text[k])])
+
+    def words(self, i, j):
+        """The tokens without the white space before the first."""
+        return self.span(i, j)[len(self.lead[i]):] if i < min(j, len(self)) else ""
+
+    def edit(self, *changes):
+        """The text with the tokens i..j replaced by the new text, for each (i, j, new)."""
+        out, at = [], 0
+        for i, j, new in sorted(changes, key=lambda c: c[:2]):
+            if i < at:
+                continue
+            out += [self.span(at, i), self.lead[i] if i < len(self) else "", new]
+            at = max(i, j)
+            if i == j and i < len(self):  # an insertion: the white space is already there
+                out += [" ", self.text[i]]
+                at = i + 1
+        return "".join(out) + self.span(at, len(self)) + self.tail
+
+    def parts(self, i=-1):
+        """The elements in the bracket i, or the statements of the file, as [start, end) with their separators."""
+        start, end = i + 1, self.close[i] if i >= 0 else len(self)
+        lines = i < 0 or self.text[i] == "{"
+        cuts, commas, ends, j = [], [], False, start
+        while j < end:
+            t = self.text[j]
+            after = min(self.close.get(j, j), end) + 1 if t in PAIR or t == "<" and not lines else j + 1
+            if t == ",":
+                commas.append(after)
+            elif lines and t == ";":
+                cuts.append(after)
+                ends = True
+            elif lines and after < end and self.breaks(after - 1, after):
+                cuts.append(after)
+            j = after
+        if not ends:
+            cuts = sorted({*cuts, *commas})
+        out, a = [], start
+        for c in [*cuts, end]:
+            if c > a:
+                out.append((a, c))
+                a = c
+        return out
+
+    def breaks(self, i, j):
+        """True when a new statement or member starts at the token j."""
+        if "\n" not in self.lead[j] or self.text[j] in NOT_A_START:
+            return False
+        return self.text[i] in ENDS or self.kind[i] != "sign" and self.text[i] not in NOT_AN_END
+
+    def groups(self, signs="({[<"):
+        return [i for i in self.close if self.text[i] in signs and self.close[i] > i + 1]
+
+    def type_end(self, i, stop=1 << 30):
+        """The index after the type that starts at i, or None."""
+        text, n = self.text, min(stop, len(self))
+        while True:
+            while i < n and text[i] in ("|", "&", "keyof", "typeof", "readonly", "unique", "infer", "asserts", "new",
+                                        "abstract", "..."):
+                i += 1
+            if i < n and text[i] == "<" and i in self.close:
+                i = self.close[i] + 1
+            if i >= n:
+                return None
+            if text[i] in PAIR:
+                if i not in self.close:
+                    return None
+                function = text[i] == "("
+                i = self.close[i] + 1
+                if function and i < n and text[i] == "=>":
+                    i += 1
+                    continue
+            elif text[i] == "-":
+                i += 2
+            elif self.kind[i] != "sign":
+                i += 1
+                while i + 1 < n and text[i] == "." and self.kind[i + 1] == "name":
+                    i += 2
+                if i < n and text[i] == "<" and i in self.close:
+                    i = self.close[i] + 1
+            else:
+                return None
+            while i < n and text[i] == "[" and i in self.close and "\n" not in self.lead[i]:
+                i = self.close[i] + 1
+            if i < n and text[i] in ("is", "|", "&"):
+                i += 1
+                continue
+            if i < n and text[i] == "extends":
+                a = self.type_end(i + 1, n)
+                b = self.type_end(a + 1, n) if a and a < n and text[a] == "?" else None
+                if b and b < n and text[b] == ":":
+                    i = b + 1
+                    continue
+            return min(i, n)
+
+    def types(self):
+        """The spans that are types. Some values are in it too, for example of an object literal."""
+        out, text = set(), self.text
+        for i, t in enumerate(text):
+            start = None
+            if t in (":", "as", "satisfies", "extends", "implements", "is", "keyof"):
+                start = i + 1
+            elif t == "type" and i + 2 < len(self) and self.kind[i + 1] == "name":
+                j = self.close.get(i + 2, i + 1) + 1 if text[i + 2] == "<" else i + 2
+                start = j + 1 if j < len(self) and text[j] == "=" else None
+            elif t == "<" and i in self.close:
+                for a, b in self.parts(i):
+                    if e := self.type_end(a, b):
+                        out.add((a, e))
+            elif t in TYPE_WORDS and (not i or text[i - 1] != "."):
+                out.add((i, i + 1))
+            elif t in ("|", "&") and i and self.kind[i - 1] != "sign":
+                out.add((i - 1, i))
+            if start is not None and (e := self.type_end(start)):
+                out.add((start, e))
+        return sorted((a, b) for a, b in out if b > a)
+
+    def declared(self):
+        """The statements that declare a name: [(start, end, keyword, name, index of the name, type parameters)]."""
+        out = []
+        for a, b in self.parts():
+            i = a
+            while i < b and self.text[i] in MODIFIERS and not (
+                    self.text[i] == "const" and i + 1 < b and self.text[i + 1] != "enum"):
+                i += 1
+            word = self.text[i] if i < b else ""
+            if word not in ("class", "interface", "enum", "type", "namespace", "module", "function", "const", "let", "var"):
+                continue
+            i += 1
+            if i < b and self.text[i] == "*":
+                i += 1
+            if i < b and self.kind[i] == "name" and self.text[i] not in ("extends", "enum"):
+                count = 0
+                if i + 1 < b and self.text[i + 1] == "<" and i + 1 in self.close:
+                    count = len(self.parts(i + 1))
+                out.append((a, b, word, self.text[i], i, count))
+        return out
+
+    def names(self):
+        return [i for i, k in enumerate(self.kind) if k == "name" and self.text[i] not in WORDS]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Changes. Each function gets a random generator, the Source and the Pool, and returns the new text or None.
+
+LITERALS = """0 1 -1 1n 2.5 "" "a" "b" 'x' `t` null undefined true false {} [] [1,"a"] {a:1} (()=>1) NaN /x/g""".split()
+OPERATORS = [["+", "-", "*", "/", "%", "**", "<<", "&", "|", "^"], ["===", "!==", "==", "!=", "<", ">", "<="],
+             ["&&", "||", "??"], ["=", "+=", "-=", "??=", "||=", "&&="], ["in", "instanceof"], [".", "?."],
+             ["|", "&"], ["extends", "implements"], ["const", "let", "var"], ["class", "interface"], ["of", "in"],
+             ["public", "private", "protected"], ["as", "satisfies"], ["true", "false"], ["break", "continue"],
+             ["keyof", "typeof", "readonly"], ["if", "while"], ["return", "throw", "yield", "await"]]
+SAME = {}
+for row in OPERATORS:
+    for word in row:
+        SAME.setdefault(word, []).append(row)
+
+
+def choose(rng, items):
+    return items[rng.randrange(len(items))] if items else None
+
+
+def other(rng, items, than):
+    return choose(rng, [x for x in items if x != than])
+
+
+def change_name(rng, s, pool):
+    names = s.names()
+    i = choose(rng, names)
+    new = i is not None and other(rng, sorted({s.text[k] for k in names}), s.text[i])
+    return new and s.edit((i, i + 1, new))
+
+
+def change_literal(rng, s, pool):
+    at = [i for i, k in enumerate(s.kind) if k in ("text", "number") or s.text[i] in ("null", "true", "false", "undefined")]
+    i = choose(rng, at)
+    if i is None:
+        return None
+    return s.edit((i, i + 1, other(rng, LITERALS + [s.text[k] for k in at[:20]], s.text[i])))
+
+
+def change_word(rng, s, pool):
+    i = choose(rng, [i for i, t in enumerate(s.text) if t in SAME])
+    return None if i is None else s.edit((i, i + 1, other(rng, choose(rng, SAME[s.text[i]]), s.text[i])))
+
+
+def change_type_word(rng, s, pool):
+    i = choose(rng, [i for i, t in enumerate(s.text) if t in TYPE_WORDS])
+    return None if i is None else s.edit((i, i + 1, other(rng, TYPE_WORDS, s.text[i])))
+
+
+def some_parts(rng, s, signs="{([<"):
+    """A bracket or the file, and its elements."""
+    i = choose(rng, [-1, -1, *s.groups(signs)])
+    return i, s.parts(i)
+
+
+def delete(rng, s, pool):
+    _, parts = some_parts(rng, s)
+    if not parts:
+        return None
+    k = rng.randrange(len(parts))
+    m = min(len(parts), k + (1 if rng.random() < 0.8 else rng.randint(2, 4)))
+    return s.edit((parts[k][0], parts[m - 1][1], ""))
+
+
+def glue(s, i, a, b):
+    """The element a..b with a separator at its end, for the bracket i."""
+    text = s.words(a, b)
+    if s.text[b - 1] in (",", ";"):
+        return text + " "
+    return text + ("\n" if i < 0 or s.text[i] == "{" else ", ")
+
+
+def double(rng, s, pool):
+    i, parts = some_parts(rng, s)
+    if not parts:
+        return None
+    a, b = choose(rng, parts)
+    at = choose(rng, parts)[0] if rng.random() < 0.4 else a
+    return s.edit((at, at, glue(s, i, a, b)))
+
+
+def move(rng, s, pool):
+    i, parts = some_parts(rng, s)
+    if not parts:
+        return None
+    a, b = choose(rng, parts)
+    k = i
+    if rng.random() < 0.4:
+        k = choose(rng, [g for g in [-1, *s.groups()] if (g < 0 or i >= 0 and s.text[g] == s.text[i]) and not a <= g < b])
+        if k is None:
+            return None
+    to = choose(rng, [p for p, _ in s.parts(k) if not a <= p < b])
+    return None if to is None else s.edit((a, b, ""), (to, to, glue(s, k, a, b)))
+
+
+MEMBER_WORDS = "readonly static abstract private protected public override declare async accessor get set * @dec #".split()
+
+
+def change_modifier(rng, s, pool):
+    if rng.random() < 0.35:
+        i = choose(rng, [i for i, t in enumerate(s.text) if t in MODIFIERS or t in ("?", "!", "await", "*", "async", "...")])
+        return None if i is None else s.edit((i, i + 1, ""))
+    i = choose(rng, [-1, -1, *[g for g in s.groups("({<[")]])
+    part = choose(rng, s.parts(i))
+    if not part:
+        return None
+    a, b = part
+    if i < 0:
+        return s.edit((a, a, choose(rng, ["export", "declare", "abstract", "async", "export default", "const", "@dec",
+                                          "export declare", "await", "default"])))
+    if s.text[i] == "<":
+        return s.edit((a, a, choose(rng, ["const", "in", "out", "in out", "readonly", "keyof", "typeof", "infer"])))
+    j = a
+    while j < b and s.text[j] in MODIFIERS:
+        j += 1
+    if rng.random() < 0.5 and j < b and s.kind[j] == "name":
+        return s.edit((j, j + 1, s.text[j] + choose(rng, ["?", "?", "?", "!", "?.", "??"])))
+    return s.edit((a, a, choose(rng, MEMBER_WORDS if s.text[i] == "{" else ["readonly", "public", "...", "private", "this:",
+                                                                         "@dec", "await", "async"])))
+
+
+def wrap_value(rng, s, pool):
+    names = [i for i in s.names() if not i or s.text[i - 1] not in (".", "?.", "class", "interface", "function", "enum",
+                                                                    "type", "namespace", "const", "let", "var")]
+    i = choose(rng, names)
+    if i is None:
+        return None
+    j = i + 1
+    while j < len(s) and rng.random() < 0.6:
+        if s.text[j] in (".", "?.") and j + 1 < len(s):
+            j += 2
+        elif s.text[j] in ("(", "[", "<") and j in s.close:
+            j = s.close[j] + 1
+        else:
+            break
+    x, y, t = s.words(i, j), s.text[choose(rng, names)], some_type(rng, s)
+    return s.edit((i, j, choose(rng, [
+        f"({x})", f"{x}!", f"({x} as any)", f"({x} satisfies {t})", f"({x} as {t})", f"[{x}]", f"{{ {y}: {x} }}", f"{x}?.{y}",
+        f"(await {x})", f"(() => {x})", f"(typeof {x})", f"({x} ?? {y})", f"({x} && {y})", f"({x} ? {y} : {x})", f"{x}[{y}]",
+        f"{x}({y})", f"[...{x}]", f"{{ ...{x}, {y} }}", f"new {x}({y})", f"{x}<{t}>", f"({x} = {y})", f"(<{t}>{x})",
+        f"`${{{x}}}`", f"({x} as const)", f"(function () {{ return {x} }})()", f"(class extends {x} {{}})", f"void {x}",
+        f"({x}, {y})", f"{x}`${{{y}}}`", f"{x}?.()", f"!{x}", f"delete {x}.{y}", f"({y} in {x})", f"{x}++", f"(yield {x})",
+        f"import({x})", f"({{ {y}() {{ return {x} }} }})", f"((x: {t}) => {x})", f"[{x}, {y}] as const"])))
+
+
+def some_type(rng, s):
+    spans = s.types()
+    if not spans or rng.random() < 0.25:
+        return choose(rng, TYPE_WORDS + ['"a"', "0", "{ a: string }", "Function", "{}", "readonly any[]", "PropertyKey"])
+    return s.words(*choose(rng, spans))
+
+
+def wrapped(rng, t, u):
+    """A new type made from the types t and u."""
+    return choose(rng, [
+        f"({t} | {u})", f"({t} & {u})", f"[{t}, {u}]", f"[{t}, ...({u})[]]", f"[a: {t}, b?: {u}]", f"({t})[]",
+        f"readonly ({t})[]", f"Partial<{t}>", f"Required<{t}>", f"Readonly<{t}>", f"Pick<{t}, keyof ({t})>",
+        f"Record<string, {t}>", f"Omit<{t}, \"a\">", f"{{ [K in keyof ({t})]: ({t})[K] }}",
+        f"{{ [K in keyof ({t})]?: {u} }}", f"{{ -readonly [K in keyof ({t}) as K]-?: ({t})[K] }}",
+        f"{{ [K in keyof ({t}) & string as `x${{K}}`]: [K, {u}] }}", f"(({t}) extends infer X ? X : never)",
+        f"(({t}) extends ({u}) ? {t} : {u})", f"(({t}) extends (infer X)[] ? X : {u})", f"keyof ({t})",
+        f"({t})[keyof ({t})]", f"(() => {t})", f"((x: {t}) => {u})", f"(new (x: {t}) => {u})", f"Promise<{t}>",
+        f"Awaited<{t}>", f"NonNullable<{t}>", f"Exclude<{t}, {u}>", f"Extract<{t}, {u}>", f"`${{{t} & string}}`",
+        f"({t} | undefined)", f"{{ a: {t} }}", f"{{ a?: {t}; [k: string]: any }}", f"{{ (x: {t}): {u}; b: {t} }}",
+        f"(<X extends {t}>(x: X) => {u})", f"(({t}) extends {{ a: infer X extends {u} }} ? X : never)",
+        f"((x: {t}) => x is {u} & {t})", f"[...({t})[], {u}]", f"ReturnType<() => {t}>", f"Parameters<(x: {t}) => 0>[0]",
+        f"{{ readonly a: {t} }} | {{ b: {u} }}", f"NoInfer<{t}>", f"({t})[\"a\"]", f"({t})[number]", f"Iterable<{t}>",
+        f"ThisType<{t}>", f"Uppercase<{t} & string>", f"{{ get a(): {t}; set a(x: {u}) }}", f"Array<{t}>"])
+
+
+def wrap_type(rng, s, pool):
+    span = choose(rng, s.types())
+    return span and s.edit((*span, wrapped(rng, s.words(*span), some_type(rng, s))))
+
+
+def swap_type(rng, s, pool):
+    span = choose(rng, s.types())
+    return span and s.edit((*span, some_type(rng, s)))
+
+
+def add_type_parameter(rng, s, pool):
+    at = [i for i, t in enumerate(s.text) if t in ("function", "class", "interface", "type") and i + 1 < len(s)
+          and s.kind[i + 1] == "name" and s.text[i + 1] not in WORDS]
+    i = choose(rng, at)
+    if i is None:
+        return None
+    name = choose(rng, ["T", "U", "T9"])
+    param = choose(rng, ["", "const "] if s.text[i] == "function" else ["", "", "in ", "out ", "in out "]) + name
+    if rng.random() < 0.7:
+        param += f" extends {some_type(rng, s)}"
+    if rng.random() < 0.4:
+        param += f" = {some_type(rng, s)}"
+    j = i + 2
+    end = s.close.get(j) if j < len(s) and s.text[j] == "<" else None
+    changes = [(end, end, ", " + param)] if end else [(i + 1, i + 2, f"{s.text[i + 1]}<{param}>")]
+    inside = [t for t in s.types() if i + 2 < t[0] < i + 80 and (not end or t[0] > end)]
+    if inside:
+        changes.append((*choose(rng, inside), choose(rng, [name, name, f"{name}[]", f"keyof {name}", f"{{ a: {name} }}"])))
+    return s.edit(*changes)
+
+
+def make_recursive(rng, s, pool):
+    d = choose(rng, [d for d in s.declared() if d[2] in ("class", "interface", "type")])
+    if not d:
+        return None
+    a, b, word, name, i, count = d
+    own = name
+    if count:
+        own += "<" + ", ".join(some_type(rng, s) if rng.random() < 0.3 else s.text[p] for p, _ in s.parts(i + 1)) + ">"
+    if word == "type":
+        span = choose(rng, [t for t in s.types() if i < t[0] < b])
+        return span and s.edit((*span, choose(rng, [own, own, f"{own}[]", f"{{ next: {own} }}", f"[{own}]", f"(() => {own})"])))
+    body = next((k for k in range(i, b) if s.text[k] == "{" and k in s.close), None)
+    if body is None:
+        return None
+    return s.edit((body, body + 1, "{ " + choose(rng, [f"self: {own};", f"next?: {own}[];", f"m(x: {own}): {own};",
+                                                      f"g<X extends {own}>(x: X): X;", f"[k: string]: {own};"])))
+
+
+def change_heritage(rng, s, pool):
+    names = [d for d in s.declared() if d[2] in ("class", "interface", "const", "type", "var")]
+    d = choose(rng, [d for d in names if d[2] in ("class", "interface")])
+    if not d:
+        return None
+    base, i = choose(rng, names), d[4]
+    text = base[3] + (f"<{', '.join(some_type(rng, s) for _ in range(base[5]))}>" if base[5] else "")
+    at = s.close[i + 1] if i + 1 < len(s) and s.text[i + 1] == "<" and i + 1 in s.close else i
+    word = choose(rng, ["extends", "extends", "implements"]) if d[2] == "class" else "extends"
+    j = at + 1
+    if j < len(s) and s.text[j] == "extends" and rng.random() < 0.7:
+        end = next((k for k in range(j, d[1]) if s.text[k] in ("{", "implements")), None)
+        return end and s.edit((j, end, f"{word} {text}"))
+    return s.edit((at, at + 1, f"{s.text[at]} {word} {text}"))
+
+
+def change_annotation(rng, s, pool):
+    if rng.random() < 0.5:
+        at = [i for i, t in enumerate(s.text) if t == ":" and i]
+        i = choose(rng, at)
+        end = i is not None and s.type_end(i + 1)
+        return end and s.edit((i, end, ""))
+    at = [i for i in s.names() if i + 1 < len(s) and s.text[i + 1] in ("=", ",", ")") and
+          (not i or s.text[i - 1] in ("const", "let", "var", "(", ","))]
+    i = choose(rng, at)
+    return None if i is None else s.edit((i, i + 1, f"{s.text[i]}: {some_type(rng, s)}"))
+
+
+def wrap_statement(rng, s, pool):
+    i = choose(rng, [-1, -1, *s.groups("{")])
+    parts = s.parts(i)
+    if not parts:
+        return None
+    k = rng.randrange(len(parts))
+    a, b = parts[k][0], parts[min(len(parts) - 1, k + rng.choice([0, 0, 1, 2]))][1]
+    x, names = s.words(a, b), s.names()
+    v = s.text[choose(rng, names)] if names else "0"
+    return s.edit((a, b, choose(rng, [
+        f"if ({v}) {{ {x} }}", f"if ({v}) {{ {x} }} else {{ {x} }}", f"while ({v}) {{ {x} }}", f"for (;;) {{ {x} break; }}",
+        f"try {{ {x} }} catch (e) {{ {v}; }}", f"try {{ {v}; }} finally {{ {x} }}", f"switch ({v}) {{ case {v}: {x} default: }}",
+        f"do {{ {x} }} while ({v})", f"{{ {x} }}", f"function w1() {{ {x} }}", f"namespace N1 {{ {x} }}", f"L: {{ {x} break L; }}",
+        f"class W1 {{ static {{ {x} }} }}", f"for (const {v} of [{v}]) {{ {x} }}", f"const w2 = () => {{ {x} }};",
+        f"async function* w3() {{ {x} }}", f"if (typeof {v} === \"string\") {{ {x} }}", f"for (const k in {v}) {{ {x} }}",
+        f"class W4<T> {{ m(this: T) {{ {x} }} }}", f"declare namespace N2 {{ {x} }}", f"declare module \"m\" {{ {x} }}",
+        f"declare global {{ {x} }}", f"if (!{v}) throw 0; {x}", f"switch (true) {{ case !{v}: break; default: {x} }}"])))
+
+
+def add_uses(rng, s, pool):
+    """Statements that use the declared types and values with each other."""
+    types, values = [], []
+    for _, _, word, name, i, count in s.declared():
+        if word in ("class", "interface", "type", "enum"):
+            types.append(name + (f"<{', '.join(some_type(rng, s) for _ in range(count))}>" if count else ""))
+        if word in ("const", "let", "var", "function", "class", "enum", "namespace"):
+            values.append(name)
+    if not types:
+        types = [some_type(rng, s) for _ in range(3)]
+    values = values or ["undefined"]
+    out = []
+    for n in range(rng.choice([1, 1, 2, 3, 5])):
+        q = f"{rng.randrange(1000)}"
+        t, u, v, w = choose(rng, types), choose(rng, types), choose(rng, values), choose(rng, values)
+        if rng.random() < 0.2:
+            u = wrapped(rng, t, u)
+        names = [s.text[k] for k in s.names()]
+        m = choose(rng, names) if names else "a"
+        out.append(choose(rng, [
+            f"declare let p{q}: {t}; declare let q{q}: {u}; p{q} = q{q}; q{q} = p{q};",
+            f"declare let p{q}: {t}; {v} = p{q}; p{q} = {v}; p{q}.{m}; p{q}[\"{m}\"];",
+            f"const p{q} = {v}; let q{q}: typeof {v} = {w}; p{q}.{m} = {w}.{m};",
+            f"function p{q}<K extends keyof ({t})>(t: {t}, k: K): {u} {{ return t[k]; }} p{q}({v}, \"{m}\");",
+            f"function p{q}<X extends {t}>(x: X) {{ const y: {u} = x; return {{ ...x, y }}; }} const q{q} = p{q}({v});",
+            f"type P{q} = {{ [K in keyof ({t})]: ({t})[K] extends {u} ? K : never }}[keyof ({t})]; const p{q}: P{q} = 0;",
+            f"type P{q}<X> = X extends {t} ? {u} : X extends {u} ? [X] : never; let p{q}: P{q}<{t} | {u}> = {v};",
+            f"const p{q} = [{v}, {w}]; const q{q} = {{ a: {v}, b: {w}, ...{v} }}; q{q}.a = {w}; p{q}[0] = {w};",
+            f"declare const p{q}: (x: {t}) => {u}; const q{q}: (x: {u}) => {t} = p{q}; p{q}({v}); q{q}({w});",
+            f"class P{q} extends {v} {{ {m} = {w}; }} const p{q}: {t} = new P{q}();",
+            f"class P{q} implements {t} {{ {m}: {u}; }} interface Q{q} extends {t}, {u} {{ {m}: {u} }}",
+            f"const p{q} = {v}({w}); const q{q} = new {v}({w}); {v}`${{{w}}}`; {v}?.({w});",
+            f"for (const x of {v}) {{ const y: {t} = x; }} for (const [x, y = {w}] of {v}) x;",
+            f"if ({v}) {{ {v}.{m}; }} else {{ const x: never = {v}; }} {v}?.{m}; {v} ?? {w};",
+            f"declare let p{q}: {t} | {u}; if (\"{m}\" in p{q}) {{ p{q}; const x: {t} = p{q}; }} else {{ const x: {u} = p{q}; }}",
+            f"declare let p{q}: {t} | {u}; switch (p{q}) {{ case {v}: p{q} = {w}; break; default: const x: {u} = p{q}; }}",
+            f"const {{ {m}: p{q}, ...q{q} }} = {v}; const x{q}: {t} = q{q};",
+            f"let p{q} = {v} as {u}; let q{q} = <{t}>{w}; {v} satisfies {t}; p{q} === q{q};",
+            f"type P{q} = Parameters<typeof {v}>; type Q{q} = ReturnType<typeof {w}>; let p{q}: P{q}[0] = {v}, q{q}: Q{q} = {w};",
+            f"async function p{q}() {{ const x = await {v}; const y: {t} = x; for await (const z of {w}) z; return x; }}",
+            f"function* p{q}() {{ const x: {t} = yield {v}; return yield* {w}; }} const q{q}: Iterable<{u}> = p{q}();",
+            f"declare let p{q}: {t}; p{q} instanceof {v} && p{q}; typeof p{q} === \"object\" && p{q}; p{q} = {{}}; p{q} = [];",
+            f"function p{q}(x: {t}): asserts x is {t} & {u}; function p{q}(x: any) {{}} let q{q}: {t} = {v}; p{q}(q{q}); q{q};",
+            f"declare function p{q}<X, Y extends X[]>(f: (x: X, ...r: Y) => {t}, x: X): [X, Y]; const q{q} = p{q}({v}, {w});",
+            f"declare function p{q}<X>(x: X, y: NoInfer<X>, f: (x: X) => X): X; p{q}({v}, {w}, x => x); p{q}({v}, {v}, x => {w});",
+            f"enum E{q} {{ a, b = {v}, c = \"{m}\" }} const p{q}: E{q} = {w}; const q{q}: {t} = E{q}.a;",
+            f"const p{q}: {t} = {{ {m}: {v}, get a() {{ return {w}; }}, b() {{ return this; }} }};",
+            f"export const p{q} = {v}, q{q} = {{ {m}: {w} }}; export function r{q}(x: {t}) {{ return x; }}",
+            f"export default class {{ {m}: {t} = {v}; private y{q}!: {u}; }}", f"export default {v};", f"export {{ {v} as p{q} }};",
+            f"declare let p{q}: {t}; const {{ ...q{q} }} = p{q}; export {{ q{q} }};",
+            f"namespace {v} {{ export const x{q}: {t} = {w}; }} interface {t.split('<')[0]} {{ x{q}: {u} }}"]))
+    return s.edit() + "\n" + "\n".join(out) + "\n"
+
+
+def cross(rng, s, pool):
+    """Statements or members of another case in a place of this one."""
+    o = pool.source(rng)
+    mine = [-1, *s.groups("{")]
+    i, k = choose(rng, mine), choose(rng, [-1, *o.groups("{")])
+    from_, to = o.parts(k), s.parts(i)
+    if not from_ or not to:
+        return None
+    n = rng.randrange(len(from_))
+    text = o.words(from_[n][0], from_[min(len(from_) - 1, n + rng.choice([0, 0, 1, 2]))][1])
+    at = choose(rng, to)[0]
+    return s.edit((at, at, text + "\n"))
+
+
+def garbage(rng, s, pool):
+    """Raw token changes. Most of them give a syntax error."""
+    if len(s) < 3:
+        return None
+    i, j = rng.randrange(len(s)), rng.randrange(len(s))
+    k = rng.randrange(8)
+    if k == 0:
+        return s.edit((i, i + 1, ""))
+    if k == 1:
+        return s.edit((i, i, s.text[j]))
+    if k == 2:
+        return s.edit((i, i + 1, s.text[j]))
+    if k == 3:
+        return s.span(0, i)
+    if k == 4:
+        return s.edit((i, min(len(s), i + rng.randint(2, 6)), ""))
+    if k == 5:
+        text = s.text[i]
+        at = rng.randrange(len(text) + 1)
+        return s.edit((i, i + 1, text[:at] + choose(rng, list("\"'`/\\*{}()[]<>$#@!~\0 é") + ["\\u{41}", "/*", "${"]) + text[at:]))
+    if k == 6:
+        return s.edit((i, i, choose(rng, sorted(WORDS))))
+    return s.edit((i, i, choose(rng, ["{", "}", "(", ")", "[", "]", "<", ">", ";", ",", "=>", "=", ":", "?", "...", "@", "`"])))
+
+
+def deepen(rng, s, pool):
+    """A deep or a long form of a type or a value."""
+    n = rng.choice([5, 20, 60, 120])
+    if rng.random() < 0.5:
+        span = choose(rng, s.types())
+        t = span and s.words(*span)
+        return span and s.edit((*span, choose(rng, [
+            "(" * n + t + ")" * n, f"{t}" + "[]" * n, "[" * n + t + "]" * n, " | ".join(f"[{t}, {k}]" for k in range(n)),
+            "{ a: " * n + t + " }" * n, " & ".join(f"{{ a{k}: {t} }}" for k in range(n)), "(() => " * n + t + ")" * n])))
+    names = s.names()
+    i = choose(rng, names)
+    if i is None:
+        return None
+    x = s.text[i]
+    return s.edit((i, i + 1, choose(rng, [
+        "(" * n + x + ")" * n, x + f".{x}" * n, x + "()" * n, " + ".join([x] * n), "[" * n + x + "]" * n,
+        "{ a: " * n + x + " }" * n, " ?? ".join([x] * n), f"{x} ? " * n + x + f" : {x}" * n, "(() => " * n + x + ")" * n])))
+
+
+CHANGES = [(change_name, 14), (change_literal, 6), (change_word, 8), (change_type_word, 6), (delete, 12), (double, 7), (move, 7),
+           (change_modifier, 12), (wrap_value, 12), (wrap_type, 16), (swap_type, 10), (add_type_parameter, 8),
+           (make_recursive, 6), (change_heritage, 5), (change_annotation, 8), (wrap_statement, 7), (add_uses, 26), (cross, 5),
+           (garbage, 2), (deepen, 1)]
+
+
+DOC_TYPE = re.compile(r"@\w+\s*\{((?:[^{}\n]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})*)\}")
+
+
+def doc_type(rng, s):
+    text = s.edit()
+    found = [m[1] for m in DOC_TYPE.finditer(text) if m[1]]
+    classes = [d[3] for d in s.declared() if d[2] in ("class", "function", "const")]
+    t = choose(rng, found + classes + TYPE_WORDS + ['"a"', "{a: string}", "Object", "Array", "Function", "?", "*", "?number", "...string",
+                                                    "function(string): number", "Array.<string>", "Object.<string, number>", "string=", "!Object"])
+    return wrapped(rng, t, choose(rng, found + TYPE_WORDS)) if rng.random() < 0.3 else t
+
+
+def change_doc(rng, s, pool):
+    """Another type in a JSDoc tag."""
+    text = s.edit()
+    m = choose(rng, list(DOC_TYPE.finditer(text)))
+    return m and text[:m.start(1)] + doc_type(rng, s) + text[m.end(1):]
+
+
+def add_doc(rng, s, pool):
+    """A JSDoc comment before a statement, a member or a parameter."""
+    part = choose(rng, some_parts(rng, s, "{(")[1])
+    if not part:
+        return None
+    t, u = doc_type(rng, s), doc_type(rng, s)
+    names = [s.text[i] for i in s.names() if part[0] <= i < part[1]] or ["x"]
+    x, y = choose(rng, names), choose(rng, names)
+    tags = [f"@type {{{t}}}", f"@param {{{t}}} {x}", f"@param {{{t}}} [{x}]", f"@param {{{t}}} {x}\n * @returns {{{u}}}", f"@returns {{{t}}}",
+            f"@template T\n * @param {{T}} {x}\n * @returns {{T}}", f"@template {{{t}}} T\n * @type {{T}}", f"@typedef {{{t}}} TD1", "@type {TD1}",
+            f"@typedef {{Object}} TD2\n * @property {{{t}}} {x}\n * @property {{{u}}} [{y}]", f"@callback CB\n * @param {{{t}}} {x}\n * @returns {{{u}}}",
+            "@type {CB}", f"@this {{{t}}}", f"@satisfies {{{t}}}", f"@enum {{{t}}}", f"@extends {{{t}}}", f"@implements {{{t}}}", "@private",
+            "@readonly", "@override", "@class", "@constructor", f"@overload\n * @param {{{t}}} {x}\n * @returns {{{u}}}\n */\n/**\n * @param {{any}} {x}",
+            f"@import {{ {x} }} from \"./{x}\"", f"@type {{import(\"./{x}\").{y}}}", "@deprecated", f"@param {{Object}} {x}\n * @param {{{t}}} {x}.{y}",
+            f"@type {{typeof {x}}}", f"@const {{{t}}}", f"@augments {{{t}}}", f"@template T,U\n * @typedef {{{{a: T, b: U}}}} TD3", f"@type {{TD3<{t}, {u}>}}"]
+    return s.edit((part[0], part[0], "\n/** " + "\n * ".join(rng.sample(tags, rng.choice([1, 1, 2]))) + " */\n"))
+
+
+def add_js_uses(rng, s, pool):
+    names = sorted({s.text[i] for i in s.names()}) or ["a"]
+    values = [d[3] for d in s.declared()] or names
+    out = []
+    for _ in range(rng.choice([1, 2, 3])):
+        q, v, w, m = rng.randrange(1000), choose(rng, values), choose(rng, values), choose(rng, names)
+        out.append(choose(rng, [
+            f"module.exports.{m} = {v};", f"exports.{m} = {v};", f"module.exports = {v};", f"module.exports = {{ {v}, {m}: {w} }};",
+            f"{v}.prototype.{m} = function (x) {{ this.{m} = x; return this.a; }};", f"{v}.{m} = {w};", f"{v}.{m} = {v}.{m} || {{}};",
+            f"{v}.prototype = {{ {m}() {{ return this; }}, a: {w} }};", f"Object.defineProperty({v}, \"{m}\", {{ value: {w}, writable: false }});",
+            f"Object.defineProperty(exports, \"{m}\", {{ get() {{ return {v}; }} }});", f"const p{q} = new {v}({w}); p{q}.{m} = 1; p{q}.{m}();",
+            f"const {{ {m}: p{q} }} = require(\"./{v}\");", f"var p{q} = {v}; p{q} = {w}; p{q}.{m};", f"{v}[\"{m}\"] = {w}; {v}[{m}];",
+            f"function P{q}(x) {{ this.{m} = x; this.b = {v}; }} P{q}.prototype.c = {w}; new P{q}(1).{m};",
+            f"class P{q} extends {v} {{ constructor() {{ super(); this.{m} = {w}; }} {m} = 1 }}", f"{v}({w}); {v}(); new {v}();",
+            f"/** @type {{{doc_type(rng, s)}}} */ const p{q} = {v};", f"const p{q} = /** @type {{{doc_type(rng, s)}}} */ ({v});",
+            f"/** @param {{{doc_type(rng, s)}}} x */ function p{q}(x) {{ return x; }} p{q}({v});", f"export {{ {v} as p{q} }};", f"export default {v};",
+            f"var {v} = {v} || {{}}; {v}.{m} = {{}}; {v}.{m}.a = {w};", f"(function (x) {{ x.{m} = {v}; }})({w});", f"let p{q} = null; p{q} = {v}; let q{q} = []; q{q}.push({w}); q{q};"]))
+    return s.edit() + "\n" + "\n".join(out) + "\n"
+
+
+JS_CHANGES = [(change_name, 14), (change_literal, 5), (change_word, 6), (delete, 12), (double, 6), (move, 7), (change_doc, 22), (add_doc, 18),
+              (add_js_uses, 18), (wrap_statement, 3), (wrap_value, 5), (cross, 1), (garbage, 1)]
+
+
+def weighted(rng, table):
+    return rng.choices([x for x, _ in table], [w for _, w in table])[0]
+
+
+def change(rng, text, pool, times=None, table=CHANGES):
+    """The text after some random changes."""
+    if times is None:
+        times = rng.choice([0, 1, 1, 1, 2, 2, 3, 4, 6])
+    done = []
+    for _ in range(times * 3):
+        if len(done) == times:
+            break
+        f = weighted(rng, table)
+        new = f(rng, Source(text), pool)
+        if new and new != text and len(new) < 60_000:
+            text = new
+            done.append(f)
+    return text
+
+
+def split_modules(rng, text, stem, ext):
+    """The statements of a case in two or three modules that import each other."""
+    s = Source(text)
+    parts, declared = s.parts(), {d[0]: d for d in s.declared()}
+    if len(declared) < 2:
+        return {stem + ext: text}
+    count = rng.choice([2, 2, 3])
+    bodies, names = [[] for _ in range(count)], [{} for _ in range(count)]
+    for a, b in parts:
+        k, d = rng.randrange(count), declared.get(a)
+        body = s.span(a, b)
+        if d and d[2] not in ("module",) and "declare global" not in body[:40]:
+            old = next((m for m in range(count) if d[3] in names[m]), None)  # overloads and merges stay together
+            k = k if old is None else old
+            names[k][d[3]] = d[2]
+            if s.text[a] not in ("export", "default"):
+                body = s.lead[a] + "export " + s.words(a, b)
+        elif s.text[a] == "import":
+            for m in range(count):
+                bodies[m].append(body)
+            continue
+        elif d is None and s.text[a] in ("export",):
+            k = 0
+        bodies[k].append(body)
+    out = {}
+    for k in range(count):
+        head = []
+        for m in range(count):
+            use = [n for n in names[m] if n not in names[k] and re.search(rf"\b{re.escape(n)}\b", "".join(bodies[k]))]
+            if m == k or not use and rng.random() < 0.7:
+                continue
+            word = "import type" if use and all(names[m][n] in ("type", "interface") for n in use) and rng.random() < 0.5 else "import"
+            spec = f'"./{posixpath.basename(stem)}_{m}{choose(rng, ["", ".js"]) if ext != ".mts" else ".mjs"}"'
+            head.append(f"{word} {{ {', '.join(use)} }} from {spec};" if use else f"export * from {spec};")
+        rng.shuffle(head)
+        out[f"{stem}_{k}{ext}"] = "\n".join(head) + "\n" + "".join(bodies[k]) + "\nexport {};\n"
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Random code. In a template «t» is a type, «e» a value and so on (the methods of Gen). «t:K» is a type that can use the
+# type parameter K, and «1» is the first filled part again.
+
+TYPE_FORMS = """
+(«t» | «t»)
+(«t» | «t» | «t»)
+(«t» & «t»)
+(«t»)[]
+readonly («t»)[]
+[«t», «t»]
+[«t», ...(«t»)[]]
+[...(«t»)[], «t»]
+[x: «t», y?: «t»]
+readonly [«t», «t»]
+{ «m»; «m» }
+{ «m»; «m»; «m» }
+{ kind: «s»; «m» } | { kind: «s»; «m» }
+{ readonly «k»: «t»; «k»?: «t» }
+{ [K in «keys»]: «t:K» }
+{ [K in «keys»]?: K }
+{ [K in keyof («t»)]: («1»)[K] }
+{ [K in keyof («t»)]?: («1»)[K] }
+{ -readonly [K in keyof («t»)]-?: («1»)[K] | «t:K» }
+{ [K in keyof («t») as K extends string ? `${K}x` : never]: («1»)[K] }
+{ [K in keyof («t») as («1»)[K] extends «t» ? K : never]: K }
+{ [K in keyof («t»)]: («1»)[K] extends (infer X)[] ? «t:X» : «t:K» }
+((«t») extends («t») ? «t» : «t»)
+((«p») extends («t») ? «t» : «t»)
+((«p») extends («t») ? «p» : never)
+((«t») extends infer X ? «t:X» : never)
+((«t») extends (infer X)[] ? «t:X» : «t»)
+((«t») extends { a: infer X; b: infer X } ? X : «t»)
+((«t») extends [infer X, ...infer Y] ? [«t:X,Y», X] : [])
+((«t») extends (x: infer X) => infer Y ? [X, Y] : «t»)
+((«t») extends { «k»: infer X extends «t» } ? «t:X» : never)
+((«t») extends `${infer X}${infer Y}` ? [X, Y] : never)
+((«t») extends Promise<infer X> ? X : «t»)
+keyof («t»)
+(«t»)[keyof («1»)]
+(«t»)["a"]
+(«t»)[number]
+(() => «t»)
+((x: «t») => «t»)
+((x: «t», y?: «t») => «t»)
+((...x: («t»)[]) => «t»)
+(<X>(x: X) => «t:X»)
+(<X extends «t»>(x: X, y: «t:X») => «t:X»)
+(new (x: «t») => «t»)
+(abstract new () => «t»)
+((x: unknown) => x is «t»)
+`${«s»}-${«ks»}`
+`${«t» & string}`
+Partial<«t»>
+Required<«t»>
+Readonly<«t»>
+Record<«keys», «t»>
+Pick<«t», keyof («1») & «keys»>
+Omit<«t», «keys»>
+Exclude<«t», «t»>
+Extract<«t», «t»>
+NonNullable<«t»>
+ReturnType<(x: «t») => «t»>
+Promise<«t»>
+Awaited<«t»>
+Map<«t», «t»>
+Set<«t»>
+Array<«t»>
+Iterable<«t»>
+Generator<«t», «t», «t»>
+NoInfer<«t»>
+typeof «v»
+typeof «v».«k»
+{ [k: string]: «t» }
+{ [k: string]: «t»; a: «t» }
+{ [k: number]: «t»; length: number }
+{ [k: `a${string}`]: «t» }
+{ («k»: «t»): «t»; «m» }
+{ get «k»(): «t»; set «k»(x: «1») }
+{ «k»(this: «t», x: «t»): «t» }
+Capitalize<«ks»>
+""".strip().split("\n")
+MEMBER_FORMS = """
+«k»: «t»
+«k»: «t»
+«k»: «t»
+«k»?: «t»
+readonly «k»: «t»
+«k»(x: «t»): «t»
+«k»(x: «t», y?: «t»): «t»
+«k»<X>(x: X): «t:X»
+«k»<X extends «t»>(x: X): «t:X»
+«k»?(): «t»
+[k: string]: «t»
+[k: number]: «t»
+[Symbol.iterator](): Iterator<«t»>
+(x: «t»): «t»
+new (x: «t»): «t»
+get «k»(): «t»
+""".strip().split("\n")
+VALUE_FORMS = """
+{ «k»: «e», «k»: «e» }
+{ kind: «s», «k»: «e» }
+{ ...«e», «k»: «e» }
+{ «k»: «e», get «k»() { return «e»; } }
+{ «k»(x) { return x; }, «k»: «e» }
+{ «k»: x => «e», «k»: (x) => x.«k» }
+{ [«s»]: «e», ["x" + «e»]: «e» }
+[«e», «e»]
+[«e», ...«e»]
+[...«e», «e»]
+(x => «e»)
+(x => x.«k»)
+((x, y) => [y, x])
+((x: «t») => «e»)
+((x: «t»): «t» => «e»)
+(<X,>(x: X) => «e»)
+(<X extends «t»>(x: X, y: X[]) => [x, y] as const)
+(function (this: «t», x: «t») { return this; })
+(async (x: «t») => «e»)
+(function* () { const x: «t» = yield «e»; return «e»; })
+«v»(«e»)
+«v»(«e», «e»)
+«v»<«t»>(«e»)
+«v»(x => x, «e»)
+«v»(«e», x => «e»)
+new «c»(«e»)
+new «c»<«t»>()
+«e».«k»
+«e»?.«k»
+«e»[«ks»]
+«e»?.[«s»]
+(«e» as «t»)
+(«e» satisfies «t»)
+(«e» as const)
+«v»!
+(«e» ? «e» : «e»)
+(«e» ?? «e»)
+(«e» || «e»)
+(«e» && «e»)
+(«e» === «e»)
+(typeof «v» === "string" ? «v» : «e»)
+(«v» instanceof «c» ? «v» : «e»)
+(«s» in «v» ? «v» : «e»)
+`a${«e»}`
+(«e», «e»)
+!«e»
+«e».map(x => «e»)
+«e».filter(x => typeof x === "string")
+Object.assign(«e», «e»)
+Promise.all([«e», «e»])
+""".strip().split("\n")
+LEAF_VALUES = """0 1 "a" "b" "x" true false null undefined [] {} 1n Symbol() /a/ (()=>{}) ({}as(any)) (null!)""".split()
+BODY_FORMS = """
+if (typeof x === "string") { «u» } else { «u» }
+if (typeof x === "object" && x) { «u» }
+if ("«k»" in x) { «u» } else { «u» }
+if (x.«k» === «s») { «u» } else { «u» }
+if (x.kind === «s») { «u» }
+if (x instanceof «c») { «u» }
+if (Array.isArray(x)) { «u» } else { «u» }
+if (x) { «u» } else { «u» }
+if (!x || x === «s») return «r»;
+if (x == null) { x = «e»; }
+switch (x.kind) { case «s»: «u» break; case «s»: «u» default: «u» }
+switch (typeof x) { case "string": «u» break; case "function": «u» break; default: «u» }
+switch (x) { case «s»: case 1: «u» break; case null: return «r»; }
+switch (true) { case typeof x === "number": «u» break; case x === «s»: «u» }
+while (x) { «u» x = y; }
+for (const k in x) { const z = x[k]; }
+for (const z of x) { y = z; if (z) continue; else break; }
+for (let i = 0; i < 3; i++) { y = x; x = «e»; }
+do { «u» if (y) break; } while (x);
+try { «u» x = «e»; } catch (e) { y = e; } finally { «u» }
+L: for (;;) { if (y) continue L; «u» break L; }
+const { «k»: z, ...rest } = x; y = rest; y = z;
+const { «k»: z = «e» } = x; y = z;
+const [z, ...rest] = x; y = rest;
+const f = () => { «u» }; f();
+const z = x; const isA = typeof z === "string"; if (isA) { const w: string = z; }
+x = y; «u»
+y = x satisfies «t»;
+[x, y] = [y, x];
+return «r»;
+const z: «t» = x; y = z;
+function g(z: typeof x) { return z; } y = g(x);
+""".strip().split("\n")
+USE_FORMS = """
+y = x;
+x = y;
+const u: «t» = x;
+const u: never = x;
+const u = x; y = u;
+x.«k»;
+x?.«k»;
+x.«k» = y;
+x();
+x(y);
+return x;
+y = [x];
+y = { ...x, «k»: x };
+y = x as «t»;
+x = «e»;
+({ «k»: y } = x);
+y ??= x;
+""".strip().split("\n")
+STATEMENTS = """
+6 type «T» = «t»;
+5 type «T»<A> = «t:A»;
+4 type «T»<A extends «t», B = A> = «t:A,B»;
+2 type «T»<A> = A extends «t» ? «t:A» : A extends [infer X, ...infer Y] ? [«t:X», ...«T1»<Y>] : «t:A»;
+2 type «T»<A> = { [K in keyof A]: A[K] extends object ? «T1»<A[K]> : «t:A,K» };
+2 type «T» = «t» | «T1»[] | { [k: string]: «T1» };
+5 interface «T» { «m»; «m»; «m» }
+4 interface «T»<A> { «m:A»; «m:A»; «m» }
+3 interface «T»<A extends «t»> extends «h» { «m:A»; «m» }
+2 interface «T»<in out A, B> { «m:A»; «m:B» }
+2 interface «T» extends «h», «h» { «m» }
+2 interface «T» { next: «T1» | null; «m»; self(): this }
+4 class «C»<A> { «k»: «t:A» = «e»; constructor(readonly x: «t:A», private y?: «t») {} «k»(z: A): «t:A» { return «e»; } }
+3 class «C» extends «c» { «k» = «e»; static «k»: «t» = «e»; #p = «e»; get «k»() { return this.#p; } }
+3 class «C»<A extends «t» = «t»> extends «c»<A> implements «h» { «k»: «t:A»; «k»<X>(x: X): X { return x; } }
+2 abstract class «C» { abstract «k»: «t»; protected «k»(): this { return this; } static make(): «t» { return «e»; } }
+1 class «C» { static { «v»; } accessor «k»: «t» = «e»; declare «k»: «t»; }
+2 enum «E» { a, b = 3, c = "x", d = a }
+1 const enum «E» { a = 1, b = a << 2, c = "y" }
+5 function «f»(x: «t», y?: «t») { «b» «b» return «r»; }
+5 function «f»<A>(x: A, y: «t:A»): «t:A» { «b» return «r»; }
+4 function «f»<A extends «t»>(x: A, y: any) { «b» «b» return x; }
+3 function «f»<A, K extends keyof A>(x: A, k: K, y: A[K]) { «b» return x[k]; }
+3 declare function «f»<A>(f: (x: A) => «t:A», x: A): «t:A»;
+3 declare function «f»<A, B>(x: «t:A», f: (x: A) => B): «t:A,B»;
+2 declare function «f»<A extends «t», B extends A[]>(...x: B): «t:A,B»;
+2 declare function «f»<const A extends readonly unknown[]>(x: A, y?: A[number]): A;
+2 declare function «f»(x: «t»): «t»; declare function «f»<A>(x: «t:A», y: A): «t:A»; declare function «f»(...x: any[]): «t»;
+2 function «f»(x: «t»): x is «t» { return true; }
+2 function «f»(x: unknown): asserts x is «t» {}
+2 async function «f»(x: «t», y: any) { «b» const z = await x; return z; }
+2 function* «f»(x: «t», y: any) { «b» const z = yield x; yield* [«e»]; return z; }
+7 const «n» = «e»;
+6 const «n»: «t» = «e»;
+5 let «n»: «t»;
+3 declare const «n»: «t»;
+2 const «n» = «e» as const;
+3 const { «k»: «n», ...«n» } = «e»;
+2 const [«n» = «e», «n»] = «e»;
+4 let «n» = «v»(«e»);
+2 const «n» = {} as «t»;
+4 «v» = «e»;
+4 «v» = «v»;
+3 «v».«k» = «e»;
+2 «v».«k»;
+2 «v»(«e», «e»);
+2 for (const x of «v») { let y: any = x; «b» }
+2 { let x: «t» = «e»; let y: any; «b» «b» }
+2 { let x = «v», y = «e»; «b» «b» «b» }
+1 namespace «N» { export type T = «t»; export const a: T = «e»; export namespace M { export interface I { «m» } } }
+1 «e» satisfies «t»;
+""".strip().split("\n")
+STATEMENTS = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in STATEMENTS]
+KEYS = ["a", "a", "b", "b", "c", "d", "kind", "x"]
+STRINGS = ['"a"', '"a"', '"b"', '"c"', '"x"', '"ab"']
+
+
+class Gen:
+    """Random code in which the names exist and many types fit, so that the checker has much to do."""
+
+    def __init__(self, rng):
+        self.rng, self.n = rng, 0
+        self.types, self.values, self.classes, self.arity = [], [], [], {}
+
+    def fill(self, template, d, scope=()):
+        done = []
+
+        def part(m):
+            what, _, more = m[1].partition(":")
+            if what == "1":
+                return done[0]
+            if what == "T1":
+                return self.types[-1]
+            text = getattr(self, "g_" + what)(d - 1, (*scope, *more.split(",")) if more else scope)
+            done.append(text)
+            return text
+        return re.sub(r"«([\w:,]+)»", part, template)
+
+    # Types
+
+    def g_t(self, d, scope):
+        if d > 0 and self.rng.random() < 0.72:
+            return self.fill(choose(self.rng, TYPE_FORMS), d, scope)
+        r = self.rng.random()
+        if scope and r < 0.4:
+            return choose(self.rng, scope)
+        if self.types and r < 0.75 and d > -2:
+            return self.named(choose(self.rng, self.types), d, scope)
+        return choose(self.rng, TYPE_WORDS[:11] + STRINGS + ["0", "1", "true", "1n", "object", "{}", "string", "number"])
+
+    def named(self, name, d, scope):
+        n = self.arity[name]
+        return name + (f"<{', '.join(self.g_t(d - 1, scope) for _ in range(n))}>" if n else "")
+
+    def g_p(self, d, scope):
+        return choose(self.rng, scope) if scope else self.g_t(d, scope)
+
+    def g_m(self, d, scope):
+        return self.fill(choose(self.rng, MEMBER_FORMS), d + 1, scope)
+
+    def g_h(self, d, scope):  # what a class or an interface can extend
+        return self.named(choose(self.rng, self.types), 1, scope) if self.types else "Object"
+
+    def g_k(self, d, scope):
+        return choose(self.rng, KEYS)
+
+    def g_s(self, d, scope):
+        return choose(self.rng, STRINGS)
+
+    def g_ks(self, d, scope):
+        return " | ".join(self.rng.sample(STRINGS[1:], self.rng.choice([1, 1, 2, 3])))
+
+    g_keys = g_ks
+
+    # Values
+
+    def g_e(self, d, scope):
+        if d > 0 and self.rng.random() < 0.65:
+            return self.fill(choose(self.rng, VALUE_FORMS), d, scope)
+        if self.values and self.rng.random() < 0.6:
+            return choose(self.rng, self.values)
+        return choose(self.rng, LEAF_VALUES)
+
+    def g_v(self, d, scope):
+        return choose(self.rng, self.values) or "undefined"
+
+    def g_c(self, d, scope):
+        return choose(self.rng, self.classes) or "Object"
+
+    def g_b(self, d, scope):
+        return self.fill(choose(self.rng, BODY_FORMS), 2, scope)
+
+    def g_u(self, d, scope):
+        return self.fill(choose(self.rng, USE_FORMS), 2, scope)
+
+    def g_r(self, d, scope):
+        return choose(self.rng, ["x", "y", "[x, y]", "{ a: x, b: y }", self.g_e(1, scope)])
+
+    # New names
+
+    def new(self, prefix, *lists):
+        self.n += 1
+        name = f"{prefix}{self.n}"
+        for x in lists:
+            x.append(name)
+        self.arity[name] = 0
+        return name
+
+    def g_T(self, d, scope):
+        return self.new("T", self.types)
+
+    def g_C(self, d, scope):
+        return self.new("C", self.types, self.values, self.classes)
+
+    def g_E(self, d, scope):
+        return self.new("E", self.types, self.values)
+
+    def g_N(self, d, scope):
+        return self.new("N", self.values)
+
+    def g_f(self, d, scope):
+        return self.new("f", self.values)
+
+    g_n = lambda self, d, scope: self.new("v", self.values)
+
+    def statement(self):
+        s = weighted(self.rng, STATEMENTS)
+        m = re.search(r"«[TC]»<([^>]*)>", s)
+        old, before = self.n, list(self.types)
+        first = [None]
+        if m:  # the arity must be known inside of the declaration
+            count = len(re.findall(r"\b[AB]\b(?! = A)", m[1])) if "=" not in m[1] else 1
+            real = self.new
+            def new(prefix, *lists):
+                name = real(prefix, *lists)
+                if first[0] is None and prefix in "TC":
+                    first[0] = name
+                    self.arity[name] = count
+                return name
+            self.new = new
+        try:
+            scope = tuple(re.findall(r"\b[AB]\b", m[1])) if m else tuple(re.findall(r"«f»<(?:const )?(A)\b", s)[:1])
+            return self.fill(s, self.rng.choice([2, 3, 3, 4]), scope if self.rng.random() < 0.9 else ())
+        finally:
+            if m:
+                del self.new
+
+    def module(self, count):
+        out = []
+        for _ in range(count):
+            s = self.statement()
+            if self.rng.random() < 0.5 and not s.startswith(("{", "for", "v", "f")) and " satisfies" not in s[:9]:
+                s = "export " + s.replace("; declare function", "; export declare function")
+            out.append(s)
+        return "\n".join(out) + "\nexport {};\n"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Random projects: files in some directories, packages with exports and imports, links, and options for them.
+
+CONDITIONS = ["types", "import", "require", "node", "default", "types", "import", "require", "default", "custom",
+              "types@>=5", "types@<4", "module-sync", "browser"]
+CODE_EXT = [".ts"] * 9 + [".tsx", ".mts", ".mts", ".cts", ".cts", ".d.ts", ".d.ts", ".d.mts", ".d.cts", ".js", ".js", ".mjs", ".cjs"]
+OUT_EXT = {".ts": ".js", ".tsx": ".js", ".mts": ".mjs", ".cts": ".cjs", ".d.ts": ".js", ".d.mts": ".mjs", ".d.cts": ".cjs", ".jsx": ".js"}
+
+
+def split_ext(name):
+    m = re.search(r"(?:\.d)?\.[cm]?[jt]sx?$|\.json$", name)
+    return (name[:m.start()], m[0]) if m else (name, "")
+
+
+class Project:
+    def __init__(self, rng):
+        self.rng, self.files, self.links, self.packages, self.names = rng, {}, {}, {}, {}
+        self.count = 0
+        dirs = ["", "src", "src", "src/a", "lib", "src/a/b"]
+        homes = rng.sample(["node_modules/p", "node_modules/q", "node_modules/@s/r", "node_modules/p/node_modules/q", "packages/w",
+                            "packages/v", "node_modules/@types/u", "node_modules/@types/q", "src/node_modules/p", "types/amb"],
+                           rng.choice([0, 1, 2, 2, 3, 4]))
+        paths = []
+        for _ in range(rng.randint(2, 8)):
+            paths.append(posixpath.join(choose(rng, dirs), choose(rng, ["m", "n", "index", "k", "util", "x.y", "Big"]) +
+                                        (str(rng.randrange(4)) if rng.random() < 0.5 else "") + choose(rng, CODE_EXT)))
+        for home in homes:
+            for _ in range(rng.randint(1, 4)):
+                name = choose(rng, ["index", "index", "main", "sub", "lib/deep", "features/one", "features/two", "dist/index"])
+                paths.append(f"{home}/{name}{choose(rng, CODE_EXT[9:] if 'node_modules' in home and rng.random() < 0.85 else CODE_EXT)}")
+        self.paths = sorted(set(paths))
+        for p in self.paths:  # the names that a file exports
+            self.names[p] = [(f"{choose(rng, 'abcdefg')}{k}", choose(rng, ["const", "const", "type", "interface", "class", "function",
+                                                                          "enum", "namespace"])) for k in range(rng.randint(0, 4))]
+        for home in homes:
+            self.package(home)
+            if home.startswith("packages/") and rng.random() < 0.8:
+                self.links[f"node_modules/{posixpath.basename(home)}"] = home
+        if rng.random() < 0.6:
+            pkg = {"name": "root", "type": choose(rng, ["module", "module", "commonjs"])}
+            if rng.random() < 0.4:
+                pkg["imports"] = {choose(rng, ["#x", "#a/*", "#x", "#lib/*.js", "#int"]): self.target(
+                    "", choose(rng, [p for p in self.paths if "node_modules" not in p] or self.paths)) for _ in range(rng.randint(1, 3))}
+            if rng.random() < 0.3:
+                pkg["exports"] = self.exports("")
+            self.files["package.json"] = json.dumps(pkg, indent=1)
+        if rng.random() < 0.2:
+            self.files["src/package.json"] = json.dumps({"type": choose(rng, ["module", "commonjs"])})
+        for p in self.paths:
+            self.files[p] = self.content(p)
+        for name, text in (("src/data.json", '{ "a": 1, "b": { "c": "x" }, "l": [1, "2", null] }'), ("src/style.css", "a {}"),
+                           ("src/style.d.css.ts", "declare const s: { a: string }; export default s;"), ("data.json", "[1, 2]")):
+            if rng.random() < 0.25:
+                self.files[name] = text
+
+    # package.json
+
+    def inside(self, home):
+        return [p for p in self.paths if p.startswith(home + "/")] if home else [p for p in self.paths if "node_modules" not in p]
+
+    def target(self, home, path=None):
+        """A path in a package.json for a file of the package: the source, its output, or a wrong one."""
+        rng = self.rng
+        path = path or choose(rng, self.inside(home)) or "none.ts"
+        stem, ext = split_ext(posixpath.relpath(path, home or "."))
+        return "./" + stem + choose(rng, [ext, OUT_EXT.get(ext, ext), OUT_EXT.get(ext, ext), ".js", ".d.ts", ""])
+
+    def conditional(self, home, d=2):
+        rng = self.rng
+        r = rng.random()
+        if d and r < 0.55:
+            return {c: self.conditional(home, d - 1) for c in rng.sample(CONDITIONS, rng.randint(1, 4))}
+        if r < 0.6:
+            return None
+        if r < 0.65:
+            return [self.conditional(home, 0), self.conditional(home, 0)]
+        return self.target(home)
+
+    def exports(self, home):
+        rng = self.rng
+        if rng.random() < 0.3:
+            return self.conditional(home)
+        out = {}
+        for key in rng.sample([".", ".", "./sub", "./*", "./*.js", "./features/*", "./features/*.js", "./lib/*", "./internal/*",
+                               "./package.json", "./index.js", "./"], rng.randint(1, 5)):
+            if "*" in key:
+                value = choose(rng, ["./*", "./*.js", "./*.d.ts", "./*.ts", "./dist/*.js", "./features/*.js", "./lib/*", None,
+                                     {"types": "./*.d.ts", "default": "./*.js"}, {"import": "./*.mjs", "require": "./*.cjs"}])
+            else:
+                value = "./package.json" if key == "./package.json" else self.conditional(home)
+            out[key] = value
+        return out
+
+    def package(self, home):
+        rng = self.rng
+        name = home.split("node_modules/")[-1].removeprefix("packages/").removeprefix("types/")
+        self.packages[home] = name
+        pkg = {"name": name, "version": choose(rng, ["1.0.0", "2.1.0-beta"])}
+        for key, share in (("main", .5), ("types", .5), ("typings", .1), ("module", .1)):
+            if rng.random() < share:
+                pkg[key] = self.target(home)
+        if rng.random() < 0.5:
+            pkg["type"] = choose(rng, ["module", "commonjs"])
+        if rng.random() < 0.6:
+            pkg["exports"] = self.exports(home)
+        if rng.random() < 0.2:
+            pkg["imports"] = {"#x": self.conditional(home), "#in/*": "./*"}
+        if rng.random() < 0.1:
+            pkg["typesVersions"] = {choose(rng, ["*", ">=5", "<4"]): {choose(rng, ["*", "sub", "lib/*"]): ["./*", self.target(home)]}}
+        if rng.random() < 0.93:
+            items = list(pkg.items())
+            rng.shuffle(items)
+            self.files[f"{home}/package.json"] = json.dumps(dict(items), indent=1)
+
+    # Contents
+
+    def specifier(self, at, to):
+        rng = self.rng
+        r = rng.random()
+        home = next((h for h in sorted(self.packages, key=len, reverse=True) if to.startswith(h + "/")), None)
+        if home and not at.startswith(home + "/") and r < 0.9:
+            name, rest = self.packages[home], posixpath.relpath(to, home)
+            stem, ext = split_ext(rest)
+            return choose(rng, [name, name, name, f"{name}/{stem}", f"{name}/{stem}{OUT_EXT.get(ext, ext)}", f"{name}/sub", f"{name}/{rest}",
+                                f"{name}/package.json", f"{name}/features/one", f"{name}/features/one.js", f"{name}/{stem.split('/')[0]}"])
+        if r > 0.93:
+            return choose(rng, ["#x", "#a/m", "#lib/n.js", "fs", "node:path", "amb", "missing", "./missing.js", "./data.json", "./style.css",
+                                "../src/data.json", ".", "..", "./", "/src/m.ts", "", "@s", "u", "wild/x", "./" + posixpath.basename(at)])
+        rel = posixpath.relpath(to, posixpath.dirname(at) or ".")
+        rel = rel if rel.startswith("..") else "./" + rel
+        stem, ext = split_ext(rel)
+        forms = [stem, stem, stem + OUT_EXT.get(ext, ext), stem + OUT_EXT.get(ext, ext), stem + OUT_EXT.get(ext, ext), stem + ext, stem + ".js"]
+        if posixpath.basename(stem) == "index":
+            forms += [posixpath.dirname(stem) or ".", posixpath.dirname(stem) + "/"]
+        text = choose(rng, forms)
+        return text.replace("Big", "big") if rng.random() < 0.05 else text
+
+    def imports(self, at, js):
+        """An import form of another file, and the statements that use it."""
+        rng = self.rng
+        to = choose(rng, self.paths)
+        self.count += 1
+        q, spec, names = self.count, self.specifier(at, to), self.names[to]
+        name, kind = choose(rng, names) or ("none", "const")
+        a = f"i{q}"
+        use = [f"export const u{q} = {a};", f"export const u{q} = {a}.{name};", f"let u{q} = {a}; u{q} = 1;", f"{a}.none;", f"{a}();", f"new {a}();"]
+        if not js:
+            use += [f"export type U{q} = {a};", f"export type U{q} = typeof {a};", f"export let u{q}: {a};", f"export let u{q}: {a}.{name};",
+                    f"export class K{q} extends {a} {{}}", f"export interface J{q} extends {a} {{ z: 1 }}", f"export default {a};"]
+        forms = [f"import {{ {name} as {a} }} from \"{spec}\";"] * 6 + [
+            f"import {a} from \"{spec}\";", f"import {a} from \"{spec}\";", f"import * as {a} from \"{spec}\";", f"import * as {a} from \"{spec}\";",
+            f"import \"{spec}\"; const {a} = 0;", f"export {{ {name} as {a} }} from \"{spec}\";", f"export * from \"{spec}\"; const {a} = 1;",
+            f"export * as {a} from \"{spec}\";", f"const {a} = await import(\"{spec}\");", f"const {a} = import(\"{spec}\");",
+            f"export {{ default }} from \"{spec}\"; const {a} = 2;", f"export {{ default as {a} }} from \"{spec}\";",
+            f"import {a} from \"{spec}\" with {{ type: \"json\" }};"]
+        if js:
+            forms += [f"const {a} = require(\"{spec}\");", f"const {{ {name}: {a} }} = require(\"{spec}\");", f"const {a} = require(\"{spec}\").{name};",
+                      f"/** @type {{import(\"{spec}\").{name}}} */ let {a};", f"/** @import {{ {name} as {a} }} from \"{spec}\" */",
+                      f"/** @typedef {{import(\"{spec}\")}} {a} */", f"module.exports = require(\"{spec}\"); let {a};"] * 2
+        else:
+            forms += [f"import type {{ {name} as {a} }} from \"{spec}\";", f"import {{ type {name} as {a} }} from \"{spec}\";",
+                      f"import type * as {a} from \"{spec}\";", f"import type {a} from \"{spec}\";", f"import {a} = require(\"{spec}\");",
+                      f"import type {a} = require(\"{spec}\");", f"export import {a} = require(\"{spec}\");", f"export type * from \"{spec}\"; type {a} = 0;",
+                      f"export type {{ {name} as {a} }} from \"{spec}\";", f"let {a}: import(\"{spec}\").{name};", f"let {a}: typeof import(\"{spec}\");",
+                      f"import type {{ {name} as {a} }} from \"{spec}\" with {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }};",
+                      f"type {a} = import(\"{spec}\", {{ with: {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }} }}).{name};",
+                      f"declare module \"{spec}\" {{ interface {name} {{ extra: 1 }} export const extra{q}: 1; }} type {a} = 1;"]
+        return [choose(rng, forms), *([choose(rng, use)] if rng.random() < 0.8 else [])]
+
+    def export(self, at, name, kind, js, declaration):
+        rng = self.rng
+        k = rng.randrange(4)
+        if js:
+            return choose(rng, [f"export const {name} = {k};", f"exports.{name} = {k};", f"module.exports.{name} = {{ a: {k} }};",
+                                f"export class {name} {{ a = {k} }}", f"export function {name}(x) {{ return x }}",
+                                f"/** @typedef {{{{ a: {k} }}}} {name} */", f"class {name} {{}} module.exports = {{ {name} }};"])
+        if kind == "const":
+            return f"export {'declare ' if declaration else ''}const {name}: {choose(rng, [k, 'string', '{ a: number }', '() => void'])};" if (
+                declaration) else f"export const {name} = {choose(rng, [k, '{ a: 1 }', '() => 1', '[1]', f'{k} as const'])};"
+        return {"type": f"export type {name} = {{ a: {k} }};", "interface": f"export interface {name} {{ a: {k} }}",
+                "class": f"export {'declare ' if declaration else ''}class {name} {{ a: {k}; private p; }}",
+                "function": f"export {'declare ' if declaration else ''}function {name}(x: {k}): {k};" if declaration else
+                            f"export function {name}(x: number) {{ return x; }}",
+                "enum": f"export {'declare ' if declaration else ''}{choose(rng, ['', 'const '])}enum {name} {{ a = {k}, b }}",
+                "namespace": f"export {'declare ' if declaration else ''}namespace {name} {{ const a: {k}; type T = {k}; }}"}[kind]
+
+    def content(self, path):
+        rng = self.rng
+        ext = split_ext(path)[1]
+        js, declaration = "ts" not in ext, ".d." in ext
+        out = [self.export(path, n, k, js, declaration) for n, k in self.names[path]]
+        for _ in range(rng.choice([0, 1, 1, 2, 3, 4])):
+            out += self.imports(path, js)
+        r = rng.random()
+        if r < 0.2:
+            out.append(choose(rng, ["export default 1;", "export default class D { d = 1 }", "export default function () {}", "export { d as default }; const d = 1;"])
+                       if not declaration else "declare const d: { d: 1 }; export default d;")
+        elif r < 0.3 and not js:
+            out = [x for x in out if not x.startswith("export") or " from " in x] if rng.random() < 0.7 else out
+            out.append(choose(rng, ["export = z; declare const z: { a: 1 };", "export = z; declare namespace z { const a: 1; type T = 1; }",
+                                    "export = z; declare class z { a: 1 }", "export = 1;" if not declaration else "export = z; declare let z: any;"]))
+        elif r < 0.33 and declaration:
+            out.append("export as namespace Umd;")
+        elif r < 0.4:
+            out.append(choose(rng, ["declare module \"amb\" { export const a: 1; }", "declare module \"wild/*\" { const v: string; export default v; }",
+                                    "declare global { interface Glob { a: 1 } var glob: Glob; }", "declare module \"*.css\";",
+                                    "declare module \"p\" { export const more: 1; }"]) if not js else "module.exports = { a: 1, b() {} };")
+        if rng.random() < 0.08:
+            out.insert(0, choose(rng, ["/// <reference types=\"u\" />", "/// <reference types=\"p\" />", "/// <reference path=\"./m.ts\" />",
+                                       "/// <reference types=\"q\" resolution-mode=\"require\" />", "/// <reference lib=\"es2020\" />",
+                                       "/// <reference path=\"../lib/n.d.ts\" preserve=\"true\" />", "/// <reference no-default-lib=\"true\"/>"]))
+        if rng.random() < 0.5:
+            rng.shuffle(out)
+        return "\n".join(out) + "\n"
+
+    def options(self):
+        rng = self.rng
+        o = {"lib": ["esnext"], "target": choose(rng, ["esnext", "es2022", "es2020"]), "strict": rng.random() < 0.7}
+        module = weighted(rng, [("nodenext", 5), ("node16", 2), ("node20", 1), ("node18", 1), ("esnext", 4), ("commonjs", 3), ("preserve", 2)])
+        o["module"] = module
+        if not module.startswith("node"):
+            o["moduleResolution"] = "bundler"
+        for name, share in (("allowJs", .6), ("checkJs", .3), ("resolveJsonModule", .4), ("esModuleInterop", .3), ("isolatedModules", .15),
+                            ("verbatimModuleSyntax", .15), ("allowArbitraryExtensions", .15), ("preserveSymlinks", .1), ("skipLibCheck", .3),
+                            ("forceConsistentCasingInFileNames", .1), ("noUncheckedSideEffectImports", .15), ("allowUmdGlobalAccess", .05),
+                            ("resolvePackageJsonExports", .05), ("resolvePackageJsonImports", .05), ("noResolve", .02),
+                            ("rewriteRelativeImportExtensions", .1), ("deduplicatePackages", .1)):
+            if rng.random() < share:
+                o[name] = rng.random() < 0.9 if name not in ("resolvePackageJsonExports", "resolvePackageJsonImports", "esModuleInterop",
+                                                              "deduplicatePackages") else name == "esModuleInterop"
+        if o.get("checkJs"):
+            o["allowJs"] = True
+        if module.startswith("node"):
+            o.pop("resolvePackageJsonExports", None), o.pop("resolvePackageJsonImports", None)
+        if rng.random() < 0.2:
+            o["paths"] = {choose(rng, ["p", "@/*", "*", "q/*", "lib/*", "missing"]): rng.sample(
+                ["./src/*", "./lib/*", "./packages/*", "./src/m.ts", "./node_modules/p", "./src/a/index"], rng.randint(1, 2)) for _ in range(rng.randint(1, 2))}
+        if rng.random() < 0.08:
+            o["rootDirs"] = ["./src", "./lib"]
+        if rng.random() < 0.2:
+            o["types"] = rng.sample(["u", "p", "*", "q", "@s/r", "none", "amb"], rng.randint(0, 2))
+        if rng.random() < 0.1:
+            o["typeRoots"] = rng.sample(["./types", "./node_modules/@types", "./packages"], rng.randint(1, 2))
+        if rng.random() < 0.15:
+            o["customConditions"] = ["custom"]
+        if rng.random() < 0.05:
+            o["moduleSuffixes"] = [".ios", ""]
+        if rng.random() < 0.1:
+            o["moduleDetection"] = choose(rng, ["force", "auto", "legacy"])
+        if rng.random() < 0.1:
+            o["maxNodeModuleJsDepth"] = rng.randint(0, 3)
+        return o
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Long lists. Tables, unions and sorts of the compiler change their method with the size.
+
+SIZES = [3, 5, 8, 9, 10, 11, 15, 16, 17, 20, 25, 26, 31, 32, 33, 40, 50, 63, 64, 65, 80, 100, 128, 130, 200, 257, 300, 520, 1100]
+
+
+def big_module(rng):
+    """One module with a few long things of the same size that meet each other."""
+    n = choose(rng, SIZES)
+    few, k, j = min(n, 60), rng.randrange(n), rng.randrange(n)
+    rows = lambda f, sep=" ", m=n: sep.join(f(i) for i in range(m))
+    leaf = lambda i: choose(rng, ["string", "number", f'"k{i}"', "boolean", f"{i}", "null", "string[]", f"{{ a: {i} }}", "() => void", "undefined"])
+    kinds = [rng.choice(["string", "number", "boolean"]) for _ in range(7)]
+    forms = {
+        "literals": lambda: f'type L = {rows(lambda i: f"""{chr(34)}k{i}{chr(34)}""", " | ")}; type X = Exclude<L, "k{k}">; declare let l: L; declare let x: X; l = x; x = l; '
+                            f'const r: Record<L, number> = {{ {rows(lambda i: f"k{i}: {i},", m=n - 1)} }}; r["k{k}"]; r[l]; r.none; const u: Uppercase<L> = l; '
+                            f'type T = `${{L}}-${{"a" | "b"}}`; const t: T = "k{k}-c"; if (l === "k{k}") l; else l; if (l !== "k{j}" && l !== "k{k}") {{ const y: X = l; }}',
+        "kinds": lambda: f'type D = {rows(lambda i: f"{{ kind: {chr(34)}k{i}{chr(34)}; a{i % 5}: {kinds[i % 7]}; b?: {i} }}", " | ")}; declare let d: D; switch (d.kind) {{ '
+                         f'{rows(lambda i: f"case {chr(34)}k{i}{chr(34)}: d.a{i % 5}; {"break;" if i % 3 else ""}", m=n - 1)} default: const x: never = d; }} '
+                         f'd = {{ kind: "k{k}", a0: 1 }}; d = {{ kind: "none" }}; if (d.kind === "k{j}") d.a1; else if ("a2" in d) d.a2; d.a0; const e = {{ ...d, b: 1 }}; d = e; const f: D["kind"] = d.kind + "";',
+        "object": lambda: f'const o = {{ {rows(lambda i: f"p{i}: {choose(rng, LITERALS[:9])},")} }}; interface I {{ {rows(lambda i: f"p{i}: {kinds[i % 7]};")} }} let i: I = o; '
+                          f'const p = {{ ...o, p{k}: () => 1 }}; const {{ p{j}, ...r }} = p; r.p{j}; i = r; o.q{k}; const q: Partial<I> = {{ p{k}: null, zz: 1 }}; for (const z in o) o[z]; '
+                          f'let v: I[keyof I] = o.p{k}; type K = {{ [P in keyof I as I[P] extends string ? P : never]: P }}; const w: K = o; export {{ p, r, w }};',
+        "enum": lambda: f'enum E {{ {rows(lambda i: f"m{i}{"" if i % 9 else f" = {i * 2}"},")} }} declare let e: E; switch (e) {{ {rows(lambda i: f"case E.m{i}: break;", m=n - 1)} default: const x: never = e; }} '
+                        f'e = {k}; e = {n * 5}; const r: {{ [K in E]: K }} = {{ {rows(lambda i: f"[E.m{i}]: E.m{i},", m=n - 1)} }}; let f: E.m{k} = e; f = E.m{j}; export const g = [E.m{k}, E.m{j}];',
+        "overloads": lambda: f'{rows(lambda i: f"declare function f(x: {chr(34)}k{i}{chr(34)}, y: {kinds[i % 7]}): {leaf(i)};", chr(10), few)} f("k{k % few}", 1); f("k{j % few}", true); f("none", 1); f(1); '
+                             f'export const g = f("k{k % few}" as "k{k % few}" | "k{j % few}", "" as any); type R = ReturnType<typeof f>; const h: (x: "k1", y: string) => void = f;',
+        "flow": lambda: f'declare function a(): boolean; let x: string | number | undefined; let y = null; {rows(lambda i: f"if (a()) x = {choose(rng, [i, chr(39) + str(i) + chr(39), chr(117) + chr(110) + chr(100) + "efined"])};")} x; '
+                        f'while (a()) {{ {rows(lambda i: f"if (x === {i}) y = x; ", m=few)} x = y; }} y; {rows(lambda i: f"y = [y, x];", m=min(n, 12))} y;',
+        "array": lambda: f'const a = [{rows(leaf_value, ", ")}]; a[0] = null; type T = [{rows(leaf, ", ")}]; declare let t: T; t[{k}]; t[{n}]; t = a; const [b, ...c] = t; c[{k}]; c.length; '
+                         f'type U = T[number]; let u: U = {{}}; const s = [...t, ...t] as const; s[{n + k}]; export const e = a, z = t.map(x => [x]);',
+        "bases": lambda: f'interface B0 {{ p0: 1; m(x: string): void }} {rows(lambda i: f"interface B{i + 1} extends B{i} {{ p{i + 1}: {i % 4} }}", chr(10), few)} declare let b: B{few}; b.p0; b.p{k % few}; b.none; '
+                         f'const z: B0 = b; b = z; class C implements B{few} {{ p0 = 1 as const; }} type S = {rows(lambda i: f"B{i}", " & ", few)}; const s: S = b; const u: {rows(lambda i: f"B{i}", " | ", few)} = b; u.p1;',
+        "mix": lambda: f'type S = {rows(lambda i: f"{{ a{i}: {leaf(i)} }}", " & ")}; declare let s: S; s.a{k}; s.b; s = {{ a0: 1 }}; type P = {{ [K in keyof S]?: S[K] }}; const p: P = s; '
+                       f'type F = {rows(lambda i: f"((x: {leaf(i)}) => {leaf(i)})", " | ", few)}; declare let f: F; f(null!); type G = {rows(lambda i: f"((x: {leaf(i)}) => {leaf(i)})", " & ", few)}; declare let g: G; g(1); f = g; g = f;',
+        "classes": lambda: f'class C {{ {rows(lambda i: f"m{i}(x: {leaf(i)}) {{ return this.m{(i + 1) % n}; }}", chr(10))} static s = 1; }} class D extends C {{ m{k}(x: string) {{ return super.m{k}(x as any); }} }} new D().m{j}; '
+                           f'const c: C = new D(); export const d = {{ ...c }}; const e: Omit<C, "m{k}"> = c; type M = {{ [K in keyof C]: Parameters<C[K]>[0] }}; declare let m: M; m.m{k}; const n: {{ m0: 1 }} = m;',
+        "params": lambda: f'declare function p<{rows(lambda i: f"T{i}", ", ", few)}>({rows(lambda i: f"f{i}: (x: T{i}) => T{(i + 1) % few}", ", ", few)}): [{rows(lambda i: f"T{i}", ", ", few)}]; '
+                          f'export const r = p({rows(lambda i: choose(rng, ["x => x", f"(x: number) => {i}", "String", "() => null", "x => [x]"]), ", ", few)}); r[{k % few}];',
+        "text": lambda: f'const s = {rows(lambda i: f"{chr(34)}a{chr(34)} + b{i % 3}", " + ")}; declare let b0: string, b1: number, b2: bigint; type D = "0" | "1" | "2" | "3" | "4"; type M = `${{D}}${{D}}${{D}}`; '
+                        f'let m: M = "01{k % 9}"; m = b0; type N = `${{M}}${{M}}`; const t = {rows(lambda i: f"b{i % 3} ? {i} : ")} null; export {{ s, t }};',
+        "merge": lambda: f'{rows(lambda i: f"interface M {{ p{i % 40}: {kinds[i % 5]}; f(x: {i % 11}): {i % 3} }} namespace N {{ export const v{i % 50} = {i}; }}", chr(10))} declare let m: M; m.f({k % 11}); m.f(12); m.p{k % 40}; N.v{k % 50}; N.none; m = N;',
+    }
+
+    def leaf_value(i):
+        return choose(rng, [f"{i}", f'"k{i}"', "null", "{ a: 1 }", f"{{ a: {i}, b: \"\" }}", "[]", "[1]", "() => 1", "true", "/x/", "undefined"])
+    some = rng.sample(sorted(forms), 1 if n > 300 else rng.choice([1, 2]))
+    return "\n".join(f"namespace M{k} {{ {forms[f]()} }}" if k else forms[f]() for k, f in enumerate(some)) + "\nexport {};\n"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The pool of cases
+
+
+class Unit:
+    """One test case: its files with relative names, and its options."""
+
+    def __init__(self, rel, files, options):
+        self.rel, self.files, self.options = rel, files, options
+        code = [(n, t) for n, t in files.items() if re.search(r"\.[cm]?[jt]sx?$", n) and "node_modules" not in n]
+        self.js = any(re.search(r"\.[cm]?jsx?$", n) for n, _ in code)
+        self.modules = all(re.search(r"^\s*(?:import|export)\b", t, re.M) for _, t in code)
+        self.single = len(files) == 1
+        self.code = [n for n, _ in code]
+        self.global_ = any(re.search(r"\bdeclare\s+(?:global|module\s+[\"'])", t) for _, t in code)
+
+
+def relative(name):
+    name = name.replace("\\", "/")
+    name = re.sub(r"^(?:[A-Za-z]:)?/+", "", name)
+    return posixpath.normpath("/" + name)[1:]
+
+
+class Pool:
+    def __init__(self, skip=()):
+        DC.mount_files()
+        self.units, self.big = [], 0
+        for path, rel in DC.corpus_cases():
+            if rel.startswith("transpile/") or rel in skip:
+                continue
+            case = DC.Case(path, rel)
+            files = {}
+            for name, data in case.units:
+                files[relative(name)] = data.decode("utf-8", "surrogateescape").removeprefix("﻿")
+            if sum(map(len, files.values())) > 25_000 or case.links or not files:
+                self.big += 1
+                continue
+            options = {k: v for k, v in case.variants()[0][1].items() if k not in DC.HARNESS and not DC.removed(k, v)
+                       and k not in DC.CONFIG_ONLY}
+            self.units.append(Unit(rel, files, options))
+        self.texts = [u for u in self.units if u.single and not u.js and u.code and not u.code[0].endswith(".d.ts")]
+        self.batch = [u for u in self.units if u.code and (u.single or u.modules) and not u.global_ and not u.js]
+        self.js = [u for u in self.units if u.js and u.code and (u.single or u.modules)]
+        self.cases = [u for u in self.units if u.code]
+        self.byname = {u.rel: u for u in self.units}
+
+    def source(self, rng):
+        u = choose(rng, self.texts)
+        return Source(next(iter(u.files.values())))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Options
+
+STRICT = """strictNullChecks strictFunctionTypes strictBindCallApply strictPropertyInitialization strictBuiltinIteratorReturn
+noImplicitThis useUnknownInCatchVariables noImplicitAny""".split()
+TARGETS = "es2015 es2016 es2017 es2018 es2019 es2020 es2021 es2022 es2023 es2024 es2025 esnext".split()
+MORE = {  # option: how often it is on
+    "exactOptionalPropertyTypes": .2, "noUncheckedIndexedAccess": .2, "noImplicitOverride": .1, "noImplicitReturns": .1,
+    "noFallthroughCasesInSwitch": .1, "noPropertyAccessFromIndexSignature": .07, "noUnusedLocals": .07, "noUnusedParameters": .07,
+    "isolatedModules": .08, "verbatimModuleSyntax": .07, "erasableSyntaxOnly": .06, "allowUnreachableCode": .1,
+    "allowUnusedLabels": .05, "experimentalDecorators": .15, "preserveConstEnums": .06, "removeComments": .08,
+    "noEmitHelpers": .1, "stripInternal": .05, "importHelpers": .03, "stableTypeOrdering": .08, "noErrorTruncation": .15,
+    "allowUmdGlobalAccess": .03, "emitBOM": .02, "noUncheckedSideEffectImports": .05, "skipLibCheck": .5,
+    "resolveJsonModule": .1, "noStrictGenericChecks": 0}
+
+
+def random_options(rng, own=None):
+    """A valid set of compiler options."""
+    o = {}
+    if rng.random() < 0.65:
+        o["strict"] = True
+    elif rng.random() < 0.5:
+        o["strict"] = False
+    if rng.random() < 0.25:
+        for name in STRICT:
+            if rng.random() < 0.3:
+                o[name] = rng.random() < 0.5
+    for name, share in MORE.items():
+        if rng.random() < share:
+            o[name] = rng.random() < 0.95
+    o["target"] = choose(rng, TARGETS) if rng.random() < 0.6 else "esnext"
+    module = weighted(rng, [("esnext", 8), ("commonjs", 4), ("preserve", 2), ("nodenext", 2), ("node16", 1), ("es2015", 1), ("node20", 1)])
+    o["module"] = module
+    if module not in ("nodenext", "node16", "node20"):
+        o["moduleResolution"] = "bundler"
+    if rng.random() < 0.35:
+        o["jsx"] = choose(rng, ["preserve", "react", "react-jsx", "react-jsxdev", "react-native"])
+    if rng.random() < 0.12:
+        o["useDefineForClassFields"] = rng.random() < 0.5
+    if o.get("experimentalDecorators") and rng.random() < 0.6:
+        o["emitDecoratorMetadata"] = True
+    r = rng.random()
+    if r < 0.6:
+        o["lib"] = ["esnext"]
+    elif r < 0.75:
+        o["lib"] = ["esnext", "dom"]
+    elif r < 0.9:
+        o["lib"] = [choose(rng, ["es5", "es2015", "es2017", "es2020", "es2022", "es6", "es2018", "esnext"])]
+        if rng.random() < 0.3:
+            o["lib"] += rng.sample(["dom", "dom.iterable", "esnext.disposable", "esnext.decorators", "es2015.iterable", "scripthost",
+                                    "decorators.legacy", "es2015.promise", "es2018.asynciterable", "webworker"], 2)
+    if own:
+        o.update(own)
+    return valid(rng, o)
+
+
+def valid(rng, o):
+    """Drops the options that would stop the compiler before the check."""
+    strict = o.get("strict", True)
+    if not o.get("strictNullChecks", strict):
+        for name in ("exactOptionalPropertyTypes", "strictPropertyInitialization"):
+            o.pop(name, None)
+    if o.get("emitDecoratorMetadata") and not o.get("experimentalDecorators"):
+        del o["emitDecoratorMetadata"]
+    if o.get("isolatedModules") or o.get("verbatimModuleSyntax"):
+        o.pop("preserveConstEnums", None)
+    return o
+
+
+def output_options(rng, o):
+    """Adds the options of the emit."""
+    if rng.random() < 0.25:
+        o["noEmit"] = True
+        if rng.random() < 0.5:
+            o["declaration"] = True
+        return o
+    o["outDir"] = "out"
+    if rng.random() < 0.8:
+        o["declaration"] = True
+        if rng.random() < 0.3:
+            o["declarationMap"] = True
+        if rng.random() < 0.12 and not o.get("allowJs"):
+            o["isolatedDeclarations"] = True
+        if rng.random() < 0.06:
+            o["emitDeclarationOnly"] = True
+        if rng.random() < 0.05:
+            o["declarationDir"] = "out/types"
+    if rng.random() < 0.4:
+        o["sourceMap"] = True
+        if rng.random() < 0.2:
+            o["inlineSources"] = True
+    elif rng.random() < 0.1:
+        o["inlineSourceMap"] = True
+    if rng.random() < 0.05:
+        o["noEmitOnError"] = True
+    if rng.random() < 0.05:
+        o["incremental"] = True
+    if rng.random() < 0.05:
+        o["newLine"] = choose(rng, ["crlf", "lf"])
+    return o
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Programs
+
+
+class Program:
+    """The files (path: text), the compiler options, the extra arguments of the command line, and links (path: target)."""
+
+    def __init__(self, files, options, roots=None, args=(), links=None):
+        self.files, self.options, self.args, self.links = files, options, list(args), links or {}
+        self.roots = roots
+
+    def root_files(self):
+        roots = self.roots if self.roots is not None else [
+            n for n in self.files if re.search(r"\.[cm]?[jt]sx?$", n) and "node_modules" not in n]
+        return [n for n in roots if n in self.files]
+
+    def config(self):
+        return json.dumps({"compilerOptions": self.options, "files": self.root_files()}, indent=1)
+
+    def but(self, **changes):
+        p = Program(self.files, self.options, self.roots, self.args, self.links)
+        for k, v in changes.items():
+            setattr(p, k, v)
+        return p
+
+    def text(self, mode, note=""):
+        """The program as one file in the format of a test case."""
+        out = [f"// fuzz: mode={mode}" + (f" args={' '.join(self.args)}" if self.args else "") + (f" {note}" if note else "")]
+        for k, v in self.options.items():
+            out.append(f"// @{k}: {','.join(v) if isinstance(v, list) else json.dumps(v) if isinstance(v, dict) else str(v).lower() if isinstance(v, bool) else v}")
+        out += [f"// @link: {target} -> {path}" for path, target in self.links.items()]
+        roots = self.root_files()
+        for n, t in self.files.items():
+            out += [f"// @filename: {n}" + ("" if n in roots or not re.search(r"\.[cm]?[jt]sx?$", n) else " (not a root)"), t]
+        return "\n".join(out) + "\n"
+
+
+def read_program(text):
+    """The Program, the mode and the note of `Program.text`."""
+    head, _, rest = text.partition("\n")
+    m = re.match(r"// fuzz: mode=(\S+)(?: args=(.*))?", head)
+    mode, args = (m[1], (m[2] or "").split()) if m else ("default", [])
+    if not m:
+        rest = text
+    options, files, links, roots, name, lines = {}, {}, {}, [], None, []
+    for line in rest.split("\n"):
+        m = re.match(r"// @(\w+): ?(.*)$", line)
+        if m and m[1] == "filename":
+            if name is not None:
+                files[name] = "\n".join(lines)
+            name, lines = m[2].removesuffix(" (not a root)"), []
+            if re.search(r"\.[cm]?[jt]sx?$", name) and not m[2].endswith(" (not a root)"):
+                roots.append(name)
+        elif m and m[1] == "link":
+            target, _, path = m[2].partition(" -> ")
+            links[path] = target
+        elif m and name is None:
+            options[DC.OPTIONS.get(m[1].lower(), m[1])] = option_value(m[1].lower(), m[2])
+        else:
+            lines.append(line)
+    if name is None:
+        name, roots = "a.ts", ["a.ts"]
+    files[name] = "\n".join(lines).removesuffix("\n")
+    return Program(files, options, roots, [a for a in args if not a.startswith("split=")], links), mode
+
+
+def option_value(name, value):
+    if value.startswith("{"):
+        return json.loads(value)
+    if name in DC.LISTS:
+        return [x.strip() for x in value.split(",") if x.strip()]
+    if name in DC.NUMBERS:
+        return int(value)
+    if value in ("true", "false") and name in DC.BOOLS:
+        return value == "true"
+    return value
+
+
+# mode: (flags of Go, flags of ours)
+MODES = {"default": ([], []), "single": (["--singleThreaded"], ["--singleThreaded"]), "two": (["--checkers", "2"], ["--checkers", "2"]),
+         "fast": ([], ["--fast"]), "split": ([], ["--fast"])}
+GO_LIMIT, OUR_LIMIT = 20, 60  # seconds
+
+
+class Answer:
+    """What one tsc did."""
+    __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state")
+
+
+DIAG = re.compile(r"^(?:(.+?)\((\d+),(\d+)\): )?(error|warning|message) TS(\d+): (.*)$")
+PRETTY = re.compile(r"^(?:(.+?):(\d+):(\d+) - )?(error|warning|message) TS(\d+): (.*)$")
+STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
+STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
+TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
+CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
+
+
+class Lab:
+    """The work directory of one worker, and the runs in it."""
+
+    def __init__(self, base, bins, cores=None):
+        self.base, self.bins = Path(base), bins
+        shutil.rmtree(self.base, ignore_errors=True)
+        self.dir = self.base / "p"
+        self.dir.mkdir(parents=True)
+        self.outs = [os.open(self.base / n, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600) for n in ("stdout", "stderr")]
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.base), "GOMAXPROCS": "4", "GOGC": "400", "TZ": "UTC"}
+        self.runs, self.cpu = collections.Counter(), collections.Counter()
+
+    def write(self, program):
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.mkdir()
+        made = set()
+        for name, text in {**program.files, "tsconfig.json": program.config()}.items():
+            path = self.dir / name
+            if path.parent not in made:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                made.add(path.parent)
+            path.write_bytes(text.encode("utf-8", "surrogateescape"))
+        for name, target in program.links.items():
+            (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(os.path.relpath(target, posixpath.dirname(name)), self.dir / name)
+
+    def tsc(self, which, args, env=None, limit=OUR_LIMIT):
+        """Runs a tsc in the directory of the last `write`, and takes the files that it wrote away."""
+        for fd in self.outs:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, 0)
+        a, start = Answer(), time.monotonic()
+        p = subprocess.Popen([self.bins[which], "-p", ".", *args], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
+                             stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
+        pidfd = os.pidfd_open(p.pid)
+        late = not select.select([pidfd], [], [], limit)[0]
+        os.close(pidfd)
+        if late:
+            os.killpg(p.pid, signal.SIGKILL)
+        _, status, use = os.wait4(p.pid, 0)
+        a.wall = time.monotonic() - start
+        a.code = p.returncode = os.waitstatus_to_exitcode(status)
+        a.cpu, a.rss = use.ru_utime + use.ru_stime, use.ru_maxrss // 1024
+        self.runs[which] += 1
+        self.cpu[which] += a.cpu
+        read = lambda fd: os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0).decode("utf-8", "surrogateescape")
+        a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
+        out = self.dir / "out"
+        if out.is_dir():
+            for d, _, names in os.walk(out):
+                for n in names:
+                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = Path(d, n).read_bytes()
+            shutil.rmtree(out)
+        a.state = "ok"
+        if late:
+            a.state = "hang"
+        elif a.code == -signal.SIGKILL:
+            a.state = "memory"
+        elif a.code < 0 or a.code > 5 or CRASH.search(a.err):
+            a.state = "crash"
+        return a
+
+    def ask(self, which, program, mode, seed=0, limit=None):
+        flags = MODES[mode][0 if which == "go" else 1]
+        more = program.args if program else []
+        env = {"GOPORT_FAST_SPLIT": f"random:{seed}"} if mode == "split" and which != "go" else None
+        return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
+
+
+def diagnostics(out):
+    """The diagnostics of an output: [((file, line, column, code), message)], and all other lines. With --pretty the
+    code frame and the related information are a part of the message."""
+    found, rest = [], []
+    pretty = "\x1b[" in out
+    if pretty:
+        out = re.sub(r"\x1b\[[\d;]*m", "", out)
+    for line in out.split("\n"):
+        m = (PRETTY if pretty else DIAG).match(line)
+        if m:
+            found.append([(m[1] or "", int(m[2] or 0), int(m[3] or 0), int(m[5])), m[6]])
+        elif found and not rest and (line.startswith("  ") or pretty and not line.startswith("Found ")):
+            found[-1][1] += "\n" + line
+        elif line:
+            rest.append(line)
+    return [tuple(x) for x in found], rest
+
+
+def shape(text):
+    """A text without its names, to group equal differences."""
+    text = re.sub(r"\"[^\"\n]*\"|'[^'\n]*'|`[^`\n]*`", "s", text)
+    text = re.sub(r"\b[A-Za-z_$][\w$]*\b", lambda m: m[0] if m[0] in WORDS else "x", text)
+    return re.sub(r"\d+", "0", re.sub(r"\s+", " ", text)).strip()[:60]
+
+
+def crash_text(a):
+    """The panic message and its place."""
+    text = a.err or a.out
+    m = re.search(r"panicked at ([^\n]*)\n?([^\n]*)", text)
+    if m:
+        place = re.sub(r":\d+:?$", "", m[1].strip().rstrip(":"))
+        return re.sub(r"\d+", "0", f"{place.split('/')[-1]} {m[2][:100]}")
+    m = re.search(r"(panic:|fatal error:|internal error|stack overflow)[^\n]*", text)
+    return re.sub(r"0x[0-9a-f]+|\d+", "0", m[0][:120]) if m else f"exit {a.code}"
+
+
+def compare(go, our):
+    """The differences between two answers: [(key, file, detail)]. The same key means the same kind of difference."""
+    if our.state != "ok":
+        return [(f"{our.state}: {crash_text(our) if our.state == 'crash' else ''}", "", (our.err or our.out)[:1500])]
+    out = []
+    if go.out != our.out:
+        a, arest = diagnostics(go.out)
+        b, brest = diagnostics(our.out)
+        left, right = collections.Counter(a), collections.Counter(b)
+        lost, more = list((left - right).elements()), list((right - left).elements())
+        for at, text in lost:
+            twin = next((m for m in more if m[0] == at), None)
+            if twin:
+                more.remove(twin)
+                out.append((f"text TS{at[3]}", at[0], f"{at[0]}({at[1]},{at[2]}) TS{at[3]}\n  go:   {text}\n  ours: {twin[1]}"))
+            else:
+                out.append((f"missing TS{at[3]}", at[0], f"{at[0]}({at[1]},{at[2]}) TS{at[3]}: {text}"))
+        for at, text in more:
+            out.append((f"extra TS{at[3]}", at[0], f"{at[0]}({at[1]},{at[2]}) TS{at[3]}: {text}"))
+        if not out and a != b:
+            k = next(k for k in range(len(a)) if a[k] != b[k])
+            out.append(("order of diagnostics", a[k][0][0], f"go: {a[k]}\n  ours: {b[k]}"))
+        stats = [dict((m[1], m[2]) for m in STAT.finditer("\n".join(r)) if m[1] in STATS) for r in (arest, brest)]
+        for name in STATS:
+            if stats[0].get(name) != stats[1].get(name):
+                out.append((f"count {name}", "", f"{name}: go {stats[0].get(name)}, ours {stats[1].get(name)}"))
+        if not stats[0]:
+            x = next(((p, q) for p, q in zip(arest + [""], brest + [""]) if p != q), None)
+            if x or len(arest) != len(brest):
+                out.append(("other output", "", f"go: {(x or arest)[0]!r}\n  ours: {(x or brest)[-1]!r}"[:1500]))
+    if go.code != our.code:
+        out.append((f"exit code {go.code} {our.code}", "", f"exit code: go {go.code}, ours {our.code}"))
+    if go.err != our.err:
+        out.append(("stderr", "", f"go: {go.err[:300]!r}\n  ours: {our.err[:300]!r}"))
+    for name in sorted({*go.files, *our.files}):
+        x, y = go.files.get(name), our.files.get(name)
+        kind = name.rsplit(".", 1)[-1]
+        if "/trace/" in name:
+            if "/types_" not in name:  # the events depend on the threads
+                continue
+            # The symbol ids in the names of unique symbols come from a counter of all threads.
+            x, y = (re.sub(rb"(__@[^@\"]+@)\d+", rb"\1", z or b"") for z in (x, y))
+            kind = "trace order"
+            left, right = (collections.Counter(TYPE_NAME.findall(z)) for z in (x, y))
+            if left != right:
+                out.append(("trace types", "", "\n".join(f"{w} {n} times: {t}" for w, c in (("only go", left - right), ("only ours", right - left))
+                                                       for t, n in list(c.items())[:4])[:1500]))
+                continue
+        if x == y:
+            continue
+        if re.search(r"\.d\.[cm]?ts$", name):
+            kind = "d.ts"
+        source = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?(?:\.map)?$", "", name.removeprefix("out/").removeprefix("types/"))
+        if x is None or y is None:
+            out.append((f"file .{kind} {'extra' if x is None else 'missing'}", source, name))
+            continue
+        p, q = first_change(x.decode("utf-8", "replace"), y.decode("utf-8", "replace"))
+        out.append((f"file .{kind}" + (f": {shape(p[1])} / {shape(q[1])}" if kind != "map" else ""), source,
+                    f"{name}:{p[0]}\n  go:   {p[1][:600]}\n  ours: {q[1][:600]}"))
+    return out
+
+
+def first_change(x, y):
+    a, b = x.split("\n"), y.split("\n")
+    k = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+    if k < min(len(a), len(b)) and len(a[k]) > 500:  # a map or a trace in one line
+        i = next((i for i in range(min(len(a[k]), len(b[k]))) if a[k][i] != b[k][i]), 0)
+        a[k], b[k] = a[k][max(0, i - 80):i + 200], b[k][max(0, i - 80):i + 200]
+    return (k + 1, a[k] if k < len(a) else "<end>"), (k + 1, b[k] if k < len(b) else "<end>")
+
+
+def short(key):
+    """The key without the shape of a line: two programs with one cause can have other lines."""
+    return key.split(": ")[0] if key.startswith("file") else key
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Reduction
+
+
+def fewer(items, good, spend):
+    """The items that `good` needs: takes away parts of half the size, a quarter, and so on."""
+    size = max(1, len(items) // 2)
+    while items and spend():
+        i, hit = 0, False
+        while i < len(items) and spend():
+            trial = items[:i] + items[i + size:]
+            if good(trial):
+                items, hit = trial, True
+            else:
+                i += size
+        if size == 1 and not hit:
+            break
+        if size > 1 or not hit:
+            size = max(1, size // 2)
+    return items
+
+
+# The errors of the parser. (The checker also gives some errors with a number below 2000.)
+PARSER = {1002, 1003, 1005, 1007, 1009, 1010, 1011, 1012, 1109, 1110, 1121, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132, 1134,
+          1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1144, 1145, 1146, 1160, 1161, 1177, 1178, 1179, 1180, 1181, 1199, 1351, 1357,
+          1358, 1359, 1381, 1382, 1386, 1389, 1390, 1434, 1435, 1436, 1437, 1438, 1440, 1441, 1442, 1472, 1477, 17002, 17008, 17012, 17014}
+
+
+def parser_errors(go):
+    return {at[3] for at, _ in diagnostics(go.out)[0]} & PARSER
+
+
+class Reducer:
+    def __init__(self, lab, program, mode, seed, keys, with_main, go, seconds=150):
+        self.lab, self.program, self.mode, self.seed = lab, program, mode, seed
+        self.broken = bool(parser_errors(go))  # a program without syntax errors stays so
+        self.keys = {short(k) for k in keys}
+        self.with_main = with_main  # main gives Go's answer, and it must stay so
+        self.end, self.tests = time.time() + seconds, 0
+        self.limit = 20 if any(k.startswith("hang") for k in keys) else 60
+
+    def spend(self):
+        return time.time() < self.end and self.tests < 1500
+
+    def differs(self, program, mode=None):
+        """True when the program still has a difference of the same kind."""
+        mode = mode or self.mode
+        self.tests += 1
+        self.lab.write(program)
+        our = self.lab.ask("ours", program, mode, self.seed, self.limit)
+        go = self.lab.ask("go", program, mode, self.seed, 10)
+        if go.state != "ok" or not self.broken and parser_errors(go) or not {short(k) for k, _, _ in compare(go, our)} & self.keys:
+            return False
+        if self.with_main:
+            main = self.lab.ask("main", program, mode, self.seed, 10)
+            return not {short(k) for k, _, _ in compare(go, main)} & self.keys
+        return True
+
+    def keep(self, **changes):
+        p = self.program.but(**changes)
+        if self.differs(p):
+            self.program = p
+            return True
+        return False
+
+    def run(self, suspects=()):
+        p = self.program
+        # First try only the files that have a difference.
+        stems = {re.sub(r"_\d$", "", s.split("/")[0]) for s in suspects if s}
+        for want in [next(iter(stems), None)] if len(stems) == 1 else [next(iter(stems), None), stems]:
+            if want:
+                want = want if isinstance(want, set) else {want}
+                files = {n: t for n, t in p.files.items() if re.sub(r"_\d$", "", re.sub(r"\..*", "", n.split("/")[0])) in want
+                         or n in want or n == "prelude.d.ts"}
+                if files and len(files) < len(p.files) and self.keep(files=files):
+                    break
+        for mode in ("single", "default"):
+            if self.mode != mode and self.spend() and self.differs(self.program, mode):
+                self.mode = mode
+                break
+        self.files()
+        for name in list(self.program.args):
+            args = [a for a in self.program.args if a != name]
+            self.keep(args=args)
+        for name in list(self.program.options):
+            if self.spend():
+                self.keep(options={k: v for k, v in self.program.options.items() if k != name})
+        for round_ in range(4):
+            before = sum(map(len, self.program.files.values()))
+            for name in list(self.program.files):
+                self.shrink_file(name)
+            self.files()
+            if not self.spend() or sum(map(len, self.program.files.values())) == before:
+                break
+        return self.program
+
+    def files(self):
+        names = list(self.program.files)
+        if len(names) > 1:
+            old = self.program.files
+            fewer(names, lambda some: bool(some) and self.keep(files={n: old[n] for n in some}), self.spend)
+
+    def put(self, name, text):
+        return self.keep(files={**self.program.files, name: text})
+
+    def shrink_file(self, name):
+        text = self.program.files[name]
+        bare = re.sub(r"\n\s*\n+", "\n", re.sub(r"^\s*//[^\n]*\n|/\*.*?\*/", "", text, flags=re.S | re.M))
+        if bare != text and self.put(name, bare):
+            text = bare
+        if not re.search(r"\.[cm]?[jt]sx?$", name):
+            return
+        # Statements, then the elements of each bracket from the outside to the inside.
+        done = -2
+        while self.spend():
+            s = Source(self.program.files[name])
+            todo = sorted(i for i in [-1, *s.groups()] if i > done)
+            if not todo:
+                break
+            i = done = todo[0]
+            parts = s.parts(i)
+            all_ = set(parts)
+            cut = lambda some: s.edit(*[(a, b, "") for a, b in all_ - set(some)])
+            fewer(parts, lambda some: self.put(name, cut(some)), self.spend)
+        # Whole brackets, clauses, and then small groups of tokens.
+        for size in (0, 12, 6, 3, 2, 1):
+            i = 0
+            while self.spend():
+                s = Source(self.program.files[name])
+                if i >= len(s):
+                    break
+                if not size:
+                    end = s.close.get(i)
+                    if end and (self.put(name, s.edit((i, end + 1, ""))) or
+                                end > i + 1 and s.text[i] == "{" and self.put(name, s.edit((i, end + 1, "{}")))):
+                        continue
+                    t = s.type_end(i)
+                    if t and t > i + 1 and self.put(name, s.edit((i, t, "any"))):
+                        pass
+                    i += 1
+                    continue
+                if not self.put(name, s.edit((i, min(len(s), i + size), ""))):
+                    i += 1 if size < 3 else size
+        text = self.program.files[name]
+        neat = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", text)).strip() + "\n"
+        if neat != text:
+            self.put(name, neat)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The fuzz run
+
+
+class Fuzz:
+    def __init__(self, args, pool, lab, out):
+        self.args, self.pool, self.lab, self.out = args, pool, lab, out
+        self.stats, self.codes, self.stops, self.block = collections.Counter(), collections.Counter(), collections.Counter(), None
+        self.modes = args.modes.split(",") if args.modes else list(MODES)
+
+    # Blocks
+
+    def run_block(self, n):
+        rng = random.Random(f"{self.args.seed}/{n}")
+        self.block, self.part = n, 0
+        kinds = [(k, float(w)) for k, w in (x.split("=") for x in self.args.kinds.split(","))]
+        kind = weighted(rng, kinds)
+        self.kind = kind
+        getattr(self, "block_" + kind)(rng)
+        self.stats["blocks"] += 1
+        self.stats["blocks " + kind] += 1
+
+    def block_batch(self, rng):
+        """150 changed cases: one run without a type check finds the ones without syntax errors, and these go in
+        programs of 20 to 50."""
+        tsx, js = rng.random() < 0.25, rng.random() < 0.08
+        pool = self.pool.js if js else self.pool.batch
+        start = rng.randrange(len(pool))
+        near = rng.random() < 0.5  # neighbors have the same subject
+        cases = []
+        for k in range(rng.choice([60, 100, 150])):
+            u = pool[(start + k) % len(pool)] if near else choose(rng, pool)
+            cases.append(self.changed(rng, u, f"c{k:03}", tsx, js))
+        options = random_options(rng)
+        if js:
+            options.update(allowJs=True, checkJs=True)
+            options.pop("isolatedDeclarations", None)
+        bad = self.syntax(rng, cases, options)
+        good = [c for c in cases if not bad & set(c)]
+        wrong = [c for c in cases if bad & set(c)]
+        rng.shuffle(good)
+        while good:
+            size = rng.randint(20, 50)
+            some, good = good[:size], good[size:]
+            o = random_options(rng)
+            if js:
+                o.update(allowJs=True, checkJs=True)
+            self.semantic(rng, {n: t for c in some for n, t in c.items()}, o)
+        if wrong and rng.random() < 0.5:  # the emit of broken files
+            files = {n: t for c in wrong[:40] for n, t in c.items()}
+            o = {**random_options(rng), "outDir": "out", "declaration": True}
+            if js:
+                o.update(allowJs=True)
+            self.compare(rng, Program(files, valid(rng, o)), self.a_mode(rng))
+
+    def changed(self, rng, u, stem, tsx, js):
+        """The files of a case after changes, as modules in the directory or the file `stem`."""
+        force = lambda t: t if re.search(r"^\s*export\b", t, re.M) else t + "\nexport {};\n"
+        if u.single:
+            text = change(rng, next(iter(u.files.values())), self.pool, table=JS_CHANGES if js else CHANGES)
+            if rng.random() < 0.06 and not js:  # two cases in one file
+                o = choose(rng, self.pool.texts)
+                text += "\n" + change(rng, next(iter(o.files.values())), self.pool, rng.choice([0, 1]))
+            ext = os.path.splitext(u.code[0])[1]
+            if ext in (".ts", ".tsx") and not u.code[0].endswith(".d.ts"):
+                ext = ".tsx" if tsx or ext == ".tsx" else weighted(rng, [(".ts", 30), (".mts", 1), (".cts", 1), (".d.ts", 1)])
+                if ext in (".ts", ".tsx", ".mts") and rng.random() < 0.12:
+                    return split_modules(rng, text, stem, ext)
+            elif u.code[0].endswith(".d.ts"):
+                ext = ".d.ts"
+            return {stem + ext: force(text)}
+        out = {}
+        for name, text in u.files.items():
+            if re.search(r"(?:ts|js)config[^/]*\.json$", name):
+                continue
+            if name in u.code and rng.random() < 0.6:
+                text = change(rng, text, self.pool, rng.choice([0, 1, 1, 2, 3]), JS_CHANGES if re.search(r"\.[cm]?jsx?$", name) else CHANGES)
+            out[f"{stem}/{name}"] = text
+        return out
+
+    def syntax(self, rng, cases, options):
+        """Compares the parse and the emit of the cases without a check. Returns the files with syntax errors."""
+        files = {n: t for c in cases for n, t in c.items()}
+        o = {k: v for k, v in options.items() if k in ("target", "module", "moduleResolution", "jsx", "removeComments", "allowJs",
+                                                       "experimentalDecorators", "useDefineForClassFields", "verbatimModuleSyntax",
+                                                       "isolatedModules", "noEmitHelpers", "newLine", "preserveConstEnums")}
+        o.update(noCheck=True, noLib=True, noResolve=True, outDir="out", **({"sourceMap": True} if rng.random() < 0.3 else {}))
+        go = self.compare(rng, Program(files, o), choose(rng, ["default", "single"]), what="syntax")
+        if go is None:
+            return set(files)
+        return {at[0] for at, _ in diagnostics(go.out)[0]}
+
+    def a_mode(self, rng):
+        table = [("default", 5), ("fast", 4), ("split", 3), ("single", 3), ("two", 2)]
+        return weighted(rng, [(m, w) for m, w in table if m in self.modes] or [("default", 1)])
+
+    def semantic(self, rng, files, options, what="check"):
+        if "dom" not in options.get("lib", ["dom"]):
+            files = {"prelude.d.ts": PRELUDE, **files}
+        output_options(rng, options)
+        args = []
+        mode = self.a_mode(rng)
+        if mode in ("default", "single", "two"):
+            r = rng.random()
+            if r < 0.65:
+                args = ["--extendedDiagnostics"]
+            elif r < 0.75:
+                args = ["--generateTrace", "out/trace"]
+        if rng.random() < 0.15:
+            args = [*args, "--pretty"]
+        return self.compare(rng, Program(files, options, args=args), mode, what)
+
+    def block_case(self, rng):
+        """Single cases (or two in one program) with their own files and options."""
+        for _ in range(12):
+            units = [choose(rng, self.pool.cases)]
+            if rng.random() < 0.3:
+                units.append(choose(rng, self.pool.cases))
+            files, own = {}, {}
+            for u in units:
+                for name, text in u.files.items():
+                    if re.search(r"(?:ts|js)config[^/]*\.json$", name) and "node_modules" not in name:
+                        continue
+                    if name in u.code and rng.random() < 0.8:
+                        text = change(rng, text, self.pool, table=JS_CHANGES if re.search(r"\.[cm]?jsx?$", name) else CHANGES)
+                    while name in files:
+                        name = "x_" + posixpath.basename(name)
+                    files[name] = text
+                for k, v in u.options.items():
+                    if k not in ("traceresolution", "noemit", "outdir", "declarationdir", "rootdir", "checkers", "pretty", "nolib",
+                                 "listfiles", "explainfiles", "tsbuildinfofile", "incremental", "composite", "locale", "maproot",
+                                 "sourceroot", "generatecpuprofile", "listemittedfiles", "diagnostics", "extendeddiagnostics"):
+                        own[DC.OPTIONS[k]] = option_value(k, v)
+            for k in ("sourceMap", "inlineSourceMap", "inlineSources", "declaration", "declarationMap", "emitDeclarationOnly",
+                      "allowImportingTsExtensions", "isolatedDeclarations", "noEmitOnError"):
+                own.pop(k, None)
+            if not any(re.search(r"\.[cm]?[jt]sx?$", n) and "node_modules" not in n for n in files):
+                continue
+            if any(re.search(r"\.[cm]?jsx?$", n) for n in files):
+                own["allowJs"] = True
+            keep = rng.random()
+            o = dict(own) if keep < 0.5 else random_options(rng, own if keep < 0.8 else None)
+            if own.get("allowJs"):
+                o["allowJs"] = True
+                o.pop("isolatedDeclarations", None)
+            if "module" in o and o["module"].lower().startswith("node") and not str(o.get("moduleResolution", "")).lower().startswith("node"):
+                o.pop("moduleResolution", None)
+            if "module" not in o and str(o.get("moduleResolution", "")).lower().startswith("node"):
+                o["module"] = o["moduleResolution"]
+            self.semantic(rng, files, valid(rng, o), "case")
+
+    def block_gen(self, rng):
+        """Modules of random code. Some of them import names of each other."""
+        for _ in range(4):
+            files, made = {}, []
+            tsx = rng.random() < 0.1
+            for k in range(rng.randint(8, 36)):
+                g = Gen(rng)
+                head = []
+                for stem, o in rng.sample(made, min(len(made), rng.choice([0, 0, 1, 2]))):
+                    for name in rng.sample(sorted(o.arity), min(len(o.arity), rng.randint(1, 3))):
+                        mine = f"{name}_{stem}"
+                        head.append(f"import {{ {name} as {mine} }} from \"./{stem}\";")
+                        g.arity[mine] = o.arity[name]
+                        for of, to in ((o.types, g.types), (o.values, g.values), (o.classes, g.classes)):
+                            if name in of:
+                                to.append(mine)
+                text = "\n".join([*head, g.module(rng.choice([4, 8, 12, 20]))])
+                if made and rng.random() < 0.15:  # a circular import
+                    stem, o = choose(rng, made)
+                    if g.arity:
+                        name = choose(rng, sorted(g.arity))
+                        files[stem + ".ts"] = f"import {{ {name} as z{k} }} from \"./g{k:02}\";\n{files[stem + '.ts']}export const y{k} = z{k}; export type Y{k} = z{k};\n"
+                if rng.random() < 0.25:
+                    text = change(rng, text, self.pool, rng.choice([1, 1, 2]))
+                files[f"g{k:02}.ts"] = text
+                made.append((f"g{k:02}", g))
+            if tsx:
+                files = {n + "x": t for n, t in files.items()}
+            o = random_options(rng)
+            o.pop("isolatedModules", None), o.pop("verbatimModuleSyntax", None)
+            go = self.semantic(rng, files, o, "gen")
+            if go and self.stopped(go):  # a change made a syntax error: again without these files
+                bad = {at[0] for at, _ in diagnostics(go.out)[0]}
+                self.semantic(rng, {n: t for n, t in files.items() if n not in bad}, o, "gen")
+
+    def block_big(self, rng):
+        for _ in range(4):
+            files = {f"b{k}.ts": big_module(rng) for k in range(rng.randint(2, 10))}
+            if rng.random() < 0.3:
+                name = choose(rng, sorted(files))
+                files[name] = change(rng, files[name], self.pool, 1)
+            self.semantic(rng, files, random_options(rng), "big")
+
+    def block_project(self, rng):
+        for _ in range(12):
+            p = Project(rng)
+            files, options = p.files, p.options()
+            for name in list(files):
+                if re.search(r"\.[cm]?[jt]sx?$", name) and rng.random() < 0.08:
+                    files[name] = change(rng, files[name], self.pool, 1)
+            mode, args = self.a_mode(rng), []
+            r = rng.random()
+            if r < 0.12:
+                args = ["--explainFiles"]
+            elif r < 0.2:
+                args = ["--listFiles"]
+            elif r < 0.45 and "single" in self.modes:
+                mode, args = "single", ["--traceResolution"]
+            elif r < 0.7 and mode in ("default", "single", "two"):
+                args = ["--extendedDiagnostics"]
+            if rng.random() < 0.1:
+                args = [*args, "--pretty"]
+            output_options(rng, options)
+            roots = None
+            if rng.random() < 0.3:  # only a part of the files are roots
+                roots = [n for n in files if re.search(r"\.[cm]?[jt]sx?$", n) and "node_modules" not in n and rng.random() < 0.5]
+            program = Program(files, options, roots or None, args, p.links)
+            if program.root_files():
+                self.compare(rng, program, mode, "project")
+
+    # Comparison
+
+    def compare(self, rng, program, mode, what="check"):
+        """Runs the program in Go and in ours, and saves a difference. Returns the answer of Go, or None."""
+        self.part += 1
+        seed = rng.randrange(1 << 30)
+        lab, st = self.lab, self.stats
+        lab.write(program)
+        go = lab.ask("go", program, mode)
+        st["programs"] += 1
+        st["files"] += len(program.files)
+        st[f"programs {what}"] += 1
+        st[f"mode {mode}"] += 1
+        if go.state != "ok":
+            st[f"go {go.state}"] += 1
+            if go.state == "crash" and st["go crash"] <= 5:
+                self.save(program, mode, seed, [("go " + crash_text(go), "", go.err[:1500])], "go-crash", go)
+            return None
+        for at, _ in diagnostics(go.out)[0]:
+            self.codes[at[3]] += 1
+        if what == "check" and self.stopped(go):
+            st["no type check"] += 1
+            self.stops.update({at[3] for at, _ in diagnostics(go.out)[0]})
+        our = lab.ask("ours", program, mode, seed)
+        if our.wall > 3 and our.wall > 4 * go.wall and our.state != "hang":
+            st["slow"] += 1
+            self.save(program, mode, seed, [("slow", "", f"seconds: go {go.wall:.2f}, ours {our.wall:.2f}")], "slow", go)
+        found = compare(go, our)
+        if found:
+            self.difference(program, mode, seed, go, our, found)
+        return go
+
+    @staticmethod
+    def stopped(go):
+        """True when only syntax or option errors were reported, so that no type was checked."""
+        codes = {at[3] for at, _ in diagnostics(go.out)[0]}
+        return bool(codes) and all(c < 2000 or 5000 <= c < 7000 or 8000 <= c < 9000 or 17000 <= c < 19000 for c in codes)
+
+    def difference(self, program, mode, seed, go, our, found):
+        st, lab = self.stats, self.lab
+        st["raw differences"] += 1
+        # Go again: what changes between two runs of Go is not a difference of ours.
+        moving = set()
+        for _ in range(4):
+            again = lab.ask("go", program, mode)
+            moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == "ok" else {short(k) for k, _, _ in found}
+        if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
+            found = left
+        else:
+            st["go unstable"] += 1
+            self.save(program, mode, seed, found, "go-unstable", go)
+            return
+        keys = {k for k, _, _ in found}
+        results = [our, *(lab.ask("ours", program, mode, seed) for _ in range(3))]
+        same = [bool({short(k) for k, _, _ in compare(go, r)} & {short(k) for k in keys}) for r in results]
+        state = "ours-unstable" if not all(same) else "new"
+        if mode in ("fast", "split"):
+            # Does the answer of Go depend on the number of checkers?
+            for flags in (["--singleThreaded"], ["--checkers", "2"], ["--checkers", "3"], ["--checkers", "7"], ["--checkers", "16"]):
+                other_go = lab.tsc("go", [*program.args, *flags], limit=GO_LIMIT)
+                if other_go.state == "ok" and {k for k, _, _ in compare(go, other_go)} >= keys:
+                    st["go depends on checkers"] += 1
+                    self.save(program, mode, seed, found, "go-order", go)
+                    return
+        if "main" in lab.bins and state == "new":
+            main = lab.ask("main", program, mode, seed, 20)
+            old = {short(k) for k, _, _ in compare(go, main)}
+            if {short(k) for k in keys} <= old:
+                state = "old"
+            else:
+                found = [f for f in found if short(f[0]) not in old]
+        st[state] += 1
+        self.save(program, mode, seed, found, state, go)
+
+    def save(self, program, mode, seed, found, state, go):
+        """Writes the program, and its reduction when there are only a few with this signature."""
+        rank = lambda f: (f[0].startswith(("count", "exit", "trace")), f[0].startswith("count"), f[0].endswith(".map"))
+        found = sorted(found, key=rank)
+        key = found[0][0]
+        sig = f"{state} {short(key)}" + (" after a syntax error" if parser_errors(go) else "")
+        count = self.count(sig)
+        id_ = f"{self.args.seed}-{self.block}-{self.part}"
+        rec = {"id": id_, "state": state, "sig": sig, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
+               "kind": self.kind, "seed": seed, "detail": found[0][2][:1500], "n": count}
+        if count <= 40:
+            (self.out / "raw" / f"{id_}.ts").write_text(program.text(mode, f"split={seed}"), "utf-8", "surrogateescape")
+        limit = 8 if state == "new" else 3
+        if state in ("new", "old") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640)):
+            r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go)
+            small = r.run({f for k, f, _ in found if k == key})
+            self.lab.write(small)
+            go, our = self.lab.ask("go", small, r.mode), self.lab.ask("ours", small, r.mode, seed)
+            left = compare(go, our)
+            text = small.text(r.mode, f"split={seed}" if r.mode == "split" else "")
+            (self.out / "small" / f"{id_}.ts").write_text(text, "utf-8", "surrogateescape")
+            rec.update(small=len(text), tests=r.tests, small_mode=r.mode, small_keys=[k for k, _, _ in left][:8],
+                       small_detail="\n".join(d for _, _, d in left[:3])[:2000])
+            self.stats["reduced"] += 1
+        with open(self.out / "diffs.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+    def count(self, sig):
+        """How many differences have this signature, over all workers."""
+        path = self.out / "sigs" / hashlib.md5(sig.encode("utf-8", "replace")).hexdigest()
+        with open(path, "ab") as f:
+            f.write(b".")
+            f.flush()
+            return os.fstat(f.fileno()).st_size
+
+
+PRELUDE = """declare var console: { log(...args: any[]): void; error(...args: any[]): void; warn(...args: any[]): void };
+declare function setTimeout(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): number;
+declare function alert(message?: any): void;
+interface EventTarget { addEventListener(type: string, listener: (e: Event) => void): void }
+interface Event { type: string; target: EventTarget | null }
+interface MouseEvent extends Event { clientX: number; clientY: number }
+interface Node extends EventTarget { nodeName: string; parentNode: Node | null }
+interface Element extends Node { id: string; tagName: string }
+interface HTMLElement extends Element { title: string; onclick: ((this: HTMLElement, ev: MouseEvent) => any) | null }
+interface HTMLDivElement extends HTMLElement { align: string }
+interface Document extends Node { getElementById(id: string): HTMLElement | null; createElement(name: "div"): HTMLDivElement; createElement(name: string): HTMLElement }
+declare var document: Document;
+declare var window: { document: Document; name: string };
+"""
+
+
+def limit_memory(number, workers):
+    """Puts this process and its children in a cgroup, so that a program that needs too much memory stops alone."""
+    group = f"/sys/fs/cgroup/fuzz{number}"
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    most = max(3 << 30, int(ram * 2 / workers))
+    script = f"mkdir -p {group} && echo {most} > {group}/memory.max && echo 0 > {group}/memory.swap.max && echo {os.getpid()} > {group}/cgroup.procs"
+    done = subprocess.run([*DC.SUDO, "sh", "-c", script], capture_output=True)
+    if done.returncode:
+        resource.setrlimit(resource.RLIMIT_AS, (64 << 30, 64 << 30))
+
+
+def make_bins(args, base):
+    """The lib files with the compilers beside them: all see the same path of the lib files."""
+    lib = base / "lib"
+    lib.mkdir(parents=True, exist_ok=True)
+    DC.mount_files()
+    for f in (DC.FILES / "lib").iterdir():
+        if f.is_file():
+            shutil.copy2(f, lib / f.name)
+    bins = {}
+    for name, path in (("go", DC.oracle_lib() / "tsc"), ("ours", args.ours), ("main", args.main)):
+        if path:
+            shutil.copy2(path, lib / name)
+            os.chmod(lib / name, 0o755)
+            bins[name] = str(lib / name)
+    return bins
+
+
+def worker(k, args, pool, base, bins, out, end):
+    limit_memory(k, args.j)
+    lab = Lab(base / f"w{k}", bins)
+    fuzz = Fuzz(args, pool, lab, out)
+    state = out / f"worker{k}.json"
+    n, before, spent = k, {}, 0.0
+    if state.exists():
+        old = json.loads(state.read_text())
+        n, before, spent = old["next"], old["stats"], old["seconds"]
+        fuzz.stats.update(before)
+        fuzz.codes.update({int(c): v for c, v in old["codes"].items()})
+    start = saved = time.time()
+    while time.time() < end:
+        try:
+            fuzz.run_block(n)
+        except Exception:
+            fuzz.stats["errors of this tool"] += 1
+            with open(out / "errors.txt", "a") as f:
+                f.write(f"block {n}\n{traceback.format_exc()}\n")
+        n += args.j
+        if time.time() - saved > 20 or time.time() >= end:
+            saved = time.time()
+            for which in lab.runs:
+                fuzz.stats[f"runs {which}"] = before.get(f"runs {which}", 0) + lab.runs[which]
+                fuzz.stats[f"cpu {which}"] = round(before.get(f"cpu {which}", 0) + lab.cpu[which])
+            tmp = state.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"next": n, "stats": fuzz.stats, "codes": fuzz.codes, "stops": fuzz.stops, "seconds": spent + saved - start}))
+            tmp.replace(state)
+
+
+def cmd_run(args):
+    out = Path(args.out or Path.home() / "fuzz" / args.seed)
+    for d in ("raw", "small", "sigs"):
+        (out / d).mkdir(parents=True, exist_ok=True)
+    base = Path("/dev/shm/fuzz")
+    shutil.rmtree(base, ignore_errors=True)
+    bins = make_bins(args, base)
+    (out / "run.json").write_text(json.dumps({"seed": args.seed, "kinds": args.kinds, "j": args.j, "ours": sha(args.ours),
+                                              "main": args.main and sha(args.main)}))
+    t = time.time()
+    slow = out / "slow.json"
+    pool = Pool(set(json.loads(slow.read_text())) if slow.exists() else ())
+    if not slow.exists():
+        slow.write_text(json.dumps(find_slow(pool, bins, base, args.j)))
+        pool = Pool(set(json.loads(slow.read_text())))
+    print(f"{len(pool.units)} cases ({len(pool.batch)} for batches, {len(pool.js)} with JavaScript), {time.time() - t:.0f} s", flush=True)
+    if args.block is not None:
+        lab = Lab(base / "w0", bins)
+        fuzz = Fuzz(args, pool, lab, out)
+        fuzz.run_block(args.block)
+        print(json.dumps(fuzz.stats, indent=1))
+        return 0
+    end = time.time() + args.hours * 3600
+    pids = []
+    for k in range(args.j):
+        pid = os.fork()
+        if not pid:
+            try:
+                worker(k, args, pool, base, bins, out, end)
+            except BaseException:
+                traceback.print_exc()
+            os._exit(0)
+        pids.append(pid)
+    for pid in pids:
+        os.waitpid(pid, 0)
+    return cmd_status(argparse.Namespace(out=str(out)))
+
+
+def find_slow(pool, bins, base, j):
+    """The cases for which one of the compilers needs more than a second, or more than 1 GB."""
+    pids, parts = [], [base / f"slow{k}.json" for k in range(j)]
+    for k in range(j):
+        pid = os.fork()
+        if not pid:
+            lab, slow = Lab(base / f"s{k}", bins), []
+            limit_memory(k, j)
+            for u in pool.cases[k::j]:
+                p = Program({n: t for n, t in u.files.items() if not n.endswith("tsconfig.json")},
+                            {"noEmit": True, "lib": ["esnext"], "allowJs": True})
+                lab.write(p)
+                for which in ("go", "ours"):
+                    a = lab.tsc(which, ["--singleThreaded"], limit=5)
+                    if a.cpu > 1 or a.rss > 1000 or a.state == "hang":
+                        slow.append(u.rel)
+                        break
+            parts[k].write_text(json.dumps(slow))
+            os._exit(0)
+        pids.append(pid)
+    for pid in pids:
+        os.waitpid(pid, 0)
+    return sorted(x for p in parts for x in json.loads(p.read_text()))
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
+
+
+def cmd_status(args):
+    out = Path(args.out or max((Path.home() / "fuzz").iterdir(), key=os.path.getmtime))
+    total, codes, stops, seconds = collections.Counter(), collections.Counter(), collections.Counter(), 0
+    for f in out.glob("worker*.json"):
+        w = json.loads(f.read_text())
+        total.update(w["stats"])
+        codes.update(w["codes"])
+        stops.update(w["stops"])
+        seconds = max(seconds, w["seconds"])
+    print(f"{out}: {seconds / 3600:.2f} h, {total['programs'] / max(1, seconds):.1f} programs/s, {total['files'] / max(1, seconds):.0f} files/s")
+    print("  " + ", ".join(f"{k} {v}" for k, v in sorted(total.items())))
+    print(f"  {len(codes)} error codes, most: " + ", ".join(f"TS{c} {v}" for c, v in codes.most_common(12)))
+    print("  codes of the programs without a type check: " + ", ".join(f"TS{c} {v}" for c, v in stops.most_common(12)))
+    return 0
+
+
+def cmd_report(args):
+    rows = []
+    for d in args.out or sorted(map(str, (Path.home() / "fuzz").iterdir())):
+        for line in open(Path(d) / "diffs.jsonl"):
+            rows.append({**json.loads(line), "dir": d})
+    groups = collections.defaultdict(list)
+    for r in rows:
+        groups[r["sig"]].append(r)
+    for sig, some in sorted(groups.items(), key=lambda g: (g[0].split()[0], -len(g[1]))):
+        modes = collections.Counter(r["mode"] for r in some)
+        best = min((r for r in some if "small" in r), key=lambda r: r["small"], default=None)
+        print(f"{len(some):6} {sig}  [{', '.join(f'{m} {n}' for m, n in modes.most_common())}]" +
+              (f"  {best['dir']}/small/{best['id']}.ts" if best else f"  {some[0]['dir']}/raw/{some[0]['id']}.ts"))
+    return 0
+
+
+def programs_of(paths):
+    for p in map(Path, paths):
+        for f in sorted(p.rglob("*.ts")) if p.is_dir() else [p]:
+            text = f.read_text("utf-8", "surrogateescape")
+            program, mode = read_program(text)
+            m = re.search(r"split=(\d+)", text.partition("\n")[0])
+            yield f, program, mode, int(m[1]) if m else 1
+
+
+def cmd_check(args):
+    base = Path(f"/dev/shm/fuzz-check{os.getpid()}")
+    bad = 0
+    try:
+        lab = Lab(base / "w", make_bins(args, base))
+        for f, program, mode, seed in programs_of(args.files):
+            for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *MODES]):
+                lab.write(program)
+                go = lab.ask("go", program, m)
+                rows = {w: compare(go, lab.ask(w, program, m, seed)) for w in ("ours", "main") if w in lab.bins}
+                bad += bool(rows["ours"])
+                if rows["ours"] or args.verbose:
+                    print(f"{f} {m}: " + ", ".join(f"{w} {'differs' if d else 'equal'}" for w, d in rows.items()))
+                    for _, _, detail in rows["ours"][:4]:
+                        print("  " + detail[:700])
+                    if args.verbose:
+                        print("  go: " + go.out[:2000].replace("\n", "\n  "))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    print(f"{bad} differences")
+    return 1 if bad else 0
+
+
+def cmd_shrink(args):
+    base = Path(f"/dev/shm/fuzz-shrink{os.getpid()}")
+    try:
+        lab = Lab(base / "w", make_bins(args, base))
+        for f, program, mode, seed in programs_of(args.files):
+            mode = args.mode or mode
+            lab.write(program)
+            go = lab.ask("go", program, mode)
+            found = compare(go, lab.ask("ours", program, mode, seed))
+            if not found:
+                print(f"{f}: no difference in mode {mode}")
+                continue
+            key = args.key or found[0][0]
+            with_main = "main" in lab.bins and not {short(k) for k, _, _ in compare(go, lab.ask("main", program, mode, seed))} & {short(key)}
+            r = Reducer(lab, program, mode, seed, [key], with_main, go, args.seconds)
+            print(r.run({x for k, x, _ in found if k == key}).text(r.mode, f"split={seed}" if r.mode == "split" else ""))
+            print(f"// {key}, {r.tests} tests")
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    return 0
+
+
+def cmd_unpack(args):
+    _, program, mode, seed = next(programs_of([args.file]))
+    for name, text in {**program.files, "tsconfig.json": program.config()}.items():
+        path = Path(args.dir, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    for which, flags in zip(("go: ", "ours:"), MODES[mode]):
+        print(which, "tsc -p", args.dir, *program.args, *flags)
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--ours", required=True)
+    r.add_argument("--main")
+    r.add_argument("--seed", default="1")
+    r.add_argument("--hours", type=float, default=2)
+    r.add_argument("--out")
+    r.add_argument("--kinds", default="batch=10,case=4,gen=8,project=3,big=2")
+    r.add_argument("--modes")
+    r.add_argument("--block", type=int)
+    r.add_argument("-j", type=int, default=os.cpu_count())
+    s = sub.add_parser("status")
+    s.add_argument("out", nargs="?")
+    s = sub.add_parser("report")
+    s.add_argument("out", nargs="*")
+    for name in ("check", "shrink"):
+        s = sub.add_parser(name)
+        s.add_argument("files", nargs="+")
+        s.add_argument("--ours", required=True)
+        s.add_argument("--main")
+        s.add_argument("--mode")
+        s.add_argument("--key")
+        s.add_argument("--seconds", type=float, default=300)
+        s.add_argument("-v", "--verbose", action="store_true")
+    s = sub.add_parser("unpack")
+    s.add_argument("file")
+    s.add_argument("dir")
+    a = p.parse_args()
+    return globals()["cmd_" + a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
