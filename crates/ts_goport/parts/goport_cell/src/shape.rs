@@ -492,12 +492,14 @@ unsafe impl<F: Format, T: Shaped<F>> Shaped<F> for Box<T> {
 }
 
 // The typed functions of the tables. Each gets a pointer to a value of the
-// type in its name.
+// type in its name. `Ref` and `Mut` both call them, so they borrow the value
+// only shared, and what they give can write only when `p` can.
 #[allow(unsafe_code)]
 unsafe fn option_get<T>(p: Raw) -> *mut u8 {
     // SAFETY: `p` is an `Option<T>`.
-    match unsafe { p.cast::<Option<T>>().as_mut() } {
-        Some(v) => std::ptr::from_mut(v).cast(),
+    match unsafe { p.cast::<Option<T>>().as_ref() } {
+        // The place of the value, with the rights of `p`.
+        Some(v) => p.as_ptr().with_addr(std::ptr::from_ref(v).addr()),
         None => std::ptr::null_mut(),
     }
 }
@@ -517,14 +519,14 @@ unsafe fn option_set<T>(p: Raw, some: bool) {
 }
 #[allow(unsafe_code)]
 unsafe fn vec_parts<T>(p: Raw) -> Parts {
-    // SAFETY: `p` is a `Vec<T>`.
-    let v = unsafe { p.cast::<Vec<T>>().as_mut() };
-    let (len, capacity) = (v.len(), v.capacity());
-    let data = NonNull::from(v.as_mut_slice()).cast();
-    Parts {
-        data,
-        len,
-        capacity,
+    // SAFETY: `p` is a `Vec<T>`. The pointer in it is never null.
+    unsafe {
+        let v = p.cast::<Vec<T>>().as_ref();
+        Parts {
+            data: NonNull::new_unchecked(v.as_ptr().cast_mut()).cast(),
+            len: v.len(),
+            capacity: v.capacity(),
+        }
     }
 }
 #[allow(unsafe_code)]
@@ -1474,4 +1476,267 @@ macro_rules! shape_custom {
                 $crate::shape::ShapeRef::new(const { &$crate::shape::Shape::of_custom::<$ty>() });
         }
     };
+}
+
+#[cfg(test)]
+// The macros write `unsafe` here. In another crate the lint does not see it.
+#[allow(unsafe_code)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A format that writes debug text.
+    enum Text {}
+    impl Format for Text {
+        type Out = String;
+        type In<'a> = &'a str;
+        type Error = ();
+        type Rules = ();
+        type Any = String;
+    }
+
+    thread_local! {
+        /// The number of live `Counted` values.
+        static LIVE: Cell<i32> = const { Cell::new(0) };
+    }
+
+    /// A type with its own code that counts its values.
+    #[derive(Debug, PartialEq)]
+    struct Counted(u8);
+    impl Counted {
+        fn new(n: u8) -> Counted {
+            LIVE.set(LIVE.get() + 1);
+            Counted(n)
+        }
+    }
+    impl Default for Counted {
+        fn default() -> Self {
+            Counted::new(0)
+        }
+    }
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            Counted::new(self.0)
+        }
+    }
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            LIVE.set(LIVE.get() - 1);
+        }
+    }
+    impl Custom<Text> for Counted {
+        const NAME: &'static str = "Counted";
+        fn write(&self, out: &mut String) -> Result<(), ()> {
+            out.push_str(&format!("#{}", self.0));
+            Ok(())
+        }
+        fn read(&mut self, input: &mut &str) -> Result<(), ()> {
+            self.0 = input.len() as u8;
+            Ok(())
+        }
+    }
+    shape_custom!(Text, Counted);
+
+    /// A type with no shape.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Unknown(Vec<Counted>);
+
+    #[derive(Debug, Default, PartialEq)]
+    struct Name(String);
+    shape_newtype!(Text, Name, "a.Name");
+
+    #[derive(Debug, Default, PartialEq)]
+    struct Empty;
+    shape_struct!(Text, Empty, "Empty", &(), {});
+
+    /// Every kind of field, with an `Option` that has a tag, one that has a
+    /// niche, types of size 0 and a type that contains itself.
+    #[derive(Debug, Default, PartialEq)]
+    struct Node {
+        flag: bool,
+        byte: u8,
+        int: i32,
+        long: i64,
+        float: f64,
+        text: Name,
+        shared: Cow<'static, str>,
+        maybe_int: Option<u32>,
+        maybe_flag: Option<bool>,
+        maybe_text: Option<String>,
+        maybe_maybe: Option<Option<u64>>,
+        maybe_empty: Option<Empty>,
+        empties: Vec<Empty>,
+        boxed_empty: Box<Empty>,
+        counted: Counted,
+        counteds: Vec<Option<Counted>>,
+        unknown: Unknown,
+        next: Option<Box<Node>>,
+        nodes: Vec<Node>,
+    }
+    shape_struct!(Text, Node, "Node", &(), {
+        flag: ("flag" 0), byte: ("byte" 0), int: ("int" 0), long: ("long" 0), float: ("float" 0),
+        text: ("text" 0), shared: ("shared" 0), maybe_int: ("maybeInt" 0),
+        maybe_flag: ("maybeFlag" 0), maybe_text: ("maybeText" 0), maybe_maybe: ("maybeMaybe" 0),
+        maybe_empty: ("maybeEmpty" 0), empties: ("empties" 0), boxed_empty: ("boxedEmpty" 0),
+        counted: ("counted" 0), counteds: ("counteds" 0), unknown: (opaque 1), next: ("next" 0),
+        nodes: ("nodes" 0),
+    });
+
+    fn show(v: Ref<'_, Text>, out: &mut String) {
+        match v.view() {
+            View::Bool(v) => out.push_str(&format!("{v} ")),
+            View::Int(v) => out.push_str(&format!("{v} ")),
+            View::Uint(v) => out.push_str(&format!("{v}u ")),
+            View::Float(v) => out.push_str(&format!("{v:.1} ")),
+            View::Str(v) => out.push_str(&format!("{v:?} ")),
+            View::Struct(v) => {
+                out.push('{');
+                for (f, v) in v.fields().filter(|(f, _)| f.flags == 0) {
+                    out.push_str(f.name());
+                    out.push(':');
+                    show(v, out);
+                }
+                out.push('}');
+            }
+            View::Option(None) => out.push_str("- "),
+            View::Option(Some(v)) => show(v, out),
+            View::List(v) => {
+                out.push('[');
+                v.items().for_each(|v| show(v, out));
+                out.push(']');
+            }
+            View::Custom(v) => v.write(out).unwrap(),
+        }
+    }
+
+    /// Gives every part of `v` a value, `depth` nodes deep.
+    fn fill(v: Mut<'_, Text>, depth: usize) {
+        match v.view() {
+            ViewMut::Bool(v) => *v = true,
+            ViewMut::Number(v) => {
+                let n = if v.signed { u64::MAX - 1 } else { 250 };
+                assert!(matches!(v.bits(), 8 | 32 | 64));
+                v.set(n);
+            }
+            ViewMut::Float(v) => *v = 0.5,
+            ViewMut::Str(v) => v.push_str("text"),
+            ViewMut::Cow(v) => *v = Cow::Owned("shared".to_string()),
+            ViewMut::Struct(mut v) => {
+                for i in 0..v.fields().len() {
+                    let f = &v.fields()[i];
+                    let node = matches!(f.name(), "next" | "nodes");
+                    if f.flags == 0 && (!node || depth > 0) {
+                        fill(v.field(i), depth - usize::from(node));
+                    }
+                }
+            }
+            ViewMut::Option(v) => fill(v.get_or_default(), depth),
+            // Enough items to move the block.
+            ViewMut::List(mut v) => (0..5).for_each(|_| fill(v.push_default(), depth)),
+            ViewMut::Custom(v) => {
+                let _ = v.read(&mut "seven77");
+            }
+        }
+    }
+
+    fn node(depth: usize) -> Node {
+        Node {
+            flag: true,
+            byte: 250,
+            int: -2,
+            long: -2,
+            float: 0.5,
+            text: Name("text".to_string()),
+            shared: Cow::Borrowed("shared"),
+            maybe_int: Some(250),
+            maybe_flag: Some(true),
+            maybe_text: Some("text".to_string()),
+            maybe_maybe: Some(Some(250)),
+            maybe_empty: Some(Empty),
+            empties: vec![Empty, Empty, Empty, Empty, Empty],
+            boxed_empty: Box::new(Empty),
+            counted: Counted::new(7),
+            counteds: (0..5).map(|_| Some(Counted::new(7))).collect(),
+            unknown: Unknown::default(),
+            next: (depth > 0).then(|| Box::new(node(depth - 1))),
+            nodes: (0..5 * depth.min(1)).map(|_| node(depth - 1)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_shape_reads_writes_copies_and_frees_as_the_type_does() {
+        {
+            let mut v = Node::default();
+            assert_eq!(
+                Owned::<Text>::default_of::<Empty>().into_value(),
+                Some(Empty)
+            );
+            fill(Mut::new(&mut v), 2);
+            // `fill` cannot see into a type with no shape.
+            v.unknown.0.push(Counted::new(1));
+            let mut want = node(2);
+            want.unknown.0.push(Counted::new(1));
+            assert_eq!(v, want);
+
+            let (mut got_text, mut want_text) = (String::new(), String::new());
+            show(Ref::new(&v), &mut got_text);
+            show(Ref::new(&want), &mut want_text);
+            assert_eq!(got_text, want_text);
+            assert!(got_text.starts_with(
+                "{flag:true byte:250u int:-2 long:-2 float:0.5 text:\"text\" shared:\"shared\" \
+                 maybeInt:250u maybeFlag:true maybeText:\"text\" maybeMaybe:250u maybeEmpty:{}\
+                 empties:[{}{}{}{}{}]boxedEmpty:{}counted:#7counteds:[#7#7#7#7#7]next:{flag:true"
+            ));
+
+            assert_eq!(clone_shaped::<Text, _>(&v), v);
+            // The parts of a value that a typed change made, and `reset`.
+            v.nodes.truncate(1);
+            v.nodes.shrink_to_fit();
+            v.next = None;
+            fill(Mut::new(&mut v.nodes), 0);
+            assert_eq!(v.nodes.len(), 6);
+            Mut::<Text>::new(&mut v).reset();
+            assert_eq!(v, Node::default());
+        }
+        assert_eq!(LIVE.get(), 0);
+    }
+
+    #[test]
+    fn an_owned_value_keeps_its_type() {
+        {
+            let mut any = Owned::<Text>::new(node(1));
+            assert!(any.downcast_ref::<Name>().is_none());
+            assert_eq!(any.downcast_ref::<Node>(), Some(&node(1)));
+            let copy = any.clone();
+            any.downcast_mut::<Node>().unwrap().next = None;
+            assert_eq!(copy.into_value::<Node>(), Some(node(1)));
+            assert_eq!(format!("{any:?}"), "Node");
+            any.as_mut().reset();
+            assert_eq!(any.into_value::<Node>(), Some(Node::default()));
+            assert_eq!(
+                Owned::<Text>::default().into_value::<String>(),
+                Some(String::new())
+            );
+
+            const TYPE: OwnedType<Text> = OwnedType::of::<Node>();
+            assert!(TYPE.is::<Node>() && !TYPE.is::<Name>());
+            let zero = TYPE.default_value();
+            assert_eq!(zero.into_value::<Node>(), Some(Node::default()));
+        }
+        assert_eq!(LIVE.get(), 0);
+    }
+
+    #[test]
+    fn an_option_goes_back_to_none() {
+        let mut v = Some(Name("a".to_string()));
+        let ViewMut::Option(option) = Mut::<Text>::new(&mut v).view() else {
+            unreachable!()
+        };
+        option.clear();
+        assert_eq!(v, None);
+        let name = <Vec<Option<Box<Name>>> as Shaped<Text>>::SHAPE;
+        let inner = name.inner().unwrap().inner().unwrap();
+        assert_eq!((name.name(), inner.name()), ("[]", ""));
+        assert_eq!(inner.unboxed().name(), "a.Name");
+    }
 }
