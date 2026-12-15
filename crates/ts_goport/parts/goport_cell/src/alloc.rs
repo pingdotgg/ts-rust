@@ -110,7 +110,7 @@ static BIN: [Bin; BINS + 1] = {
 const fn bin_of(size: usize) -> usize {
     let last = size - 1;
     let top = (last | 64).ilog2() as usize;
-    top * 4 - 23 + (last >> (top - 2))
+    top * 4 - 23 + ((last * 4) >> top)
 }
 
 #[inline(always)]
@@ -195,11 +195,13 @@ static PAGES: Shared<Pages> = Shared::new(Pages {
 
 /// `purge` starts when more than 64 MiB are unused.
 const KEEP: usize = (64 << 20) >> SHIFT;
+/// wasm cannot give memory back.
+const PURGES: bool = !cfg!(target_family = "wasm");
 
 /// The list of a run of `n` granules.
 const fn list_of(n: usize) -> usize {
     let top = (n | 4).ilog2() as usize;
-    let list = top * 4 - 8 + (n >> (top - 2));
+    let list = top * 4 - 8 + ((n * 4) >> top);
     if list < LISTS { list } else { LISTS - 1 }
 }
 
@@ -267,7 +269,7 @@ impl Pages {
             dirty |= after;
         }
         self.link(start, n, dirty);
-        if self.unused > self.purge_at {
+        if PURGES && self.unused > self.purge_at {
             self.purge();
         }
     }
@@ -293,7 +295,7 @@ impl Pages {
         kind(start + len - 1).store(FREE as u8, Relaxed);
         self.lists[list] = run;
         self.filled |= 1 << list;
-        if dirty {
+        if PURGES && dirty {
             self.unused += len;
         }
     }
@@ -322,7 +324,7 @@ impl Pages {
             } else {
                 (*prev).next = next;
             }
-            if dirty {
+            if PURGES && dirty {
                 self.unused -= len;
             }
             kind(start).store(0, Relaxed);
@@ -591,6 +593,102 @@ unsafe impl GlobalAlloc for Alloc {
     }
 }
 
+/// The same allocator for the C library of a static binary. Without these
+/// names, the linker adds the one of musl (8 KB) or of wasi-libc (11 KB).
+/// Not in the tests: they count what they use.
+#[cfg(all(
+    not(test),
+    any(
+        target_family = "wasm",
+        all(target_env = "musl", target_feature = "crt-static")
+    )
+))]
+mod c {
+    use super::{BINS, GRANULE, bin, granule_of, kind, large_len};
+    use std::alloc::{GlobalAlloc, Layout};
+    use std::ptr::null_mut;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[unsafe(no_mangle)]
+    extern "C" fn malloc(size: usize) -> *mut u8 {
+        super::malloc(size.max(1))
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn calloc(n: usize, size: usize) -> *mut u8 {
+        n.checked_mul(size)
+            .map_or(null_mut(), |size| super::calloc(size.max(1)))
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn free(p: *mut u8) {
+        if !p.is_null() {
+            // SAFETY: the caller has the memory from this module.
+            unsafe { super::free(p) }
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn realloc(p: *mut u8, size: usize) -> *mut u8 {
+        if p.is_null() {
+            return malloc(size);
+        }
+        let start = granule_of(p);
+        let index = kind(start).load(Relaxed) as usize;
+        let old = if index <= BINS {
+            bin(index).size as usize
+        } else {
+            large_len(start) * GRANULE
+        };
+        // SAFETY: as in `free`. The object has `old` bytes.
+        unsafe { super::realloc(p, old, size.max(1)) }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn aligned_alloc(align: usize, size: usize) -> *mut u8 {
+        // SAFETY: the size is not 0.
+        Layout::from_size_align(size.max(1), align)
+            .map_or(null_mut(), |layout| unsafe { super::Alloc.alloc(layout) })
+    }
+
+    // Files of musl that start a process or read the time zone use these
+    // names.
+
+    #[cfg(target_env = "musl")]
+    #[unsafe(no_mangle)]
+    extern "C" fn __libc_malloc(size: usize) -> *mut u8 {
+        malloc(size)
+    }
+
+    #[cfg(target_env = "musl")]
+    #[unsafe(no_mangle)]
+    extern "C" fn __libc_calloc(n: usize, size: usize) -> *mut u8 {
+        calloc(n, size)
+    }
+
+    #[cfg(target_env = "musl")]
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn __libc_free(p: *mut u8) {
+        // SAFETY: as in `free`.
+        unsafe { free(p) }
+    }
+
+    /// musl makes it from `aligned_alloc`. wasi-libc has it in the file of
+    /// its `malloc`.
+    #[cfg(target_family = "wasm")]
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn posix_memalign(to: *mut *mut u8, align: usize, size: usize) -> i32 {
+        const ENOMEM: i32 = 48;
+        let p = aligned_alloc(align, size);
+        if p.is_null() {
+            return ENOMEM;
+        }
+        // SAFETY: the caller gives a place for the pointer.
+        unsafe { to.write(p) };
+        0
+    }
+}
+
 /// Call it first in `main`, before threads start. Returns false when the run
 /// will have pages of 4 KiB (`thp.rs`): `launch` in `bin/tsgo.rs` then does
 /// the work in a second process, so that the caller does not wait until they
@@ -629,6 +727,12 @@ pub struct Stats {
 /// `Alloc` is not the global allocator.
 #[must_use]
 pub fn stats() -> Stats {
+    let mut stats = own_stats();
+    stats.bytes += crate::heap::used_bytes() as u64;
+    stats
+}
+
+fn own_stats() -> Stats {
     let mut stats = small::stats();
     PAGES.with(|pages| {
         stats.bytes += (pages.large << SHIFT) as u64;
@@ -636,7 +740,6 @@ pub fn stats() -> Stats {
             stats.requests += pages.requests;
         }
     });
-    stats.bytes += crate::heap::used_bytes() as u64;
     stats
 }
 
@@ -1287,7 +1390,6 @@ mod sys {
         (old != usize::MAX).then_some(old * ALIGN)
     }
 
-    /// wasm cannot give memory back.
     pub unsafe fn purge(_: *mut u8, _: usize) {}
 }
 
@@ -1454,7 +1556,7 @@ mod tests {
         const THREADS: usize = 8;
         const STEPS: usize = if cfg!(miri) { 300 } else { 50_000 };
         let _one = ONE_TEST.lock();
-        let before = stats();
+        let before = own_stats();
         let shared: [Mutex<Vec<Block>>; 4] = Default::default();
         for round in 0..if cfg!(miri) { 2 } else { 4 } {
             std::thread::scope(|scope| {
@@ -1492,7 +1594,7 @@ mod tests {
         }
         drop(shared);
         small::flush();
-        let after = stats();
+        let after = own_stats();
         assert_eq!(after.bytes, before.bytes);
         assert!(after.requests > before.requests);
     }
