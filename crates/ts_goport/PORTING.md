@@ -1441,39 +1441,11 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   elysia) parses and binds on 16 threads when the process may run on 16 or
   more physical cores (the CPUs of `Cpus_allowed_list` with SMT siblings
   counted once).
-- PGO: `scripts/build-pgo.sh [out-dir]` does an instrumented build
-  (`-Cprofile-generate`), trains on query, hono, zod, effect, elysia and
-  about 200 corpus cases (plus `tsgo --noEmit` on the five projects and
-  `goport_emit` on query and hono), merges with `llvm-profdata` and builds
-  with `-Cprofile-use`. Output must stay byte-identical to the plain
-  `goport` build; verify the PGO binary like any other. The gate does not
-  run `tsgo`, so check it separately. The binaries (with `tsgo`) land in
-  `<out-dir>/target-use/goport/`.
-  Round 5 (1.95): 9% faster on query and 12 to 15% on hono, zod, effect and
-  elysia, with the same peak RSS.
-  Retrain when the allocator or hot code changes.
-- PGO toolchain: the script sets `RUSTUP_TOOLCHAIN=1.95.0` unless it is
-  already set. The system `llvm-profdata` is LLVM 22, which matches rustc
-  1.95 (LLVM 22). rustc 1.93 (LLVM 21) cannot read the indexed format 13
-  that LLVM 22 writes, and it only warns and builds without the profile.
-  The script checks that `llvm-profdata` is not newer than rustc's LLVM and
-  stops on a mismatch. For another toolchain, use
-  `rustup component add llvm-tools` or set `LLVM_PROFDATA`.
-- BOLT: `scripts/build-bolt.sh <bin-dir> [out-dir]` makes BOLT copies of
-  `tsgo` and `goport`, normally of the PGO bins. It runs on zbook (perf
-  LBR samples; perf cannot profile on cup2 or alvin): it records the five
-  projects at 4 cores and 16 threads, then runs `perf2bolt`, `merge-fdata`
-  and `llvm-bolt`. BOLT uses relocation mode (it also orders functions)
-  when the bin has `.rela.text`; the PGO use build links with
-  `--emit-relocs` for this. The script writes the BOLT bins only when their
-  stdout, stderr and exit code equal the input bins on every run. BOLT
-  rewrites machine code, so run the gate, the language-server batteries and
-  the `tsgo` stdout check against Go tsgo on the BOLT bins. `build-pgo.sh`
-  `PGO_LINK=nopie` or `static` links a non-PIE bin, like Go tsgo; BOLT
-  refuses static bins. Round 3 on cup2 (PGO with `PGO_LINK=nopie`, then
-  BOLT, against the plain `goport` build of the same source): query 15 to
-  20% faster, hono 13 to 20%, zod 13 to 18%, effect 21 to 24%. BOLT alone
-  (against the PGO bins) gave 0 to 9%.
+- Release build: `scripts/build-release.sh <out-dir>` (its header has the steps, its comments the reason of
+  each flag). It trains on the set of `scripts/goport/pgo-train.sh`. Output must stay
+  byte-identical to the plain `goport` build; verify the release tsc like any other.
+  It uses the llvm-tools of its own toolchain: an `llvm-profdata` of a newer LLVM
+  writes a profile that rustc cannot read, and rustc then only warns.
 
 ### Panic frames of a stripped tsc
 
