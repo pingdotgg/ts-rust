@@ -926,7 +926,7 @@ impl Checker {
             if is_resolved_p17(resolved_module) {
                 let rm = resolved_module.unwrap();
                 // ts#64159 (checker.go:15713): Go reads `ResolvedModule.ResolvedPath`.
-                let redirect = get_project_reference_from_source(rm.resolved_path.as_str());
+                let redirect = get_project_reference_from_source(&rm.resolved_path);
                 if let Some(redirect) = redirect.filter(|r| !r.output_dts.is_empty()) {
                     self.error(
                         error_node,

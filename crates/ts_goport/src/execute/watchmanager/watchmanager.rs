@@ -56,7 +56,7 @@ struct DirWatchUpdate {
 
 /// Go `CaseSensitivity.PathKey` of a rooted, normalized directory.
 fn path_key(dir: &str, use_case_sensitive_file_names: bool) -> String {
-    tspath::to_path(dir, "", use_case_sensitive_file_names).0
+    tspath::to_path(dir, "", use_case_sensitive_file_names).into_string()
 }
 
 // Go: watchmanager.go:35 WatchManager
