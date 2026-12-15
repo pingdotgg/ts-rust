@@ -318,33 +318,19 @@ impl Pass {
 
     /// The work of checker `me`, on its thread: checks files while there are any.
     pub(super) fn run(&self, me: usize, check: Check) {
-        let mut mine = Vec::new();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if self.workers {
+                return self.run_jobs(me, check);
+            }
+            let mut mine = Vec::new();
             with_checker_at(me, |checker| {
-                let more = if self.workers {
-                    crate::fast_mode::store_workers()
-                } else {
-                    1
-                };
-                let mut more: Vec<_> = (1..more).map(|_| Box::new(checker.worker())).collect();
                 while let Some(i) = self.next(me) {
                     self.check_file(me, checker, i, check);
                     mine.push(self.files[i]);
-                    for other in &mut more {
-                        std::mem::swap(checker, other);
-                    }
                 }
-                // Their heaps hold objects that the others use.
-                std::mem::forget(more);
             });
-            // PERF (sched): the declaration diagnostics of this checker's
-            // files, while others still check. `get_declaration_diagnostics`
-            // finds them in the cache.
             for file in mine {
-                if !self.declarations || self.lock().has_errors {
-                    break;
-                }
-                get_declaration_diagnostics_for_file(file);
+                self.check_declarations(file);
             }
         }));
         if let Err(panic) = run {
@@ -354,11 +340,40 @@ impl Pass {
         }
     }
 
+    /// `run` for a worker of a store: each file is a job.
+    fn run_jobs(&self, me: usize, check: Check) {
+        let more = 1..crate::fast_mode::store_workers();
+        let mut more: Vec<_> =
+            with_checker_at(me, |c| more.map(|_| Box::new(c.worker())).collect());
+        while let Some(i) = self.next(me) {
+            let file = self.files[i];
+            with_checker_at(me, |checker| {
+                checker.begin_file(file);
+                self.check_file(me, checker, i, check);
+            });
+            self.check_declarations(file);
+            with_checker_at(me, |checker| {
+                checker.end_file();
+                for other in &mut more {
+                    std::mem::swap(checker, other);
+                }
+            });
+        }
+        // Their heaps hold objects that the others use.
+        std::mem::forget(more);
+    }
+
+    // PERF (sched): the declaration diagnostics of a file that this checker
+    // has checked, while others still check. `get_declaration_diagnostics`
+    // finds them in the cache.
+    fn check_declarations(&self, file: Node) {
+        if self.declarations && !self.lock().has_errors {
+            get_declaration_diagnostics_for_file(file);
+        }
+    }
+
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
-        if self.workers {
-            checker.begin_file(file);
-        }
         let seen = checker.job.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.order_signs = OrderSigns::default();
@@ -376,9 +391,6 @@ impl Pass {
             .map(|diagnostic| (by, diagnostic.file, diagnostic.code, diagnostic.pos))
             .collect();
         let found_globals = checker.get_global_diagnostics();
-        if self.workers {
-            checker.end_file();
-        }
         // The later work of the file is for the checker that has its types.
         with_tables(|tables| {
             let checkers = tables
