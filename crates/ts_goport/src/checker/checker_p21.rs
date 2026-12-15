@@ -123,17 +123,21 @@ impl Checker {
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.find_computed_name_links(node);
-            if links.has_name() != Tristate::Unknown {
+            let has_name = self.get(links.has_name());
+            if has_name != 0 {
+                let name = self.get(links.name());
                 return (
-                    Cow::Borrowed(links.name().as_str()),
-                    links.has_name().is_true(),
+                    Cow::Borrowed(name.as_str()),
+                    has_name == Tristate::True as u32,
                 );
             }
+            let frame = self.begin();
             let t = self.get_type_of_expression(node.expression());
             let (name, exists) = self.try_get_name_from_type(t);
             let links = self.computed_name_links(node);
-            links.set_name(name);
-            links.set_has_name(bool_to_tristate(exists));
+            let _ = self.set(links.name(), name);
+            let _ = self.set(links.has_name(), bool_to_tristate(exists) as u32);
+            self.end(frame);
             return (Cow::Borrowed(name.as_str()), exists);
         }
         (Cow::Borrowed(""), false)
@@ -314,10 +318,7 @@ impl Checker {
                 self.get(slot.resolved_base_constraint()).is_some()
             }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
-                TypeSystemEntity::Node(n) => self
-                    .find_node_links(n)
-                    .flags()
-                    .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED),
+                TypeSystemEntity::Node(n) => self.get(InitializerIsUndefined(n)) != 0,
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.

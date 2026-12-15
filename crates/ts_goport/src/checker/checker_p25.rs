@@ -1426,8 +1426,7 @@ impl Checker {
                 SymbolFlags::TYPE,
                 false, /*ignoreErrors*/
             );
-            linked = resolved;
-            self.link_symbol(node, linked);
+            linked = self.link_symbol(node, resolved);
         }
         linked
     }

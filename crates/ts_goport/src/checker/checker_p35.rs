@@ -176,7 +176,7 @@ impl Checker {
                         let expr_type = self.check_expression_cached(name.expression());
                         let key_type = self.get_literal_type_from_property_name(name.name());
                         let index_symbol = self.get_applicable_index_symbol(expr_type, key_type);
-                        self.link_symbol(name, index_symbol);
+                        let _ = self.link_symbol(name, index_symbol);
                     }
                 } else {
                     self.check_qualified_name(name, CheckMode::NORMAL);
@@ -411,7 +411,9 @@ impl Checker {
     pub fn get_applicable_index_symbol(&mut self, t: TypeId, key_type: TypeId) -> SymbolId {
         let info = self.get_applicable_index_info(t, key_type);
         if info.is_some() && info != self.any_base_type_index_info {
-            if info.index_symbol().is_nil() {
+            // No frame: the symbol is a part of the index info.
+            let mut index_symbol = self.get(info.index_symbol());
+            if index_symbol.is_nil() {
                 let mut declarations: Vec<Node> = Vec::new();
                 if info.declaration().is_some() {
                     declarations.push(info.declaration());
@@ -433,10 +435,10 @@ impl Checker {
                     self.value_symbol_links(symbol)
                         .resolved_type()
                         .init(info.value_type());
-                    info.set_index_symbol(symbol);
+                    index_symbol = self.set_final(info.index_symbol(), symbol);
                 }
             }
-            return info.index_symbol();
+            return index_symbol;
         }
         SymbolId::NIL
     }

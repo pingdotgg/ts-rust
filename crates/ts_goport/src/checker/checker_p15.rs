@@ -1526,8 +1526,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.link_symbol(node, resolved);
-        resolved
+        self.link_symbol(node, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil

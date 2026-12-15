@@ -153,7 +153,6 @@ kind_fields! {
 
     // Go: checker/types.go:1354 EvolvingArrayType
     element_type, set_element_type: TypeId = 64;
-    final_array_type, set_final_array_type: TypeId = 68;
 
     // Go: checker/types.go:1362 UnionOrIntersectionType
     /// KINDS: Union, Intersection, TemplateLiteral.
@@ -258,6 +257,8 @@ kind_facts! {
     resolved_properties: List<SymbolId> = 72;
     /// Instantiation with type parameters mapped to never type.
     unique_literal_filled_instantiation: TypeId = 76;
+    /// KINDS: EvolvingArray.
+    final_array_type: TypeId = 68;
 }
 
 heap_bits! {
@@ -821,12 +822,13 @@ heap_struct! {
         resolved_return_type: TypeId = 28;
         resolved_type_predicate: TypePredicateId = 32;
         isolated_signature_type: TypeId = 44;
+        /// PORT: Go `resolvedMinArgumentCount` + 1.
+        resolved_min_argument_count: u32 = 12;
     ] {
         flags, set_flags: SignatureFlags = 0;
         /// The number of this signature in its checker, from 1.
         id, set_id: u32 = 4;
         min_argument_count, set_min_argument_count: i32 = 8;
-        resolved_min_argument_count, set_resolved_min_argument_count: i32 = 12;
         /// PORT: Go compares this list by slice identity (`core.Same`):
         /// compare the handles.
         type_parameters, set_type_parameters: List<TypeId> = 16;
@@ -856,12 +858,13 @@ heap_struct! {
     }
 
     // Go: checker/types.go:1685 IndexInfo
-    pub struct IndexInfoId: (24) {
+    pub struct IndexInfoId: (24) [
+        /// Synthetic property symbol for this index signature.
+        index_symbol: SymbolId = 12;
+    ] {
         key_type, set_key_type: TypeId = 0;
         value_type, set_value_type: TypeId = 4;
         is_readonly, set_is_readonly: bool = 8;
-        /// Synthetic property symbol for this index signature.
-        index_symbol, set_index_symbol: SymbolId = 12;
         /// `ElementWithComputedPropertyName`.
         components, set_components: List<Node> = 16;
         /// `IndexSignatureDeclaration`.

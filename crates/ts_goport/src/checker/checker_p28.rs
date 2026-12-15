@@ -415,7 +415,6 @@ impl Checker {
         sig.resolved_return_type().init(resolved_return_type);
         sig.resolved_type_predicate().init(resolved_type_predicate);
         sig.set_min_argument_count(min_argument_count);
-        sig.set_resolved_min_argument_count(-1);
         sig
     }
 
@@ -1045,19 +1044,16 @@ impl Checker {
                 r: union_reduction,
                 a: get_alias_key(alias),
             };
-            let mut t = self
-                .union_of_union_types
-                .get(&key)
-                .copied()
-                .unwrap_or_default();
+            let mut t = self.get(UnionOfUnion(key));
             if t.is_nil() {
+                let frame = self.begin();
                 t = self.get_union_type_worker(
                     types,
                     union_reduction,
                     alias,
                     TypeId::NIL, /*origin*/
                 );
-                self.union_of_union_types.insert(key, t);
+                t = self.finish(frame, UnionOfUnion(key), t);
             }
             return t;
         }

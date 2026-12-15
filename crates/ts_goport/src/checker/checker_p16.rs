@@ -705,8 +705,10 @@ impl Checker {
     /// member named `INTERNAL_SYMBOL_NAME_COMPUTED`.
     #[inline(never)]
     fn get_late_bound_symbol_slow(&mut self, symbol: SymbolId) -> SymbolId {
-        let links = self.late_bound_links(symbol);
-        if links.late_symbol().is_nil() {
+        let slot = self.late_bound_links(symbol).late_symbol();
+        let mut late_symbol = self.get(slot);
+        if late_symbol.is_nil() {
+            let frame = self.begin();
             let declarations = symbol.declarations();
             let mut has_late_bindable = false;
             for &d in &declarations {
@@ -723,12 +725,14 @@ impl Checker {
                 } else {
                     self.get_members_of_symbol(parent);
                 }
+                late_symbol = self.get(slot);
             }
+            if late_symbol.is_nil() {
+                late_symbol = self.set(slot, symbol);
+            }
+            self.end(frame);
         }
-        if links.late_symbol().is_nil() {
-            links.set_late_symbol(symbol);
-        }
-        links.late_symbol()
+        late_symbol
     }
 
     // Go: checker/checker.go:14702 resolveSymbol

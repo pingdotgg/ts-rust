@@ -222,7 +222,7 @@ pub struct Links {
     /// has (`other_index`). Their `id` is the state of the owner.
     others: IndexTable,
     /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
-    node_symbols: IndexTable,
+    pub(super) node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     pub(super) node_types: IndexTable,
     /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
@@ -543,19 +543,6 @@ impl Checker {
     // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
     // a node that gets links has one: no node id reaches output. Nil has no
     // links.
-    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
-    /// node refers to, or nil.
-    #[inline]
-    pub fn linked_symbol(&self, node: Node) -> SymbolId {
-        SymbolId::of(self.links.node_symbols.get(node.known_id()))
-    }
-
-    pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
-        self.links
-            .node_symbols
-            .set(&self.heap, node.id(), symbol.bits());
-    }
-
     #[inline]
     fn node_chain(&self, node: Node) -> LinkChain {
         LinkChain::of(self.links.node_records.get(node.known_id()))
@@ -714,11 +701,11 @@ mod tests {
         assert!(find::<LateBoundLinks>(links.extra()).is_nil());
         links.set_name_type(&heap, TypeId::of(7));
         let late: LateBoundLinks = find_or_add(&heap, links);
-        late.set_late_symbol(symbol);
+        late.late_symbol().init(symbol);
         links.new_write_type(&heap).init(TypeId::of(8));
         assert_eq!(find::<LateBoundLinks>(links.extra()), late);
         assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
-        assert_eq!(late.late_symbol(), symbol);
+        assert_eq!(late.late_symbol().published(), symbol);
         assert_eq!(
             [
                 links.name_type(),

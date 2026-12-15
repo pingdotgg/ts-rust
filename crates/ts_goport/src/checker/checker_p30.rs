@@ -44,7 +44,7 @@ impl Checker {
                 }
                 return t;
             }
-            let prop = self.get_property_of_type(object_type, &prop_name);
+            let mut prop = self.get_property_of_type(object_type, &prop_name);
             if prop.is_some() {
                 if access_flags.intersects(AccessFlags::REPORT_DEPRECATED)
                     && access_node.is_some()
@@ -81,7 +81,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        self.link_symbol(access_node, prop);
+                        prop = self.link_symbol(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;
@@ -1373,29 +1373,33 @@ impl Checker {
         if !t.flags().intersects(TypeFlags::UNION) || !self.strict_null_checks {
             return false;
         }
-        if !t
-            .object_flags()
-            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
-        {
-            self.compute_is_unknown_like_union_type(t);
+        let mut flags = self.get(UnknownLikeUnion(t));
+        if flags == 0 {
+            flags = self.compute_is_unknown_like_union_type(t);
         }
-        t.object_flags()
-            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION)
+        flags & ObjectFlags::IS_UNKNOWN_LIKE_UNION.0 != 0
     }
 
     #[inline(never)]
-    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) {
-        t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
+    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) -> u32 {
+        let slot = UnknownLikeUnion(t);
+        let mut flags = ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED.0;
         let types = t.types();
-        if types.len() >= 3
+        if !(types.len() >= 3
             && types[0].flags().intersects(TypeFlags::UNDEFINED)
-            && types[1].flags().intersects(TypeFlags::NULL)
-            && types
-                .into_iter()
-                .any(|t| self.is_empty_anonymous_object_type(t))
+            && types[1].flags().intersects(TypeFlags::NULL))
         {
-            t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+            return self.set_final(slot, flags);
         }
+        let frame = self.begin();
+        self.set_unfinished(slot, flags);
+        if types
+            .into_iter()
+            .any(|t| self.is_empty_anonymous_object_type(t))
+        {
+            flags |= ObjectFlags::IS_UNKNOWN_LIKE_UNION.0;
+        }
+        self.finish(frame, slot, flags)
     }
 
     // Return true the given type is a primitive union type where no two literal type constituents are

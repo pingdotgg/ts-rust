@@ -432,23 +432,26 @@ impl Checker {
                     .check_flags()
                     .intersects(CheckFlags::SYNTHETIC_PROPERTY)
             {
-                if !prop
-                    .check_flags()
-                    .intersects(CheckFlags::IS_DISCRIMINANT_COMPUTED)
-                {
-                    prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT_COMPUTED);
+                let slot = Discriminant(prop);
+                let mut known = self.get(slot);
+                if known == 0 {
+                    known = CheckFlags::IS_DISCRIMINANT_COMPUTED.0;
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
-                        && {
-                            let prop_type = self.get_type_of_symbol(prop);
-                            !self.is_generic_type(prop_type)
-                        }
                     {
-                        prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
+                        let frame = self.begin();
+                        self.set_unfinished(slot, known);
+                        let prop_type = self.get_type_of_symbol(prop);
+                        if !self.is_generic_type(prop_type) {
+                            known |= CheckFlags::IS_DISCRIMINANT.0;
+                        }
+                        known = self.finish(frame, slot, known);
+                    } else {
+                        known = self.set_final(slot, known);
                     }
                 }
-                return prop.check_flags().intersects(CheckFlags::IS_DISCRIMINANT);
+                return known & CheckFlags::IS_DISCRIMINANT.0 != 0;
             }
         }
         false
@@ -1536,7 +1539,10 @@ impl Checker {
         let strong_arity_for_untyped_js =
             flags & MinArgumentCountFlags::STRONG_ARITY_FOR_UNTYPED_JS;
         let void_is_non_optional = flags & MinArgumentCountFlags::VOID_IS_NON_OPTIONAL;
-        if void_is_non_optional.0 != 0 || signature.resolved_min_argument_count() == -1 {
+        let slot = signature.resolved_min_argument_count();
+        let mut count = self.get(slot);
+        if void_is_non_optional.0 != 0 || count == 0 {
+            let frame = self.begin();
             let mut min_argument_count: i32 = -1;
             if self.signature_has_rest_parameter(signature) {
                 let parameters_len = signature.parameters().len();
@@ -1564,11 +1570,13 @@ impl Checker {
                         .flags()
                         .intersects(SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE)
                 {
+                    self.end(frame);
                     return 0;
                 }
                 min_argument_count = signature.min_argument_count();
             }
             if void_is_non_optional.0 != 0 {
+                self.end(frame);
                 return min_argument_count;
             }
             let mut i = min_argument_count - 1;
@@ -1582,9 +1590,9 @@ impl Checker {
                 min_argument_count = i;
                 i -= 1;
             }
-            signature.set_resolved_min_argument_count(min_argument_count);
+            count = self.finish(frame, slot, min_argument_count as u32 + 1);
         }
-        signature.resolved_min_argument_count()
+        count as i32 - 1
     }
 
     // Go: checker/relater.go:1782 hasEffectiveRestParameter

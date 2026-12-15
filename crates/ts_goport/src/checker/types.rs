@@ -16,7 +16,7 @@
 
 use crate::prelude::*;
 use goport_cell::heap_struct;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::NameMap;
 
 // Go: checker/types.go:37 IndexKind
@@ -137,9 +137,9 @@ heap_struct! {
     // Links for late-bound symbols
 
     // Go: checker/types.go:287 LateBoundLinks
-    pub struct LateBoundLinks: (12) {
-        late_symbol, set_late_symbol: SymbolId = 8;
-    }
+    pub struct LateBoundLinks: (12) [
+        late_symbol: SymbolId = 8;
+    ] {}
 
     // Links for export type symbols
 
@@ -178,7 +178,18 @@ heap_struct! {
 // Go: checker/types.go:319 ExhaustiveState
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ExhaustiveState(pub u8);
-goport_cell::scalar_newtype!(ExhaustiveState: u8;);
+
+impl Word for ExhaustiveState {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        u32::from(self.0)
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(bits as u8)
+    }
+}
+goport_cell::word_scalar!(ExhaustiveState);
 
 #[allow(non_upper_case_globals)]
 impl ExhaustiveState {
@@ -190,11 +201,12 @@ impl ExhaustiveState {
 
 heap_struct! {
     // Go: checker/types.go:328 SwitchStatementLinks
-    pub struct SwitchStatementLinks: (16) {
-        exhaustive_state, set_exhaustive_state: ExhaustiveState = 5; // Switch statement exhaustiveness
+    pub struct SwitchStatementLinks: (20) [
+        exhaustive_state: ExhaustiveState = 8; // Switch statement exhaustiveness
         /// PORT: nil until computed, as `witnesses`. Go has a bool for each.
-        switch_types, set_switch_types: List<TypeId> = 8;
-        witnesses, set_witnesses: List<Name> = 12;
+        switch_types: List<TypeId> = 12;
+    ] {
+        witnesses, set_witnesses: List<Name> = 16;
     }
 
     // Go: checker/types.go:336 ArrayLiteralLinks
@@ -283,10 +295,11 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:463 ComputedNameNodeLinks
-    pub struct ComputedNameNodeLinks: (12) {
-        has_name, set_has_name: Tristate = 5; // If the node has a computable name
-        name, set_name: Name = 8; // Resolved name associated with the type of the node
-    }
+    pub struct ComputedNameNodeLinks: (16) [
+        /// PORT: Go `hasName`: a `Tristate`.
+        has_name: u32 = 8; // If the node has a computable name
+        name: Name = 12; // Resolved name associated with the type of the node
+    ] {}
 
     // Links for assertion expressions
 
@@ -299,10 +312,10 @@ heap_struct! {
 
     // Go: checker/types.go:498 SignatureLinks
     // PORT: Go `resolvedSignature` is `Checker::linked_signature`.
-    pub struct SignatureLinks: (16) {
-        effects_signature, set_effects_signature: SignatureId = 8; // Signature with possible control flow effects
-        decorator_signature, set_decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
-    }
+    pub struct SignatureLinks: (16) [
+        effects_signature: SignatureId = 8; // Signature with possible control flow effects
+        decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
+    ] {}
 
     /// The place of `EnumMemberLinks` in its list (`links.rs`).
     pub struct EnumMemberPlace: (12) {
@@ -343,7 +356,6 @@ pub struct SourceFileLinks {
     pub local_jsx_fragment_namespace: Name,
     pub local_jsx_factory: Node,
     pub local_jsx_fragment_factory: Node,
-    pub jsx_fragment_type: TypeId,
 }
 
 // Go: checker/types.go:593 typeFlagNames

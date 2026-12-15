@@ -40,16 +40,16 @@ impl Checker {
 
     // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
-        if !self
-            .find_node_links(declaration)
-            .flags()
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
-        {
+        let slot = InitializerIsUndefined(declaration);
+        let mut flags = self.get(slot);
+        if flags == 0 {
+            let frame = self.begin();
             if !self.push_type_resolution(
                 TypeSystemEntity::Node(declaration),
                 TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED,
             ) {
                 self.report_circularity_error(declaration.symbol());
+                self.end(frame);
                 return true;
             }
             let initializer_type =
@@ -57,27 +57,20 @@ impl Checker {
             let contains_undefined = self.has_type_facts(initializer_type, TypeFacts::IS_UNDEFINED);
             if !self.pop_type_resolution() {
                 self.report_circularity_error(declaration.symbol());
+                self.end(frame);
                 return true;
             }
-            let links = self.node_links(declaration);
-            if !links
-                .flags()
-                .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
-            {
-                links.set_flags(
-                    links.flags()
-                        | NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                        | if contains_undefined {
-                            NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-                        } else {
-                            NodeCheckFlags::NONE
-                        },
-                );
+            flags = self.get(slot);
+            if flags == 0 {
+                flags = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED.0;
+                if contains_undefined {
+                    flags |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED.0;
+                }
+                flags = self.set(slot, flags);
             }
+            self.end(frame);
         }
-        self.find_node_links(declaration)
-            .flags()
-            .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
+        flags & NodeCheckFlags::INITIALIZER_IS_UNDEFINED.0 != 0
     }
 
     // Go: checker/checker.go:11471 isInAmbientOrTypeNode
@@ -362,7 +355,7 @@ impl Checker {
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
-            self.link_symbol(node, prop);
+            let prop = self.link_symbol(node, prop);
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,

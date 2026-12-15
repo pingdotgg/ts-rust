@@ -1312,7 +1312,7 @@ fn build_type_descriptor(
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::EVOLVING_ARRAY) {
         let data = t.as_evolving_array_type();
         desc.evolving_array_element_type = opt_id(data.element_type());
-        desc.evolving_array_final_type = opt_id(data.final_array_type());
+        desc.evolving_array_final_type = opt_id(data.final_array_type().published());
     }
 
     // Pattern (destructuring)

@@ -1374,8 +1374,8 @@ struct Snapshot {
     signatures: u32,
     diagnostics: i32,
     suggestions: i32,
-    union_of_unions: usize,
-    flow_loop_cache: usize,
+    /// Go `unionOfUnionTypes` and `flowLoopCache`.
+    facts: usize,
     last_flow_node: FlowNodeId,
     flow_node_reachable: usize,
     flow_analysis_disabled: bool,
@@ -1748,7 +1748,8 @@ impl Checker {
                 if flow.flags().intersects(FlowFlags::ASSIGNMENT) {
                     passed = root.is_empty() || assigned_name(flow.node()) != root;
                 } else if flow.flags().intersects(FlowFlags::CALL) {
-                    let signature = self.find_signature_links(flow.node()).effects_signature();
+                    let links = self.find_signature_links(flow.node());
+                    let signature = links.effects_signature().published();
                     passed = signature.is_nil() || signature == self.unknown_signature;
                 }
             }
@@ -1954,7 +1955,9 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
-            let signature = self.find_signature_links(cand.call).effects_signature();
+            // The index keeps this answer, so the signature must be final.
+            let links = self.find_signature_links(cand.call);
+            let signature = links.effects_signature().published();
             if signature.is_nil() {
                 return Settle::Unsettled;
             }
@@ -2128,8 +2131,7 @@ impl Checker {
             signatures: self.signature_count,
             diagnostics: self.diagnostics.count,
             suggestions: self.suggestion_diagnostics.count,
-            union_of_unions: self.union_of_union_types.len(),
-            flow_loop_cache: self.frames.flow_loop_types(),
+            facts: self.frames.facts(),
             last_flow_node: self.last_flow_node,
             flow_node_reachable: self.flow_node_reachable.len(),
             flow_analysis_disabled: self.flow_analysis_disabled,
