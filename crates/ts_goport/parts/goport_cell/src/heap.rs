@@ -546,6 +546,34 @@ pub mod raw {
         }
     }
 
+    /// The `n` elements of a list object, from `offset` on.
+    #[inline(always)]
+    pub(crate) fn elements<T: crate::list::Scalar>(
+        h: u32,
+        offset: usize,
+        n: usize,
+    ) -> &'static [T] {
+        const {
+            assert!(T::PLAIN && size_of::<T>() == T::SIZE && T::SIZE % align_of::<T>() == 0);
+        }
+        // SAFETY: a list object has `n` elements from `offset` on, each the
+        // bytes of a `T` (`PLAIN`), and `offset` is a multiple of the
+        // alignment. `List::build` wrote them before it returned the handle.
+        // They do not change while the owner lives: `List::push` writes only
+        // after the end. The handles tie the slice to themselves (`Deref`),
+        // and the memory stays mapped after the owner is gone, so a handle
+        // that is kept too long reads other data (as in Go, a wrong program,
+        // which the owners prevent: a file, a checker or a program frees its
+        // objects only when nothing uses it).
+        #[allow(unsafe_code)]
+        unsafe {
+            std::slice::from_raw_parts(
+                std::ptr::with_exposed_provenance::<T>(address(h) + offset),
+                n,
+            )
+        }
+    }
+
     /// Copies `data` into a new object, before its handle is known.
     #[inline]
     pub(crate) fn write_bytes(h: u32, offset: usize, data: &[u8]) {

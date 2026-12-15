@@ -1,0 +1,848 @@
+//! Port of the data structs of `checker/types.go`: `Type` and its kinds,
+//! `Signature`, `TypePredicate`, `IndexInfo`, `TypeAlias`.
+//!
+//! Each is an object of the heap (`goport_cell::heap`), and `TypeId`,
+//! `SignatureId`, ... are the Go pointers to them. `t.flags()` is Go
+//! `t.flags`, and `t.set_symbol(s)` is `t.symbol = s`.
+//!
+//! PORT: Go has one struct for each kind of type, with embedded structs, and
+//! a cast (`t.AsUnionType()`) that panics for a type of another kind. Here
+//! all kinds share `TypeId`. A field name has one offset in every kind that
+//! has the field, so a cast only checks the kind in a debug build, and
+//! `t.as_union_type().origin()` and `t.origin()` are the same read. Do not
+//! read a field that the kind of the type does not have: it gives the value
+//! of another field. `KINDS` in the comments below lists the kinds of each
+//! field.
+
+use crate::jsnum::{Number, PseudoBigInt};
+use crate::prelude::*;
+use goport_cell::heap::Bump;
+use goport_cell::list::{List, Span};
+use goport_cell::{heap_bits, heap_struct};
+use smallvec::SmallVec;
+
+/// Scratch list for the type set of a union or intersection under
+/// construction. Most sets have at most 16 members, so they stay on the
+/// stack. The created type has its own `List`.
+pub type TypeSet = SmallVec<[TypeId; 16]>;
+
+/// The place of the node of a type reference, mapped type or instantiation
+/// expression. The fields after it depend on the size of `Node`.
+const NODE: usize = if size_of::<Node>() == 4 { 60 } else { 64 };
+/// The first field after the node.
+const AFTER: usize = NODE + size_of::<Node>();
+
+heap_struct! {
+    /// Go `*checker.Type`. The size here is the common part. `TypeKind::bytes`
+    /// gives the size of each kind.
+    pub struct TypeId: (24) {
+        // Go: checker/types.go:786 Type
+        flags, set_flags: TypeFlags = 0;
+        object_flags, set_object_flags: ObjectFlags = 4;
+        /// The number of this type in its checker, from 1 in creation order.
+        id, set_id: u32 = 8;
+        symbol, set_symbol: SymbolId = 12;
+        alias, set_alias: TypeAliasId = 16;
+        /// The Go struct of the data (`TypeKind`).
+        kind, set_kind: TypeKind = 20;
+        /// `LiteralType`: which field holds Go `value` (`literal_value`).
+        literal_kind, set_literal_kind: LiteralKind = 21;
+        // 22: the bits below.
+    }
+}
+
+/// Fields that only some kinds have. They are separate from `heap_struct!`
+/// above because the size of the object depends on the kind.
+macro_rules! kind_fields {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr;)*) => {
+        impl TypeId {
+            $(
+                $(#[$meta])*
+                #[inline(always)]
+                pub fn $get(self) -> $ty {
+                    const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
+                    <$ty as goport_cell::list::Scalar>::load(self.bits(), $offset)
+                }
+                #[inline(always)]
+                pub fn $set(self, value: $ty) {
+                    debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
+                    <$ty as goport_cell::list::Scalar>::store(self.bits(), $offset, value);
+                }
+            )*
+        }
+    };
+}
+
+// PERF: a type reference is the most common type, then the anonymous object
+// type and the union. The fields that the relation and the instantiation
+// read are in the first 64 bytes.
+kind_fields! {
+    // Go: checker/types.go:1065 IntrinsicType, 1099 UniqueESSymbolType
+    /// Go `intrinsicName` or `name`. KINDS: Intrinsic, UniqueESSymbol.
+    name, set_name: Name = 24;
+
+    // Go: checker/types.go:1106 ConstrainedType
+    /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
+    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28;
+
+    // Go: checker/types.go:1074 LiteralType
+    /// The value of a string literal, or the digits of a bigint literal.
+    literal_text, set_literal_text: Name = 24;
+    /// Fresh version of type.
+    fresh_type, set_fresh_type: TypeId = 28;
+    /// Regular version of type. KINDS: Literal, Union.
+    regular_type, set_regular_type: TypeId = 32;
+    /// PORT: no Go field. The property name of a string or number literal,
+    /// set on first use by `get_property_name_from_type_as_name`, or empty.
+    property_name, set_property_name: Name = 36;
+    /// The value of a number literal. No other literal has this field.
+    literal_number, set_literal_number: Number = 40;
+
+    // Go: checker/types.go:1204 ObjectType, 1397 TypeParameter, 1423
+    // IndexType, 1452 StringMappingType
+    /// Target of an instantiated type. KINDS: Object and the kinds that
+    /// embed it, TypeParameter, Index, StringMapping.
+    target, set_target: TypeId = 24;
+    /// Type mapper for an instantiated type. KINDS: Object and the kinds
+    /// that embed it, TypeParameter, Conditional.
+    mapper, set_mapper: MapperId = 32;
+
+    // Go: checker/types.go:1115 StructuredType. KINDS: Object and the kinds
+    // that embed it, Union, Intersection.
+    members, set_members: SymbolTable = 40;
+    properties, set_properties: List<SymbolId> = 44;
+    /// Signatures (call + construct).
+    signatures, set_signatures_list: List<SignatureId> = 48;
+    index_infos, set_index_infos: List<IndexInfoId> = 52;
+    /// Count of call signatures.
+    call_signature_count, set_call_signature_count: i32 = 56;
+
+    // Go: checker/types.go:1215 TypeReference
+    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36;
+    /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
+    /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
+    /// InstantiationExpression.
+    node, set_node: Node = NODE;
+
+    // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
+    /// Type parameters (outer + local + thisType).
+    all_type_parameters, set_all_type_parameters: List<TypeId> = AFTER;
+    /// Count of outer type parameters.
+    outer_type_parameter_count, set_outer_type_parameter_count: i32 = AFTER + 4;
+    /// The "this" type (nil if none).
+    this_type, set_this_type: TypeId = AFTER + 8;
+    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = AFTER + 12;
+    resolved_base_types, set_resolved_base_types: List<TypeId> = AFTER + 16;
+    declared_members, set_declared_members: SymbolTable = AFTER + 20;
+    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = AFTER + 24;
+    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = AFTER + 28;
+    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = AFTER + 32;
+
+    // Go: checker/types.go:1291 TupleType
+    element_infos, set_element_infos: List<TupleElementInfo> = AFTER + 36;
+    /// Number of required or variadic elements.
+    min_length, set_min_length: i32 = AFTER + 40;
+    /// Number of initial required or optional elements.
+    fixed_length, set_fixed_length: i32 = AFTER + 44;
+    combined_flags, set_combined_flags: ElementFlags = AFTER + 48;
+
+    // Go: checker/types.go:1320 MappedType
+    /// `*ast.MappedTypeNode`. The offset of `node`.
+    declaration, set_declaration: Node = NODE;
+    type_parameter, set_type_parameter: TypeId = AFTER;
+    /// KINDS: Mapped, ReverseMapped.
+    constraint_type, set_constraint_type: TypeId = AFTER + 4;
+    name_type, set_name_type: TypeId = AFTER + 8;
+    template_type, set_template_type: TypeId = AFTER + 12;
+    modifiers_type, set_modifiers_type: TypeId = AFTER + 16;
+    /// KINDS: Mapped, Intersection.
+    resolved_apparent_type, set_resolved_apparent_type: TypeId = AFTER + 20;
+
+    // Go: checker/types.go:1345 ReverseMappedType
+    source, set_source: TypeId = AFTER;
+    mapped_type, set_mapped_type: TypeId = AFTER + 8;
+
+    // Go: checker/types.go:1354 EvolvingArrayType
+    element_type, set_element_type: TypeId = AFTER;
+    final_array_type, set_final_array_type: TypeId = AFTER + 4;
+
+    // Go: checker/types.go:1362 UnionOrIntersectionType
+    /// KINDS: Union, Intersection, TemplateLiteral.
+    types, set_types: List<TypeId> = 36;
+    /// PERF: no Go field. The OR of the flags of all members and of the
+    /// members of nested unions and intersections. Set with the types.
+    member_mask, set_member_mask: TypeFlags = 60;
+    property_cache, set_property_cache: SymbolTable = 64;
+    property_cache_without_function_property_augment,
+    set_property_cache_without_function_property_augment: SymbolTable = 68;
+    resolved_properties, set_resolved_properties: List<SymbolId> = 72;
+
+    // Go: checker/types.go:1378 UnionType
+    /// Denormalized union, intersection, or index type in which union originates.
+    origin, set_origin: TypeId = 24;
+    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76;
+    /// Property with unique unit type that exists in every object/intersection
+    /// in union type. Empty when it is not known or there is none
+    /// (`has_key_property`).
+    key_property_name, set_key_property_name: Name = 80;
+
+    // Go: checker/types.go:1389 IntersectionType
+    /// Instantiation with type parameters mapped to never type.
+    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76;
+
+    // Go: checker/types.go:1397 TypeParameter
+    /// KINDS: TypeParameter, Substitution (the constraint that the target
+    /// type is known to satisfy).
+    constraint, set_constraint: TypeId = 36;
+    resolved_default_type, set_resolved_default_type: TypeId = 40;
+    distributed_type, set_distributed_type: TypeId = 44;
+
+    // Go: checker/types.go:1423 IndexType
+    index_flags, set_index_flags: IndexFlags = 32;
+
+    // Go: checker/types.go:1433 IndexedAccessType
+    object_type, set_object_type: TypeId = 24;
+    index_type, set_index_type: TypeId = 32;
+    /// Only includes AccessFlags.Persistent.
+    access_flags, set_access_flags: AccessFlags = 36;
+
+    // Go: checker/types.go:1443 TemplateLiteralType
+    /// Always one element longer than types.
+    texts, set_texts: List<Name> = 32;
+
+    // Go: checker/types.go:1459 SubstitutionType
+    base_type, set_base_type: TypeId = 24;
+
+    // Go: checker/types.go:1479 ConditionalType
+    root, set_root: ConditionalRootId = 24;
+    combined_mapper, set_combined_mapper: MapperId = 36;
+    check_type, set_check_type: TypeId = 40;
+    extends_type, set_extends_type: TypeId = 44;
+    resolved_true_type, set_resolved_true_type: TypeId = 48;
+    resolved_false_type, set_resolved_false_type: TypeId = 52;
+    /// The `trueType` instantiated with the `combinedMapper`, if present.
+    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56;
+    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60;
+    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64;
+}
+
+heap_bits! {
+    TypeId at 22:
+    // TypeParameter
+    is_this_type, set_is_this_type = 0;
+    is_distributed, set_is_distributed = 1;
+    // Mapped
+    contains_error, set_contains_error = 2;
+    // Tuple
+    readonly, set_readonly = 3;
+    // Interface, Tuple
+    base_types_resolved, set_base_types_resolved = 4;
+    declared_members_resolved, set_declared_members_resolved = 5;
+    /// PERF: no Go field. `is_weak` holds the answer of `is_weak_type` for a
+    /// resolved object type. `set_signatures` and each other write of the
+    /// members clears it.
+    weak_known, set_weak_known = 6;
+    is_weak, set_is_weak = 7;
+    /// PERF: no Go field. `has_generic_arguments` holds the answer of
+    /// `is_type_reference_with_generic_arguments`.
+    generic_arguments_known, set_generic_arguments_known = 8;
+    has_generic_arguments, set_has_generic_arguments = 9;
+    /// PERF: no Go field. `go_plain` is true when the text of a string
+    /// literal, or each text of a template literal, has no
+    /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
+    go_plain_known, set_go_plain_known = 10;
+    go_plain, set_go_plain = 11;
+    /// Union: Go `keyPropertyName` is computed.
+    key_property_known, set_key_property_known = 12;
+}
+
+/// The Go struct that a type's data is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TypeKind {
+    #[default]
+    Nil,
+    Intrinsic,
+    Literal,
+    UniqueESSymbol,
+    TypeParameter,
+    Index,
+    IndexedAccess,
+    TemplateLiteral,
+    StringMapping,
+    Substitution,
+    Conditional,
+    Union,
+    Intersection,
+    // The kinds from here on embed Go `ObjectType`.
+    Object,
+    InstantiationExpression,
+    Mapped,
+    ReverseMapped,
+    EvolvingArray,
+    // The kinds from here on embed Go `TypeReference`.
+    TypeReference,
+    // The kinds from here on embed Go `InterfaceType`.
+    Interface,
+    Tuple,
+}
+
+const MAX_TYPE_BYTES: usize = AFTER + 56;
+
+impl TypeKind {
+    const ALL: [(Self, usize, &'static str); 21] = [
+        (Self::Nil, 24, "nil"),
+        (Self::Intrinsic, 32, "IntrinsicType"),
+        // A number literal has 8 bytes more (`new_number_literal`).
+        (Self::Literal, 40, "LiteralType"),
+        (Self::UniqueESSymbol, 32, "UniqueESSymbolType"),
+        (Self::TypeParameter, 48, "TypeParameter"),
+        (Self::Index, 40, "IndexType"),
+        (Self::IndexedAccess, 40, "IndexedAccessType"),
+        (Self::TemplateLiteral, 40, "TemplateLiteralType"),
+        (Self::StringMapping, 32, "StringMappingType"),
+        (Self::Substitution, 40, "SubstitutionType"),
+        (Self::Conditional, 72, "ConditionalType"),
+        (Self::Union, 88, "UnionType"),
+        (Self::Intersection, AFTER + 24, "IntersectionType"),
+        (Self::Object, 64, "ObjectType"),
+        (Self::InstantiationExpression, AFTER, "InstantiationExpressionType"),
+        (Self::Mapped, AFTER + 24, "MappedType"),
+        (Self::ReverseMapped, AFTER + 16, "ReverseMappedType"),
+        (Self::EvolvingArray, AFTER + 8, "EvolvingArrayType"),
+        (Self::TypeReference, AFTER, "TypeReference"),
+        (Self::Interface, AFTER + 40, "InterfaceType"),
+        (Self::Tuple, MAX_TYPE_BYTES, "TupleType"),
+    ];
+
+    /// The size of a type of this kind.
+    #[inline]
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        Self::ALL[self as usize].1
+    }
+
+    /// The name of the Go struct (`*checker.<name>`).
+    #[must_use]
+    pub fn go_struct_name(self) -> &'static str {
+        Self::ALL[self as usize].2
+    }
+
+    /// The kind embeds Go `ObjectType`.
+    #[inline]
+    #[must_use]
+    pub const fn is_object(self) -> bool {
+        self as u8 >= Self::Object as u8
+    }
+    /// The kind embeds Go `TypeReference`.
+    #[inline]
+    #[must_use]
+    pub const fn is_reference(self) -> bool {
+        self as u8 >= Self::TypeReference as u8
+    }
+    /// The kind embeds Go `InterfaceType`.
+    #[inline]
+    #[must_use]
+    pub const fn is_interface(self) -> bool {
+        self as u8 >= Self::Interface as u8
+    }
+    #[inline]
+    #[must_use]
+    pub const fn is_union_or_intersection(self) -> bool {
+        matches!(self, Self::Union | Self::Intersection)
+    }
+    /// The kind embeds Go `StructuredType`.
+    #[inline]
+    #[must_use]
+    pub const fn is_structured(self) -> bool {
+        self as u8 >= Self::Union as u8
+    }
+}
+
+const _: () = {
+    let mut i = 0;
+    while i < TypeKind::ALL.len() {
+        assert!(TypeKind::ALL[i].0 as usize == i, "TypeKind::ALL is not in order");
+        i += 1;
+    }
+};
+
+/// A `u8` enum as a heap field: its number, and the first variant for a
+/// number that no variant has.
+macro_rules! scalar_enum {
+    ($ty:ty, $all:expr) => {
+        impl goport_cell::list::Scalar for $ty {
+            const SIZE: usize = 1;
+            #[inline(always)]
+            fn load(h: u32, offset: usize) -> Self {
+                let n = goport_cell::heap::raw::load8(h, offset) as usize;
+                const ALL: &[$ty] = &$all;
+                if n < ALL.len() { ALL[n] } else { ALL[0] }
+            }
+            #[inline(always)]
+            fn store(h: u32, offset: usize, value: Self) {
+                goport_cell::heap::raw::store8(h, offset, value as u8);
+            }
+        }
+    };
+}
+pub(crate) use scalar_enum;
+
+scalar_enum!(TypeKind, {
+    let mut all = [TypeKind::Nil; TypeKind::ALL.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = TypeKind::ALL[i].0;
+        i += 1;
+    }
+    all
+});
+
+/// The Go type of `LiteralType.value`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LiteralKind {
+    /// Go nil (a computed enum).
+    #[default]
+    None,
+    String,
+    Number,
+    False,
+    True,
+    BigInt,
+    NegativeBigInt,
+}
+scalar_enum!(LiteralKind, [
+    LiteralKind::None,
+    LiteralKind::String,
+    LiteralKind::Number,
+    LiteralKind::False,
+    LiteralKind::True,
+    LiteralKind::BigInt,
+    LiteralKind::NegativeBigInt,
+]);
+
+/// Go `LiteralType.value`: string | jsnum.Number | bool | PseudoBigInt.
+// PORT: Go has nil for a computed enum; here that is `Option::None`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiteralValue {
+    String(Name),
+    Number(Number),
+    Bool(bool),
+    PseudoBigInt(PseudoBigInt),
+}
+
+// PORT: Go passes a literal type's raw `value` (an `any`) as a diagnostic
+// argument, and diagnostics format arguments with `%v`. This `Display` impl
+// gives the same text: a string prints raw (no quotes), a number uses its
+// `String()`, a bool prints true/false and a bigint prints with no `n`.
+// Go: diagnostics/diagnostics.go:158 fmt.Sprintf("%v", arg)
+impl std::fmt::Display for LiteralValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LiteralValue::String(value) => f.write_str(value.as_str()),
+            LiteralValue::Number(value) => write!(f, "{value}"),
+            LiteralValue::Bool(value) => write!(f, "{value}"),
+            LiteralValue::PseudoBigInt(value) => write!(f, "{value}"),
+        }
+    }
+}
+
+// ── Casts ─────────────────────────────────────────────────────────────
+
+/// Go's casts to the struct of a kind. They return the same type.
+macro_rules! casts {
+    ($($(#[$meta:meta])* $name:ident: $test:expr;)*) => {
+        impl TypeId {
+            $(
+                $(#[$meta])*
+                #[inline(always)]
+                #[must_use]
+                pub fn $name(self) -> TypeId {
+                    debug_assert!(
+                        ($test)(self.kind()),
+                        "interface conversion: checker.TypeData is *checker.{}, for {}",
+                        self.kind().go_struct_name(),
+                        stringify!($name)
+                    );
+                    self
+                }
+            )*
+        }
+    };
+}
+casts! {
+    // Go: checker/types.go:841-934
+    as_intrinsic_type: |k| k == TypeKind::Intrinsic;
+    as_literal_type: |k| k == TypeKind::Literal;
+    as_unique_es_symbol_type: |k| k == TypeKind::UniqueESSymbol;
+    as_tuple_type: |k| k == TypeKind::Tuple;
+    as_instantiation_expression_type: |k| k == TypeKind::InstantiationExpression;
+    as_mapped_type: |k| k == TypeKind::Mapped;
+    as_reverse_mapped_type: |k| k == TypeKind::ReverseMapped;
+    as_evolving_array_type: |k| k == TypeKind::EvolvingArray;
+    as_type_parameter: |k| k == TypeKind::TypeParameter;
+    as_union_type: |k| k == TypeKind::Union;
+    as_intersection_type: |k| k == TypeKind::Intersection;
+    as_index_type: |k| k == TypeKind::Index;
+    as_indexed_access_type: |k| k == TypeKind::IndexedAccess;
+    as_template_literal_type: |k| k == TypeKind::TemplateLiteral;
+    as_string_mapping_type: |k| k == TypeKind::StringMapping;
+    as_substitution_type: |k| k == TypeKind::Substitution;
+    as_conditional_type: |k| k == TypeKind::Conditional;
+    as_constrained_type: |k: TypeKind| !matches!(k, TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol);
+    as_structured_type: TypeKind::is_structured;
+    as_object_type: TypeKind::is_object;
+    as_type_reference: TypeKind::is_reference;
+    as_interface_type: TypeKind::is_interface;
+    as_union_or_intersection_type: TypeKind::is_union_or_intersection;
+}
+
+// ── Methods of the Go structs ─────────────────────────────────────────
+
+impl TypeId {
+    /// A new type of `kind`, all fields but the kind zero. Only the checker
+    /// makes types (`Checker::new_type`): it gives each one its id.
+    #[inline]
+    #[must_use]
+    pub(crate) fn alloc_kind(heap: &Bump, kind: TypeKind) -> Self {
+        let t = Self::of(heap.alloc_bytes(kind.bytes()));
+        t.set_kind(kind);
+        t
+    }
+
+    /// A new number literal type (`alloc_kind`), which has room for its value.
+    #[must_use]
+    pub(crate) fn alloc_number_literal(heap: &Bump, value: Number) -> Self {
+        let t = Self::of(heap.alloc_bytes(TypeKind::Literal.bytes() + 8));
+        t.set_kind(TypeKind::Literal);
+        t.set_literal_kind(LiteralKind::Number);
+        <Number as goport_cell::list::Scalar>::store(t.bits(), 40, value);
+        t
+    }
+
+    /// Go `d.value` of a literal type.
+    // Go: checker/types.go:1081 LiteralType.Value
+    #[must_use]
+    pub fn literal_value(self) -> Option<LiteralValue> {
+        Some(match self.literal_kind() {
+            LiteralKind::None => return None,
+            LiteralKind::String => LiteralValue::String(self.literal_text()),
+            LiteralKind::Number => LiteralValue::Number(self.literal_number()),
+            kind @ (LiteralKind::False | LiteralKind::True) => {
+                LiteralValue::Bool(kind == LiteralKind::True)
+            }
+            kind @ (LiteralKind::BigInt | LiteralKind::NegativeBigInt) => {
+                LiteralValue::PseudoBigInt(PseudoBigInt {
+                    negative: kind == LiteralKind::NegativeBigInt,
+                    base10_value: self.literal_text().as_str().to_string(),
+                })
+            }
+        })
+    }
+
+    /// Clears the answer of `is_weak_type`. Call it after each write of the
+    /// properties, signatures or index infos of a structured type, with no
+    /// code between the write and the clear.
+    #[inline]
+    pub fn clear_weak_bits(self) {
+        self.set_weak_known(false);
+    }
+
+    /// Sets the signatures and index infos of a structured type.
+    #[inline]
+    pub fn set_signatures(
+        self,
+        signatures: List<SignatureId>,
+        call_signature_count: i32,
+        index_infos: List<IndexInfoId>,
+    ) {
+        self.set_signatures_list(signatures);
+        self.set_call_signature_count(call_signature_count);
+        self.set_index_infos(index_infos);
+    }
+
+    // Go: checker/types.go:1132 StructuredType.CallSignatures
+    #[inline]
+    #[must_use]
+    pub fn call_signatures(self) -> Span<SignatureId> {
+        self.signatures().span(0, self.call_signature_count() as usize)
+    }
+
+    // Go: checker/types.go:1139 StructuredType.ConstructSignatures
+    #[inline]
+    #[must_use]
+    pub fn construct_signatures(self) -> Span<SignatureId> {
+        let all = self.signatures();
+        all.span(self.call_signature_count() as usize, all.len())
+    }
+
+    // Go: checker/types.go:1242 InterfaceType.OuterTypeParameters
+    #[must_use]
+    pub fn outer_type_parameters(self) -> Span<TypeId> {
+        self.all_type_parameters()
+            .span(0, self.outer_type_parameter_count() as usize)
+    }
+
+    // Go: checker/types.go:1249 InterfaceType.LocalTypeParameters
+    #[must_use]
+    pub fn local_type_parameters(self) -> Span<TypeId> {
+        let all = self.all_type_parameters();
+        let to = all.len().saturating_sub(1);
+        all.span((self.outer_type_parameter_count() as usize).min(to), to)
+    }
+
+    /// All but the "this" type.
+    // Go: checker/types.go:1256 InterfaceType.TypeParameters
+    // PORT: not `type_parameters`, the name of the field of a signature.
+    #[must_use]
+    pub fn type_parameters(self) -> Span<TypeId> {
+        let all = self.all_type_parameters();
+        all.span(0, all.len().saturating_sub(1))
+    }
+
+    // Go: checker/types.go:1302 TupleType.ElementFlags
+    #[must_use]
+    pub fn element_flags(self) -> SmallVec<[ElementFlags; 8]> {
+        self.element_infos().into_iter().map(TupleElementInfo::flags).collect()
+    }
+
+    // Go: checker/types.go:931 Type.Distributed
+    // PORT: a `Vec` of handles that stays on the stack for the default case.
+    #[must_use]
+    pub fn distributed(self) -> TypeSet {
+        let flags = self.flags();
+        if flags.intersects(TypeFlags::UNION) {
+            return self.types().into_iter().collect();
+        }
+        if flags.intersects(TypeFlags::NEVER) {
+            return TypeSet::new();
+        }
+        smallvec::smallvec![self]
+    }
+
+    // Go: checker/types.go:1301 TupleType.IsReadonly
+    #[inline]
+    #[must_use]
+    pub fn is_readonly(self) -> bool {
+        self.as_tuple_type().readonly()
+    }
+
+    // Go: checker/checker.go:27741 indexType.AsLiteralType().value
+    /// Formats the raw value like Go `%v` on `LiteralType.value`. A nil value
+    /// (computed enum) prints as Go's `<nil>`.
+    #[must_use]
+    pub fn value_arg(self) -> String {
+        match self.literal_value() {
+            Some(value) => value.to_string(),
+            None => "<nil>".to_string(),
+        }
+    }
+
+    // PORT: Go `ValueToString(nil)` panics; unwrapping here panics the same way.
+    // Go: checker/types.go:1093 LiteralType.String
+    #[must_use]
+    pub fn literal_string(self) -> String {
+        value_to_string(&self.literal_value().expect("unhandled value type in valueToString"))
+    }
+
+    // Go: checker/types.go:981 Type.TargetInterfaceType
+    #[inline]
+    #[must_use]
+    pub fn target_interface_type(self) -> TypeId {
+        self.as_type_reference().target().as_interface_type()
+    }
+
+    // Go: checker/types.go:985 Type.TargetTupleType
+    #[inline]
+    #[must_use]
+    pub fn target_tuple_type(self) -> TypeId {
+        self.as_type_reference().target().as_tuple_type()
+    }
+
+    // Go: checker/types.go:997-1043
+    #[inline]
+    #[must_use]
+    pub fn is_union(self) -> bool {
+        self.flags().intersects(TypeFlags::UNION)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_string(self) -> bool {
+        self.flags().intersects(TypeFlags::STRING)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_intersection(self) -> bool {
+        self.flags().intersects(TypeFlags::INTERSECTION)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_string_literal(self) -> bool {
+        self.flags().intersects(TypeFlags::STRING_LITERAL)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_number_literal(self) -> bool {
+        self.flags().intersects(TypeFlags::NUMBER_LITERAL)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_big_int_literal(self) -> bool {
+        self.flags().intersects(TypeFlags::BIG_INT_LITERAL)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_enum_literal(self) -> bool {
+        self.flags().intersects(TypeFlags::ENUM_LITERAL)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_boolean_like(self) -> bool {
+        self.flags().intersects(TypeFlags::BOOLEAN_LIKE)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_string_like(self) -> bool {
+        self.flags().intersects(TypeFlags::STRING_LIKE)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_class(self) -> bool {
+        self.object_flags().intersects(ObjectFlags::CLASS)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_type_parameter(self) -> bool {
+        self.flags().intersects(TypeFlags::TYPE_PARAMETER)
+    }
+    #[inline]
+    #[must_use]
+    pub fn is_index(self) -> bool {
+        self.flags().intersects(TypeFlags::INDEX)
+    }
+}
+
+// ── The other objects ─────────────────────────────────────────────────
+
+heap_struct! {
+    // Go: checker/types.go:737 TypeAlias
+    /// Go `*TypeAlias`. The getters of nil give nil, as Go's methods do.
+    pub struct TypeAliasId: (8) {
+        symbol, set_symbol: SymbolId = 0;
+        type_arguments, set_type_arguments: List<TypeId> = 4;
+    }
+
+    // Go: checker/types.go:1283 TupleElementInfo
+    /// PORT: Go stores the struct in the slice. Here the slice holds handles.
+    /// Do not change one after it is made: lists share it.
+    pub struct TupleElementInfo: (8 + size_of::<Node>()) {
+        flags, set_flags: ElementFlags = 0;
+        /// `NamedTupleMember | ParameterDeclaration | nil`.
+        labeled_declaration, set_labeled_declaration: Node = 8;
+    }
+
+    // Go: checker/types.go:1468 ConditionalRoot
+    /// Go `*ConditionalRoot`: a conditional type and all its instantiations
+    /// share it.
+    pub struct ConditionalRootId: (40) {
+        /// `*ast.ConditionalTypeNode`.
+        node, set_node: Node = 0;
+        check_type, set_check_type: TypeId = 8;
+        extends_type, set_extends_type: TypeId = 12;
+        infer_type_parameters, set_infer_type_parameters: List<TypeId> = 16;
+        outer_type_parameters, set_outer_type_parameters: List<TypeId> = 20;
+        alias, set_alias: TypeAliasId = 24;
+        // 32: the bits below.
+    }
+
+    // Go: checker/types.go:1523 Signature
+    /// Go `*Signature`.
+    pub struct SignatureId: (56 + size_of::<Node>()) {
+        flags, set_flags: SignatureFlags = 0;
+        /// The number of this signature in its checker, from 1.
+        id, set_id: u32 = 4;
+        min_argument_count, set_min_argument_count: i32 = 8;
+        resolved_min_argument_count, set_resolved_min_argument_count: i32 = 12;
+        /// PORT: Go compares this list by slice identity (`core.Same`):
+        /// compare the handles.
+        type_parameters, set_type_parameters: List<TypeId> = 16;
+        parameters, set_parameters: List<SymbolId> = 20;
+        this_parameter, set_this_parameter: SymbolId = 24;
+        resolved_return_type, set_resolved_return_type: TypeId = 28;
+        resolved_type_predicate, set_resolved_type_predicate: TypePredicateId = 32;
+        target, set_target: SignatureId = 36;
+        mapper, set_mapper: MapperId = 40;
+        isolated_signature_type, set_isolated_signature_type: TypeId = 44;
+        composite, set_composite: CompositeSignature = 48;
+        declaration, set_declaration: Node = 56;
+    }
+
+    // Go: checker/types.go:1646 CompositeSignature
+    pub struct CompositeSignature: (8) {
+        /// True for union, false for intersection.
+        is_union, set_is_union: bool = 0;
+        /// Individual signatures.
+        signatures, set_signatures: List<SignatureId> = 4;
+    }
+
+    // Go: checker/types.go:1660 TypePredicate
+    pub struct TypePredicateId: (16) {
+        kind, set_kind: TypePredicateKind = 0;
+        parameter_index, set_parameter_index: i32 = 4;
+        parameter_name, set_parameter_name: Name = 8;
+        /// Go field `t`.
+        type_, set_type: TypeId = 12;
+    }
+
+    // Go: checker/types.go:1685 IndexInfo
+    pub struct IndexInfoId: (24 + size_of::<Node>()) {
+        key_type, set_key_type: TypeId = 0;
+        value_type, set_value_type: TypeId = 4;
+        is_readonly, set_is_readonly: bool = 8;
+        /// Synthetic property symbol for this index signature.
+        index_symbol, set_index_symbol: SymbolId = 12;
+        /// `ElementWithComputedPropertyName`.
+        components, set_components: List<Node> = 16;
+        /// `IndexSignatureDeclaration`.
+        declaration, set_declaration: Node = 24;
+    }
+}
+
+heap_bits! {
+    ConditionalRootId at 32:
+    is_distributive, set_is_distributive = 0;
+    /// PERF: no Go field. `distribution_dependent` holds the answer of
+    /// `is_distribution_dependent`.
+    distribution_dependent_known, set_distribution_dependent_known = 1;
+    distribution_dependent, set_distribution_dependent = 2;
+}
+
+impl SignatureId {
+    // Go: checker/types.go:1638 Signature.HasRestParameter
+    #[inline]
+    #[must_use]
+    pub fn has_rest_parameter(self) -> bool {
+        self.flags().intersects(SignatureFlags::HAS_REST_PARAMETER)
+    }
+}
+
+impl TypeAliasId {
+    #[must_use]
+    pub fn new(heap: &Bump, symbol: SymbolId, type_arguments: List<TypeId>) -> Self {
+        let a = Self::alloc(heap);
+        a.set_symbol(symbol);
+        a.set_type_arguments(type_arguments);
+        a
+    }
+}
+
+impl TupleElementInfo {
+    #[must_use]
+    pub fn new(heap: &Bump, flags: ElementFlags, labeled_declaration: Node) -> Self {
+        let info = Self::alloc(heap);
+        info.set_flags(flags);
+        info.set_labeled_declaration(labeled_declaration);
+        info
+    }
+}

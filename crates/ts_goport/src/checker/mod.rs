@@ -76,6 +76,7 @@ pub mod relater_p5;
 pub mod services;
 pub mod symbol_accessibility;
 pub mod symbol_tracker;
+pub mod type_objects;
 pub mod types;
 pub mod utilities_p1;
 pub mod utilities_p2;

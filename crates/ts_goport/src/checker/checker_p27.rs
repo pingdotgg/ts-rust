@@ -1569,59 +1569,61 @@ fn for_each_conditional_flow_step(node: Node, mut f: impl FnMut(FlowStep)) {
 }
 
 impl Checker {
-    // PERF: always inlined. A `data` built before the call is still copied
-    // into the slot with a 168-byte `memcpy`, so the hot constructors call
-    // `new_type_with` and build their data in its closure.
-    // Go: checker/checker.go:25575 newType
-    #[inline(always)]
+    // Go: checker/checker.go:25562 newType
+    // PORT: Go gives each type a struct of its kind. Here the kind is the
+    // argument, the fields of the kind are zero, and the caller sets them.
     pub fn new_type(
         &mut self,
         flags: TypeFlags,
         object_flags: ObjectFlags,
-        data: TypeData,
+        kind: TypeKind,
     ) -> TypeId {
-        self.new_type_with(flags, object_flags, move || data)
+        let t = TypeId::alloc_kind(&self.heap, kind);
+        self.add_type(t, flags, object_flags);
+        t
     }
 
-    /// `new_type` with the data that `make_data` returns. `make_data` runs
-    /// after the arena slot is ready (`ChunkedArena::push_with`), so a caller
-    /// that builds a large `TypeData` in it has no stack copy.
-    ///
-    /// PERF: `make_data` must not call out of line (no allocation). A call
-    /// keeps the grow path of `Vec::push`, and the whole `Type` is then built
-    /// on the stack and copied with `memcpy`. Callers allocate boxed or
-    /// arena data first and only move it in the closure.
-    // PORT: Go sets `t.checker = c` and records the type with the tracer; the
-    // checker back pointer and tracer are out of scope. Go `t.id = TypeId(c.TypeCount)`
-    // equals the arena index, so the new entry is pushed at that index.
-    #[inline(always)]
-    pub fn new_type_with(
-        &mut self,
-        flags: TypeFlags,
-        object_flags: ObjectFlags,
-        make_data: impl FnOnce() -> TypeData,
-    ) -> TypeId {
+    /// `new_type` for a type that is allocated: sets the header.
+    fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        let id = TypeId(self.types.len() as u32);
-        debug_assert_eq!(id.0, self.type_count);
-        let object_flags = object_flags.without(
+        t.set_id(self.type_count);
+        t.set_flags(flags);
+        t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
                 | ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
-                | ObjectFlags::MEMBERS_RESOLVED
-                | ObjectFlags::WEAK_BITS,
-        );
-        self.types.push_with(move || Type {
-            flags,
-            object_flags,
-            id,
-            symbol: SymbolId::NIL,
-            alias: None,
-            data: make_data(),
-        });
+                | ObjectFlags::MEMBERS_RESOLVED,
+        ));
         if let Some(tracer) = self.tracer {
-            tracer.record_type(id);
+            tracer.record_type(t);
         }
-        id
+    }
+
+    /// A Go slice with the elements of `items`; nil when there are none.
+    #[inline]
+    pub fn list<T: goport_cell::list::Scalar>(&self, items: &[T]) -> List<T> {
+        if items.is_empty() {
+            return List::NIL;
+        }
+        List::new(&self.heap, items)
+    }
+
+    /// `list`, but not nil when there are no elements.
+    #[inline]
+    pub fn list_non_nil<T: goport_cell::list::Scalar>(&self, items: &[T]) -> List<T> {
+        List::new(&self.heap, items)
+    }
+
+    /// Go `append(a, b...)` into a new slice, or one of the two when the
+    /// other is empty.
+    pub fn concat_lists<T: goport_cell::list::Scalar>(&self, a: List<T>, b: List<T>) -> List<T> {
+        if b.is_empty() {
+            return a;
+        }
+        if a.is_empty() {
+            return b;
+        }
+        let n = a.len();
+        List::build(&self.heap, n + b.len(), |i| if i < n { a[i] } else { b[i - n] })
     }
 
     // Go: checker/checker.go:25588 newIntrinsicType
@@ -1636,10 +1638,9 @@ impl Checker {
         intrinsic_name: &str,
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let intrinsic_name = intrinsic_name.to_string();
-        self.new_type_with(flags, object_flags, move || {
-            TypeData::Intrinsic(IntrinsicType { intrinsic_name })
-        })
+        let t = self.new_type(flags, object_flags, TypeKind::Intrinsic);
+        t.set_name(intrinsic_name.into());
+        t
     }
 
     // Go: checker/checker.go:25598 createWideningType
@@ -1676,21 +1677,36 @@ impl Checker {
         value: Option<LiteralValue>,
         regular_type: TypeId,
     ) -> TypeId {
-        let t = self.new_type_with(flags, ObjectFlags::NONE, move || {
-            TypeData::Literal(LiteralType {
-                value,
-                fresh_type: TypeId::NIL,
-                regular_type: TypeId::NIL,
-                property_name: std::cell::OnceCell::new(),
-                go_plain: std::cell::OnceCell::new(),
-            })
-        });
+        let (kind, text) = match &value {
+            None => (LiteralKind::None, Name::EMPTY),
+            Some(LiteralValue::String(text)) => (LiteralKind::String, *text),
+            Some(LiteralValue::Number(_)) => (LiteralKind::Number, Name::EMPTY),
+            Some(LiteralValue::Bool(false)) => (LiteralKind::False, Name::EMPTY),
+            Some(LiteralValue::Bool(true)) => (LiteralKind::True, Name::EMPTY),
+            Some(LiteralValue::PseudoBigInt(value)) => (
+                if value.negative {
+                    LiteralKind::NegativeBigInt
+                } else {
+                    LiteralKind::BigInt
+                },
+                Name::from(&value.base10_value),
+            ),
+        };
+        let t = if let Some(LiteralValue::Number(value)) = value {
+            let t = TypeId::alloc_number_literal(&self.heap, value);
+            self.add_type(t, flags, ObjectFlags::NONE);
+            t
+        } else {
+            self.new_type(flags, ObjectFlags::NONE, TypeKind::Literal)
+        };
+        t.set_literal_kind(kind);
+        t.set_literal_text(text);
         let regular = if regular_type.is_some() {
             regular_type
         } else {
             t
         };
-        self.ty_mut(t).as_literal_type_mut().regular_type = regular;
+        t.set_regular_type(regular);
         t
     }
 }
