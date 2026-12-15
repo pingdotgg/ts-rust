@@ -71,10 +71,8 @@ pub(crate) struct Mark {
     diagnostics: usize,
     suggestions: usize,
     callbacks: usize,
-    renamed: usize,
     unreachable: usize,
     checked: usize,
-    unused: usize,
     helpers: ExternalEmitHelpers,
 }
 
@@ -238,10 +236,8 @@ impl Checker {
             diagnostics: job.diagnostics.all().len(),
             suggestions: job.suggestion_diagnostics.all().len(),
             callbacks: job.deferred_diagnostic_callbacks.len(),
-            renamed: job.renamed_binding_elements_in_types.len(),
             unreachable: job.reported_unreachable_nodes.len(),
             checked: job.checked.len(),
-            unused: links.map_or(0, |links| links.identifier_check_nodes.len()),
             helpers: links.map_or(ExternalEmitHelpers::default(), |links| {
                 links.requested_external_emit_helpers
             }),
@@ -249,17 +245,18 @@ impl Checker {
     }
 
     /// Forgets what the job found since `mark`: the statement runs again.
-    // The deferred nodes are a set, so they can stay.
+    // The nodes for later checks stay. The statement can have found them in the
+    // computation of a fact that is public now, and then it does not find them
+    // again. A node that is there twice gives equal errors, and the program
+    // removes them.
     pub(crate) fn undo_job(&mut self, mark: Mark) {
         let job = &mut self.job;
         job.diagnostics.truncate(mark.diagnostics);
         job.suggestion_diagnostics.truncate(mark.suggestions);
         job.deferred_diagnostic_callbacks.truncate(mark.callbacks);
-        job.renamed_binding_elements_in_types.truncate(mark.renamed);
         job.reported_unreachable_nodes.truncate(mark.unreachable);
         job.checked.truncate(mark.checked);
         let links = self.source_file_links(self.checking_file);
-        links.identifier_check_nodes.truncate(mark.unused);
         links.requested_external_emit_helpers = mark.helpers;
     }
 }
