@@ -591,6 +591,13 @@ impl Frames {
         }
     }
 
+    /// Frames for a test that does not set `GOPORT_STORE`.
+    #[cfg(test)]
+    pub(super) fn turn_on(&mut self) {
+        self.on = true;
+        self.time = 0;
+    }
+
     /// At least the length of Go `flowLoopCache`, for a test whether it grew.
     pub(super) fn flow_loop_types(&self) -> usize {
         self.maps.flow_loop_types.len() + self.privates.len()

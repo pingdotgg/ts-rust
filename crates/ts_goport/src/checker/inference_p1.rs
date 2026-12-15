@@ -776,7 +776,7 @@ impl Checker {
                             inference.candidates()
                         };
                         if !candidates.contains(&candidate) {
-                            self.add_candidate(inference, candidate, contra);
+                            inference.add_candidate(&self.inference_heap, candidate, contra);
                             clear_cached_inferences(n.inferences);
                         }
                     }
@@ -2483,6 +2483,7 @@ impl Checker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::inference_p2::clone_inference_info;
 
     /// `count` types with the ids 1 to `count`.
     fn types(heap: &Bump, count: u32) -> Vec<TypeId> {
@@ -2493,6 +2494,37 @@ mod tests {
                 t
             })
             .collect()
+    }
+
+    /// The candidate lists of an `InferenceInfo` against two plain lists. A
+    /// clear comes before some candidates, and a clone keeps its own lists.
+    #[test]
+    fn inference_info_candidates_match_lists() {
+        let heap = Bump::new();
+        for (pattern, clear_at) in (0u32..1024).flat_map(|p| [0, 1, 2, 5, 10].map(|c| (p, c))) {
+            let info = InferenceInfo::alloc(&heap);
+            let (mut co, mut contra) = (Vec::new(), Vec::new());
+            let mut clones = Vec::new();
+            for i in 0..10u32 {
+                if i == clear_at {
+                    info.clear_candidates();
+                    co.clear();
+                    contra.clear();
+                }
+                let t = TypeId::of(100 + i);
+                let is_contra = pattern >> i & 1 != 0;
+                info.add_candidate(&heap, t, is_contra);
+                if is_contra { &mut contra } else { &mut co }.push(t);
+                let clone = InferenceInfo::alloc(&heap);
+                clone_inference_info(&heap, clone, info);
+                clones.push((clone, co.clone(), contra.clone()));
+            }
+            clones.push((info, co, contra));
+            for (info, co, contra) in clones {
+                assert_eq!(info.candidates()[..], co);
+                assert_eq!(info.contra_candidates()[..], contra);
+            }
+        }
     }
 
     /// The visited map against a `HashMap` over many clears, with growth and a

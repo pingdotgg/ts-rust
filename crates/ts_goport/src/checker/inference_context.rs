@@ -146,6 +146,16 @@ impl InferenceInfo {
         self.set_priority_bits(priority.0 as i16);
     }
 
+    /// Go `info.candidates = append(info.candidates, t)`, or
+    /// `info.contraCandidates` when `contra`.
+    pub fn add_candidate(self, heap: &Bump, t: TypeId, contra: bool) {
+        if contra {
+            self.set_contra_candidates(self.contra_candidates().push(heap, t));
+        } else {
+            self.set_candidates(self.candidates().push(heap, t));
+        }
+    }
+
     /// Go `info.candidates = nil; info.contraCandidates = nil`.
     #[inline(always)]
     pub fn clear_candidates(self) {
@@ -192,3 +202,88 @@ impl Word for TypeComparer {
     }
 }
 goport_cell::word_scalar!(TypeComparer);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
+    use std::sync::Barrier;
+
+    /// Each thread has its own checker and maps with the two mappers of one
+    /// closed context. All get the types that the checker of the context gets
+    /// before the end, and the context stays as it is.
+    #[test]
+    fn threads_read_a_closed_context() {
+        // Each type parameter gets its type in another way: from a candidate,
+        // from a contra-candidate, from its constraint because the candidate
+        // is not assignable to that, and from its default.
+        const SOURCE: &str = "
+            type F = <T, U, V extends B, W = T>(t: T, u: (u: U) => void, v: V) => W;
+            type A = { a: string };
+            type B = { b: string };
+            type C = { c: string };";
+        with_alias_types(SOURCE, |c, types| {
+            let &[f, a, b, not_b, ..] = types else {
+                panic!("the source has four types");
+            };
+            c.frames.turn_on();
+            let signature = c.get_signatures_of_type(f, SignatureKind::CALL)[0];
+            let parameters = signature.type_parameters();
+            let new_context = |c: &mut Checker| {
+                let context = c.new_inference_context(
+                    &parameters,
+                    signature,
+                    InferenceFlags::NONE,
+                    TypeComparer::Assignable,
+                );
+                for (i, source, contra) in [(0, a, false), (1, b, true), (2, not_b, false)] {
+                    let priority = InferencePriority::NONE;
+                    c.infer_types(
+                        context.inferences(),
+                        source,
+                        parameters[i],
+                        priority,
+                        contra,
+                    );
+                }
+                context
+            };
+            let read = |c: &mut Checker, context: InferenceContextId| -> Vec<TypeId> {
+                [context.non_fixing_mapper(), context.mapper()]
+                    .into_iter()
+                    .flat_map(|mapper| parameters.into_iter().map(move |t| (mapper, t)))
+                    .map(|(mapper, t)| c.mapper_map(mapper, t))
+                    .collect()
+            };
+
+            let frame = c.begin();
+            let (open, context) = (new_context(c), new_context(c));
+            assert!(!c.is_closed(open) && !c.is_closed(context));
+            assert_eq!(read(c, open), [a, b, b, a, a, b, b, a]);
+            assert!(open.inferences().iter().all(InferenceInfo::is_fixed));
+            c.end(frame);
+            assert!(c.is_closed(open) && c.is_closed(context));
+
+            const THREADS: usize = 8;
+            let (program, barrier) = (c.program, Barrier::new(THREADS));
+            std::thread::scope(|scope| {
+                for index in 0..THREADS {
+                    let (read, barrier) = (&read, &barrier);
+                    scope.spawn(move || {
+                        let _program = crate::core::enter_program(Some(program));
+                        let mut c = Checker::new(index);
+                        c.frames.turn_on();
+                        barrier.wait();
+                        assert_eq!(read(&mut c, context), [a, b, b, a, a, b, b, a]);
+                    });
+                }
+            });
+            let inferences = context.inferences();
+            assert!(!inferences.iter().any(InferenceInfo::is_fixed));
+            let candidates = inferences.iter().map(|info| info.candidates().to_vec());
+            assert!(candidates.eq([vec![a], vec![], vec![not_b], vec![]]));
+            let inferred = inferences.iter().map(|info| info.inferred_type().ready());
+            assert!(inferred.eq([a, b, b, a].map(Some)));
+        });
+    }
+}

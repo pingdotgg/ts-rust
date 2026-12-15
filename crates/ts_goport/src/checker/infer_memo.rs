@@ -164,7 +164,7 @@ impl Checker {
                     info.clear_candidates();
                     for contra in [false, true] {
                         for _ in 0..next() {
-                            self.add_candidate(info, TypeId::of(next()), contra);
+                            info.add_candidate(&self.inference_heap, TypeId::of(next()), contra);
                         }
                     }
                 }

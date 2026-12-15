@@ -849,7 +849,7 @@ impl Checker {
         let clone =
             self.new_inference_context_worker(count, n.signature(), flags, n.compare_types());
         for (to, from) in clone.inferences().iter().zip(inferences) {
-            self.clone_inference_info(to, from);
+            clone_inference_info(&self.inference_heap, to, from);
         }
         clone
     }
@@ -1491,35 +1491,21 @@ fn init_inference_info(info: InferenceInfo, type_parameter: TypeId) {
     info.set_implied_arity(-1);
 }
 
-impl Checker {
-    /// Go `info.candidates = append(info.candidates, t)`, or
-    /// `info.contraCandidates` when `contra`.
-    pub fn add_candidate(&self, info: InferenceInfo, t: TypeId, contra: bool) {
-        if contra {
-            let candidates = info.contra_candidates().push(&self.inference_heap, t);
-            info.set_contra_candidates(candidates);
-        } else {
-            let candidates = info.candidates().push(&self.inference_heap, t);
-            info.set_candidates(candidates);
-        }
+// Go: checker/inference.go:1642 cloneInferenceInfo
+/// PORT: makes `to`, which is a part of a list, a clone of `from`.
+pub(super) fn clone_inference_info(heap: &Bump, to: InferenceInfo, from: InferenceInfo) {
+    to.set_type_parameter(from.type_parameter());
+    for t in from.candidates() {
+        to.add_candidate(heap, t, false);
     }
-
-    // Go: checker/inference.go:1642 cloneInferenceInfo
-    /// PORT: makes `to`, which is a part of a list, a clone of `from`.
-    fn clone_inference_info(&self, to: InferenceInfo, from: InferenceInfo) {
-        to.set_type_parameter(from.type_parameter());
-        for t in from.candidates() {
-            self.add_candidate(to, t, false);
-        }
-        for t in from.contra_candidates() {
-            self.add_candidate(to, t, true);
-        }
-        to.inferred_type().init(from.inferred_type().published());
-        to.set_priority(from.priority());
-        to.set_top_level(from.top_level());
-        to.set_is_fixed(from.is_fixed());
-        to.set_implied_arity(from.implied_arity());
+    for t in from.contra_candidates() {
+        to.add_candidate(heap, t, true);
     }
+    to.inferred_type().init(from.inferred_type().published());
+    to.set_priority(from.priority());
+    to.set_top_level(from.top_level());
+    to.set_is_fixed(from.is_fixed());
+    to.set_implied_arity(from.implied_arity());
 }
 
 // Go: checker/inference.go:1655 clearCachedInferences
@@ -1568,7 +1554,7 @@ impl Checker {
     pub fn merge_inferences(&self, target: Inferences, source: Inferences) {
         for (target, source) in target.iter().zip(source.iter()) {
             if !has_inference_candidates(target) && has_inference_candidates(source) {
-                self.clone_inference_info(target, source);
+                clone_inference_info(&self.inference_heap, target, source);
             }
         }
     }
