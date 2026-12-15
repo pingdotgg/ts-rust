@@ -174,7 +174,7 @@ impl ToProgramSnapshot<'_> {
             })
             .collect();
         for file in files {
-            let file_path = Path(source_file_info(file).path().clone());
+            let file_path = source_file_info(file).path().clone();
             let version = versions.recv().expect("one text hash per file");
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
@@ -344,7 +344,7 @@ impl ToProgramSnapshot<'_> {
     fn invalidate_global_scope(&mut self) {
         self.snapshot.build_info_emit_pending = true;
         for file in source_files() {
-            let path = Path(source_file_info(file).path().clone());
+            let path = source_file_info(file).path().clone();
             if !is_source_file_default_library(&path) {
                 self.snapshot.add_file_to_change_set(path);
             } else if !skip_type_checking(file, true) {
@@ -400,7 +400,7 @@ impl ToProgramSnapshot<'_> {
             if pending_emit_kind != FileEmitKind::NONE {
                 // Add all files to affectedFilesPendingEmit since emit changed
                 for file in source_files() {
-                    let file_path = Path(source_file_info(file).path().clone());
+                    let file_path = source_file_info(file).path().clone();
                     // Add to affectedFilesPending emit only if not changed since any changed file will do full emit
                     if !self.snapshot.changed_files_set.contains(&file_path) {
                         self.snapshot
@@ -626,7 +626,7 @@ impl ReferencedFileSet {
         for candidate in self.candidates {
             match candidate {
                 ReferencedCandidate::File(file) => {
-                    paths.insert(Path(source_file_info(file).path().clone()));
+                    paths.insert(source_file_info(file).path().clone());
                 }
                 ReferencedCandidate::Path(path) => {
                     paths.insert(path);
@@ -765,8 +765,8 @@ pub fn start_referenced_files_job(
     // We need to use a set here since the code can contain the same import twice,
     // but that will only be one dependency.
     // To avoid invernal conversion, the key of the referencedFiles map must be of type Path
-    let imports = source_file_info(file).imports.clone();
-    let module_augmentations = source_file_info(file).module_augmentations.clone();
+    let imports = source_file_info(file).imports;
+    let module_augmentations = source_file_info(file).module_augmentations;
     let file_name_paths = referenced_file_name_paths(file);
     send_type_checker_job_for_file(file, move |checker| {
         let mut referenced_files = ReferencedFileSet::default();

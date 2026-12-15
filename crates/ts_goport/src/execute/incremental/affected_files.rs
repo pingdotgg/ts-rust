@@ -83,7 +83,7 @@ pub struct AffectedFilesHandler<'a> {
 
 /// Go `file.Path()` as a `tspath.Path`.
 fn path_of(file: Node) -> Path {
-    Path(source_file_info(file).path().clone())
+    source_file_info(file).path().clone()
 }
 
 /// The callback of `forEachFileReferencedBy`: `(queueForFile, fastReturn)`.

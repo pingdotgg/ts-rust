@@ -542,7 +542,7 @@ pub struct BuildTask {
     /// `errors` (`tsc -b --watch`; watchfree1). It is set after the
     /// compile, and cleared with `errors` (`compile_and_emit_start`,
     /// `reset_status`).
-    held_file_versions: Vec<std::sync::Arc<crate::ast::FileVersion>>,
+    held_file_versions: Vec<Arc<SourceFile>>,
     pub pending: bool,
     pub is_initial_cycle: bool,
     pub dirty: bool,
@@ -1031,10 +1031,9 @@ impl BuildTask {
         // a program that loads while the build host caches no parse (the
         // first one of a build cycle): later programs take the lib files
         // from that cache, and the workers would parse them for nothing.
-        // Not when the load gets no parse workers (`BuildHost::prefetch`):
-        // the workers' parses would stay unused in their AST arenas. And
-        // not in a watch cycle after the first build: a lib parse there is a
-        // freeable file version, which these early workers cannot make
+        // Not when the load gets no parse workers (`BuildHost::prefetch`). And
+        // not in a watch cycle after the first build: a lib parse there is
+        // freeable, which these early workers cannot make
         // (`FilesParser::parse` drops them), and a cycle with a config
         // change keeps the lib parses anyway.
         let mut host_has_parses = host

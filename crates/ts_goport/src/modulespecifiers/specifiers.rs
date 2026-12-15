@@ -452,7 +452,7 @@ fn compute_module_specifiers(
     options: ModuleSpecifierOptions,
     for_auto_import: bool,
 ) -> (Vec<String>, ResultKind) {
-    let info = get_info(&importing_source_file.file_name(), host);
+    let info = get_info(importing_source_file.file_name(), host);
     let preferences = get_module_specifier_preferences(
         user_preferences,
         host,
@@ -470,15 +470,15 @@ fn compute_module_specifiers(
             info.use_case_sensitive_file_names,
         );
         let mut existing_import = Node::NIL;
-        for import_specifier in &imports {
+        for import_specifier in imports {
             let resolved_module = host.get_resolved_module_from_module_specifier(
                 importing_source_file.node(),
-                *import_specifier,
+                import_specifier,
             );
             if let Some(resolved_module) = resolved_module.filter(|r| r.is_resolved()) {
                 // ts#64159 (specifiers.go:371): Go compares `ResolvedPath`.
                 if resolved_module.resolved_path == target_path {
-                    existing_import = *import_specifier;
+                    existing_import = import_specifier;
                     break;
                 }
             }

@@ -216,10 +216,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2200 (*Program).GetLibFileFromReference
-    pub fn get_lib_file_from_reference(
-        &self,
-        ref_: &FileReference,
-    ) -> Option<Arc<SourceFile>> {
+    pub fn get_lib_file_from_reference(&self, ref_: &FileReference) -> Option<Arc<SourceFile>> {
         let (name, ok) = get_lib_file_name(&ref_.file_name);
         if !ok {
             return None;
@@ -256,7 +253,7 @@ impl NewProgram {
         let resolutions = self
             .processed_files
             .type_resolutions_in_file
-            .get(&file.path())?;
+            .get(file.path())?;
         let key = ModeAwareCacheKey {
             name: type_directive_name.to_string(),
             mode,
@@ -349,7 +346,7 @@ impl NewProgram {
                 .resolver
                 .as_ref()
                 .expect("program has a resolver");
-            for file in &self.processed_files.files {
+            for file in self.processed_files.files.iter() {
                 if self.is_source_file_default_library(file.path())
                     || self.is_source_file_from_external_library(file)
                     || file.file_name().contains("/node_modules/")
@@ -358,7 +355,7 @@ impl NewProgram {
                     // as root files, which would not pass IsSourceFileFromExternalLibrary.
                     continue;
                 }
-                for &imp in &file.imports {
+                for imp in file.imports {
                     // ts#63915
                     if is_source_phase_import(imp.parent())
                         || is_external_module_name_relative(imp.text())
@@ -765,7 +762,7 @@ impl NewProgram {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Option<Arc<ResolvedModule>> {
-        if let Some(resolutions) = self.processed_files.resolved_modules.get(&file.path()) {
+        if let Some(resolutions) = self.processed_files.resolved_modules.get(file.path()) {
             if let Some(resolved) = resolutions.get(&ModeAwareCacheKey {
                 name: module_reference.to_string(),
                 mode,
@@ -864,13 +861,13 @@ impl NewProgram {
         index: usize,
     ) -> ResolutionMode {
         let info = source_file_info(source_file);
-        let file = new_has_file_name(source_file_file_name(source_file), &info.path());
-        let imports = &info.imports;
+        let file = new_has_file_name(info.file_name(), info.path());
+        let imports = info.imports;
         if index < imports.len() {
             return self.get_mode_for_usage_location(&file, imports[index]);
         }
         let mut index = index - imports.len();
-        for &augmentation in &info.module_augmentations {
+        for augmentation in info.module_augmentations {
             if augmentation.kind() == SyntaxKind::StringLiteral {
                 if index == 0 {
                     return self.get_mode_for_usage_location(&file, augmentation);

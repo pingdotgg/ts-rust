@@ -363,7 +363,7 @@ impl ProjectReferenceFileMapper {
     pub(crate) fn root_config_path(&self) -> Path {
         match self.config.config_file.as_ref() {
             None => Path::default(),
-            Some(config_file) => config_file.path.clone(),
+            Some(config_file) => source_file_info(config_file.source_file).path().clone(),
         }
     }
 
@@ -467,12 +467,12 @@ impl ProjectReferenceFileMapper {
     ) -> (Option<Rc<ParsedCommandLine>>, String) {
         let path = file.path();
         // Check if outputdts of source file from project reference
-        if let Some(output) = self.get_project_reference_from_source(&path) {
+        if let Some(output) = self.get_project_reference_from_source(path) {
             return (output.resolved.upgrade(), output.source.clone());
         }
 
         // Source file from project reference
-        if let Some(result_from_dts) = self.get_project_reference_from_output_dts(&path) {
+        if let Some(result_from_dts) = self.get_project_reference_from_output_dts(path) {
             return (
                 result_from_dts.resolved.upgrade(),
                 result_from_dts.source.clone(),
@@ -485,7 +485,7 @@ impl ProjectReferenceFileMapper {
                 realpath_dts_to_source.source.clone(),
             );
         }
-        (None, file.file_name())
+        (None, file.file_name().to_string())
     }
 
     // Go: projectreferencefilemapper.go:121 (*projectReferenceFileMapper).getResolvedReferenceFor
@@ -573,7 +573,9 @@ impl ProjectReferenceFileMapper {
         let Some(child_config_file) = child_config.config_file.as_ref() else {
             return false;
         };
-        let child_path = child_config_file.path.clone();
+        let child_path = source_file_info(child_config_file.source_file)
+            .path()
+            .clone();
         let mut seen_ref = FxHashSet::with_capacity_and_hasher(
             self.references_in_config_file.len(),
             Default::default(),
@@ -607,35 +609,29 @@ impl ProjectReferenceFileMapper {
         // Note:: Currently we try the real path only if the
         // file is from node_modules to avoid having to run real path on all file paths
         let path = file.path();
-        if let Some(realpath_dts_to_source) = self.realpath_dts_to_source.borrow().get(&path) {
+        if let Some(realpath_dts_to_source) = self.realpath_dts_to_source.borrow().get(path) {
             return realpath_dts_to_source.clone();
         }
         if let Some(loader) = &self.loader
             && self.config.compiler_options().preserve_symlinks == Tristate::True
         {
             let file_name = file.file_name();
-            if !file_name.contains("/node_modules/") {
-                self.realpath_dts_to_source.borrow_mut().insert(path, None);
-            } else {
+            let mut realpath_dts_to_source = None;
+            if file_name.contains("/node_modules/") {
                 let host = self
                     .host
                     .as_ref()
                     .expect("project reference mapper host is released");
-                let real_declaration_path = loader.to_path(&host.fs().realpath(&file_name));
-                if real_declaration_path == path {
-                    self.realpath_dts_to_source.borrow_mut().insert(path, None);
-                } else {
-                    let realpath_dts_to_source =
+                let real_declaration_path = loader.to_path(&host.fs().realpath(file_name));
+                if real_declaration_path != *path {
+                    realpath_dts_to_source =
                         self.get_project_reference_from_output_dts(&real_declaration_path);
-                    if realpath_dts_to_source.is_some() {
-                        self.realpath_dts_to_source
-                            .borrow_mut()
-                            .insert(path, realpath_dts_to_source.clone());
-                        return realpath_dts_to_source;
-                    }
-                    self.realpath_dts_to_source.borrow_mut().insert(path, None);
                 }
             }
+            self.realpath_dts_to_source
+                .borrow_mut()
+                .insert(path.clone(), realpath_dts_to_source.clone());
+            return realpath_dts_to_source;
         }
         None
     }

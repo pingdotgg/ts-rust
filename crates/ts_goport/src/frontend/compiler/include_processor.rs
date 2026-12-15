@@ -409,7 +409,7 @@ impl IncludeProcessor {
         if let Some(source_file) = &source_file
             && (source_file.external_module_indicator.is_some()
                 || (self.program_bound.load(Ordering::Acquire)
-                    && super::program_new::is_external_or_common_js_module_of(source_file)))
+                    && source_file.common_js_module_indicator().is_some()))
         {
             let meta_data = program.get_source_file_meta_data(&file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is

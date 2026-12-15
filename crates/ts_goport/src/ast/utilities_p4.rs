@@ -32,19 +32,24 @@ pub fn is_require_variable_statement(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:2900 GetJSXImplicitImportBase
-pub fn get_jsx_implicit_import_base(compiler_options: &CompilerOptions, file: Node) -> String {
-    let jsx_import_source_pragma = get_pragma_from_source_file(file, "jsximportsource");
-    let jsx_runtime_pragma = get_pragma_from_source_file(file, "jsxruntime");
-    if get_pragma_argument(jsx_runtime_pragma.as_deref(), "factory") == "classic" {
+pub fn get_jsx_implicit_import_base(
+    compiler_options: &CompilerOptions,
+    file: &SourceFileInfo,
+) -> String {
+    // Go `GetPragmaFromSourceFile`: the last one wins.
+    let pragma = |name: &str| file.pragmas.iter().rfind(|pragma| pragma.name == name);
+    let jsx_import_source_pragma = pragma("jsximportsource");
+    let jsx_runtime_pragma = pragma("jsxruntime");
+    if get_pragma_argument(jsx_runtime_pragma, "factory") == "classic" {
         return String::new();
     }
     if compiler_options.jsx == JsxEmit::REACT_JSX
         || compiler_options.jsx == JsxEmit::REACT_JSX_DEV
         || !compiler_options.jsx_import_source.is_empty()
         || jsx_import_source_pragma.is_some()
-        || get_pragma_argument(jsx_runtime_pragma.as_deref(), "factory") == "automatic"
+        || get_pragma_argument(jsx_runtime_pragma, "factory") == "automatic"
     {
-        let mut result = get_pragma_argument(jsx_import_source_pragma.as_deref(), "factory");
+        let mut result = get_pragma_argument(jsx_import_source_pragma, "factory");
         if result.is_empty() {
             result = compiler_options.jsx_import_source.clone();
         }

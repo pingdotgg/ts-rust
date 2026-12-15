@@ -222,10 +222,10 @@ impl FileIncludeReason {
                     specifier = file.imports[ref_.index as usize];
                 } else {
                     let mut aug_index = file.imports.len() as i32;
-                    for imp in &file.module_augmentations {
+                    for imp in file.module_augmentations {
                         if imp.kind() == SyntaxKind::StringLiteral {
                             if aug_index == ref_.index {
-                                specifier = *imp;
+                                specifier = imp;
                                 break;
                             }
                             aug_index += 1;

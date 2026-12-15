@@ -136,18 +136,6 @@ impl<T: Clone> LazyValue<T> {
     }
 }
 
-// Go: fileloader.go:109 (*redirectsFile).FileName, fileloader.go:113 (*redirectsFile).PathKey
-// PORT: Go `*redirectsFile` implements `ast.HasFileName`. The inherent
-// methods are in file_loader.rs; no other unit adds the trait impl.
-impl HasFileName for RedirectsFile {
-    fn file_name(&self) -> String {
-        RedirectsFile::file_name(self)
-    }
-    fn path(&self) -> Path {
-        RedirectsFile::path(self)
-    }
-}
-
 /// Go `compiler.Program`.
 // PORT: Go embeds `processedFiles`. Rust holds it in `processed_files` and
 // derefs to it, so `self.files` works as in Go.
@@ -312,11 +300,11 @@ impl NewProgram {
         if let Some(source) = self
             .output_file_to_project_reference_source
             .as_ref()
-            .and_then(|sources| sources.get(&file.path()))
+            .and_then(|sources| sources.get(file.path()))
         {
             return source.clone();
         }
-        file.file_name()
+        file.file_name().to_string()
     }
 
     // Go: program.go:215 (*Program).GetProjectReferenceFromSource
@@ -625,7 +613,7 @@ impl NewProgram {
             match new_host.get_content_mapped_source_files(old_file.parse_options(), &mapper) {
                 Ok(files) => {
                     new_file = files.canonical;
-                    old_supplemental_files = old_file.supplemental_source_files();
+                    old_supplemental_files = old_file.supplemental_source_files().to_vec();
                     new_supplemental_files = files.supplemental;
                 }
                 Err(_) => return (None, None, false),
@@ -725,26 +713,21 @@ impl NewProgram {
             .iter()
             .position(|file| file.path() == new_file.path())
             .expect("changed file is not in the file list");
-        result.processed_files.files[index] = new_file.clone();
-        result
-            .processed_files
-            .files_by_path
-            .insert(new_file.path().clone(), new_file.clone());
+        let files = Arc::make_mut(&mut result.processed_files.files);
+        let files_by_path = Arc::make_mut(&mut result.processed_files.files_by_path);
+        files[index] = new_file.clone();
+        files_by_path.insert(new_file.path().clone(), new_file.clone());
         // tsgo#4712
         for (old_supplemental, new_supplemental) in
             old_supplemental_files.iter().zip(&new_supplemental_files)
         {
             // PORT: Go `core.FindIndex` returns -1 and the index panics; so does this.
-            let supplemental_index = result
-                .files
+            let supplemental_index = files
                 .iter()
-                .position(|file| Rc::ptr_eq(file, old_supplemental))
+                .position(|file| Arc::ptr_eq(file, old_supplemental))
                 .expect("supplemental file is not in the file list");
-            result.processed_files.files[supplemental_index] = new_supplemental.clone();
-            result
-                .processed_files
-                .files_by_path
-                .insert(new_supplemental.path().clone(), new_supplemental.clone());
+            files[supplemental_index] = new_supplemental.clone();
+            files_by_path.insert(new_supplemental.path().clone(), new_supplemental.clone());
         }
         // Go: includeprocessor.go:28 updateFileIncludeProcessor (at
         // 673a5f17d713; removed by ts#64519: each program has its own
@@ -776,8 +759,8 @@ impl NewProgram {
         file1.parse_options() == file2.parse_options()
             // tsgo#4712
             && file1.script_kind == file2.script_kind
-            && is_external_or_common_js_module_of(file1)
-                == is_external_or_common_js_module_of(file2)
+            && is_external_or_common_js_module(file1.root)
+                == is_external_or_common_js_module(file2.root)
             && file1.uses_uri_style_node_core_modules == file2.uses_uri_style_node_core_modules
             && slices_equal_func(&file1.imports, &file2.imports, |n1, n2| {
                 equal_module_specifiers(*n1, *n2)
@@ -814,27 +797,6 @@ impl NewProgram {
     }
 }
 
-/// Go `ast.IsExternalOrCommonJSModule(file)` for a file of the loader
-/// (tsgo#4712 `canReplaceFileInProgram`, and the file format lines of
-/// `explainRedirectAndImpliedFormat`).
-// PORT: the binder sets Go `SourceFile.CommonJSModuleIndicator`. A
-// published file reads the indicators from its `source_file_info`, which has
-// the bind result once the file is bound (nil before, as in Go). A file that
-// is not published yet is not bound; its parse has both indicators. A file
-// that `tsc --watch` or the project system keeps has the bind of an earlier
-// program, as in Go. `tsc -b --watch` also keeps parses
-// (`BuildHost::watch_source_file`), where Go gives each build program a new,
-// unbound `.ts` or `.js` file: the include processor reads this only after
-// this program's bind (`IncludeProcessor::program_bound`).
-// `can_replace_file_in_program` reads an old file of the old program and a
-// new parse, as Go does.
-pub(crate) fn is_external_or_common_js_module_of(file: &SourceFile) -> bool {
-    if crate::ast::is_published(file.store) {
-        return is_external_or_common_js_module(file.root);
-    }
-    file.external_module_indicator.is_some() || file.common_js_module_indicator.is_some()
-}
-
 /// Go `slices.EqualFunc`.
 fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool {
     s1.len() == s2.len() && s1.iter().zip(s2).all(|(v1, v2)| eq(v1, v2))
@@ -853,9 +815,6 @@ impl NewProgram {
         if !options_for_file.import_helpers.is_true() {
             return false;
         }
-        // PORT: Go `ast.IsSourceFileJS` and `ast.IsExternalModule` take the
-        // source file. `prog()` is not set during program construction, so
-        // this reads the `SourceFile` fields.
         let is_java_script_file = file.is_js();
         let is_external_module_file = file.external_module_indicator.is_some();
         if !is_java_script_file
@@ -883,8 +842,6 @@ impl NewProgram {
     }
 
     // Go: program.go:508 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
-    // PORT: as `needs_import_helpers_import_specifier`, this reads the
-    // `SourceFile` fields (`get_jsx_implicit_import_base_of_file`).
     pub fn jsx_runtime_import_specifier(&self, file: &SourceFile) -> String {
         if !file.is_js() && file.script_kind != ScriptKind::TSX {
             return String::new();
@@ -897,7 +854,7 @@ impl NewProgram {
                 .map(|r| r as &dyn ModuleResolvedProjectReference),
         );
         get_jsx_runtime_import(
-            &super::file_loader::get_jsx_implicit_import_base_of_file(&options_for_file, file),
+            &get_jsx_implicit_import_base(&options_for_file, file),
             &options_for_file,
         )
     }
@@ -1020,7 +977,7 @@ impl NewProgram {
     fn extract_unresolved_imports(&self) -> FxHashSet<String> {
         let mut unresolved_set = FxHashSet::default();
 
-        for source_file in &self.files {
+        for source_file in self.files.iter() {
             let unresolved_imports = self.extract_unresolved_imports_from_source_file(source_file);
             for imp in unresolved_imports {
                 unresolved_set.insert(imp);

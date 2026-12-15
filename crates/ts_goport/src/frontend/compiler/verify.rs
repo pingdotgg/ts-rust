@@ -474,7 +474,7 @@ impl NewProgram {
             // PORT: the diagnostics are collected first, then added, so the
             // loop over `self.files` does not overlap the mutable borrow.
             let mut not_listed: Vec<Rc<ProcessingDiagnostic>> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // ts#64407
                 let root_path = match file.canonical_source_file() {
                     Some(canonical) => canonical.path().clone(),
@@ -692,7 +692,7 @@ impl NewProgram {
             // Check if rootDir inferred changed and issue diagnostic
             let dir = self.common_source_directory();
             let mut emitted_files: Vec<String> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // #4699: Go `sourceFileMayBeEmitted(file, p, false, false)`.
                 if !file.is_declaration_file && source_file_may_be_emitted(file, self, false, false)
                 {
@@ -986,8 +986,7 @@ impl NewProgram {
             for_each_emitted_file(
                 self,
                 &options,
-                |emit_file_names_of_file: &OutputPaths,
-                 _source_file: Option<&Arc<SourceFile>>| {
+                |emit_file_names_of_file: &OutputPaths, _source_file: Option<&Arc<SourceFile>>| {
                     emit_file_names.push(emit_file_names_of_file.js_file_path().to_string());
                     emit_file_names
                         .push(emit_file_names_of_file.source_map_file_path().to_string());

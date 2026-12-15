@@ -229,32 +229,18 @@ pub fn has_decorators(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::DECORATOR)
 }
 
-/// Go `hasFileNameImpl` (implements the Go `HasFileName` interface).
-/// PORT: `tspath.Path` is a Go string type, ported as `String`.
+/// Go `hasFileNameImpl` (it implements `HasFileName`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HasFileNameImpl {
     pub file_name: String,
-    pub path: String,
+    pub path: crate::frontend::tspath::Path,
 }
 
 // Go: ast/utilities.go:3899 NewHasFileName
 pub fn new_has_file_name(file_name: &str, path: &str) -> HasFileNameImpl {
     HasFileNameImpl {
         file_name: file_name.to_string(),
-        path: path.to_string(),
-    }
-}
-
-impl HasFileNameImpl {
-    // Go: ast/utilities.go:3906 (*hasFileNameImpl).FileName
-    pub fn file_name(&self) -> String {
-        self.file_name.clone()
-    }
-
-    // Go: ast/utilities.go:3910 (*hasFileNameImpl).PathKey (ts#64159 renamed
-    // Path to PathKey)
-    pub fn path(&self) -> String {
-        self.path.clone()
+        path: crate::frontend::tspath::Path(path.to_string()),
     }
 }
 

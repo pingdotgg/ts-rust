@@ -364,8 +364,8 @@ pub struct Snapshot {
     // Used with testing to add text of hash for better comparison
     pub hash_with_text: bool,
 
-    /// PORT: not in Go. The freeable file versions (`ast::FileVersion`)
-    /// that the diagnostics copied from the old snapshot point at
+    /// PORT: not in Go. The freeable files (`ast::file_version`) that the
+    /// diagnostics copied from the old snapshot point at
     /// (`programToSnapshot`, Go `repopulateDiagnosticsOfFile`): their
     /// files, related information and message chains. Go's GC keeps an old
     /// `*ast.SourceFile` alive through a copied `*ast.Diagnostic`. Here a
@@ -373,7 +373,7 @@ pub struct Snapshot {
     /// have, so the snapshot holds it while the report and the build info
     /// can read it. Empty unless a freeable version is published
     /// (`ast::any_freeable_published`).
-    pub held_file_versions: Vec<std::sync::Arc<crate::ast::FileVersion>>,
+    pub held_file_versions: Vec<std::sync::Arc<SourceFile>>,
 }
 
 impl Snapshot {

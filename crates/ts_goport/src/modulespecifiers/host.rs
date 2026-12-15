@@ -172,7 +172,7 @@ fn with_program_caches<R>(f: impl FnOnce(&mut ProgramCaches) -> R) -> R {
 // location (Go project/project.go:391). The language server loads its
 // programs on the dispatch thread, and its language service and checkers
 // run there, so the location is read there. The probe for that thread is
-// `ls_program::parsed_source_file`: it finds only the programs that
+// `ls_program::program_parsed_source_file`: it finds only the programs that
 // `ls_program` made on this thread. Other threads get "": a compile checker
 // worker, a one-program process, and a language server search thread
 // (`ls/search_thread.rs`). Go gives "" for the first two. On a search
@@ -183,7 +183,9 @@ fn typings_location() -> Rc<str> {
     }
     let made_on_this_thread = try_prog()
         .and_then(|program| program.source_files().next())
-        .is_some_and(|file| crate::program::ls_program::parsed_source_file(file.root).is_some());
+        .is_some_and(|file| {
+            crate::program::ls_program::program_parsed_source_file(file.root).is_some()
+        });
     let location: Rc<str> = if made_on_this_thread {
         crate::program::go_frontend_program()
             .map(|program| program.get_global_typings_cache_location())

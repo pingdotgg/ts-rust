@@ -10,8 +10,8 @@ use std::sync::Arc;
 // Go: modulespecifiers/types.go:13 SourceFileForSpecifierGeneration
 pub trait SourceFileForSpecifierGeneration {
     fn path(&self) -> tspath::Path;
-    fn file_name(&self) -> String;
-    fn imports(&self) -> Vec<Node>;
+    fn file_name(&self) -> &'static str;
+    fn imports(&self) -> NodeSlice;
     fn is_js(&self) -> bool;
     // PORT: Go passes the same value to host methods that take an
     // `ast.HasFileName`. Host methods here take the source file node.
@@ -21,15 +21,15 @@ pub trait SourceFileForSpecifierGeneration {
 /// Go `*ast.SourceFile` implements `SourceFileForSpecifierGeneration`.
 impl SourceFileForSpecifierGeneration for Node {
     fn path(&self) -> tspath::Path {
-        tspath::Path(source_file_info(*self).path().clone())
+        source_file_info(*self).path().clone()
     }
 
-    fn file_name(&self) -> String {
-        source_file_file_name(*self).to_string()
+    fn file_name(&self) -> &'static str {
+        source_file_file_name(*self)
     }
 
-    fn imports(&self) -> Vec<Node> {
-        source_file_imports(*self).iter().collect()
+    fn imports(&self) -> NodeSlice {
+        source_file_imports(*self)
     }
 
     fn is_js(&self) -> bool {

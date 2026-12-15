@@ -81,9 +81,8 @@ pub trait CompilerHost {
     /// True when a program load with this host starts parse workers that
     /// parse the queued files ahead of the loader (`FilesParser::parse`).
     /// A host that gives most files from its own cache returns false: the
-    /// loader does not use a worker parse of a cached file, and the nodes
-    /// of that parse stay in the worker's AST arena. With false, the loader
-    /// parses each file itself, so the output is the same.
+    /// loader does not use a worker parse of a cached file. With false, the
+    /// loader parses each file itself, so the output is the same.
     // PORT: not in Go. Go parses only when the host asks (`GetSourceFile`).
     fn prefetch_parses(&self) -> bool {
         true
@@ -116,17 +115,6 @@ pub trait CompilerHost {
     // itself, with the same result.
     fn cached_source_file_refs(&self) -> FxHashMap<String, std::sync::Arc<FileRefs>> {
         FxHashMap::default()
-    }
-
-    /// True when a parse worker's parse of a path that this thread
-    /// published before is a freeable parse (`ast::freeable_path`), as the
-    /// loader's own parse of it is: its store owns its nodes, so the file
-    /// version frees them, and a parse that the loader does not take is
-    /// freed after the load. False: such a worker parse is static, and a
-    /// file version of it leaks its nodes. The watch hosts return true.
-    // PORT: not in Go (see `prefetch_parses`).
-    fn freeable_worker_parses(&self) -> bool {
-        false
     }
 
     /// Drops the data that the host keeps for its programs (for example a
@@ -313,9 +301,10 @@ impl CompilerHost for CompilerHostImpl {
 
     // Go: host.go:83 (*compilerHost).GetSourceFile
     // PORT: a parse worker may have parsed the file already (`FilesParser`
-    // prefetch, `take_prefetched`). A file text is leaked for the program
-    // lifetime, except the text of a freeable file version (`FileText::new`),
-    // which goes with the version.
+    // prefetch, `take_prefetched`). A new parse of a path that this thread
+    // published before is freeable (`ast::freeable_path`): the last holder
+    // frees its nodes and its text, as Go's GC does. Any other parse lives
+    // until the process ends.
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         let freeable = crate::ast::freeable_path(&opts.path.0);
@@ -324,7 +313,7 @@ impl CompilerHost for CompilerHostImpl {
             // bytes, so the file is read once, as in Go. A bundled lib is
             // its embedded text (what `WrappedFs::read_file` copies).
             match take_prefetched(opts, script_kind, None) {
-                Prefetched::Parse(file) => return Some(Rc::new(file)),
+                Prefetched::Parse(file) => return Some(file),
                 Prefetched::Text(text) => text,
                 Prefetched::Nothing => match bundled_text(&opts.file_name) {
                     Some(text) => text.into(),
@@ -346,20 +335,14 @@ impl CompilerHost for CompilerHostImpl {
             // OS file system, so a worker result is used only for the same
             // text.
             match take_prefetched(opts, script_kind, Some(text.as_str())) {
-                Prefetched::Parse(file) => return Some(Rc::new(file)),
+                Prefetched::Parse(file) => return Some(file),
                 Prefetched::Text(worker_text) => worker_text,
                 Prefetched::Nothing => unpacked_lib_text(&opts.file_name, &text)
                     .unwrap_or_else(|| FileText::new(text, freeable)),
             }
         };
-        // Not in Go: while `ast::free_file_versions` is on (`tsc --watch`,
-        // or `GOPORT_FREE_FILE_VERSIONS=1`), a new parse of a path that this
-        // thread published keeps its nodes in its store (lsshells M3c), as
-        // the language server parse cache does;
-        // `program::mark_freeable_parses` gives it a `FileVersion`. A store
-        // that gets none is published static (its nodes are then leaked).
-        let _owned_nodes = freeable.then(crate::ast::enter_freeable_parse);
-        Some(Rc::new(parse_source_file(opts, text, script_kind)))
+        let _freeable = freeable.then(crate::ast::enter_freeable_parse);
+        Some(parse_source_file(opts, text, script_kind))
     }
 
     // Go: host.go:91 (*compilerHost).GetContentMappedSourceFiles (tsgo#4712)

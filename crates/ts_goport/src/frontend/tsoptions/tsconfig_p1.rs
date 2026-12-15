@@ -473,15 +473,12 @@ pub fn parse_own_config_of_json_source_file(
 // or borrow it and never share it. Go `[]tspath.RootedFilePath` is
 // `Vec<&'static str>`: the entries share the config source file names, as
 // in `ExtendsResult`.
+// PORT: Go embeds `*ast.SourceFile`. `source_file` is its node.
 #[derive(Clone, Debug, Default)]
-// PORT: Go embeds `*ast.SourceFile`. `source_file` is its root node, and
-// `path` and `file_name` keep its `Path()` and `FileName()`.
 pub struct TsConfigSourceFile {
     pub extended_source_files: Vec<&'static str>,
     pub config_file_specs: Option<ConfigFileSpecs>,
     pub source_file: Node,
-    pub path: Path,
-    pub file_name: String,
 }
 
 // Go: tsoptions/tsconfigparsing.go:215 tsconfigToSourceFile
@@ -494,32 +491,23 @@ pub fn tsconfig_to_source_file(tsconfig_source_file: Option<&TsConfigSourceFile>
 
 // Go: tsoptions/tsconfigparsing.go:222 NewTsconfigSourceFileFromFilePath
 // PORT: Go returns a pointer to a new value; this returns the value. The
-// parser keeps source text for the program, so the text is leaked.
-// PORT: Go keeps the parser fields (`ParseOptions()`) on the returned
-// `*ast.SourceFile`. The port keeps them in the parse, so the parse is
-// recorded (`program::note_parsed_source_file`), as for other parses
-// outside a program. Then the API encoder finds them for the config file
-// (`getConfigSourceFile`), and a program version that publishes the file's
-// store gives it its parser fields.
+// file is static: diagnostics keep its nodes.
 pub fn new_tsconfig_source_file_from_file_path(
     config_file_name: &str,
     config_path: Path,
     config_source_text: &str,
 ) -> TsConfigSourceFile {
-    let source_file = Rc::new(parse_source_file(
+    let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: config_file_name.to_string(),
             path: config_path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(config_source_text.to_string().into_boxed_str())),
+        FileText::new(config_source_text.to_string(), false),
         ScriptKind::JSON,
-    ));
-    crate::program::note_parsed_source_file(&source_file);
+    );
     TsConfigSourceFile {
         source_file: source_file.root,
-        path: source_file.path().clone(),
-        file_name: source_file.file_name().to_string(),
         ..Default::default()
     }
 }

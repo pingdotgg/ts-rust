@@ -558,7 +558,7 @@ impl Program {
     fn get_semantic_diagnostics_of_file(&self, file: Node) -> Vec<Diagnostic> {
         let mut snapshot = self.snapshot.borrow_mut();
         let options = snapshot.options;
-        let path = Path(source_file_info(file).path().clone());
+        let path = source_file_info(file).path().clone();
         let Some(cached_diagnostics) = snapshot.semantic_diagnostics_per_file.get_mut(&path) else {
             panic!("After handling all the affected files, there shouldnt be more changes");
         };
@@ -671,7 +671,7 @@ impl Program {
         }
 
         if file.is_some() {
-            let path = Path(source_file_info(file).path().clone());
+            let path = source_file_info(file).path().clone();
             if self
                 .snapshot
                 .borrow()
@@ -707,7 +707,7 @@ impl Program {
         for file in affected_files {
             if let Some(diagnostics) = diagnostics_per_file.remove(file) {
                 snapshot.semantic_diagnostics_per_file.insert(
-                    Path(source_file_info(*file).path().clone()),
+                    source_file_info(*file).path().clone(),
                     DiagnosticsOrBuildInfoDiagnosticsWithFileName {
                         diagnostics: Some(diagnostics),
                         ..Default::default()
