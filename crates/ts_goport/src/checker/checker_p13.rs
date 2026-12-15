@@ -485,11 +485,14 @@ impl Checker {
 
     // Go: checker/checker.go:11672 getControlFlowContainer
     pub fn get_control_flow_container(&mut self, node: Node) -> Node {
-        find_ancestor(node.parent(), |node| {
-            is_function_like(node) && get_immediately_invoked_function_expression(node).is_nil()
-                || is_module_block(node)
-                || is_source_file(node)
-                || is_property_declaration(node)
+        find_ancestor(node.parent(), |node| match node.kind() {
+            SyntaxKind::ModuleBlock | SyntaxKind::SourceFile | SyntaxKind::PropertyDeclaration => {
+                true
+            }
+            kind => {
+                is_function_like_kind(kind)
+                    && get_immediately_invoked_function_expression(node).is_nil()
+            }
         })
     }
 

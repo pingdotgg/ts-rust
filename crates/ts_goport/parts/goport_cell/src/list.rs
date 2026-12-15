@@ -491,7 +491,7 @@ impl<T: Scalar> List<T> {
     /// Go `s = s[:0]` for a list that `push` made and that nothing else
     /// holds: the next `push` uses its room.
     pub fn clear(self) {
-        if self.len() > 0 {
+        if !self.is_empty() {
             raw::store32(self.0, 0, 0);
         }
     }

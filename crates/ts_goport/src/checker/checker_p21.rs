@@ -111,15 +111,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19139 getEffectivePropertyNameForPropertyNameNode
-    // PERF: a name read from the tree is borrowed (`property_name_text`), so
-    // most calls make no String.
     pub fn get_effective_property_name_for_property_name_node(
         &mut self,
         node: Node,
     ) -> (Cow<'static, str>, bool) {
-        let name = property_name_text(node);
+        let name = get_property_name_for_property_name_node(node);
         if name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
-            return (name, true);
+            return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.find_computed_name_links(node);
@@ -435,7 +433,7 @@ impl Checker {
     /// name: a name of property to look up in a given type
     // PORT: `name` is a `&str` or a `Name` (`TableKey`). With a `Name`, the
     // members lookup compares ids instead of hashing and comparing text.
-    // PERF (sentdisc1): the key goes to the body by its variant, as a
+    // PERF: the key goes to the body by its variant, as a
     // `Name` or a `&str` in registers. Rust passes a `TableKey` (16 bytes)
     // by pointer: the caller wrote it with two 8-byte stores just before
     // the call, and the body read it back at once with one 16-byte load,
@@ -502,7 +500,7 @@ impl Checker {
             if skip_object_function_property_augment {
                 return SymbolId::NIL;
             }
-            // PERF (propfilt1): Go next reads the signatures of `t` and
+            // PERF: Go next reads the signatures of `t` and
             // looks the name up in the function type and in Object
             // (checker.go:19326-19341, getPropertyOfObjectType at :21807).
             // When those types are resolved, each lookup is one map read,
@@ -1732,7 +1730,7 @@ impl Checker {
     }
 }
 
-/// PERF (propfilt1): 256-bit filters of the member names of the 4 types
+/// PERF: 256-bit filters of the member names of the 4 types
 /// that `get_property_of_type_ex` falls back to, 2 bits for each name
 /// (`augment_filter_bits`). No Go counterpart.
 #[derive(Clone, Copy, Default)]
@@ -2264,7 +2262,7 @@ type T2 = new () => {};
         });
     }
 
-    /// The union waits for all 4 types (R183 reviewer item 2).
+    /// The union waits for all 4 types.
     /// `initialize_checker` sets Object before Function, CallableFunction
     /// and NewableFunction (Go checker.go:1364-1367). A filter of Object
     /// built between them must not make a union of Object's names alone:
@@ -2486,7 +2484,6 @@ declare const p2: {{ b: number }};
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
-    /// Skeptic program e25 (propfilt1-skeptic-c, R183 reviewer item 3).
     /// The merge of `./x` resolves Object (its `export=` reads
     /// `p.toString`), the merge of `./g` (`export = globalThis`) adds
     /// `late1` and `late2` to the members of Object in place, and the merge

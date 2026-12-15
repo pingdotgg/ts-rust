@@ -2,7 +2,7 @@
 //! snapshot, request or other holder has it. Here the language server holds
 //! each `NewProgram` in an `Rc` (the project, its checker pool, the
 //! `ls_program` registry, a language service), so a released program is
-//! freed with its last holder (lsshells M2b). A clone shares the processed
+//! freed with its last holder. A clone shares the processed
 //! files of the load it came from, as Go `UpdateProgram` does. On the LSP
 //! dispatch thread these frees wait until the answer is sent
 //! (`gostd::local::drop_later`).

@@ -600,8 +600,7 @@ mod tests {
     // Go `printpanics` (go1.27.1 runtime/panic.go:734) for a panic in the
     // deferred function that recovered another one, raised again by
     // `WaitGroup.Go`. The texts are Go's stderr for ipc `AsyncConn` with a
-    // handler that panics and a panic answer that panics (followups39
-    // `go test -overlay`), with a handler value of one and of two lines.
+    // handler that panics and a panic answer that panics, with a handler value of one and of two lines.
     #[test]
     fn go_after_recover_prints_the_recovered_panic_first() {
         let write_panic = || {
@@ -777,7 +776,7 @@ mod tests {
     }
 
     // Go `printpanics` prints the oldest panic first. The text is Go's
-    // stderr (go1.27.1, followups41) for a deferred function that recovers
+    // stderr (go1.27.1) for a deferred function that recovers
     // "first" and calls a function whose deferred function recovers
     // "second" and panics again.
     #[test]

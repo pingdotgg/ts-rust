@@ -297,7 +297,7 @@ pub struct FlowLoopInfo {
 // InferenceContext
 
 // Go: checker/checker.go:279 InferenceContext
-// PERF (infermem1): 56 bytes (asserted below), not 120. The port keeps every context
+// PERF: 56 bytes (asserted below), not 120. The port keeps every context
 // of a run (typebox: about 3.9M, almost all from conditional types with
 // `infer`), so the fields that those contexts never set are in `rare`, a box
 // that is made on the first write. The accessors give Go's zero values while
@@ -305,7 +305,7 @@ pub struct FlowLoopInfo {
 #[derive(Clone)]
 pub struct InferenceContext {
     /// Inferences made for each type parameter
-    // PERF (infermem1): a boxed slice, 8 bytes less than a `Vec`. The list
+    // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
     // never changes its length after the context is made.
     pub inferences: Box<[InferenceInfo]>,
     /// Generic signature for which inferences are made (if any)
@@ -396,11 +396,11 @@ impl Default for InferenceContext {
 
 // Go: checker/checker.go:293 InferenceInfo
 // PORT: Go `*InferenceInfo` is an index into `InferenceContext::inferences`.
-// PERF (infermem1): 32 bytes (asserted below), not 72. The two candidate
+// PERF: 32 bytes (asserted below), not 72. The two candidate
 // lists are in one box that the second candidate makes (typebox: about 6M
 // infos, under a third of them with candidates). The first candidate is
 // kept inline in `first_candidate`, so a single candidate needs no box and
-// no list (inferfast1). `candidates()` and `contra_candidates()` give Go's
+// no list. `candidates()` and `contra_candidates()` give Go's
 // lists.
 #[derive(Clone, Debug, Default)]
 pub struct InferenceInfo {
@@ -949,7 +949,6 @@ pub struct Checker {
     pub unknown_symbol: SymbolId,
     pub unresolved_symbols: FxHashMap<String, SymbolId>,
     pub error_types: CacheKeyMap<TypeId>,
-    pub module_symbols: FxHashMap<Node, SymbolId>,
     pub global_this_symbol: SymbolId,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -1065,7 +1064,7 @@ pub struct Checker {
     pub global_function_type: TypeId,
     pub global_callable_function_type: TypeId,
     pub global_newable_function_type: TypeId,
-    /// PERF (propfilt1): `get_property_of_type_ex`'s filters of the member
+    /// PERF: `get_property_of_type_ex`'s filters of the member
     /// names of the 4 types above (`augment_lookups_miss`). A type's filter
     /// is built when its members are set (`augment_members_set`), dropped
     /// at the base types reset (`drop_augment_filter_of`), and built again
@@ -1221,7 +1220,7 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`).
     pub(crate) merge_version: u64,
-    /// PERF: not in Go (memberflags1). Set when `merge_symbol` adds
+    /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
     /// when no property changed. From then on, `is_weak_type` does not read
@@ -1396,7 +1395,6 @@ impl Checker {
             unknown_symbol: SymbolId::NIL,
             unresolved_symbols: FxHashMap::default(),
             error_types: CacheKeyMap::default(),
-            module_symbols: FxHashMap::default(),
             global_this_symbol: SymbolId::NIL,
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

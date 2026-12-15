@@ -984,17 +984,6 @@ impl LegacyDecoratorsTransformer {
     }
 }
 
-// Go: transformers/tstransforms/legacydecorators.go:94 elideNodes
-fn elide_nodes(f: &PrinterNodeFactory, nodes: NodeList) -> NodeList {
-    if nodes.is_nil() {
-        return NodeList::NIL;
-    }
-    if nodes.nodes().is_empty() {
-        return nodes;
-    }
-    f.new_node_list_with_loc(&[], nodes.loc())
-}
-
 // Go: transformers/tstransforms/legacydecorators.go:106 elideModifiers
 fn elide_modifiers(f: &PrinterNodeFactory, nodes: ModifierList) -> ModifierList {
     if nodes.is_nil() {

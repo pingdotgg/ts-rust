@@ -73,7 +73,11 @@ pub static EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES: [&str; 5] = [
 // Go: core/nodemodules.go:75 NodeCoreModules
 /// Go `NodeCoreModules()[name]`: an unprefixed name, with or without "node:",
 /// or an exclusively prefixed name.
+// PERF: most names are relative paths, and no module name starts with a dot.
 pub fn is_node_core_module(name: &str) -> bool {
+    if name.starts_with('.') {
+        return false;
+    }
     let unprefixed = name.strip_prefix("node:").unwrap_or(name);
     UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
         || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)

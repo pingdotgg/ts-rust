@@ -86,12 +86,10 @@ pub fn get_source_file_symbol_index(source_file: Node) -> Arc<FxHashMap<SymbolID
                     index.insert(id, symbol);
                     // Go visits the parent, the export symbol, then the
                     // members and exports; the stack pops them in that order.
-                    let children: Vec<SymbolId> = symbol
-                        .members()
-                        .values()
-                        .chain(symbol.exports().values())
-                        .collect();
-                    work.extend(children.into_iter().rev());
+                    let children = work.len();
+                    work.extend(symbol.members().values());
+                    work.extend(symbol.exports().values());
+                    work[children..].reverse();
                     work.push(symbol.export_symbol());
                     work.push(symbol.parent());
                 }
@@ -3650,7 +3648,7 @@ impl Session {
 
         self.encode_source_file_response(
             program
-                .get_source_file(&params.file.to_file_name(&program_base_directory(&program)))
+                .get_source_file(&params.file.to_file_name(&program_base_directory(program)))
                 .map_or(Node::NIL, |f| f.root),
         )
     }
@@ -3814,7 +3812,7 @@ impl Session {
         let program = &sd.get_program(&params.project)?;
 
         let Some(source_file) =
-            program.get_source_file(&params.file.to_file_name(&program_base_directory(&program)))
+            program.get_source_file(&params.file.to_file_name(&program_base_directory(program)))
         else {
             return Ok(None);
         };

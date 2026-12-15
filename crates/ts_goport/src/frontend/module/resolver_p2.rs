@@ -1425,9 +1425,6 @@ pub fn move_to_next_directory_separator_if_available(
 }
 
 // Go: core/pattern.go:5 Pattern
-// PORT: Go `core.Pattern` has no crate module in the frontend plan. Only the
-// module resolver uses it on the frontend, so it lives here. binder_p1.rs keeps
-// its own private copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pattern {
     pub text: String,

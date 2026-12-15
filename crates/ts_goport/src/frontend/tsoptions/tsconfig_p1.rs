@@ -1405,17 +1405,16 @@ pub fn convert_object_literal_expression_to_json(
                 args!["?"],
             ));
         }
-        let mut text_of_key = String::new();
+        let mut key_text = "";
         if !is_computed_non_literal_name(element.name()) {
-            (text_of_key, _) = try_get_text_of_property_name(element.name());
+            key_text = get_text_of_property_name(element.name());
         }
-        let key_text = text_of_key;
         let mut option: Option<&'static CommandLineOption> = None;
         if !key_text.is_empty()
             && let Some(object_option) = object_option
             && !object_option.element_options.is_nil()
         {
-            option = object_option.element_options.get(&key_text);
+            option = object_option.element_options.get(key_text);
             if option.is_some_and(|o| o.name != key_text) {
                 option = None;
             }
@@ -1436,11 +1435,11 @@ pub fn convert_object_literal_expression_to_json(
             // Notify key value set, if user asked for it
             if let Some(notifier) = json_conversion_notifier.as_deref_mut() {
                 let err =
-                    (notifier.on_property_set)(&key_text, &value, element, object_option, option);
+                    (notifier.on_property_set)(key_text, &value, element, object_option, option);
                 errors.extend(err);
             }
             if let Some(result) = &mut result {
-                result.insert(key_text, value);
+                result.insert(key_text.to_string(), value);
             }
         }
     }

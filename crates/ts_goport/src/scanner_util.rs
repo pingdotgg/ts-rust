@@ -1873,8 +1873,8 @@ mod tests {
             }
         }
         // The p3 repro split, as the printer cache counts it: `[6:7]` then
-        // `[7:]` against Go `[6:7]` then `[7:]` (srcmap1 skeptic: Go source
-        // column 13 on l1, tsgo 17).
+        // `[7:]` against Go `[6:7]` then `[7:]` (Go source column 13
+        // on line 1).
         let s = go_string_from_bytes(b"switch\xAC (e) {".to_vec());
         assert_eq!(
             utf16_len_of_range(&s, 0, 7) + utf16_len_of_range(&s, 7, s.len()),
@@ -2243,9 +2243,8 @@ mod tests {
     /// (`go_runes`: one U+FFFD per invalid byte), not on the chars of its
     /// port form, and ties sort by Go bytes. The answers come from Go
     /// core.go:590 getSpellingSuggestion at pin N, run on the same Go
-    /// strings (`GetSpellingSuggestion` with `strings.Compare`, from the Go
-    /// test `target/continuation-r97-goport/followups10/go/
-    /// spelling_marker_test.go` run with `go test -overlay`).
+    /// strings (`GetSpellingSuggestion` with `strings.Compare`, run with
+    /// `go test -overlay`).
     #[test]
     fn spelling_suggestion_reads_go_runes_of_marked_candidates() {
         let port = |bytes: &[u8]| go_string_from_bytes(bytes.to_vec());
@@ -2308,8 +2307,7 @@ mod tests {
     /// as in source text. Go reads the 3 bytes as 3 runes U+FFFD, counts 3
     /// bytes in `len` and compares them as bytes (80 < ED < FF). The answers
     /// come from Go core.go:635 GetSpellingSuggestionForStrings at pin N, run
-    /// on the same Go strings (the Go test `target/continuation-r97-goport/
-    /// followups11/go/spelling_fused_test.go`, run with `go test -overlay`).
+    /// on the same Go strings (with `go test -overlay`).
     #[test]
     fn spelling_suggestion_reads_fused_surrogate_units() {
         let value = |bytes: &[u8]| go_value_from_bytes(bytes).into_owned();

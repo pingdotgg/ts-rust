@@ -2423,7 +2423,7 @@ impl RegistryBuilder {
                     realpath_path.clone(),
                     PathAndFileName {
                         path: symlink_path,
-                        file_name: file_name.clone(),
+                        file_name,
                     },
                 );
                 result.is_symlinked = true;
@@ -2500,7 +2500,7 @@ impl RegistryBuilder {
             }
             result
                 .package_files
-                .insert(entrypoint_path.clone(), entrypoint_file_name.clone());
+                .insert(entrypoint_path.clone(), entrypoint_file_name);
             let symlink = alias_resolver.symlinks.get(&entrypoint_path).cloned();
             if let Some(symlink) = &symlink {
                 result
@@ -2523,9 +2523,9 @@ impl RegistryBuilder {
             }
 
             if !has_exports {
-                non_module_files.insert(entrypoint_path.clone());
-                if let Some(symlink) = &symlink {
-                    non_module_files.insert(symlink.path.clone());
+                non_module_files.insert(entrypoint_path);
+                if let Some(symlink) = symlink {
+                    non_module_files.insert(symlink.path);
                 }
             }
         }

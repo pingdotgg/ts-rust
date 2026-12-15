@@ -84,14 +84,6 @@ pub(crate) trait TxVisitors: Sized {
         self.with_visitor(Self::root_visit, |v| ec.visit_parameters(nodes, v))
     }
 
-    /// Go `tx.EmitContext().VisitVariableEnvironment(nodes, tx.Visitor())`.
-    fn visit_variable_environment(&mut self, nodes: NodeList) -> NodeList {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| {
-            ec.visit_variable_environment(nodes, v)
-        })
-    }
-
     // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
     fn transform_source_file_impl(&mut self, file: Node) -> Node {
         self.with_visitor(Self::root_visit, |v| v.visit_source_file(file))

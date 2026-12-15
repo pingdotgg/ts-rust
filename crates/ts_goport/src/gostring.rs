@@ -156,7 +156,7 @@ fn go_string_marker_at(bytes: &[u8], i: usize) -> bool {
 /// `contains`), then `memchr` for it and a compare of the other two bytes,
 /// is cheaper.
 ///
-/// PERF (tcsplit1): text of `LONG_TEXT_SCAN` bytes or more skips the
+/// PERF: text of `LONG_TEXT_SCAN` bytes or more skips the
 /// `contains` check. The `memchr` crate (AVX2) is several times faster than
 /// core's `contains` (2 words a step) on long text, and one scan is enough.
 /// Go does one `strings.IndexByte` scan. Short text keeps the check.

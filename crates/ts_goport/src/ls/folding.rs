@@ -244,7 +244,7 @@ impl LanguageService {
                 if supports_collapsed_text(ctx) {
                     let mut collapsed_text = "#region".to_string();
                     if !result.name.is_empty() {
-                        collapsed_text = result.name.clone();
+                        collapsed_text = result.name;
                     }
                     region.collapsed_text = Some(collapsed_text);
                 }

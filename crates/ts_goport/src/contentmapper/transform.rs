@@ -159,9 +159,10 @@ fn parse_result_with(
     });
     // The runner produces diagnostics without a source file (it doesn't have one yet); associate
     // them with the file now so they are reported against it.
+    let file_name = Name::from(&source_file.info.parse_options.file_name).as_str();
     for diagnostic in &result.diagnostics {
         let mut diagnostic = diagnostic.clone();
-        diagnostic.set_file(source_file.root);
+        diagnostic.set_file(source_file.root, file_name);
         source_file.info.diagnostics.push(diagnostic);
     }
     let source_file = source_file.register();

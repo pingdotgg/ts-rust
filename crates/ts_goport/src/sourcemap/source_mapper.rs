@@ -65,7 +65,6 @@ pub struct DocumentPositionMapper {
     generated_absolute_file_path: String,
 
     generated_mappings: Vec<MappedPosition>,
-    source_mappings: FxHashMap<SourceIndex, Vec<SourceMappedPosition>>,
 }
 
 // Go: sourcemap/source_mapper.go:56 createDocumentPositionMapper
@@ -249,7 +248,6 @@ fn create_document_position_mapper(
         source_mappings_by_path,
         generated_absolute_file_path,
         generated_mappings,
-        source_mappings,
     }))
 }
 

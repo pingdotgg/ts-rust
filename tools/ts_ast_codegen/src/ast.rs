@@ -962,7 +962,6 @@ fn param_type(field: &Field) -> &'static str {
         Storage::NodeList => "NodeList",
         Storage::ModifierList => "ModifierList",
         Storage::Nodes => "&[Node]",
-        Storage::Text if field.name == "text" => "Vec<String>",
         Storage::Name | Storage::Text => "impl AsRef<str>",
         Storage::Kind => "SyntaxKind",
         Storage::TokenFlags => "TokenFlags",
@@ -987,7 +986,6 @@ fn slot_value(node: &str, field: &Field) -> String {
     match field.storage {
         Storage::Nodes => format!("self.raw_list({name})"),
         Storage::Name => format!("Name::from({name}.as_ref()).id()"),
-        Storage::Text if field.name == "text" => format!("self.text(&{name}.concat())"),
         Storage::Text => format!("self.text({name}.as_ref())"),
         Storage::Kind => format!("u32::from({name}.0)"),
         Storage::TokenFlags => {

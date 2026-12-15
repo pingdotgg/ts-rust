@@ -189,9 +189,9 @@ impl Checker {
         let properties = self.get_named_members(members, t_symbol);
         t.set_properties(properties);
         t.set_signatures(signatures, call_signature_count as i32, index_infos);
-        // memberflags1: after the last write. `get_named_members` above can
-        // resolve aliases and run relations, and a weak bit stored then saw
-        // the old properties.
+        // After the last write. `get_named_members` above can resolve aliases
+        // and run relations, and a weak bit stored then saw the old
+        // properties.
         t.clear_weak_bits();
     }
 
@@ -226,7 +226,7 @@ impl Checker {
     }
 
     /// The member mask of a new union or intersection with these members
-    /// (`TypeId::member_mask`). Not in Go (memberflags1). It reads only flags
+    /// (`TypeId::member_mask`). Not in Go. It reads only flags
     /// and masks of types that exist, so it makes no type and reports
     /// nothing.
     fn member_mask_of(types: &[TypeId]) -> TypeFlags {
@@ -907,7 +907,7 @@ impl Checker {
         // change, and a mapping that changes nothing costs no copy (Go
         // `changed` is `mapped_types.is_some()`). The list is a stack
         // `TypeSet`, as Go's `getTemporaryTypeSet` (`inline [16]`).
-        // PERF (typeset1): the prefix is copied with an iterator, as
+        // PERF: the prefix is copied with an iterator, as
         // `extend_from_slice` on a `SmallVec` costs a memmove and a memcpy
         // call. Go keeps spilled sets on a free list; a port of that list
         // measured slower than these stack sets, so the port has none.
@@ -1333,7 +1333,7 @@ impl Checker {
 
     // Go: checker/checker.go:26457 removeStringLiteralsMatchedByTemplateLiterals
     // PORT: Go returns the filtered slice; Rust filters `types` in place.
-    // PERF (sortmisc1): Go calls `isTypeMatchedByTemplateLiteralOrStringMapping`
+    // PERF: Go calls `isTypeMatchedByTemplateLiteralOrStringMapping`
     // for each template until one matches. For a template literal, that call
     // first tests the start and end texts (Go `inferFromLiteralPartsToTemplateLiteral`)
     // and returns false with no other effect when they do not match, which
@@ -1388,7 +1388,7 @@ impl Checker {
         template: TypeId,
     ) -> bool {
         if template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
-            // PERF (chkmid1): most pairs fail the start and end text test,
+            // PERF: most pairs fail the start and end text test,
             // so it runs before the inference.
             if t.flags().intersects(TypeFlags::STRING_LITERAL)
                 && self.string_literal_misses_template_literal_ends(t, template)
@@ -1711,8 +1711,8 @@ fn types_not_in_named_unions(
 /// - It reads only data that does not change once a type exists: type flags,
 ///   the object flags that it tests, alias, union origin and members, the
 ///   fresh and regular links of literals, and the sort data of
-///   `compare_types` (memberflags1 Go note section 1.4; Go writes `alias`
-///   and `origin` only directly after it makes the type).
+///   `compare_types` (Go writes `alias` and `origin` only directly after it
+///   makes the type).
 /// - Its sort makes the comparisons of the first call, so it asks only for
 ///   lazy symbol ids that the first call assigned.
 /// - `union_types` only grows, so its lookup in

@@ -4,16 +4,12 @@ use super::commonjs_module::new_commonjs_module_transformer;
 use super::es_module::new_es_module_transformer;
 use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
-};
+use crate::transformers::transformer::{TransformOptions, Transformer, TransformerBox};
 
 // Go: transformers/moduletransforms/impliedmodule.go:10 ImpliedModuleTransformer
 pub struct ImpliedModuleTransformer {
     emit_context: Rc<EmitContext>,
     opts: TransformOptions,
-    #[allow(dead_code)]
-    resolver: Rc<dyn TransformReferenceResolver>,
     get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
     cjs_transformer: Option<TransformerBox>,
     esm_transformer: Option<TransformerBox>,
@@ -24,7 +20,6 @@ pub fn new_implied_module_transformer(opts: &TransformOptions) -> TransformerBox
     Box::new(ImpliedModuleTransformer {
         emit_context: opts.context.clone(),
         opts: opts.clone(),
-        resolver: opts.resolver.clone(),
         get_emit_module_format_of_file: opts.get_emit_module_format_of_file.clone(),
         cjs_transformer: None,
         esm_transformer: None,

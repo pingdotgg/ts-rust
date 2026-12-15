@@ -9,10 +9,10 @@ use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 
 // PORT: private accessors for NodeBuilderImpl fields. They keep the field
-// shapes (owned by U11) in one place. `nb_ctx` clones the context handle out,
+// shapes in one place. `nb_ctx` clones the context handle out,
 // for a caller that keeps it across a Checker call. The field readers borrow
-// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`; nbctx1: no `Rc`
-// clone).
+// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`), with no `Rc`
+// clone.
 fn nb_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
 }
@@ -589,7 +589,7 @@ impl Checker {
             if t_flags.intersects(TypeFlags::TYPE_PARAMETER)
                 && ctx.borrow().infer_type_parameters.contains(&t)
             {
-                nb_add_length(b, go_len(&symbol_name(t_symbol)) as i32 + 6);
+                nb_add_length(b, go_len(symbol_name(t_symbol)) as i32 + 6);
                 let mut constraint_node = Node::NIL;
                 let constraint = self.get_constraint_of_type_parameter(t);
                 if constraint.is_some() {
@@ -635,7 +635,7 @@ impl Checker {
                     "super-"
                 })
                 .to_string()
-                    + &symbol_name(variance_symbol)
+                    + symbol_name(variance_symbol)
             } else {
                 "?".to_string()
             };

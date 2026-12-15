@@ -350,7 +350,6 @@ impl CommonJSModuleTransformer {
         self.current_source_file = node;
         self.current_module_info = Some(Rc::new(collect_external_module_info(
             node,
-            self.compiler_options,
             &self.emit_context,
             &*self.resolver,
         )));

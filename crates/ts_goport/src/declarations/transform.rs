@@ -54,7 +54,7 @@ pub(crate) fn get_this_property_assignment_key(
         let (name_text, ok) = try_get_text_of_property_name(name);
         if ok {
             return ThisPropertyAssignmentKey {
-                name: name_text,
+                name: name_text.to_string(),
                 node: Node::NIL,
                 is_static,
                 is_private,
@@ -87,7 +87,6 @@ pub struct DeclarationTransformer {
     pub(crate) state: Rc<RefCell<SymbolTrackerSharedState>>,
     pub(crate) resolver: Rc<dyn EmitResolver>,
     pub(crate) declaration_file_path: String,
-    pub(crate) declaration_map_path: String,
 
     pub(crate) needs_declare: bool,
     pub(crate) needs_scope_fix_marker: bool,
@@ -129,7 +128,6 @@ pub fn new_declaration_transformer(
     resolver: Rc<dyn EmitResolver>,
     compiler_options: &'static CompilerOptions,
     declaration_file_path: &str,
-    declaration_map_path: &str,
 ) -> DeclarationTransformer {
     let emit_context = resolver.emit_context().clone();
     let state = Rc::new(RefCell::new(SymbolTrackerSharedState {
@@ -140,13 +138,8 @@ pub fn new_declaration_transformer(
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
         current_source_file: Node::NIL,
-        resolver: resolver.clone(),
     }));
-    let tracker = Rc::new(new_symbol_tracker(
-        host.clone(),
-        resolver.clone(),
-        state.clone(),
-    ));
+    let tracker = Rc::new(new_symbol_tracker(resolver.clone(), state.clone()));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
     DeclarationTransformer {
         emit_context,
@@ -156,7 +149,6 @@ pub fn new_declaration_transformer(
         state,
         resolver,
         declaration_file_path: declaration_file_path.to_string(),
-        declaration_map_path: declaration_map_path.to_string(),
         needs_declare: false,
         needs_scope_fix_marker: false,
         result_has_scope_marker: false,
@@ -182,7 +174,6 @@ pub fn new_declaration_transformer(
 
 /// Go `declarationEmitNodeBuilderFlags`.
 // Go: transformers/declarations/transform.go:214 declarationEmitNodeBuilderFlags
-#[allow(dead_code)]
 pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
     NodeBuilderFlags::MULTILINE_OBJECT_LITERALS
         .union(NodeBuilderFlags::WRITE_CLASS_EXPRESSION_AS_TYPE_LITERAL)
@@ -194,7 +185,6 @@ pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
 
 /// Go `declarationEmitInternalNodeBuilderFlags`.
 // Go: transformers/declarations/transform.go:222 declarationEmitInternalNodeBuilderFlags
-#[allow(dead_code)]
 pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: InternalNodeBuilderFlags =
     InternalNodeBuilderFlags::ALLOW_UNRESOLVED_NAMES
         .union(InternalNodeBuilderFlags::REWRITE_MODULE_SPECIFIERS);

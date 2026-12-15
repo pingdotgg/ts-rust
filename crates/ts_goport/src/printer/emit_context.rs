@@ -50,7 +50,6 @@ pub struct EmitContext {
 /// Go `environmentFlags`.
 pub(crate) type EnvironmentFlags = i32;
 
-pub(crate) const ENVIRONMENT_FLAGS_NONE: EnvironmentFlags = 0;
 pub(crate) const ENVIRONMENT_FLAGS_IN_PARAMETERS: EnvironmentFlags = 1 << 0; // currently visiting a parameter list
 pub(crate) const ENVIRONMENT_FLAGS_VARIABLES_HOISTED_IN_PARAMETERS: EnvironmentFlags = 1 << 1; // a temp variable was hoisted while visiting a parameter list
 
@@ -58,7 +57,6 @@ pub(crate) const ENVIRONMENT_FLAGS_VARIABLES_HOISTED_IN_PARAMETERS: EnvironmentF
 #[derive(Default, Debug)]
 pub(crate) struct VarScope {
     pub(crate) variables: Vec<Node>,
-    pub(crate) functions: Vec<Node>,
     pub(crate) flags: EnvironmentFlags,
     pub(crate) initialization_statements: Vec<Node>,
 }
@@ -311,7 +309,7 @@ impl EmitContext {
     pub fn end_variable_environment(&self) -> Vec<Node> {
         let scope = self.var_scope_stack.borrow_mut().pop();
         let scope = scope.expect("stack is empty");
-        let mut statements = scope.functions;
+        let mut statements = Vec::new();
         if !scope.variables.is_empty() {
             statements.push(self.new_hoisted_statement(&scope.variables, NodeFlags::NONE));
         }
@@ -368,15 +366,6 @@ impl EmitContext {
         f(stack.last_mut().expect("stack is empty"))
     }
 
-    // Go: printer/emitcontext.go:156 AddHoistedFunctionDeclaration
-    // Adds a hoisted function declaration to the current VariableEnvironment
-    //
-    // NOTE: This is the equivalent of `transformContext.hoistFunctionDeclaration` in Strada.
-    pub fn add_hoisted_function_declaration(&self, node: Node) {
-        self.set_emit_flags(node, EmitFlags::CUSTOM_PROLOGUE);
-        self.with_var_scope(|scope| scope.functions.push(node));
-    }
-
     // Go: printer/emitcontext.go:168 StartLexicalEnvironment
     // Starts a new LexicalEnvironment used to track block-scoped `let`, `const`, and `using` declarations.
     //
@@ -398,18 +387,6 @@ impl EmitContext {
             return Vec::new();
         }
         vec![self.new_hoisted_statement(&variables, NodeFlags::LET)]
-    }
-
-    // Go: printer/emitcontext.go:189 EndAndMergeLexicalEnvironmentList
-    // Invokes c.EndLexicalEnvironment() and merges the results into `statements`
-    pub fn end_and_merge_lexical_environment_list(&self, statements: NodeList) -> NodeList {
-        self.merge_environment_list(statements, &self.end_lexical_environment())
-    }
-
-    // Go: printer/emitcontext.go:205 EndAndMergeLexicalEnvironment
-    // Invokes c.EndLexicalEnvironment() and merges the results into `statements`
-    pub fn end_and_merge_lexical_environment(&self, statements: &[Node]) -> Vec<Node> {
-        self.merge_environment(statements, &self.end_lexical_environment())
     }
 
     // Go: printer/emitcontext.go:216 AddLexicalDeclaration
@@ -863,8 +840,6 @@ pub(crate) struct EmitNode {
     pub(crate) emit_flags: EmitFlags,
     pub(crate) comment_range: TextRange,
     pub(crate) source_map_range: TextRange,
-    /// Go nil map is `None`.
-    pub(crate) token_source_map_ranges: Option<FxHashMap<SyntaxKind, TextRange>>,
     pub(crate) helpers: Vec<EmitHelperRef>,
     pub(crate) external_helpers_module_name: Node,
     pub(crate) leading_comments: Vec<SynthesizedComment>,
@@ -883,7 +858,6 @@ impl EmitNode {
             emit_flags: self.emit_flags,
             comment_range: self.comment_range,
             source_map_range: self.source_map_range,
-            token_source_map_ranges: self.token_source_map_ranges.clone(),
             helpers: self.helpers.clone(),
             external_helpers_module_name: self.external_helpers_module_name,
             snippet_element: self.snippet_element,
@@ -893,14 +867,13 @@ impl EmitNode {
 
     // Go: printer/emitcontext.go:541 copyFrom
     // NOTE: This method is not guaranteed to be thread-safe
-    // PORT: `source` is a copy (`copied_fields`), so its map and helper
-    // list move here; Go clones them (`maps.Clone`, `slices.Clone`).
+    // PORT: `source` is a copy (`copied_fields`), so its helper list moves
+    // here; Go clones it (`slices.Clone`).
     pub(crate) fn copy_from(&mut self, source: EmitNode) {
         self.flags = source.flags;
         self.emit_flags = source.emit_flags;
         self.comment_range = source.comment_range;
         self.source_map_range = source.source_map_range;
-        self.token_source_map_ranges = source.token_source_map_ranges;
         self.helpers = source.helpers;
         self.external_helpers_module_name = source.external_helpers_module_name;
         if let Some(snippet_element) = source.snippet_element {
@@ -1020,31 +993,6 @@ impl EmitContext {
         emit_node.flags |= HAS_COMMENT_RANGE | HAS_SOURCE_MAP_RANGE;
     }
 
-    // Go: printer/emitcontext.go:632 TokenSourceMapRange
-    // Gets the range for a token of a node when emitting source maps.
-    #[must_use]
-    pub fn token_source_map_range(&self, node: Node, kind: SyntaxKind) -> (TextRange, bool) {
-        if let Some(emit_node) = self.emit_nodes.borrow().try_get(node) {
-            if let Some(ranges) = &emit_node.token_source_map_ranges {
-                if let Some(loc) = ranges.get(&kind) {
-                    return (*loc, true);
-                }
-            }
-        }
-        (TextRange::new(0, 0), false)
-    }
-
-    // Go: printer/emitcontext.go:642 SetTokenSourceMapRange
-    // Sets the range for a token of a node when emitting source maps.
-    pub fn set_token_source_map_range(&self, node: Node, kind: SyntaxKind, loc: TextRange) {
-        let mut emit_nodes = self.emit_nodes.borrow_mut();
-        let emit_node = emit_nodes.get(node);
-        emit_node
-            .token_source_map_ranges
-            .get_or_insert_with(FxHashMap::default)
-            .insert(kind, loc);
-    }
-
     // Go: printer/emitcontext.go:650 AssignedName
     #[must_use]
     pub fn assigned_name(&self, node: Node) -> Node {
@@ -1107,42 +1055,6 @@ impl EmitContext {
         let emit_node = emit_nodes.get(node);
         for h in helper {
             append_helper_if_unique(&mut emit_node.helpers, h);
-        }
-    }
-
-    // Go: printer/emitcontext.go:699 MoveEmitHelpers
-    pub fn move_emit_helpers(
-        &self,
-        source: Node,
-        target: Node,
-        predicate: &mut dyn FnMut(EmitHelperRef) -> bool,
-    ) {
-        let source_emit_helpers = match self.emit_nodes.borrow().try_get(source) {
-            None => return,
-            Some(source_emit_node) => source_emit_node.helpers.clone(),
-        };
-        if source_emit_helpers.is_empty() {
-            return;
-        }
-
-        // PORT: Go compacts the source slice in place while it appends to the
-        // target. The predicate runs without a borrow held.
-        let mut kept: Vec<EmitHelperRef> = Vec::with_capacity(source_emit_helpers.len());
-        let mut helpers_removed = 0;
-        for helper in source_emit_helpers {
-            if predicate(helper) {
-                helpers_removed += 1;
-                let mut emit_nodes = self.emit_nodes.borrow_mut();
-                append_helper_if_unique(&mut emit_nodes.get(target).helpers, helper);
-            } else {
-                kept.push(helper);
-            }
-        }
-        // Go gets the target entry even when no helper moves.
-        self.emit_nodes.borrow_mut().get(target);
-
-        if helpers_removed > 0 {
-            self.emit_nodes.borrow_mut().get(source).helpers = kept;
         }
     }
 

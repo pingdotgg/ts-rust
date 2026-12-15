@@ -62,7 +62,7 @@ pub fn analyze_all_of_map_to_for_each(
 
     // Direct data-first calls: Effect.all(xs.map(f), options?)
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

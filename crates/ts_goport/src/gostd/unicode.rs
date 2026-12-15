@@ -359,8 +359,7 @@ mod tests {
     use super::*;
 
     // The values are go1.27.1 (Unicode 17.0.0), the toolchain of the pin N
-    // oracle. followups24 renamed the 3 tests from `*_uses_unicode_15`
-    // (their go1.26.8 names; followups24 name-map.tsv).
+    // oracle.
 
     // U+A7C0, U+A7C9 and U+A7D0 are Lu. U+A7CB and the Garay capitals
     // (U+10D50) are Lu from Unicode 16.0, so go1.27.1 says true for them
@@ -402,7 +401,7 @@ mod tests {
 
     // Go IsDigit at go1.27.1 (Unicode 17.0.0): U+10D40 (Garay) and U+1CCF0
     // (outlined digits) are Nd from Unicode 16.0. U+00B2 is No and U+2160
-    // is Nl. The count and the sum are Go's (followups24 isdigit-go.txt);
+    // is Nl. The count and the sum are Go's;
     // the old Unicode 15.0.0 hand table in ls/completions_p2.rs had 680.
     #[test]
     fn is_digit_uses_unicode_17() {

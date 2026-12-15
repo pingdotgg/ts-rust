@@ -1203,7 +1203,7 @@ impl FileLoader {
                 &opts,
                 &mapper.identity(),
                 &transform_identity,
-                |_| None,
+                || None,
             ));
         }
         let files = self.host.get_content_mapped_source_files(&opts, &mapper);
@@ -1212,7 +1212,7 @@ impl FileLoader {
             Ok(files) => return files.canonical,
             Err(err) => err,
         };
-        let diagnostic = |source_file: Node| {
+        let diagnostic = || {
             if let Some(transform_error) = errors::as_type::<TransformError>(&err)
                 && transform_error.kind == TransformErrorKind::INITIALIZE
             {
@@ -1227,8 +1227,8 @@ impl FileLoader {
                 return None;
             }
             Some(match errors::as_type::<MappingError>(&err) {
-                Some(problem) => content_mapper_mapping_diagnostic(source_file, &label, &problem),
-                None => content_mapper_transform_diagnostic(source_file, &label, &err),
+                Some(problem) => content_mapper_mapping_diagnostic(Node::NIL, &label, &problem),
+                None => content_mapper_transform_diagnostic(Node::NIL, &label, &err),
             })
         };
         Some(self.empty_content_mapped_file(
@@ -1261,20 +1261,20 @@ impl FileLoader {
     // so it is excluded from emit like a successfully mapped file.
     // (Go has this comment above getContentMapperTransformIdentity.)
     // PORT: Go adds the diagnostic after the call (`SetDiagnostics`). Here
-    // `diagnostic` makes it for the new SourceFile node.
+    // `diagnostic` makes it without a file, before the file is registered.
     fn empty_content_mapped_file(
         &self,
         opts: &SourceFileParseOptions,
         mapper_identity: &str,
         transform_identity: &str,
-        diagnostic: impl FnOnce(Node) -> Option<Diagnostic>,
+        diagnostic: impl FnOnce() -> Option<Diagnostic>,
     ) -> Arc<SourceFile> {
         let (content, _) = self.host.fs().read_file(&opts.file_name);
         let mut source_file = parse_file(opts, "", ScriptKind::TS);
-        source_file
-            .info
-            .diagnostics
-            .extend(diagnostic(source_file.root));
+        if let Some(mut diagnostic) = diagnostic() {
+            diagnostic.set_file(source_file.root, Name::from(&opts.file_name).as_str());
+            source_file.info.diagnostics.push(diagnostic);
+        }
         let source_file = source_file.register();
         source_file.set_content_mapper_info(crate::ast::ContentMapperSourceFileInfo {
             content_mapper: mapper_identity.to_string(),

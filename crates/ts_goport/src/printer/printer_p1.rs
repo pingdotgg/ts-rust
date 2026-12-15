@@ -6,7 +6,7 @@
 
 use crate::flags_macros::go_enum;
 use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
-use crate::gostd::debug::kind_string;
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
 use crate::sourcemap::source::Source;
 use std::borrow::Cow;
@@ -185,8 +185,8 @@ pub struct Printer {
     // PORT: Go `makeFileLevelOptimisticUniqueName func(string) string` is a
     // closure over the Printer. Rust cannot store a closure that borrows its
     // owner, so it is the method `make_file_level_optimistic_unique_name`.
-    // PORT: Go `commentStateArena` and `sourceMapStateArena` only allocate
-    // states. `PrinterState` holds the states by value, so no arena is kept.
+    // PORT: no Go `commentStateArena` and `sourceMapStateArena`:
+    // `PrinterState` holds the states by value.
     // PORT: a nil Go map is `None`.
     pub id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
 }
@@ -213,12 +213,10 @@ pub(crate) struct CommentState {
 pub(crate) struct SourceMapState {
     pub(crate) emit_flags: EmitFlags, // holds the emit flags for the current node
     pub(crate) source_map_range: TextRange, // holds the source map range calculated for the current node
-    pub(crate) has_token_source_map_range: bool, // captures whether the source map range was set for the current node
 }
 
 // Go: printer/printer.go:168 printerState
-// PORT: Go holds arena pointers that may be nil. Rust holds the states by
-// value; a nil pointer is `None`.
+// PORT: Go holds pointers to the states; a nil pointer is `None`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PrinterState {
     pub(crate) comment_state: Option<CommentState>,
@@ -382,10 +380,9 @@ impl Printer {
     }
 }
 
-/// The Printer state that the text-of-node workers read.
-// PORT: Go reads `p.emitContext`, `p.currentSourceFile` and
-// `p.Options.Target`. The name generator callback has no Printer (see
-// `new_printer`), so the workers take this view.
+/// The fields of the Printer that the text-of-node workers read. The name
+/// generator callback has no Printer (see `new_printer`), so the workers take
+/// these.
 #[derive(Clone, Copy)]
 struct NodeTextState<'a> {
     emit_context: &'a EmitContext,
@@ -529,7 +526,7 @@ fn get_text_of_node_worker(
             state.current_source_file,
             GetLiteralTextFlags::NONE,
         ),
-        kind => panic!("unexpected node: {}", kind_string(kind)),
+        kind => unexpected_kind("unexpected node", kind),
     }
 }
 
@@ -603,13 +600,6 @@ impl Printer {
     // Go: printer/printer.go:307 write
     pub(crate) fn write(&mut self, text: &str) {
         self.write_as(text, self.write_kind);
-    }
-
-    // Go: printer/printer.go:311 setWriteKind
-    pub(crate) fn set_write_kind(&mut self, kind: WriteKind) -> WriteKind {
-        let previous = self.write_kind;
-        self.write_kind = kind;
-        previous
     }
 
     // Go: printer/printer.go:317 writeSymbol
@@ -1347,14 +1337,6 @@ impl Printer {
             .intersects(EmitFlags::NO_TRAILING_COMMENTS)
     }
 
-    // Go: printer/printer.go:840 shouldEmitNestedComments
-    pub(crate) fn should_emit_nested_comments(&self, node: Node) -> bool {
-        !self
-            .emit_context
-            .emit_flags(node)
-            .intersects(EmitFlags::NO_NESTED_COMMENTS)
-    }
-
     // Go: printer/printer.go:844 shouldEmitDetachedComments
     pub(crate) fn should_emit_detached_comments(&self, node: Node) -> bool {
         if !is_source_file(node) {
@@ -1525,7 +1507,7 @@ impl Printer {
         } else if is_punctuation_kind(node.kind()) {
             self.emit_punctuation_node_ex(node, flags);
         } else {
-            panic!("unexpected TokenNode: {}", kind_string(node.kind()));
+            unexpected_kind("unexpected TokenNode", node.kind());
         }
     }
 
@@ -1835,7 +1817,7 @@ impl Printer {
                 // TS's emitter handles this via generic emit(); we dispatch to expression emitter here.
                 self.emit_expression(node, OperatorPrecedence::DISALLOW_COMMA);
             }
-            kind => panic!("unexpected EntityName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected EntityName", kind),
         }
     }
 
@@ -1849,7 +1831,7 @@ impl Printer {
             SyntaxKind::Identifier => self.emit_binding_identifier(node),
             SyntaxKind::ObjectBindingPattern => self.emit_object_binding_pattern(node),
             SyntaxKind::ArrayBindingPattern => self.emit_array_binding_pattern(node),
-            kind => panic!("unexpected BindingName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected BindingName", kind),
         }
     }
 
@@ -1872,7 +1854,7 @@ impl Printer {
             SyntaxKind::NumericLiteral => self.emit_numeric_literal(node),
             SyntaxKind::BigIntLiteral => self.emit_big_int_literal(node),
             SyntaxKind::ComputedPropertyName => self.emit_computed_property_name(node),
-            kind => panic!("unexpected PropertyName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected PropertyName", kind),
         }
 
         self.write_kind = saved_write_kind;
@@ -1887,7 +1869,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::PrivateIdentifier => self.emit_private_identifier(node),
-            kind => panic!("unexpected MemberName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected MemberName", kind),
         }
     }
 
@@ -1900,7 +1882,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_binding_identifier(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleName", kind),
         }
     }
 
@@ -1913,7 +1895,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleExportName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleExportName", kind),
         }
     }
 
@@ -1922,7 +1904,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ImportAttributeName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ImportAttributeName", kind),
         }
     }
 
@@ -1935,13 +1917,12 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleName", kind),
         }
     }
 }
 
 // Go: stringutil/util.go:87 SplitLines
-// PORT: the stringutil package has no port yet; this private copy serves writeLines.
 fn split_lines(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut lines = Vec::with_capacity(text.matches('\n').count() + 1); // preallocate
@@ -1979,7 +1960,6 @@ fn split_lines(text: &str) -> Vec<&str> {
 }
 
 // Go: stringutil/util.go:115 GuessIndentation
-// PORT: the stringutil package has no port yet; this private copy serves writeLines.
 fn guess_indentation(lines: &[&str]) -> usize {
     const MAX_SMI_X86: usize = 0x3fff_ffff;
     let mut indentation = MAX_SMI_X86;

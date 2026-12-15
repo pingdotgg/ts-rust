@@ -1,6 +1,5 @@
 //! Port of internal/testutil/parsetestutil/parsetestutil.go.
 
-use super::leak;
 use ts_goport::ast::{NodeVisitorHooks, new_node_visitor, set_node_loc, source_file_diagnostics};
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
@@ -23,7 +22,7 @@ pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> Arc<SourceFile> {
             path: Path(file_name.to_string()),
             ..Default::default()
         },
-        leak(text),
+        FileText::Shared(text.into()),
         get_script_kind_from_file_name(file_name),
     )
 }

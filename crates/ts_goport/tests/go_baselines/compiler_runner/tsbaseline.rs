@@ -636,7 +636,7 @@ pub fn do_js_emit_baseline(
                     file_name,
                     ..SourceFileParseOptions::default()
                 },
-                &*Box::leak(file.content.clone().into_boxed_str()),
+                FileText::Shared(file.content.as_str().into()),
                 ScriptKind::JSON,
             );
             if !file_parse_result.diagnostics.is_empty() {

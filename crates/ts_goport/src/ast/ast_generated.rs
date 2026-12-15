@@ -2638,23 +2638,23 @@ impl NodeFactory {
             ],
         )
     }
-    pub fn new_js_doc_link(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLink, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLink, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
-    pub fn new_js_doc_link_code(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link_code(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLinkCode, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLinkCode, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link_code(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
-    pub fn new_js_doc_link_plain(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link_plain(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLinkPlain, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLinkPlain, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link_plain(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
@@ -2878,9 +2878,9 @@ impl NodeFactory {
             ],
         )
     }
-    pub fn new_js_doc_text(&self, text: Vec<String>) -> Node {
+    pub fn new_js_doc_text(&self, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocText, &[self.text(&text.concat())])
+        self.make(K::JsDocText, &[self.text(text.as_ref())])
     }
     pub fn new_js_doc_this_tag(
         &self,

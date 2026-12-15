@@ -515,7 +515,7 @@ impl Checker {
         if contextual_type.is_nil() {
             return;
         }
-        // PERF (jsxname1): the property name's `Name` (`text_name`), so the
+        // PERF: the property name's `Name` (`text_name`), so the
         // lookup compares name ids.
         let prop = self.get_property_of_type(contextual_type, name.text_name());
         if prop.is_nil() || prop.declarations().is_empty() {
@@ -638,7 +638,7 @@ impl Checker {
             return self.get_intersection_type(&[left, right]);
         }
         let members = SymbolTable::new(&self.heap);
-        // PERF (jsxname1): names are `Name`s, so the set and the member
+        // PERF: names are `Name`s, so the set and the member
         // lookups compare name ids and copy no text.
         let mut skipped_private_members: FxHashSet<Name> = FxHashSet::default();
         let index_infos = if left == self.empty_object_type {

@@ -73,19 +73,8 @@ pub fn has_readonly_modifier(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
-        // PERF: the binder names the symbol of a private-identifier class
-        // element `INTERNAL_SYMBOL_NAME_PREFIX` + "#..." (or
-        // `INTERNAL_SYMBOL_NAME_MISSING` outside a class, or "default" when
-        // the element has a `default` modifier, see `declare_symbol_ex`).
-        // Checker copies (instantiated, transient, merged, union and spread
-        // properties) keep the name of a symbol that has that value
-        // declaration. Any other name gives false without a declaration load.
-        if !s.name().is_internal() && !s.name().is_default_symbol_name() {
-            return false;
-        }
         let value_declaration = s.value_declaration();
-        value_declaration.is_some()
-            && is_private_identifier_class_element_declaration(value_declaration)
+        is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
     }
 }
@@ -1060,7 +1049,7 @@ impl Checker {
     /// Go `slices.BinarySearchFunc(types, t, CompareTypes)`: the index where
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
-    /// more comparisons on realworld repos (unionsort1), and a comparison can
+    /// more comparisons on realworld repos, and a comparison can
     /// assign lazy symbol ids. No keys: one search reads too few elements.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {

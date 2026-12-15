@@ -5,7 +5,7 @@
 //! relationships (pipe, call, array literal, symbol). The Layer hover
 //! (`effect::ls::hover`) formats them as text and Mermaid diagrams.
 //!
-//! `magic.go` (lane E9d) orders the outline graph for the layerMagic
+//! `magic.go` orders the outline graph for the layerMagic
 //! refactor (`effect::ls::refactors::layer_magic`).
 
 use crate::effect::graph::{Direction, Graph, MermaidOptions, NodeIndex};

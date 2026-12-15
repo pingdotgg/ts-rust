@@ -1,28 +1,10 @@
 //! Port of printer/printer.go lines 4692 to 6280: lists, general entry
 //! points (Emit, Write), comments, source map stubs, name generation,
 //! scoped operations, token emit flags and list formats.
-//!
-//! PORT: this part assumes these `Printer` field types from printer_p1.rs:
-//! - `writer` and `own_writer`: `Option<Rc<RefCell<dyn EmitTextWriter>>>`
-//!   (Go interface values are shared; the caller of `Write` keeps its writer).
-//! - `print_handlers: PrintHandlers` (Go embedding), with handler fields
-//!   `Option<Rc<dyn Fn(..)>>`.
-//! - `external_helpers_module_name`: `Node`.
-//! - `current_source_file`: `Option<CurrentFile>` (Go pointer).
-//! - `source_map_source`, `most_recent_source_map_source`:
-//!   `Option<SourceMapSource>` (Go interface).
-//! - `unique_helper_names`: `Option<FxHashMap<String, Node>>` (Go nil map).
-//! - `detached_comments_info`: `Vec<DetachedCommentsInfo>` (Go core.Stack).
-//! - `source_map_generator`: `Option<Rc<RefCell<SourceMapGenerator>>>`.
-//! - `source_map_source_index`, `most_recent_source_map_source_index`: `i32`.
-//! - `source_map_line_char_cache`: an `Option<..>` (Go pointer).
-//! - Go `*commentState` / `*sourceMapState` from the arenas are
-//!   `Option<CommentState>` / `Option<SourceMapState>` values. The arenas
-//!   only avoid Go heap allocation, so they are not used here.
 
 use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::scanner::{for_each_comment_range, get_leading_comment_ranges};
-use crate::gostd::debug::kind_string;
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
 use crate::printer::semicolon_writer::get_trailing_semicolon_deferring_writer;
 use crate::printer::*;
@@ -289,11 +271,6 @@ impl Printer {
 
         // Emit each child.
         let mut previous_sibling = Node::NIL;
-        // PERF: printfast1. `previous_sibling.End()`, read with its `Pos`
-        // before its emit. Go reads its `Loc` again; a factory node reads
-        // it in the thread's arena. The printer moves no list node: a debug
-        // build asserts that the emit kept the end.
-        let mut previous_end = 0;
         let mut should_decrease_indent_after_emit = false;
         for &child in children {
             // Write the delimiter if this is not the first node.
@@ -308,11 +285,13 @@ impl Printer {
                 //          a
                 //          /* End of parameter a */ -> this comment isn't considered to be trailing comment of parameter "a" due to newline
                 //          ,
-                if format.intersects(ListFormat::DELIMITERS_MASK) && previous_end != parent_end {
+                if format.intersects(ListFormat::DELIMITERS_MASK)
+                    && previous_sibling.end() != parent_end
+                {
                     if !self.comments_disabled
                         && self.should_emit_trailing_comments(previous_sibling)
                     {
-                        self.emit_leading_comments(previous_end, false /*elided*/);
+                        self.emit_leading_comments(previous_sibling.end(), false /*elided*/);
                     }
                 }
 
@@ -366,14 +345,8 @@ impl Printer {
                 should_emit_intervening_comments = may_emit_intervening_comments;
             }
 
-            let child_loc = child.loc();
-            self.next_list_element_pos = child_loc.pos();
+            self.next_list_element_pos = child.pos();
             emit(self, child);
-            debug_assert_eq!(
-                child.end(),
-                child_loc.end(),
-                "the emit of a list child moved its end"
-            );
 
             if should_decrease_indent_after_emit {
                 self.decrease_indent();
@@ -381,7 +354,6 @@ impl Printer {
             }
 
             previous_sibling = child;
-            previous_end = child_loc.end();
         }
 
         // Write a trailing comma, if requested.
@@ -394,7 +366,7 @@ impl Printer {
             if previous_sibling.is_some() && !skip_trailing_comments {
                 self.emit_token(
                     SyntaxKind::CommaToken,
-                    previous_end,
+                    previous_sibling.end(),
                     WriteKind::PUNCTUATION,
                     previous_sibling,
                 );
@@ -410,14 +382,14 @@ impl Printer {
         //          /* end of element 2 */
         //       ];
         if previous_sibling.is_some()
-            && parent_end != previous_end
+            && parent_end != previous_sibling.end()
             && format.intersects(ListFormat::DELIMITERS_MASK)
             && !skip_trailing_comments
         {
             let comments_pos = if emit_trailing_comma && children_text_range.end() > 0 {
                 children_text_range.end()
             } else {
-                previous_end
+                previous_sibling.end()
             };
             self.emit_leading_comments(comments_pos, false /*elided*/);
         }
@@ -649,7 +621,7 @@ impl Printer {
                 } else if is_js_doc_kind(node.kind()) {
                     self.emit_js_doc_node(node);
                 } else {
-                    panic!("unhandled Node: {}", kind_string(node.kind()));
+                    unexpected_kind("unhandled Node", node.kind());
                 }
             }
         }
@@ -1508,7 +1480,6 @@ impl Printer {
         Some(SourceMapState {
             emit_flags,
             source_map_range: loc,
-            has_token_source_map_range: false,
         })
     }
 
@@ -1549,13 +1520,8 @@ impl Printer {
             return None;
         }
 
+        // PORT: no `emitContext.TokenSourceMapRange`: nothing sets one in Go.
         let emit_flags = self.emit_context.emit_flags(context_node);
-        let (loc, has_loc) = self
-            .emit_context
-            .token_source_map_range(context_node, token);
-        if has_loc {
-            pos = loc.pos();
-        }
         if let Some(file) = &self.current_source_file {
             pos = file.skip_trivia(pos);
         }
@@ -1565,8 +1531,7 @@ impl Printer {
 
         Some(SourceMapState {
             emit_flags,
-            source_map_range: loc,
-            has_token_source_map_range: has_loc,
+            ..SourceMapState::default()
         })
     }
 
@@ -1574,7 +1539,7 @@ impl Printer {
     pub(crate) fn emit_source_maps_after_token(
         &mut self,
         token: SyntaxKind,
-        mut pos: i32,
+        pos: i32,
         context_node: Node,
         previous_state: Option<SourceMapState>,
     ) {
@@ -1583,15 +1548,8 @@ impl Printer {
         };
 
         let emit_flags = previous_state.emit_flags;
-        let loc = previous_state.source_map_range;
-        let has_loc = previous_state.has_token_source_map_range;
-        if !emit_flags.intersects(EmitFlags::NO_TOKEN_TRAILING_SOURCE_MAPS) {
-            if has_loc {
-                pos = loc.end();
-            }
-            if pos >= 0 {
-                self.emit_pos(pos);
-            }
+        if !emit_flags.intersects(EmitFlags::NO_TOKEN_TRAILING_SOURCE_MAPS) && pos >= 0 {
+            self.emit_pos(pos);
         }
     }
 
@@ -1775,22 +1733,6 @@ impl Printer {
             return;
         }
         let _ = self.name_generator.generate_name(name);
-    }
-
-    // Returns a value indicating whether a name is unique globally or within the current file.
-    // Go: printer/printer.go:6143 isFileLevelUniqueNameInCurrentFile
-    pub(crate) fn is_file_level_unique_name_in_current_file(
-        &self,
-        name: &str,
-        _private_name: bool,
-    ) -> bool {
-        self.current_source_file.as_ref().is_none_or(|file| {
-            self.emit_context.is_file_level_unique_name(
-                file.root,
-                name,
-                self.print_handlers.has_global_name.as_deref(),
-            )
-        })
     }
 
     //

@@ -327,16 +327,6 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:1215 isSuperCall
-// PORT: identical to `ast.IsSuperCall`, which is already the public
-// `is_super_call` in `crate::ast`. A second public item with the same name
-// would make the prelude glob ambiguous, so this copy stays private and
-// checker callers resolve to the identical ast function.
-#[allow(dead_code)]
-fn is_super_call(n: Node) -> bool {
-    is_call_expression(n) && n.expression().kind() == SyntaxKind::SuperKeyword
-}
-
 // Go: checker/utilities.go:1219 getMembersOfDeclaration
 pub fn get_members_of_declaration(node: Node) -> NodeSlice {
     match node.kind() {
@@ -454,60 +444,6 @@ pub fn expression_result_is_unused(mut node: Node) -> bool {
 // Go: checker/utilities.go:1307 pseudoBigIntToString
 pub fn pseudo_big_int_to_string(value: &PseudoBigInt) -> String {
     value.to_string()
-}
-
-// Go: checker/utilities.go:1311 getSuperContainer
-// PORT: identical to `ast.GetSuperContainer`, which is already the public
-// `get_super_container` in `crate::ast`. This copy stays private to keep the
-// prelude glob unambiguous; checker callers resolve to the identical ast
-// function.
-#[allow(dead_code)]
-fn get_super_container(mut node: Node, stop_on_functions: bool) -> Node {
-    loop {
-        node = node.parent();
-        if node.is_nil() {
-            return Node::NIL;
-        }
-        match node.kind() {
-            SyntaxKind::ComputedPropertyName => {
-                node = node.parent();
-            }
-            SyntaxKind::FunctionDeclaration
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::ArrowFunction => {
-                if !stop_on_functions {
-                    continue;
-                }
-                // Go `fallthrough` into the return case.
-                return node;
-            }
-            SyntaxKind::PropertyDeclaration
-            | SyntaxKind::PropertySignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::Constructor
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::ClassStaticBlockDeclaration => {
-                return node;
-            }
-            SyntaxKind::Decorator => {
-                // Decorators are always applied outside of the body of a class or method.
-                if is_parameter_declaration(node.parent())
-                    && is_class_element(node.parent().parent())
-                {
-                    // If the decorator's parent is a Parameter, we resolve the this container from
-                    // the grandparent class declaration.
-                    node = node.parent().parent();
-                } else if is_class_element(node.parent()) {
-                    // If the decorator's parent is a class element, we resolve the 'this' container
-                    // from the parent class declaration.
-                    node = node.parent();
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 // Go: checker/utilities.go:1343 forEachYieldExpression

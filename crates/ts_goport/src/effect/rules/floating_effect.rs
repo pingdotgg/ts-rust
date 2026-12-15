@@ -82,7 +82,7 @@ pub fn analyze_floating_effect(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Floatin
         }
     }
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, n, &mut matches);
     }

@@ -1,7 +1,7 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 2729-3631.
 
+use super::node::has_function_like_data;
 use crate::prelude::*;
-use std::borrow::Cow;
 
 // Go: ast/utilities.go:2877 IsRequireCall
 pub fn is_require_call(node: Node, require_string_literal_like_argument: bool) -> bool {
@@ -179,11 +179,6 @@ pub fn is_module_exports_access_expression(node: Node) -> bool {
         }
     }
     false
-}
-
-// Go: ast/utilities.go:3007 IsModuleExportsQualifiedName
-pub fn is_module_exports_qualified_name(node: Node) -> bool {
-    is_qualified_name(node) && is_module_identifier(node.left()) && node.right().text() == "exports"
 }
 
 // Go: ast/utilities.go:3011 IsCheckJSEnabledForFile
@@ -436,31 +431,6 @@ pub fn is_variable_parameter_or_property(node: Node) -> bool {
     )
 }
 
-// PORT: Go `node.FunctionLikeData() != nil`. These are exactly the node kinds
-// whose Go data embeds `FunctionLikeBase` (directly, through
-// `FunctionLikeWithBodyBase`, `AccessorDeclarationBase` or
-// `FunctionOrConstructorTypeNodeBase`). For them Go `node.Type()` returns
-// `FunctionLikeData().Type`.
-fn has_function_like_data_p4(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::FunctionDeclaration
-            | SyntaxKind::CallSignature
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::Constructor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::FunctionType
-            | SyntaxKind::ConstructorType
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::JsDocSignature
-    )
-}
-
 // Go: ast/utilities.go:3186 GetTypeAnnotationNode
 pub fn get_type_annotation_node(node: Node) -> Node {
     match node.kind() {
@@ -488,7 +458,7 @@ pub fn get_type_annotation_node(node: Node) -> Node {
         | SyntaxKind::JsDocNonNullableType
         | SyntaxKind::JsDocOptionalType => node.type_(),
         _ => {
-            if has_function_like_data_p4(node) {
+            if has_function_like_data(node) {
                 // Go: funcLike.Type
                 return node.type_();
             }
@@ -612,15 +582,7 @@ pub fn is_shorthand_property_name_use_site(use_site: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3285 GetPropertyNameForPropertyNameNode
-pub fn get_property_name_for_property_name_node(name: Node) -> String {
-    property_name_text(name).into_owned()
-}
-
-// Go: ast/utilities.go:3285 GetPropertyNameForPropertyNameNode
-// Same logic, but it does not allocate. Node texts are `&'static str`, so
-// only the minus-signed numeric name (`[-1]`) needs a new String. Hot
-// callers (getLiteralTypeFromPropertyName) use this to skip a String per call.
-pub fn property_name_text(name: Node) -> Cow<'static, str> {
+pub fn get_property_name_for_property_name_node(name: Node) -> &'static str {
     match name.kind() {
         SyntaxKind::Identifier
         | SyntaxKind::PrivateIdentifier
@@ -628,26 +590,23 @@ pub fn property_name_text(name: Node) -> Cow<'static, str> {
         | SyntaxKind::NoSubstitutionTemplateLiteral
         | SyntaxKind::NumericLiteral
         | SyntaxKind::BigIntLiteral
-        | SyntaxKind::JsxNamespacedName => {
-            return Cow::Borrowed(name.text());
-        }
+        | SyntaxKind::JsxNamespacedName => name.text(),
         SyntaxKind::ComputedPropertyName => {
             let name_expression = name.expression();
             if is_string_or_numeric_literal_like(name_expression) {
-                return Cow::Borrowed(name_expression.text());
+                return name_expression.text();
             }
             if is_signed_numeric_literal(name_expression) {
                 let text = name_expression.operand().text();
                 if name_expression.operator() == SyntaxKind::MinusToken {
-                    return Cow::Owned(format!("-{text}"));
+                    return Name::from(format!("-{text}")).as_str();
                 }
-                return Cow::Borrowed(text);
+                return text;
             }
-            return Cow::Borrowed(INTERNAL_SYMBOL_NAME_MISSING.as_str());
+            INTERNAL_SYMBOL_NAME_MISSING.as_str()
         }
-        _ => {}
+        _ => panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
     }
-    panic!("Unhandled case in getPropertyNameForPropertyNameNode")
 }
 
 // Go: ast/utilities.go:3307 IsPartOfTypeOnlyImportOrExportDeclaration
@@ -681,46 +640,9 @@ pub fn is_resolution_mode_override_host(node: Node) -> bool {
     )
 }
 
-// PORT: Go reads the `Attributes` field of ImportTypeNode, ImportDeclaration
-// and ExportDeclaration. In Rust `node.attributes()` is the Go `Node.Attributes()`
-// method (JSX only), and fields.rs does not generate a clashing field accessor.
-// The `Attributes` field is the only child of kind `ImportAttributes` on these
-// kinds, so we find it with `for_each_child`.
-fn import_attributes_field_p4(node: Node) -> Node {
-    let mut attributes = Node::NIL;
-    node.for_each_child(&mut |child: Node| {
-        if child.kind() == SyntaxKind::ImportAttributes {
-            attributes = child;
-            return true;
-        }
-        false
-    });
-    attributes
-}
-
 // Go: ast/utilities.go:3334 HasResolutionModeOverride
 pub fn has_resolution_mode_override(node: Node) -> bool {
-    if node.is_nil() {
-        return false;
-    }
-    let mut attributes = Node::NIL;
-    match node.kind() {
-        SyntaxKind::ImportType => {
-            attributes = import_attributes_field_p4(node);
-        }
-        SyntaxKind::ImportDeclaration | SyntaxKind::JsImportDeclaration => {
-            attributes = import_attributes_field_p4(node);
-        }
-        SyntaxKind::ExportDeclaration => {
-            attributes = import_attributes_field_p4(node);
-        }
-        _ => {}
-    }
-    if attributes.is_some() {
-        let (_, ok) = attributes.get_resolution_mode_override(None);
-        return ok;
-    }
-    false
+    is_resolution_mode_override_host(node) && node.attributes().get_resolution_mode_override(None).1
 }
 
 // Go: ast/utilities.go:3354 IsStringTextContainingNode

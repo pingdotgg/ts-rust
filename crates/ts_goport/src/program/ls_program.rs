@@ -567,12 +567,6 @@ fn init_checker_pool(
     });
 }
 
-// Go: compiler/program.go:471 GetCheckerPool
-// GetCheckerPool returns the checker pool associated with this program.
-pub fn get_checker_pool(p: &NewProgram) -> Rc<dyn CheckerPool> {
-    program_checkers(p).checker_pool.clone()
-}
-
 // Go: checker/checker.go:936 NewChecker (the checker id)
 // PORT: Go `NewChecker(program, tracer)` also returns the checker mutex; a
 // pool here holds `Rc<RefCell<Checker>>` and the borrow is the lock. The

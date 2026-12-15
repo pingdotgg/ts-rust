@@ -93,9 +93,3 @@ pub(crate) fn assert_equal<T: PartialEq + std::fmt::Debug>(
         ))
     }
 }
-
-/// A text leaked for the parser, which takes `&'static str` (Go strings
-/// live as long as their references).
-pub(crate) fn leak(text: &str) -> &'static str {
-    Box::leak(text.to_string().into_boxed_str())
-}

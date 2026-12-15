@@ -14,8 +14,7 @@ use crate::frontend::prelude::*;
 use smallvec::SmallVec;
 
 // PORT: Go reads `p.diagnostics` directly. The parser and the scanner share
-// the diagnostics through `Rc<RefCell<ParseDiagnostics>>` (contract 4.5).
-// These two helpers are the only places in this file that touch that store.
+// the diagnostics through `Rc<RefCell<ParseDiagnostics>>`.
 fn diagnostics_len(p: &Parser<'_>) -> usize {
     p.diagnostics.borrow().diagnostics.len()
 }
@@ -1531,8 +1530,6 @@ impl<'a> Parser<'a> {
         // It is illegal to have both leadingDecorators and trailingDecorators, but we will report that as a grammar check in the checker.
         // parse leading decorators
         let pos = self.node_pos();
-        // PERF: `new_modifier_list` copies the nodes out, so the scratch list
-        // stays on the stack.
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
             if allow_decorators && self.token == SyntaxKind::AtToken && !has_trailing_modifier {
@@ -1563,7 +1560,6 @@ impl<'a> Parser<'a> {
         }
         if !list.is_empty() {
             let end = self.node_pos();
-            // PORT: Go `p.nodeSliceArena.Clone(list)` copies into an arena slice.
             return self.new_modifier_list(TextRange::new(pos, end), &list);
         }
         ModifierList::NIL
@@ -1870,9 +1866,7 @@ impl<'a> Parser<'a> {
         // To avoid a look-ahead, we did not handle the case of an arrow function with a single un-parenthesized
         // parameter ('x => ...') above. We handle it here by checking if the parsed expression was a single
         // identifier and the current token is an arrow.
-        // PERF: parsefast2. The token test goes first: both tests are pure,
-        // and a node kind read is a store access here.
-        if self.token == SyntaxKind::EqualsGreaterThanToken && expr.kind() == SyntaxKind::Identifier
+        if expr.kind() == SyntaxKind::Identifier && self.token == SyntaxKind::EqualsGreaterThanToken
         {
             return self.parse_simple_arrow_function_expression(
                 pos,
@@ -1888,11 +1882,7 @@ impl<'a> Parser<'a> {
         //
         // Note: we call reScanGreaterToken so that we get an appropriately merged token
         // for cases like `> > =` becoming `>>=`
-        // PERF: parsefast2. reScanGreaterToken changes only a `>` token. At
-        // any other token that is not an assignment operator the Go test is
-        // false, so the test of the token goes first and skips the read of
-        // the node kind (a store access here) for most expressions.
-        debug_assert_eq!(self.token, self.scanner.token());
+        // PERF: the token first. A rescan changes only a `>` token.
         if (self.token == SyntaxKind::GreaterThanToken || is_assignment_operator(self.token))
             && is_left_hand_side_expression(expr)
             && is_assignment_operator(self.re_scan_greater_than_token())
@@ -1907,16 +1897,7 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:4203 isYieldExpression
-    // PERF: parsefast2. The token test is inline; the rest (yield is rare)
-    // is out of line.
-    #[inline]
     pub fn is_yield_expression(&mut self) -> bool {
-        self.token == SyntaxKind::YieldKeyword && self.is_yield_expression_at_yield()
-    }
-
-    /// `is_yield_expression` at a `yield` token.
-    #[inline(never)]
-    fn is_yield_expression_at_yield(&mut self) -> bool {
         if self.token == SyntaxKind::YieldKeyword {
             // If we have a 'yield' keyword, and this is a context where yield expressions are
             // allowed, then definitely parse out a yield expression.

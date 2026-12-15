@@ -714,7 +714,7 @@ impl Checker {
             return self.get_property_name_from_type(index_type);
         }
         if access_node.is_some() && is_property_name(access_node) {
-            return get_property_name_for_property_name_node(access_node);
+            return get_property_name_for_property_name_node(access_node).to_string();
         }
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
