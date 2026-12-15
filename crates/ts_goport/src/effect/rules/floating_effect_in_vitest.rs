@@ -60,7 +60,6 @@ pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
 
 fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
-        if node.kind() == SyntaxKind::CallExpression {
             let callback = floating_effect_vitest_callback(ctx, node);
             if callback.is_some() {
                 let mut range_node = callback;
@@ -74,12 +73,9 @@ fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) {
                 ctx.report_node(range_node, diag::This_Vitest_callback_returns_an_Effect_that_Vitest_does_not_run_Use_an_Effect_aware_test_API_or_run_the_Effect_with_Effect_runPromise_effect_floatingEffectInVitest, &[]);
             }
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, n);
     }
 }

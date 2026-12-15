@@ -17,16 +17,12 @@ pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
 
 fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-        if n.kind() == SyntaxKind::TryStatement {
             if n.catch_clause().is_some() {
                 check_try_catch_scope(ctx, n);
             }
         }
-    }
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::TryStatement]) {
         visit(ctx, n);
     }
 }

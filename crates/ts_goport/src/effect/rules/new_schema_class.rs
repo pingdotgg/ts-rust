@@ -44,7 +44,6 @@ pub fn analyze_new_schema_class(tp: &mut TypeParser<'_>, sf: Node) -> Vec<NewSch
         node: Node,
         matches: &mut Vec<NewSchemaClassMatch>,
     ) {
-        if node.kind() == SyntaxKind::NewExpression {
             if node.expression().is_some() && is_v4_schema_class_expression(tp, node.expression()) {
                 matches.push(NewSchemaClassMatch {
                     source_file: sf,
@@ -56,11 +55,7 @@ pub fn analyze_new_schema_class(tp: &mut TypeParser<'_>, sf: Node) -> Vec<NewSch
                 });
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::NewExpression]) {
         visit(tp, sf, n, &mut matches);
     }
     matches

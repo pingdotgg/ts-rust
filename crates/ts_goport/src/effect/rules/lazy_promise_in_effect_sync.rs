@@ -15,7 +15,6 @@ pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
 
 fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
-        if node.kind() == SyntaxKind::CallExpression {
             if ctx
                 .tp
                 .is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
@@ -29,12 +28,9 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) {
                 }
             }
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, n);
     }
 }

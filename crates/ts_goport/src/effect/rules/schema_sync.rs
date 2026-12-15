@@ -25,7 +25,6 @@ fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) {
         methods: &[(ExportMember, &str)],
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::CallExpression {
             let callee = node.expression();
             let mut reference = skip_parentheses(callee);
             if reference.kind() == SyntaxKind::ElementAccessExpression {
@@ -50,11 +49,8 @@ fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) {
                 }
             }
         }
-    }
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, methods, n);
     }
 }

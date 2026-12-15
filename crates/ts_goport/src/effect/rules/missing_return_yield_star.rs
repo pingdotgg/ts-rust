@@ -44,10 +44,7 @@ pub fn analyze_missing_return_yield_star(
     sf: Node,
 ) -> Vec<MissingReturnYieldStarMatch> {
     let mut matches = Vec::new();
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::ExpressionStatement]) {
         visit(tp, sf, &mut matches, n);
     }
 
@@ -60,7 +57,6 @@ fn visit(
     matches: &mut Vec<MissingReturnYieldStarMatch>,
     n: Node,
 ) {
-    if n.kind() == SyntaxKind::ExpressionStatement {
         let expr = n.expression();
         let unwrapped = skip_outer_expressions(expr, OuterExpressionKinds::OEK_ALL);
         if unwrapped.is_some() && unwrapped.kind() == SyntaxKind::YieldExpression {
@@ -77,7 +73,6 @@ fn visit(
             }
         }
     }
-}
 
 // Go: rules.shouldReportMissingReturnYieldStar
 // PORT: Go also returns false for a nil checker; the type parser always has one.

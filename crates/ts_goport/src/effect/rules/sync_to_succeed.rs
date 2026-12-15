@@ -43,7 +43,6 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
 
     // PORT: the body of Go's recursive `walk` closure, for one node.
     fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<SyncToSucceedMatch>, node: Node) {
-        if node.kind() == SyntaxKind::CallExpression {
             if node.expression().is_some()
                 && tp.is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
                 && node.argument_list().is_some()
@@ -69,11 +68,7 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
                 }
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

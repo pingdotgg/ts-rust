@@ -70,16 +70,12 @@ pub fn analyze_prefer_unsafe_constructor(
         matches: &mut Vec<PreferUnsafeConstructorMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::CallExpression
-            && let Some(m) = analyze_prefer_unsafe_constructor_node(tp, sf, n)
+    if let Some(m) = analyze_prefer_unsafe_constructor_node(tp, sf, n)
         {
             matches.push(m);
         }
     }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

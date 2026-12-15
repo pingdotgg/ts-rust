@@ -53,16 +53,11 @@ pub fn analyze_outdated_api(tp: &mut TypeParser<'_>, sf: Node) -> Vec<OutdatedAp
     let mut matches = Vec::new();
 
     fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<OutdatedApiMatch>, n: Node) {
-        if n.kind() == SyntaxKind::PropertyAccessExpression {
             if let Some(m) = check_outdated_api_property_access(tp, sf, n) {
                 matches.push(m);
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::PropertyAccessExpression]) {
         visit(tp, sf, &mut matches, n);
     }
 

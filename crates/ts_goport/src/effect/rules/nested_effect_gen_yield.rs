@@ -43,7 +43,6 @@ pub fn analyze_nested_effect_gen_yield(
         matches: &mut Vec<NestedEffectGenYieldMatch>,
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::YieldExpression {
             if node.asterisk_token().is_some()
                 && node.expression().is_some()
                 && tp
@@ -56,11 +55,7 @@ pub fn analyze_nested_effect_gen_yield(
                 });
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::YieldExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

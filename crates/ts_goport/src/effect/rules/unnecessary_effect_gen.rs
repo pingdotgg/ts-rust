@@ -50,22 +50,17 @@ pub fn analyze_unnecessary_effect_gen(
     sf: Node,
 ) -> Vec<UnnecessaryEffectGenMatch> {
     let mut matches = Vec::new();
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches
 }
 
 fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<UnnecessaryEffectGenMatch>, n: Node) {
-    if n.kind() == SyntaxKind::CallExpression {
         if let Some(m) = analyze_unnecessary_effect_gen_node(tp, sf, n) {
             matches.push(m);
         }
     }
-}
 
 // Go: rules.analyzeUnnecessaryEffectGenNode
 fn analyze_unnecessary_effect_gen_node(

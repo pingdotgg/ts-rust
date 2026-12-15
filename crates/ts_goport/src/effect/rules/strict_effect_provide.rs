@@ -17,20 +17,9 @@ pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
 };
 
 fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) {
-    // Stack-based traversal
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = ctx.tp.node_order(ctx.source_file);
-    let mut node_to_visit: Vec<u32> = order.children(0).collect();
+    for node in ctx.tp.nodes_popped(ctx.source_file, &[SyntaxKind::CallExpression]) {
 
-    while let Some(i) = node_to_visit.pop() {
-        let node = order.node(i);
-        if node.kind() == SyntaxKind::CallExpression {
             check_effect_provide_with_layer(ctx, node);
-        }
-
-        // Enqueue children
-        node_to_visit.extend(order.children(i));
     }
 }
 

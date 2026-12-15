@@ -50,7 +50,6 @@ pub fn analyze_return_effect_in_gen(
         matches: &mut Vec<ReturnEffectInGenMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::ReturnStatement {
             if check_return_effect_in_gen_scope(tp, sf, n) {
                 matches.push(ReturnEffectInGenMatch {
                     source_file: sf,
@@ -59,11 +58,7 @@ pub fn analyze_return_effect_in_gen(
                 });
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::ReturnStatement]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

@@ -59,7 +59,6 @@ pub fn analyze_missing_star_in_yield_effect_gen(
         matches: &mut Vec<MissingStarInYieldEffectGenMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::YieldExpression {
             if n.is_some() && n.expression().is_some() && n.asterisk_token().is_nil() {
                 if tp
                     .get_effect_context_flags(n)
@@ -77,11 +76,7 @@ pub fn analyze_missing_star_in_yield_effect_gen(
                 }
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::YieldExpression]) {
         visit(tp, sf, &mut matches, n);
     }
 

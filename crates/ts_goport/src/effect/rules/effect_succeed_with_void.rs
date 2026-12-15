@@ -69,7 +69,6 @@ pub fn analyze_effect_succeed_with_void(
         matches: &mut Vec<EffectSucceedWithVoidMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::CallExpression {
             if n.expression().is_some()
                 && tp.is_node_reference_to_effect_module_api(n.expression(), member!("succeed"))
             {
@@ -90,11 +89,7 @@ pub fn analyze_effect_succeed_with_void(
                 }
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

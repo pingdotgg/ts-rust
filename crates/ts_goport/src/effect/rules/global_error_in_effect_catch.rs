@@ -26,18 +26,14 @@ pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
 
 fn run_global_error_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
     let source_file = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(source_file).nodes() {
+    for n in ctx.tp.nodes_of(source_file, &[SyntaxKind::CallExpression]) {
         visit(ctx, n);
     }
 }
 
 fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-    if n.kind() == SyntaxKind::CallExpression {
         check_global_error_in_effect_catch(ctx, n);
     }
-}
 
 // Go: rules.checkGlobalErrorInEffectCatch
 /// checkGlobalErrorInEffectCatch checks a single call expression for the global-error-in-catch pattern.

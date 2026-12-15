@@ -17,15 +17,11 @@ pub static GLOBAL_ERROR_IN_EFFECT_FAILURE: Rule = Rule {
 
 fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-        if n.kind() == SyntaxKind::NewExpression {
             check_global_error_in_effect_failure(ctx, n);
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::NewExpression]) {
         visit(ctx, n);
     }
 }

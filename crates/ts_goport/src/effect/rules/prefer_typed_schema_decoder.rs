@@ -85,7 +85,6 @@ pub fn analyze_prefer_typed_schema_decoder(
         handled_decoder_names: &mut FxHashSet<Node>,
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::CallExpression {
             if node.argument_list().is_some()
                 && !node.arguments().is_empty()
                 && node.expression().is_some()
@@ -109,10 +108,7 @@ pub fn analyze_prefer_typed_schema_decoder(
                 }
             }
         }
-    }
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, &mut handled_decoder_names, n);
     }
     // PORT: Go `sort.Slice` is not stable; the port sorts stably. Matches

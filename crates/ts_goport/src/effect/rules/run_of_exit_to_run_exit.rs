@@ -101,7 +101,6 @@ pub fn analyze_run_of_exit_to_run_exit(
         matches: &mut Vec<RunOfExitToRunExitMatch>,
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::CallExpression {
             if node.is_some()
                 && node.expression().is_some()
                 && node.argument_list().is_some()
@@ -144,10 +143,7 @@ pub fn analyze_run_of_exit_to_run_exit(
                 }
             }
         }
-    }
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
 

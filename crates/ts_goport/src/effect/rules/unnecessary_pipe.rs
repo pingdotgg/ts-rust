@@ -38,7 +38,6 @@ pub struct UnnecessaryPipeMatch {
 /// arguments, returning matches with both the diagnostic and the parsed result.
 pub fn analyze_unnecessary_pipe(tp: &mut TypeParser<'_>, sf: Node) -> Vec<UnnecessaryPipeMatch> {
     fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<UnnecessaryPipeMatch>, n: Node) {
-        if n.kind() == SyntaxKind::CallExpression {
             if let Some(result) = tp.parse_pipe_call(n) {
                 if result.args.is_empty() {
                     matches.push(UnnecessaryPipeMatch {
@@ -49,12 +48,9 @@ pub fn analyze_unnecessary_pipe(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Unnece
                 }
             }
         }
-    }
 
     let mut matches = Vec::new();
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

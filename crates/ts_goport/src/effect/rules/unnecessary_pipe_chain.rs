@@ -50,7 +50,6 @@ pub fn analyze_unnecessary_pipe_chain(
         matches: &mut Vec<UnnecessaryPipeChainMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::CallExpression {
             if let Some(result) = tp.parse_pipe_call(n) {
                 if let Some(inner) = tp.parse_pipe_call(result.subject) {
                     if pipe_merge_supports_arity(tp, &inner, &result) {
@@ -64,11 +63,7 @@ pub fn analyze_unnecessary_pipe_chain(
                 }
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

@@ -25,9 +25,7 @@ fn run_abort_controller_in_effect(ctx: &mut RuleContext<'_, '_>) {
         return;
     }
     let source_file = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(source_file).nodes() {
+    for n in ctx.tp.nodes_of(source_file, &[SyntaxKind::NewExpression]) {
         visit(ctx, abort_controller_symbol, n);
     }
 }
@@ -37,8 +35,7 @@ fn visit(
     abort_controller_symbol: SymbolId,
     node: Node,
 ) {
-    if node.kind() == SyntaxKind::NewExpression
-        && ctx
+    if ctx
             .tp
             .get_effect_context_flags(node)
             .intersects(EffectContextFlags::CAN_YIELD_EFFECT)

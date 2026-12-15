@@ -74,17 +74,13 @@ pub fn analyze_run_effect_inside_effect(
         matches: &mut Vec<RunEffectInsideEffectMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::CallExpression {
             if let (m, true) = analyze_run_effect_inside_effect_node(tp, sf, n) {
                 matches.push(m);
             }
         }
-    }
 
     let mut matches = Vec::new();
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

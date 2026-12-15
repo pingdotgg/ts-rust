@@ -21,15 +21,11 @@ fn run_prefer_schema_over_json(ctx: &mut RuleContext<'_, '_>) {
     let is_v4 = ctx.tp.supported_effect_version() == EffectMajorVersion::V4;
 
     fn visit(ctx: &mut RuleContext<'_, '_>, is_v4: bool, n: Node) {
-        if n.kind() == SyntaxKind::CallExpression {
             check_prefer_schema_over_json(ctx, n, is_v4);
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, is_v4, n);
     }
 }

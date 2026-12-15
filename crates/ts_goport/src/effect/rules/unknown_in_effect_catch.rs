@@ -25,15 +25,11 @@ pub static UNKNOWN_IN_EFFECT_CATCH: Rule = Rule {
 
 fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
-        if n.kind() == SyntaxKind::CallExpression {
             check_unknown_in_effect_catch(ctx, n);
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, n);
     }
 }

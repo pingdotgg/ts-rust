@@ -39,17 +39,13 @@ pub fn analyze_unnecessary_typeof_type(
         matches: &mut Vec<UnnecessaryTypeofTypeMatch>,
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::TypeQuery {
             if let Some(m) = analyze_unnecessary_typeof_type_node(tp, sf, node) {
                 matches.push(m);
             }
         }
-    }
 
     let mut matches = Vec::new();
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::TypeQuery]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

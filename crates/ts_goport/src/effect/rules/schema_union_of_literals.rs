@@ -50,22 +50,12 @@ pub fn analyze_schema_union_of_literals(
     }
 
     let mut matches = Vec::new();
+    for node in tp.nodes_popped(sf, &[SyntaxKind::CallExpression]) {
 
-    // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points.
-    let order = tp.node_order(sf);
-    let mut node_to_visit: Vec<u32> = order.children(0).collect();
-
-    while let Some(i) = node_to_visit.pop() {
-        let node = order.node(i);
-        if node.kind() == SyntaxKind::CallExpression {
             let (m, ok) = analyze_schema_union_of_literals_node(tp, sf, node);
             if ok {
                 matches.push(m);
             }
-        }
-
-        node_to_visit.extend(order.children(i));
     }
 
     matches

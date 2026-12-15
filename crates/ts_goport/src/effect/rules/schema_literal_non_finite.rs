@@ -16,7 +16,6 @@ pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
 
 fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
     fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
-        if node.kind() == SyntaxKind::CallExpression {
             if node.is_some() && node.argument_list().is_some() && !node.arguments().is_empty() {
                 let mut values: Vec<Node> = Vec::new();
                 if ctx.tp.is_node_reference_to_effect_schema_module_api(
@@ -46,12 +45,9 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
                 }
             }
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, n);
     }
 }

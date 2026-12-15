@@ -18,6 +18,8 @@ use crate::prelude::*;
 pub struct NodeOrder {
     nodes: Vec<Node>,
     end: Vec<u32>,
+    /// What `TypeParser::nodes_of` gave for this file.
+    lists: RefCell<Vec<(&'static [SyntaxKind], bool, List<Node>)>>,
 }
 
 /// What `NodeOrder::walk_preorder` does after a node. No Go walk that
@@ -59,6 +61,7 @@ impl NodeOrder {
         let mut order = NodeOrder {
             nodes: Vec::new(),
             end: Vec::new(),
+            lists: RefCell::default(),
         };
         if root.is_some() {
             visit(root, &mut order.nodes, &mut order.end);
@@ -111,6 +114,42 @@ impl NodeOrder {
 }
 
 impl TypeParser<'_> {
+    /// The nodes of `sf` with one of these kinds, in the order in which the Go
+    /// walk of a rule visits them with `ForEachChild`.
+    // PERF: a rule reads only its nodes, and rules with the same kinds share a list.
+    pub fn nodes_of(&mut self, sf: Node, kinds: &'static [SyntaxKind]) -> List<Node> {
+        self.node_list(sf, kinds, false)
+    }
+
+    /// `nodes_of` for a Go walk that keeps the nodes to visit on a stack: the
+    /// last child comes first.
+    pub fn nodes_popped(&mut self, sf: Node, kinds: &'static [SyntaxKind]) -> List<Node> {
+        self.node_list(sf, kinds, true)
+    }
+
+    fn node_list(
+        &mut self,
+        sf: Node,
+        kinds: &'static [SyntaxKind],
+        popped: bool,
+    ) -> List<Node> {
+        let order = self.node_order(sf);
+        let mut lists = order.lists.borrow_mut();
+        if let Some(found) = lists.iter().find(|l| l.0 == kinds && l.1 == popped) {
+            return found.2;
+        }
+        let mut found: Vec<usize> = (0..order.nodes.len())
+            .filter(|&i| kinds.contains(&order.nodes[i].kind()))
+            .collect();
+        if popped {
+            // A stack walk visits a node after the subtrees to the right of it.
+            found.sort_by_key(|&i| (std::cmp::Reverse(order.end[i]), i));
+        }
+        let list = List::build(&self.checker.heap, found.len(), |i| order.nodes[found[i]]);
+        lists.push((kinds, popped, list));
+        list
+    }
+
     /// The node order of `sf`, built at the first call for that file. The
     /// rule runner makes one type parser for each file and drops it at the
     /// end of the file, so the order lives for one file's rules.

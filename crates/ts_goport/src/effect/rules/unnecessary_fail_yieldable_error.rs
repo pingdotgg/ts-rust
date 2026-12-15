@@ -51,7 +51,6 @@ pub fn analyze_unnecessary_fail_yieldable_error(
         matches: &mut Vec<UnnecessaryFailYieldableErrorMatch>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::YieldExpression {
             // Must be yield* (not plain yield)
             if n.asterisk_token().is_some()
                 && n.expression().is_some()
@@ -77,11 +76,7 @@ pub fn analyze_unnecessary_fail_yieldable_error(
                 }
             }
         }
-    }
-
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in tp.node_order(sf).nodes() {
+    for n in tp.nodes_of(sf, &[SyntaxKind::YieldExpression]) {
         visit(tp, sf, &mut matches, n);
     }
     matches

@@ -56,7 +56,6 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
         check_in_effect: bool,
         node: Node,
     ) {
-        if node.kind() == SyntaxKind::CallExpression {
             let in_effect = ctx
                 .tp
                 .get_effect_context_flags(node)
@@ -75,12 +74,9 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
                 }
             }
         }
-    }
 
     let sf = ctx.source_file;
-    // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order.
-    for &n in ctx.tp.node_order(sf).nodes() {
+    for n in ctx.tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         visit(ctx, message, check_in_effect, n);
     }
 }
