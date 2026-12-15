@@ -340,7 +340,10 @@ impl Pages {
             // Not again and again for large blocks that live for a moment:
             // each of them would get new pages from the system.
             let soon = |last: Instant| last.elapsed() < PAUSE;
-            if self.refilled < PURGE || !self.purged.is_some_and(soon) {
+            let wait = self.refilled >= PURGE
+                && self.unused < 4 * self.purge_at
+                && self.purged.is_some_and(soon);
+            if !wait {
                 self.purge(PURGE);
             }
         }
