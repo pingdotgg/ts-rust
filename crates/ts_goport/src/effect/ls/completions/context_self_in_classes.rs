@@ -112,11 +112,8 @@ pub fn compute_service_tag_key(
     sf: Node,
     class_name: &str,
 ) -> String {
-    let Some(pkg_json) = tp.package_json_for_source_file(sf) else {
-        return class_name.to_string();
-    };
-    let (package_name, ok) = pkg_json.fields.name.get_value();
-    if !ok || package_name.is_empty() {
+    let package_name = tp.package_name_of(sf);
+    if package_name.is_empty() {
         return class_name.to_string();
     }
 
@@ -138,7 +135,7 @@ pub fn compute_service_tag_key(
 
     let key = keybuilder::create_string(
         source_file_file_name(sf),
-        &package_name,
+        package_name,
         &package_directory,
         class_name,
         "service",

@@ -80,7 +80,7 @@ impl Walker {
             return;
         }
         if !symbol.flags().intersects(SymbolFlags::MODULE) {
-            let key = StabilityKey::new(Topic::Symbol, symbol, 0);
+            let key = LinkKey::new(Topic::Symbol, symbol, 0);
             for dependency in self.session.used_by(ctx.tp, key).dependencies {
                 self.report(ctx, dependency);
             }

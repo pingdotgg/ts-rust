@@ -41,12 +41,17 @@ fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
     // The signatures that have a form for `pipe`, and these forms.
     let mut paired: Vec<SignatureId> = Vec::new();
     for &first in signatures.iter().filter(|signature| takes_two(signature)) {
-        let last = first.parameters().len() as i32 - 1;
-        for subject in [0, last] {
+        if signatures.len() == 1 {
+            break;
+        }
+        let parameters = first.parameters();
+        for at in [0, parameters.len() - 1] {
+            let checker = &mut *ctx.tp.checker;
+            let types = parameters.iter().map(|&one| checker.get_type_of_symbol_exported(one));
+            let mut types: Vec<TypeId> = types.collect();
+            let subject = types.remove(at);
             for &other in &signatures {
-                let checker = &mut *ctx.tp.checker;
-                if other != first && matches_pipeable_signature(checker, first, other, subject, None)
-                {
+                if other != first && ctx.tp.is_piped_form(first, other, at, &types, subject) {
                     paired.extend([first, other]);
                 }
             }

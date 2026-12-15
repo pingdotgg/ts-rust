@@ -10,7 +10,12 @@ pub static LAZY_EFFECT: Rule = Rule {
     codes: &[377091],
     only: None,
     check: Check::File(|ctx| {
-        if !ctx.tp.detect_effect_version_string().starts_with("4.") {
+        // Go: typeparser/discover.go DetectEffectVersionString
+        let packages = ctx.tp.discover_packages();
+        let effect = packages.iter().filter(|package| package.name == "effect");
+        let mut versions = effect.filter_map(|package| package.version);
+        let first = versions.next().unwrap_or_default();
+        if !first.starts_with("4.") || versions.any(|version| version != first) {
             return;
         }
         for statement in ctx.source_file.statements() {

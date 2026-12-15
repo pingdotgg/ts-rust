@@ -12,12 +12,12 @@ pub static TOGGLE_PIPE_STYLE: Refactor = Refactor {
             let Some(pipe) = ctx.tp.parse_pipe_call(node) else {
                 continue;
             };
-            let steps: Vec<String> = pipe.args.iter().map(|&step| text_of(step)).collect();
+            let steps: Vec<String> = pipe.args().iter().map(|&step| text_of(step)).collect();
             let steps = steps.join(", ");
-            let subject = text_of(pipe.subject);
-            let (description, new) = match pipe.kind {
+            let subject = text_of(pipe.subject());
+            let (description, new) = match pipe.kind() {
                 TransformationKind::Pipe => {
-                    let t = ctx.tp.get_type_at_location(pipe.subject);
+                    let t = ctx.tp.get_type_at_location(pipe.subject());
                     if !ctx.tp.is_pipeable_type(t) {
                         continue;
                     }
@@ -27,7 +27,7 @@ pub static TOGGLE_PIPE_STYLE: Refactor = Refactor {
                     )
                 }
                 TransformationKind::Pipeable => {
-                    let comma = if pipe.args.is_empty() { "" } else { ", " };
+                    let comma = if pipe.args().is_empty() { "" } else { ", " };
                     let new = format!("pipe({subject}{comma}{steps})");
                     ("Rewrite as pipe(X, Y, Z, ...)", new)
                 }

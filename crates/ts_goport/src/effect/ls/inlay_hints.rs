@@ -117,12 +117,18 @@ fn should_omit_hint(
 /// the generator function and body for the first match.
 fn match_effect_gen_call(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node) {
     if let Some(result) = tp.effect_gen_call(node) {
-        return (result.generator_function, result.body);
+        return (
+            result.generator_function(),
+            result.generator_function().body(),
+        );
     }
     if let Some(result) = tp.effect_fn_call(node)
-        && result.is_generator()
+        && result.generator_function().is_some()
     {
-        return (result.generator_function(), result.body());
+        return (
+            result.generator_function(),
+            result.generator_function().body(),
+        );
     }
     (Node::NIL, Node::NIL)
 }

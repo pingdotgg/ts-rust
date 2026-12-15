@@ -76,15 +76,15 @@ impl Frame {
 /// complete surfaces without a substitution outlive it (`publish`).
 #[derive(Default)]
 pub struct ApiStabilitySession {
-    pub table: StabilityTable,
+    pub table: LinkTable,
     /// The surfaces in the order in which they were made.
-    pub surfaces: Vec<(StabilityKey, ApiStabilitySurface)>,
+    pub surfaces: Vec<(LinkKey, ApiStabilitySurface)>,
     tags: Vec<u32>,
     /// The surface that is made now. Its tags are `open_tags` from `start`.
     pub open: ApiStabilitySurface,
     open_tags: Vec<u32>,
     /// What is looked at now, the last one innermost.
-    pub(super) active: Vec<StabilityKey>,
+    pub(super) active: Vec<LinkKey>,
     frames: Vec<Frame>,
     pub work: i32,
     pub safety_work: i32,
@@ -99,7 +99,7 @@ impl ApiStabilitySession {
     // Go: typeparser/api_stability.go ApiStabilitySession.UsedBySymbol, UsedByType, UsedBySignature
     /// What the surface of a symbol, type or signature exposes, without its own
     /// tag: that is the ceiling it is compared with.
-    pub fn used_by(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) -> ApiStabilityUsed {
+    pub fn used_by(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) -> ApiStabilityUsed {
         let first = self.surface(tp, key);
         self.settle(tp);
         let surface = self.stored(key).unwrap_or(first);
@@ -120,12 +120,12 @@ impl ApiStabilitySession {
     }
 
     #[must_use]
-    pub fn stored(&self, key: StabilityKey) -> Option<ApiStabilitySurface> {
+    pub fn stored(&self, key: LinkKey) -> Option<ApiStabilitySurface> {
         let &index = self.table.get(&key)?;
         Some(self.surfaces[index as usize].1)
     }
 
-    pub fn store(&mut self, key: StabilityKey, surface: ApiStabilitySurface) {
+    pub fn store(&mut self, key: LinkKey, surface: ApiStabilitySurface) {
         self.table.insert(key, self.surfaces.len() as u32);
         self.surfaces.push((key, surface));
     }
@@ -171,7 +171,7 @@ impl ApiStabilitySession {
     }
 
     // Go: typeparser/api_stability.go apiStabilityAnalysis.recordSymbol, recordSignatureStability, recordDeclarationStability
-    fn record(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) {
+    fn record(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) {
         let tag = tp.declared_tag(key);
         if tp.tag(tag).level > ApiStabilityLevel::Stable {
             self.add_tag(tag);
@@ -179,15 +179,15 @@ impl ApiStabilitySession {
     }
 
     pub(super) fn record_symbol(&mut self, tp: &mut TypeParser<'_>, symbol: SymbolId) {
-        self.record(tp, StabilityKey::new(Topic::TagOfSymbol, symbol, 0));
+        self.record(tp, LinkKey::new(Topic::TagOfSymbol, symbol, 0));
     }
 
     pub(super) fn record_signature(&mut self, tp: &mut TypeParser<'_>, raw: SignatureId) {
-        self.record(tp, StabilityKey::new(Topic::TagOfSignature, raw, 0));
+        self.record(tp, LinkKey::new(Topic::TagOfSignature, raw, 0));
     }
 
     pub(super) fn record_declaration(&mut self, tp: &mut TypeParser<'_>, declaration: Node) {
-        let key = StabilityKey::new(Topic::TagOfDeclaration, declaration, 0);
+        let key = LinkKey::new(Topic::TagOfDeclaration, declaration, 0);
         self.record(tp, key);
     }
 
@@ -199,12 +199,12 @@ impl ApiStabilitySession {
     // Go: typeparser/api_stability.go apiStabilityAnalysis.symbolSurface, typeSurface, componentSurface, signatureSurface
     /// The surface of `key`: the one of this session, the published one or a
     /// new one.
-    fn surface(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) -> ApiStabilitySurface {
+    fn surface(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) -> ApiStabilitySurface {
         if let Some(surface) = self.stored(key) {
             return surface;
         }
         let mut surface = ApiStabilitySurface::default();
-        if let Some(&published) = tp.links().api_stability.table.get(&key) {
+        if let Some(&published) = tp.links().table.get(&key) {
             surface.start = self.tags.len() as u32;
             self.tags.extend_from_slice(&List::from_bits(published));
             surface.end = self.tags.len() as u32;
@@ -230,7 +230,7 @@ impl ApiStabilitySession {
         surface
     }
 
-    pub(super) fn add(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) {
+    pub(super) fn add(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) {
         let surface = self.surface(tp, key);
         self.add_surface(surface);
     }
@@ -243,7 +243,7 @@ impl ApiStabilitySession {
         subst: Substitution,
     ) -> bool {
         if t.is_some() {
-            self.add(tp, StabilityKey::new(Topic::Type, t, subst));
+            self.add(tp, LinkKey::new(Topic::Type, t, subst));
         }
         t.is_some()
     }
@@ -263,12 +263,12 @@ impl ApiStabilitySession {
         subst: Substitution,
     ) -> bool {
         if t.is_some() {
-            self.add(tp, StabilityKey::new(Topic::ExpandedType, t, subst));
+            self.add(tp, LinkKey::new(Topic::ExpandedType, t, subst));
         }
         t.is_some()
     }
 
-    fn collect(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) {
+    fn collect(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) {
         let subst = Substitution(key.within);
         let t = TypeId::from_bits(key.id);
         match key.topic {
@@ -371,7 +371,7 @@ impl ApiStabilitySession {
                 if key.within != 0
                     || !topics.contains(&key.topic)
                     || !surface.complete()
-                    || tp.links().api_stability.table.contains_key(&key)
+                    || tp.links().table.contains_key(&key)
                 {
                     continue;
                 }
@@ -384,7 +384,7 @@ impl ApiStabilitySession {
                         }
                     }
                 }
-                let table = &mut tp.links().api_stability.table;
+                let table = &mut tp.links().table;
                 table.insert(key, published.to_bits());
             }
         }
@@ -395,7 +395,7 @@ impl ApiStabilitySession {
     pub(super) fn note_read(&mut self, topic: Topic, of: impl Word) {
         let is_new = self
             .table
-            .insert(StabilityKey::new(topic, of, 0), 1)
+            .insert(LinkKey::new(topic, of, 0), 1)
             .is_none();
         self.materialization_epoch += i32::from(is_new);
     }
@@ -433,7 +433,7 @@ impl ApiStabilitySession {
         if node.is_nil() {
             return SymbolId::NIL;
         }
-        let key = StabilityKey::new(Topic::SymbolOfName, node, 0);
+        let key = LinkKey::new(Topic::SymbolOfName, node, 0);
         if let Some(&symbol) = self.table.get(&key) {
             return SymbolId::from_bits(symbol);
         }
@@ -647,7 +647,7 @@ impl ApiStabilitySession {
         if alias.is_some() {
             self.record_symbol(tp, alias.symbol());
             self.add_alias_arguments(tp, t, subst);
-            let key = StabilityKey::new(Topic::Alias, t, subst);
+            let key = LinkKey::new(Topic::Alias, t, subst);
             if self.is_active(key) {
                 self.open.cut_cycle = true;
                 return;
@@ -737,7 +737,7 @@ impl ApiStabilitySession {
 
     // Go: typeparser/api_stability.go apiStabilityAnalysis.collectConditionalSurface
     fn collect_conditional(&mut self, tp: &mut TypeParser<'_>, t: TypeId, subst: Substitution) {
-        let key = StabilityKey::new(Topic::Conditional, t, subst);
+        let key = LinkKey::new(Topic::Conditional, t, subst);
         if self.is_active(key) {
             self.open.cut_cycle = true;
             return;
@@ -790,7 +790,7 @@ impl ApiStabilitySession {
     /// The substitution `frame` inside `frame.outer`, which `topic` and `id`
     /// tell from others.
     fn extend(&mut self, topic: Topic, id: impl Word, frame: Frame) -> Substitution {
-        let key = StabilityKey::new(topic, id, frame.outer);
+        let key = LinkKey::new(topic, id, frame.outer);
         if let Some(&number) = self.table.get(&key) {
             return Substitution(number);
         }
@@ -907,13 +907,13 @@ impl ApiStabilitySession {
         if raw == signature {
             return None;
         }
-        let key = StabilityKey::new(Topic::HasBoundTypes, signature, 0);
+        let key = LinkKey::new(Topic::HasBoundTypes, signature, 0);
         if !self.table.contains_key(&key) {
             self.bind_signature(tp, raw, signature);
             self.table.insert(key, 1);
         }
         self.table
-            .get(&StabilityKey::new(Topic::BoundType, t, signature))
+            .get(&LinkKey::new(Topic::BoundType, t, signature))
             .map(|&bound| TypeId::from_bits(bound))
     }
 
@@ -923,11 +923,11 @@ impl ApiStabilitySession {
         tp: &mut TypeParser<'_>,
         signature: SignatureId,
     ) -> List<TypeId> {
-        let key = StabilityKey::new(Topic::Arguments, signature, 0);
+        let key = LinkKey::new(Topic::Arguments, signature, 0);
         if let Some(&arguments) = self.table.get(&key) {
             return List::from_bits(arguments);
         }
-        let arguments = get_type_arguments_for_resolved_signature(tp.checker, signature);
+        let arguments = type_arguments_of_signature(tp.checker, signature);
         let arguments = List::new(&tp.checker.heap, &arguments);
         self.table.insert(key, arguments.to_bits());
         arguments
@@ -976,7 +976,7 @@ impl ApiStabilitySession {
 
     fn bind_type(&mut self, t: TypeId, to: TypeId, signature: SignatureId) {
         if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && to.is_some() && to != t {
-            let key = StabilityKey::new(Topic::BoundType, t, signature);
+            let key = LinkKey::new(Topic::BoundType, t, signature);
             self.table.insert(key, to.to_bits());
         }
     }
@@ -984,7 +984,7 @@ impl ApiStabilitySession {
 
 // Go: typeparser/api_stability.go apiStabilityAnalysis.symbolOwnTag, typeOwnTag, signatureOwnTag
 /// The declaration with the tag of `key` itself; nil when it has none.
-fn own_declaration(tp: &mut TypeParser<'_>, key: StabilityKey) -> Node {
+fn own_declaration(tp: &mut TypeParser<'_>, key: LinkKey) -> Node {
     let symbol = match key.topic {
         Topic::Signature => {
             return tp

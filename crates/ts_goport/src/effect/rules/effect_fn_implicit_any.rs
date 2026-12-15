@@ -15,10 +15,10 @@ pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
         let Some(found) = ctx.tp.effect_fn_call(call) else {
             return;
         };
-        if is_callback_expected(ctx.tp, found.call) {
+        if is_callback_expected(ctx.tp, call) {
             return;
         }
-        for parameter in found.function_node.parameters() {
+        for parameter in found.function_node().parameters() {
             if parameter.type_().is_some() || parameter.initializer().is_some() {
                 continue;
             }

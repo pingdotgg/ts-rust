@@ -177,7 +177,7 @@ fn parts_of(
     layer_module: &str,
 ) -> Option<(EdgeRelationship, List<Node>)> {
     if let Some(pipe) = tp.parse_pipe_call(node) {
-        let parts = [&[pipe.subject], &*pipe.args].concat();
+        let parts = [&[pipe.subject()], &*pipe.args()].concat();
         let parts = List::new(&tp.checker.heap, &parts);
         return Some((EdgeRelationship::Pipe, parts));
     }

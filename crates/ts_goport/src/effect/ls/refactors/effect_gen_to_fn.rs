@@ -60,8 +60,8 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
         let mut subject = returned_expression(get_function_like_body(function));
         let mut steps: Vec<Node> = Vec::new();
         while let Some(pipe) = ctx.tp.parse_pipe_call(subject) {
-            steps.splice(..0, pipe.args);
-            subject = pipe.subject;
+            steps.splice(..0, pipe.args());
+            subject = pipe.subject();
         }
         let Some(generator) = ctx.tp.effect_gen_call(subject) else {
             return;
@@ -73,7 +73,8 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
             format!("Convert to Effect.fn(\"{name}\")")
         };
         ctx.action(&description, &mut |tracker| {
-            replace_with_effect_fn(tracker, function, generator, &steps);
+            let module = generator.effect_module();
+            replace_with_effect_fn(tracker, function, module, generator.body(), &steps);
         });
     },
 };
@@ -81,15 +82,16 @@ pub static EFFECT_GEN_TO_FN: Refactor = Refactor {
 fn replace_with_effect_fn(
     tracker: &mut Tracker,
     function: Node,
-    generator: EffectGenCallResult,
+    module: Node,
+    body: Node,
     steps: &[Node],
 ) {
-    if generator.body.is_nil() {
+    if body.is_nil() {
         return;
     }
     let f = tracker.node_factory();
-    let body = f.deep_clone_node(generator.body);
-    let module = f.deep_clone_node(generator.effect_module);
+    let body = f.deep_clone_node(body);
+    let module = f.deep_clone_node(module);
     let value = effect_fn(f, module, function, body, steps);
     let new = declare(f, function, value, &[]);
     replace_function(tracker, function, new);
@@ -249,16 +251,7 @@ mod tests {
         let pos = text.find("gen(").expect("a gen call") as i32;
         let call = crate::astnav::get_token_at_position(sf, pos).parent();
         assert_eq!(call.kind(), SyntaxKind::CallExpression);
-        let generator_function = call.arguments().at(0);
-        let generator = EffectGenCallResult {
-            call,
-            // typeparser EffectGenCall gives no module for a named import.
-            effect_module: Node::NIL,
-            options_node: Node::NIL,
-            generator_function,
-            body: generator_function.body(),
-            pipe_arguments: List::NIL,
-        };
+        let body = call.arguments().at(0).body();
         let mut tracker = Tracker::new(
             sf,
             change::new_tracker(
@@ -269,7 +262,8 @@ mod tests {
             ),
         );
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            replace_with_effect_fn(&mut tracker, call.parent(), generator, &[]);
+            // typeparser EffectGenCall gives no module for a named import.
+            replace_with_effect_fn(&mut tracker, call.parent(), Node::NIL, body, &[]);
         }))
         .expect_err("Go panics");
         payload

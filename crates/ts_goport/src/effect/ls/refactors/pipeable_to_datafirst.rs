@@ -11,18 +11,18 @@ pub static PIPEABLE_TO_DATAFIRST: Refactor = Refactor {
                 continue;
             };
             let callee = node.expression();
-            if pipe.kind != TransformationKind::Pipe
+            if pipe.kind() != TransformationKind::Pipe
                 || callee.pos() > ctx.span.end()
                 || callee.end() < ctx.span.pos()
             {
                 continue;
             }
-            let steps = pipe.args.iter();
-            let steps = steps.map(|&step| (step, has_data_first(ctx.tp, step)));
+            let steps = pipe.args().into_iter();
+            let steps = steps.map(|step| (step, has_data_first(ctx.tp, step)));
             let steps: Vec<(Node, bool)> = steps.collect();
             if steps.iter().any(|step| step.1)
                 && ctx.action("Rewrite to datafirst", &mut |tracker| {
-                    let new = nested_calls(tracker.node_factory(), pipe.subject, &steps);
+                    let new = nested_calls(tracker.node_factory(), pipe.subject(), &steps);
                     tracker.replace_by_new(node, new);
                 })
             {

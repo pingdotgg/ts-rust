@@ -1,247 +1,143 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/pipeable_signature_shape.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/pipeable_signature_shape.go` at
+//! `@effect/tsgo@0.51.1` (`47cb1ed7`): has a signature that takes the subject
+//! last, as `(f) => (self) => R`, the same types as `(self, f) => R`?
 
+use crate::effect::typeparser::checker_integration as known;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
-use std::cell::Cell;
-
-pub const PIPEABLE_SHAPE_MAX_DEPTH: i32 = 64;
-pub const PIPEABLE_SHAPE_MAX_WORK: i32 = 4096;
-pub const PIPEABLE_SHAPE_MAX_UNION_SEARCH: i32 = 128;
-
-/// Go `pipeableSignatureShapeCacheKey`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PipeableSignatureShapeCacheKey {
-    pub data_first: SignatureId,
-    pub candidate: SignatureId,
-    pub subject_index: i32,
-}
-
-/// Go `pipeableTypePair`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PipeableTypePair {
-    pub left: TypeId,
-    pub right: TypeId,
-}
+/// Go `pipeableShapeMaxDepth`, `pipeableShapeMaxWork` and
+/// `pipeableShapeMaxUnionSearch`.
+const MAX_DEPTH: i32 = 64;
+const MAX_WORK: i32 = 4096;
+const MAX_UNION_SEARCH: i32 = 128;
 
 // Go: typeparser/pipeable_signature_shape.go rawSignature
 pub fn raw_signature(mut signature: SignatureId) -> SignatureId {
-    while signature.is_some() && signature.target().is_some() {
+    while signature.target().is_some() {
         signature = signature.target();
     }
     signature
 }
 
-// Go: typeparser/pipeable_signature_shape.go pipeableSignatureShapesMatch
-pub fn pipeable_signature_shapes_match(
-    c: &mut Checker,
-    data_first: SignatureId,
-    candidate: SignatureId,
-    subject_index: i32,
-) -> bool {
-    let data_first = raw_signature(data_first);
-    let candidate = raw_signature(candidate);
-    if data_first.is_nil() || candidate.is_nil() {
-        return false;
-    }
-    let key = PipeableSignatureShapeCacheKey {
-        data_first,
-        candidate,
-        subject_index,
-    };
-    if c.effect_links.is_some() {
-        // Go `Cached(&links.PipeableSignatureShape, key, ..)`.
-        if let Some(value) = c
-            .effect_links
-            .as_ref()
-            .and_then(|links| links.pipeable_signature_shape.get(&key))
-        {
-            return *value;
-        }
-        let value = compare_pipeable_signature_types(c, data_first, candidate, subject_index);
-        if let Some(links) = c.effect_links.as_mut() {
-            links.pipeable_signature_shape.insert(key, value);
-        }
-        return value;
-    }
-    compare_pipeable_signature_types(c, data_first, candidate, subject_index)
-}
-
-/// Go `signatureTypeMatcher`.
-/// signatureTypeMatcher zips existing, uninstantiated compiler type graphs. It
-/// never asks the checker to relate two signatures and never creates a mapper.
-/// Generic binders are paired by structural occurrence rather than declaration
-/// order, with maps in both directions to preserve binder identity.
-// PORT: Go keeps `checker *checker.Checker` in the struct. A clone of the
-// matcher (compareUnionAt) would need a second `&mut Checker`, so the
-// methods take `c` instead. Go `work *int` and `unionSearch *int` are shared
-// by all clones: `Rc<Cell<i32>>`. Go ranges `leftToRight` in map order (in
-// validateBinders); the port uses insertion order.
-#[derive(Clone)]
-pub struct SignatureTypeMatcher {
-    pub left_to_right: IndexMap<TypeId, TypeId>,
-    pub right_to_left: FxHashMap<TypeId, TypeId>,
-    pub left_binders: FxHashSet<TypeId>,
-    pub right_binders: FxHashSet<TypeId>,
-    pub active: FxHashSet<PipeableTypePair>,
-    pub work: Rc<Cell<i32>>,
-    pub union_search: Rc<Cell<i32>>,
-}
-
 // Go: typeparser/pipeable_signature_shape.go comparePipeableSignatureTypes
-pub fn compare_pipeable_signature_types(
+/// `subject` is the place of the parameter of `data_first` that `candidate`
+/// takes last.
+pub(super) fn compare_pipeable_signatures(
     c: &mut Checker,
     data_first: SignatureId,
     candidate: SignatureId,
-    subject_index: i32,
+    subject: usize,
 ) -> bool {
-    if data_first.is_nil() || candidate.is_nil() {
-        return false;
-    }
-    let left_parameters = data_first.parameters();
-    if subject_index < 0 || subject_index as usize >= left_parameters.len() {
-        return false;
-    }
-
+    let left = data_first.parameters();
     let candidate_return = c.get_return_type_of_signature_exported(candidate);
-    if candidate_return.is_nil() {
+    if subject >= left.len() || candidate_return.is_nil() {
         return false;
     }
-    let returned_signatures =
-        c.get_signatures_of_type_exported(candidate_return, SignatureKind::CALL);
-    if returned_signatures.len() != 1
-        || returned_signatures[0].is_nil()
-        || returned_signatures[0].target().is_some()
-    {
-        // A target here means that discovering the callable shape instantiated a
-        // generic alias. Dropping its mapper would compare the wrong raw graph.
+    let returned = c.get_signatures_of_type(candidate_return, SignatureKind::CALL);
+    let &[returned] = &returned[..] else {
         return false;
-    }
-    let returned = returned_signatures[0];
-    if returned.parameters().len() != 1 || returned.has_rest_parameter() {
-        return false;
-    }
-
-    let mut m = SignatureTypeMatcher {
-        left_to_right: IndexMap::new(),
-        right_to_left: FxHashMap::default(),
-        left_binders: FxHashSet::default(),
-        right_binders: FxHashSet::default(),
-        active: FxHashSet::default(),
-        work: Rc::new(Cell::new(0)),
-        union_search: Rc::new(Cell::new(0)),
     };
-    m.register_binders(&data_first.type_parameters(), true);
-    m.register_binders(&candidate.type_parameters(), false);
-    m.register_binders(&returned.type_parameters(), false);
-    if m.left_binders.len() != m.right_binders.len() {
+    if returned.target().is_some()
+        || returned.parameters().len() != 1
+        || returned.has_rest_parameter()
+    {
         return false;
     }
-
-    let right_parameters = candidate.parameters();
-    if right_parameters.len() != left_parameters.len() - 1 {
+    let mut matcher = Matcher::default();
+    bind(&mut matcher.left, &data_first.type_parameters());
+    bind(&mut matcher.right, &candidate.type_parameters());
+    bind(&mut matcher.right, &returned.type_parameters());
+    let right = candidate.parameters();
+    if matcher.left.len() != matcher.right.len() || right.len() != left.len() - 1 {
         return false;
     }
-    let mut right_index = 0usize;
-    for (left_index, &left_parameter) in left_parameters.iter().enumerate() {
-        if left_index as i32 == subject_index {
-            continue;
-        }
-        if !m.compare_parameter(
-            c,
-            left_parameter,
-            left_index == left_parameters.len() - 1 && data_first.has_rest_parameter(),
-            right_parameters[right_index],
-            right_index == right_parameters.len() - 1 && candidate.has_rest_parameter(),
-            0,
-        ) {
+    let others = (0..left.len()).filter(|&i| i != subject);
+    for (right_index, left_index) in others.enumerate() {
+        let left_rest = left_index == left.len() - 1 && data_first.has_rest_parameter();
+        let right_rest = right_index == right.len() - 1 && candidate.has_rest_parameter();
+        if left_rest != right_rest
+            || !matcher.compare_parameter(c, left[left_index], right[right_index], 0)
+        {
             return false;
         }
-        right_index += 1;
     }
-    if !m.compare_parameter(
-        c,
-        left_parameters[subject_index as usize],
-        false,
-        returned.parameters()[0],
-        false,
-        0,
-    ) {
-        return false;
-    }
-    let data_first_return = c.get_return_type_of_signature_exported(data_first);
-    let returned_return = c.get_return_type_of_signature_exported(returned);
-    if !m.compare_type(c, data_first_return, returned_return, 0) {
-        return false;
-    }
-    m.validate_binders(c)
+    matcher.compare_parameter(c, left[subject], returned.parameters()[0], 0)
+        && matcher.compare_returned(c, data_first, returned, 0)
+        && matcher.compare_type_parameters(c)
 }
 
-impl SignatureTypeMatcher {
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.registerBinders
-    pub fn register_binders(&mut self, types: &[TypeId], left: bool) {
-        for &t in types {
-            if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                continue;
-            }
-            if left {
-                self.left_binders.insert(t);
-            } else {
-                self.right_binders.insert(t);
-            }
+/// Go `signatureTypeMatcher`: the type parameters of the two signatures, and
+/// which of them are the same.
+#[derive(Default)]
+struct Matcher {
+    left: Vec<TypeId>,
+    right: Vec<TypeId>,
+    pairs: Vec<(TypeId, TypeId)>,
+    /// The types that are compared now.
+    active: Vec<(TypeId, TypeId)>,
+    work: i32,
+    union_search: i32,
+}
+
+fn bind(bound: &mut Vec<TypeId>, types: &[TypeId]) {
+    for &t in types {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && !bound.contains(&t) {
+            bound.push(t);
         }
     }
+}
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareParameter
-    pub fn compare_parameter(
+fn is_optional(symbol: SymbolId) -> bool {
+    symbol.flags().intersects(SymbolFlags::OPTIONAL)
+}
+
+impl Matcher {
+    // Go: typeparser/pipeable_signature_shape.go compareParameter
+    fn compare_parameter(
         &mut self,
         c: &mut Checker,
         left: SymbolId,
-        left_rest: bool,
         right: SymbolId,
-        right_rest: bool,
         depth: i32,
     ) -> bool {
-        if left.is_nil()
-            || right.is_nil()
-            || left_rest != right_rest
-            || symbol_is_optional(left) != symbol_is_optional(right)
-        {
+        if is_optional(left) != is_optional(right) {
             return false;
         }
-        let left_type = c.get_type_of_symbol_exported(left);
-        let right_type = c.get_type_of_symbol_exported(right);
-        self.compare_type(c, left_type, right_type, depth + 1)
+        let left = c.get_type_of_symbol_exported(left);
+        let right = c.get_type_of_symbol_exported(right);
+        self.compare_type(c, left, right, depth + 1)
     }
-}
 
-// Go: typeparser/pipeable_signature_shape.go symbolIsOptional
-pub fn symbol_is_optional(symbol: SymbolId) -> bool {
-    symbol.is_some() && symbol.flags().intersects(SymbolFlags::OPTIONAL)
-}
+    fn compare_returned(
+        &mut self,
+        c: &mut Checker,
+        left: SignatureId,
+        right: SignatureId,
+        depth: i32,
+    ) -> bool {
+        let left = c.get_return_type_of_signature_exported(left);
+        let right = c.get_return_type_of_signature_exported(right);
+        self.compare_type(c, left, right, depth)
+    }
 
-impl SignatureTypeMatcher {
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareType
-    pub fn compare_type(
+    // Go: typeparser/pipeable_signature_shape.go compareType
+    fn compare_type(
         &mut self,
         c: &mut Checker,
         left: TypeId,
         right: TypeId,
         depth: i32,
     ) -> bool {
-        let left = get_non_distributed_type_parameter(c, left);
-        let right = get_non_distributed_type_parameter(c, right);
-        if left == right {
-            return left.is_some();
+        let left = known::non_distributed(c, left);
+        let right = known::non_distributed(c, right);
+        if left.is_nil() || right.is_nil() || left == right || depth > MAX_DEPTH {
+            return left == right && left.is_some();
         }
-        if left.is_nil() || right.is_nil() || depth > PIPEABLE_SHAPE_MAX_DEPTH {
+        self.work += 1;
+        if self.work > MAX_WORK {
             return false;
         }
-        self.work.set(self.work.get() + 1);
-        if self.work.get() > PIPEABLE_SHAPE_MAX_WORK {
-            return false;
-        }
-
         let base = no_infer_base_type(c, left);
         if base.is_some() {
             return self.compare_type(c, base, right, depth + 1);
@@ -250,630 +146,429 @@ impl SignatureTypeMatcher {
         if base.is_some() {
             return self.compare_type(c, left, base, depth + 1);
         }
-
-        let pair = PipeableTypePair { left, right };
-        if self.active.contains(&pair) {
+        if self.active.contains(&(left, right)) {
             return true;
         }
-        self.active.insert(pair);
-        // Go `defer delete(m.active, pair)`.
-        let result = 'body: {
-            let left_alias = left.alias();
-            let right_alias = right.alias();
-            if left_alias.is_some() || right_alias.is_some() {
-                break 'body left_alias.is_some()
-                    && right_alias.is_some()
-                    && same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
-                    && self.compare_type_list(
-                        c,
-                        &left_alias.type_arguments(),
-                        &right_alias.type_arguments(),
-                        depth + 1,
-                    );
-            }
-
-            let left_flags = left.flags();
-            let right_flags = right.flags();
-            let left_is_binder = left_flags.intersects(TypeFlags::TYPE_PARAMETER);
-            let right_is_binder = right_flags.intersects(TypeFlags::TYPE_PARAMETER);
-            if left_is_binder || right_is_binder {
-                break 'body left_is_binder
-                    && right_is_binder
-                    && self.compare_type_parameter(c, left, right);
-            }
-            if left_flags != right_flags {
-                break 'body false;
-            }
-
-            if left_flags.intersects(TypeFlags::UNION) {
-                self.compare_union(c, &left.types(), &right.types(), depth + 1)
-            } else if left_flags.intersects(TypeFlags::INTERSECTION) {
-                // Preserve compiler order for intersections; unlike unions, their order
-                // can affect overloaded callable behavior.
-                self.compare_type_list(c, &left.types(), &right.types(), depth + 1)
-            } else if left_flags.intersects(TypeFlags::CONDITIONAL) {
-                let left_conditional = left.as_conditional_type();
-                let right_conditional = right.as_conditional_type();
-                if !self.compare_type(
-                    c,
-                    left_conditional.check_type(),
-                    right_conditional.check_type(),
-                    depth + 1,
-                ) || !self.compare_type(
-                    c,
-                    left_conditional.extends_type(),
-                    right_conditional.extends_type(),
-                    depth + 1,
-                ) {
-                    break 'body false;
-                }
-                let left_true = c.get_true_type_of_conditional_type(left);
-                let right_true = c.get_true_type_of_conditional_type(right);
-                if !self.compare_type(c, left_true, right_true, depth + 1) {
-                    break 'body false;
-                }
-                let left_false = c.get_false_type_of_conditional_type(left);
-                let right_false = c.get_false_type_of_conditional_type(right);
-                self.compare_type(c, left_false, right_false, depth + 1)
-            } else if left_flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let left_indexed = left.as_indexed_access_type();
-                let right_indexed = right.as_indexed_access_type();
-                self.compare_type(
-                    c,
-                    left_indexed.object_type(),
-                    right_indexed.object_type(),
-                    depth + 1,
-                ) && self.compare_type(
-                    c,
-                    left_indexed.index_type(),
-                    right_indexed.index_type(),
-                    depth + 1,
-                )
-            } else if left_flags.intersects(TypeFlags::INDEX) {
-                self.compare_type(
-                    c,
-                    left.as_index_type().target(),
-                    right.as_index_type().target(),
-                    depth + 1,
-                )
-            } else if left_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let left_template = left.as_template_literal_type();
-                let right_template = right.as_template_literal_type();
-                *left_template.texts() == *right_template.texts()
-                    && self.compare_type_list(
-                        c,
-                        &left_template.types(),
-                        &right_template.types(),
-                        depth + 1,
-                    )
-            } else if left_flags.intersects(TypeFlags::STRING_MAPPING) {
-                same_symbol_reference(c, left.symbol(), right.symbol())
-                    && self.compare_type(
-                        c,
-                        left.as_string_mapping_type().target(),
-                        right.as_string_mapping_type().target(),
-                        depth + 1,
-                    )
-            } else if left_flags.intersects(TypeFlags::SUBSTITUTION) {
-                let left_substitution = left.as_substitution_type();
-                let right_substitution = right.as_substitution_type();
-                self.compare_type(
-                    c,
-                    left_substitution.base_type(),
-                    right_substitution.base_type(),
-                    depth + 1,
-                ) && self.compare_type(
-                    c,
-                    left_substitution.constraint(),
-                    right_substitution.constraint(),
-                    depth + 1,
-                )
-            } else if left_flags.intersects(TypeFlags::OBJECT) {
-                self.compare_object(c, left, right, depth + 1)
-            } else if left_flags.intersects(TypeFlags::LITERAL) {
-                // Go `reflect.DeepEqual(left.Value(), right.Value())`.
-                left.as_literal_type().literal_value() == right.as_literal_type().literal_value()
-                    && same_optional_symbol(c, left.symbol(), right.symbol())
-            } else if left_flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL)
-                || left_flags.intersects(TypeFlags::ENUM)
-            {
-                same_symbol_reference(c, left.symbol(), right.symbol())
-            } else if left_flags.intersects(TypeFlags::SINGLETON) {
-                true
-            } else {
-                false
-            }
-        };
-        self.active.remove(&pair);
-        result
+        self.active.push((left, right));
+        let is_same = self.compare_parts(c, left, right, depth);
+        self.active.pop();
+        is_same
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareTypeParameter
-    pub fn compare_type_parameter(&mut self, c: &mut Checker, left: TypeId, right: TypeId) -> bool {
-        let left_local = self.left_binders.contains(&left);
-        let right_local = self.right_binders.contains(&right);
-        if left_local || right_local {
-            if !left_local || !right_local {
-                return false;
-            }
-            if let Some(&mapped) = self.left_to_right.get(&left) {
-                return mapped == right;
-            }
-            if let Some(&mapped) = self.right_to_left.get(&right) {
-                return mapped == left;
-            }
-            self.left_to_right.insert(left, right);
-            self.right_to_left.insert(right, left);
-            return true;
-        }
-        left == right || same_symbol_reference(c, left.symbol(), right.symbol())
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareObject
-    pub fn compare_object(
+    fn compare_parts(
         &mut self,
         c: &mut Checker,
         left: TypeId,
         right: TypeId,
         depth: i32,
     ) -> bool {
-        let left_flags = left.object_flags();
-        let right_flags = right.object_flags();
-        let left_mapped = left_flags.intersects(ObjectFlags::MAPPED);
-        let right_mapped = right_flags.intersects(ObjectFlags::MAPPED);
-        if left_mapped || right_mapped {
-            return left_mapped
-                && right_mapped
-                && self.compare_mapped_type(c, left, right, depth + 1);
+        let (left_alias, right_alias) = (left.alias(), right.alias());
+        if left_alias.is_some() || right_alias.is_some() {
+            return same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
+                && self.compare_types(
+                    c,
+                    &left_alias.type_arguments(),
+                    &right_alias.type_arguments(),
+                    depth + 1,
+                );
         }
-        if left_flags.intersects(ObjectFlags::REVERSE_MAPPED)
-            || right_flags.intersects(ObjectFlags::REVERSE_MAPPED)
-            || left_flags.intersects(ObjectFlags::EVOLVING_ARRAY)
-            || right_flags.intersects(ObjectFlags::EVOLVING_ARRAY)
-            || left_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-            || right_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+        let flags = left.flags();
+        if flags.intersects(TypeFlags::TYPE_PARAMETER)
+            && right.flags().intersects(TypeFlags::TYPE_PARAMETER)
+        {
+            return self.compare_type_parameter(c, left, right);
+        }
+        if flags != right.flags() {
+            return false;
+        }
+        if flags.intersects(TypeFlags::UNION) {
+            let (left, right) = (left.types(), right.types());
+            return left.len() == right.len()
+                && self.compare_union(c, &left, &right, &mut Vec::new(), depth + 2);
+        }
+        if flags.intersects(TypeFlags::OBJECT) {
+            return self.compare_object(c, left, right, depth + 1);
+        }
+        let is_named = flags.intersects(
+            TypeFlags::STRING_MAPPING | TypeFlags::UNIQUE_ES_SYMBOL | TypeFlags::ENUM,
+        );
+        let is_literal = flags.intersects(TypeFlags::LITERAL);
+        if is_named || is_literal && (left.symbol().is_some() || right.symbol().is_some()) {
+            if !same_symbol_reference(c, left.symbol(), right.symbol()) {
+                return false;
+            }
+        }
+        if is_literal
+            && left.as_literal_type().literal_value() != right.as_literal_type().literal_value()
         {
             return false;
         }
+        let is_template = flags.intersects(TypeFlags::TEMPLATE_LITERAL);
+        if is_template
+            && *left.as_template_literal_type().texts()
+                != *right.as_template_literal_type().texts()
+        {
+            return false;
+        }
+        let is_list = is_template || flags.intersects(TypeFlags::INTERSECTION);
+        let depth_of_parts = depth + i32::from(is_list);
+        if !self.compare_types(c, &parts_of(left), &parts_of(right), depth_of_parts) {
+            return false;
+        }
+        if flags.intersects(TypeFlags::CONDITIONAL) {
+            for branch in [
+                Checker::get_true_type_of_conditional_type,
+                Checker::get_false_type_of_conditional_type,
+            ] {
+                let (left, right) = (branch(c, left), branch(c, right));
+                if !self.compare_type(c, left, right, depth + 1) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 
-        let left_reference = left_flags.intersects(ObjectFlags::REFERENCE);
-        let right_reference = right_flags.intersects(ObjectFlags::REFERENCE);
-        if left_reference || right_reference {
-            if !left_reference || !right_reference {
+    // Go: typeparser/pipeable_signature_shape.go compareTypeParameter
+    fn compare_type_parameter(&mut self, c: &mut Checker, left: TypeId, right: TypeId) -> bool {
+        let is_bound = self.left.contains(&left);
+        if is_bound != self.right.contains(&right) {
+            return false;
+        }
+        if !is_bound {
+            return same_symbol_reference(c, left.symbol(), right.symbol());
+        }
+        for &pair in &self.pairs {
+            if pair.0 == left || pair.1 == right {
+                return pair == (left, right);
+            }
+        }
+        self.pairs.push((left, right));
+        true
+    }
+
+    // Go: typeparser/pipeable_signature_shape.go compareObject
+    fn compare_object(
+        &mut self,
+        c: &mut Checker,
+        left: TypeId,
+        right: TypeId,
+        depth: i32,
+    ) -> bool {
+        let (left_flags, right_flags) = (left.object_flags(), right.object_flags());
+        // One of these flags on one type only makes the types different.
+        for (flag, is_known) in [
+            (ObjectFlags::MAPPED, true),
+            (ObjectFlags::REVERSE_MAPPED, false),
+            (ObjectFlags::EVOLVING_ARRAY, false),
+            (ObjectFlags::INSTANTIATION_EXPRESSION_TYPE, false),
+            (ObjectFlags::REFERENCE, true),
+            (ObjectFlags::ANONYMOUS, true),
+        ] {
+            let (left_has, right_has) = (left_flags.intersects(flag), right_flags.intersects(flag));
+            if left_has != right_has || left_has && !is_known {
                 return false;
             }
-            let left_target = left.target();
-            let right_target = right.target();
+            if !left_has {
+                continue;
+            }
+            if flag == ObjectFlags::MAPPED {
+                return self.compare_mapped_type(c, left, right, depth + 1);
+            }
+            if flag == ObjectFlags::ANONYMOUS {
+                return self.compare_anonymous_object(c, left, right, depth + 1);
+            }
+            let (left_target, right_target) = (left.target(), right.target());
             if left_target != right_target
                 && !same_symbol_reference(c, left_target.symbol(), right_target.symbol())
             {
                 return false;
             }
-            let left_arguments = c.get_type_arguments_exported(left);
-            let right_arguments = c.get_type_arguments_exported(right);
-            return self.compare_type_list(c, &left_arguments, &right_arguments, depth + 1);
+            let left = c.get_type_arguments(left);
+            let right = c.get_type_arguments(right);
+            return self.compare_types(c, &left, &right, depth + 1);
         }
-
-        let left_anonymous = left_flags.intersects(ObjectFlags::ANONYMOUS);
-        let right_anonymous = right_flags.intersects(ObjectFlags::ANONYMOUS);
-        if !left_anonymous || !right_anonymous {
-            if left_anonymous || right_anonymous {
-                return false;
-            }
-            return same_symbol_reference(c, left.symbol(), right.symbol());
-        }
-        self.compare_anonymous_object(c, left, right, depth + 1)
+        same_symbol_reference(c, left.symbol(), right.symbol())
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareMappedType
-    pub fn compare_mapped_type(
+    // Go: typeparser/pipeable_signature_shape.go compareMappedType
+    fn compare_mapped_type(
         &mut self,
         c: &mut Checker,
         left: TypeId,
         right: TypeId,
         depth: i32,
     ) -> bool {
-        let left_binder = c.get_type_parameter_from_mapped_type(left);
-        let right_binder = c.get_type_parameter_from_mapped_type(right);
-        if left_binder.is_nil()
-            || right_binder.is_nil()
-            || c.get_mapped_type_modifiers(left) != c.get_mapped_type_modifiers(right)
-        {
+        let left_parameter = c.get_type_parameter_from_mapped_type(left);
+        let right_parameter = c.get_type_parameter_from_mapped_type(right);
+        if c.get_mapped_type_modifiers(left) != c.get_mapped_type_modifiers(right) {
             return false;
         }
-        self.register_binders(&[left_binder], true);
-        self.register_binders(&[right_binder], false);
-        if !self.compare_type(c, left_binder, right_binder, depth + 1) {
+        bind(&mut self.left, &[left_parameter]);
+        bind(&mut self.right, &[right_parameter]);
+        if !self.compare_type(c, left_parameter, right_parameter, depth + 1) {
             return false;
         }
-        let left_constraint = c.get_constraint_type_from_mapped_type(left);
-        let right_constraint = c.get_constraint_type_from_mapped_type(right);
-        if !self.compare_type(c, left_constraint, right_constraint, depth + 1) {
-            return false;
-        }
-        let left_name = c.get_name_type_from_mapped_type(left);
-        let right_name = c.get_name_type_from_mapped_type(right);
-        if !self.compare_optional_type_at(c, left_name, right_name, depth + 1) {
-            return false;
-        }
-        let left_template = c.get_template_type_from_mapped_type(left);
-        let right_template = c.get_template_type_from_mapped_type(right);
-        self.compare_type(c, left_template, right_template, depth + 1)
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareAnonymousObject
-    pub fn compare_anonymous_object(
-        &mut self,
-        c: &mut Checker,
-        left: TypeId,
-        right: TypeId,
-        depth: i32,
-    ) -> bool {
-        let left_properties = c.get_properties_of_type_exported(left);
-        let right_properties = c.get_properties_of_type_exported(right);
-        if left_properties.len() != right_properties.len() {
-            return false;
-        }
-        let mut right_by_name: FxHashMap<Name, SymbolId> = FxHashMap::default();
-        for &property in &right_properties {
-            if property.is_nil() {
-                return false;
-            }
-            let name = property.name();
-            if right_by_name.get(&name).is_some_and(|s| s.is_some()) {
-                return false;
-            }
-            right_by_name.insert(name, property);
-        }
-        for &left_property in &left_properties {
-            if left_property.is_nil() {
-                return false;
-            }
-            let right_property = right_by_name
-                .get(&left_property.name())
-                .copied()
-                .unwrap_or(SymbolId::NIL);
-            if right_property.is_nil()
-                || symbol_is_optional(left_property) != symbol_is_optional(right_property)
-                || c.is_readonly_symbol(left_property) != c.is_readonly_symbol(right_property)
-            {
-                return false;
-            }
-            let left_type = c.get_type_of_symbol_exported(left_property);
-            let right_type = c.get_type_of_symbol_exported(right_property);
-            if !self.compare_type(c, left_type, right_type, depth + 1) {
-                return false;
-            }
-        }
-
-        let left_indexes = c.get_index_infos_of_type_exported(left);
-        let right_indexes = c.get_index_infos_of_type_exported(right);
-        if left_indexes.len() != right_indexes.len() {
-            return false;
-        }
-        for (left_index, right_index) in left_indexes.into_iter().zip(right_indexes) {
-            if left_index.is_readonly() != right_index.is_readonly()
-                || !self.compare_type(c, left_index.key_type(), right_index.key_type(), depth + 1)
-                || !self.compare_type(
-                    c,
-                    left_index.value_type(),
-                    right_index.value_type(),
-                    depth + 1,
-                )
-            {
-                return false;
-            }
-        }
-
-        if !c
-            .get_signatures_of_type_exported(left, SignatureKind::CONSTRUCT)
-            .is_empty()
-            || !c
-                .get_signatures_of_type_exported(right, SignatureKind::CONSTRUCT)
-                .is_empty()
-        {
-            return false;
-        }
-        let left_calls = c.get_signatures_of_type_exported(left, SignatureKind::CALL);
-        let right_calls = c.get_signatures_of_type_exported(right, SignatureKind::CALL);
-        if left_calls.len() != right_calls.len() {
-            return false;
-        }
-        for i in 0..left_calls.len() {
-            if left_calls[i].target().is_some()
-                || right_calls[i].target().is_some()
-                || !self.compare_signature(c, left_calls[i], right_calls[i], depth + 1)
-            {
+        for (part, depth) in [
+            (
+                Checker::get_constraint_type_from_mapped_type as fn(&mut Checker, TypeId) -> TypeId,
+                depth,
+            ),
+            (Checker::get_name_type_from_mapped_type, depth + 1),
+            (Checker::get_template_type_from_mapped_type, depth),
+        ] {
+            let (left, right) = (part(c, left), part(c, right));
+            if !self.compare_optional(c, left, right, depth) {
                 return false;
             }
         }
         true
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareSignature
-    pub fn compare_signature(
+    // Go: typeparser/pipeable_signature_shape.go compareAnonymousObject
+    fn compare_anonymous_object(
+        &mut self,
+        c: &mut Checker,
+        left: TypeId,
+        right: TypeId,
+        depth: i32,
+    ) -> bool {
+        let left_properties = c.get_properties_of_type(left);
+        let right_properties = c.get_properties_of_type(right);
+        if left_properties.len() != right_properties.len() {
+            return false;
+        }
+        for (i, property) in left_properties.into_iter().enumerate() {
+            // The same property is mostly at the same place.
+            let mut others = right_properties[i..].iter().chain(&right_properties[..i]);
+            let Some(&other) = others.find(|other| other.name() == property.name()) else {
+                return false;
+            };
+            if c.is_readonly_symbol(property) != c.is_readonly_symbol(other)
+                || !self.compare_parameter(c, property, other, depth)
+            {
+                return false;
+            }
+        }
+        let left_infos = c.get_index_infos_of_type(left);
+        let right_infos = c.get_index_infos_of_type(right);
+        if left_infos.len() != right_infos.len() {
+            return false;
+        }
+        for (left, right) in left_infos.into_iter().zip(right_infos) {
+            if left.is_readonly() != right.is_readonly()
+                || !self.compare_type(c, left.key_type(), right.key_type(), depth + 1)
+                || !self.compare_type(c, left.value_type(), right.value_type(), depth + 1)
+            {
+                return false;
+            }
+        }
+        for t in [left, right] {
+            let constructors = c.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
+            if !constructors.is_empty() {
+                return false;
+            }
+        }
+        let left_calls = c.get_signatures_of_type(left, SignatureKind::CALL);
+        let right_calls = c.get_signatures_of_type(right, SignatureKind::CALL);
+        left_calls.len() == right_calls.len()
+            && left_calls.into_iter().zip(right_calls).all(|(left, right)| {
+                left.target().is_nil()
+                    && right.target().is_nil()
+                    && self.compare_signature(c, left, right, depth + 1)
+            })
+    }
+
+    // Go: typeparser/pipeable_signature_shape.go compareSignature
+    fn compare_signature(
         &mut self,
         c: &mut Checker,
         left: SignatureId,
         right: SignatureId,
         depth: i32,
     ) -> bool {
-        if left.is_nil()
-            || right.is_nil()
-            || left.has_rest_parameter() != right.has_rest_parameter()
+        if left.has_rest_parameter() != right.has_rest_parameter()
             || left.min_argument_count() != right.min_argument_count()
-            || (c.get_type_predicate_of_signature_exported(left).is_some()
-                || c.get_type_predicate_of_signature_exported(right).is_some())
+            || c.get_type_predicate_of_signature_exported(left).is_some()
+            || c.get_type_predicate_of_signature_exported(right).is_some()
         {
             return false;
         }
-        self.register_binders(&left.type_parameters(), true);
-        self.register_binders(&right.type_parameters(), false);
-        let left_parameters = left.parameters();
-        let right_parameters = right.parameters();
-        if left_parameters.len() != right_parameters.len() {
-            return false;
-        }
-        let left_this = left.this_parameter();
-        let right_this = right.this_parameter();
-        if left_this.is_nil() != right_this.is_nil() {
-            return false;
-        }
-        if left_this.is_some()
-            && !self.compare_parameter(c, left_this, false, right_this, false, depth + 1)
+        bind(&mut self.left, &left.type_parameters());
+        bind(&mut self.right, &right.type_parameters());
+        let (left_parameters, right_parameters) = (left.parameters(), right.parameters());
+        let (left_this, right_this) = (left.this_parameter(), right.this_parameter());
+        if left_parameters.len() != right_parameters.len()
+            || left_this.is_nil() != right_this.is_nil()
+            || left_this.is_some() && !self.compare_parameter(c, left_this, right_this, depth + 1)
         {
             return false;
         }
-        for i in 0..left_parameters.len() {
-            if !self.compare_parameter(
-                c,
-                left_parameters[i],
-                i == left_parameters.len() - 1 && left.has_rest_parameter(),
-                right_parameters[i],
-                i == right_parameters.len() - 1 && right.has_rest_parameter(),
-                depth + 1,
-            ) {
-                return false;
-            }
-        }
-        let left_return = c.get_return_type_of_signature_exported(left);
-        let right_return = c.get_return_type_of_signature_exported(right);
-        self.compare_type(c, left_return, right_return, depth + 1)
+        let mut parameters = left_parameters.into_iter().zip(right_parameters);
+        parameters.all(|(left, right)| self.compare_parameter(c, left, right, depth + 1))
+            && self.compare_returned(c, left, right, depth + 1)
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareTypeList
-    pub fn compare_type_list(
+    // Go: typeparser/pipeable_signature_shape.go compareTypeList
+    fn compare_types(
         &mut self,
         c: &mut Checker,
         left: &[TypeId],
         right: &[TypeId],
         depth: i32,
     ) -> bool {
-        if left.len() != right.len() {
-            return false;
-        }
-        for i in 0..left.len() {
-            if !self.compare_type(c, left[i], right[i], depth + 1) {
-                return false;
-            }
-        }
-        true
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(&left, &right)| self.compare_type(c, left, right, depth + 1))
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareUnion
-    pub fn compare_union(
+    // Go: typeparser/pipeable_signature_shape.go compareUnionAt
+    /// Finds another member of `right` for each member of `left`. `used` has the
+    /// places of the ones that are found.
+    ///
+    /// PORT: Go compares with a copy of the matcher, and keeps the copy when all
+    /// members match. Here the new type parameters are taken off again.
+    fn compare_union(
         &mut self,
         c: &mut Checker,
         left: &[TypeId],
         right: &[TypeId],
+        used: &mut Vec<usize>,
         depth: i32,
     ) -> bool {
-        if left.len() != right.len() {
-            return false;
-        }
-        self.compare_union_at(c, left, right, &vec![false; right.len()], 0, depth + 1)
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareUnionAt
-    pub fn compare_union_at(
-        &mut self,
-        c: &mut Checker,
-        left: &[TypeId],
-        right: &[TypeId],
-        used: &[bool],
-        index: usize,
-        depth: i32,
-    ) -> bool {
-        if index == left.len() {
+        let Some(&member) = left.get(used.len()) else {
             return true;
-        }
-        for right_index in 0..right.len() {
-            if used[right_index] {
+        };
+        for (i, &other) in right.iter().enumerate() {
+            if used.contains(&i) {
                 continue;
             }
-            self.union_search.set(self.union_search.get() + 1);
-            if self.union_search.get() > PIPEABLE_SHAPE_MAX_UNION_SEARCH {
+            self.union_search += 1;
+            if self.union_search > MAX_UNION_SEARCH {
                 return false;
             }
-            let mut branch = self.clone_matcher();
-            if !branch.compare_type(c, left[index], right[right_index], depth + 1) {
-                continue;
+            let (bound_left, bound_right, pairs) =
+                (self.left.len(), self.right.len(), self.pairs.len());
+            if self.compare_type(c, member, other, depth + 1) {
+                used.push(i);
+                if self.compare_union(c, left, right, used, depth + 1) {
+                    return true;
+                }
+                used.pop();
             }
-            let mut branch_used = used.to_vec();
-            branch_used[right_index] = true;
-            if branch.compare_union_at(c, left, right, &branch_used, index + 1, depth + 1) {
-                self.commit(branch);
-                return true;
-            }
+            self.left.truncate(bound_left);
+            self.right.truncate(bound_right);
+            self.pairs.truncate(pairs);
         }
         false
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.clone
-    // PORT: named `clone_matcher` so it does not shadow `Clone::clone`. Go
-    // copies the struct (sharing `work` and `unionSearch`) and clones the
-    // five maps, which is what the derived `Clone` does.
-    pub fn clone_matcher(&self) -> SignatureTypeMatcher {
-        self.clone()
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.commit
-    pub fn commit(&mut self, branch: SignatureTypeMatcher) {
-        self.left_to_right = branch.left_to_right;
-        self.right_to_left = branch.right_to_left;
-        self.left_binders = branch.left_binders;
-        self.right_binders = branch.right_binders;
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.validateBinders
-    pub fn validate_binders(&mut self, c: &mut Checker) -> bool {
-        if self.left_binders.len() != self.right_binders.len()
-            || self.left_to_right.len() != self.left_binders.len()
-        {
+    // Go: typeparser/pipeable_signature_shape.go validateBinders
+    /// Is each type parameter found, with the same constraint and default?
+    fn compare_type_parameters(&mut self, c: &mut Checker) -> bool {
+        let n = self.pairs.len();
+        if self.left.len() != self.right.len() || self.left.len() != n {
             return false;
         }
-        let pairs: Vec<(TypeId, TypeId)> =
-            self.left_to_right.iter().map(|(&l, &r)| (l, r)).collect();
-        for (left, right) in pairs {
+        for i in 0..n {
+            let (left, right) = self.pairs[i];
             if c.get_type_parameter_modifiers(left) != c.get_type_parameter_modifiers(right) {
                 return false;
             }
-            let left_constraint = c.get_constraint_of_type_parameter_exported(left);
-            let right_constraint = c.get_constraint_of_type_parameter_exported(right);
-            if !self.compare_optional_type(c, left_constraint, right_constraint) {
-                return false;
-            }
-            let left_default = c.get_default_from_type_parameter_exported(left);
-            let right_default = c.get_default_from_type_parameter_exported(right);
-            if !self.compare_optional_type(c, left_default, right_default) {
-                return false;
+            for part in [
+                Checker::get_constraint_of_type_parameter_exported
+                    as fn(&mut Checker, TypeId) -> TypeId,
+                Checker::get_default_from_type_parameter_exported,
+            ] {
+                let (left, right) = (part(c, left), part(c, right));
+                if !self.compare_optional(c, left, right, 0) {
+                    return false;
+                }
             }
         }
         true
     }
 
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareOptionalType
-    pub fn compare_optional_type(&mut self, c: &mut Checker, left: TypeId, right: TypeId) -> bool {
-        self.compare_optional_type_at(c, left, right, 0)
-    }
-
-    // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareOptionalTypeAt
-    pub fn compare_optional_type_at(
+    // Go: typeparser/pipeable_signature_shape.go compareOptionalTypeAt
+    fn compare_optional(
         &mut self,
         c: &mut Checker,
         left: TypeId,
         right: TypeId,
         depth: i32,
     ) -> bool {
-        if left.is_nil() || right.is_nil() {
-            return left == right;
-        }
-        self.compare_type(c, left, right, depth + 1)
+        left.is_nil() && right.is_nil() || self.compare_type(c, left, right, depth + 1)
     }
 }
 
-// Go: typeparser/pipeable_signature_shape.go sameOptionalSymbol
-pub fn same_optional_symbol(c: &mut Checker, left: SymbolId, right: SymbolId) -> bool {
-    if left.is_nil() || right.is_nil() {
-        return left == right;
-    }
-    same_symbol_reference(c, left, right)
+/// The types that a type is written with.
+fn parts_of(t: TypeId) -> Vec<TypeId> {
+    let mut parts = Vec::new();
+    any_type_part(t, &mut |part| {
+        parts.extend(Some(part).filter(|part| part.is_some()));
+        false
+    });
+    parts
 }
 
 // Go: typeparser/pipeable_signature_shape.go noInferBaseType
-pub fn no_infer_base_type(c: &mut Checker, t: TypeId) -> TypeId {
-    if t.is_nil() {
-        return TypeId::NIL;
-    }
+/// The type in `NoInfer<T>`; nil for another type.
+fn no_infer_base_type(c: &mut Checker, t: TypeId) -> TypeId {
     if c.is_no_infer_type(t) {
         return t.as_substitution_type().base_type();
     }
     let alias = t.alias();
-    if alias.is_nil() || alias.type_arguments().len() != 1 || alias.symbol().is_nil() {
-        return TypeId::NIL;
-    }
-    for declaration in alias.symbol().declarations() {
-        if is_no_infer_alias_declaration(c, declaration) {
-            return alias.type_arguments()[0];
+    if let &[argument] = &alias.type_arguments()[..] {
+        for declaration in alias.symbol().declarations() {
+            if is_no_infer_alias(c, declaration) {
+                return argument;
+            }
         }
     }
     TypeId::NIL
 }
 
 // Go: typeparser/pipeable_signature_shape.go isNoInferAliasDeclaration
-// Effect supported NoInfer before it became a TypeScript intrinsic with the
-// standard tuple/indexed-access encoding. Recognize only those two exact
-// declarations so an unrelated alias named NoInfer is not made transparent.
-pub fn is_no_infer_alias_declaration(c: &mut Checker, declaration: Node) -> bool {
-    if declaration.is_nil()
-        || declaration.kind() != SyntaxKind::TypeAliasDeclaration
+/// `type NoInfer<A> = intrinsic`, or the one of Effect:
+/// `type NoInfer<A> = [A][A extends any ? 0 : never]`.
+fn is_no_infer_alias(c: &mut Checker, declaration: Node) -> bool {
+    if declaration.kind() != SyntaxKind::TypeAliasDeclaration
         || declaration.type_parameters().len() != 1
     {
         return false;
     }
     let body = declaration.type_();
-    if body.is_nil() {
-        return false;
-    }
-    if body.kind() == SyntaxKind::IntrinsicKeyword {
-        return true;
-    }
     if body.kind() != SyntaxKind::IndexedAccessType {
-        return false;
+        return body.kind() == SyntaxKind::IntrinsicKeyword;
     }
-    let indexed_object_type = body.object_type();
-    let indexed_index_type = body.index_type();
-    if indexed_object_type.is_nil()
-        || indexed_object_type.kind() != SyntaxKind::TupleType
-        || indexed_object_type.elements().len() != 1
-        || indexed_index_type.is_nil()
-        || indexed_index_type.kind() != SyntaxKind::ConditionalType
+    let (tuple, index) = (body.object_type(), body.index_type());
+    if tuple.kind() != SyntaxKind::TupleType
+        || tuple.elements().len() != 1
+        || index.kind() != SyntaxKind::ConditionalType
     {
         return false;
     }
-    let type_parameter = declaration.type_parameters().get(0);
-    let mut binder = type_parameter.symbol();
-    if binder.is_nil() {
-        binder = c.get_symbol_at_location_exported(type_parameter.name());
+    let type_parameter = declaration.type_parameters().at(0);
+    let mut symbol = type_parameter.symbol();
+    if symbol.is_nil() {
+        symbol = c.get_symbol_at_location_exported(type_parameter.name());
     }
-    binder.is_some()
-        && is_type_parameter_type_node(c, indexed_object_type.elements().at(0), binder)
-        && is_type_parameter_type_node(c, indexed_index_type.check_type(), binder)
-        && indexed_index_type.extends_type().is_some()
-        && indexed_index_type.extends_type().kind() == SyntaxKind::AnyKeyword
-        && is_numeric_literal_type_node(indexed_index_type.true_type(), "0")
-        && indexed_index_type.false_type().is_some()
-        && indexed_index_type.false_type().kind() == SyntaxKind::NeverKeyword
-}
-
-// Go: typeparser/pipeable_signature_shape.go isTypeParameterTypeNode
-pub fn is_type_parameter_type_node(c: &mut Checker, node: Node, binder: SymbolId) -> bool {
-    if node.is_nil() || node.kind() != SyntaxKind::TypeReference {
-        return false;
-    }
-    if !node.type_argument_list().is_nil() {
-        return false;
-    }
-    let symbol = c.get_symbol_at_location_exported(node.type_name());
-    same_symbol_reference(c, symbol, binder)
-}
-
-// Go: typeparser/pipeable_signature_shape.go isNumericLiteralTypeNode
-pub fn is_numeric_literal_type_node(node: Node, value: &str) -> bool {
-    node.is_some()
-        && node.kind() == SyntaxKind::LiteralType
-        && node.literal().is_some()
-        && node.literal().kind() == SyntaxKind::NumericLiteral
-        && node.literal().text() == value
-}
-
-/// Effect shim `checker.GetNonDistributedTypeParameter`
-/// (`shim/checker/compatibility.go`): the existing declaration binder for a
-/// distributed type parameter. It only reads compiler-owned types and never
-/// instantiates or allocates a replacement type.
-fn get_non_distributed_type_parameter(c: &Checker, t: TypeId) -> TypeId {
-    if t.is_nil() {
-        return TypeId::NIL;
-    }
-    c.get_non_distributed_type_parameter(t)
+    let is_zero = |node: Node| {
+        node.kind() == SyntaxKind::LiteralType
+            && node.literal().kind() == SyntaxKind::NumericLiteral
+            && node.literal().text() == "0"
+    };
+    [tuple.elements().at(0), index.check_type()]
+        .into_iter()
+        .all(|node| {
+            node.kind() == SyntaxKind::TypeReference && node.type_argument_list().is_nil() && {
+                let named = c.get_symbol_at_location_exported(node.type_name());
+                same_symbol_reference(c, named, symbol)
+            }
+        })
+        && index.extends_type().kind() == SyntaxKind::AnyKeyword
+        && is_zero(index.true_type())
+        && index.false_type().kind() == SyntaxKind::NeverKeyword
 }

@@ -145,8 +145,8 @@ fn contains_dependency(tp: &TypeParser<'_>, used: &ApiStabilityUsed, name: &str)
 /// The type parser's published snapshot key of `t` (Go
 /// `apiStabilitySharedTypeEntry`, api_stability_surface_test.go:1186).
 fn shared_type_published(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
-    let key = StabilityKey::new(Topic::ExpandedType, t, 0);
-    tp.links().api_stability.table.contains_key(&key)
+    let key = LinkKey::new(Topic::ExpandedType, t, 0);
+    tp.links().table.contains_key(&key)
 }
 
 /// The entries of a session about one of `topics`.
@@ -171,15 +171,15 @@ fn safe_verdicts(session: &ApiStabilitySession) -> usize {
 // Go: typeparser/api_stability.go TypeParser.ApiStabilityUsedBySymbol, ApiStabilityUsedByType, ApiStabilityUsedBySignature
 /// What a symbol exposes, from a session of its own.
 fn used_by_symbol(tp: &mut TypeParser<'_>, symbol: SymbolId) -> ApiStabilityUsed {
-    ApiStabilitySession::default().used_by(tp, StabilityKey::new(Topic::Symbol, symbol, 0))
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::Symbol, symbol, 0))
 }
 
 fn used_by_type(tp: &mut TypeParser<'_>, t: TypeId) -> ApiStabilityUsed {
-    ApiStabilitySession::default().used_by(tp, StabilityKey::new(Topic::ExpandedType, t, 0))
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::ExpandedType, t, 0))
 }
 
 fn used_by_signature(tp: &mut TypeParser<'_>, signature: SignatureId) -> ApiStabilityUsed {
-    ApiStabilitySession::default().used_by(tp, StabilityKey::new(Topic::Signature, signature, 0))
+    ApiStabilitySession::default().used_by(tp, LinkKey::new(Topic::Signature, signature, 0))
 }
 
 // Go: typeparser/api_stability_safety_test.go:264 TestApiStabilitySafetyMaterializedReferenceSkipsGuard
@@ -309,7 +309,7 @@ fn test_api_stability_safety_settle_skips_blocked_recollection_after_exhaustion(
                     let mut analysis = ApiStabilitySession::default();
                     let symbol = export(tp, files[0], "Box");
                     let declaration = tp.checker.get_declared_type_of_symbol_exported(symbol);
-                    let key = StabilityKey::new(Topic::ExpandedType, declaration, 0);
+                    let key = LinkKey::new(Topic::ExpandedType, declaration, 0);
                     let mut surface = ApiStabilitySurface::default();
                     surface.blocked = true;
                     analysis.store(key, surface);
@@ -357,8 +357,8 @@ fn test_api_stability_safety_type_name_lookup_cache_is_identity_safe() {
                 assert_eq!(
                     analysis
                         .table
-                        .get(&StabilityKey::new(Topic::SymbolOfName, type_name, 0)),
-                    Some(&StabilityKey::new(Topic::SymbolOfName, first, 0).id),
+                        .get(&LinkKey::new(Topic::SymbolOfName, type_name, 0)),
+                    Some(&LinkKey::new(Topic::SymbolOfName, first, 0).id),
                     "successful lookup was not cached by AST identity"
                 );
                 assert!(
@@ -451,10 +451,11 @@ fn test_api_stability_signature_declared_cache_keeps_overloads_distinct() {
                 for signature in signatures {
                     let raw = raw_signature(signature);
                     assert!(
-                        tp.links()
-                            .api_stability
-                            .table
-                            .contains_key(&StabilityKey::new(Topic::TagOfSignature, raw, 0)),
+                        tp.links().api_stability.table.contains_key(&LinkKey::new(
+                            Topic::TagOfSignature,
+                            raw,
+                            0
+                        )),
                         "both overload declarations should be cached separately"
                     );
                 }
@@ -476,13 +477,13 @@ fn test_api_stability_signature_surface_retains_substitution() {
                 let instantiated = call_signatures(tp, f)[0];
 
                 let mut session = ApiStabilitySession::default();
-                let computed = session.used_by(tp, StabilityKey::new(Topic::Signature, instantiated, 0));
+                let computed = session.used_by(tp, LinkKey::new(Topic::Signature, instantiated, 0));
                 assert!(
                     contains_dependency(tp, &computed, "E"),
                     "instantiated signature should expose E, got {:?}",
                     dependency_names(tp, &computed)
                 );
-                let key = StabilityKey::new(Topic::Signature, instantiated, 0);
+                let key = LinkKey::new(Topic::Signature, instantiated, 0);
                 assert!(
                     session
                         .stored(key)
@@ -490,15 +491,14 @@ fn test_api_stability_signature_surface_retains_substitution() {
                     "completed signature surface should be memoized in the session"
                 );
                 let work = session.work;
-                let repeat = session.used_by(tp, StabilityKey::new(Topic::Signature, instantiated, 0));
+                let repeat = session.used_by(tp, LinkKey::new(Topic::Signature, instantiated, 0));
                 assert!(
                     contains_dependency(tp, &repeat, "E"),
                     "repeated session query lost E, got {:?}",
                     dependency_names(tp, &repeat)
                 );
                 assert_eq!(
-                    session.work,
-                    work,
+                    session.work, work,
                     "repeated session query recomputed the memoized signature surface"
                 );
 
@@ -585,7 +585,8 @@ fn test_api_stability_incomplete_is_not_stable() {
                 );
 
                 prime(tp, files);
-                let warm = used_by_symbol(&mut TypeParser::new(tp.program, &mut *tp.checker), symbol);
+                let warm =
+                    used_by_symbol(&mut TypeParser::new(tp.program, &mut *tp.checker), symbol);
                 assert!(
                     !warm.incomplete && contains_dependency(tp, &warm, "E"),
                     "the materialized retry should settle complete with E, got {:?} (incomplete={})",
@@ -709,7 +710,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
                 // The unstable overload is the declared own tag and is
                 // excluded; the experimental overload is another declaration
                 // and contributes as a child.
-                let mixed_used = session.used_by(tp, StabilityKey::new(Topic::Symbol, mixed, 0));
+                let mixed_used = session.used_by(tp, LinkKey::new(Topic::Symbol, mixed, 0));
                 assert!(
                     !mixed_used.incomplete && mixed_used.minimum == ApiStabilityLevel::Experimental,
                     "mixed surface = {:?}/{:?}, want experimental from the other overload",
@@ -738,7 +739,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
                 // Each overload's own tag is excluded from its own signature
                 // surface; the stable parameter/return types expose nothing.
                 for (index, signature) in signatures.into_iter().enumerate() {
-                    let used = session.used_by(tp, StabilityKey::new(Topic::Signature, signature, 0));
+                    let used = session.used_by(tp, LinkKey::new(Topic::Signature, signature, 0));
                     assert!(
                         !used.incomplete
                             && used.minimum == ApiStabilityLevel::Stable
@@ -757,7 +758,7 @@ fn test_api_stability_overload_tags_stay_distinct() {
                     ApiStabilityLevel::Experimental,
                     "other declared, want experimental"
                 );
-                let other_used = session.used_by(tp, StabilityKey::new(Topic::Symbol, other, 0));
+                let other_used = session.used_by(tp, LinkKey::new(Topic::Symbol, other, 0));
                 assert!(
                     !other_used.incomplete
                         && other_used.minimum == ApiStabilityLevel::Stable

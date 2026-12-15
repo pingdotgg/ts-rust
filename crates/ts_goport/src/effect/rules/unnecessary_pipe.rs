@@ -17,6 +17,6 @@ pub static UNNECESSARY_PIPE: Rule = Rule {
 
 /// The `x` of `pipe(x)` or `x.pipe()`. Nil for another node.
 pub fn subject_of_empty_pipe(tp: &mut TypeParser<'_>, node: Node) -> Node {
-    let pipe = tp.parse_pipe_call(node).filter(|pipe| pipe.args.is_empty());
-    pipe.map_or(Node::NIL, |pipe| pipe.subject)
+    let pipe = tp.parse_pipe_call(node).filter(|pipe| pipe.args().is_empty());
+    pipe.map_or(Node::NIL, |pipe| pipe.subject())
 }

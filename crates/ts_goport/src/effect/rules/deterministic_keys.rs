@@ -33,14 +33,14 @@ pub fn deterministic_key(
     if literal.is_nil() {
         return None;
     }
-    let (package_name, ok) = tp.package_json_for_source_file(sf)?.fields.name.get_value();
+    let package_name = tp.package_name_of(sf);
     let directory = get_package_json_directory(sf);
-    if !ok || package_name.is_empty() || directory.is_empty() {
+    if package_name.is_empty() || directory.is_empty() {
         return None;
     }
     let expected = keybuilder::create_string(
         source_file_file_name(sf),
-        &package_name,
+        package_name,
         &directory,
         &get_text_of_node(class.name()),
         target,

@@ -6,8 +6,8 @@
 //! type syntax, and `api_stability_safety.rs` the safety scan.
 //!
 //! PORT: Go has a struct for each kind of key and result, and a map for each
-//! of them. Here a [`StabilityTable`] maps every [`StabilityKey`] (what is
-//! asked) to one number, a tag is a number in `ApiStabilityLinks::tags`, and a
+//! of them. Here a [`LinkTable`] maps every [`LinkKey`] (what is
+//! asked) to one number, a tag is a number in `EffectLinks::tags`, and a
 //! surface is a range of these numbers. All of it is plain data.
 //!
 //! PORT: Go map iteration order is random. The port visits surfaces and tags
@@ -48,88 +48,6 @@ pub struct ApiStabilityUsed {
     pub minimum: ApiStabilityLevel,
     pub dependencies: Vec<ApiStabilityDependency>,
     pub incomplete: bool,
-}
-
-/// What an entry of a [`StabilityTable`] is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Topic {
-    // The declared tag of a symbol, a raw signature or a declaration.
-    TagOfSymbol,
-    TagOfSignature,
-    TagOfDeclaration,
-    // A surface. A type that is only mentioned has a smaller surface than a
-    // type that the export shows itself (Go `apiStabilityInspection`).
-    Symbol,
-    Type,
-    ExpandedType,
-    Members,
-    ExpandedMembers,
-    Signature,
-    // What is looked at now, against cycles.
-    Alias,
-    Conditional,
-    Declaration,
-    Visit,
-    Argument,
-    ArgumentNode,
-    Application,
-    Structure,
-    // One step of a substitution frame.
-    ByOwner,
-    ByMapper,
-    ByArgument,
-    BySignature,
-    // The checker can answer this without unbounded work.
-    SafeSymbolType,
-    SafeSignatures,
-    SafeAnnotation,
-    SafeDeclaredType,
-    SafeReturnType,
-    SafeBaseTypes,
-    SafeMembers,
-    // The checker was asked for this, which can resolve more types.
-    ReadDeclaredType,
-    ReadSignatures,
-    ReadMembers,
-    ReadAnnotation,
-    // Facts of a session.
-    SymbolOfName,
-    OptionalTagged,
-    Arguments,
-    HasBoundTypes,
-    BoundType,
-    // The name of a source file as a module of its package.
-    ModuleName,
-}
-
-/// A symbol, type, signature or node, and the substitution frame (or the
-/// signature) in which it is looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct StabilityKey {
-    pub topic: Topic,
-    pub id: u32,
-    pub within: u32,
-}
-
-pub type StabilityTable = FxHashMap<StabilityKey, u32>;
-
-impl StabilityKey {
-    pub fn new(topic: Topic, id: impl Word, within: impl Word) -> Self {
-        StabilityKey {
-            topic,
-            id: id.to_bits(),
-            within: within.to_bits(),
-        }
-    }
-}
-
-/// What the checker keeps: the declared tags, and the surface of each type and
-/// signature that a session finished without a substitution. A later export or
-/// file uses it. The tags have the numbers from 1; 0 is no tag.
-#[derive(Default)]
-pub struct ApiStabilityLinks {
-    pub table: StabilityTable,
-    pub tags: Vec<ApiStabilityDependency>,
 }
 
 /// Go `node.Flags&ast.NodeFlagsPossiblyContainsStabilityTag != 0`.
@@ -216,7 +134,7 @@ pub fn internal_tag_of_declaration(declaration: Node) -> bool {
 impl TypeParser<'_> {
     /// The tag with the number `tag`; the default for 0.
     pub(super) fn tag(&mut self, tag: u32) -> ApiStabilityDependency {
-        let tags = &self.links().api_stability.tags;
+        let tags = &self.links().tags;
         tags.get(tag.wrapping_sub(1) as usize)
             .copied()
             .unwrap_or_default()
@@ -224,11 +142,11 @@ impl TypeParser<'_> {
 
     /// The number of the declared tag of `key`.
     // Go: typeparser/api_stability.go TypeParser.DeclaredApiStabilityOfSymbol, DeclaredApiStabilityOfSignature, DeclaredApiStabilityOfDeclaration
-    pub(super) fn declared_tag(&mut self, key: StabilityKey) -> u32 {
+    pub(super) fn declared_tag(&mut self, key: LinkKey) -> u32 {
         if key.id == 0 {
             return 0;
         }
-        if let Some(&tag) = self.links().api_stability.table.get(&key) {
+        if let Some(&tag) = self.links().table.get(&key) {
             return tag;
         }
         let mut found = ApiStabilityDependency::default();
@@ -240,7 +158,7 @@ impl TypeParser<'_> {
             Topic::TagOfSignature => {
                 let signature = SignatureId::from_bits(key.id);
                 let declaration =
-                    StabilityKey::new(Topic::TagOfDeclaration, signature.declaration(), 0);
+                    LinkKey::new(Topic::TagOfDeclaration, signature.declaration(), 0);
                 let tag = self.declared_tag(declaration);
                 found = self.tag(tag);
                 found.signature = signature;
@@ -253,7 +171,7 @@ impl TypeParser<'_> {
                 }
             }
         }
-        let links = &mut self.links().api_stability;
+        let links = self.links();
         let mut tag = 0;
         if found.declaration.is_some() {
             links.tags.push(found);
@@ -264,7 +182,7 @@ impl TypeParser<'_> {
     }
 
     pub fn declared_api_stability_of_symbol(&mut self, symbol: SymbolId) -> ApiStabilityDependency {
-        let tag = self.declared_tag(StabilityKey::new(Topic::TagOfSymbol, symbol, 0));
+        let tag = self.declared_tag(LinkKey::new(Topic::TagOfSymbol, symbol, 0));
         self.tag(tag)
     }
 
@@ -273,7 +191,7 @@ impl TypeParser<'_> {
         signature: SignatureId,
     ) -> ApiStabilityDependency {
         let raw = raw_signature(signature);
-        let tag = self.declared_tag(StabilityKey::new(Topic::TagOfSignature, raw, 0));
+        let tag = self.declared_tag(LinkKey::new(Topic::TagOfSignature, raw, 0));
         self.tag(tag)
     }
 }

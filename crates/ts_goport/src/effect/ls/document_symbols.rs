@@ -267,15 +267,15 @@ fn collect_flow_document_symbols(
         }
 
         let mut children = Vec::with_capacity(flow.transformations().len() + 1);
-        if flow.subject().node.is_some() {
-            let detail = type_to_detail(tp, flow.subject().out_type, flow.subject().node);
+        if flow.subject_node().is_some() {
+            let detail = type_to_detail(tp, flow.subject_type(), flow.subject_node());
             children.push(new_named_document_symbol(
                 sf,
                 lang_service,
-                flow.subject().node,
-                debug_flow_node_text(sf, flow.subject().node),
+                flow.subject_node(),
+                debug_flow_node_text(sf, flow.subject_node()),
                 detail,
-                layer_symbol_kind(flow.subject().node),
+                layer_symbol_kind(flow.subject_node()),
             ));
         }
         for (j, transformation) in flow.transformations().into_iter().enumerate() {

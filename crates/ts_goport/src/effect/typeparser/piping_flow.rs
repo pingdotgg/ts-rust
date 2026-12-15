@@ -1,30 +1,33 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/piping_flow.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/piping_flow.go` at
+//! `@effect/tsgo@0.51.1` (`47cb1ed7`): the flows of a file, that is, a value
+//! and the functions that are applied to it one after the other, by `pipe` or
+//! by calls.
 //!
-//! PORT: a flow, a step and the results of the parse functions are plain data
-//! in the heap of the checker (Go: pointers and slices). A copy is a handle.
+//! PORT: a flow, a step and a parsed call are objects in the heap of the
+//! checker (Go: pointers and slices). A copy is a handle.
 
 use crate::checker::type_objects::scalar_enum;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 use goport_cell::heap_struct;
+use goport_cell::list::Word;
 
-/// Go `TransformationKind` (a Go `string` type).
-/// TransformationKind represents how a transformation was expressed in source code.
+/// Go `TransformationKind`: how a step is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TransformationKind {
-    /// Go `TransformationKindPipe` ("pipe").
+    /// `pipe(subject, step)`
     Pipe,
-    /// Go `TransformationKindPipeable` ("pipeable").
+    /// `subject.pipe(step)`
     Pipeable,
-    /// Go `TransformationKindDataFirst` ("dataFirst").
+    /// `step(subject, args)`
     DataFirst,
-    /// Go `TransformationKindDataLast` ("dataLast").
+    /// `step(args, subject)`
     DataLast,
-    /// Go `TransformationKindCall` ("call").
+    /// `step(args)(subject)` or `step(subject)`
     Call,
-    /// Go `TransformationKindEffectFn` ("effectFn").
+    /// `Effect.fn(subject, step)`
     EffectFn,
-    /// Go `TransformationKindEffectFnUntraced` ("effectFnUntraced").
+    /// `Effect.fnUntraced(subject, step)`
     EffectFnUntraced,
 }
 
@@ -41,78 +44,53 @@ scalar_enum!(
     ]
 );
 
-impl TransformationKind {
-    /// The Go string value of the kind.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TransformationKind::Pipe => "pipe",
-            TransformationKind::Pipeable => "pipeable",
-            TransformationKind::DataFirst => "dataFirst",
-            TransformationKind::DataLast => "dataLast",
-            TransformationKind::Call => "call",
-            TransformationKind::EffectFn => "effectFn",
-            TransformationKind::EffectFnUntraced => "effectFnUntraced",
-        }
-    }
-}
-
 heap_struct! {
-    /// Go `*PipingFlowTransformation`: a single transformation step in a piping flow.
+    /// Go `PipingFlowTransformation`: one step of a flow.
     pub struct Step: (32) {
-        /// The function being applied (e.g., Effect.map)
+        /// The function that is applied, such as `Effect.map`.
         callee, set_callee: Node = 0;
-        /// Explicit type arguments to the transformation call, if any
+        /// The type arguments that the call has.
         type_arguments, set_type_arguments: NodeList = 4;
-        /// Arguments to the transformation, empty for constants and single-arg calls
+        /// The arguments, empty for a constant or a call with one argument.
         args, set_args: List<Node> = 8;
-        /// The resulting type after this transformation (may be nil)
+        /// The type after this step (may be nil).
         out_type, set_out_type: TypeId = 12;
-        /// The step after this one, while the flow is built from its end
+        /// The step after this one, while the flow is built from its end.
         next, set_next: Step = 16;
-        /// How the transformation was expressed
         kind, set_kind: TransformationKind = 20;
-        /// The flow of the step and its place there, for a step of `piping_flows`
         flow, set_flow: PipingFlow = 24;
+        /// The place in the flow.
         index, set_index: u32 = 28;
     }
 
-    /// Go `*PipingFlow` and `*PartialPipingFlow` (which it embeds).
-    /// PipingFlow represents a complete piping flow rooted at a source expression.
-    /// A partial flow, such as a prefix of a pipe call, has no `node`.
+    /// Go `PipingFlow`: a value and the steps that are applied to it.
     pub struct PipingFlow: (20) {
-        /// The outermost expression encompassing the entire flow
+        /// The outermost expression of the flow.
         node, set_node: Node = 0;
-        /// The starting expression
         subject_node, set_subject_node: Node = 4;
-        /// The type of the starting expression (may be nil)
+        /// May be nil.
         subject_type, set_subject_type: TypeId = 8;
-        /// Ordered list of transformations
         transformations, set_transformations: List<Step> = 12;
-        /// The first step, while the flow is built from its end
+        /// The first step, while the flow is built from its end.
         first, set_first: Step = 16;
     }
+
+    /// Go `ParsedPipeCallResult`, `ParsedDataFirstOrLastCall` and
+    /// `ParsedSingleArgCallResult`: a call that applies functions to a value.
+    pub struct Applied: (28) {
+        node, set_node: Node = 0;
+        subject, set_subject: Node = 4;
+        kind, set_kind: TransformationKind = 8;
+        /// The function. Nil for a pipe: there each argument is one.
+        callee, set_callee: Node = 12;
+        /// The other arguments, or the steps of a pipe.
+        args, set_args: List<Node> = 16;
+        /// The type after each step of a pipe. Can be too short.
+        out_types, set_out_types: List<TypeId> = 20;
+        /// The call that can have type arguments.
+        source, set_source: Node = 24;
+    }
 }
-
-/// Go `PipingFlowSubject`.
-/// PipingFlowSubject is the starting expression of a piping flow.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PipingFlowSubject {
-    /// The expression node
-    pub node: Node,
-    /// The type of the subject expression (may be nil)
-    pub out_type: TypeId,
-}
-
-/// Go `func(*PipingFlowSubject) bool` predicate.
-// PORT: Go predicates close over the type parser; Rust closures cannot all
-// hold `&mut TypeParser`, so the flow passes it in (as the main contract does
-// with `&mut Checker` for `func(*Type) bool`).
-pub type PipingFlowSubjectPredicate<'a> =
-    dyn FnMut(&mut TypeParser<'_>, &PipingFlowSubject) -> bool + 'a;
-
-/// Go `func(*Step) bool` predicate.
-pub type StepPredicate<'a> =
-    dyn FnMut(&mut TypeParser<'_>, Step) -> bool + 'a;
 
 impl Step {
     /// The `Effect` of `Effect.map`.
@@ -121,10 +99,13 @@ impl Step {
         module_of(self.callee())
     }
 
-    /// The type of the value that goes into the step.
+    /// The type before this step.
     #[must_use]
     pub fn input_type(self) -> TypeId {
-        self.flow().transformation_input_type(self.index() as usize)
+        if self.index() == 0 {
+            return self.flow().subject_type();
+        }
+        self.flow().transformations()[self.index() as usize - 1].out_type()
     }
 
     #[must_use]
@@ -133,7 +114,7 @@ impl Step {
     }
 }
 
-/// The `Effect` of the callee `Effect.map`. Nil for another form of callee.
+/// The `Effect` of `Effect.map`. Nil for a name.
 #[must_use]
 pub fn module_of(callee: Node) -> Node {
     if callee.kind() == SyntaxKind::PropertyAccessExpression {
@@ -143,7 +124,7 @@ pub fn module_of(callee: Node) -> Node {
     }
 }
 
-/// The `map` of the callee `Effect.map`. Nil for another form of callee.
+/// The `map` of `Effect.map`. Nil for a name.
 #[must_use]
 pub fn method_of(callee: Node) -> Node {
     if callee.kind() == SyntaxKind::PropertyAccessExpression {
@@ -154,441 +135,192 @@ pub fn method_of(callee: Node) -> Node {
 }
 
 impl PipingFlow {
-    /// Go `flow.Subject`.
-    #[must_use]
-    pub fn subject(self) -> PipingFlowSubject {
-        PipingFlowSubject {
-            node: self.subject_node(),
-            out_type: self.subject_type(),
-        }
-    }
-
-    /// Gives the flow its steps.
-    fn set_steps(self, heap: &Bump, steps: &[Step]) {
-        for (index, step) in steps.iter().enumerate() {
-            step.set_flow(self);
-            step.set_index(index as u32);
-        }
-        self.set_transformations(List::new(heap, steps));
-    }
-
-    /// A flow with this subject and no steps.
-    fn of_subject(heap: &Bump, node: Node, subject_type: TypeId) -> Self {
+    fn new(heap: &Bump, node: Node) -> Self {
         let flow = Self::alloc(heap);
         flow.set_node(node);
-        flow.set_subject_node(node);
-        flow.set_subject_type(subject_type);
         flow
     }
 
-    // Go: typeparser/piping_flow.go PipingFlow.MatchesPrefix
-    /// MatchesPrefix checks the subject and leading transformations, allowing extra
-    /// steps afterward. With no transformation predicates it checks only the subject.
-    pub fn matches_prefix(
-        self,
-        tp: &mut TypeParser<'_>,
-        subject: &mut PipingFlowSubjectPredicate<'_>,
-        transformations: &mut [&mut StepPredicate<'_>],
-    ) -> bool {
-        subject(&mut *tp, &self.subject()) && self.steps_match(tp, 0, transformations)
-    }
-
-    // Go: typeparser/piping_flow.go PipingFlow.MatchesExactly
-    /// MatchesExactly checks the subject and all transformations. The number of
-    /// transformations must equal the number of transformation predicates.
-    pub fn matches_exactly(
-        self,
-        tp: &mut TypeParser<'_>,
-        subject: &mut PipingFlowSubjectPredicate<'_>,
-        transformations: &mut [&mut StepPredicate<'_>],
-    ) -> bool {
-        self.transformations().len() == transformations.len()
-            && self.matches_prefix(tp, subject, transformations)
-    }
-
-    /// The steps from `start` on match these predicates.
-    fn steps_match(
-        self,
-        tp: &mut TypeParser<'_>,
-        start: usize,
-        predicates: &mut [&mut StepPredicate<'_>],
-    ) -> bool {
+    /// Adds a step at the end.
+    fn add(self, heap: &Bump, step: Step) {
         let steps = self.transformations();
-        start + predicates.len() <= steps.len()
-            && predicates
-                .iter_mut()
-                .enumerate()
-                .all(|(i, predicate)| predicate(&mut *tp, steps[start + i]))
-    }
-
-    // Go: typeparser/piping_flow.go PipingFlow.FindTransformationSequences
-    /// FindTransformationSequences returns the start of all consecutive matches in
-    /// source order, including overlaps. Predicates must not depend on earlier
-    /// predicate calls.
-    // PORT: Go gives the matched steps with each start.
-    pub fn find_transformation_sequences(
-        self,
-        tp: &mut TypeParser<'_>,
-        predicates: &mut [&mut StepPredicate<'_>],
-    ) -> List<u32> {
-        let mut starts = List::NIL;
-        for start in 0..self.transformations().len() {
-            if self.steps_match(tp, start, predicates) {
-                starts = starts.push(&tp.checker.heap, start as u32);
-            }
-        }
-        starts
-    }
-
-    // Go: typeparser/piping_flow.go PipingFlow.CopyPrefix
-    /// CopyPrefix returns a copy containing the first transformationCount
-    /// transformations.
-    #[must_use]
-    pub fn copy_prefix(self, heap: &Bump, transformation_count: usize) -> PipingFlow {
-        let flow = Self::of_subject(heap, Node::NIL, self.subject_type());
-        flow.set_subject_node(self.subject_node());
-        let steps = &self.transformations()[..transformation_count];
-        flow.set_transformations(List::new(heap, steps));
-        flow
-    }
-
-// Go: typeparser/piping_flow.go PipingFlow.TransformationInputType
-    /// TransformationInputType returns the type immediately before the indexed step.
-    /// Missing types and indices outside the flow return nil.
-    #[must_use]
-    pub fn transformation_input_type(self, index: usize) -> TypeId {
-        if index == 0 {
-            return self.subject_type();
-        }
-        let steps = self.transformations();
-        if index >= steps.len() {
-            return TypeId::NIL;
-        }
-        steps[index - 1].out_type()
+        step.set_flow(self);
+        step.set_index(steps.len() as u32);
+        self.set_transformations(steps.push(heap, step));
     }
 
     // Go: typeparser/piping_flow.go PipingFlow.TransformationInputNode
-    /// TransformationInputNode returns the standalone source expression that feeds
-    /// the transformation at index, when that expression is represented directly
-    /// in the syntax tree.
+    /// The expression that a step is applied to, as the source has it. Nil
+    /// when it is the step before in a pipe.
     #[must_use]
     pub fn transformation_input_node(self, index: usize) -> Node {
-        let transformation = self.transformations()[index];
-        let mut call = step_call(transformation);
-        if transformation.kind() == TransformationKind::Call {
-            // Curried factories decompose into a factory call and a trailing
-            // application; the input feeds the outermost applied call.
+        let step = self.transformations()[index];
+        let mut call = step_call(step);
+        if step.kind() == TransformationKind::Call {
             call = applied_call_of(call);
         }
-        if call.is_some() && !call.argument_list().is_nil() {
-            let arguments = call.arguments();
-            match transformation.kind() {
-                TransformationKind::Call => {
-                    if arguments.len() == 1 {
-                        return arguments.at(0);
-                    }
-                }
-                TransformationKind::DataFirst => {
-                    if !arguments.is_empty() {
-                        return arguments.at(0);
-                    }
-                }
-                TransformationKind::DataLast => {
-                    if !arguments.is_empty() {
-                        return arguments.at(arguments.len() - 1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if index == 0 {
+        let arguments = call.arguments();
+        let input = match step.kind() {
+            TransformationKind::Call if arguments.len() == 1 => arguments.at(0),
+            TransformationKind::DataFirst => arguments.at(0),
+            TransformationKind::DataLast => arguments.last().unwrap_or_default(),
+            _ => Node::NIL,
+        };
+        if input.is_nil() && index == 0 {
             return self.subject_node();
         }
-        Node::NIL
+        input
     }
 }
 
 // Go: typeparser/piping_flow.go appliedCallOf
-/// appliedCallOf walks out of callee positions, returning the outermost call
-/// that applies the given call's result to its subject.
-pub fn applied_call_of(call: Node) -> Node {
-    if call.is_nil() {
-        return Node::NIL;
-    }
-    let mut current = call;
-    while current.is_some() && current.parent().is_some() && is_call_expression(current.parent()) {
-        let parent = current.parent();
-        if parent.is_nil() || parent.expression() != current {
-            break;
-        }
-        current = parent;
-    }
-    if current.is_nil() {
-        return Node::NIL;
-    }
-    current
-}
-
-// Go: typeparser/piping_flow.go pipingFlowTransformationCall
+/// The outermost call of `f(..)(..)`.
 #[must_use]
-pub fn step_call(transformation: Step) -> Node {
-    let callee = transformation.callee();
-    let call = callee.parent();
-    if call.is_nil() || !is_call_expression(call) || call.expression() != callee {
-        return Node::NIL;
+pub fn applied_call_of(mut call: Node) -> Node {
+    while call.is_some()
+        && call.parent().kind() == SyntaxKind::CallExpression
+        && call.parent().expression() == call
+    {
+        call = call.parent();
     }
     call
 }
 
-/// Go `ParsedPipeCallResult`.
-/// ParsedPipeCallResult is the result of parsing a pipe or pipeable call.
-#[derive(Clone, Copy, Debug)]
-pub struct ParsedPipeCallResult {
-    pub node: Node,
-    pub subject: Node,
-    pub args: List<Node>,
-    pub kind: TransformationKind,
-    pub subject_type: TypeId,
-    pub args_out_type: List<TypeId>,
-}
-
-/// Go `parsedSingleArgCallResult`.
-/// parsedSingleArgCallResult is the internal result of parsing a single-argument call.
-#[derive(Clone, Copy, Debug)]
-pub struct ParsedSingleArgCallResult {
-    /// the applied call
-    pub node: Node,
-    /// the applied function, decomposed for curried factories
-    pub callee: Node,
-    /// curried factory arguments, or nil
-    pub args: List<Node>,
-    /// the node carrying the transformation type arguments
-    pub type_arguments_src: Node,
-    pub subject: Node,
+/// The call that has the arguments of the step. Nil for a constant.
+// Go: typeparser/piping_flow.go pipingFlowTransformationCall
+#[must_use]
+pub fn step_call(step: Step) -> Node {
+    let call = step.callee().parent();
+    if call.kind() == SyntaxKind::CallExpression && call.expression() == step.callee() {
+        return call;
+    }
+    Node::NIL
 }
 
 impl TypeParser<'_> {
-    // Go: typeparser/piping_flow.go TypeParser.ParsePipeCall
-    /// ParsePipeCall detects pipe() and .pipe() call patterns.
-    /// Returns nil when the node is not a recognized pipe call.
-    pub fn parse_pipe_call(&mut self, node: Node) -> Option<ParsedPipeCallResult> {
-        if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
+    // Go: typeparser/piping_flow.go ParsePipeCall
+    /// `pipe(subject, ...)` or `subject.pipe(...)`.
+    pub fn parse_pipe_call(&mut self, node: Node) -> Option<Applied> {
+        if node.kind() != SyntaxKind::CallExpression {
             return None;
         }
-
-        cached!(self, parse_pipe_call, node, {
+        self.kept_some(LinkKey::new(Topic::PipeCall, node, 0), &mut |tp| {
             let callee = node.expression();
-            let arguments = node.arguments();
-            let method = callee.kind() == SyntaxKind::PropertyAccessExpression;
-            if !method && callee.kind() != SyntaxKind::Identifier
-                || method && callee.name().text() != "pipe"
+            let is_method = callee.kind() == SyntaxKind::PropertyAccessExpression;
+            // PERF: Go resolves the callee of every call. Only a name can be an
+            // import with another name.
+            if is_method && callee.name().text() != "pipe"
+                || !is_method && callee.kind() != SyntaxKind::Identifier
             {
-                None
-            } else if self.is_effect_package_export(callee, member!("pipe")) {
-                // pipe(subject, f1, f2, ...) or Function.pipe(subject, f1, f2, ...)
-                arguments.split_first().map(|(&subject, args)| {
-                    self.build_parsed_pipe_call_result(node, subject, args, TransformationKind::Pipe)
-                })
-            } else if method && callee.expression().is_some() {
-                // Any other .pipe() call is treated as a pipeable chain
-                let kind = TransformationKind::Pipeable;
-                Some(self.build_parsed_pipe_call_result(node, callee.expression(), &arguments, kind))
-            } else {
-                None
+                return None;
             }
+            let mut args = &node.arguments()[..];
+            let mut subject = callee.expression();
+            let mut kind = TransformationKind::Pipeable;
+            if tp.is_effect_package_export(callee, member!("pipe")) {
+                (subject, args) = args.split_first().map(|(&first, rest)| (first, rest))?;
+                kind = TransformationKind::Pipe;
+            } else if !is_method {
+                return None;
+            }
+            let signature = tp.checker.get_resolved_signature_exported(node);
+            let types = type_arguments_of_signature(tp.checker, signature);
+            let heap = &tp.checker.heap;
+            let applied = Applied::alloc(heap);
+            applied.set_node(node);
+            applied.set_subject(subject);
+            applied.set_kind(kind);
+            applied.set_args(List::new(heap, args));
+            applied.set_out_types(List::new(heap, types.get(1..).unwrap_or_default()));
+            Some(applied)
         })
     }
 
-    // Go: typeparser/piping_flow.go TypeParser.buildParsedPipeCallResult
-    fn build_parsed_pipe_call_result(
-        &mut self,
-        call: Node,
+    /// `callee(subject)` with other arguments before or after `subject`, or in
+    /// the call of `callee`.
+    pub(super) fn applied(
+        &self,
+        node: Node,
+        kind: TransformationKind,
+        source: Node,
         subject: Node,
         args: &[Node],
-        kind: TransformationKind,
-    ) -> ParsedPipeCallResult {
-        let subject_type = self.get_type_at_location(subject);
-        let sig = self.checker.get_resolved_signature_exported(call);
-        let type_args = get_type_arguments_for_resolved_signature(self.checker, sig);
+    ) -> Applied {
         let heap = &self.checker.heap;
-        ParsedPipeCallResult {
-            node: call,
-            subject,
-            args: List::new(heap, args),
-            kind,
-            subject_type,
-            args_out_type: List::build(heap, args.len(), |i| {
-                type_args.get(i + 1).copied().unwrap_or(TypeId::NIL)
-            }),
-        }
+        let applied = Applied::alloc(heap);
+        applied.set_node(node);
+        applied.set_subject(subject);
+        applied.set_kind(kind);
+        applied.set_callee(source.expression());
+        applied.set_args(List::new(heap, args));
+        applied.set_source(source);
+        applied
     }
 
-    // Go: typeparser/piping_flow.go TypeParser.parseSingleArgCall
-    /// parseSingleArgCall detects single-argument call patterns like f(arg).
-    /// Returns nil when the node is not a single-argument call.
-    pub fn parse_single_arg_call(&mut self, node: Node) -> Option<ParsedSingleArgCallResult> {
-        if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
+    // Go: typeparser/piping_flow.go parseSingleArgCall
+    /// `f(subject)`, and `f(x)(subject)` when `f` also has a form
+    /// `f(subject, x)`.
+    fn single_arg_call(&mut self, node: Node) -> Option<Applied> {
+        let &[subject] = &node.arguments()[..] else {
             return None;
-        }
-
-        if node.expression().is_nil() || node.argument_list().is_nil() {
-            return None;
-        }
-
-        if node.arguments().len() != 1 {
-            return None;
-        }
-
-        // Spread elements like f(...args) should not be treated as single-arg calls
-        if node.arguments().at(0).kind() == SyntaxKind::SpreadElement {
-            return None;
-        }
-
-        let mut result = ParsedSingleArgCallResult {
-            node,
-            callee: node.expression(),
-            args: List::NIL,
-            type_arguments_src: node,
-            subject: node.arguments().at(0),
         };
-        self.decompose_curried_pipeable(&mut result);
-        Some(result)
+        if subject.kind() == SyntaxKind::SpreadElement {
+            return None;
+        }
+        let kind = TransformationKind::Call;
+        let factory = skip_parentheses(node.expression());
+        if self.is_curried(factory, subject) {
+            return Some(self.applied(node, kind, factory, subject, &factory.arguments()));
+        }
+        Some(self.applied(node, kind, node, subject, &[]))
     }
 
-    // Go: typeparser/piping_flow.go TypeParser.decomposeCurriedPipeable
-    /// decomposeCurriedPipeable exposes the factory arguments only when the inner
-    /// call is the pipeable counterpart of a data-first overload of the same symbol.
-    fn decompose_curried_pipeable(&mut self, result: &mut ParsedSingleArgCallResult) {
-        let factory = skip_parentheses(result.node.expression());
-        if factory.is_nil() || factory.kind() != SyntaxKind::CallExpression {
-            return;
+    // Go: typeparser/piping_flow.go decomposeCurriedPipeable
+    fn is_curried(&mut self, factory: Node, subject: Node) -> bool {
+        let arguments = factory.arguments();
+        if factory.kind() != SyntaxKind::CallExpression || arguments.is_empty() {
+            return false;
         }
-        if factory.expression().is_nil()
-            || factory.argument_list().is_nil()
-            || factory.arguments().is_empty()
-        {
-            return;
-        }
-
         let pipeable = self.checker.get_resolved_signature_exported(factory);
-        if pipeable.is_nil() {
-            return;
+        let symbol = self.symbol_of_signature(pipeable);
+        if symbol.is_nil() {
+            return false;
         }
-        let pipeable_declaration = raw_signature(pipeable).declaration();
-        if pipeable_declaration.is_nil() {
-            return;
+        let callee = self.get_type_at_location(factory.expression());
+        let subject = self.get_type_at_location(subject);
+        if callee.is_nil() || subject.is_nil() {
+            return false;
         }
-        let pipeable_symbol = self.checker.get_symbol_of_declaration(pipeable_declaration);
-        if pipeable_symbol.is_nil() {
-            return;
-        }
-
-        let callee_type = self.get_type_at_location(factory.expression());
-        let subject_type = self.get_type_at_location(result.subject);
-        if callee_type.is_nil() || subject_type.is_nil() {
-            return;
-        }
-        let factory_arguments = factory.arguments();
-        let mut argument_types: Vec<TypeId> = Vec::with_capacity(factory_arguments.len());
-        for argument in factory_arguments {
-            argument_types.push(self.get_type_at_location(argument));
-        }
-        let witness = PipeableSignatureWitness {
-            argument_types,
-            subject_type,
-        };
-
-        let data_firsts = self
-            .checker
-            .get_signatures_of_type_exported(callee_type, SignatureKind::CALL);
-        for data_first in data_firsts {
-            if data_first.is_nil() || data_first == pipeable {
-                continue;
-            }
-            let declaration = raw_signature(data_first).declaration();
-            if declaration.is_nil() {
-                continue;
-            }
-            let symbol = self.checker.get_symbol_of_declaration(declaration);
-            if symbol.is_nil()
-                || self
-                    .checker
-                    .get_symbol_if_same_reference(pipeable_symbol, symbol)
-                    .is_nil()
-            {
-                continue;
-            }
-            let parameters_len = data_first.parameters().len() as i32;
-            for subject_index in [0, parameters_len - 1] {
-                if matches_pipeable_signature(
-                    self.checker,
-                    data_first,
-                    pipeable,
-                    subject_index,
-                    Some(&witness),
-                ) {
-                    result.callee = factory.expression();
-                    result.args = List::new(&self.checker.heap, &factory_arguments);
-                    result.type_arguments_src = factory;
-                    return;
-                }
-            }
-        }
-    }
-}
-
-/// What the outermost call of an expression applies, and where the walk of
-/// `PipingFlows` goes on. Go: the results of `ParsePipeCall`,
-/// `dataFirstOrLastCall` and `parseSingleArgCall`.
-struct Application {
-    subject: Node,
-    steps: Vec<Step>,
-    /// The nodes where other flows can be.
-    inner: Vec<Node>,
-    /// The nodes in `inner` can be flows, not only their children.
-    whole: bool,
-}
-
-/// Go `workItem`.
-/// workItem represents a node to process in the PipingFlows work queue.
-struct WorkItem {
-    node: Node,
-    /// non-nil when traversing subject chain for flattening
-    parent_flow: PipingFlow,
-}
-
-/// Go `enqueueChild` closure of `PipingFlows`.
-fn enqueue(queue: &mut Vec<WorkItem>, node: Node) {
-    queue.push(WorkItem {
-        node,
-        parent_flow: PipingFlow::NIL,
-    });
-}
-
-fn enqueue_children(queue: &mut Vec<WorkItem>, node: Node) {
-    if node.is_some() {
-        node.for_each_child(|child| {
-            enqueue(queue, child);
-            false
-        });
-    }
-}
-
-impl TypeParser<'_> {
-    // Go: typeparser/piping_flow.go TypeParser.parseEffectFnCall
-    /// parseEffectFnCall detects Effect.fn-family calls with trailing transformation arguments.
-    fn parse_effect_fn_call(&mut self, node: Node) -> Option<EffectFnCallResult> {
-        self.effect_fn_call(node)
-            .filter(|result| !result.pipe_arguments.is_empty())
-    }
-
-    // Go: typeparser/piping_flow.go TypeParser.PipingFlows
-    /// PipingFlows returns all piping flows found in a source file, sorted by source position.
-    /// Each source transformation occurrence belongs to at most one returned flow.
-    pub fn piping_flows(&mut self, sf: Node, include_effect_fn: bool) -> List<PipingFlow> {
-        cached!(self, piping_flows, (sf, include_effect_fn), {
-            self.compute_piping_flows(sf, include_effect_fn)
+        let types: Vec<TypeId> = arguments
+            .iter()
+            .map(|argument| self.get_type_at_location(argument))
+            .collect();
+        let signatures = self.checker.get_signatures_of_type(callee, SignatureKind::CALL);
+        signatures.into_iter().any(|signature| {
+            let other = self.symbol_of_signature(signature);
+            let last = signature.parameters().len().saturating_sub(1);
+            signature != pipeable
+                && same_symbol_reference(self.checker, symbol, other)
+                && [0, last]
+                    .into_iter()
+                    .any(|at| self.is_piped_form(signature, pipeable, at, &types, subject))
         })
+    }
+
+    /// The flows of `sf` in the order of the source. `with_effect_fn`: also the
+    /// ones of the functions after the first argument of `Effect.fn`. A step is
+    /// in one flow.
+    // Go: typeparser/piping_flow.go TypeParser.PipingFlows
+    pub fn piping_flows(&mut self, sf: Node, with_effect_fn: bool) -> List<PipingFlow> {
+        let topic = if with_effect_fn {
+            Topic::Flows
+        } else {
+            Topic::FlowsOfCalls
+        };
+        let flows = self.kept(LinkKey::new(topic, sf, 0), &mut |tp| {
+            tp.find_piping_flows(sf, with_effect_fn).to_bits()
+        });
+        List::from_bits(flows)
     }
 
     /// The steps of all piping flows of `sf`, one flow after the other.
@@ -603,352 +335,229 @@ impl TypeParser<'_> {
         self.steps.1
     }
 
-    /// `step` calls the function `member` of the Effect module with `count` arguments.
+    /// The step is `Effect.member(..)` with `count` arguments.
     pub fn step_calls(&mut self, step: Step, count: usize, member: &ExportMember) -> bool {
         step.args().len() == count && self.is_effect_api(step.callee(), member)
     }
 
-    /// The first argument when `node` is a call of the function `member` of the
-    /// Effect module.
+    /// The first argument of the call `Effect.member(..)`. Nil for another node.
     pub fn argument_of(&mut self, node: Node, member: &ExportMember) -> Node {
-        if node.kind() == SyntaxKind::CallExpression
-            && !node.arguments().is_empty()
-            && self.is_effect_api(node.expression(), member)
-        {
-            node.arguments().at(0)
-        } else {
-            Node::NIL
+        let argument = node.arguments().at(0);
+        let is_call = node.kind() == SyntaxKind::CallExpression && argument.is_some();
+        if is_call && self.is_effect_api(node.expression(), member) {
+            return argument;
         }
+        Node::NIL
     }
 
-    /// The `Cached` compute function of Go `PipingFlows`.
-    fn compute_piping_flows(&mut self, sf: Node, include_effect_fn: bool) -> List<PipingFlow> {
-        let mut result: Vec<PipingFlow> = Vec::new();
-
-        // Initialize work queue with all children of the source file
-        let mut queue: Vec<WorkItem> = Vec::new();
-        enqueue_children(&mut queue, sf);
-
-        // Pop from end (stack behavior for depth-first)
-        while let Some(WorkItem { node, parent_flow }) = queue.pop() {
-            if node.is_nil() {
-                continue;
-            }
+    fn find_piping_flows(&mut self, sf: Node, with_effect_fn: bool) -> List<PipingFlow> {
+        fn push_children(queue: &mut Vec<(Node, PipingFlow)>, node: Node) {
+            node.for_each_child(|child| {
+                queue.push((child, PipingFlow::NIL));
+                false
+            });
+        }
+        let mut flows: Vec<PipingFlow> = Vec::new();
+        // What to look at, and the flow whose subject it is.
+        let mut queue = Vec::new();
+        push_children(&mut queue, sf);
+        while let Some((node, flow)) = queue.pop() {
             let unwrapped = skip_parentheses(node);
             if unwrapped != node {
-                queue.push(WorkItem {
-                    node: unwrapped,
-                    parent_flow,
-                });
+                queue.push((unwrapped, flow));
                 continue;
             }
-
-            // Try Effect.fn call first (must be before pipe and singleArg)
-            if include_effect_fn && let Some(call) = self.parse_effect_fn_call(node) {
-                result.push(self.effect_fn_flow(node, &call));
-
-                // If we were building a parent flow, finalize it with this node as subject
-                if parent_flow.is_some() {
-                    self.finish_flow(parent_flow, node);
-                    result.push(parent_flow);
+            let effect_fn = self.effect_fn_flow(node, with_effect_fn);
+            let applied = if effect_fn.is_none() {
+                self.application(node)
+            } else {
+                None
+            };
+            if let Some((call, steps)) = effect_fn {
+                flows.push(steps);
+                push_children(&mut queue, call.function_node());
+                for step in call.pipe_arguments() {
+                    push_children(&mut queue, step);
                 }
-
-                // Queue the children of the function body and of the trailing
-                // arguments for independent inner flow traversal
-                enqueue_children(&mut queue, call.function_node);
-                for arg in call.pipe_arguments {
-                    enqueue_children(&mut queue, arg);
-                }
-                continue;
+            } else if applied.is_none() {
+                push_children(&mut queue, node);
             }
-
-            if let Some(applied) = self.application(node) {
-                // Extend the parent flow or start a new one, and go on with the
-                // subject for further flattening
-                let flow = if parent_flow.is_some() {
-                    parent_flow
-                } else {
-                    PipingFlow::of_subject(&self.checker.heap, node, TypeId::NIL)
-                };
-                for &step in applied.steps.iter().rev() {
-                    self.set_applied_type(node, step);
-                    step.set_next(flow.first());
-                    flow.set_first(step);
-                }
-                queue.push(WorkItem {
-                    node: applied.subject,
-                    parent_flow: flow,
-                });
-                for node in applied.inner {
-                    if applied.whole {
-                        enqueue(&mut queue, node);
-                    } else {
-                        enqueue_children(&mut queue, node);
+            let Some(applied) = applied else {
+                // The subject is found, so the flow is complete.
+                if flow.is_some() {
+                    self.set_subject(flow, node);
+                    let mut step = flow.first();
+                    while step.is_some() {
+                        flow.add(&self.checker.heap, step);
+                        step = step.next();
                     }
+                    flows.push(flow);
                 }
                 continue;
+            };
+            let flow = if flow.is_nil() {
+                PipingFlow::new(&self.checker.heap, node)
+            } else {
+                flow
+            };
+            for &step in self.steps_of(applied).iter().rev() {
+                step.set_next(flow.first());
+                flow.set_first(step);
             }
-
-            // Node is not a parseable pipe/call
-            if parent_flow.is_some() {
-                // Subject chain terminated: finalize the flow
-                self.finish_flow(parent_flow, node);
-                result.push(parent_flow);
+            queue.push((applied.subject(), flow));
+            // Go looks at the function and the arguments of `f(x)(subject)` as
+            // expressions, and at the children of them in other calls.
+            let is_curried =
+                applied.kind() == TransformationKind::Call && !applied.args().is_empty();
+            for inner in std::iter::once(applied.callee()).chain(applied.args()) {
+                if is_curried {
+                    queue.push((inner, PipingFlow::NIL));
+                } else if inner.is_some() {
+                    push_children(&mut queue, inner);
+                }
             }
-            // Queue children for further traversal (independent inner flows)
-            enqueue_children(&mut queue, node);
         }
-
-        // Sort by source position
-        crate::gostd::slices::sort_slice(&mut result, |a, b| a.node().pos() < b.node().pos());
-        List::new(&self.checker.heap, &result)
+        crate::gostd::slices::sort_slice(&mut flows, |a, b| a.node().pos() < b.node().pos());
+        List::new(&self.checker.heap, &flows)
     }
 
-    /// Gives a flow its subject and the list of the steps that it got.
-    fn finish_flow(&mut self, flow: PipingFlow, subject: Node) {
+    fn set_subject(&mut self, flow: PipingFlow, subject: Node) {
         flow.set_subject_node(subject);
         flow.set_subject_type(self.get_type_at_location(subject));
-        let mut steps = Vec::new();
-        let mut step = flow.first();
-        while step.is_some() {
-            steps.push(step);
-            step = step.next();
-        }
-        flow.set_steps(&self.checker.heap, &steps);
     }
 
-    /// The flow of an Effect.fn-family call.
-    fn effect_fn_flow(&mut self, node: Node, call: &EffectFnCallResult) -> PipingFlow {
-        let (steps, subject_type) = self.build_effect_fn_transformations(call);
-        let flow = PipingFlow::of_subject(&self.checker.heap, node, subject_type);
-        flow.set_steps(&self.checker.heap, &steps);
-        flow
-    }
-
-    /// The parts of a pipe call, a data-first or data-last call, or a call with
-    /// one argument, in the order in which Go tries them.
-    fn application(&mut self, node: Node) -> Option<Application> {
-        if node.kind() != SyntaxKind::CallExpression {
+    /// The flow of the functions after the first argument of `Effect.fn`.
+    fn effect_fn_flow(&mut self, node: Node, is_asked: bool) -> Option<(EffectFn, PipingFlow)> {
+        if !is_asked {
             return None;
         }
-        if let Some(call) = self.parse_pipe_call(node) {
-            return Some(Application {
-                subject: call.subject,
-                steps: self.build_argument_steps(call.kind, call.args, call.args_out_type),
-                inner: call.args.to_vec(),
-                whole: false,
-            });
+        let call = self.effect_fn_call(node)?;
+        if call.pipe_arguments().is_empty() {
+            return None;
         }
-        if let Some(call) = self.data_first_or_last_call(node) {
-            let kind = if call.subject_index == 0 {
-                TransformationKind::DataFirst
-            } else {
-                TransformationKind::DataLast
-            };
-            return Some(Application {
-                subject: call.subject,
-                steps: vec![self.new_step(kind, call.callee, call.args, node)],
-                inner: std::iter::once(call.callee).chain(call.args).collect(),
-                whole: false,
-            });
-        }
-        let call = self.parse_single_arg_call(node)?;
-        let source = call.type_arguments_src;
-        Some(Application {
-            subject: call.subject,
-            steps: vec![self.new_step(TransformationKind::Call, call.callee, call.args, source)],
-            inner: std::iter::once(call.callee).chain(call.args).collect(),
-            // Curried factory: the applied function and the factory arguments
-            // belong to this transformation's subtree.
-            whole: !call.args.is_empty(),
-        })
-    }
-
-    fn new_step(
-        &self,
-        kind: TransformationKind,
-        callee: Node,
-        args: List<Node>,
-        type_arguments_src: Node,
-    ) -> Step {
-        let step = Step::alloc(&self.checker.heap);
-        step.set_kind(kind);
-        step.set_callee(callee);
-        step.set_args(args);
-        step.set_type_arguments(piping_flow_type_arguments(type_arguments_src, callee));
-        step
-    }
-
-    /// The out type of the step of a call that is not a pipe call. Such a step
-    /// has none until this runs, as Go asks for it later than for the step.
-    fn set_applied_type(&mut self, call: Node, step: Step) {
-        let out_type = match step.kind() {
-            TransformationKind::DataFirst | TransformationKind::DataLast => {
-                self.get_type_at_location(call)
-            }
-            TransformationKind::Call => {
-                let signature = self.checker.get_resolved_signature_exported(call);
-                if signature.is_nil() {
-                    return;
-                }
-                self.checker.get_return_type_of_signature_exported(signature)
-            }
-            _ => return,
-        };
-        step.set_out_type(out_type);
-    }
-
-    // Go: typeparser/piping_flow.go TypeParser.LongestPipingFlowAt
-    /// LongestPipingFlowAt returns the longest normalized piping flow rooted at node.
-    /// Unlike PipingFlows, which discovers complete flows across a source file, this
-    /// method can start at an expression nested inside another flow without returning
-    /// the enclosing flow.
-    pub fn longest_piping_flow_at(
-        &mut self,
-        node: Node,
-        include_effect_fn: bool,
-    ) -> Option<PipingFlow> {
-        (node.is_some() && is_expression(node))
-            .then(|| self.piping_flow_at(skip_parentheses(node), include_effect_fn))
-    }
-
-    /// Go `LongestPipingFlowAt` for an expression with no parentheses around it.
-    fn piping_flow_at(&mut self, node: Node, include_effect_fn: bool) -> PipingFlow {
-        if include_effect_fn && let Some(call) = self.parse_effect_fn_call(node) {
-            return self.effect_fn_flow(node, &call);
-        }
-        if let Some(applied) = self.application(node) {
-            // Go: typeparser/piping_flow.go TypeParser.pipingFlowSubjectAt
-            let subject = applied.subject;
-            let flow = match self.longest_piping_flow_at(subject, include_effect_fn) {
-                Some(flow) => flow,
-                None => self.subject_flow(subject),
-            };
-            flow.set_node(node);
-            for step in applied.steps {
-                self.set_applied_type(node, step);
-                step.set_flow(flow);
-                step.set_index(flow.transformations().len() as u32);
-                let steps = flow.transformations().with(&self.checker.heap, step);
-                flow.set_transformations(steps);
-            }
-            return flow;
-        }
-        self.subject_flow(node)
-    }
-
-    fn subject_flow(&mut self, node: Node) -> PipingFlow {
-        let subject_type = self.get_type_at_location(node);
-        PipingFlow::of_subject(&self.checker.heap, node, subject_type)
-    }
-
-    // Go: typeparser/piping_flow.go TypeParser.buildPipeTransformations
-    /// The step of each pipe argument, with the type that it gives.
-    fn build_argument_steps(
-        &self,
-        kind: TransformationKind,
-        args: List<Node>,
-        out_types: List<TypeId>,
-    ) -> Vec<Step> {
-        let mut steps = Vec::with_capacity(args.len());
-        for (i, arg) in args.into_iter().enumerate() {
-            if arg.is_nil() {
-                continue;
-            }
-            // A constant (e.g., Effect.asVoid used as a bare reference) has no arguments
-            let (callee, args) = if arg.kind() == SyntaxKind::CallExpression {
-                let args = List::new(&self.checker.heap, &arg.arguments());
-                (arg.expression(), args)
-            } else {
-                (arg, List::NIL)
-            };
-            let step = self.new_step(kind, callee, args, arg);
-            step.set_out_type(out_types.get(i).copied().unwrap_or(TypeId::NIL));
-            steps.push(step);
-        }
-        steps
-    }
-
-    // Go: typeparser/piping_flow.go TypeParser.buildEffectFnTransformations
-    /// buildEffectFnTransformations builds Step slices from Effect.fn trailing arguments.
-    /// It also returns the subject type (from the first transformation's input parameter type).
-    fn build_effect_fn_transformations(
-        &mut self,
-        call: &EffectFnCallResult,
-    ) -> (Vec<Step>, TypeId) {
-        let mut subject_type = TypeId::NIL;
-        let start = call.call.arguments().len() - call.pipe_arguments.len();
-        for (i, arg) in call.pipe_arguments.into_iter().enumerate() {
-            if arg.is_nil() {
-                continue;
-            }
-            // Get the contextual type of the argument within the Effect.fn call.
-            let contextual_type = self
-                .checker
-                .get_contextual_type_for_argument_at_index_exported(call.call, (start + i) as i32);
-            if contextual_type.is_nil() {
-                continue;
-            }
-            let call_sigs = self
-                .checker
-                .get_signatures_of_type_exported(contextual_type, SignatureKind::CALL);
-            // For the first transformation, extract the subject type from the first parameter
-            if i == 0
-                && let Some(sig) = call_sigs.first()
-                && let Some(&param) = sig.parameters().first()
-            {
-                subject_type = self.checker.get_type_of_symbol_exported(param);
-            }
-        }
-        let kind = if call.variant == EffectFnVariant::Fn {
+        let flow = PipingFlow::new(&self.checker.heap, node);
+        flow.set_subject_node(node);
+        flow.set_subject_type(call.subject_type());
+        let kind = if call.method().as_str() == "fn" {
             TransformationKind::EffectFn
         } else {
             TransformationKind::EffectFnUntraced
         };
-        let steps = self.build_argument_steps(kind, call.pipe_arguments, call.pipe_args_out_type);
-        (steps, subject_type)
+        for step in self.piped_steps(kind, call.pipe_arguments(), call.out_types()) {
+            flow.add(&self.checker.heap, step);
+        }
+        Some((call, flow))
     }
-}
 
-// Go: typeparser/piping_flow.go callTypeArguments
-pub fn call_type_arguments(node: Node) -> NodeList {
-    // Parenthesized call arguments (e.g. pipe(x, (Effect.as<...>(v)))) keep the
-    // type arguments of the wrapped call.
-    let node = skip_parentheses(node);
-    if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
-        return NodeList::NIL;
+    fn application(&mut self, node: Node) -> Option<Applied> {
+        if node.kind() != SyntaxKind::CallExpression {
+            return None;
+        }
+        let pipe = self.parse_pipe_call(node);
+        let call = pipe.or_else(|| self.data_first_or_last_call(node));
+        call.or_else(|| self.single_arg_call(node))
     }
-    node.type_argument_list()
+
+    fn new_step(&self, kind: TransformationKind, callee: Node, args: List<Node>) -> Step {
+        let step = Step::alloc(&self.checker.heap);
+        step.set_kind(kind);
+        step.set_callee(callee);
+        step.set_args(args);
+        step
+    }
+
+    // Go: typeparser/piping_flow.go buildArgumentTransformations
+    /// The steps of a pipe: `Effect.map(f)` or `Effect.asVoid`.
+    fn piped_steps(
+        &self,
+        kind: TransformationKind,
+        steps: List<Node>,
+        out_types: List<TypeId>,
+    ) -> List<Step> {
+        let heap = &self.checker.heap;
+        List::build(heap, steps.len(), |i| {
+            let node = steps[i];
+            let step = if node.kind() == SyntaxKind::CallExpression {
+                self.new_step(kind, node.expression(), List::new(heap, &node.arguments()))
+            } else {
+                self.new_step(kind, node, List::NIL)
+            };
+            step.set_type_arguments(type_arguments_of_call(node, step.callee()));
+            step.set_out_type(out_types.get(i).copied().unwrap_or_default());
+            step
+        })
+    }
+
+    // Go: typeparser/piping_flow.go pipingFlowAppliedType
+    fn steps_of(&mut self, applied: Applied) -> List<Step> {
+        if applied.callee().is_nil() {
+            return self.piped_steps(applied.kind(), applied.args(), applied.out_types());
+        }
+        let step = self.new_step(applied.kind(), applied.callee(), applied.args());
+        step.set_type_arguments(type_arguments_of_call(applied.source(), applied.callee()));
+        step.set_out_type(if applied.kind() == TransformationKind::Call {
+            self.type_of_call(applied.node())
+        } else {
+            self.get_type_at_location(applied.node())
+        });
+        List::new(&self.checker.heap, &[step])
+    }
+
+    // Go: typeparser/piping_flow.go LongestPipingFlowAt
+    /// The flow that ends with `node`. `None` for a node that is no expression.
+    pub fn longest_piping_flow_at(
+        &mut self,
+        node: Node,
+        with_effect_fn: bool,
+    ) -> Option<PipingFlow> {
+        (node.is_some() && is_expression(node))
+            .then(|| self.piping_flow_at(skip_parentheses(node), with_effect_fn))
+    }
+
+    fn piping_flow_at(&mut self, node: Node, with_effect_fn: bool) -> PipingFlow {
+        if let Some((_, flow)) = self.effect_fn_flow(node, with_effect_fn) {
+            return flow;
+        }
+        if let Some(applied) = self.application(node) {
+            let subject = applied.subject();
+            let flow = self.longest_piping_flow_at(subject, with_effect_fn);
+            let flow = flow.unwrap_or_else(|| self.flow_of_subject(subject));
+            flow.set_node(node);
+            for step in self.steps_of(applied) {
+                flow.add(&self.checker.heap, step);
+            }
+            return flow;
+        }
+        self.flow_of_subject(node)
+    }
+
+    fn flow_of_subject(&mut self, node: Node) -> PipingFlow {
+        let flow = PipingFlow::new(&self.checker.heap, node);
+        self.set_subject(flow, node);
+        flow
+    }
 }
 
 // Go: typeparser/piping_flow.go pipingFlowTypeArguments
-pub fn piping_flow_type_arguments(node: Node, callee: Node) -> NodeList {
-    let type_arguments = call_type_arguments(node);
-    if !type_arguments.is_nil() {
-        return type_arguments;
+/// The type arguments of the call `source`, or of the call `callee`.
+fn type_arguments_of_call(source: Node, callee: Node) -> NodeList {
+    for call in [source, callee].map(skip_parentheses) {
+        if call.kind() == SyntaxKind::CallExpression && !call.type_argument_list().is_nil() {
+            return call.type_argument_list();
+        }
     }
-    call_type_arguments(callee)
+    NodeList::NIL
 }
 
-/// Effect patch `003-checker-exports` `Checker.GetTypeArgumentsForResolvedSignature`:
-/// the instantiated type arguments for a resolved (non-generic) signature.
-/// Returns nil if the signature has no mapper.
-// PORT: the Rust checker has no port of this patched export, so its body is
-// here.
-pub(crate) fn get_type_arguments_for_resolved_signature(
-    c: &mut Checker,
-    sig: SignatureId,
-) -> Vec<TypeId> {
-    if sig.is_nil() || sig.mapper().is_nil() {
+// Go: typeparser/piping_flow.go getTypeArgumentsForResolvedSignature
+/// What the type parameters of the resolved `signature` stand for.
+pub(crate) fn type_arguments_of_signature(c: &mut Checker, signature: SignatureId) -> Vec<TypeId> {
+    let mut parameters = signature.type_parameters();
+    if signature.target().is_some() {
+        parameters = signature.target().type_parameters();
+    }
+    if signature.mapper().is_nil() || parameters.is_empty() {
         return Vec::new();
     }
-    let mut type_params = sig.type_parameters();
-    let target = sig.target();
-    if target.is_some() {
-        type_params = target.type_parameters();
-    }
-    if type_params.is_empty() {
-        return Vec::new();
-    }
-    c.instantiate_types(&type_params, sig.mapper())
+    c.instantiate_types(&parameters, signature.mapper())
 }

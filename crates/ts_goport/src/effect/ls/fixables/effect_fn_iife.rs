@@ -21,10 +21,10 @@ fn call_gen(ctx: &mut ActionContext<'_, '_>, node: Node) {
     }
     ctx.action("Convert to Effect.gen", &mut |tracker| {
         let f = tracker.node_factory();
-        let effect_gen = tracker.effect_method(result.effect_module, "gen");
+        let effect_gen = tracker.effect_method(result.effect_module(), "gen");
         let mut new = call(f, effect_gen, &[f.deep_clone_node(generator)]);
-        if !result.pipe_arguments.is_empty() {
-            let steps = result.pipe_arguments.into_iter();
+        if !result.pipe_arguments().is_empty() {
+            let steps = result.pipe_arguments().into_iter();
             let steps: Vec<Node> = steps.map(|step| f.deep_clone_node(step)).collect();
             new = call(f, access(f, new, "pipe"), &steps);
         }

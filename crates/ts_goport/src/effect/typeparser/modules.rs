@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 
-use crate::effect::typeparser::{EffectMajorVersion, EffectKind, TypeParser, cached};
+use crate::effect::typeparser::{EffectKind, EffectMajorVersion, LinkKey, Topic, TypeParser};
 use crate::prelude::*;
 
 /// A module of a package. Its file is known by what it exports.
@@ -121,23 +121,26 @@ impl TypeParser<'_> {
         if symbol.is_nil() {
             return false;
         }
-        let key = (symbol, (member.id() << 8) | u32::from(module.id));
-        cached!(self, module_export_reference, key, {
-            symbol.declarations().iter().any(|&declaration| {
-                let file = self.file_of_module(declaration, module);
-                let checker = &mut *self.checker;
+        let export = (member.id() << 8) | u32::from(module.id);
+        let key = LinkKey::new(Topic::Export, symbol, export);
+        let is_api = self.kept(key, &mut |tp| {
+            let is_export = symbol.declarations().iter().any(|&declaration| {
+                let file = tp.file_of_module(declaration, module);
+                let checker = &mut *tp.checker;
                 let file = checker.get_symbol_of_declaration(file);
                 if file.is_nil() {
                     return false;
                 }
                 let export =
                     checker.try_get_member_in_module_exports_and_properties(member.name, file);
-                let export = self.resolve_aliased_symbol(export);
-                self.checker
+                let export = tp.resolve_aliased_symbol(export);
+                tp.checker
                     .get_symbol_if_same_reference(export, symbol)
                     .is_some()
-            })
-        })
+            });
+            is_export.into()
+        });
+        is_api != 0
     }
 
     /// The file of `declaration` when it is the file of `module`.
@@ -210,12 +213,8 @@ impl TypeParser<'_> {
 
     // Go: typeparser/module_export_reference.go isSourceFileInPackage
     pub fn is_source_file_in_package(&mut self, file: Node, package: &str) -> bool {
-        let json = self.package_json_for_source_file(file);
-        json.is_some_and(|json| {
-            let name = &json.fields.name;
-            name.valid
-                && crate::gostd::strings::equal_fold(name.value.as_bytes(), package.as_bytes())
-        })
+        let name = self.package_name_of(file);
+        crate::gostd::strings::equal_fold(name.as_bytes(), package.as_bytes())
     }
 
     /// The symbol that the node refers to, not an alias of it.

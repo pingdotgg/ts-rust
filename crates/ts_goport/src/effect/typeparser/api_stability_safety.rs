@@ -81,7 +81,7 @@ impl ApiStabilitySession {
     }
 
     /// Is `key` looked at now, in this scan?
-    pub(super) fn is_active(&self, key: StabilityKey) -> bool {
+    pub(super) fn is_active(&self, key: LinkKey) -> bool {
         self.active[self.scan.base..].contains(&key)
     }
 
@@ -186,7 +186,7 @@ impl ApiStabilitySession {
         of: impl Word,
         subst: Substitution,
     ) -> bool {
-        let key = StabilityKey::new(topic, of, subst);
+        let key = LinkKey::new(topic, of, subst);
         if key.id == 0 {
             return false;
         }
@@ -219,7 +219,7 @@ impl ApiStabilitySession {
         safety == Safe
     }
 
-    fn scan_key(&mut self, tp: &mut TypeParser<'_>, key: StabilityKey) -> ApiStabilitySafety {
+    fn scan_key(&mut self, tp: &mut TypeParser<'_>, key: LinkKey) -> ApiStabilitySafety {
         let env = Env {
             subst: Substitution(key.within),
             bounds: 0,
@@ -533,7 +533,7 @@ impl ApiStabilitySession {
             }
         }
         let node_of = |bounds: u32, i: usize| self.bounds[bounds as usize - 1 - i].node;
-        let key = StabilityKey::new(Topic::Application, symbol, inner.bounds);
+        let key = LinkKey::new(Topic::Application, symbol, inner.bounds);
         let mut depth = 0;
         for outer in &self.active[self.scan.base..] {
             if outer.topic == Topic::Application {
@@ -624,7 +624,7 @@ impl ApiStabilitySession {
 
     /// As `replacement`; nil when `t` is looked at now.
     fn replacement_once(&mut self, tp: &mut TypeParser<'_>, t: TypeId, env: Env) -> Option<TypeId> {
-        let key = StabilityKey::new(Topic::Argument, t, 0);
+        let key = LinkKey::new(Topic::Argument, t, 0);
         if self.is_active(key) {
             return Some(TypeId::NIL);
         }
@@ -667,7 +667,7 @@ impl ApiStabilitySession {
                 }
             }
         }
-        let key = StabilityKey::new(Topic::ArgumentNode, node, 0);
+        let key = LinkKey::new(Topic::ArgumentNode, node, 0);
         if self.is_active(key) {
             return TypeId::NIL;
         }
@@ -875,7 +875,7 @@ impl ApiStabilitySession {
         ask: Ask,
         env: Env,
     ) -> bool {
-        let key = StabilityKey::new(Topic::Visit, t, 0);
+        let key = LinkKey::new(Topic::Visit, t, 0);
         if t.is_nil() || self.is_active(key) {
             return false;
         }
@@ -1193,7 +1193,7 @@ impl ApiStabilitySession {
         if self.scan.relation_operands && !should_inspect_symbol(symbol) {
             return Safe;
         }
-        let key = StabilityKey::new(Topic::Structure, symbol, 0);
+        let key = LinkKey::new(Topic::Structure, symbol, 0);
         if self.is_active(key) || self.exceeded() {
             return Unknown;
         }

@@ -20,13 +20,13 @@ pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
     ],
     fix: Fix::File(|ctx| {
         for node in ctx.tp.nodes_of(ctx.source_file, FUNCTIONS) {
-            let Some(function) = ctx.tp.parse_effect_fn_opportunity(node) else {
+            let Some(function) = ctx.tp.effect_fn_opportunity(node) else {
                 continue;
             };
-            if !ctx.touches(function.reported()) {
+            if !ctx.touches(function.name()) {
                 continue;
             }
-            for form in forms(ctx.options, &function) {
+            for form in forms(ctx.options, function) {
                 let description = if form.keeps_span {
                     "Convert to Effect.fn (with span from withSpan)".to_string()
                 } else if form.method == "fnUntraced" {
@@ -37,7 +37,7 @@ pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
                     format!("Convert to Effect.fn(\"{}\")", form.new_span)
                 };
                 ctx.action(&description, &mut |tracker| {
-                    write_effect_fn(ctx, tracker, &function, &form);
+                    write_effect_fn(ctx, tracker, function, &form);
                 });
             }
         }
@@ -50,14 +50,14 @@ pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
 fn write_effect_fn(
     ctx: &ActionContext<'_, '_>,
     tracker: &mut Tracker,
-    function: &EffectFnOpportunityResult,
+    function: EffectFnOpportunity,
     form: &EffectFnForm,
 ) {
     let sf = ctx.source_file;
-    let target = function.target_node;
-    let has_generator = function.has_gen_body && function.generator_function.is_some();
+    let target = function.function();
+    let has_generator = function.generator_function().is_some();
     let body = if has_generator {
-        function.generator_function.body()
+        function.generator_function().body()
     } else {
         get_function_like_body(target)
     };
@@ -79,25 +79,25 @@ fn write_effect_fn(
         }
         prefix += &format!("const {} = ", get_text_of_node(target.name()));
     }
-    let module = if function.effect_module.is_some() {
-        get_text_of_node(function.effect_module)
+    let module = if function.effect_module().is_some() {
+        get_text_of_node(function.effect_module())
     } else {
         find_effect_module_identifier(sf).to_string()
     };
     prefix += &format!("{module}.{}", form.method);
     let mut moved_span = Node::NIL;
     if form.keeps_span {
-        moved_span = function.explicit_trace_expression;
+        moved_span = function.explicit_trace();
         prefix += &format!("({})", get_text_of_node(moved_span));
     } else if !form.new_span.is_empty() {
         prefix += &format!("({})", strconv::quote(form.new_span));
     }
     prefix += "(";
     let mut suffix = String::new();
-    if !function.has_gen_body && target.kind() == SyntaxKind::FunctionExpression {
+    if !has_generator && target.kind() == SyntaxKind::FunctionExpression {
         prefix += &slice(start, body_start);
     } else {
-        prefix += if function.has_gen_body {
+        prefix += if has_generator {
             "function*"
         } else {
             "function"
@@ -128,7 +128,7 @@ fn write_effect_fn(
     }
 
     let mut cursor = body.end();
-    for &step in form.steps(function) {
+    for step in form.steps(function) {
         let end = skip_trivia(text, step.end());
         let start = get_token_pos_of_node(step, sf, false);
         suffix += ",";

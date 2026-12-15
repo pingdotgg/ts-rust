@@ -1,7 +1,7 @@
 //! Port of the files of `internal/typeparser` that take the types of Effect
 //! apart, for example `effect_type.go` and `layer_type.go`.
 
-use crate::effect::typeparser::{EffectMajorVersion, TypeParser, cached};
+use crate::effect::typeparser::{EffectMajorVersion, LinkKey, Topic, TypeParser};
 use goport_cell::atom::Known;
 use crate::prelude::*;
 
@@ -165,7 +165,11 @@ impl TypeParser<'_> {
         if t.is_nil() {
             return None;
         }
-        cached!(self, parsed_types, (t, kind), self.parse_type(t, kind))
+        let parsed = self.kept_some(LinkKey::new(Topic::Parsed, t, kind as u32), &mut |tp| {
+            let types = tp.parse_type(t, kind)?;
+            Some(List::new(&tp.checker.heap, &types))
+        })?;
+        Some([parsed[0], parsed[1], parsed[2]])
     }
 
     fn parse_type(&mut self, t: TypeId, kind: EffectKind) -> Option<[TypeId; 3]> {

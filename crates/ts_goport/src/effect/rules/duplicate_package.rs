@@ -9,9 +9,10 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
     codes: &[377051],
     only: None,
     check: Check::File(|ctx| {
-        let mut packages = ctx.tp.discover_packages();
+        let packages = ctx.tp.discover_packages();
+        let mut packages = packages.to_vec();
         packages.retain(|package| package.name == "effect" || package.depends_on_effect);
-        let mut names: Vec<&str> = packages.iter().map(|package| package.name.as_str()).collect();
+        let mut names: Vec<&str> = packages.iter().map(|package| package.name).collect();
         names.sort_unstable();
         names.dedup();
         let first = ctx.source_file.statements().at(0);
@@ -20,9 +21,9 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
         for name in names {
             let versions = packages.iter().filter(|package| package.name == name);
             let versions = versions.map(|package| {
-                let version = package.version.as_deref().unwrap_or_default();
+                let version = package.version.unwrap_or_default();
                 let version = if version.is_empty() { "(unknown)" } else { version };
-                [version, " @ ", &package.package_directory].concat()
+                [version, " @ ", package.directory].concat()
             });
             let versions: Vec<String> = versions.collect();
             if versions.len() < 2 || allowed.iter().any(|allowed| allowed == name) {

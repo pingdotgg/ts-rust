@@ -159,22 +159,16 @@ fn exported_symbol_of(c: &mut Checker, declaration: Node) -> SymbolId {
 /// The name of a source file as a module of its package, or "". The checker
 /// keeps it.
 pub fn api_module_name(tp: &mut TypeParser<'_>, source_file: Node) -> &'static str {
-    let key = StabilityKey::new(Topic::ModuleName, source_file, 0);
-    if let Some(&name) = tp.links().api_stability.table.get(&key) {
-        return Atom::from_bits(name).as_str();
-    }
-    let mut name = "";
-    if let Some(package) = tp.package_json_for_source_file(source_file) {
-        let (package_name, has_name) = package.fields.name.get_value();
-        if has_name && !package_name.is_empty() {
-            let directory = get_package_json_directory(source_file);
-            let file_name = source_file_file_name(source_file);
-            name = stability_api_module_name(&package_name, &directory, file_name);
+    let name = tp.kept(LinkKey::new(Topic::ModuleName, source_file, 0), &mut |tp| {
+        let package = tp.package_name_of(source_file);
+        if package.is_empty() {
+            return 0;
         }
-    }
-    let table = &mut tp.links().api_stability.table;
-    table.insert(key, Atom::new(name).to_bits());
-    name
+        let directory = get_package_json_directory(source_file);
+        let file_name = source_file_file_name(source_file);
+        Atom::new(stability_api_module_name(package, &directory, file_name)).to_bits()
+    });
+    Atom::from_bits(name).as_str()
 }
 
 // Go: rules/stability_api_usage.go stabilityApiModuleName

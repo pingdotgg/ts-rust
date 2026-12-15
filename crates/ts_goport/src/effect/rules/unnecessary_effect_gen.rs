@@ -25,8 +25,8 @@ pub struct OnlyYield {
 
 pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<OnlyYield> {
     let generator = tp.effect_gen_call(node)?;
-    let body = generator.body;
-    if generator.call.arguments().len() != 1
+    let body = generator.body();
+    if node.arguments().len() != 1
         || body.kind() != SyntaxKind::Block
         || body.statements().len() != 1
     {
@@ -52,6 +52,6 @@ pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<Onl
     Some(OnlyYield {
         effect,
         same_value: returns || is_void,
-        effect_module: generator.effect_module,
+        effect_module: generator.effect_module(),
     })
 }

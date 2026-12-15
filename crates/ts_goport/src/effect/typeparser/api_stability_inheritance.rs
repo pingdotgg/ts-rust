@@ -15,7 +15,7 @@ impl ApiStabilitySession {
         tp: &mut TypeParser<'_>,
         symbol: SymbolId,
     ) -> bool {
-        let key = StabilityKey::new(Topic::OptionalTagged, symbol, 0);
+        let key = LinkKey::new(Topic::OptionalTagged, symbol, 0);
         if self.table.contains_key(&key) {
             return true;
         }

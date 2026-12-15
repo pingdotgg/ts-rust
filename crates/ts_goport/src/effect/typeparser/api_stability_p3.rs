@@ -55,7 +55,7 @@ impl ApiStabilitySession {
             } else {
                 Topic::Members
             };
-            self.add(tp, StabilityKey::new(topic, t, subst));
+            self.add(tp, LinkKey::new(topic, t, subst));
         }
     }
 
@@ -192,7 +192,7 @@ impl ApiStabilitySession {
             return;
         }
         if !signature_is_non_public(raw) {
-            self.add(tp, StabilityKey::new(Topic::Signature, signature, subst));
+            self.add(tp, LinkKey::new(Topic::Signature, signature, subst));
         }
     }
 
@@ -203,7 +203,7 @@ impl ApiStabilitySession {
         declaration: Node,
         owner: SymbolId,
     ) -> bool {
-        if tp.declared_tag(StabilityKey::new(Topic::TagOfDeclaration, declaration, 0)) != 0 {
+        if tp.declared_tag(LinkKey::new(Topic::TagOfDeclaration, declaration, 0)) != 0 {
             self.record_declaration(tp, declaration);
             return true;
         }
@@ -242,7 +242,7 @@ impl ApiStabilitySession {
             return;
         }
         self.record_symbol(tp, symbol);
-        let key = StabilityKey::new(Topic::Declaration, symbol, subst);
+        let key = LinkKey::new(Topic::Declaration, symbol, subst);
         if self.active.contains(&key) {
             self.open.cut_cycle = true;
             return;
@@ -1078,7 +1078,7 @@ fn first_signature(t: TypeId, is_constructor: bool) -> SignatureId {
 }
 
 pub(super) fn has_tag(tp: &mut TypeParser<'_>, symbol: SymbolId) -> bool {
-    tp.declared_tag(StabilityKey::new(Topic::TagOfSymbol, symbol, 0)) != 0
+    tp.declared_tag(LinkKey::new(Topic::TagOfSymbol, symbol, 0)) != 0
 }
 
 // Go: typeparser/api_stability.go apiStabilityAnalysis.typeChildBoundarySymbol, heritageChildBoundarySymbol

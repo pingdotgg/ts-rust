@@ -20,12 +20,12 @@ fn join_pipes(ctx: &mut ActionContext<'_, '_>, node: Node) {
     }
     ctx.action("Rewrite as single pipe call", &mut |tracker| {
         let f = tracker.node_factory();
-        let subject = f.deep_clone_node(inner.subject);
-        let steps = inner.args.into_iter().chain(outer.args);
+        let subject = f.deep_clone_node(inner.subject());
+        let steps = inner.args().into_iter().chain(outer.args());
         let steps = steps.map(|step| f.deep_clone_node(step));
-        let new = if inner.kind == TransformationKind::Pipe {
+        let new = if inner.kind() == TransformationKind::Pipe {
             let args: Vec<Node> = std::iter::once(subject).chain(steps).collect();
-            call(f, f.deep_clone_node(inner.node.expression()), &args)
+            call(f, f.deep_clone_node(inner.node().expression()), &args)
         } else {
             call(f, access(f, subject, "pipe"), &steps.collect::<Vec<_>>())
         };

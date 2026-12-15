@@ -1,62 +1,141 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/effect_gen.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/effect_gen.go` and
+//! `effect_fn.go` at `@effect/tsgo@0.51.1` (`47cb1ed7`): the calls
+//! `Effect.gen(..)` and `Effect.fn(..)`.
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::atom::Atom;
+use goport_cell::heap_struct;
 
-/// EffectGenCallResult represents a parsed Effect.gen(...) call.
-// Go: typeparser/effect_gen.go EffectGenCallResult
-#[derive(Clone, Copy)]
-pub struct EffectGenCallResult {
-    pub call: Node,
-    /// Namespace receiver for Effect.gen; nil for named imports and local aliases.
-    pub effect_module: Node,
-    pub options_node: Node,
-    pub generator_function: Node,
-    pub body: Node,
-    pub pipe_arguments: List<Node>,
+heap_struct! {
+    /// Go `EffectGenCallResult`:
+    /// `Effect.gen(options?, function*() { .. }, ...pipe_arguments)`.
+    pub struct EffectGen: (16) {
+        /// `Effect` in `Effect.gen`. Nil for a named import.
+        effect_module, set_effect_module: Node = 0;
+        options_node, set_options_node: Node = 4;
+        generator_function, set_generator_function: Node = 8;
+        pipe_arguments, set_pipe_arguments: List<Node> = 12;
+    }
+
+    /// Go `EffectFnCallResult`:
+    /// `Effect.fn(trace?)(options?, function, ...pipe_arguments)`.
+    pub struct EffectFn: (28) {
+        effect_module, set_effect_module: Node = 0;
+        function_node, set_function_node: Node = 4;
+        trace_expression, set_trace_expression: Node = 8;
+        pipe_arguments, set_pipe_arguments: List<Node> = 12;
+        /// What each pipe argument returns.
+        out_types, set_out_types: List<TypeId> = 16;
+        /// What the first pipe argument takes.
+        subject_type, set_subject_type: TypeId = 20;
+        /// `fn`, `fnUntraced` or `fnUntracedEager`.
+        method, set_method: Atom = 24;
+    }
+}
+
+impl EffectGen {
+    pub fn body(self) -> Node {
+        self.generator_function().body()
+    }
+}
+
+impl EffectFn {
+    // Go: typeparser/effect_fn.go EffectFnCallResult.GeneratorFunction
+    pub fn generator_function(self) -> Node {
+        if is_generator(self.function_node()) {
+            return self.function_node();
+        }
+        Node::NIL
+    }
+}
+
+fn is_generator(node: Node) -> bool {
+    node.kind() == SyntaxKind::FunctionExpression && node.asterisk_token().is_some()
+}
+
+/// The place of the function in `(options?, function, ...pipe_arguments)`.
+// Go: typeparser/effect_fn.go splitEffectFnArguments
+fn place_of_function(arguments: &[Node]) -> Option<usize> {
+    arguments.iter().position(|argument| {
+        matches!(
+            argument.kind(),
+            SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+        )
+    })
 }
 
 impl TypeParser<'_> {
-    /// EffectGenCall parses a node as Effect.gen(<generator>).
-    /// Returns nil when the node is not an Effect.gen call.
     // Go: typeparser/effect_gen.go EffectGenCall
-    pub fn effect_gen_call(&mut self, node: Node) -> Option<EffectGenCallResult> {
-        if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
+    pub fn effect_gen_call(&mut self, node: Node) -> Option<EffectGen> {
+        if node.kind() != SyntaxKind::CallExpression {
             return None;
         }
-
-        cached!(self, effect_gen_call, node, 'compute: {
-            if node.argument_list().is_nil() || node.arguments().is_empty() {
-                break 'compute None;
-            }
-
+        self.kept_some(LinkKey::new(Topic::EffectGen, node, 0), &mut |tp| {
             let arguments = node.arguments();
-            let (options_node, body_arg, trailing_count) = split_effect_fn_arguments(&arguments);
-            if !is_generator_function_node(body_arg) {
-                break 'compute None;
+            let place = place_of_function(&arguments)?;
+            let callee = node.expression();
+            if !is_generator(arguments[place]) || !tp.is_effect_api(callee, member!("gen")) {
+                return None;
             }
-
-            let expr = node.expression();
-            if expr.is_nil() || !self.is_effect_api(expr, member!("gen")) {
-                break 'compute None;
+            let heap = &tp.checker.heap;
+            let found = EffectGen::alloc(heap);
+            found.set_effect_module(module_of(callee));
+            if place > 0 {
+                found.set_options_node(arguments[0]);
             }
+            found.set_generator_function(arguments[place]);
+            found.set_pipe_arguments(List::new(heap, &arguments[place + 1..]));
+            Some(found)
+        })
+    }
 
-            let mut effect_module = Node::NIL;
-            if expr.kind() == SyntaxKind::PropertyAccessExpression {
-                effect_module = expr.expression();
+    // Go: typeparser/effect_fn.go EffectFnCall
+    pub fn effect_fn_call(&mut self, node: Node) -> Option<EffectFn> {
+        if node.kind() != SyntaxKind::CallExpression {
+            return None;
+        }
+        self.kept_some(LinkKey::new(Topic::EffectFn, node, 0), &mut |tp| {
+            let arguments = node.arguments();
+            let place = place_of_function(&arguments)?;
+            let mut callee = node.expression();
+            let mut trace = Node::NIL;
+            if callee.kind() == SyntaxKind::CallExpression {
+                trace = callee.arguments().at(0);
+                callee = callee.expression();
             }
-
-            Some(EffectGenCallResult {
-                call: node,
-                effect_module,
-                options_node,
-                generator_function: body_arg,
-                body: body_arg.body(),
-                pipe_arguments: List::new(
-                    &self.checker.heap,
-                    &arguments[arguments.len() - trailing_count..],
-                ),
-            })
+            let methods = [member!("fn"), member!("fnUntraced"), member!("fnUntracedEager")];
+            let method = methods.into_iter().find(|method| tp.is_effect_api(callee, method))?;
+            if method.name != "fn" && trace.is_some() {
+                return None;
+            }
+            let found = EffectFn::alloc(&tp.checker.heap);
+            found.set_effect_module(module_of(callee));
+            found.set_function_node(arguments[place]);
+            found.set_trace_expression(trace);
+            found.set_method(Atom::new(method.name));
+            let first = place + 1;
+            found.set_pipe_arguments(List::new(&tp.checker.heap, &arguments[first..]));
+            let mut out_types = List::NIL;
+            for i in first..arguments.len() {
+                let c = &mut *tp.checker;
+                let step = c.get_contextual_type_for_argument_at_index_exported(node, i as i32);
+                let mut out_type = TypeId::NIL;
+                if step.is_some()
+                    && let Some(&signature) =
+                        c.get_signatures_of_type(step, SignatureKind::CALL).first()
+                {
+                    if i == first
+                        && let Some(&parameter) = signature.parameters().first()
+                    {
+                        found.set_subject_type(c.get_type_of_symbol_exported(parameter));
+                    }
+                    out_type = c.get_return_type_of_signature_exported(signature);
+                }
+                out_types = out_types.push(&c.heap, out_type);
+            }
+            found.set_out_types(out_types);
+            Some(found)
         })
     }
 }
