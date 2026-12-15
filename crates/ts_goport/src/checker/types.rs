@@ -461,10 +461,21 @@ impl std::ops::BitOrAssign for Ternary {
     }
 }
 
-// PORT: Go `TypeComparer` is a func value stored in checker fields and
-// inference contexts, so it is an `Rc<dyn Fn>` that gets the checker first.
 // Go: checker/types.go:1727 TypeComparer
-pub type TypeComparer = Rc<dyn Fn(&mut Checker, TypeId, TypeId, bool) -> Ternary>;
+/// PORT: a func value in Go. Only these two are kept in an inference context.
+/// `Checker::compare_types_by` calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeComparer {
+    /// Go `c.compareTypesAssignable`.
+    Assignable,
+    /// Go `r.isRelatedToWorker`, and the closure of `signatureRelatedTo`.
+    Related {
+        /// `Relater::number`.
+        relater: u32,
+        kind: RelationKind,
+        intersection_state: IntersectionState,
+    },
+}
 
 // Go: checker/types.go:1729 LanguageFeatureMinimumTargetMap
 #[derive(Clone, Copy, Debug)]

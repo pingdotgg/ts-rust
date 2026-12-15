@@ -126,7 +126,7 @@ impl Checker {
                         &signature.type_parameters(),
                         signature,
                         context_flags,
-                        None,
+                        TypeComparer::Assignable,
                     );
                     let outer_return_mapper = if outer_context.is_some() {
                         self.create_outer_return_mapper(outer_context)
@@ -368,7 +368,7 @@ impl Checker {
             } else {
                 InferenceFlags::NONE
             },
-            None,
+            TypeComparer::Assignable,
         );
         let type_argument_types = self.infer_type_arguments(
             node,

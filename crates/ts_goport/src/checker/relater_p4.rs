@@ -1605,14 +1605,9 @@ impl Checker {
             }
             // PERF (perffu1): most pairs fail Go's first test, which makes no
             // type, so it comes first.
+            let compare_types = r.borrow().comparer(IntersectionState::NONE);
             if !self.template_literal_match_fails_early(source, target)
-                && self.is_type_matched_by_template_literal_type(
-                    source,
-                    target,
-                    &mut |c: &mut Checker, s: TypeId, t: TypeId, report_errors: bool| {
-                        c.is_related_to_worker(r, s, t, report_errors)
-                    },
-                )
+                && self.is_type_matched_by_template_literal_type(source, target, compare_types)
             {
                 return Ternary::TRUE;
             }
@@ -1870,21 +1865,12 @@ impl Checker {
                 let mut mapper = MapperId::NIL;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
-                    let rr = r.clone();
-                    let compare_types: TypeComparer = Rc::new(
-                        move |c: &mut Checker,
-                              s: TypeId,
-                              t: TypeId,
-                              report_errors: bool|
-                              -> Ternary {
-                            c.is_related_to_worker(&rr, s, t, report_errors)
-                        },
-                    );
+                    let compare_types = r.borrow().comparer(IntersectionState::NONE);
                     let ctx = self.new_inference_context(
                         &source_params,
                         SignatureId::NIL, /*signature*/
                         InferenceFlags::NONE,
-                        Some(compare_types),
+                        compare_types,
                     );
                     self.infer_types(
                         ctx,

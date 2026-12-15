@@ -1009,7 +1009,7 @@ impl Checker {
                         &candidate.type_parameters(),
                         candidate,
                         flags,
-                        None,
+                        TypeComparer::Assignable,
                     );
                     type_argument_types = self.infer_type_arguments(
                         s.node,

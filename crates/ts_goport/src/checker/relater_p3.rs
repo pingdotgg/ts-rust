@@ -985,10 +985,9 @@ impl Checker {
         &mut self,
         source: TypeId,
         target: TypeId,
-        compare_types: &mut dyn FnMut(&mut Checker, TypeId, TypeId, bool) -> Ternary,
+        compare_types: TypeComparer,
     ) -> bool {
-        let inferences =
-            self.infer_types_from_template_literal_type(source, target, &mut *compare_types);
+        let inferences = self.infer_types_from_template_literal_type(source, target, compare_types);
         // PORT: Go checks `inferences != nil`. A non-nil result is never empty, so
         // an empty Vec stands for nil.
         if !inferences.is_empty() {
@@ -997,7 +996,7 @@ impl Checker {
                 if !self.is_valid_type_for_template_literal_placeholder(
                     inference,
                     target_types[i],
-                    &mut *compare_types,
+                    compare_types,
                 ) {
                     return false;
                 }
@@ -1014,7 +1013,7 @@ impl Checker {
         &mut self,
         source: TypeId,
         target: TypeId,
-        compare_types: &mut dyn FnMut(&mut Checker, TypeId, TypeId, bool) -> Ternary,
+        compare_types: TypeComparer,
     ) -> TemplateLiteralInferences {
         let flags = source.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) {
@@ -1034,8 +1033,8 @@ impl Checker {
                 for (i, s) in source_types.into_iter().enumerate() {
                     let source_constraint = self.get_base_constraint_or_type(s);
                     let target_constraint = self.get_base_constraint_or_type(target_types[i]);
-                    if compare_types(
-                        self,
+                    if self.compare_types_by(
+                        compare_types,
                         source_constraint,
                         target_constraint,
                         false, /*partialMatch*/
@@ -1204,7 +1203,7 @@ impl Checker {
         &mut self,
         source: TypeId,
         target: TypeId,
-        compare_types: &mut dyn FnMut(&mut Checker, TypeId, TypeId, bool) -> Ternary,
+        compare_types: TypeComparer,
     ) -> bool {
         let target_flags = target.flags();
         let source_flags = source.flags();
@@ -1214,7 +1213,7 @@ impl Checker {
                     || self.is_valid_type_for_template_literal_placeholder(
                         source,
                         t,
-                        &mut *compare_types,
+                        compare_types,
                     ))
                 {
                     return false;
@@ -1223,7 +1222,7 @@ impl Checker {
             return true;
         }
         if target_flags.intersects(TypeFlags::STRING)
-            || compare_types(self, source, target, false) != Ternary::FALSE
+            || self.compare_types_by(compare_types, source, target, false) != Ternary::FALSE
         {
             return true;
         }
@@ -1242,7 +1241,7 @@ impl Checker {
                     && self.is_type_matched_by_template_literal_type(
                         source,
                         target,
-                        &mut *compare_types,
+                        compare_types,
                     );
         }
         if source_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
@@ -1250,7 +1249,8 @@ impl Checker {
             return texts.len() == 2
                 && texts[0].is_empty()
                 && texts[1].is_empty()
-                && compare_types(self, source.types()[0], target, false) != Ternary::FALSE;
+                && self.compare_types_by(compare_types, source.types()[0], target, false)
+                    != Ternary::FALSE;
         }
         false
     }
@@ -1354,9 +1354,11 @@ pub struct ErrorChain {
 // right after `self` (same convention as relater_p4/p5). Borrows of `r` are
 // kept short and never held across a checker call. Go `relation` is `kind`
 // (see `RelationKind`); a pooled relater keeps the last kind in place of Go
-// nil. `next` links the free list in `Checker::free_relater`.
+// nil. `Checker::relaters` has all relaters.
 #[derive(Default)]
 pub struct Relater {
+    /// Its place in `Checker::relaters`.
+    pub number: u32,
     pub kind: RelationKind,
     pub error_node: Node,
     pub error_chain: Option<Rc<ErrorChain>>,
@@ -1384,7 +1386,6 @@ pub struct Relater {
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
-    pub next: Option<Rc<RefCell<Relater>>>,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1412,6 +1413,15 @@ fn clear_maybe_keys_set(set: &mut RelationKeySet) {
 }
 
 impl Relater {
+    /// Go `r.isRelatedToWorker` as a func value.
+    pub fn comparer(&self, intersection_state: IntersectionState) -> TypeComparer {
+        TypeComparer::Related {
+            relater: self.number,
+            kind: self.kind,
+            intersection_state,
+        }
+    }
+
     // PORT: perf. Replaces Go `r.maybeKeysSet.Has(key)` (relater.go:3121,
     // 3129) with the same result: the stack keys are unique (a key is pushed
     // only when absent), and the set mirrors them above the scan limit.
@@ -1474,73 +1484,72 @@ impl Relater {
 
 impl Checker {
     // Go: checker/relater.go:2600 getRelater
-    // PORT: perf. The pool head and `next` are moved out, not cloned. Go
-    // leaves `r.next` set while `r` is in use; nothing reads it then, and
-    // `putRelater` sets it again.
     pub fn get_relater(&mut self) -> Rc<RefCell<Relater>> {
-        let r = match self.free_relater.take() {
-            Some(r) => r,
-            None => Rc::new(RefCell::new(Relater::default())),
-        };
-        self.free_relater = r.borrow_mut().next.take();
-        r
+        let number = self.used_relaters;
+        if number == self.relaters.len() {
+            self.relaters.push(Rc::new(RefCell::new(Relater {
+                number: number as u32,
+                ..Relater::default()
+            })));
+        }
+        self.used_relaters += 1;
+        self.relaters[number].clone()
     }
 
     // Go: checker/relater.go:2609 putRelater
-    // PORT: the caller must drop any borrow of `r` before calling.
+    // PORT: the caller must drop any borrow of `r` before calling. `r` is the
+    // relater that `get_relater` gave last.
     pub fn put_relater(&mut self, r: Rc<RefCell<Relater>>) {
-        {
-            let mut rb = r.borrow_mut();
-            // PORT: perf. Go rebuilds the struct (`*r = Relater{...}`). This
-            // resets each field in place, because `..Relater::default()`
-            // allocates and drops a default `Rc<RefCell<Relation>>` on every
-            // put. The destructure names every field, so a new field does not
-            // compile until it is reset here.
-            let Relater {
-                // PORT: Go sets `relation` to nil. The pooled relater keeps
-                // the last kind. The next `getRelater` user always sets it
-                // first.
-                kind: _,
-                error_node,
-                error_chain,
-                related_info,
-                maybe_keys,
-                maybe_keys_set,
-                source_stack,
-                target_stack,
-                source_ids,
-                target_ids,
-                maybe_count,
-                source_depth,
-                target_depth,
-                expanding_flags,
-                overflow,
-                relation_count,
-                texts,
-                next,
-            } = &mut *rb;
-            *error_node = Node::NIL;
-            *error_chain = None;
-            related_info.clear();
-            maybe_keys.clear();
-            // PORT: resetMaybeStack usually removed every key already.
-            clear_maybe_keys_set(maybe_keys_set);
-            source_stack.clear();
-            target_stack.clear();
-            source_ids.clear();
-            target_ids.clear();
-            *maybe_count = 0;
-            *source_depth = 0;
-            *target_depth = 0;
-            *expanding_flags = ExpandingFlags::NONE;
-            *overflow = false;
-            *relation_count = 0;
-            if !texts.is_empty() {
-                *texts = FxHashMap::default();
-            }
-            *next = self.free_relater.take();
+        self.used_relaters -= 1;
+        let mut rb = r.borrow_mut();
+        debug_assert_eq!(rb.number as usize, self.used_relaters);
+        // PORT: perf. Go rebuilds the struct (`*r = Relater{...}`). This
+        // resets each field in place, because `..Relater::default()`
+        // allocates and drops a default `Rc<RefCell<Relation>>` on every
+        // put. The destructure names every field, so a new field does not
+        // compile until it is reset here.
+        let Relater {
+            number: _,
+            // PORT: Go sets `relation` to nil. The pooled relater keeps
+            // the last kind. The next `getRelater` user always sets it
+            // first.
+            kind: _,
+            error_node,
+            error_chain,
+            related_info,
+            maybe_keys,
+            maybe_keys_set,
+            source_stack,
+            target_stack,
+            source_ids,
+            target_ids,
+            maybe_count,
+            source_depth,
+            target_depth,
+            expanding_flags,
+            overflow,
+            relation_count,
+            texts,
+        } = &mut *rb;
+        *error_node = Node::NIL;
+        *error_chain = None;
+        related_info.clear();
+        maybe_keys.clear();
+        // PORT: resetMaybeStack usually removed every key already.
+        clear_maybe_keys_set(maybe_keys_set);
+        source_stack.clear();
+        target_stack.clear();
+        source_ids.clear();
+        target_ids.clear();
+        *maybe_count = 0;
+        *source_depth = 0;
+        *target_depth = 0;
+        *expanding_flags = ExpandingFlags::NONE;
+        *overflow = false;
+        *relation_count = 0;
+        if !texts.is_empty() {
+            *texts = FxHashMap::default();
         }
-        self.free_relater = Some(r);
     }
 }
 
@@ -1563,23 +1572,36 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2626 isRelatedToWorker
-    pub fn is_related_to_worker(
+    /// Calls Go `compareTypes`.
+    pub fn compare_types_by(
         &mut self,
-        r: &Rc<RefCell<Relater>>,
+        compare_types: TypeComparer,
         source: TypeId,
         target: TypeId,
         report_errors: bool,
     ) -> Ternary {
-        self.is_related_to_ex(
-            r,
-            source,
-            target,
-            RecursionFlags::BOTH,
-            report_errors,
-            None,
-            IntersectionState::NONE,
-        )
+        match compare_types {
+            TypeComparer::Assignable => {
+                self.compare_types_assignable_worker(source, target, report_errors)
+            }
+            // Go: checker/relater.go:2626 isRelatedToWorker
+            TypeComparer::Related {
+                relater,
+                intersection_state,
+                ..
+            } => {
+                let r = self.relaters[relater as usize].clone();
+                self.is_related_to_ex(
+                    &r,
+                    source,
+                    target,
+                    RecursionFlags::BOTH,
+                    report_errors,
+                    None, /*headMessage*/
+                    intersection_state,
+                )
+            }
+        }
     }
 
     // Go: checker/relater.go:2630 isRelatedTo

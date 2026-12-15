@@ -1791,7 +1791,7 @@ impl Checker {
         signature: SignatureId,
         contextual_signature: SignatureId,
         inference_context: InferenceContextId,
-        compare_types: Option<TypeComparer>,
+        compare_types: TypeComparer,
     ) -> SignatureId {
         let type_parameters = self.get_type_parameters_for_mapper(signature);
         let context = self.new_inference_context(

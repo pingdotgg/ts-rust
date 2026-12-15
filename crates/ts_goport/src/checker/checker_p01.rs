@@ -393,7 +393,7 @@ impl Default for InferenceContext {
             inferences: Box::default(),
             signature: SignatureId::NIL,
             flags: InferenceFlags::NONE,
-            compare_types: nil_type_comparer(),
+            compare_types: TypeComparer::Assignable,
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
             time: FINAL,
@@ -707,12 +707,6 @@ fn nil_compare_symbols_fn() -> CompareSymbolsFn {
 
 fn nil_compare_symbol_chains_fn() -> CompareSymbolChainsFn {
     Rc::new(|_: &mut Checker, _: &[SymbolId], _: &[SymbolId]| -> i32 { panic!("call of nil func") })
-}
-
-fn nil_type_comparer() -> TypeComparer {
-    Rc::new(
-        |_: &mut Checker, _: TypeId, _: TypeId, _: bool| -> Ternary { panic!("call of nil func") },
-    )
 }
 
 fn nil_evaluator() -> Evaluator {
@@ -1147,7 +1141,10 @@ pub struct Checker {
     pub reverse_expanding_flags: ExpandingFlags,
     /// The start of the outermost base constraint that is computed now.
     pub constraint_start: Time,
-    pub free_relater: Option<Rc<RefCell<Relater>>>,
+    /// PORT: replaces Go `freeRelater`: the relaters by `Relater::number`. The
+    /// first `used_relaters` of them are in use.
+    pub relaters: Vec<Rc<RefCell<Relater>>>,
+    pub used_relaters: usize,
     pub subtype_relation: Rc<RefCell<Relation>>,
     pub strict_subtype_relation: Rc<RefCell<Relation>>,
     pub assignable_relation: Rc<RefCell<Relation>>,
@@ -1219,7 +1216,6 @@ pub struct Checker {
     // `Checker::could_contain_type_variables` (fnfields.rs), not a stored fn.
     pub is_string_index_signature_only_type: TypeTestFn,
     pub mark_node_assignments: NodeTestFn,
-    pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
     pub skip_direct_inference_nodes: FxHashSet<Node>,
@@ -1566,7 +1562,8 @@ impl Checker {
             reverse_mapped_start: FINAL,
             reverse_expanding_flags: ExpandingFlags::default(),
             constraint_start: FINAL,
-            free_relater: None,
+            relaters: Vec::new(),
+            used_relaters: 0,
             subtype_relation: Rc::new(RefCell::new(Relation::default())),
             strict_subtype_relation: Rc::new(RefCell::new(Relation::default())),
             assignable_relation: Rc::new(RefCell::new(Relation::default())),
@@ -1631,7 +1628,6 @@ impl Checker {
             contains_missing_type: nil_type_test_fn(),
             is_string_index_signature_only_type: nil_type_test_fn(),
             mark_node_assignments: nil_node_test_fn(),
-            compare_types_assignable: nil_type_comparer(),
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),

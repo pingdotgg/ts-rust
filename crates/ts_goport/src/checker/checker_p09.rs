@@ -318,7 +318,7 @@ impl Checker {
             signature,
             contextual_signature,
             context,
-            None,
+            TypeComparer::Assignable,
         );
         self.get_or_create_type_from_signature(instantiated)
     }

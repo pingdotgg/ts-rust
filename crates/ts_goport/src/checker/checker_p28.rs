@@ -1430,11 +1430,10 @@ impl Checker {
             {
                 return false;
             }
-            let comparer = self.compare_types_assignable.clone();
             return self.is_type_matched_by_template_literal_type(
                 t,
                 template,
-                &mut |c: &mut Checker, s: TypeId, t: TypeId, r: bool| comparer(c, s, t, r),
+                TypeComparer::Assignable,
             );
         }
         self.is_member_of_string_mapping(t, template)

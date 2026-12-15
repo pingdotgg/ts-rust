@@ -807,12 +807,8 @@ impl Checker {
         type_parameters: &[TypeId],
         signature: SignatureId,
         flags: InferenceFlags,
-        compare_types: Option<TypeComparer>,
+        compare_types: TypeComparer,
     ) -> InferenceContextId {
-        let compare_types = match compare_types {
-            Some(compare_types) => compare_types,
-            None => self.compare_types_assignable.clone(),
-        };
         let inferences: Vec<InferenceInfo> = type_parameters
             .iter()
             .map(|&tp| new_inference_info(tp))
@@ -838,7 +834,7 @@ impl Checker {
                     .collect::<Vec<_>>(),
                 ctx.signature,
                 ctx.flags | extra_flags,
-                ctx.compare_types.clone(),
+                ctx.compare_types,
             )
         };
         self.new_inference_context_worker(inferences, signature, flags, compare_types)
@@ -863,7 +859,7 @@ impl Checker {
         }
         let (signature, flags, compare_types) = {
             let ctx = self.inference_context(n);
-            (ctx.signature, ctx.flags, ctx.compare_types.clone())
+            (ctx.signature, ctx.flags, ctx.compare_types)
         };
         self.new_inference_context_worker(inferences, signature, flags, compare_types)
     }
@@ -1089,7 +1085,7 @@ impl Checker {
             if constraint.is_some() {
                 let non_fixing_mapper = self.inference_context(n).non_fixing_mapper;
                 let instantiated_constraint = self.instantiate_type(constraint, non_fixing_mapper);
-                let compare_types = self.inference_context(n).compare_types.clone();
+                let compare_types = self.inference_context(n).compare_types;
                 // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.
                 // (ts#64530, Go N' inference.go:1393)
                 if inferred_type.is_some()
@@ -1105,8 +1101,12 @@ impl Checker {
                         inferred_type,
                         false,
                     );
-                    if (*compare_types)(self, inferred_type, constraint_with_this, false)
-                        == Ternary::FALSE
+                    if self.compare_types_by(
+                        compare_types,
+                        inferred_type,
+                        constraint_with_this,
+                        false,
+                    ) == Ternary::FALSE
                     {
                         let mut filtered_by_constraint = TypeId::NIL;
                         if self.inference_context(n).inferences[index].priority
@@ -1114,11 +1114,16 @@ impl Checker {
                         {
                             // If we have a pure return type inference, we may succeed by removing constituents of the inferred type
                             // that aren't assignable to the constraint type (pure return type inferences are speculation anyway).
-                            let cmp = compare_types.clone();
                             filtered_by_constraint = self.map_type(
                                 inferred_type,
                                 &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                                    if (*cmp)(c, t, constraint_with_this, false) != Ternary::FALSE {
+                                    if c.compare_types_by(
+                                        compare_types,
+                                        t,
+                                        constraint_with_this,
+                                        false,
+                                    ) != Ternary::FALSE
+                                    {
                                         t
                                     } else {
                                         c.never_type
@@ -1143,8 +1148,12 @@ impl Checker {
                             fallback_type,
                             false,
                         );
-                        (*compare_types)(self, fallback_type, fallback_with_this, false)
-                            != Ternary::FALSE
+                        self.compare_types_by(
+                            compare_types,
+                            fallback_type,
+                            fallback_with_this,
+                            false,
+                        ) != Ternary::FALSE
                     };
                     inferred_type = if fallback_satisfies {
                         fallback_type

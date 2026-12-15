@@ -319,7 +319,7 @@ impl Checker {
                     &root.infer_type_parameters(),
                     SignatureId::NIL, /*signature*/
                     InferenceFlags::NONE,
-                    None,
+                    TypeComparer::Assignable,
                 );
                 if mapper.is_some() {
                     let non_fixing_mapper = self.inference_context(context).non_fixing_mapper;

@@ -1705,12 +1705,8 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        let comparer = self.compare_types_assignable.clone();
-        let matches = self.infer_types_from_template_literal_type(
-            source,
-            target,
-            &mut |c: &mut Checker, s: TypeId, t: TypeId, r: bool| comparer(c, s, t, r),
-        );
+        let matches =
+            self.infer_types_from_template_literal_type(source, target, TypeComparer::Assignable);
         // When the target template literal contains only placeholders (meaning that inference is intended to extract
         // single characters and remainder strings) and inference fails to produce matches, we want to infer 'never' for
         // each placeholder such that instantiation with the inferred value(s) produces 'never', a type for which an
@@ -1774,14 +1770,11 @@ impl Checker {
                                     } else if right_flags.intersects(TypeFlags::TEMPLATE_LITERAL)
                                         // PERF (perffu1): Go's first test, before the call.
                                         && !c.string_literal_misses_template_literal_ends(source, right)
-                                        && {
-                                            let cmp = c.compare_types_assignable.clone();
-                                            c.is_type_matched_by_template_literal_type(
+                                        && c.is_type_matched_by_template_literal_type(
                                             source,
                                             right,
-                                            &mut |c: &mut Checker, s: TypeId, t: TypeId, r: bool| cmp(c, s, t, r),
+                                            TypeComparer::Assignable,
                                         )
-                                        }
                                     {
                                         source
                                     } else if left_flags.intersects(TypeFlags::STRING_MAPPING) {
