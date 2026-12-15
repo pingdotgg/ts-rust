@@ -634,34 +634,25 @@ impl Checker {
 }
 
 // Go: checker/checker.go:28976 isExportOrExportExpression
-// PERF: checkid1. The walk reads each node and its parent through views,
-// with one kind read of the parent: the walk goes to the root for most
-// locations. The tests and their order are Go's.
-// PERF: parentname1. Go's `FindAncestor` callback reads `n.Parent`, and the
-// walk then reads it again. Here the parent is read once per step and is
-// the next node.
+// PERF: the name of an export has only names in it, so the walk stops at the
+// first other parent. Go walks to the source file.
 pub fn is_export_or_export_expression(location: Node) -> bool {
     let mut n = NodeRef::new(location);
-    while n.is_some() {
+    loop {
         let parent = n.parent();
         match parent.kind_or_unknown() {
             // `is_any_export_assignment(parent)`.
             SyntaxKind::ExportAssignment => {
-                if parent.expression() == n.node() && is_entity_name_expression(n.node()) {
-                    return true;
-                }
+                return parent.expression() == n.node() && is_entity_name_expression(n.node());
             }
             SyntaxKind::ExportSpecifier => {
                 let parent = parent.node();
-                if parent.name() == n.node() || parent.property_name() == n.node() {
-                    return true;
-                }
+                return parent.name() == n.node() || parent.property_name() == n.node();
             }
-            _ => {}
+            SyntaxKind::PropertyAccessExpression => n = parent,
+            _ => return false,
         }
-        n = parent;
     }
-    false
 }
 
 // Go: checker/checker.go:28991 shouldMarkIdentifierAliasReferenced
