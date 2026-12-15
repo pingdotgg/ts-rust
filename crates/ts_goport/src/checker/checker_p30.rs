@@ -1451,6 +1451,9 @@ impl Checker {
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
         }
+        if self.leave_use(target, node_for_check_write_only) {
+            return;
+        }
         self.add_reference_kinds(target, SymbolFlags::ALL);
     }
 }
