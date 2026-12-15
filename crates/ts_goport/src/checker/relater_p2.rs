@@ -248,6 +248,9 @@ pub trait Discriminator {
     fn name(&self, c: &Checker, index: i32) -> Name;
     /// True if index-th discriminator matches the given type
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool;
+    /// Called when index-th discriminator matched each object constituent
+    /// that has the property.
+    fn set_matches_all(&mut self, _index: i32) {}
 }
 
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
@@ -376,6 +379,39 @@ impl Checker {
             }
         }
         false
+    }
+
+    /// The `discriminantMembers` of an object literal or JSX attributes with
+    /// the contextual type `t`, a union: its optional discriminant properties,
+    /// without those for which `skip` is true and those that would exclude no
+    /// constituent.
+    // PERF: a JSX element type has hundreds of optional properties, and Go
+    // looks up each name in `t` again. In a union that is its own reduced
+    // type the answer is the property itself, and its flags mostly say that
+    // it is no discriminant, or that each constituent accepts `undefined`:
+    // then its absence excludes no constituent.
+    pub fn get_optional_discriminants(
+        &mut self,
+        t: TypeId,
+        skip: impl Fn(Name) -> bool,
+    ) -> Vec<SymbolId> {
+        let is_reduced = self.get_reduced_type(t) == t;
+        let mut result = Vec::new();
+        for s in self.get_properties_of_type(t) {
+            let flags = s.check_flags();
+            let has_no_effect = !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
+                || flags.intersects(CheckFlags::ACCEPTS_UNDEFINED)
+                || flags & (CheckFlags::IS_DISCRIMINANT_COMPUTED | CheckFlags::IS_DISCRIMINANT)
+                    == CheckFlags::IS_DISCRIMINANT_COMPUTED;
+            if s.flags().intersects(SymbolFlags::OPTIONAL)
+                && !(is_reduced && has_no_effect)
+                && !skip(s.name())
+                && self.is_discriminant_property_key(t, TableKey::Name(s.name()))
+            {
+                result.push(s);
+            }
+        }
+        result
     }
 
     // Go: checker/relater.go:1096 getMatchingUnionConstituentForType
@@ -538,11 +574,13 @@ impl Checker {
                 include[i] = Ternary::TRUE;
             }
         }
+        let mut is_narrowed = false;
         for n in 0..discriminator.len() {
             // If the remaining target types include at least one with a matching discriminant, eliminate those that
             // have non-matching discriminants. This ensures that we ignore erroneous discriminators and gradually
             // refine the target set without eliminating every constituent (which would lead to `never`).
             let mut matched = false;
+            let mut mismatched = false;
             // PERF (jsxname1): Go reads `discriminator.name(n)` for each
             // constituent. The name does not change in this loop, so it is
             // read once.
@@ -556,10 +594,19 @@ impl Checker {
                             matched = true;
                         } else {
                             include[i] = Ternary::MAYBE;
+                            mismatched = true;
                         }
                     }
                 }
             }
+            if !mismatched {
+                // A type that is being resolved can be another type later.
+                if !is_narrowed && self.type_resolutions.is_empty() {
+                    discriminator.set_matches_all(n);
+                }
+                continue;
+            }
+            is_narrowed |= matched;
             // Turn each Ternary.Maybe into Ternary.False if there was a match. Otherwise, revert to Ternary.True.
             for i in 0..types.len() {
                 if include[i] == Ternary::MAYBE {

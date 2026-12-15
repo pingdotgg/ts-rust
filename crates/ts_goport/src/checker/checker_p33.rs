@@ -1409,6 +1409,13 @@ impl Discriminator for ObjectLiteralDiscriminator {
             .into_iter()
             .any(|s| c.is_type_assignable_to(s, t))
     }
+
+    fn set_matches_all(&mut self, index: i32) {
+        if index as usize >= self.props.len() {
+            let member = self.members[index as usize - self.props.len()];
+            member.set_check_flags(member.check_flags() | CheckFlags::ACCEPTS_UNDEFINED);
+        }
+    }
 }
 
 impl Checker {
@@ -1453,16 +1460,10 @@ impl Checker {
                     discriminant_properties.push(p);
                 }
             }
-            let mut discriminant_members: Vec<SymbolId> = Vec::new();
             let node_members = node.symbol().members();
-            for s in self.get_properties_of_type(contextual_type) {
-                if s.flags().intersects(SymbolFlags::OPTIONAL)
-                    && node_members.get(s.name()).is_nil()
-                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(s.name()))
-                {
-                    discriminant_members.push(s);
-                }
-            }
+            let discriminant_members = self.get_optional_discriminants(contextual_type, |name| {
+                node_members.get(name).is_some()
+            });
             let mut discriminator = ObjectLiteralDiscriminator {
                 props: discriminant_properties,
                 members: discriminant_members,

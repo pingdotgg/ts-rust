@@ -35,6 +35,9 @@ go_flags!(CheckFlags, u32 {
     IS_DISCRIMINANT_COMPUTED = 0x1000000; // CheckFlagsIsDiscriminantComputed
     IS_DISCRIMINANT = 0x2000000; // CheckFlagsIsDiscriminant
     INDEX_SYMBOL = 0x4000000; // CheckFlagsIndexSymbol
+    // PORT: not in Go. Property of a union: each object constituent that has
+    // it accepts `undefined` (`get_optional_discriminants`).
+    ACCEPTS_UNDEFINED = 0x8000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial
