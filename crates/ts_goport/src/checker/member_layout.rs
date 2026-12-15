@@ -102,6 +102,19 @@ impl Properties {
         self.declared.iter()
     }
 
+    #[inline]
+    #[must_use]
+    pub fn declared_at(self, i: usize) -> SymbolId {
+        self.declared.get(i)
+    }
+
+    /// Equal for two that have the same symbols.
+    #[inline]
+    #[must_use]
+    pub fn id(self) -> u32 {
+        self.declared.object()
+    }
+
     // PERF: the table of a layout has the names, so this reads no symbol
     // there.
     #[inline]

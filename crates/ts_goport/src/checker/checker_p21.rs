@@ -762,6 +762,7 @@ impl Checker {
     /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
         self.member_layouts.clear();
+        self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {

@@ -363,12 +363,29 @@ impl<T: Word> Column<T> {
         self.len == 0
     }
 
+    /// The handle of the memory of the values.
+    #[inline(always)]
+    #[must_use]
+    pub fn object(self) -> u32 {
+        self.object
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        assert!(i < self.len(), "no value {i} in a column of {}", self.len);
+        self.load(i)
+    }
+
+    #[inline(always)]
+    fn load(self, i: usize) -> T {
+        let offset = self.first as usize + i * self.step as usize;
+        T::from_bits(raw::load32(self.object, offset))
+    }
+
     #[inline(always)]
     pub fn iter(self) -> impl Iterator<Item = T> + Clone {
-        (0..self.len as usize).map(move |i| {
-            let offset = self.first as usize + i * self.step as usize;
-            T::from_bits(raw::load32(self.object, offset))
-        })
+        (0..self.len()).map(move |i| self.load(i))
     }
 }
 
