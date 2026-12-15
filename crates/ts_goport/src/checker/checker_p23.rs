@@ -917,69 +917,68 @@ impl Checker {
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
-        if self.get(links.resolved_type()).is_nil() {
-            let frame = self.begin();
-            let mapped_type = links.containing_type();
-            let pushed = self.push_type_resolution(
-                TypeSystemEntity::Symbol(symbol),
-                TypeSystemPropertyName::TYPE,
-            );
-            if mapped_type.is_nil() {
-                // Go reads `mappedType.AsMappedType()` on both branches: a
-                // symbol of another checker has no links here.
-                // Go loads `t.kind` in the `castType` of `AsMappedType` (offset 0xc): addr=0xc
-                // (types.go:821, checker.go:21430 and :21433).
-                crate::core::go_nil_dereference_at(0xc);
-            }
-            if !pushed {
-                mapped_type
-                    .as_mapped_type()
-                    .put_contains_error(true, self.has_frames());
-                self.end(frame);
-                return self.error_type;
-            }
-            let mapped_type_target = mapped_type.as_mapped_type().target();
-            let template_type =
-                self.get_template_type_from_mapped_type(if mapped_type_target.is_some() {
-                    mapped_type_target
-                } else {
-                    mapped_type
-                });
-            let mapped_type_mapper = mapped_type.as_mapped_type().mapper();
-            let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.find_mapped_symbol_links(symbol).key_type();
-            let mapper = self.append_type_mapping(mapped_type_mapper, type_parameter, key_type);
-            let mut prop_type = self.instantiate_type(template_type, mapper);
-            // When creating an optional property in strictNullChecks mode, if 'undefined' isn't assignable to the
-            // type, we include 'undefined' in the type. Similarly, when creating a non-optional property in strictNullChecks
-            // mode, if the underlying property is optional we remove 'undefined' from the type.
-            if self.strict_null_checks
-                && symbol.flags().intersects(SymbolFlags::OPTIONAL)
-                && !self.maybe_type_of_kind(prop_type, TypeFlags::UNDEFINED | TypeFlags::VOID)
-            {
-                prop_type = self.get_optional_type(prop_type, true /*isProperty*/);
-            } else if symbol.check_flags().intersects(CheckFlags::STRIP_OPTIONAL) {
-                prop_type = self.remove_missing_or_undefined_type(prop_type);
-            }
-            if self.pop_type_resolution() {
-                if self.get(links.resolved_type()).is_nil() {
-                    return self.finish(frame, links.resolved_type(), prop_type);
-                }
-            } else {
-                let error_type = self.error_type;
-                if self.get(links.resolved_type()).is_nil() {
-                    let _ = self.set(links.resolved_type(), error_type);
-                }
-                let symbol_string = self.symbol_to_string(symbol);
-                let type_string = self.type_to_string(mapped_type);
-                self.error_at_current_node(
-                    diag::Type_of_property_0_circularly_references_itself_in_mapped_type_1,
-                    args![symbol_string, type_string],
-                );
-            }
-            self.end(frame);
+        let slot = links.resolved_type();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known;
         }
-        self.get(links.resolved_type())
+        let frame = self.begin();
+        let mapped_type = links.containing_type();
+        let pushed = self.push_type_resolution(
+            TypeSystemEntity::Symbol(symbol),
+            TypeSystemPropertyName::TYPE,
+        );
+        if mapped_type.is_nil() {
+            // Go reads `mappedType.AsMappedType()` on both branches: a
+            // symbol of another checker has no links here.
+            // Go loads `t.kind` in the `castType` of `AsMappedType` (offset 0xc): addr=0xc
+            // (types.go:821, checker.go:21430 and :21433).
+            crate::core::go_nil_dereference_at(0xc);
+        }
+        if !pushed {
+            mapped_type
+                .as_mapped_type()
+                .put_contains_error(true, self.has_frames());
+            self.end(frame);
+            return self.error_type;
+        }
+        let mapped_type_target = mapped_type.as_mapped_type().target();
+        let template_type =
+            self.get_template_type_from_mapped_type(if mapped_type_target.is_some() {
+                mapped_type_target
+            } else {
+                mapped_type
+            });
+        let mapped_type_mapper = mapped_type.as_mapped_type().mapper();
+        let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
+        let key_type = self.find_mapped_symbol_links(symbol).key_type();
+        let mapper = self.append_type_mapping(mapped_type_mapper, type_parameter, key_type);
+        let mut prop_type = self.instantiate_type(template_type, mapper);
+        // When creating an optional property in strictNullChecks mode, if 'undefined' isn't assignable to the
+        // type, we include 'undefined' in the type. Similarly, when creating a non-optional property in strictNullChecks
+        // mode, if the underlying property is optional we remove 'undefined' from the type.
+        if self.strict_null_checks
+            && symbol.flags().intersects(SymbolFlags::OPTIONAL)
+            && !self.maybe_type_of_kind(prop_type, TypeFlags::UNDEFINED | TypeFlags::VOID)
+        {
+            prop_type = self.get_optional_type(prop_type, true /*isProperty*/);
+        } else if symbol.check_flags().intersects(CheckFlags::STRIP_OPTIONAL) {
+            prop_type = self.remove_missing_or_undefined_type(prop_type);
+        }
+        if !self.pop_type_resolution() {
+            prop_type = self.error_type;
+            // The message can ask for this type.
+            if self.get(slot).is_nil() {
+                let _ = self.set(slot, prop_type);
+            }
+            let symbol_string = self.symbol_to_string(symbol);
+            let type_string = self.type_to_string(mapped_type);
+            self.error_at_current_node(
+                diag::Type_of_property_0_circularly_references_itself_in_mapped_type_1,
+                args![symbol_string, type_string],
+            );
+        }
+        self.finish_first(frame, slot, prop_type)
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower

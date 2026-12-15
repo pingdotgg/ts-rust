@@ -803,12 +803,7 @@ impl Checker {
             }
             t = self.any_type;
         }
-        let resolved = self.get(sig.resolved_return_type());
-        if resolved.is_nil() {
-            return self.finish(frame, sig.resolved_return_type(), t);
-        }
-        self.end(frame);
-        resolved
+        self.finish_first(frame, sig.resolved_return_type(), t)
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature

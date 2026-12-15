@@ -247,20 +247,18 @@ impl Checker {
      */
     // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
-        let base_constructor_type = t.as_interface_type().resolved_base_constructor_type();
-        if self.get(base_constructor_type).is_nil() {
-            let frame = self.begin_fact(base_constructor_type);
-            let resolved = self.get_base_constructor_type_of_class_worker(t);
-            // The worker can set it.
-            if resolved.is_some() && self.get(base_constructor_type).is_nil() {
-                return self.finish(frame, base_constructor_type, resolved);
-            }
-            self.end(frame);
-            if resolved.is_nil() {
-                return self.error_type;
-            }
+        let slot = t.as_interface_type().resolved_base_constructor_type();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known;
         }
-        self.get(base_constructor_type)
+        let frame = self.begin_fact(slot);
+        let resolved = self.get_base_constructor_type_of_class_worker(t);
+        if resolved.is_nil() {
+            self.end(frame);
+            return self.error_type;
+        }
+        self.finish_first(frame, slot, resolved)
     }
 
     /// Nil when the resolution of `t` runs already.
@@ -884,9 +882,9 @@ impl Checker {
                 let type_parameters = t.type_parameters();
                 t.resolved_type_arguments()
                     .init(self.list(&type_parameters));
+                t.set_target(t);
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
                 let _ = self.set_final(Instantiation(key, 0), t);
-                t.set_target(t);
             }
             t = self.finish_final(frame, declared_type, t);
         }

@@ -211,7 +211,9 @@ impl Checker {
         let resolution_cycle_start_index =
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
-            // A cycle was found
+            // A cycle was found. Who asks first decides which of its facts gets
+            // the error, so nothing that comes from here is for other threads.
+            self.never_final();
             for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
