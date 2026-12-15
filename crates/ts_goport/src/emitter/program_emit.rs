@@ -163,11 +163,12 @@ fn emit_results_with(
         target.force_dts_emit(),
         target.force_js_emit(),
     );
-    let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap)
-        .map(PendingPoolEmit::wait);
+    let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap);
     match pooled {
-        Some(results) => results,
-        None => run_emit_jobs(source_files, move |source_file| {
+        // On wasm the pool is always off, and `emit_pool_enabled` is a
+        // constant that the compiler knows here.
+        Some(pool) if emit_pool_enabled() => pool.wait(),
+        _ => run_emit_jobs(source_files, move |source_file| {
             wrap(&|| emit_source_file(source_file, &target))
         }),
     }
@@ -358,8 +359,8 @@ pub fn start_emit_batch_with(
     // no trace event per target.
     let pooled = start_emit_files_with_pool(&files, |file| file_targets[&file].clone(), wrap);
     let jobs = match pooled {
-        Some(pool) => PendingFiles::Pool(pool),
-        None => {
+        Some(pool) if emit_pool_enabled() => PendingFiles::Pool(pool),
+        _ => {
             // The closure gets only the file, so it finds the file's target here.
             let file_targets = Arc::new(file_targets);
             PendingFiles::Checkers(send_on_checker_threads_for_files(

@@ -497,7 +497,7 @@ fn all_roots_cached(
 impl FilesParser {
     // Go: filesparser.go:268 (*filesParser).parse
     pub fn parse(&mut self, loader: &FileLoader, tasks: &[ParseTaskRef]) {
-        if PREFETCH.with(|p| p.borrow().is_some()) {
+        if prefetch_shared().is_some() {
             self.run(loader, tasks);
             return;
         }
@@ -705,7 +705,7 @@ impl FilesParser {
 
     // Go: filesparser.go:273 (*filesParser).start
     pub fn start(&mut self, loader: &FileLoader, tasks: &[ParseTaskRef], depth: i32) {
-        let prefetch = PREFETCH.with(|p| p.borrow().clone());
+        let prefetch = prefetch_shared();
         let mut requests = Vec::new();
         for task in tasks {
             // ts#64159 (filesparser.go:275): Go panics on a task without a
@@ -1865,7 +1865,7 @@ fn parse_threads_from_env() -> Option<usize> {
 /// True when a program load on this thread starts parse workers
 /// (`FilesParser::parse`), unless the program is single threaded.
 pub(crate) fn parse_workers_enabled() -> bool {
-    prefetch_worker_count() > 0 && PREFETCH.with(|p| p.borrow().is_none())
+    prefetch_worker_count() > 0 && prefetch_shared().is_none()
 }
 
 /// How many of the largest root files per parse worker the workers parse
@@ -2256,7 +2256,7 @@ fn take_prefetched_meta(loader: &FileLoader, file_name: &str) -> Option<SourceFi
     if loader.shared_resolution.is_none() || loader.opts.skip_module_resolution {
         return None;
     }
-    let shared = PREFETCH.with(|p| p.borrow().clone())?;
+    let shared = prefetch_shared()?;
     let job = shared.job(file_name)?;
     // A content-mapped job finds no metadata, so the loader does not wait
     // for its transform here.
@@ -2423,7 +2423,7 @@ pub(crate) fn note_prep_taken() {
 /// Updates the debug counts of the prefetch of this load
 /// (`GOPORT_PREFETCH_STATS`), when parse workers run.
 pub(crate) fn count_prep(update: impl FnOnce(&mut PrefetchStats)) {
-    if let Some(shared) = PREFETCH.with(|p| p.borrow().clone()) {
+    if let Some(shared) = prefetch_shared() {
         shared.count(update);
     }
 }
@@ -3139,6 +3139,15 @@ thread_local! {
     /// The job of the worker parse that `take_prefetched` gave last, and
     /// the root node of the adopted parse (`TakenParse::of`).
     static TAKEN: RefCell<Option<(Arc<PrefetchJob>, Node)>> = const { RefCell::new(None) };
+}
+
+/// The workers that parse ahead for the load of this thread. `None` on wasm,
+/// which has no threads.
+fn prefetch_shared() -> Option<Arc<PrefetchShared>> {
+    if cfg!(target_family = "wasm") {
+        return None;
+    }
+    PREFETCH.with(|p| p.borrow().clone())
 }
 
 impl PrefetchShared {
@@ -5229,7 +5238,7 @@ impl LoaderStatFs {
 /// makes no host after it starts a pool leaves the pool to the next host
 /// on the thread, until a load takes the pool or a new pool replaces it.
 fn worker_stats(host: u64) -> Option<Arc<SharedStatCache>> {
-    let shared = PREFETCH.with(|p| p.borrow().clone()).or_else(|| {
+    let shared = prefetch_shared().or_else(|| {
         EARLY_POOL.with(|early| {
             early
                 .borrow()
@@ -5648,7 +5657,7 @@ pub(crate) fn take_prefetched_mapped(
     opts: &SourceFileParseOptions,
     content: &str,
 ) -> Option<PrefetchedTransform> {
-    let shared = PREFETCH.with(|p| p.borrow().clone())?;
+    let shared = prefetch_shared()?;
     let job = shared.job(&opts.file_name)?;
     job.mapped.as_ref()?;
     let mut state = lock(&job.state);
@@ -5737,7 +5746,7 @@ pub fn take_prefetched(
     script_kind: ScriptKind,
     text: Option<&str>,
 ) -> Prefetched {
-    let Some(shared) = PREFETCH.with(|p| p.borrow().clone()) else {
+    let Some(shared) = prefetch_shared() else {
         return Prefetched::Nothing;
     };
     let Some(job) = shared.job(&opts.file_name) else {
