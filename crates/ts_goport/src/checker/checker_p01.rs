@@ -884,6 +884,8 @@ pub struct Checker {
     pub inline_level: i32,
     pub serialization_level: i32,
     pub current_node: Node,
+    /// The file that `check_source_file` checks now, or nil. Not in Go.
+    pub checking_file: Node,
     pub variance_type_parameter: TypeId,
     pub language_version: ScriptTarget,
     pub module_kind: ModuleKind,
@@ -1366,6 +1368,7 @@ impl Checker {
             inline_level: 0,
             serialization_level: 0,
             current_node: Node::NIL,
+            checking_file: Node::NIL,
             variance_type_parameter: TypeId::NIL,
             language_version: compiler_options.get_emit_script_target(),
             module_kind: compiler_options.get_emit_module_kind(),
