@@ -2744,6 +2744,8 @@ pub(crate) fn uses_store() -> bool {
         && options.no_emit.is_true()
         && !options.is_incremental()
         // These print or collect what each checker does.
+        && !options.diagnostics.is_true()
+        && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
         && crate::effect::rulerunner::enabled_options(options).is_none()
 }

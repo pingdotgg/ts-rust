@@ -438,8 +438,8 @@ impl Checker {
         if let Some((first, second, in_group)) = r.twice.remove(&slot.code()) {
             let [first, second] = [first, second].map(S::Value::from_bits);
             let mut same = Same::new(&r.fields);
-            let is_same = in_group && second.is_mark()
-                || self.alone(|c| first.same(second, c, &mut same));
+            let is_same =
+                in_group && second.is_mark() || self.alone(|c| first.same(second, c, &mut same));
             let why = same.why;
             if !is_same {
                 let subject = self.alone(|c| c.text_of(subject));
