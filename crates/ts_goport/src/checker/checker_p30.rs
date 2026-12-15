@@ -1347,29 +1347,34 @@ pub fn get_name_from_index_info(info: IndexInfoId) -> String {
 
 impl Checker {
     // Go: checker/checker.go:28408 isUnknownLikeUnionType
+    #[inline]
     pub fn is_unknown_like_union_type(&mut self, t: TypeId) -> bool {
-        if self.strict_null_checks && t.flags().intersects(TypeFlags::UNION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
-            {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
-                let types = t.types();
-                if types.len() >= 3
-                    && types[0].flags().intersects(TypeFlags::UNDEFINED)
-                    && types[1].flags().intersects(TypeFlags::NULL)
-                    && types
-                        .into_iter()
-                        .any(|t| self.is_empty_anonymous_object_type(t))
-                {
-                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
-                }
-            }
-            return t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        if !t.flags().intersects(TypeFlags::UNION) || !self.strict_null_checks {
+            return false;
         }
-        false
+        if !t
+            .object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
+        {
+            self.compute_is_unknown_like_union_type(t);
+        }
+        t.object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION)
+    }
+
+    #[inline(never)]
+    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) {
+        t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
+        let types = t.types();
+        if types.len() >= 3
+            && types[0].flags().intersects(TypeFlags::UNDEFINED)
+            && types[1].flags().intersects(TypeFlags::NULL)
+            && types
+                .into_iter()
+                .any(|t| self.is_empty_anonymous_object_type(t))
+        {
+            t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        }
     }
 
     // Return true the given type is a primitive union type where no two literal type constituents are
@@ -1440,7 +1445,31 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28470 getNormalizedType
-    pub fn get_normalized_type(&mut self, mut t: TypeId, writing: bool) -> TypeId {
+    // PERF: split in two. This part has no call for a type with one form.
+    #[inline]
+    pub fn get_normalized_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        let flags = t.flags();
+        let object_flags = t.object_flags();
+        let one_form = if flags.intersects(TypeFlags::UNION) {
+            !object_flags.intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
+        } else {
+            !flags.intersects(
+                TypeFlags::FRESHABLE
+                    | TypeFlags::INTERSECTION
+                    | TypeFlags::SUBSTITUTION
+                    | TypeFlags::SIMPLIFIABLE,
+            ) && !object_flags.intersects(ObjectFlags::REFERENCE)
+        };
+        if one_form {
+            return t;
+        }
+        self.normalize_type(t, writing)
+    }
+
+    /// The loop of `get_normalized_type`.
+    #[inline(never)]
+    fn normalize_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        let mut t = t;
         loop {
             let n: TypeId;
             let flags = t.flags();

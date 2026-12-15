@@ -78,6 +78,7 @@ pub mod symbol_accessibility;
 pub mod symbol_tracker;
 pub mod type_objects;
 pub mod types;
+pub(crate) mod union_runs;
 pub mod utilities_p1;
 pub mod utilities_p2;
 

@@ -184,6 +184,10 @@ kind_fields! {
     /// in union type. Empty when it is not known or there is none
     /// (`has_key_property`).
     key_property_name, set_key_property_name: Name = 80;
+    /// PERF: no Go field. What the members add to `includes` in Go
+    /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
+    /// known.
+    member_includes, set_member_includes: TypeFlags = 84;
 
     // Go: checker/types.go:1389 IntersectionType
     /// Instantiation with type parameters mapped to never type.

@@ -818,9 +818,8 @@ impl Checker {
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
     // Go: checker/checker.go:22281 getReducedType
-    // PORT: split in two. This part returns `t` for the common case (not a
-    // union with intersections and not an intersection) without the frame of
-    // the slow part. The slow part repeats the same tests.
+    // PORT: split in two. This part has the answers that need no work and no
+    // frame. The slow part repeats the same tests.
     #[inline]
     pub fn get_reduced_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -830,7 +829,15 @@ impl Checker {
             {
                 return t;
             }
-        } else if !t.flags().intersects(TypeFlags::INTERSECTION) {
+            let reduced_type = t.as_union_type().resolved_reduced_type();
+            if reduced_type.is_some() {
+                return reduced_type;
+            }
+        } else if !t.flags().intersects(TypeFlags::INTERSECTION)
+            || t.object_flags()
+                & (ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED | ObjectFlags::IS_NEVER_INTERSECTION)
+                == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+        {
             return t;
         }
         self.get_reduced_type_slow(t)

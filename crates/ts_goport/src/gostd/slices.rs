@@ -10,9 +10,10 @@
 //! zero); they are cast to `usize` only to index the slice.
 //!
 //! `sort_func`, `sort_stable_func`, `sort_slice` and `stable_sort_by` have
-//! one copy of each algorithm for all element types (`by_index`). Hot sites
-//! call `sort_func_hot`, `sort_stable_func_hot` and `stable_sort_by_hot`,
-//! which have one copy per element and comparator type.
+//! one copy of each algorithm for all element types (`by_index`). A hot site
+//! calls `stable_sort_by_hot`, which has one copy per element and comparator
+//! type. `sort_func_hot` and `sort_stable_func_hot` have no hot site now: the
+//! tests compare them with the one copy.
 //!
 //! Also the capacity that Go `append` gives a full slice
 //! (`go_byte_slice_grow`, `go_ptr_slice_grow`) for ports whose result depends
@@ -20,12 +21,9 @@
 
 use crate::prelude::*;
 
-pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by};
 #[cfg(target_family = "wasm")]
-pub use by_index::{
-    sort_func as sort_func_hot, sort_stable_func as sort_stable_func_hot,
-    stable_sort_by as stable_sort_by_hot,
-};
+pub use by_index::stable_sort_by as stable_sort_by_hot;
+pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by};
 
 /// `stable_sort_by` for hot sites: Rust's stable `x.sort_by(cmp)`, with a
 /// copy per element and comparator type. On wasm it is `stable_sort_by`.
@@ -171,7 +169,7 @@ mod by_index {
 /// PORT: `sort_func` (`by_index`) is this sort with one copy for all element
 /// types. This one is for hot sites: its copy per element and comparator
 /// type saves the index vector and the `dyn` calls.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(test)]
 pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
     pdqsort_cmp_func(x, 0, n, bits_len(n as usize), &mut cmp);
@@ -184,7 +182,7 @@ pub fn sort_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
 ///
 /// PORT: for hot sites, as `sort_func_hot`; `sort_stable_func` is the copy
 /// for all element types.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(test)]
 pub fn sort_stable_func_hot<T, F: FnMut(&T, &T) -> i32>(x: &mut [T], mut cmp: F) {
     let n = x.len() as isize;
     stable_cmp_func(x, n, &mut cmp);

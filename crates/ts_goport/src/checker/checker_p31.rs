@@ -615,15 +615,24 @@ impl Checker {
 }
 
 // Go: checker/checker.go:28976 isExportOrExportExpression
+// PERF: the name of an export has only names in it, so the walk stops at the
+// first other parent. Go walks to the source file.
 pub fn is_export_or_export_expression(location: Node) -> bool {
-    find_ancestor(location, |n| {
+    let mut n = location;
+    loop {
         let parent = n.parent();
-        if is_any_export_assignment(parent) {
-            return parent.expression() == n && is_entity_name_expression(n);
+        match parent.kind() {
+            // `is_any_export_assignment(parent)`.
+            SyntaxKind::ExportAssignment => {
+                return parent.expression() == n && is_entity_name_expression(n);
+            }
+            SyntaxKind::ExportSpecifier => {
+                return parent.name() == n || parent.property_name() == n;
+            }
+            SyntaxKind::PropertyAccessExpression => n = parent,
+            _ => return false,
         }
-        is_export_specifier(parent) && (parent.name() == n || parent.property_name() == n)
-    })
-    .is_some()
+    }
 }
 
 // Go: checker/checker.go:28991 shouldMarkIdentifierAliasReferenced
