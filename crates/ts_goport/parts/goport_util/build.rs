@@ -3,6 +3,13 @@
 //! - `diagnostic_texts.bin` and `effect_texts.bin`: the texts of
 //!   `src/diagnostics/catalog.rs` and `effect_catalog.rs`, in catalog order,
 //!   each ended by NUL.
+//! - `unicode.bin`: the categories, the scripts and the folding tables of
+//!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
+//! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
+//!   `src/gostd/norm.rs`.
+//!
+//! `case_ranges.bin` has the case mapping of `src/gostd/unicode_tables.rs` in
+//! the same number form, but not packed: it is 2 KB.
 //!
 //! For a wasm target without `noembed`, `libs.lzma` has the
 //! `crates/ts_goport/libs/lib.*.d.ts` files as one LZMA stream, and `libs.rs`
@@ -12,16 +19,24 @@
 //! much of lib.dom.d.ts. Native builds embed the libs as they are.
 
 mod catalog_texts;
+/// Go's Unicode tables as Rust statics (62 KB). Only this script and the
+/// tests of the crate compile them.
+#[allow(dead_code)]
+#[path = "../../src/gostd/unicode_tables.rs"]
+mod unicode_tables;
 
 use lzma_rust2::{EncodeMode, LzmaOptions, LzmaWriter, MfType};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
+use unicode_tables::RangeTable;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     pack_diagnostic_texts("catalog.rs", "diagnostic_texts.bin");
     pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
+    pack_unicode_tables();
+    pack_norm_tables();
     if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
         pack_libs();
     }
@@ -57,24 +72,155 @@ fn pack_libs() {
         texts.extend_from_slice(&text);
     }
     index.push_str("];\n");
-    let out = PathBuf::from(env("OUT_DIR"));
-    std::fs::write(out.join("libs.lzma"), lzma(&texts)).expect("write the libs");
-    std::fs::write(out.join("libs.rs"), index).expect("write the lib index");
+    write_out("libs.lzma", &lzma(&texts));
+    write_out("libs.rs", index.as_bytes());
 }
 
 /// Packs the message texts of the generated `catalog` (`catalog_texts`).
 fn pack_diagnostic_texts(catalog: &str, out: &str) {
-    let catalog = PathBuf::from(env("CARGO_MANIFEST_DIR"))
-        .join("../../src/diagnostics")
-        .join(catalog);
-    println!("cargo:rerun-if-changed={}", catalog.display());
-    let source = std::fs::read_to_string(&catalog).expect("read a diagnostic catalog");
-    let texts = catalog_texts::catalog_texts(&source);
-    std::fs::write(
-        PathBuf::from(env("OUT_DIR")).join(out),
-        pack(texts.as_bytes()),
-    )
-    .expect("write the diagnostic texts");
+    let source = read_source(&format!("diagnostics/{catalog}"));
+    let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
+    write_out(out, &pack(catalog_texts::catalog_texts(&source).as_bytes()));
+}
+
+fn pack_unicode_tables() {
+    use unicode_tables::{
+        CASE_ORBIT, CASE_RANGES, CATEGORIES, CATEGORY_ALIASES, FOLD_CATEGORY, FOLD_SCRIPT, SCRIPTS,
+    };
+    println!("cargo:rerun-if-changed=../../src/gostd/unicode_tables.rs");
+    let mut out = Vec::new();
+    // Every other category is a union of categories with two-letter names.
+    let categories = CATEGORIES.iter().copied();
+    write_partition(
+        &mut out,
+        categories.filter(|&(name, _)| name.len() == 2 && name != "LC"),
+    );
+    write_partition(&mut out, SCRIPTS.iter().copied());
+    write_int(&mut out, FOLD_CATEGORY.len() + FOLD_SCRIPT.len());
+    for (name, table) in FOLD_CATEGORY.iter().chain(FOLD_SCRIPT) {
+        write_text(&mut out, name);
+        write_ranges(&mut out, &ranges(code_points(table)));
+    }
+    write_int(&mut out, CATEGORY_ALIASES.len());
+    for (alias, category) in CATEGORY_ALIASES {
+        write_text(&mut out, alias);
+        write_text(&mut out, category);
+    }
+    write_int(&mut out, CASE_ORBIT.len());
+    for &(from, to) in CASE_ORBIT {
+        write_int(&mut out, from);
+        write_int(&mut out, to);
+    }
+    write_out("unicode.bin", &pack(&out));
+
+    let mut out = Vec::new();
+    let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
+    write_ranges(&mut out, &ranges);
+    for (_, _, [upper, lower, _title]) in CASE_RANGES {
+        for delta in [upper, lower] {
+            write_int(&mut out, delta.unsigned_abs() << 1 | u32::from(*delta < 0));
+        }
+    }
+    write_out("case_ranges.bin", &out);
+}
+
+/// Writes which of `sets` has each code point: the names, "" first for a code
+/// point that is in none, and the runs of code points in one set.
+fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &'a RangeTable)>) {
+    let mut names = vec![""];
+    let mut set_of = vec![0; 0x11_0000];
+    for (name, table) in sets {
+        for r in code_points(table) {
+            assert_eq!(set_of[r as usize], 0, "{r:#x} is in {name} and another set");
+            set_of[r as usize] = names.len();
+        }
+        names.push(name);
+    }
+    write_int(out, names.len());
+    for name in names {
+        write_text(out, name);
+    }
+    let runs: Vec<&[usize]> = set_of.chunk_by(|a, b| a == b).collect();
+    write_int(out, runs.len());
+    for run in runs {
+        write_int(out, run[0]);
+        write_int(out, run.len());
+    }
+}
+
+fn code_points(table: &RangeTable) -> impl Iterator<Item = u32> {
+    let r16 = table
+        .r16
+        .iter()
+        .map(|&(lo, hi, stride)| (lo.into(), hi.into(), stride.into()));
+    let ranges = r16.chain(table.r32.iter().copied());
+    ranges.flat_map(|(lo, hi, stride): (u32, u32, u32)| (lo..=hi).step_by(stride as usize))
+}
+
+/// Sorted code points as ranges (first, last).
+fn ranges(code_points: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for r in code_points {
+        match ranges.last_mut() {
+            Some(last) if last.1 + 1 == r => last.1 = r,
+            _ => ranges.push((r, r)),
+        }
+    }
+    ranges
+}
+
+fn pack_norm_tables() {
+    let tables = |form: &str| {
+        let names = ["values", "index", "sparse_values", "sparse_offset"];
+        let tables = names.map(|name| read_source(&format!("gostd/data/norm_{form}_{name}.bin")));
+        tables.concat()
+    };
+    let mut nfc = tables("nfc");
+    nfc.extend(read_source("gostd/data/norm_decomps.bin"));
+    write_out("norm_nfc.bin", &pack(&nfc));
+    write_out("norm_nfkc.bin", &pack(&tables("nfkc")));
+}
+
+/// The file `path` of `crates/ts_goport/src`.
+fn read_source(path: &str) -> Vec<u8> {
+    let path = PathBuf::from(env("CARGO_MANIFEST_DIR"))
+        .join("../../src")
+        .join(path);
+    println!("cargo:rerun-if-changed={}", path.display());
+    std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+fn write_out(name: &str, data: &[u8]) {
+    std::fs::write(PathBuf::from(env("OUT_DIR")).join(name), data).expect("write to OUT_DIR");
+}
+
+/// Writes a number as `packed::Reader::int` reads it: LEB128.
+fn write_int(out: &mut Vec<u8>, n: impl TryInto<u32>) {
+    let mut n = n
+        .try_into()
+        .unwrap_or_else(|_| panic!("a number under 2^32"));
+    while n > 0x7F {
+        out.push(n as u8 | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// Writes a text as `packed::Reader::text` reads it.
+fn write_text(out: &mut Vec<u8>, text: &str) {
+    write_int(out, text.len());
+    out.extend(text.as_bytes());
+}
+
+/// Writes sorted ranges (first, last) as `packed::Reader::ranges` reads them.
+fn write_ranges(out: &mut Vec<u8>, ranges: &[(u32, u32)]) {
+    write_int(out, ranges.len());
+    let mut end = 0;
+    for &(first, last) in ranges {
+        write_int(out, first - end);
+        write_int(out, last - first);
+        end = last;
+    }
 }
 
 fn env(name: &str) -> String {

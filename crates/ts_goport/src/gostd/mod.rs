@@ -23,6 +23,7 @@ pub mod stack;
 pub mod strconv;
 pub mod timer;
 pub mod unicode;
+#[cfg(test)]
 pub mod unicode_tables;
 pub mod url;
 

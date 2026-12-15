@@ -4,7 +4,6 @@ use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::stringutil_ls;
 use crate::gostd::norm;
 use crate::gostd::unicode;
-use crate::gostd::unicode_tables::{self, RangeTable};
 
 // Port of Go `ls/lsutil/organizeimports.go`.
 
@@ -181,7 +180,8 @@ fn remove_diacritics(s: &str) -> String {
     let nfd = norm::NFD.append(s.as_bytes());
     String::from_utf8_lossy(&nfd)
         .chars()
-        .filter(|&r| !unicode_is(&unicode_tables::MN, r as u32))
+        // Go: !unicode.Is(unicode.Mn, r)
+        .filter(|&r| r.is_ascii() || unicode::general_category(r) != "Mn")
         .collect()
 }
 
@@ -302,31 +302,6 @@ fn compare_organize_imports_case(a: &str, b: &str, case_first: OrganizeImportsCa
     }
 
     a_runes.len().cmp(&b_runes.len()) as i32
-}
-
-// Go: unicode/letter.go:163 Is
-/// Go `unicode.Is`: reports whether the rune is in the table of ranges.
-/// PORT: the same scan as `gostd::collate`; Go's linear and binary searches
-/// give the same answer.
-fn unicode_is(range_tab: &RangeTable, r: u32) -> bool {
-    let r16 = range_tab.r16;
-    if let Some(&(_, hi, _)) = r16.last()
-        && r <= u32::from(hi)
-    {
-        return r16.iter().any(|&(lo, hi, stride)| {
-            let (lo, hi, stride) = (u32::from(lo), u32::from(hi), u32::from(stride));
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    let r32 = range_tab.r32;
-    if let Some(&(lo, _, _)) = r32.first()
-        && r >= lo
-    {
-        return r32.iter().any(|&(lo, hi, stride)| {
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    false
 }
 
 // PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`. Rust

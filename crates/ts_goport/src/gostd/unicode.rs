@@ -1,8 +1,15 @@
 //! Go `unicode` functions (go1.27.1 `src/unicode/letter.go`) over the
-//! Unicode 17.0.0 tables of `unicode_tables`. The Rust `char` methods use
+//! Unicode 17.0.0 tables of `unicode_tables.rs`. The Rust `char` methods use
 //! the tables of the Rust version, which can be newer or older.
+//!
+//! PORT: no normal run reads the tables, so the binary has them packed. Only
+//! `parts/goport_util/build.rs` compiles `unicode_tables.rs` (62 KB of ranges).
+//! It packs the category of each code point and its script, not a table for
+//! each category and script: `category` and `script` give the code points of a
+//! Go table.
 
-use super::unicode_tables::{CASE_RANGES, CaseRange, LL, LU, ND, Range16, Range32, RangeTable};
+use crate::packed::{Reader, unpack_bytes};
+use std::sync::LazyLock;
 
 // Go: unicode/letter.go:10 MaxRune
 const MAX_RUNE: i32 = 0x10FFFF;
@@ -20,91 +27,134 @@ const UPPER_CASE: usize = 0;
 // Go: unicode/letter.go:72 LowerCase
 const LOWER_CASE: usize = 1;
 
-// Go: unicode/letter.go:88 linearMax
-/// linearMax is the maximum size table for linear search for non-Latin1 rune.
-const LINEAR_MAX: usize = 18;
+/// The code points of a Go `RangeTable`: sorted ranges (first, last).
+pub type Ranges = Vec<(u32, u32)>;
 
-// Go: unicode/letter.go:91 is16
-/// is16 reports whether r is in the sorted slice of 16-bit ranges.
-fn is16(ranges: &[Range16], r: u16) -> bool {
-    if ranges.len() <= LINEAR_MAX || u32::from(r) <= MAX_LATIN1 {
-        for &(lo, hi, stride) in ranges {
-            if r < lo {
-                return false;
-            }
-            if r <= hi {
-                return stride == 1 || (r - lo) % stride == 0;
-            }
-        }
-        return false;
-    }
-
-    // binary search over ranges
-    let (mut lo, mut hi) = (0, ranges.len());
-    while lo < hi {
-        let m = (lo + hi) / 2;
-        let (range_lo, range_hi, stride) = ranges[m];
-        if range_lo <= r && r <= range_hi {
-            return stride == 1 || (r - range_lo) % stride == 0;
-        }
-        if r < range_lo {
-            hi = m;
-        } else {
-            lo = m + 1;
-        }
-    }
-    false
+/// Named sets that hold each code point once.
+struct Partition {
+    names: Vec<&'static str>,
+    /// The first code point of each run and the index of its set in `names`.
+    runs: Vec<(u32, u8)>,
 }
 
-// Go: unicode/letter.go:124 is32
-/// is32 reports whether r is in the sorted slice of 32-bit ranges.
-fn is32(ranges: &[Range32], r: u32) -> bool {
-    if ranges.len() <= LINEAR_MAX {
-        for &(lo, hi, stride) in ranges {
-            if r < lo {
-                return false;
-            }
-            if r <= hi {
-                return stride == 1 || (r - lo) % stride == 0;
-            }
-        }
-        return false;
+impl Partition {
+    fn read(reader: &mut Reader) -> Self {
+        let names = (0..reader.int()).map(|_| reader.text()).collect();
+        let mut start = 0;
+        let runs = (0..reader.int())
+            .map(|_| {
+                let run = (start, reader.int() as u8);
+                start += reader.int();
+                run
+            })
+            .collect();
+        Self { names, runs }
     }
 
-    // binary search over ranges
-    let (mut lo, mut hi) = (0, ranges.len());
-    while lo < hi {
-        let m = (lo + hi) / 2;
-        let (range_lo, range_hi, stride) = ranges[m];
-        if range_lo <= r && r <= range_hi {
-            return stride == 1 || (r - range_lo) % stride == 0;
-        }
-        if r < range_lo {
-            hi = m;
-        } else {
-            lo = m + 1;
-        }
+    /// The name of the set that has `r`.
+    fn name_of(&self, r: u32) -> &'static str {
+        let next = self.runs.partition_point(|&(start, _)| start <= r);
+        self.names[usize::from(self.runs[next - 1].1)]
     }
-    false
+
+    /// The code points of the sets that `includes` takes, or `None` when it
+    /// takes none.
+    fn ranges(&self, includes: impl Fn(&str) -> bool) -> Option<Ranges> {
+        let mut ranges = Ranges::new();
+        for (i, &(start, set)) in self.runs.iter().enumerate() {
+            if !includes(self.names[usize::from(set)]) {
+                continue;
+            }
+            let next = self.runs.get(i + 1);
+            let end = next.map_or(MAX_RUNE as u32, |&(start, _)| start - 1);
+            match ranges.last_mut() {
+                Some(last) if last.1 + 1 == start => last.1 = end,
+                _ => ranges.push((start, end)),
+            }
+        }
+        (!ranges.is_empty()).then_some(ranges)
+    }
 }
 
-// Go: unicode/letter.go:170 isExcludingLatin
-fn is_excluding_latin(range_tab: &RangeTable, r: u32) -> bool {
-    let r16 = range_tab.r16;
-    let off = range_tab.latin_offset;
-    if let Some(&(_, hi, _)) = r16.last()
-        && r16.len() > off
-        && r <= u32::from(hi)
-    {
-        return is16(&r16[off..], r as u16);
+struct Tables {
+    /// The 30 categories with a two-letter name.
+    categories: Partition,
+    /// The scripts, and "" for the code points that have none.
+    scripts: Partition,
+    /// Go `FoldCategory` and `FoldScript`. No name is in both.
+    folds: Vec<(&'static str, Ranges)>,
+    /// Go `CategoryAliases`.
+    category_aliases: Vec<(&'static str, &'static str)>,
+    /// Go `caseOrbit`.
+    case_orbit: Vec<(u32, u32)>,
+}
+
+static TABLES: LazyLock<Tables> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/unicode.bin"));
+    let mut reader = Reader(unpack_bytes(packed).leak());
+    let reader = &mut reader;
+    Tables {
+        categories: Partition::read(reader),
+        scripts: Partition::read(reader),
+        folds: (0..reader.int())
+            .map(|_| (reader.text(), reader.ranges()))
+            .collect(),
+        category_aliases: (0..reader.int())
+            .map(|_| (reader.text(), reader.text()))
+            .collect(),
+        case_orbit: (0..reader.int())
+            .map(|_| (reader.int(), reader.int()))
+            .collect(),
     }
-    let r32 = range_tab.r32;
-    if let Some(&(lo, _, _)) = r32.first()
-        && r >= lo
-    {
-        return is32(r32, r);
+});
+
+/// The two-letter general category of `r`, such as "Lu".
+#[must_use]
+pub fn general_category(r: char) -> &'static str {
+    TABLES.categories.name_of(u32::from(r))
+}
+
+/// Go `Categories[name]`.
+#[must_use]
+pub fn category(name: &str) -> Option<Ranges> {
+    TABLES.categories.ranges(|category| match name {
+        "" => false,
+        // Go: the cased letters.
+        "LC" => matches!(category, "Lu" | "Ll" | "Lt"),
+        name => category.starts_with(name),
+    })
+}
+
+/// Go `Scripts[name]`.
+#[must_use]
+pub fn script(name: &str) -> Option<Ranges> {
+    if name.is_empty() {
+        return None;
     }
-    false
+    TABLES.scripts.ranges(|script| script == name)
+}
+
+/// The keys of Go `Scripts`.
+pub fn script_names() -> impl Iterator<Item = &'static str> {
+    TABLES
+        .scripts
+        .names
+        .iter()
+        .copied()
+        .filter(|name| !name.is_empty())
+}
+
+/// Go `FoldCategory[name]` for a category and `FoldScript[name]` for a script.
+#[must_use]
+pub fn fold(name: &str) -> Option<&'static Ranges> {
+    let fold = TABLES.folds.iter().find(|(key, _)| *key == name);
+    fold.map(|(_, ranges)| ranges)
+}
+
+/// Go `CategoryAliases`: (alias, category).
+#[must_use]
+pub fn category_aliases() -> &'static [(&'static str, &'static str)] {
+    &TABLES.category_aliases
 }
 
 // Go: unicode/letter.go:184 IsUpper
@@ -113,11 +163,10 @@ fn is_excluding_latin(range_tab: &RangeTable, r: u32) -> bool {
 // unicode/tables.go). Its `pLu` entries are A-Z, U+00C0-U+00D6 and
 // U+00D8-U+00DE.
 pub fn is_upper(r: char) -> bool {
-    let r = u32::from(r);
-    if r <= MAX_LATIN1 {
-        return matches!(r, 0x41..=0x5A | 0xC0..=0xD6 | 0xD8..=0xDE);
+    if u32::from(r) <= MAX_LATIN1 {
+        return matches!(u32::from(r), 0x41..=0x5A | 0xC0..=0xD6 | 0xD8..=0xDE);
     }
-    is_excluding_latin(&LU, r)
+    general_category(r) == "Lu"
 }
 
 // Go: unicode/letter.go:193 IsLower
@@ -126,23 +175,42 @@ pub fn is_upper(r: char) -> bool {
 // unicode/tables.go). Its `pLl` entries are a-z, U+00B5, U+00DF-U+00F6 and
 // U+00F8-U+00FF.
 pub fn is_lower(r: char) -> bool {
-    let r = u32::from(r);
-    if r <= MAX_LATIN1 {
-        return matches!(r, 0x61..=0x7A | 0xB5 | 0xDF..=0xF6 | 0xF8..=0xFF);
+    if u32::from(r) <= MAX_LATIN1 {
+        return matches!(u32::from(r), 0x61..=0x7A | 0xB5 | 0xDF..=0xF6 | 0xF8..=0xFF);
     }
-    is_excluding_latin(&LL, r)
+    general_category(r) == "Ll"
 }
 
 // Go: unicode/digit.go:8 IsDigit
 /// IsDigit reports whether the rune is a decimal digit (Go `Digit` is
 /// `_Nd`).
 pub fn is_digit(r: char) -> bool {
-    let r = u32::from(r);
-    if r <= MAX_LATIN1 {
-        return matches!(r, 0x30..=0x39);
+    if u32::from(r) <= MAX_LATIN1 {
+        return matches!(u32::from(r), 0x30..=0x39);
     }
-    is_excluding_latin(&ND, r)
+    general_category(r) == "Nd"
 }
+
+/// Go `CaseRange`: the first and the last code point, and the deltas to upper
+/// and to lower case.
+// PORT: no caller maps to title case, so the third Go delta is not here.
+type CaseRange = (u32, u32, [i32; 2]);
+
+// Go: unicode/tables.go:9087 CaseRanges
+static CASE_RANGES: LazyLock<Vec<CaseRange>> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/case_ranges.bin"));
+    let mut reader = Reader(packed);
+    let ranges = reader.ranges();
+    // A delta is written as twice its size, with the sign in the low bit.
+    let mut delta = || {
+        let n = reader.int();
+        (n >> 1) as i32 * if n & 1 == 0 { 1 } else { -1 }
+    };
+    let deltas = ranges
+        .into_iter()
+        .map(|(lo, hi)| (lo, hi, [delta(), delta()]));
+    deltas.collect()
+});
 
 // Go: unicode/letter.go:211 lookupCaseRange
 /// lookupCaseRange returns the CaseRange mapping for rune r or nil if no
@@ -202,7 +270,7 @@ fn to(case: usize, r: u32, case_range: &[CaseRange]) -> u32 {
 // PORT: CaseRanges maps each char to a char (the test checks every char),
 // so the `unwrap_or` never applies.
 fn to_case(case: usize, r: char) -> char {
-    char::from_u32(to(case, u32::from(r), CASE_RANGES)).unwrap_or(r)
+    char::from_u32(to(case, u32::from(r), &CASE_RANGES)).unwrap_or(r)
 }
 
 // Go: unicode/letter.go:268 ToUpper
@@ -227,6 +295,46 @@ pub fn to_lower(r: char) -> char {
         return r.to_ascii_lowercase();
     }
     to_case(LOWER_CASE, r)
+}
+
+// Go: unicode/letter.go:354 SimpleFold
+/// SimpleFold iterates over Unicode code points equivalent under
+/// the Unicode-defined simple case folding. Among the code points
+/// equivalent to rune (including rune itself), SimpleFold returns the
+/// smallest rune > r if one exists, or else the smallest rune >= 0.
+/// If r is not a valid Unicode code point, SimpleFold(r) returns r.
+pub fn simple_fold(r: i32) -> i32 {
+    if !(0..=MAX_RUNE).contains(&r) {
+        return r;
+    }
+    let r = r as u32;
+    // PORT: Go reads its table `asciiFold`.
+    let folded = match r as u8 {
+        _ if r > MAX_ASCII => fold_rune(r),
+        b'k' => 0x212A, // Kelvin K
+        b's' => 0x017F, // Old English long s
+        c if c.is_ascii_alphabetic() => r ^ 0x20,
+        _ => r,
+    };
+    folded as i32
+}
+
+/// `simple_fold` of a rune that is not ASCII.
+fn fold_rune(r: u32) -> u32 {
+    // Consult caseOrbit table for special cases.
+    let orbit = &TABLES.case_orbit;
+    if let Ok(i) = orbit.binary_search_by_key(&r, |&(from, _)| from) {
+        return orbit[i].1;
+    }
+
+    // No folding specified. This is a one- or two-element
+    // equivalence class containing rune and ToLower(rune)
+    // and ToUpper(rune) if they are different from rune.
+    let lower = to(LOWER_CASE, r, &CASE_RANGES);
+    if lower != r {
+        return lower;
+    }
+    to(UPPER_CASE, r, &CASE_RANGES)
 }
 
 #[cfg(test)]
@@ -336,7 +444,7 @@ mod tests {
         let chars = || (0..=0x10FFFF).filter_map(char::from_u32);
         for c in chars() {
             for case in [UPPER_CASE, LOWER_CASE] {
-                let m = to(case, u32::from(c), CASE_RANGES);
+                let m = to(case, u32::from(c), &CASE_RANGES);
                 assert!(char::from_u32(m).is_some(), "{c:?}");
             }
         }

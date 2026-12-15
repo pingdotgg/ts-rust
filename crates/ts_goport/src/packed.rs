@@ -41,3 +41,44 @@ pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
 pub fn unpack(packed: &[u8]) -> String {
     String::from_utf8(unpack_bytes(packed)).expect("a packed text is UTF-8")
 }
+
+/// Reads the packed tables: what the writers of build.rs wrote (`write_int`,
+/// `write_ranges`, `write_text`).
+pub struct Reader(pub &'static [u8]);
+
+impl Reader {
+    /// An unsigned number: LEB128.
+    pub fn int(&mut self) -> u32 {
+        let (mut n, mut shift) = (0, 0);
+        loop {
+            let (&byte, rest) = self.0.split_first().expect("a packed number");
+            self.0 = rest;
+            n |= u32::from(byte & 0x7F) << shift;
+            if byte < 0x80 {
+                return n;
+            }
+            shift += 7;
+        }
+    }
+
+    /// Sorted ranges (first, last): their number, and for each one its
+    /// distance from the range before it and its length.
+    pub fn ranges(&mut self) -> Vec<(u32, u32)> {
+        let mut end = 0;
+        (0..self.int())
+            .map(|_| {
+                let start = end + self.int();
+                end = start + self.int();
+                (start, end)
+            })
+            .collect()
+    }
+
+    /// A text: its length and its bytes.
+    pub fn text(&mut self) -> &'static str {
+        let len = self.int() as usize;
+        let (text, rest) = self.0.split_at(len);
+        self.0 = rest;
+        std::str::from_utf8(text).expect("a packed text is UTF-8")
+    }
+}
