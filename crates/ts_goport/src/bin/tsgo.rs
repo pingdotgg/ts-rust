@@ -704,7 +704,7 @@ fn drop_go_signals() {
 /// limit goes up to one below the hard limit
 /// (`gostd::rlimit::raise_open_file_limit`), and fd 1 is checked for
 /// `O_NONBLOCK`, as Go `os.NewFile` does at start (`stdio::init`).
-/// Not Go: `set_data_limit_to_commit_limit` and `fit_stacks_to_memory`.
+/// Not Go: the threads that emit do not start under a memory limit.
 /// Returns the thrown signals and SIGHUP, for which the main thread waits
 /// on a pipe (`wait_go_signals`). Go throws in the signal handler, with no
 /// thread. None when they cannot be registered.
@@ -715,8 +715,6 @@ fn go_runtime_start() -> Option<GoSignals> {
     ts_goport::gostd::rlimit::raise_open_file_limit();
     #[cfg(target_os = "linux")]
     {
-        set_data_limit_to_commit_limit();
-        fit_stacks_to_memory();
         if ts_goport::gostd::stack::memory_limit().is_some() {
             // `tsc -b` checks some programs at the same time, and the threads
             // of their emit pools take most of the limit. Without a pool, the
@@ -732,65 +730,6 @@ fn go_runtime_start() -> Option<GoSignals> {
     }
     #[cfg(not(target_os = "linux"))]
     None
-}
-
-/// With `vm.overcommit_memory=2`, Linux counts a whole thread stack when the
-/// thread starts, and all processes together get no more than the commit
-/// limit. A few stacks of 1 GiB reach it, and then no thread can start. A
-/// data limit counts the same memory, and `gostd::stack` makes the stacks
-/// smaller under one. So the commit limit becomes the data limit of this
-/// process. It takes nothing away: the system refuses more in any case.
-/// PORT: not in Go. A goroutine stack grows, so Go starts small.
-#[cfg(target_os = "linux")]
-fn set_data_limit_to_commit_limit() {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    let mode = std::fs::read("/proc/sys/vm/overcommit_memory");
-    if !mode.is_ok_and(|mode| mode.starts_with(b"2")) {
-        return;
-    }
-    let Ok(info) = std::fs::read_to_string("/proc/meminfo") else {
-        return;
-    };
-    let kib = info.lines().find_map(|line| {
-        let value = line.strip_prefix("CommitLimit:")?.strip_suffix("kB")?;
-        value.trim().parse::<u64>().ok()
-    });
-    let limit = getrlimit(Resource::Data);
-    if let Some(bytes) = kib.map(|kib| kib << 10)
-        && limit.current.is_none_or(|current| bytes < current)
-    {
-        let current = Some(bytes);
-        let _ = setrlimit(Resource::Data, Rlimit { current, ..limit });
-    }
-}
-
-/// Linux refuses one mapping that is larger than all memory of the machine
-/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
-/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
-/// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
-/// 15,000 calls in each other. The data limit tells `gostd::stack`, which
-/// reads it once, so the old limit then comes back.
-/// PORT: not in Go (`set_data_limit_to_commit_limit`).
-#[cfg(target_os = "linux")]
-fn fit_stacks_to_memory() {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    let mut size = 2 << 30;
-    if ts_goport::alloc::can_map(size) {
-        return;
-    }
-    while size > 64 << 20 && !ts_goport::alloc::can_map(size) {
-        size /= 2;
-    }
-    let old = getrlimit(Resource::Data);
-    // A stack gets 1/64 of the limit.
-    let limit = size as u64 * 8;
-    if old.current.is_none_or(|old| limit < old) {
-        let current = Some(limit);
-        let maximum = old.maximum;
-        let _ = setrlimit(Resource::Data, Rlimit { current, maximum });
-        ts_goport::gostd::stack::max_stack_size();
-        let _ = setrlimit(Resource::Data, old);
-    }
 }
 
 /// The signals that `go_runtime_start` registers (Linux), or none.
