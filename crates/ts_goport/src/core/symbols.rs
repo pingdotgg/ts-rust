@@ -524,8 +524,10 @@ const LINKS: usize = 24;
 
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
-    /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
-    /// made: other checkers read it.
+    /// Go `*ast.Symbol`. Other checkers read a symbol that a binder made, so a
+    /// checker writes only its id and its links: the first checker that needs
+    /// links takes the place in the symbol (`links_state`), and only this
+    /// checker reads and writes it then.
     pub struct SymbolId: (48) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = LINKS;
