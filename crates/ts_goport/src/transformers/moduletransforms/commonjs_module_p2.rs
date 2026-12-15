@@ -66,7 +66,7 @@ impl CommonJSModuleTransformer {
                 };
 
             // If we're exporting these variables, then these just become assignments to 'exports.x'.
-            for mut variable in node.declaration_list().declarations().nodes().to_vec() {
+            for mut variable in node.declaration_list().declarations().nodes() {
                 let v = variable;
 
                 if is_identifier(v.name()) && is_local_name(&ec, v.name()) {
@@ -616,7 +616,7 @@ impl CommonJSModuleTransformer {
     /// exported identifiers that need to be flattened into individual export assignments.
     fn destructuring_needs_flattening(&mut self, node: Node) -> bool {
         if is_object_literal_expression(node) {
-            for elem in node.properties().to_vec() {
+            for elem in node.properties() {
                 match elem.kind() {
                     SyntaxKind::PropertyAssignment => {
                         if self.destructuring_needs_flattening(elem.initializer()) {
@@ -642,7 +642,7 @@ impl CommonJSModuleTransformer {
                 }
             }
         } else if is_array_literal_expression(node) {
-            for elem in node.elements().to_vec() {
+            for elem in node.elements() {
                 if is_spread_element(elem) {
                     if self.destructuring_needs_flattening(elem.expression()) {
                         return true;
@@ -887,10 +887,7 @@ impl CommonJSModuleTransformer {
 
                 let value = f.new_unique_name_ex(
                     "value",
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::OPTIMISTIC,
-                        ..Default::default()
-                    },
+                    AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
                 expression = f.new_assignment_expression(expression, value);
 
@@ -1302,7 +1299,7 @@ impl CommonJSModuleTransformer {
         let f = ec.factory();
         let expression = self.visit_node_with(VisitorKind::Root, node.expression());
         let mut arguments_list = node.argument_list();
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if !args.is_empty() {
             let mut first_argument = self.visit_node_with(VisitorKind::Root, args[0]);
             let first_argument_changed;

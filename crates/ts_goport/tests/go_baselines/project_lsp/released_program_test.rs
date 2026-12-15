@@ -2,10 +2,9 @@
 //! snapshot, request or other holder has it. Here the language server holds
 //! each `NewProgram` in an `Rc` (the project, its checker pool, the
 //! `ls_program` registry, a language service), so a released program is
-//! freed with its last holder (lsshells M2b). A clone shares the processed
-//! files of the load it came from, as Go `UpdateProgram` does. The publish
-//! of a file keeps that file's parse, because its `GoFile` borrows it.
-//! On the LSP dispatch thread these frees wait until the answer is sent
+//! freed with its last holder. A clone shares the processed
+//! files of the load it came from, as Go `UpdateProgram` does. On the LSP
+//! dispatch thread these frees wait until the answer is sent
 //! (`gostd::local::drop_later`).
 
 use std::rc::{Rc, Weak};
@@ -130,10 +129,10 @@ const JS_FILE: &str = "/home/projects/TS/p2/index.js";
 const JS_TEXT: &str = "/** @type {number} */\nexport const x = 1;\nconst y = ;\n";
 
 child_test! {
-    // A file version whose program is freed keeps what its `GoFile` borrows
-    // from the parse: the parse diagnostics and the JSDoc cache of a JS
-    // file. The edit makes a new version of index.js, so the old one is in
-    // the freed program only.
+    // The first version of a file outlives its program: its parse
+    // diagnostics and the JSDoc nodes of a JS file can still be read. The
+    // edit makes a new version of index.js, so the old one is in the freed
+    // program only.
     fn go_file_of_freed_program_reads_diagnostics_and_js_doc() {
         let session = bare_session(files(&[
             (

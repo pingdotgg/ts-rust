@@ -24,7 +24,7 @@ fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -52,8 +52,7 @@ fn check_effect_provide_with_layer(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
-    let args = call.argument_list();
+    let args = node.argument_list();
     if args.is_nil() || args.nodes().is_empty() {
         return None;
     }
@@ -61,7 +60,7 @@ fn check_effect_provide_with_layer(
     // Check if the expression references Effect.provide
     if !ctx
         .tp
-        .is_node_reference_to_effect_module_api(call.expression(), member!("provide"))
+        .is_node_reference_to_effect_module_api(node.expression(), member!("provide"))
     {
         return None;
     }

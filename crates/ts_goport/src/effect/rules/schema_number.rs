@@ -48,7 +48,7 @@ pub fn analyze_schema_number(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SchemaNum
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     tp.node_order(sf).walk_preorder(|node| {
         match node.kind() {
             SyntaxKind::ImportDeclaration | SyntaxKind::ImportEqualsDeclaration => {
@@ -120,9 +120,8 @@ fn schema_number_has_finite_method_check(tp: &mut TypeParser<'_>, node: Node) ->
         && schema_expression.parent().kind() == SyntaxKind::PropertyAccessExpression
     {
         let access_node = schema_expression.parent();
-        let access = access_node;
-        if access.expression() != schema_expression
-            || access.name().is_nil()
+        if access_node.expression() != schema_expression
+            || access_node.name().is_nil()
             || access_node.parent().is_nil()
             || access_node.parent().kind() != SyntaxKind::CallExpression
         {
@@ -133,7 +132,7 @@ fn schema_number_has_finite_method_check(tp: &mut TypeParser<'_>, node: Node) ->
         if call.expression() != access_node {
             return false;
         }
-        match access.name().text() {
+        match access_node.name().text() {
             "annotate" => {
                 schema_expression = access_node.parent();
             }
@@ -141,7 +140,7 @@ fn schema_number_has_finite_method_check(tp: &mut TypeParser<'_>, node: Node) ->
                 if call.argument_list().is_nil() {
                     return false;
                 }
-                return schema_number_has_finite_predicate(tp, &call.arguments().to_vec());
+                return schema_number_has_finite_predicate(tp, &call.arguments());
             }
             _ => {
                 return false;
@@ -184,17 +183,15 @@ fn schema_number_has_finite_predicate(tp: &mut TypeParser<'_>, arguments: &[Node
         if argument.kind() != SyntaxKind::CallExpression {
             continue;
         }
-        let predicate_call = argument;
-        if predicate_call.expression().is_nil() {
+        if argument.expression().is_nil() {
             continue;
         }
         if tp.is_node_reference_to_effect_schema_module_api(
-            predicate_call.expression(),
+            argument.expression(),
             member!("isFinite"),
-        ) || tp.is_node_reference_to_effect_schema_module_api(
-            predicate_call.expression(),
-            member!("isInt"),
-        ) {
+        ) || tp
+            .is_node_reference_to_effect_schema_module_api(argument.expression(), member!("isInt"))
+        {
             return true;
         }
     }

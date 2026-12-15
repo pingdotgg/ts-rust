@@ -27,7 +27,7 @@ fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
         |checks: &FxHashMap<Node, bool>, n: Node| checks.get(&n).copied().unwrap_or(false);
 
     // Breadth-first traversal matching the reference implementation
-    // PERF: the queue holds node order indexes (effperf4).
+    // PERF: the queue holds node order indexes.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: VecDeque<u32> = order.children(0).collect();
 
@@ -55,24 +55,22 @@ fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
             }
 
             SyntaxKind::PrefixUnaryExpression => {
-                let prefix = node;
-                if prefix.operator() == SyntaxKind::ExclamationToken {
+                if node.operator() == SyntaxKind::ExclamationToken {
                     condition_checks.insert(node, true);
-                    nodes_to_check.push(prefix.operand());
+                    nodes_to_check.push(node.operand());
                 }
             }
 
             SyntaxKind::BinaryExpression => {
-                let bin_expr = node;
-                let op_kind = bin_expr.operator_token().kind();
+                let op_kind = node.operator_token().kind();
                 if op_kind == SyntaxKind::BarBarToken
                     || op_kind == SyntaxKind::AmpersandAmpersandToken
                 {
                     if is_condition_check(&condition_checks, node.parent()) {
                         condition_checks.insert(node, true);
                     }
-                    nodes_to_check.push(bin_expr.left());
-                    nodes_to_check.push(bin_expr.right());
+                    nodes_to_check.push(node.left());
+                    nodes_to_check.push(node.right());
                 }
             }
             _ => {}

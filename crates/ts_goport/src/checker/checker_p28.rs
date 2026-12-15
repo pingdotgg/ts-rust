@@ -112,9 +112,8 @@ impl Checker {
         target: TypeId,
         node: Node,
         mapper: MapperId,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut alias = alias;
         if alias.is_nil() {
             alias = self.get_alias_for_type_node(node);
             if alias.is_some() && mapper.is_some() {
@@ -197,9 +196,9 @@ impl Checker {
         };
         t.set_properties(properties);
         t.set_signatures(signatures, call_signature_count as i32, index_infos);
-        // memberflags1: after the last write. `get_named_members` above can
-        // resolve aliases and run relations, and a weak bit stored then saw
-        // the old properties.
+        // After the last write. `get_named_members` above can resolve aliases
+        // and run relations, and a weak bit stored then saw the old
+        // properties.
         t.clear_weak_bits();
     }
 
@@ -234,7 +233,7 @@ impl Checker {
     }
 
     /// The member mask of a new union or intersection with these members
-    /// (`TypeId::member_mask`). Not in Go (memberflags1). It reads only flags
+    /// (`TypeId::member_mask`). Not in Go. It reads only flags
     /// and masks of types that exist, so it makes no type and reports
     /// nothing.
     fn member_mask_of(types: &[TypeId]) -> TypeFlags {
@@ -816,10 +815,9 @@ impl Checker {
     // Go: checker/checker.go:26103 getWidenedLiteralLikeTypeForContextualType
     pub fn get_widened_literal_like_type_for_contextual_type(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_type: TypeId,
     ) -> TypeId {
-        let mut t = t;
         if !self.is_literal_of_contextual_type(t, contextual_type) {
             let widened = self.get_widened_literal_type(t);
             t = self.get_widened_unique_es_symbol_type(widened);
@@ -927,7 +925,7 @@ impl Checker {
         // change, and a mapping that changes nothing costs no copy (Go
         // `changed` is `mapped_types.is_some()`). The list is a stack
         // `TypeSet`, as Go's `getTemporaryTypeSet` (`inline [16]`).
-        // PERF (typeset1): the prefix is copied with an iterator, as
+        // PERF: the prefix is copied with an iterator, as
         // `extend_from_slice` on a `SmallVec` costs a memmove and a memcpy
         // call. Go keeps spilled sets on a free list; a port of that list
         // measured slower than these stack sets, so the port has none.
@@ -1085,9 +1083,8 @@ impl Checker {
         types: &[TypeId],
         union_reduction: UnionReduction,
         alias: TypeAliasId,
-        origin: TypeId,
+        mut origin: TypeId,
     ) -> TypeId {
-        let mut origin = origin;
         // PORT: the set is built in a stack `TypeSet` and reduced in place.
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
@@ -1163,7 +1160,7 @@ impl Checker {
             let mut reduced_types: Vec<TypeId> = Vec::new();
             // Go: checker/checker.go:26311 `containsType(u.Types(), t)` for
             // each `t` and named union `u`, until one contains `t`.
-            // PERF: unionsort1. The keys of each named union's types are read
+            // PERF: The keys of each named union's types are read
             // once, when it is first searched, and the key of each `t` once.
             // The keyed searches make Go's comparisons (`search_keyed_types`).
             // Before, these searches made most of the union comparisons.
@@ -1315,8 +1312,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26424 addNamedUnions
-    pub fn add_named_unions(&self, named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
-        let mut named_unions = named_unions;
+    pub fn add_named_unions(&self, mut named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
         for &t in types {
             if t.flags().intersects(TypeFlags::UNION) {
                 let origin = t.as_union_type().origin();
@@ -1369,7 +1365,7 @@ impl Checker {
 
     // Go: checker/checker.go:26457 removeStringLiteralsMatchedByTemplateLiterals
     // PORT: Go returns the filtered slice; Rust filters `types` in place.
-    // PERF (sortmisc1): Go calls `isTypeMatchedByTemplateLiteralOrStringMapping`
+    // PERF: Go calls `isTypeMatchedByTemplateLiteralOrStringMapping`
     // for each template until one matches. For a template literal, that call
     // first tests the start and end texts (Go `inferFromLiteralPartsToTemplateLiteral`)
     // and returns false with no other effect when they do not match, which
@@ -1411,7 +1407,7 @@ impl Checker {
         template: TypeId,
     ) -> bool {
         if template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
-            // PERF (chkmid1): most pairs fail the start and end text test,
+            // PERF: most pairs fail the start and end text test,
             // so it runs before the inference.
             if t.flags().intersects(TypeFlags::STRING_LITERAL)
                 && self.string_literal_misses_template_literal_ends(t, template)
@@ -1705,8 +1701,8 @@ struct KeptUnionCall {
 /// - It reads only data that does not change once a type exists: type flags,
 ///   the object flags that it tests, alias, union origin and members, the
 ///   fresh and regular links of literals, and the sort data of
-///   `compare_types` (memberflags1 Go note section 1.4; Go writes `alias`
-///   and `origin` only directly after it makes the type).
+///   `compare_types` (Go writes `alias` and `origin` only directly after it
+///   makes the type).
 /// - Its sort makes the comparisons of the first call, so it asks only for
 ///   lazy symbol ids that the first call assigned.
 /// - `union_types` only grows, so its lookup in

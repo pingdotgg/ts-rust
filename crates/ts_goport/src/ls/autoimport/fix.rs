@@ -13,8 +13,6 @@ use crate::ls::autoimport::prelude::*;
 //   ts#64178); the Rust checker is a `RefCell` that the caller already
 //   borrows, so the caller passes it to each method that reads it (as the
 //   pinned ImportAdder decision does for the adder).
-// - Go passes `*ast.SourceFile` to program methods that take an
-//   `ast.HasFileName`: `source_file_has_file_name(file)` (view.rs).
 // - The change tracker's embedded Go `NodeFactory` is `ct.node_factory()`.
 //   Nodes are made into locals first, in Go argument order, before the
 //   tracker call that takes `&mut ct`.
@@ -424,18 +422,23 @@ pub fn add_to_existing_import(
 ) {
     match import_clause_or_binding_pattern.kind() {
         SyntaxKind::ObjectBindingPattern => {
-            let binding_pattern = import_clause_or_binding_pattern;
             if let Some(default_import) = default_import {
                 add_element_to_binding_pattern(
                     ct,
                     file,
-                    binding_pattern,
+                    import_clause_or_binding_pattern,
                     &default_import.name,
                     "default",
                 );
             }
             for named_import in named_imports {
-                add_element_to_binding_pattern(ct, file, binding_pattern, &named_import.name, "");
+                add_element_to_binding_pattern(
+                    ct,
+                    file,
+                    import_clause_or_binding_pattern,
+                    &named_import.name,
+                    "",
+                );
             }
         }
         SyntaxKind::ImportClause => {
@@ -453,11 +456,11 @@ pub fn add_to_existing_import(
                         Some(i) => i.add_as_type_only == lsproto::AddAsTypeOnly::NOT_ALLOWED,
                     });
 
-            let mut existing_specifiers: Vec<Node> = Vec::new();
+            let mut existing_specifiers = NodeSlice::NIL;
             if import_clause.named_bindings().is_some()
                 && import_clause.named_bindings().kind() == SyntaxKind::NamedImports
             {
-                existing_specifiers = import_clause.named_bindings().elements().to_vec();
+                existing_specifiers = import_clause.named_bindings().elements();
             }
 
             if let Some(default_import) = default_import {
@@ -514,23 +517,15 @@ pub fn add_to_existing_import(
 
                     // If we're promoting the clause from type-only, we need to transform the existing imports
                     // before attempting to insert the new named imports (for comparison purposes only)
-                    let mut specs_to_compare_against = existing_specifiers.clone();
-                    if promote_from_type_only && !existing_specifiers.is_empty() {
-                        specs_to_compare_against = existing_specifiers
-                            .iter()
-                            .map(|&e| {
-                                let spec = e;
-                                let mut property_name = Node::NIL;
-                                if spec.property_name().is_some() {
-                                    property_name = spec.property_name();
-                                }
-                                ct.node_factory().new_import_specifier(
-                                    true, // isTypeOnly
-                                    property_name,
-                                    spec.name(),
-                                )
-                            })
-                            .collect();
+                    let mut specs_to_compare_against = existing_specifiers.to_vec();
+                    if promote_from_type_only {
+                        for spec in &mut specs_to_compare_against {
+                            *spec = ct.node_factory().new_import_specifier(
+                                true, // isTypeOnly
+                                spec.property_name(),
+                                spec.name(),
+                            );
+                        }
                     }
 
                     for &spec in &new_specifiers {
@@ -546,14 +541,9 @@ pub fn add_to_existing_import(
                             insertion_index,
                         );
                     }
-                } else if !existing_specifiers.is_empty() {
+                } else if let Some(last_specifier) = existing_specifiers.last() {
                     for &spec in &new_specifiers {
-                        ct.insert_node_in_list_after(
-                            file,
-                            existing_specifiers[existing_specifiers.len() - 1],
-                            spec,
-                            NodeList::NIL,
-                        );
+                        ct.insert_node_in_list_after(file, last_specifier, spec, NodeList::NIL);
                     }
                 } else if !new_specifiers.is_empty() {
                     let list = ct.node_factory().new_node_list(&new_specifiers);
@@ -580,11 +570,9 @@ pub fn add_to_existing_import(
                 // Add 'type' modifier to existing specifiers (not newly added ones)
                 // We preserve the type-onlyness of existing specifiers regardless of whether
                 // it would make a difference in emit (user preference).
-                if !existing_specifiers.is_empty() {
-                    for &specifier in &existing_specifiers {
-                        if !specifier.is_type_only() {
-                            ct.insert_modifier_before(file, SyntaxKind::TypeKeyword, specifier);
-                        }
+                for specifier in existing_specifiers {
+                    if !specifier.is_type_only() {
+                        ct.insert_modifier_before(file, SyntaxKind::TypeKeyword, specifier);
                     }
                 }
             }
@@ -1332,23 +1320,22 @@ impl View {
                 // Side-effect import (no import clause) - can't add to it
                 continue;
             }
-            let import_clause = import_clause_node;
             // ts#63915: no auto-import into a source phase import (fix.go:759).
-            if import_clause.phase_modifier() == SyntaxKind::SourceKeyword {
+            if import_clause_node.phase_modifier() == SyntaxKind::SourceKeyword {
                 continue;
             }
 
-            let named_bindings = import_clause.named_bindings();
+            let named_bindings = import_clause_node.named_bindings();
             // A type-only import may not have both a default and named imports, so the only way a name can
             // be added to an existing type-only import is adding a named import to existing named bindings.
-            if import_clause.is_type_only()
+            if import_clause_node.is_type_only()
                 && !(import_kind == lsproto::ImportKind::NAMED && named_bindings.is_some())
             {
                 continue;
             }
 
             if import_kind == lsproto::ImportKind::DEFAULT
-                && (import_clause.name().is_some() ||
+                && (import_clause_node.name().is_some() ||
                     // Cannot add a default import as type-only if the import already has named bindings
                     add_as_type_only == lsproto::AddAsTypeOnly::REQUIRED && named_bindings.is_some())
             {
@@ -1377,7 +1364,7 @@ impl View {
                 ..Default::default()
             });
 
-            let is_type_only = import_clause.is_type_only();
+            let is_type_only = import_clause_node.is_type_only();
             // Give preference to putting types in existing type-only imports and avoiding conversions
             // of import statements to/from type-only.
             if (add_as_type_only != lsproto::AddAsTypeOnly::NOT_ALLOWED && is_type_only)
@@ -1421,7 +1408,7 @@ fn get_import_kind(
     force_import_keyword: bool,
 ) -> lsproto::ImportKind {
     if program.options().verbatim_module_syntax.is_true()
-        && program.get_emit_module_format_of_file(&source_file_has_file_name(importing_file))
+        && program.get_emit_module_format_of_file(&*source_file(importing_file))
             == ModuleKind::COMMON_JS
     {
         return lsproto::ImportKind::COMMON_JS;
@@ -1649,7 +1636,7 @@ impl View {
         //    TODO: consider removing `impliedNodeFormatForEmit`
         match self
             .program
-            .get_implied_node_format_for_emit(&source_file_has_file_name(self.importing_file))
+            .get_implied_node_format_for_emit(&*source_file(self.importing_file))
         {
             ModuleKind::COMMON_JS => return true,
             ModuleKind::ES_NEXT => return false,
@@ -1896,7 +1883,7 @@ fn promote_from_type_only(
             if spec.is_type_only() {
                 if spec.parent().is_some() && spec.parent().kind() == SyntaxKind::NamedImports {
                     let named_imports_node = spec.parent();
-                    let elements = named_imports_node.elements().to_vec();
+                    let elements = named_imports_node.elements();
                     if elements.len() > 1 {
                         // Create a synthetic specifier with isTypeOnly=false to compute sorted position
                         let mut property_name = Node::NIL;
@@ -1924,21 +1911,21 @@ fn promote_from_type_only(
                         );
                         let current_index = elements
                             .iter()
-                            .position(|&e| e == alias_declaration)
+                            .position(|e| e == spec)
                             .map_or(-1, |i| i as i32);
                         if insertion_index != current_index {
-                            changes.delete(source_file, alias_declaration);
+                            changes.delete(source_file, spec);
                             changes.insert_import_specifier_at_index(
                                 source_file,
                                 new_specifier,
                                 spec.parent(),
                                 insertion_index,
                             );
-                            return alias_declaration;
+                            return spec;
                         }
                     }
                     // If no re-sorting needed, just remove the 'type' keyword
-                    let first_token = lsutil::get_first_token(alias_declaration, source_file);
+                    let first_token = lsutil::get_first_token(spec, source_file);
                     let type_keyword_pos = get_token_pos_of_node(first_token, source_file, false);
                     let target_node = if spec.property_name().is_some() {
                         spec.property_name()
@@ -1948,7 +1935,7 @@ fn promote_from_type_only(
                     let target_pos = get_token_pos_of_node(target_node, source_file, false);
                     changes.delete_range(source_file, TextRange::new(type_keyword_pos, target_pos));
                 }
-                alias_declaration
+                spec
             } else {
                 // The parent import clause is type-only
                 if spec.parent().is_nil() || spec.parent().kind() != SyntaxKind::NamedImports {
@@ -1968,7 +1955,7 @@ fn promote_from_type_only(
                     source_file,
                     preferences,
                     convert_existing_to_type_only,
-                    alias_declaration,
+                    spec,
                 );
                 spec.parent().parent()
             }
@@ -2008,13 +1995,12 @@ fn promote_from_type_only(
 
         SyntaxKind::ImportEqualsDeclaration => {
             // Remove the 'type' keyword (which is the second token: 'import' 'type' name '=' ...)
-            let import_eq_decl = alias_declaration;
             // The type keyword is after 'import' and before the name
             let sf_text = source_file_text(source_file);
             let mut scan = scanner_ls::get_scanner_for_source_file(
                 source_file,
                 &sf_text,
-                import_eq_decl.pos(),
+                alias_declaration.pos(),
             );
             // Skip 'import' keyword to get to 'type'
             scan.scan();
@@ -2059,7 +2045,7 @@ fn promote_import_clause(
     if convert_existing_to_type_only.is_true() {
         let named_imports = import_clause.named_bindings();
         if named_imports.is_some() && named_imports.kind() == SyntaxKind::NamedImports {
-            let elements = named_imports.elements().to_vec();
+            let elements = named_imports.elements();
             if elements.len() > 1 {
                 // Check if the list is sorted and if we need to reorder
                 let (_, is_sorted) = lsutil::get_named_import_specifier_comparer_with_detection(
@@ -2075,15 +2061,9 @@ fn promote_import_clause(
                     alias_declaration.kind() == SyntaxKind::ImportSpecifier
                 {
                     // Find the index of the alias declaration
-                    let mut alias_index: i32 = -1;
-                    for (i, &element) in elements.iter().enumerate() {
-                        if element == alias_declaration {
-                            alias_index = i as i32;
-                            break;
-                        }
-                    }
+                    let alias_index = elements.iter().position(|e| e == alias_declaration);
                     // If not already at index 0, move it there
-                    if alias_index > 0 {
+                    if alias_index.is_some_and(|i| i > 0) {
                         // Delete the specifier from its current position
                         changes.delete(source_file, alias_declaration);
                         // Insert it at index 0
@@ -2097,8 +2077,7 @@ fn promote_import_clause(
                 }
 
                 // Add 'type' keyword to all other import specifiers that aren't already type-only
-                for &element in &elements {
-                    let spec = element;
+                for element in elements {
                     // Skip the specifier being promoted (if aliasDeclaration is an ImportSpecifier)
                     if alias_declaration.is_some()
                         && alias_declaration.kind() == SyntaxKind::ImportSpecifier
@@ -2107,7 +2086,7 @@ fn promote_import_clause(
                         continue;
                     }
                     // Skip if already type-only
-                    if !spec.is_type_only() {
+                    if !element.is_type_only() {
                         changes.insert_modifier_before(
                             source_file,
                             SyntaxKind::TypeKeyword,
@@ -2145,9 +2124,8 @@ fn delete_type_keyword(changes: &mut change::Tracker, source_file: Node, start_p
 // Go: ls/autoimport/fix.go:1304 getModuleSpecifierText
 fn get_module_specifier_text(promoted_declaration: Node) -> String {
     if promoted_declaration.kind() == SyntaxKind::ImportEqualsDeclaration {
-        let import_equals_declaration = promoted_declaration;
-        if is_external_module_reference(import_equals_declaration.module_reference()) {
-            let expr = import_equals_declaration.module_reference().expression();
+        if is_external_module_reference(promoted_declaration.module_reference()) {
+            let expr = promoted_declaration.module_reference().expression();
             if expr.is_some() {
                 if is_string_literal_like(expr) {
                     return expr.text().to_string();
@@ -2155,7 +2133,7 @@ fn get_module_specifier_text(promoted_declaration: Node) -> String {
                 return get_text_of_node(expr);
             }
         }
-        return get_text_of_node(import_equals_declaration.module_reference());
+        return get_text_of_node(promoted_declaration.module_reference());
     }
     let module_specifier = promoted_declaration.parent().module_specifier();
     if is_string_literal_like(module_specifier) {

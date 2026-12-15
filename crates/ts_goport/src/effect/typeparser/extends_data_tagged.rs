@@ -50,27 +50,25 @@ impl TypeParser<'_> {
                     continue;
                 }
 
-                let ewta = element;
-                if ewta.is_nil() || ewta.expression().is_nil() {
+                if element.is_nil() || element.expression().is_nil() {
                     continue;
                 }
 
                 // The expression should be a CallExpression: Data.TaggedError("key")
-                let call_node = ewta.expression();
+                let call_node = element.expression();
                 if !is_call_expression(call_node) {
                     continue;
                 }
-                let call = call_node;
-                if call.is_nil() {
+                if call_node.is_nil() {
                     continue;
                 }
 
                 // The call's expression should be a PropertyAccessExpression: Data.TaggedError
-                if call.expression().is_nil() {
+                if call_node.expression().is_nil() {
                     continue;
                 }
                 if !self.is_node_reference_to_effect_data_module_api(
-                    call.expression(),
+                    call_node.expression(),
                     member!("TaggedError"),
                 ) {
                     continue;
@@ -78,7 +76,7 @@ impl TypeParser<'_> {
 
                 // Extract key string literal from call's first argument
                 let mut key_string_literal = Node::NIL;
-                let arguments = call.argument_list();
+                let arguments = call_node.argument_list();
                 if arguments.is_some() && !arguments.nodes().is_empty() {
                     let arg = arguments.nodes().get(0);
                     if is_string_literal(arg) {

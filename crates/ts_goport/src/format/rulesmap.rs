@@ -32,11 +32,10 @@ pub fn get_rules(context: &mut FormattingContext, rules: &mut Vec<&'static RuleI
 // Go: format/rulesmap.go:34 getRuleBucketIndex
 pub fn get_rule_bucket_index(row: SyntaxKind, column: SyntaxKind) -> i32 {
     crate::go_assert!(
-        row as u16 <= SyntaxKind::LAST_KEYWORD as u16
-            && column as u16 <= SyntaxKind::LAST_KEYWORD as u16,
+        row <= SyntaxKind::LAST_KEYWORD && column <= SyntaxKind::LAST_KEYWORD,
         "Must compute formatting context from tokens"
     );
-    (row as i32 * MAP_ROW_LENGTH) + column as i32
+    (i32::from(row.0) * MAP_ROW_LENGTH) + i32::from(column.0)
 }
 
 // Go: format/rulesmap.go:40 maskBitSize
@@ -44,7 +43,7 @@ pub const MASK_BIT_SIZE: i32 = 5;
 // Go: format/rulesmap.go:41 mask
 pub const MASK: i32 = 0b11111; // MaskBitSize bits
 // Go: format/rulesmap.go:42 mapRowLength
-pub const MAP_ROW_LENGTH: i32 = SyntaxKind::LAST_TOKEN as i32 + 1;
+pub const MAP_ROW_LENGTH: i32 = SyntaxKind::LAST_TOKEN.0 as i32 + 1;
 
 /**
  * For a given rule action, gets a mask of other rule actions that

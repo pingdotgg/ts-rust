@@ -233,17 +233,17 @@ fn check_on_this_thread(lives: &[Live]) -> Vec<[Box<Checker>; 2]> {
     let mut texts: Vec<[String; 2]> = vec![[String::new(), String::new()]; lives.len()];
     let most_files = lives
         .iter()
-        .map(|live| live.program.source_file_order().len())
+        .map(|live| live.program.source_files().count())
         .max()
         .unwrap_or(0);
     for position in 0..most_files {
         for ((live, pair), text) in lives.iter().zip(&mut checkers).zip(&mut texts) {
-            let Some(&file) = live.program.source_file_order().get(position) else {
+            let Some(file) = live.program.source_files().nth(position) else {
                 continue;
             };
             let _scope = enter_program(Some(live.program));
             for (checker, text) in pair.iter_mut().zip(text.iter_mut()) {
-                check_file(checker, go_file(file).root, text);
+                check_file(checker, file.root, text);
             }
         }
     }
@@ -266,7 +266,7 @@ fn check_on_this_thread(lives: &[Live]) -> Vec<[Box<Checker>; 2]> {
 /// Step 3 of `live` for one checker and one file of the current program.
 fn check_file(checker: &mut Checker, file: Node, text: &mut String) {
     let info = source_file_info(file);
-    let _ = writeln!(text, "== {}", info.file_name);
+    let _ = writeln!(text, "== {}", info.file_name());
     for diagnostic in get_semantic_diagnostics_with_checker(
         &ts_goport::gostd::context::background(),
         checker,
@@ -300,10 +300,9 @@ fn check_symbol_ids(lives: &[Live], checkers: &[[Box<Checker>; 2]]) {
     for (live, pair) in lives.iter().zip(checkers) {
         let _scope = enter_program(Some(live.program));
         let mut pending: Vec<SymbolId> = Vec::new();
-        for &file in live.program.source_file_order().iter() {
-            let root = go_file(file).root;
-            pending.push(root.symbol());
-            pending.extend(root.locals().values());
+        for file in live.program.source_files() {
+            pending.push(file.root.symbol());
+            pending.extend(file.root.locals().values());
         }
         for checker in pair {
             pending.extend(checker.globals.values());
@@ -349,12 +348,8 @@ fn release(out: &Path, p_config: &str, q_config: &str) {
             write(&q_out.join("q.txt"), &q_first.0);
             write(&q_out.join("q.status"), q_first.1.to_string().as_bytes());
             let scope = enter_program(Some(q));
-            let file = go_file(
-                *q.source_file_order()
-                    .last()
-                    .expect("the second program has files"),
-            )
-            .root;
+            let file = q.source_files().last();
+            let file = file.expect("the second program has files").root;
             let before =
                 with_type_checker_for_file(file, move |checker| diagnostics_text(checker, file));
             // This job holds a checker of Q while P is released.

@@ -403,173 +403,154 @@ impl Checker {
                 self.mark_decorator_alias_referenced(location);
             }
             ReferenceHint::UNSPECIFIED => {
-                // PERF: emitscan2. One view of `location`: one kind read and, for names, one
-                // parent read. They replace the separate kind predicates that Go calls
-                // (IsJsxTagName, IsIdentifier, IsShorthandPropertyAssignment,
-                // IsPropertyAccessOrQualifiedName, IsExportAssignment, IsJsxOpeningLikeElement,
-                // IsJsxOpeningFragment, IsImportEqualsDeclaration, IsExportSpecifier,
-                // CanHaveDecorators). These are all pure kind tests. The side-effect calls,
-                // their order and the returns are Go's.
-                let loc = location;
-                if loc.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+                if location.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
                     // We cannot answer semantic questions within a with block, do not proceed any further
                     return;
                 }
-                let kind = loc.kind();
-                if kind == SyntaxKind::Identifier || kind == SyntaxKind::JsxNamespacedName {
-                    // Go 28843. isJsxIntrinsicTagName (checker/utilities.go:1238) is false for every
-                    // other kind, and IsJsxTagName (ast/utilities.go:1391) only reads.
-                    let parent = loc.parent();
-                    if is_jsx_tag_name(location) && is_jsx_intrinsic_tag_name(location) {
-                        return; // builtin JSX tag names aren't real type refs by most metrics, but are expressions, so must be filtered
-                    }
-                    if kind == SyntaxKind::Identifier {
-                        let parent_kind = parent.kind();
-                        let parent_node = parent;
-                        // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
-                        // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
-                        // checks the initializer and never resolves the property name, so resolving it here would report a spurious
-                        // "No value exists in scope for the shorthand property" diagnostic. Skip such names to match checking.
-                        if parent_kind == SyntaxKind::ShorthandPropertyAssignment
-                            && parent_node.name() == location
-                            && parent_node.object_assignment_initializer().is_some()
-                            && !is_assignment_target(parent_node.parent())
-                        {
-                            return;
-                        }
-                        // Go: checker.go:28857 ast.FindManyAncestors(location, ast.IsMetaProperty,
-                        // ast.IsDecorator, ast.IsForInOrOfStatement, ast.IsComputedPropertyName,
-                        // ast.IsHeritageClause) (ast/utilities.go:970).
-                        // PERF: emitscan1. Each Go callback is a test of one kind, and no two
-                        // callbacks match the same kind (ast_generated.go:4455, 837, 798, 2247;
-                        // utilities.go:219). One kind read per ancestor selects the slot. The walk
-                        // reads kinds and parents from the published store
-                        // (`find_ancestor_with_kind`), not 5 registry reads per step. The slots,
-                        // the fill order (nearest first) and the stop when all 5 are found are Go's.
-                        let mut res = [Node::NIL; 5];
-                        let mut found = 0;
-                        find_ancestor_with_kind(location, |n, kind| {
-                            let i = match kind {
-                                SyntaxKind::MetaProperty => 0,
-                                SyntaxKind::Decorator => 1,
-                                SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => 2,
-                                SyntaxKind::ComputedPropertyName => 3,
-                                SyntaxKind::HeritageClause => 4,
-                                _ => return false,
-                            };
-                            if res[i].is_nil() {
-                                res[i] = n;
-                                found += 1;
-                            }
-                            found == res.len()
-                        });
-                        let [
-                            meta_property,
-                            decorator,
-                            for_node,
-                            computed_name,
-                            heritage_clause,
-                        ] = res;
-                        if meta_property.is_some() {
-                            return; // identifiers in meta properties shouldn't be resolved, but are expressions, so must be filtered
-                        }
-                        if decorator.is_some() {
-                            // Decorators on nodes that cannot be decorated (e.g. class expressions, static blocks,
-                            // `this` parameters) are never resolved during normal checking, so resolving them here would
-                            // report spurious diagnostics. Only bail out for such invalid-position decorators; valid
-                            // decorator expressions must still be resolved and marked for emit.
-                            let decorated = decorator.parent();
-                            if decorated.is_some()
-                                && !node_can_be_decorated(
-                                    self.legacy_decorators,
-                                    decorated,
-                                    decorated.parent(),
-                                    decorated.parent().parent(),
-                                )
-                            {
-                                return;
-                            }
-                        }
-                        // The right-hand side of a 'for-in'/'for-of' statement whose initializer is an empty variable
-                        // declaration list (a grammar error, e.g. `for (var of X)`) is never checked, because the RHS
-                        // is only checked while inferring the type of a variable declaration and there is none here.
-                        // Resolving identifiers in the RHS here would report spurious diagnostics.
-                        if for_node.is_some() {
-                            let initializer = for_node.initializer();
-                            let expression = for_node.expression();
-                            if is_variable_declaration_list(initializer)
-                                && initializer.declarations().nodes().len() == 0
-                                && expression.is_some()
-                                && (location == expression
-                                    || is_node_descendant_of(location, expression))
-                            {
-                                return;
-                            }
-                        }
-                        // ts#64674, Go N' checker.go:28798: enum member names are checked now (checkEnumMember).
-                        if computed_name.is_some() {
-                            if is_invalid_computed_property_name(computed_name) {
-                                return;
-                            }
-                        }
-                        if heritage_clause.is_some() {
-                            // extends heritage clauses on interfaces are not expressions and are unchecked if they are
-                            if is_interface_declaration(heritage_clause.parent()) {
-                                return;
-                            }
-                            // On a class, only the first `extends` type is resolved as a value (the base class); any
-                            // additional `extends` types are grammar errors (e.g. `class C extends A extends B` or
-                            // `class C extends A, B`) and are never resolved during checking.
-                            if is_class_like(heritage_clause.parent())
-                                && heritage_clause.token() == SyntaxKind::ExtendsKeyword
-                            {
-                                let first_extends =
-                                    get_class_extends_heritage_element(heritage_clause.parent());
-                                if first_extends.is_some()
-                                    && location != first_extends
-                                    && !is_node_descendant_of(location, first_extends)
-                                {
-                                    return;
-                                }
-                            }
-                        }
-                        // Identifiers in expression contexts are emitted, so we need to follow their referenced aliases and mark them as used
-                        // Some non-expression identifiers are also treated as expression identifiers for this purpose, eg, `a` in `b = {a}` or `q` in `import r = q`
-                        // This is the exception, rather than the rule - most non-expression identifiers are declaration names.
-                        if (is_expression_node(loc)
-                            || parent_kind == SyntaxKind::ShorthandPropertyAssignment)
-                            && should_mark_identifier_alias_referenced(location)
-                        {
-                            if matches!(
-                                parent_kind,
-                                SyntaxKind::PropertyAccessExpression | SyntaxKind::QualifiedName
-                            ) {
-                                let left = if parent_kind == SyntaxKind::PropertyAccessExpression {
-                                    parent_node.expression()
-                                } else {
-                                    parent_node.left()
-                                };
-                                if left != location {
-                                    return; // Only mark the LHS (the RHS is a property lookup)
-                                }
-                            }
-                            self.mark_identifier_alias_referenced(location);
-                            return;
-                        }
-                    }
+                if is_jsx_tag_name(location) && is_jsx_intrinsic_tag_name(location) {
+                    return; // builtin JSX tag names aren't real type refs by most metrics, but are expressions, so must be filtered
                 }
-                match kind {
+                if is_identifier(location) {
+                    let parent = location.parent();
+                    // Identifiers in expression contexts are emitted, so we need to follow their referenced aliases and mark them as used
+                    // Some non-expression identifiers are also treated as expression identifiers for this purpose, eg, `a` in `b = {a}` or `q` in `import r = q`
+                    // This is the exception, rather than the rule - most non-expression identifiers are declaration names.
+                    // PERF: Go makes these tests after the tests below. All of
+                    // them only read the tree, and an identifier that fails has
+                    // no effect in Go, so the walk to the root runs only for
+                    // the names that get marked.
+                    if !is_expression_node(location) && !is_shorthand_property_assignment(parent)
+                        || !should_mark_identifier_alias_referenced(location)
+                    {
+                        return;
+                    }
+                    if is_property_access_or_qualified_name(parent) {
+                        let left = if is_property_access_expression(parent) {
+                            parent.expression()
+                        } else {
+                            parent.left()
+                        };
+                        if left != location {
+                            return; // Only mark the LHS (the RHS is a property lookup)
+                        }
+                    }
+                    // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
+                    // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
+                    // checks the initializer and never resolves the property name, so resolving it here would report a spurious
+                    // "No value exists in scope for the shorthand property" diagnostic. Skip such names to match checking.
+                    if is_shorthand_property_assignment(parent)
+                        && parent.name() == location
+                        && parent.object_assignment_initializer().is_some()
+                        && !is_assignment_target(parent.parent())
+                    {
+                        return;
+                    }
+                    // Go: checker.go:28857 ast.FindManyAncestors(location, ast.IsMetaProperty,
+                    // ast.IsDecorator, ast.IsForInOrOfStatement, ast.IsComputedPropertyName,
+                    // ast.IsHeritageClause) (ast/utilities.go:970).
+                    // Each Go callback tests one kind, so the kind selects the slot.
+                    let mut res = [Node::NIL; 5];
+                    let mut found = 0;
+                    find_ancestor(location, |n| {
+                        let i = match n.kind() {
+                            SyntaxKind::MetaProperty => 0,
+                            SyntaxKind::Decorator => 1,
+                            SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => 2,
+                            SyntaxKind::ComputedPropertyName => 3,
+                            SyntaxKind::HeritageClause => 4,
+                            _ => return false,
+                        };
+                        if res[i].is_nil() {
+                            res[i] = n;
+                            found += 1;
+                        }
+                        found == res.len()
+                    });
+                    let [
+                        meta_property,
+                        decorator,
+                        for_node,
+                        computed_name,
+                        heritage_clause,
+                    ] = res;
+                    if meta_property.is_some() {
+                        return; // identifiers in meta properties shouldn't be resolved, but are expressions, so must be filtered
+                    }
+                    if decorator.is_some() {
+                        // Decorators on nodes that cannot be decorated (e.g. class expressions, static blocks,
+                        // `this` parameters) are never resolved during normal checking, so resolving them here would
+                        // report spurious diagnostics. Only bail out for such invalid-position decorators; valid
+                        // decorator expressions must still be resolved and marked for emit.
+                        let decorated = decorator.parent();
+                        if decorated.is_some()
+                            && !node_can_be_decorated(
+                                self.legacy_decorators,
+                                decorated,
+                                decorated.parent(),
+                                decorated.parent().parent(),
+                            )
+                        {
+                            return;
+                        }
+                    }
+                    // The right-hand side of a 'for-in'/'for-of' statement whose initializer is an empty variable
+                    // declaration list (a grammar error, e.g. `for (var of X)`) is never checked, because the RHS
+                    // is only checked while inferring the type of a variable declaration and there is none here.
+                    // Resolving identifiers in the RHS here would report spurious diagnostics.
+                    if for_node.is_some() {
+                        let initializer = for_node.initializer();
+                        let expression = for_node.expression();
+                        if is_variable_declaration_list(initializer)
+                            && initializer.declarations().nodes().len() == 0
+                            && expression.is_some()
+                            && (location == expression
+                                || is_node_descendant_of(location, expression))
+                        {
+                            return;
+                        }
+                    }
+                    // ts#64674, Go N' checker.go:28798: enum member names are checked now (checkEnumMember).
+                    if computed_name.is_some() {
+                        if is_invalid_computed_property_name(computed_name) {
+                            return;
+                        }
+                    }
+                    if heritage_clause.is_some() {
+                        // extends heritage clauses on interfaces are not expressions and are unchecked if they are
+                        if is_interface_declaration(heritage_clause.parent()) {
+                            return;
+                        }
+                        // On a class, only the first `extends` type is resolved as a value (the base class); any
+                        // additional `extends` types are grammar errors (e.g. `class C extends A extends B` or
+                        // `class C extends A, B`) and are never resolved during checking.
+                        if is_class_like(heritage_clause.parent())
+                            && heritage_clause.token() == SyntaxKind::ExtendsKeyword
+                        {
+                            let first_extends =
+                                get_class_extends_heritage_element(heritage_clause.parent());
+                            if first_extends.is_some()
+                                && location != first_extends
+                                && !is_node_descendant_of(location, first_extends)
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    self.mark_identifier_alias_referenced(location);
+                    return;
+                }
+                match location.kind() {
                     SyntaxKind::PropertyAccessExpression | SyntaxKind::QualifiedName => {
                         let mut top_prop = location;
                         while is_property_access_or_qualified_name(top_prop) {
                             // Names in an import type's qualifier (`ns.y` in `typeof import("./b").ns.y`) are exports of the imported module, not references to this file's imports
                             // (ts#64636, Go N' checker.go:28844)
-                            // PERF: deepqual1. Go asks `isImportTypeQualifierPart` at each
-                            // node, and it climbs to the top of the QualifiedName chain each
-                            // time: the emit walk over an N-level name is O(N^3). Every node
-                            // in a chain has the answer of the chain top, and the loop reaches
-                            // the top unless it returns first, so the test runs only at the
-                            // top. Returns are Go's for every input.
+                            // PERF: Go asks `isImportTypeQualifierPart` at each
+                            // node, and it climbs to the top of the QualifiedName
+                            // chain each time: O(N^3) for an N-level name. Every
+                            // node of a chain has the answer of its top, and the
+                            // loop reaches the top unless it returns first, so the
+                            // test runs only there.
                             if is_part_of_type_node(top_prop)
                                 || (!is_qualified_name(top_prop.parent())
                                     && is_import_type_qualifier_part(top_prop).is_some())
@@ -596,7 +577,7 @@ impl Checker {
                         return;
                     }
                     SyntaxKind::ImportEqualsDeclaration => {
-                        if is_internal_module_import_equals_declaration_p31(location)
+                        if is_internal_module_import_equals_declaration(location)
                             || self.check_external_import_or_export_declaration(location)
                         {
                             self.mark_import_equals_alias_referenced(location);
@@ -613,7 +594,7 @@ impl Checker {
                 if !self.compiler_options.emit_decorator_metadata.is_true() {
                     return;
                 }
-                if !can_have_decorators_kind(kind)
+                if !can_have_decorators(location)
                     || !has_decorators(location)
                     || location.modifiers().is_nil()
                     || !node_can_be_decorated(
@@ -634,71 +615,30 @@ impl Checker {
 }
 
 // Go: checker/checker.go:28976 isExportOrExportExpression
-// PERF: checkid1. The walk reads each node and its parent through views,
-// with one kind read of the parent: the walk goes to the root for most
-// locations. The tests and their order are Go's.
-// PERF: parentname1. Go's `FindAncestor` callback reads `n.Parent`, and the
-// walk then reads it again. Here the parent is read once per step and is
-// the next node.
 pub fn is_export_or_export_expression(location: Node) -> bool {
-    let mut n = location;
-    while n.is_some() {
+    find_ancestor(location, |n| {
         let parent = n.parent();
-        match parent.kind() {
-            // `is_any_export_assignment(parent)`.
-            SyntaxKind::ExportAssignment => {
-                if parent.expression() == n && is_entity_name_expression(n) {
-                    return true;
-                }
-            }
-            SyntaxKind::ExportSpecifier => {
-                if parent.name() == n || parent.property_name() == n {
-                    return true;
-                }
-            }
-            _ => {}
+        if is_any_export_assignment(parent) {
+            return parent.expression() == n && is_entity_name_expression(n);
         }
-        n = parent;
-    }
-    false
+        is_export_specifier(parent) && (parent.name() == n || parent.property_name() == n)
+    })
+    .is_some()
 }
 
 // Go: checker/checker.go:28991 shouldMarkIdentifierAliasReferenced
-// PERF: chkA. The parent and the great-grandparent come with their kinds
-// (`node_parent_and_kind`, one store lookup each), so each node is looked up
-// once. The tests and their order are Go's.
 pub fn should_mark_identifier_alias_referenced(node: Node) -> bool {
-    let (parent, parent_kind) = node_parent_and_kind(node);
-    if parent.is_some() {
-        // A property access expression LHS? checkPropertyAccessExpression will handle that.
-        if parent_kind == SyntaxKind::PropertyAccessExpression && parent.expression() == node {
-            return false;
-        }
-        // Next two check for an identifier inside a type only export.
-        if parent_kind == SyntaxKind::ExportSpecifier && parent.is_type_only() {
-            return false;
-        }
-        let grandparent = parent.parent();
-        if grandparent.is_some() {
-            let (great_grandparent, great_grandparent_kind) = node_parent_and_kind(grandparent);
-            if great_grandparent_kind == SyntaxKind::ExportDeclaration
-                && great_grandparent.is_type_only()
-            {
-                return false;
-            }
-        }
+    let parent = node.parent();
+    // A property access expression LHS? checkPropertyAccessExpression will handle that.
+    if is_property_access_expression(parent) && parent.expression() == node {
+        return false;
     }
-    true
-}
-
-// Go: checker/checker.go:29012 isInternalModuleImportEqualsDeclaration
-// PORT: `ast.IsInternalModuleImportEqualsDeclaration` already ports to the
-// free fn `is_internal_module_import_equals_declaration` (ast/utilities).
-// This checker-package copy is private and suffixed so the prelude globs do
-// not see two items with one name.
-fn is_internal_module_import_equals_declaration_p31(node: Node) -> bool {
-    node.kind() == SyntaxKind::ImportEqualsDeclaration
-        && node.module_reference().kind() != SyntaxKind::ExternalModuleReference
+    // Next two check for an identifier inside a type only export.
+    if is_export_specifier(parent) && parent.is_type_only() {
+        return false;
+    }
+    let great_grandparent = parent.parent().parent();
+    !(is_export_declaration(great_grandparent) && great_grandparent.is_type_only())
 }
 
 impl Checker {
@@ -714,12 +654,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:29027 markPropertyAliasReferenced
-    // PERF: aliasmark1n. Go tests `isPartOfImportEqualsModuleReference` (a
-    // walk to the root) before the `left` test. Both only read the AST and
-    // return with no effect, so the cheap `left` test goes first: `this.x`
-    // and the outer accesses of `a.b.c` skip the walk. Returns and effects
-    // are Go's for every input; `getResolvedSymbol` and the rest keep Go's
-    // order.
+    // PERF: Go tests `isPartOfImportEqualsModuleReference` first, which walks to
+    // the root. The tests of `left` have no effect and are cheap, so they go first.
     pub fn mark_property_alias_referenced(
         &mut self,
         location: Node, /*PropertyAccessExpression | QualifiedName*/
@@ -732,6 +668,15 @@ impl Checker {
             location.left()
         };
         if is_this_identifier(left) || !is_identifier(left) {
+            return;
+        }
+        // With a type of `left` and its resolved symbol, all this can do is to mark that symbol,
+        // and only an alias can be marked.
+        let resolved = self.symbol_node_links.get(left).resolved_symbol;
+        if parent_type.is_some()
+            && resolved.is_some()
+            && !is_non_local_alias(resolved, SymbolFlags::VALUE)
+        {
             return;
         }
         if is_part_of_import_equals_module_reference(location) {
@@ -882,7 +827,7 @@ impl Checker {
             }
             jsx_factory_sym = self.resolve_name(
                 jsx_factory_location,
-                &jsx_factory_namespace,
+                jsx_factory_namespace,
                 flags,
                 jsx_factory_ref_err,
                 true,  /*isUse*/
@@ -908,7 +853,7 @@ impl Checker {
             let file = get_source_file_of_node(node);
             let entity = self.get_jsx_factory_entity(file);
             if entity.is_some() {
-                let local_jsx_namespace = get_first_identifier(entity).text();
+                let local_jsx_namespace = get_first_identifier(entity).text_name();
                 let mut flags = SymbolFlags::VALUE;
                 if !should_factory_ref_err {
                     flags = flags.without(SymbolFlags::ENUM);
@@ -950,7 +895,7 @@ impl Checker {
             }
             let symbol = self.resolve_name(
                 exported_name,
-                exported_name.text(),
+                exported_name.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -1221,13 +1166,8 @@ impl Checker {
             return node;
         }
         match node.kind() {
-            SyntaxKind::IntersectionType => {
-                let types = node.types().nodes().to_vec();
-                self.get_entity_name_for_decorator_metadata_from_type_list(&types)
-            }
-            SyntaxKind::UnionType => {
-                let types = node.types().nodes().to_vec();
-                self.get_entity_name_for_decorator_metadata_from_type_list(&types)
+            SyntaxKind::IntersectionType | SyntaxKind::UnionType => {
+                self.get_entity_name_for_decorator_metadata_from_type_list(&node.types().nodes())
             }
             SyntaxKind::ConditionalType => {
                 let types = [node.true_type(), node.false_type()];
@@ -1306,14 +1246,16 @@ impl Checker {
                 // An alias resolving to a const enum cannot be elided if (1) 'isolatedModules' is enabled
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
-                if self.compiler_options.get_isolated_modules()
-                    || self.compiler_options.should_preserve_const_enums()
-                        && is_export_or_export_expression(location)
-                    || {
-                        let export_symbol =
-                            self.get_export_symbol_of_value_symbol_if_exported(target);
-                        !self.is_const_enum_or_const_enum_only_module(export_symbol)
-                    }
+                // PERF: A marked alias needs no test: they have no effect, and one walks to the root.
+                if !self.alias_symbol_links.get(symbol).referenced
+                    && (self.compiler_options.get_isolated_modules()
+                        || self.compiler_options.should_preserve_const_enums()
+                            && is_export_or_export_expression(location)
+                        || {
+                            let export_symbol =
+                                self.get_export_symbol_of_value_symbol_if_exported(target);
+                            !self.is_const_enum_or_const_enum_only_module(export_symbol)
+                        })
                 {
                     self.mark_alias_symbol_as_referenced(symbol);
                 }
@@ -1391,7 +1333,7 @@ impl Checker {
         }) | SymbolFlags::ALIAS;
         let root_symbol = self.resolve_name(
             root_name,
-            root_name.text(),
+            root_name.text_name(),
             meaning,
             None,  /*nameNotFoundMessage*/
             true,  /*isUse*/
@@ -1445,38 +1387,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:29516 getEntityNameFromTypeNode
-pub fn get_entity_name_from_type_node(node: Node /*TypeNode*/) -> Node {
-    match node.kind() {
-        SyntaxKind::TypeReference => node.type_name(),
-
-        SyntaxKind::ExpressionWithTypeArguments => {
-            if is_entity_name_expression(node.expression()) {
-                return node.expression();
-            }
-            Node::NIL
-        }
-
-        // These aren't valid TypeNodes, but we treat them as such because of `isPartOfTypeNode`, which returns `true` for things that aren't `TypeNode`s.
-        SyntaxKind::Identifier | SyntaxKind::QualifiedName => node,
-
-        _ => Node::NIL,
-    }
-}
-
 impl Checker {
-    // If a TypeNode can be resolved to a value symbol imported from an external module, it is
-    // marked as referenced to prevent import elision.
-    // Go: checker/checker.go:29537 markTypeNodeAsReferenced
-    pub fn mark_type_node_as_referenced(&mut self, node: Node /*TypeNode*/) {
-        if node.is_some() {
-            self.mark_entity_name_or_entity_expression_as_reference(
-                get_entity_name_from_type_node(node),
-                false, /*forDecoratorMetadata*/
-            );
-        }
-    }
-
     // Go: checker/checker.go:29543 GetPromisedTypeOfPromise
     pub fn get_promised_type_of_promise(&mut self, t: TypeId) -> TypeId {
         self.get_promised_type_of_promise_ex(t, Node::NIL, None)
@@ -1524,7 +1435,7 @@ impl Checker {
         if self.all_types_assignable_to_kind(base, TypeFlags::PRIMITIVE | TypeFlags::NEVER) {
             return TypeId::NIL;
         }
-        let then_function = self.get_type_of_property_of_type(t, "then");
+        let then_function = self.get_type_of_property_of_type(t, checker_p34::THEN);
         // TODO: GH#18217
         if self.is_type_any(then_function) {
             return TypeId::NIL;
@@ -1604,13 +1515,4 @@ impl Checker {
         self.cached_types.insert(key, result);
         result
     }
-}
-
-// Go: checker/checker.go:143 const(CachedTypeKindSimplifiedConditionalTypeForReading)
-// PORT: the other kinds are in `src/flags.rs` (go_enum! CachedTypeKind). Go adds
-// these 2 at the end of the enum (#64648); bump E lane L3 does not own flags.rs,
-// so they are here with Go's values (after DECORATOR_CONTEXT_PRIVATE_STATIC = 21).
-impl CachedTypeKind {
-    pub const SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING: Self = Self(22); // CachedTypeKindSimplifiedConditionalTypeForReading
-    pub const SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING: Self = Self(23); // CachedTypeKindSimplifiedConditionalTypeForWriting
 }

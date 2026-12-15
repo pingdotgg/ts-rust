@@ -153,7 +153,7 @@ pub fn get_output_paths_for_file(
 /// Runs `action` on the output paths of each file of `source_files`, then on
 /// the external output path of each file of `external_output_source_files`
 /// that `source_files` does not have. Stops when `action` returns true.
-// PORT: Go keys `seen` by the `*ast.SourceFile` pointer: `Rc::as_ptr`.
+// PORT: Go keys `seen` by the `*ast.SourceFile` pointer: the SourceFile node.
 pub fn for_each_emitted_file(
     host: &dyn OutputPathsHost,
     options: &CompilerOptions,
@@ -162,10 +162,10 @@ pub fn for_each_emitted_file(
     external_output_source_files: &[Arc<SourceFile>],
     force_dts_emit: bool,
 ) -> bool {
-    let mut seen: FxHashSet<*const SourceFile> =
+    let mut seen: FxHashSet<Node> =
         FxHashSet::with_capacity_and_hasher(source_files.len(), Default::default());
     for source_file in source_files {
-        seen.insert(Rc::as_ptr(source_file));
+        seen.insert(source_file.root);
         // #4699: Go `ForceEmitPaths{Dts: forceDtsEmit}`.
         if action(
             &get_output_paths_for(
@@ -183,7 +183,7 @@ pub fn for_each_emitted_file(
         }
     }
     for source_file in external_output_source_files {
-        if seen.contains(&Rc::as_ptr(source_file)) {
+        if seen.contains(&source_file.root) {
             continue;
         }
         let paths = OutputPaths {

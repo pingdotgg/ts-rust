@@ -30,7 +30,11 @@ impl Checker {
     // PORT: Go ranges over Go maps (`for _, symbol := range source`), so the
     // Go result order is random. The symbol tables keep insertion order, so
     // this order is stable. Compare results with Go only after sorting.
-    pub fn get_symbols_in_scope(&mut self, location: Node, meaning: SymbolFlags) -> Vec<SymbolId> {
+    pub fn get_symbols_in_scope(
+        &mut self,
+        mut location: Node,
+        meaning: SymbolFlags,
+    ) -> Vec<SymbolId> {
         if location.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return Vec::new();
@@ -79,7 +83,6 @@ impl Checker {
                 }
             };
 
-        let mut location = location;
         let mut populate_symbols = |c: &mut Checker| {
             let mut last_location = Node::NIL;
             while location.is_some() {
@@ -175,44 +178,6 @@ impl Checker {
     pub fn get_exports_of_module_exported(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         let exports = self.get_exports_of_module(symbol);
         self.symbols_to_array(exports)
-    }
-
-    // Go: checker/services.go:135 ForEachExportAndPropertyOfModule
-    // PORT: Go ranges over Go maps; the tables keep insertion order.
-    pub fn for_each_export_and_property_of_module(
-        &mut self,
-        module_symbol: SymbolId,
-        cb: &mut dyn FnMut(&mut Checker, SymbolId, &str),
-    ) {
-        let exports = self.get_exports_of_module(module_symbol);
-        for (key, exported_symbol) in exports.iter() {
-            if !is_reserved_member_name(&key) {
-                cb(self, exported_symbol, &key);
-            }
-        }
-
-        let export_equals =
-            self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/);
-        if export_equals == module_symbol {
-            return;
-        }
-
-        let type_of_symbol = self.get_type_of_symbol(export_equals);
-        if !self.should_treat_properties_of_external_module_as_exports(type_of_symbol) {
-            return;
-        }
-
-        // forEachPropertyOfType
-        let reduced_type = self.get_reduced_apparent_type(type_of_symbol);
-        if !reduced_type.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-            return;
-        }
-        let members = self.resolve_structured_type_members(reduced_type).members();
-        for (name, symbol) in members.iter() {
-            if self.is_named_member(symbol, &name) {
-                cb(self, symbol, &name);
-            }
-        }
     }
 
     // Go: checker/services.go:164 IsValidPropertyAccess
@@ -605,12 +570,10 @@ impl Checker {
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
         if symbol.check_flags().intersects(CheckFlags::SYNTHETIC) {
             let containing_type = self.value_symbol_links.get_by_id(symbol).containing_type;
-            let types = containing_type.types().to_vec();
-            let name = symbol.name();
             // core.MapNonNil
             let mut result = Vec::new();
-            for t in types {
-                let prop = self.get_property_of_type(t, name.as_str());
+            for t in containing_type.types() {
+                let prop = self.get_property_of_type(t, symbol.name());
                 if prop.is_some() {
                     result.push(prop);
                 }
@@ -1296,10 +1259,8 @@ impl Checker {
 
     // Go: checker/services.go:857 GetJsxIntrinsicTagNamesAt
     // Returns all the properties of the Jsx.IntrinsicElements interface.
-    // PORT: Go `JsxNames.IntrinsicElements` is the string "IntrinsicElements"
-    // (as in jsx_p2.rs).
     pub fn get_jsx_intrinsic_tag_names_at(&mut self, location: Node) -> Vec<SymbolId> {
-        let intrinsics = self.get_jsx_type("IntrinsicElements", location);
+        let intrinsics = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, location);
         if intrinsics.is_nil() {
             return Vec::new();
         }
@@ -1502,7 +1463,7 @@ impl Checker {
             return Vec::new();
         }
         if !contextual_type.flags().intersects(TypeFlags::UNION) {
-            let symbol = self.get_property_of_type(contextual_type, &name);
+            let symbol = self.get_property_of_type(contextual_type, name);
             if symbol.is_some() {
                 return vec![symbol];
             }
@@ -1522,7 +1483,7 @@ impl Checker {
         // core.MapNonNil
         let mut discriminated_property_symbols = Vec::new();
         for &t in &filtered_types {
-            let symbol = self.get_property_of_type(t, &name);
+            let symbol = self.get_property_of_type(t, name);
             if symbol.is_some() {
                 discriminated_property_symbols.push(symbol);
             }
@@ -1531,7 +1492,7 @@ impl Checker {
             && (discriminated_property_symbols.is_empty()
                 || discriminated_property_symbols.len() == contextual_type.types().len())
         {
-            let symbol = self.get_property_of_type(contextual_type, &name);
+            let symbol = self.get_property_of_type(contextual_type, name);
             if symbol.is_some() {
                 return vec![symbol];
             }
@@ -1539,10 +1500,9 @@ impl Checker {
         if filtered_types.is_empty() && discriminated_property_symbols.is_empty() {
             // Bad discriminant -- do again without discriminating
             // core.MapNonNil
-            let types = contextual_type.types().to_vec();
             let mut result = Vec::new();
-            for t in types {
-                let symbol = self.get_property_of_type(t, &name);
+            for t in contextual_type.types() {
+                let symbol = self.get_property_of_type(t, name);
                 if symbol.is_some() {
                     result.push(symbol);
                 }

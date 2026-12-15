@@ -1,7 +1,7 @@
-//! Shared handles and stores for the Go port. Read `PORTING.md` first.
+//! Shared types and the link stores of the Go port. Read `PORTING.md` first.
 //!
-//! Every Go pointer to a shared object becomes a `Copy` handle. Handle value
-//! zero is Go `nil`, so Go `x == nil` ports to `x.is_nil()`.
+//! A Go pointer to a shared object is a `Copy` handle here. Handle value
+//! zero is Go `nil`, so Go `x == nil` is `x.is_nil()`.
 
 use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -15,45 +15,26 @@ pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
-macro_rules! handle {
-    ($(#[$meta:meta])* $name:ident) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-        pub struct $name(pub u32);
+/// Go `*InferenceContext`: an index into `Checker::inference_contexts`. The
+/// list has a dummy entry at index 0, which is Go `nil`.
+#[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
+pub struct InferenceContextId(pub u32);
 
-        impl $name {
-            /// Go `nil`.
-            pub const NIL: Self = Self(0);
+impl InferenceContextId {
+    pub const NIL: Self = Self(0);
 
-            #[must_use]
-            pub const fn is_nil(self) -> bool {
-                self.0 == 0
-            }
+    pub const fn is_nil(self) -> bool {
+        self.0 == 0
+    }
 
-            #[must_use]
-            pub const fn is_some(self) -> bool {
-                self.0 != 0
-            }
+    pub const fn is_some(self) -> bool {
+        self.0 != 0
+    }
 
-            /// Arena index. Arenas keep a dummy entry at index 0.
-            #[must_use]
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-
-            /// Returns `None` for nil.
-            #[must_use]
-            pub const fn get(self) -> Option<Self> {
-                if self.0 == 0 { None } else { Some(self) }
-            }
-        }
-    };
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
 }
-
-handle!(
-    /// Go `*InferenceContext`: an index into `Checker::inference_contexts`.
-    InferenceContextId
-);
 
 pub use crate::ast::node::Node;
 
@@ -74,16 +55,14 @@ pub struct PatternAmbientModule {
 pub struct FileBindData {
     /// The memory of the symbols, tables and flow nodes of the file.
     pub heap: goport_cell::heap::Pages,
-    /// The flow nodes by `FlowNodeId::index`.
-    pub flow_nodes: Vec<FlowNodeId>,
+    /// Rust-only: the number of flow nodes (`checker/flow_skip.rs`).
+    pub flow_count: u32,
     pub bind_diagnostics: Vec<Diagnostic>,
     pub symbol_count: i32,
     // PORT: Go also keeps `ClassifiableNames` here. Nothing reads it, so the
     // binder does not collect it.
     pub pattern_ambient_modules: Vec<PatternAmbientModule>,
     pub global_exports: SymbolTable,
-    /// Go `JSGlobalAugmentations`.
-    pub js_global_augmentations: SymbolTable,
     /// Go `SourceFile.CommonJSModuleIndicator` (set by the binder).
     pub common_js_module_indicator: Node,
     /// Rust-only: the binder gave an expando assignment (Go
@@ -92,7 +71,7 @@ pub struct FileBindData {
     /// its expando walk (`transform_source_file`).
     pub has_expando_assignments: bool,
     /// Rust-only: the class-like nodes in which the binder named a private
-    /// identifier declaration (`get_symbol_name_for_private_identifier`),
+    /// identifier declaration (`Binder::get_private_name`),
     /// in the order of the first such name in each. Go's binder gives the
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).
@@ -104,6 +83,9 @@ pub struct FileBindData {
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub file: Node,
+    /// The name of `file`, "" for nil. The compares read it: a checker of the
+    /// API can keep a diagnostic longer than the file version lives.
+    pub file_name: &'static str,
     pub pos: i32,
     pub end: i32,
     pub code: i32,
@@ -532,10 +514,7 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     #[inline(always)]
     fn far_lookup(&self, index: usize) -> Option<&P> {
         let (block, index) = far_slot(self.flat_ids, index);
-        self.far
-            .get(block)?
-            .get(index / LINK_PAGE_SIZE)?
-            .as_deref()
+        self.far.get(block)?.get(index / LINK_PAGE_SIZE)?.as_deref()
     }
 
     /// `page_mut` of a key past the flat table.
@@ -844,10 +823,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
-    // The file order of the program (`source_file_order`) is in its tables,
-    // so a release frees it (lsshells M2c).
-    /// Program state (`program::state()`). Set once, after the files are
-    /// published.
+    /// Program state (`program::state()`). Set once, when the program is
+    /// loaded. It has the tables of the version, which a release frees.
     // PORT: the shell (this struct with its state) stays leaked, because
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.

@@ -67,8 +67,6 @@
 //!    `fmt.Sprint`): Go `Log(a, b)` is `log(&format!(..))` and `Logf(f, a)`
 //!    is `logf(&format!(..))`.
 
-use crate::project::dirty::prelude::*;
-
 // Go: project/dirty/interfaces.go:3 Cloneable
 // PORT: Go `Clone()`. The Rust name `clone_` keeps it apart from
 // `std::clone::Clone::clone`, which copies the handle.

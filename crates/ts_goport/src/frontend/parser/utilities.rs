@@ -9,7 +9,6 @@
 //! without a file, so it is here, next to the parser code that uses it.
 
 use crate::frontend::prelude::*;
-use std::sync::Arc;
 
 // ── parser/utilities.go ────────────────────────────────────────────────
 
@@ -88,7 +87,7 @@ pub(super) fn is_js_doc_like_text(text: &str) -> bool {
 
 /// Go `ast.SourceFileParseOptions`.
 // Go: ast/parseoptions.go:8 SourceFileParseOptions
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SourceFileParseOptions {
     pub file_name: String,
     pub path: Path,
@@ -97,7 +96,7 @@ pub struct SourceFileParseOptions {
 
 /// Go `ast.ExternalModuleIndicatorOptions`.
 // Go: ast/parseoptions.go:14 ExternalModuleIndicatorOptions
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExternalModuleIndicatorOptions {
     pub jsx: bool,
     pub force: bool,
@@ -191,18 +190,6 @@ fn get_external_module_indicator(
     }
 
     Node::NIL
-}
-
-/// `file` when a parse of its text with `opts` gives the same file, so a
-/// watch build can keep a parse after a config change. Go parses it again.
-#[must_use]
-pub fn parse_with_options(
-    file: &Arc<SourceFile>,
-    opts: &SourceFileParseOptions,
-) -> Option<Arc<SourceFile>> {
-    let same = &file.parse_options == opts
-        || file.is_parse_with(opts) && source_file_content_mapper(file.root).is_empty();
-    same.then(|| Arc::clone(file))
 }
 
 // Go: ast/parseoptions.go:86 isFileProbablyExternalModule

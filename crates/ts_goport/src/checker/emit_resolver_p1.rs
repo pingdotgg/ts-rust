@@ -177,7 +177,7 @@ impl EmitResolver {
         {
             export_symbol = c.resolve_name(
                 node,
-                node.text(),
+                node.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -219,7 +219,7 @@ impl EmitResolver {
                     let first_identifier = get_first_identifier(internal_module_reference);
                     let import_symbol = c.resolve_name(
                         declaration,
-                        first_identifier.text(),
+                        first_identifier.text_name(),
                         SymbolFlags::VALUE
                             | SymbolFlags::TYPE
                             | SymbolFlags::NAMESPACE
@@ -416,7 +416,7 @@ impl Checker {
 
         let symbol = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             meaning,
             None,
             false,
@@ -624,8 +624,9 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     if is_binary_expression(node)
         && is_expression_statement(node.parent())
         && is_source_file(node.parent().parent())
-        && source_file(node.parent().parent()).common_js_module_indicator()
-        .is_some()
+        && source_file(node.parent().parent())
+            .common_js_module_indicator()
+            .is_some()
     {
         let kind = get_assignment_declaration_kind(node);
         if kind == JSDeclarationKind::MODULE_EXPORTS || kind == JSDeclarationKind::EXPORTS_PROPERTY
@@ -692,17 +693,6 @@ impl crate::printer::EmitResolver for EmitResolver {
         EmitResolver::emit_context(self)
     }
 
-    // PORT: not in Go (Go `make(ast.SymbolTable)` in the declaration transformer).
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
-        self.with_checker(|c| {
-            let table = SymbolTable::new(&c.heap);
-            for &(name, symbol) in entries {
-                table.set(&c.heap, name, symbol);
-            }
-            table
-        })
-    }
-
     // Go: checker/emitresolver.go:548 EmitResolver.GetReferencedExportContainer
     fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node {
         EmitResolver::get_referenced_export_container(self, node, prefix_locals)
@@ -731,11 +721,6 @@ impl crate::printer::EmitResolver for EmitResolver {
     // Go: checker/emitresolver.go:625 EmitResolver.GetReferencedMemberValueDeclaration
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_member_value_declaration(self, node)
-    }
-
-    // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        symbol.value_declaration()
     }
 
     // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration

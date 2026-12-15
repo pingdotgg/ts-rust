@@ -272,11 +272,6 @@ impl EffectPluginOptions {
     pub fn get_namespace_import_packages(&self) -> Vec<String> {
         normalize_package_list(&self.namespace_import_packages)
     }
-
-    #[must_use]
-    pub fn get_barrel_import_packages(&self) -> Vec<String> {
-        normalize_package_list(&self.barrel_import_packages)
-    }
 }
 
 impl ResolvedEffectPluginOptions {
@@ -1168,7 +1163,7 @@ mod tests {
         assert_eq!(EffectPluginOptions::from_value(&value), Some(options));
     }
 
-    /// R190 reviewer item 5. A pointer to a nil list (an override `[]` cloned
+    /// A pointer to a nil list (an override `[]` cloned
     /// through `extends`, or an override `keyPatterns` with no pattern) is
     /// written as `[]` and read back as a pointer to an empty list, so it is
     /// not equal after the build info round trip (Go `reflect.DeepEqual`, patch

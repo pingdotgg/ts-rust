@@ -443,11 +443,11 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_names_are_constants() {
+        const LENGTH: Known = Known::new("length");
         assert_eq!(Atom::new(""), Atom::EMPTY);
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
         assert_eq!(Atom::get("default"), Some(known!("default")));
-        const LENGTH: Known = Known::new("length");
         assert_eq!((LENGTH.atom(), &*LENGTH), (Atom::new("length"), "length"));
         let default = known!("default");
         assert_eq!(Atom::new("default"), default);
@@ -466,6 +466,15 @@ mod tests {
         assert!(all.iter().all(|one| *one == all[0]));
         for (i, a) in all[0].iter().enumerate() {
             assert_eq!(a.as_str(), format!("{}{i}", "é".repeat(i % 12)));
+        }
+    }
+
+    /// Each known name is in the table at its own place, once.
+    #[test]
+    fn known_names_find_themselves() {
+        for (index, text) in KNOWN.iter().enumerate() {
+            let atom = known_atom(index);
+            assert_eq!((atom.as_str(), Atom::get(text)), (*text, Some(atom)));
         }
     }
 

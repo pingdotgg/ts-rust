@@ -1,7 +1,7 @@
 //! Go: compiler/filesparser.go (parse tasks, the files parser and
 //! `getProcessedFiles`).
 
-use super::file_loader::{ImportNames, SyntheticImports};
+use super::file_loader::{ImportName, ImportUsage, SyntheticImports};
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
@@ -23,7 +23,7 @@ pub struct ParseTask {
     pub normalized_file_path: String,
     pub path: Path,
     pub file: Option<Arc<SourceFile>>,
-    pub lib_file: Option<Rc<LibFile>>,
+    pub lib_file: Option<Arc<LibFile>>,
     pub redirected_parse_task: Option<ParseTaskRef>,
     pub sub_tasks: Vec<ParseTaskRef>,
     pub loaded: bool,
@@ -43,7 +43,7 @@ pub struct ParseTask {
     pub resolution_diagnostics: Vec<Diagnostic>,
     pub processing_diagnostics: Vec<Rc<ProcessingDiagnostic>>,
     pub import_helpers_import_specifier: Node,
-    pub jsx_runtime_import_specifier: Option<Rc<JsxRuntimeImportSpecifier>>,
+    pub jsx_runtime_import_specifier: Option<JsxRuntimeImportSpecifier>,
 
     pub increase_depth: bool,
     pub elide_on_depth: bool,
@@ -68,17 +68,17 @@ pub struct ParseTask {
 /// Go `*parseTask`.
 pub type ParseTaskRef = Rc<RefCell<ParseTask>>;
 
+// Go: filesparser.go:51 (*parseTask).FileName, filesparser.go:55 (*parseTask).PathKey
+impl HasFileName for ParseTask {
+    fn file_name(&self) -> &str {
+        &self.normalized_file_path
+    }
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl ParseTask {
-    // Go: filesparser.go:51 (*parseTask).FileName
-    pub fn file_name(&self) -> String {
-        self.normalized_file_path.clone()
-    }
-
-    // Go: filesparser.go:55 (*parseTask).Path (at 673a5f17d713; ts#64159 renames it PathKey, compiler/filesparser.go:55)
-    pub fn path(&self) -> Path {
-        self.path.clone()
-    }
-
     // Go: filesparser.go:59 (*parseTask).load
     pub fn load(&mut self, loader: &FileLoader) {
         self.loaded = true;
@@ -102,7 +102,7 @@ impl ParseTask {
         let redirect = loader
             .project_reference_file_mapper
             .borrow()
-            .get_parse_file_redirect(&new_has_file_name(&self.normalized_file_path, &self.path));
+            .get_parse_file_redirect(self);
         if !redirect.is_empty() {
             self.redirect(loader, &redirect);
             return;
@@ -186,7 +186,7 @@ impl ParseTask {
                 let (resolved_ref, processing_diagnostic) = loader
                     .resolve_tripleslash_path_reference(
                         &ref_.file_name,
-                        &file.file_name(),
+                        file.file_name(),
                         index as i32,
                     );
                 if let Some(processing_diagnostic) = processing_diagnostic {
@@ -283,7 +283,7 @@ impl ParseTask {
     }
 
     // Go: filesparser.go:220 (*parseTask).addSubTask
-    pub fn add_sub_task(&mut self, mut ref_: ResolvedRef, lib_file: Option<Rc<LibFile>>) {
+    pub fn add_sub_task(&mut self, mut ref_: ResolvedRef, lib_file: Option<Arc<LibFile>>) {
         // PERF: a resolved name is normal already (Go normalizes it again);
         // then the name moves, with no copy.
         if !is_normalized_path(&ref_.file_name) {
@@ -298,7 +298,7 @@ impl ParseTask {
     pub(crate) fn add_normalized_sub_task(
         &mut self,
         ref_: ResolvedRef,
-        lib_file: Option<Rc<LibFile>>,
+        lib_file: Option<Arc<LibFile>>,
         path_hash: u64,
     ) {
         let sub_task = Rc::new(RefCell::new(ParseTask {
@@ -388,8 +388,8 @@ pub(crate) struct QueuedParseTask {
 // PORT: the parses run in parallel, like the Go work group: parse workers
 // parse queued files ahead of the loader (`run_prefetch_worker`), and the
 // loader takes their results (`take_prefetched`). The loader still
-// loads files in the serial order, so store ids, resolution order and file
-// order do not change.
+// loads files in the serial order, so resolution order and file order do
+// not change.
 pub struct FilesParser {
     pub(crate) queue: Vec<QueuedParseTask>,
     pub task_data_by_path: TaskDataByPath,
@@ -465,13 +465,13 @@ pub struct ParseTaskData {
 }
 
 /// True when `cached` has the file of every root task, and there is one,
-/// for the parse options that the workers guess (`FileRefs::fits`). The
+/// for the parse options that the workers guess (`CachedFile::fits`). The
 /// task of the automatic type directives has no file.
 // PORT: not in Go (parse workers, `FilesParser::parse`).
 fn all_roots_cached(
     loader: &FileLoader,
     tasks: &[ParseTaskRef],
-    cached: &FxHashMap<String, Arc<FileRefs>>,
+    cached: &FxHashMap<String, CachedFile>,
 ) -> bool {
     let options = loader.opts.config.compiler_options();
     let mut files = tasks
@@ -482,8 +482,8 @@ fn all_roots_cached(
     files.peek().is_some()
         && files.all(|task| {
             let file_name = &task.normalized_file_path;
-            cached.get(file_name).is_some_and(|refs| {
-                refs.fits(|| {
+            cached.get(file_name).is_some_and(|cached| {
+                cached.fits(|| {
                     get_external_module_indicator_options(
                         file_name,
                         &options,
@@ -505,14 +505,10 @@ impl FilesParser {
         let large = crate::program::note_program_load(tasks.len());
         // Workers that `start_default_lib_prefetch` started for this load.
         let mut early = EARLY_POOL.with(|early| early.borrow_mut().take());
-        // The worker parses of these paths are freeable file versions
+        // The worker parses of these paths are freeable
         // (`PrefetchQueue::freeable`). An early pool queued its jobs before
         // this set existed, so its parses would be static: it goes.
-        let freeable = if loader.host.freeable_worker_parses() {
-            crate::ast::published_paths()
-        } else {
-            Arc::default()
-        };
+        let freeable = crate::ast::published_paths();
         if !freeable.is_empty()
             && let Some(early) = early.take()
         {
@@ -529,14 +525,14 @@ impl FilesParser {
         // PERF: a later `tsc -b` program gets its shared `.d.ts` and `.json`
         // files from the build host's cache, and a language server project
         // that is made again gets most files from the parse cache. A worker
-        // parse of such a file is not used: it takes CPU, the loader waits
-        // for running parses at the end, and its nodes stay in the worker's
-        // AST arena. The workers still resolve their references, as Go parse
-        // tasks do for a file that the host gives from its cache.
+        // parse of such a file is not used: it takes CPU, and the loader
+        // waits for running parses at the end. The workers still resolve
+        // their references, as Go parse tasks do for a file that the host
+        // gives from its cache.
         let cached = if workers == 0 {
             FxHashMap::default()
         } else {
-            loader.host.cached_source_file_refs()
+            loader.host.cached_source_files()
         };
         // When the host gives every root file from its cache, no worker
         // parse can be used, so no worker starts. The loader parses the
@@ -968,8 +964,7 @@ impl FilesParser {
 
         let mut missing_files: Vec<String> = Vec::new();
         let mut duplicate_source_files: Vec<DuplicateSourceFile> = Vec::new();
-        let mut files: Vec<Arc<SourceFile>> =
-            Vec::with_capacity(total_file_count - lib_file_count);
+        let mut files: Vec<Arc<SourceFile>> = Vec::with_capacity(total_file_count - lib_file_count);
         // totalFileCount here since we append files to it later to construct the final list
         let mut lib_files: Vec<Arc<SourceFile>> = Vec::with_capacity(total_file_count);
 
@@ -1008,17 +1003,15 @@ impl FilesParser {
             Path,
             ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>,
         > = FxHashMap::default();
-        let mut jsx_runtime_import_specifiers: Option<
-            FxHashMap<Path, Rc<JsxRuntimeImportSpecifier>>,
-        > = None;
+        let mut jsx_runtime_import_specifiers: Option<FxHashMap<Path, JsxRuntimeImportSpecifier>> =
+            None;
         let mut import_helpers_import_specifiers: Option<FxHashMap<Path, Node>> = None;
-        let mut lib_files_map: FxHashMap<Path, Rc<LibFile>> =
+        let mut lib_files_map: FxHashMap<Path, Arc<LibFile>> =
             FxHashMap::with_capacity_and_hasher(lib_file_count, Default::default());
 
         let mut redirect_targets_map: Option<FxHashMap<Path, Vec<String>>> = None;
         let mut redirect_files_by_path: Option<FxHashMap<Path, RedirectsFile>> = None;
-        let mut package_id_to_source_file: Option<FxHashMap<PackageId, Arc<SourceFile>>> =
-            None;
+        let mut package_id_to_source_file: Option<FxHashMap<PackageId, Arc<SourceFile>>> = None;
         if !loader
             .opts
             .config
@@ -1070,9 +1063,9 @@ impl FilesParser {
             type_resolutions_in_file:
                 &'a mut FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>>,
             jsx_runtime_import_specifiers:
-                &'a mut Option<FxHashMap<Path, Rc<JsxRuntimeImportSpecifier>>>,
+                &'a mut Option<FxHashMap<Path, JsxRuntimeImportSpecifier>>,
             import_helpers_import_specifiers: &'a mut Option<FxHashMap<Path, Node>>,
-            lib_files_map: &'a mut FxHashMap<Path, Rc<LibFile>>,
+            lib_files_map: &'a mut FxHashMap<Path, Arc<LibFile>>,
             redirect_targets_map: &'a mut Option<FxHashMap<Path, Vec<String>>>,
             redirect_files_by_path: &'a mut Option<FxHashMap<Path, RedirectsFile>>,
             package_id_to_source_file: &'a mut Option<FxHashMap<PackageId, Arc<SourceFile>>>,
@@ -1251,7 +1244,7 @@ impl FilesParser {
                                         .content_mapper_parse_options()
                                         .clone(),
                                     text: file.text.clone(),
-                                    hash: file.hash.get(),
+                                    hash: file.hash.get().copied(),
                                     script_kind: file.script_kind,
                                     content_mapper: file.content_mapper().to_string(),
                                     is_content_mapper_failure_stub: file
@@ -1364,7 +1357,7 @@ impl FilesParser {
                                         .content_mapper_parse_options()
                                         .clone(),
                                     text: file.text.clone(),
-                                    hash: file.hash.get(),
+                                    hash: file.hash.get().copied(),
                                     script_kind: file.script_kind,
                                     content_mapper: file.content_mapper().to_string(),
                                     is_content_mapper_failure_stub: file
@@ -1426,7 +1419,7 @@ impl FilesParser {
                             self.output_file_to_project_reference_source
                                 .as_mut()
                                 .expect("outputFileToProjectReferenceSource is set when project reference source is not used")
-                                .insert(redirected.borrow().path.clone(), t.file_name());
+                                .insert(redirected.borrow().path.clone(), t.file_name().to_string());
                         }
                         continue;
                     }
@@ -1472,10 +1465,10 @@ impl FilesParser {
                     );
                     let meta = std::mem::take(&mut t.metadata);
 
-                    if let Some(jsx_runtime_import_specifier) = &t.jsx_runtime_import_specifier {
+                    if let Some(specifier) = t.jsx_runtime_import_specifier.take() {
                         self.jsx_runtime_import_specifiers
                             .get_or_insert_with(FxHashMap::default)
-                            .insert(path.clone(), jsx_runtime_import_specifier.clone());
+                            .insert(path.clone(), specifier);
                     }
                     if t.import_helpers_import_specifier.is_some() {
                         self.import_helpers_import_specifiers
@@ -1568,28 +1561,34 @@ impl FilesParser {
         }
 
         ProcessedFiles {
-            synthetic_owner: Some(Rc::clone(&loader.synthetic_owner)),
+            synthetic_imports: Arc::new(Mutex::new(
+                loader
+                    .factory
+                    .memory()
+                    .map(NodeMemory::take)
+                    .unwrap_or_default(),
+            )),
             finished_processing: true,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
             resolver: loader.resolver.clone(),
-            files: all_files,
+            files: Arc::new(all_files),
             duplicate_source_files,
-            files_by_path,
+            files_by_path: Arc::new(files_by_path),
             project_reference_file_mapper: Some(loader.project_reference_file_mapper.clone()),
             resolved_modules: Arc::new(resolved_modules),
             type_resolutions_in_file: Rc::new(type_resolutions_in_file),
-            source_file_meta_datas: Rc::new(source_file_meta_datas),
-            jsx_runtime_import_specifiers: jsx_runtime_import_specifiers.map(Rc::new),
-            import_helpers_import_specifiers: import_helpers_import_specifiers.map(Rc::new),
-            source_files_found_searching_node_modules: Rc::new(
+            source_file_meta_datas: Arc::new(source_file_meta_datas),
+            jsx_runtime_import_specifiers: jsx_runtime_import_specifiers.map(Arc::new),
+            import_helpers_import_specifiers: import_helpers_import_specifiers.map(Arc::new),
+            source_files_found_searching_node_modules: Arc::new(
                 source_files_found_searching_node_modules,
             ),
-            lib_files: Rc::new(lib_files_map),
+            lib_files: Arc::new(lib_files_map),
             missing_files,
             include_processor,
             output_file_to_project_reference_source: output_file_to_project_reference_source
-                .map(Rc::new),
-            redirect_targets_map: redirect_targets_map.map(Rc::new),
+                .map(Arc::new),
+            redirect_targets_map: redirect_targets_map.map(Arc::new),
             redirect_files_by_path: redirect_files_by_path.map(Rc::new),
             // tsgo#4712
             content_mapper_diagnostics: loader.content_mapper_diagnostics.borrow().clone(),
@@ -1819,7 +1818,7 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 //
 // PORT: Go runs `parseTask.load` (read, parse, resolve, queue the
 // subtasks) in one goroutine per task. The Rust loader keeps the Go
-// single-threaded order, because store ids follow the load order. Parse
+// single-threaded order, so its state needs no locks (`Rc`). Parse
 // workers do the rest of Go's parallel work ahead of it: they read and
 // parse queued files, resolve their imports with their own resolvers, and
 // queue the files they find. The loader checks every worker result
@@ -1879,18 +1878,14 @@ const ROOT_RANK_PER_WORKER: usize = 2;
 
 /// The parse of one file by a parse worker.
 struct PrefetchJob {
-    /// Provisional store id offset (`new_detached_file_store`).
-    job: usize,
     opts: SourceFileParseOptions,
     script_kind: ScriptKind,
-    /// The references of a file that the loader's host gives from its
-    /// cache (`CompilerHost::cached_source_file_refs`). The worker does not
-    /// parse such a file: it only resolves and queues its references.
-    cached: Option<Arc<FileRefs>>,
-    /// True when the parse is the parse of a freeable file version
-    /// (`PrefetchQueue::freeable`): the worker parses it as the loader
-    /// would in `ast::enter_freeable_parse`, so its store owns its nodes and
-    /// its text is not leaked.
+    /// The file, when the loader's host gives it from its cache
+    /// (`CompilerHost::cached_source_files`). The worker does not parse
+    /// such a file: it only resolves and queues its references.
+    cached: Option<std::sync::Weak<SourceFile>>,
+    /// True when the file is freeable (`PrefetchQueue::freeable`): the
+    /// worker parses it in `ast::enter_freeable_parse`, as the loader would.
     freeable: bool,
     state: Mutex<PrefetchState>,
     done: Condvar,
@@ -1970,9 +1965,8 @@ enum PrefetchState {
 struct PrefetchResult {
     /// The file text as the worker's OS file system read it.
     text: FileText,
-    /// The parse of `text`. `None`: the parse is not usable (it made
-    /// thread-local state, or it panicked).
-    parse: Option<DetachedParse>,
+    /// The parse of `text`. `None`: it panicked.
+    parse: Option<ParsedFile>,
     /// The metadata that the worker found before the parse and parsed
     /// with, when the loader takes worker answers (`take_prefetched_meta`).
     meta: Option<WorkerMeta>,
@@ -2019,21 +2013,14 @@ pub(crate) struct FilePrep {
     synthetic: SyntheticImports,
     /// The number of `file.imports`.
     imports: usize,
-    /// The mode of each answer: Go `getModeForUsageLocation` of its name,
-    /// from the usage that the worker read (`names`); without `names`, the
-    /// mode of a plain `import .. from` in the file (`guess_import_mode`).
+    /// The mode of each answer: Go `getModeForUsageLocation` of its name.
     modes: Vec<ResolutionMode>,
     /// The synthetic imports, then the imports, by module name index.
     /// `None` for an empty name or a source phase import.
     answers: Vec<Option<SharedResolution<Arc<ResolvedModule>>>>,
-    /// The names, usages and flags of the file's imports and module
-    /// augmentations, read while the nodes were on the worker thread
-    /// (parload1). The loader reads them in place of the nodes. `None`
-    /// with `GOPORT_LOAD_NAMES=0` (an A/B switch).
-    pub(crate) names: Option<Box<ImportNames>>,
-    /// The worker's commit of the answers (loadpar3b), when it read the
-    /// names and every answer is one that the loader adds without its own
-    /// state. `None` with `GOPORT_LOAD_COMMIT=0` (an A/B switch).
+    /// The worker's commit of the answers (loadpar3b), when every answer is
+    /// one that the loader adds without its own state. `None` with
+    /// `GOPORT_LOAD_COMMIT=0` (an A/B switch).
     pub(crate) commit: Option<Box<PrepCommit>>,
 }
 
@@ -2220,9 +2207,9 @@ impl TakenParse {
 }
 
 /// The preps that the loader took (`TakenParse::take_prep`), with their
-/// names and commit, once it is done with them. Freeing them on the loader
-/// put the reads and frees of memory that a worker wrote on the serial
-/// path (loadstamp1 C5).
+/// commit, once it is done with them. Freeing them on the loader put the
+/// reads and frees of memory that a worker wrote on the serial path
+/// (loadstamp1 C5).
 // PERF (loadfree1): they free on the free thread (`drop_in_background`),
 // in batches, as Go's GC frees them beside the load. Not in Go.
 type WorkerGarbage = Vec<Box<FilePrep>>;
@@ -2308,8 +2295,6 @@ thread_local! {
     static LOAD_PREP: Cell<Option<bool>> = const { Cell::new(None) };
     /// The preps that loads on this thread took (`FilePrep`), for tests.
     static PREPS_TAKEN: Cell<usize> = const { Cell::new(0) };
-    /// A test's choice of `load_names_enabled` for its loads on this thread.
-    static LOAD_NAMES: Cell<Option<bool>> = const { Cell::new(None) };
     /// The names that loads on this thread resolved themselves, for tests.
     #[cfg(test)]
     static NAMES_OWN: Cell<usize> = const { Cell::new(0) };
@@ -2332,7 +2317,7 @@ pub(crate) fn set_load_commit(on: Option<bool>) {
     LOAD_COMMIT.with(|commit| commit.set(on));
 }
 
-/// Counts whether the loader took the commit of a named prep
+/// Counts whether the loader took the commit of a prep
 /// (`FilePrep::commit`).
 pub(crate) fn note_commit(taken: bool) {
     count_prep(|c| {
@@ -2348,21 +2333,6 @@ fn load_prep_enabled() -> bool {
     LOAD_PREP
         .with(Cell::get)
         .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
-}
-
-/// True when the parse workers read the import names of their parses for
-/// the loader (`FilePrep::names`): unless `GOPORT_LOAD_NAMES` is `0` (an
-/// A/B switch), or a test chose (`set_load_names`).
-fn load_names_enabled() -> bool {
-    LOAD_NAMES
-        .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_NAMES").is_none_or(|value| value != "0"))
-}
-
-/// Sets `load_names_enabled` for the loads on this thread (tests).
-#[cfg(test)]
-pub(crate) fn set_load_names(on: Option<bool>) {
-    LOAD_NAMES.with(|names| names.set(on));
 }
 
 /// The module names that loads on this thread resolved themselves so far
@@ -2436,9 +2406,9 @@ pub(crate) fn count_prep(update: impl FnOnce(&mut PrefetchStats)) {
 /// What the loader can take from the parse workers for one file
 /// (`take_prefetched`).
 pub enum Prefetched {
-    /// A worker parse of the file, adopted into the stores of this thread.
-    /// It equals what `parse_source_file` would make here now.
-    Parse(SourceFile),
+    /// A worker parse of the file. It equals what `parse_source_file` would
+    /// make here now.
+    Parse(Arc<SourceFile>),
     /// The text that a worker read, when its parse is not usable.
     Text(FileText),
     /// No worker read the file, the read failed, or the worker text is not
@@ -2563,15 +2533,13 @@ struct PrefetchQueue {
     /// Every job by file name. A file name is queued once. The same map
     /// as `PrefetchShared::jobs`.
     by_name: Arc<JobMap>,
-    /// The files that the loader's host gives from its cache, with their
-    /// references (`CompilerHost::cached_source_file_refs`). Their jobs
-    /// parse nothing (`PrefetchJob::cached`), unless the cached parse does
-    /// not fit the job's options (`FileRefs::fits`).
-    cached: FxHashMap<String, Arc<FileRefs>>,
-    /// The paths whose new parse is a freeable file version
-    /// (`ast::freeable_path`, which reads the loading thread's state), when
-    /// the host asks for it (`CompilerHost::freeable_worker_parses`). Empty
-    /// otherwise: every worker parse is static.
+    /// The files that the loader's host gives from its cache
+    /// (`CompilerHost::cached_source_files`). Their jobs parse nothing
+    /// (`PrefetchJob::cached`), unless the cached parse does not fit the
+    /// job's options (`CachedFile::fits`).
+    cached: FxHashMap<String, CachedFile>,
+    /// The paths whose new parse is freeable (`ast::freeable_path`, which
+    /// reads the state of the loading thread). Empty in the CLI.
     freeable: Arc<FxHashSet<String>>,
     /// The source files of the project references whose output `.d.ts`
     /// file the loader loads in their place, by source file name, and the
@@ -2579,7 +2547,6 @@ struct PrefetchQueue {
     /// that does not use the sources of its references). A request for
     /// such a source queues its output.
     redirects: FxHashMap<String, (String, Path)>,
-    next_job: usize,
     closed: bool,
     /// The workers that wait on `PrefetchShared::ready` and no wake has
     /// reached yet (`PrefetchShared::wake`).
@@ -2598,14 +2565,14 @@ struct PrefetchQueue {
 impl PrefetchQueue {
     /// Makes the job of a file that has none and records it by name. A
     /// `lib.dom.d.ts` job that parses goes to `first`; the caller pushes
-    /// other jobs. `None` when the queue is closed or full.
+    /// other jobs. `None` when the queue is closed.
     fn add(
         &mut self,
         opts: SourceFileParseOptions,
         script_kind: ScriptKind,
         mapped: Option<Arc<ConcurrentTransform>>,
     ) -> Option<Arc<PrefetchJob>> {
-        if self.closed || self.next_job >= DETACHED_STORE_LIMIT {
+        if self.closed {
             return None;
         }
         let (opts, script_kind) = self.redirected(opts, script_kind);
@@ -2615,11 +2582,12 @@ impl PrefetchQueue {
         let cached = self
             .cached
             .get(&opts.file_name)
-            .filter(|refs| mapped.is_none() && refs.fits(|| opts.external_module_indicator_options))
-            .cloned();
+            .filter(|cached| {
+                mapped.is_none() && cached.fits(|| opts.external_module_indicator_options)
+            })
+            .map(|cached| cached.file.clone());
         let freeable = !self.freeable.is_empty() && self.freeable.contains(&opts.path.0);
         let job = Arc::new(PrefetchJob {
-            job: self.next_job,
             opts,
             script_kind,
             cached,
@@ -2634,7 +2602,6 @@ impl PrefetchQueue {
             #[cfg(test)]
             prep_settled: AtomicBool::new(false),
         });
-        self.next_job += 1;
         self.by_name.insert(job.clone());
         if job.cached.is_none() && job.opts.file_name.ends_with("/lib.dom.d.ts") {
             self.first = Some(job.clone());
@@ -2772,12 +2739,8 @@ struct WorkerResolveConfig {
     /// its names for the loader (`FilePrep`): the loader takes worker
     /// answers, and `GOPORT_LOAD_PREP` is not `0`.
     prep: bool,
-    /// True when, with `prep`, the workers read the import names of each
-    /// parse for the loader and resolve each name with its own mode
-    /// (`FilePrep::names`): `GOPORT_LOAD_NAMES` is not `0`.
-    names: bool,
-    /// True when, with `names`, the workers make the commit of the
-    /// answers (`FilePrep::commit`): `GOPORT_LOAD_COMMIT` is not `0`.
+    /// True when, with `prep`, the workers make the commit of the answers
+    /// (`FilePrep::commit`): `GOPORT_LOAD_COMMIT` is not `0`.
     commit: bool,
 }
 
@@ -2836,7 +2799,6 @@ impl WorkerResolveConfig {
             shared,
             references,
             redirects,
-            names: load_names_enabled(),
             commit: load_commit_enabled(),
         })
     }
@@ -2863,7 +2825,6 @@ impl WorkerResolveConfig {
             references: Vec::new(),
             redirects: FxHashMap::default(),
             prep: load_prep_enabled(),
-            names: load_names_enabled(),
             commit: load_commit_enabled(),
         })
     }
@@ -2883,7 +2844,6 @@ impl WorkerResolveConfig {
             && self.references == other.references
             && self.redirects == other.redirects
             && self.prep == other.prep
-            && self.names == other.names
             && self.commit == other.commit
     }
 }
@@ -2938,9 +2898,7 @@ pub(crate) struct PrefetchStats {
     /// Preps that the loader took, and that did not fit (`FilePrep::fits`).
     pub(crate) preps_taken: usize,
     pub(crate) preps_unfit: usize,
-    /// Taken preps with the worker's import names (`FilePrep::names`).
-    pub(crate) preps_named: usize,
-    /// Named preps whose commit the loader took, and with none
+    /// Taken preps whose commit the loader took, and with none
     /// (`FilePrep::commit`).
     commits_taken: usize,
     commits_missing: usize,
@@ -3009,10 +2967,9 @@ impl PrefetchStats {
                 .join(", "),
         );
         eprintln!(
-            "goport prefetch: took {} worker metadata; preps: took {} (named {}, committed {}, not committed {}; {} names, {} resolved here), unfit {}, missing {}",
+            "goport prefetch: took {} worker metadata; preps: took {} (committed {}, not committed {}; {} names, {} resolved here), unfit {}, missing {}",
             self.meta_taken,
             self.preps_taken,
-            self.preps_named,
             self.commits_taken,
             self.commits_missing,
             self.names_taken,
@@ -3095,9 +3052,8 @@ static UNTAKEN_READS: AtomicUsize = AtomicUsize::new(0);
 static UNTAKEN_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// What the parse workers of this process read and parsed, and what of it
-/// no program load took. An untaken parse keeps its nodes in the worker's
-/// AST arena and its text, so `untaken` should stay 0 for loads that get
-/// their files from a cache (`CompilerHost::cached_source_file_refs`).
+/// no program load took. `untaken` should stay 0 for loads that get their
+/// files from a cache (`CompilerHost::cached_source_files`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PrefetchCounts {
     /// Program loads that started parse workers.
@@ -3140,7 +3096,7 @@ thread_local! {
     static LOADER_HOSTS: Cell<u64> = const { Cell::new(0) };
 
     /// The job of the worker parse that `take_prefetched` gave last, and
-    /// the root node of the adopted parse (`TakenParse::of`).
+    /// the root node of the parse (`TakenParse::of`).
     static TAKEN: RefCell<Option<(Arc<PrefetchJob>, Node)>> = const { RefCell::new(None) };
 }
 
@@ -3528,17 +3484,19 @@ impl PrefetchShared {
     fn queue_references(
         &self,
         fs: &dyn Fs,
+        job: &PrefetchJob,
         refs: &FileRefs,
         resolver: Option<&WorkerResolver>,
-        prep: Option<(PrepInput, &PrefetchJob)>,
+        prep: Option<(SourceFileMetaData, SyntheticImports)>,
     ) {
         let config = &self.config;
+        let file_name = job.opts.file_name.as_str();
         let mut names = Vec::new();
         for reference in &refs.referenced_files {
             // The name that `resolve_tripleslash_path_reference` reads first
             // (ts#64159: no trailing separator).
             names.push(resolve_path_without_trailing_directory_separator(
-                &get_directory_path(&refs.file_name),
+                &get_directory_path(file_name),
                 &[&reference.file_name],
             ));
         }
@@ -3557,17 +3515,14 @@ impl PrefetchShared {
             Some(resolver) => {
                 // The references need no resolution, so they queue first.
                 self.queue_names(std::mem::take(&mut names));
-                let (input, job) = prep.unzip();
                 // The loader may need the prep now, so it goes first.
-                if let Some(prep) = resolver.resolve(self, refs, input, &mut names)
-                    && let Some(job) = job
-                {
+                if let Some(prep) = resolver.resolve(self, file_name, refs, prep, &mut names) {
                     *lock(&job.prep) = Some(Box::new(prep));
                 }
             }
             None => {
-                for specifier in &refs.import_specifiers {
-                    if let Some(name) = guess_relative_import(fs, &refs.file_name, specifier) {
+                for import in &refs.imports {
+                    if let Some(name) = guess_relative_import(fs, file_name, import.text) {
                         names.push(name);
                     }
                 }
@@ -3911,74 +3866,33 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What `queue_references` reads from a parse. It is taken before the
-/// parse goes to the loader, so the loader does not wait for the
+/// What `queue_references` reads from a file. A worker takes it before
+/// its parse goes to the loader, so the loader does not wait for the
 /// resolution. The workers only guess with it: the loader checks every
 /// file and resolution it takes from them.
-#[derive(Debug)]
-pub struct FileRefs {
-    file_name: String,
+struct FileRefs {
     referenced_files: Vec<FileReference>,
     lib_reference_directives: Vec<FileReference>,
     type_reference_directives: Vec<FileReference>,
-    import_specifiers: Vec<String>,
+    imports: Vec<ImportName>,
+    /// The number of module augmentations that the loader resolves.
+    augmentations: usize,
     /// The ambient modules that the file declares: the loader does not
     /// resolve an import of one of them (ts#64491), so the worker does not.
     ambient_module_names: Vec<String>,
-    /// The module indicator options that the cached parse read
-    /// (`FileRefs::of_kept_parse`): the host gives the parse only for these
-    /// options (`fits`). `None`: any options.
-    module_indicator_options: Option<ExternalModuleIndicatorOptions>,
 }
 
 impl FileRefs {
-    /// The references of a parsed file of this thread (the caches of the
-    /// `tsc -b` host and the language server's project host,
-    /// `CompilerHost::cached_source_file_refs`).
-    pub fn of_file(file: &SourceFile) -> Self {
+    fn of(file: &SourceFileInfo) -> Self {
         FileRefs {
-            file_name: file.file_name().to_string(),
             referenced_files: file.referenced_files.clone(),
             lib_reference_directives: file.lib_reference_directives.clone(),
             type_reference_directives: file.type_reference_directives.clone(),
-            import_specifiers: file.imports.iter().map(|n| n.text().to_string()).collect(),
+            imports: file.imports.iter().map(ImportName::of).collect(),
+            augmentations: (file.module_augmentations.iter())
+                .filter(|name| name.kind() == SyntaxKind::StringLiteral)
+                .count(),
             ambient_module_names: file.ambient_module_names.clone(),
-            module_indicator_options: None,
-        }
-    }
-
-    /// `of_file` for a parse that a watch host keeps across a config change
-    /// (`tsc --watch` and `tsc -b --watch`): the host gives it only for the
-    /// module indicator options that it read, if it read them
-    /// (`parse_with_options`), so a job with other options parses the file.
-    pub fn of_kept_parse(file: &SourceFile) -> Self {
-        FileRefs {
-            module_indicator_options: crate::frontend::parser::reads_module_indicator_options(file)
-                .then(|| file.parse_options().external_module_indicator_options),
-            ..Self::of_file(file)
-        }
-    }
-
-    /// True when the host probably gives the cached parse for a parse with
-    /// module indicator options `options()`. A wrong guess only costs time:
-    /// the loader checks each parse.
-    fn fits(&self, options: impl FnOnce() -> ExternalModuleIndicatorOptions) -> bool {
-        self.module_indicator_options
-            .is_none_or(|read| read == options())
-    }
-
-    fn take_from(parse: &mut DetachedParse) -> Self {
-        // The loader does not read `import_specifiers`.
-        let import_specifiers = std::mem::take(&mut parse.import_specifiers);
-        let file = &parse.file;
-        FileRefs {
-            file_name: file.file_name().to_string(),
-            referenced_files: file.referenced_files.clone(),
-            lib_reference_directives: file.lib_reference_directives.clone(),
-            type_reference_directives: file.type_reference_directives.clone(),
-            import_specifiers,
-            ambient_module_names: file.ambient_module_names.clone(),
-            module_indicator_options: None,
         }
     }
 }
@@ -4149,7 +4063,7 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
         // A cached file's job reads nothing: `Done(None)` makes the loader
         // parse the file itself if it asks for it (a cache miss).
         let (result, refs, synthetic) = match &job.cached {
-            Some(refs) => (None, Some(refs.clone()), None),
+            Some(file) => (None, file.upgrade().map(|file| FileRefs::of(&file)), None),
             None => {
                 let opts =
                     meta.as_ref()
@@ -4163,38 +4077,18 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
                                 ),
                             ..job.opts.clone()
                         });
-                let read_names = prep_config.is_some_and(|config| config.names) && meta.is_some();
-                let (mut result, names) = match prefetch_parse(
-                    &*fs,
-                    &job,
-                    opts.as_ref().unwrap_or(&job.opts),
-                    read_names,
-                ) {
-                    Some((result, names)) => (Some(result), names),
-                    None => (None, None),
-                };
+                let mut result = prefetch_parse(&*fs, &job, opts.as_ref().unwrap_or(&job.opts));
                 if let Some(result) = &mut result {
                     WORKER_READS.fetch_add(1, AtomicOrdering::Relaxed);
                     result.meta = meta.clone();
                 }
-                let (refs, synthetic) = match result
-                    .as_mut()
-                    .and_then(|result| result.parse.as_mut())
-                {
-                    Some(parse) => {
-                        // The synthetic imports read the parse, which
-                        // the loader takes.
-                        let synthetic = meta.as_ref().and(resolver.as_ref()).zip(prep_config).map(
-                            |(resolver, config)| {
-                                resolver.synthetic_imports(config, &job.opts.path, &parse.file)
-                            },
-                        );
-                        (
-                            Some(Arc::new(FileRefs::take_from(parse))),
-                            synthetic.map(|synthetic| (synthetic, names)),
-                        )
+                let parse = result.as_ref().and_then(|result| result.parse.as_ref());
+                let refs = parse.map(|parse| FileRefs::of(&parse.info));
+                let synthetic = match (parse, &meta, &resolver, prep_config) {
+                    (Some(parse), Some(_), Some(resolver), Some(config)) => {
+                        Some(resolver.synthetic_imports(config, &job.opts.path, &parse.info))
                     }
-                    None => (None, None),
+                    _ => None,
                 };
                 (result, refs, synthetic)
             }
@@ -4203,21 +4097,14 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
         #[cfg(test)]
         let _settled = PrepSettled(&job);
         if let Some(refs) = refs {
-            let prep = meta.zip(synthetic).map(|(meta, (synthetic, names))| {
-                (
-                    PrepInput {
-                        meta: meta.meta,
-                        synthetic,
-                        names,
-                    },
-                    &*job,
-                )
-            });
+            let prep = meta
+                .zip(synthetic)
+                .map(|(meta, synthetic)| (meta.meta, synthetic));
             // A resolution that panics (a Go panic) panics on the loader
             // too when it resolves the same import. The worker only stops
             // resolving.
             let queued = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                shared.queue_references(&*fs, &refs, resolver.as_ref(), prep);
+                shared.queue_references(&*fs, &job, &refs, resolver.as_ref(), prep);
             }));
             if queued.is_err() {
                 resolver = None;
@@ -4402,7 +4289,7 @@ impl WorkerResolver {
         &self,
         config: &WorkerResolveConfig,
         path: &Path,
-        file: &SourceFile,
+        file: &SourceFileInfo,
     ) -> SyntheticImports {
         match self.redirect_of(config, path) {
             Some((_, redirect)) => SyntheticImports::of(file, &redirect.options),
@@ -4420,27 +4307,21 @@ impl WorkerResolver {
     ///
     /// With `prep` (the file's metadata and synthetic imports), the
     /// synthetic imports resolve too, and the answers go to the loader
-    /// (`FilePrep`). Each import resolves with the mode of the usage that
-    /// the worker read with the parse (`PrepInput::names`, parload1). A
-    /// synthetic import, or an import whose usage the worker did not read,
-    /// resolves with the mode of a plain import (`guess_import_mode`).
+    /// (`FilePrep`).
     fn resolve(
         &self,
         shared: &PrefetchShared,
+        file_name: &str,
         refs: &FileRefs,
-        prep: Option<PrepInput>,
+        prep: Option<(SourceFileMetaData, SyntheticImports)>,
         names: &mut Vec<String>,
     ) -> Option<FilePrep> {
-        if prep.is_none()
-            && refs.type_reference_directives.is_empty()
-            && refs.import_specifiers.is_empty()
-        {
+        if prep.is_none() && refs.type_reference_directives.is_empty() && refs.imports.is_empty() {
             return None;
         }
         let Some(Some(config)) = shared.resolve.get() else {
             return None;
         };
-        let file_name = refs.file_name.as_str();
         let redirect = if config.redirects.is_empty() {
             None
         } else {
@@ -4462,30 +4343,14 @@ impl WorkerResolver {
         let redirect = redirect
             .as_ref()
             .map(|(_, redirect)| &**redirect as &dyn ModuleResolvedProjectReference);
-        let (meta, synthetic, import_names) = match prep {
-            Some(PrepInput {
-                meta,
-                synthetic,
-                names,
-            }) => (meta, Some(synthetic), names),
+        let (meta, synthetic) = match prep {
+            Some((meta, synthetic)) => (meta, Some(synthetic)),
             // Go `loadSourceFileMetaData` reads the program's options.
             None => (
                 super::file_loader::source_file_meta_data(&self.resolver, &self.options, file_name),
                 None,
-                None,
             ),
         };
-        // parload1: with the import names, each import resolves with the
-        // mode of its usage, as on the loader; the names must be those of
-        // `refs` (the same parse).
-        let import_names = import_names.filter(|names| {
-            names.len() >= refs.import_specifiers.len()
-                && refs
-                    .import_specifiers
-                    .iter()
-                    .enumerate()
-                    .all(|(index, specifier)| names.get(index).0 == specifier)
-        });
         for reference in &refs.type_reference_directives {
             if shared.is_closed() {
                 return None;
@@ -4506,7 +4371,6 @@ impl WorkerResolver {
                 names.push(normalize_path(&resolved.resolved_file_name));
             }
         }
-        let guessed_mode = super::file_loader::guess_import_mode(file_name, &meta, &options);
         // The shared cache keeps the first answer of each key with its
         // lookup logs: the prep takes that entry.
         let answers_from = synthetic
@@ -4519,55 +4383,47 @@ impl WorkerResolver {
                     get_redirect_config_name(redirect),
                 )
             });
-        let synthetic_names = synthetic
-            .as_ref()
-            .map_or(0, |synthetic| synthetic.names().count());
-        let mut answers = Vec::with_capacity(synthetic_names + refs.import_specifiers.len());
-        let mut modes = Vec::with_capacity(synthetic_names + refs.import_specifiers.len());
+        // A synthetic import is a plain `import .. from`.
+        let mut specifiers: Vec<_> = (synthetic.iter().flat_map(SyntheticImports::names))
+            .map(|name| (name, ImportUsage::Other, true, false))
+            .collect();
+        specifiers.extend(refs.imports.iter().map(|import| {
+            (
+                import.text,
+                import.usage,
+                import.adds_file,
+                import.is_source_phase,
+            )
+        }));
+        let count = specifiers.len();
+        let mut answers = Vec::with_capacity(count);
+        let mut modes = Vec::with_capacity(count);
         // loadpar3b: the commit of the answers (`PrepCommit`), with the
-        // loader's map capacity: its module names are the synthetic imports
-        // and the names that the worker read.
-        let mut commit = import_names
-            .as_ref()
-            .filter(|_| config.commit && answers_from.is_some())
-            .map(|names| {
-                let mut resolutions = ModeAwareCache::default();
-                resolutions.reserve(synthetic_names + names.len());
-                Box::new(PrepCommit {
-                    resolutions,
-                    adds: Vec::new(),
-                })
-            });
+        // loader's map capacity.
+        let mut commit = (config.commit && answers_from.is_some()).then(|| {
+            let mut resolutions = ModeAwareCache::default();
+            resolutions.reserve(count + refs.augmentations);
+            Box::new(PrepCommit {
+                resolutions,
+                adds: Vec::new(),
+            })
+        });
         let mut file_emit_mode = None;
-        let specifiers = synthetic
-            .iter()
-            .flat_map(SyntheticImports::names)
-            .chain(refs.import_specifiers.iter().map(String::as_str));
-        for (index, specifier) in specifiers.enumerate() {
+        for (index, (specifier, usage, adds, is_source_phase)) in specifiers.into_iter().enumerate()
+        {
             if shared.is_closed() {
                 return None;
             }
-            // A synthetic import is a plain `import .. from` (its usage is
-            // `ImportUsage::Other`), so the guessed mode is its mode.
-            let usage = index
-                .checked_sub(synthetic_names)
-                .zip(import_names.as_ref())
-                .map(|(import, names)| names.get(import));
-            let mode = match usage {
-                Some((_, usage, _, _)) => super::file_loader::mode_for_import_usage(
-                    usage,
-                    file_name,
-                    &meta,
-                    Some(&options),
-                    &mut file_emit_mode,
-                ),
-                None => guessed_mode,
-            };
+            let mode = super::file_loader::mode_for_import_usage(
+                usage,
+                file_name,
+                &meta,
+                Some(&options),
+                &mut file_emit_mode,
+            );
             modes.push(mode);
             // ts#63915: the loader does not resolve a source phase import.
-            if specifier.is_empty()
-                || usage.is_some_and(|(_, _, _, source_phase)| source_phase == Some(true))
-            {
+            if specifier.is_empty() || is_source_phase {
                 answers.push(None);
                 continue;
             }
@@ -4607,11 +4463,10 @@ impl WorkerResolver {
                 ));
                 // The commit reads the stored answer, which the loader
                 // takes, not `resolved`.
-                if let Some(committed) = &mut commit {
-                    let adds = usage.is_none_or(|(_, _, adds, _)| adds != Some(false));
-                    if !committed.push(index, specifier, mode, answer.as_ref(), adds, &options) {
-                        commit = None;
-                    }
+                if let Some(committed) = &mut commit
+                    && !committed.push(index, specifier, mode, answer.as_ref(), adds, &options)
+                {
+                    commit = None;
                 }
                 answers.push(answer);
             }
@@ -4634,23 +4489,12 @@ impl WorkerResolver {
             redirect,
             containing_file: containing_file.to_string(),
             synthetic: synthetic?,
-            imports: refs.import_specifiers.len(),
+            imports: refs.imports.len(),
             modes,
             answers,
-            names: import_names,
             commit,
         })
     }
-}
-
-/// What a parse worker knows of its file for the prep (`FilePrep`) before
-/// it resolves: the metadata and the synthetic imports.
-struct PrepInput {
-    meta: SourceFileMetaData,
-    synthetic: SyntheticImports,
-    /// The import names of the parse (`FilePrep::names`), when the worker
-    /// read them.
-    names: Option<Box<ImportNames>>,
 }
 
 /// The lookups that Go `cachedvfs` caches (all but `Stat`), in maps that
@@ -5526,15 +5370,12 @@ fn guess_relative_import(fs: &dyn Fs, containing: &str, specifier: &str) -> Opti
 }
 
 /// Reads and parses the file of `job` with `opts` (the job's file name and
-/// path) into a detached store. The parse is usable only when it made no
-/// thread-local state that the loading thread would need (synthetic nodes,
-/// node ids) and did not panic.
+/// path). `None` when the file cannot be read.
 fn prefetch_parse(
     fs: &dyn Fs,
     job: &PrefetchJob,
     opts: &SourceFileParseOptions,
-    read_names: bool,
-) -> Option<(PrefetchResult, Option<Box<ImportNames>>)> {
+) -> Option<PrefetchResult> {
     // A bundled lib text is embedded, so it needs no copy. Another text is
     // leaked, as the loader's is, except the text of a freeable file
     // version (`FileText::new`).
@@ -5548,36 +5389,17 @@ fn prefetch_parse(
             FileText::new(text, job.freeable)
         }
     };
-    let before = synthetic_slot_count();
+    // A parse that panics panics on the loader too.
     let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // The parse of a freeable file version owns its nodes, as the
-        // loader's parse of it does (`CompilerHostImpl::get_source_file`), so
-        // the version frees them, and a parse that the loader does not take
-        // is freed with the pool.
-        let _owned_nodes = job.freeable.then(crate::ast::enter_freeable_parse);
-        // parload1: the import names are read while the nodes are on this
-        // thread.
-        parse_source_file_detached_reading(job.job, opts, text.clone(), job.script_kind, |file| {
-            read_names.then(|| Box::new(ImportNames::of(file)))
-        })
+        let _freeable = job.freeable.then(crate::ast::enter_freeable_parse);
+        parse_file(opts, text.clone(), job.script_kind)
     }));
-    let (parse, names) = match parse {
-        Ok((parse, names)) => {
-            let usable = parse.store.is_self_contained() && synthetic_slot_count() == before;
-            (usable.then_some(parse), names.filter(|_| usable))
-        }
-        Err(_) => {
-            let _ = take_detached_file_store();
-            (None, None)
-        }
-    };
-    let result = PrefetchResult {
+    Some(PrefetchResult {
         text,
-        parse,
+        parse: parse.ok(),
         meta: None,
         mapped: None,
-    };
-    Some((result, names))
+    })
 }
 
 /// A parse worker's transform of a content-mapped file: the transform
@@ -5613,18 +5435,10 @@ fn prefetch_mapped(
             // The virtual text is leaked, as the loader leaks it
             // (`contentmapper::parse_result`).
             let virtual_text = FileText::new(result.text.clone(), false);
-            let before = synthetic_slot_count();
             let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                parse_source_file_detached(job.job, &opts, virtual_text, script_kind)
+                parse_file(&opts, virtual_text, script_kind)
             }));
-            match parse {
-                Ok(parse) => (parse.store.is_self_contained() && synthetic_slot_count() == before)
-                    .then_some(parse),
-                Err(_) => {
-                    let _ = take_detached_file_store();
-                    None
-                }
-            }
+            parse.ok()
         }
         _ => None,
     };
@@ -5638,11 +5452,11 @@ fn prefetch_mapped(
 
 /// What the loader takes from the parse workers for the content-mapped
 /// file of `opts`, whose text it read as `content`: the worker's transform
-/// result, and its parse of the virtual text, adopted into the stores of
-/// this thread, when that parse equals what `contentmapper::parse_result`
-/// would make here now. Waits for a running worker. `None`, so that the
-/// loader sends the transform itself: no worker started the job (the
-/// loader takes it), the worker read other text, or it sent nothing.
+/// result, and its parse of the virtual text when that parse equals what
+/// `contentmapper::parse_result` would make here now. Waits for a running
+/// worker. `None`, so that the loader sends the transform itself: no worker
+/// started the job (the loader takes it), the worker read other text, or it
+/// sent nothing.
 // PORT: not in Go (see `PrefetchJob::mapped`).
 pub(crate) fn take_prefetched_mapped(
     opts: &SourceFileParseOptions,
@@ -5702,36 +5516,33 @@ pub(crate) fn take_prefetched_mapped(
         unusable();
         return None;
     }
-    let parse = parse.zip(result.as_ref().ok()).and_then(|(parse, result)| {
-        let mut want = opts.clone();
-        if crate::contentmapper::is_module_virtual_extension(&result.virtual_extension) {
-            want.external_module_indicator_options.force = true;
-        }
-        let file_opts = &parse.file.parse_options;
-        let same = file_opts.file_name == want.file_name
-            && file_opts.path == want.path
-            && (!parse.read_module_indicator_options
-                || file_opts.external_module_indicator_options
-                    == want.external_module_indicator_options);
-        if !same {
-            unusable();
-            return None;
-        }
-        shared.count(|c| c.taken += 1);
-        Some(adopt_detached_parse(parse, &want))
-    });
+    let parse = parse
+        .zip(result.as_ref().ok())
+        .and_then(|(mut parse, result)| {
+            let mut want = opts.clone();
+            if crate::contentmapper::is_module_virtual_extension(&result.virtual_extension) {
+                want.external_module_indicator_options.force = true;
+            }
+            if !parse.info.is_parse_with(&want) {
+                unusable();
+                return None;
+            }
+            shared.count(|c| c.taken += 1);
+            parse.info.parse_options = want;
+            Some(parse)
+        });
     #[cfg(test)]
     lock(&MAPPED_TAKEN).push((opts.file_name.clone(), parse.is_some()));
     Some(PrefetchedTransform { result, parse })
 }
 
 /// What the loader can take from the parse workers for the file of
-/// `opts`: the worker parse, adopted into the stores of this thread, when
-/// it equals what `parse_source_file(opts, text, script_kind)` would make
-/// now, or else the text the worker read. Waits for a running worker
-/// parse. `text` is the loader's own read of the file, which the worker's
-/// text must equal; `None` takes the worker's read as the file text (the
-/// host shows the plain OS file system, `CompilerHost::is_plain_os_fs`).
+/// `opts`: the worker parse, when it equals what
+/// `parse_source_file(opts, text, script_kind)` would make now, or else the
+/// text the worker read. Waits for a running worker parse. `text` is the
+/// loader's own read of the file, which the worker's text must equal;
+/// `None` takes the worker's read as the file text (the host shows the
+/// plain OS file system, `CompilerHost::is_plain_os_fs`).
 pub fn take_prefetched(
     opts: &SourceFileParseOptions,
     script_kind: ScriptKind,
@@ -5800,26 +5611,17 @@ pub fn take_prefetched(
         unusable();
         return Prefetched::Nothing;
     }
-    let Some(parse) = parse else {
+    let Some(mut parse) =
+        parse.filter(|parse| job.script_kind == script_kind && parse.info.is_parse_with(opts))
+    else {
         unusable();
         return Prefetched::Text(worker_text);
     };
-    let file_opts = &parse.file.parse_options;
-    let same = job.script_kind == script_kind
-        && file_opts.file_name == opts.file_name
-        && file_opts.path == opts.path
-        && (!parse.read_module_indicator_options
-            || file_opts.external_module_indicator_options
-                == opts.external_module_indicator_options);
-    if same {
-        shared.count(|c| c.taken += 1);
-        let file = adopt_detached_parse(parse, opts);
-        TAKEN.with(|taken| *taken.borrow_mut() = Some((job, file.root)));
-        Prefetched::Parse(file)
-    } else {
-        unusable();
-        Prefetched::Text(worker_text)
-    }
+    shared.count(|c| c.taken += 1);
+    parse.info.parse_options = opts.clone();
+    let file = parse.register();
+    TAKEN.with(|taken| *taken.borrow_mut() = Some((job, file.root)));
+    Prefetched::Parse(file)
 }
 
 #[cfg(test)]

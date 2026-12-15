@@ -547,9 +547,8 @@ impl ImportAdderImpl {
 
 // Go: ls/autoimport/import_adder.go:382 TypeToAutoImportableTypeNode
 // PORT: Go shares `idToSymbol` with the node builder through
-// `c.TypeToTypeNode`. The port builds the node builder as
-// `Checker::type_to_type_node_exported` does and reads the filled map back
-// from `nb.impl_.borrow().id_to_symbol` (PORTING "Programs and checkers").
+// `c.TypeToTypeNode`. Here the node builder owns the map, and the filled map
+// is taken from it.
 pub fn type_to_auto_importable_type_node(
     c: &mut Checker,
     import_adder: Option<&mut dyn ImportAdder>,
@@ -566,7 +565,7 @@ pub fn type_to_auto_importable_type_node(
         InternalNodeBuilderFlags::NONE,
         None,
     );
-    let id_to_symbol = node_builder.borrow().impl_.borrow().id_to_symbol.clone();
+    let id_to_symbol = std::mem::take(&mut node_builder.borrow().impl_.borrow_mut().id_to_symbol);
     if type_node.is_nil() {
         return Node::NIL;
     }
@@ -624,9 +623,8 @@ pub fn try_get_auto_importable_reference_from_type_node(
     let mut visitor = new_node_visitor(
         |node: Node, visitor: &mut NodeVisitor<'_, Vec<SymbolId>>| -> Node {
             if is_literal_import_type_node(node) && node.qualifier().is_some() {
-                let import_type_node = node;
                 // Symbol for the left-most thing after the dot
-                let first_identifier = get_first_identifier(import_type_node.qualifier());
+                let first_identifier = get_first_identifier(node.qualifier());
                 let symbol = id_to_symbol
                     .get(&first_identifier)
                     .copied()
@@ -642,14 +640,14 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     let new_identifier = factory.new_identifier(name);
                     replace_first_identifier_of_entity_name(
                         &factory,
-                        import_type_node.qualifier(),
+                        node.qualifier(),
                         new_identifier,
                     )
                 } else {
-                    import_type_node.qualifier()
+                    node.qualifier()
                 };
                 visitor.ctx.push(symbol);
-                let type_arguments = visitor.visit_nodes(import_type_node.type_argument_list());
+                let type_arguments = visitor.visit_nodes(node.type_argument_list());
                 return factory.new_type_reference_node(qualifier, type_arguments);
             }
             visitor.visit_each_child(node)

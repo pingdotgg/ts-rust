@@ -50,9 +50,8 @@ impl Checker {
         &mut self,
         node: Node,
         include_global_this: bool,
-        container: Node,
+        mut container: Node,
     ) -> TypeId {
-    let mut container = container;
         if container.is_nil() {
             container = self.get_this_container(
                 node, false, /*includeArrowFunctions*/
@@ -104,11 +103,10 @@ impl Checker {
     // Go: checker/checker.go:12424 getThisContainer
     pub fn get_this_container(
         &self,
-        node: Node,
+        mut node: Node,
         include_arrow_functions: bool,
         include_class_computed_property_name: bool,
     ) -> Node {
-    let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -177,33 +175,22 @@ impl Checker {
     }
 
     // Go: checker/checker.go:12471 isInParameterInitializerBeforeContainingFunction
-    // PERF: parentname1. Each step reads the parent and its kind once
-    // through a view (`NodeRef`), as Go loads `node.Parent` and its `Kind`.
-    // The walk had 4 to 5 `parent()` reads per step, each a registry
-    // lookup (checkline1). The tests and their order are Go's.
-    pub fn is_in_parameter_initializer_before_containing_function(&self, node: Node) -> bool {
-    let mut node = node;
+    pub fn is_in_parameter_initializer_before_containing_function(&self, mut node: Node) -> bool {
         let mut in_binding_initializer = false;
-        loop {
-            let parent = node.parent();
-            if parent.is_nil() {
-                break;
-            }
-            let parent_kind = parent.kind();
-            if is_function_like_kind(parent_kind) {
-                break;
-            }
-            if parent_kind == SyntaxKind::Parameter
+        let mut parent = node.parent();
+        while parent.is_some() && !is_function_like(parent) {
+            if is_parameter_declaration(parent)
                 && (in_binding_initializer || parent.initializer() == node)
             {
                 return true;
             }
 
-            if parent_kind == SyntaxKind::BindingElement && parent.initializer() == node {
+            if is_binding_element(parent) && parent.initializer() == node {
                 in_binding_initializer = true;
             }
 
             node = parent;
+            parent = node.parent();
         }
 
         false
@@ -832,11 +819,10 @@ impl Checker {
     pub fn check_destructuring_assignment(
         &mut self,
         node: Node,
-        source_type: TypeId,
+        mut source_type: TypeId,
         check_mode: CheckMode,
         right_is_this: bool,
     ) -> TypeId {
-    let mut source_type = source_type;
         let mut target;
         if is_shorthand_property_assignment(node) {
             let initializer = node.object_assignment_initializer();
@@ -1279,10 +1265,9 @@ impl Checker {
         left: Node,
         operator: SyntaxKind,
         right: Node,
-        left_type: TypeId,
+        mut left_type: TypeId,
         right_type: TypeId,
     ) {
-    let mut left_type = left_type;
         if is_assignment_operator(operator) {
             // We ignore assignments of undefined to CommonJS exports when there are multiple assignment declarations
             if is_declaration_node(left.parent())
@@ -1618,9 +1603,8 @@ impl Checker {
     // keeps the Right of each `??` level on the way down, and the way up
     // combines them from the deepest level, as Go's returns do. The calls
     // with effects (`get_resolved_symbol`) come in Go's order.
-    pub fn get_syntactic_nullishness_semantics(&mut self, node: Node) -> PredicateSemantics {
+    pub fn get_syntactic_nullishness_semantics(&mut self, mut node: Node) -> PredicateSemantics {
         let mut coalesce_rights: Vec<Node> = Vec::new();
-    let mut node = node;
         let mut result = loop {
             node = skip_outer_expressions(node, OuterExpressionKinds::OEK_ALL);
             match node.kind() {
@@ -1700,8 +1684,7 @@ impl Checker {
     // ConditionalExpression checks its WhenTrue by a recursive call and the
     // loop goes on with its WhenFalse. The function has no effects, so the
     // result is Go's in any order.
-    pub fn is_side_effect_free(&self, node: Node) -> bool {
-    let mut node = node;
+    pub fn is_side_effect_free(&self, mut node: Node) -> bool {
         loop {
             node = skip_parentheses(node);
             match node.kind() {
@@ -2051,7 +2034,7 @@ mod binary_chain_tests {
             let scope = crate::core::enter_program(Some(program));
             let file = program
                 .source_files()
-                .find(|file| file.info.file_name.ends_with(&format!("/{name}")))
+                .find(|file| file.info.file_name().ends_with(&format!("/{name}")))
                 .expect("the file is in the program")
                 .root;
             let mut checker = Box::new(Checker::new(0));

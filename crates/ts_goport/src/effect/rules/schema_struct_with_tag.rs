@@ -64,7 +64,7 @@ pub fn analyze_schema_struct_with_tag(
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -93,68 +93,62 @@ fn analyze_schema_struct_with_tag_node(
     if node.kind() != SyntaxKind::CallExpression {
         return (SchemaStructWithTagMatch::default(), false);
     }
-    let call = node;
 
     // Check if this is Schema.Struct
-    if !tp.is_node_reference_to_effect_schema_module_api(call.expression(), member!("Struct")) {
+    if !tp.is_node_reference_to_effect_schema_module_api(node.expression(), member!("Struct")) {
         return (SchemaStructWithTagMatch::default(), false);
     }
 
     // Must have exactly 1 argument
-    if call.argument_list().is_nil() || call.arguments().len() != 1 {
+    if node.argument_list().is_nil() || node.arguments().len() != 1 {
         return (SchemaStructWithTagMatch::default(), false);
     }
 
-    let arg = call.arguments().get(0);
+    let arg = node.arguments().get(0);
     if arg.is_nil() || arg.kind() != SyntaxKind::ObjectLiteralExpression {
         return (SchemaStructWithTagMatch::default(), false);
     }
 
-    let obj_lit = arg;
-    if obj_lit.is_nil() || obj_lit.property_list().is_nil() {
+    if arg.is_nil() || arg.property_list().is_nil() {
         return (SchemaStructWithTagMatch::default(), false);
     }
 
     // Look for a _tag property assignment
-    for prop in obj_lit.properties() {
+    for prop in arg.properties() {
         if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
             continue;
         }
-        let pa = prop;
-        if pa.is_nil() || pa.name().is_nil() {
+        if prop.is_nil() || prop.name().is_nil() {
             continue;
         }
-        if pa.name().kind() != SyntaxKind::Identifier || get_text_of_node(pa.name()) != "_tag" {
+        if prop.name().kind() != SyntaxKind::Identifier || get_text_of_node(prop.name()) != "_tag" {
             continue;
         }
 
         // Found _tag property — check if its initializer is Schema.Literal("...")
-        let init = pa.initializer();
+        let init = prop.initializer();
         if init.is_nil() || init.kind() != SyntaxKind::CallExpression {
             return (SchemaStructWithTagMatch::default(), false);
         }
 
-        let literal_call = init;
-        if !tp.is_node_reference_to_effect_schema_module_api(
-            literal_call.expression(),
-            member!("Literal"),
-        ) {
+        if !tp.is_node_reference_to_effect_schema_module_api(init.expression(), member!("Literal"))
+        {
             return (SchemaStructWithTagMatch::default(), false);
         }
 
         // Schema.Literal must have exactly 1 argument that is a string literal
-        if literal_call.argument_list().is_nil() || literal_call.arguments().len() != 1 {
+        if init.argument_list().is_nil() || init.arguments().len() != 1 {
             return (SchemaStructWithTagMatch::default(), false);
         }
-        if literal_call.arguments().get(0).kind() != SyntaxKind::StringLiteral {
+        if init.arguments().get(0).kind() != SyntaxKind::StringLiteral {
             return (SchemaStructWithTagMatch::default(), false);
         }
 
-        let tag_value = literal_call.arguments().get(0).text().to_string();
+        let tag_value = init.arguments().get(0).text().to_string();
 
         // Collect all properties except _tag
         let mut other_props: Vec<Node> = Vec::new();
-        for p in obj_lit.properties() {
+        for p in arg.properties() {
             if p == prop {
                 continue;
             }
@@ -163,8 +157,8 @@ fn analyze_schema_struct_with_tag_node(
 
         // Extract the Schema expression from Schema.Struct (the left side of the property access)
         let mut schema_expr = Node::NIL;
-        if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-            schema_expr = call.expression().expression();
+        if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
+            schema_expr = node.expression().expression();
         }
 
         return (

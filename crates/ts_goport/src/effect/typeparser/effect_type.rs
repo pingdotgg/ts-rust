@@ -129,7 +129,7 @@ impl TypeParser<'_> {
         }
         cached!(self, strict_effect_type, t, 'compute: {
             let sym = t.symbol();
-            if sym.is_nil() || sym.name() != *EFFECT_NAME {
+            if sym.is_nil() || sym.name() != EFFECT_NAME {
                 break 'compute None;
             }
             self.effect_type(t)

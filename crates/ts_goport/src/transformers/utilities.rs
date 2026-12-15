@@ -341,7 +341,7 @@ fn find_super_statement_index_path_worker(
             return Some(indices);
         } else if is_try_statement(statement) {
             if let Some(mut result) = find_super_statement_index_path_worker(
-                &statement.try_block().statements().to_vec(),
+                &statement.try_block().statements(),
                 0,
                 indices.clone(),
             ) {

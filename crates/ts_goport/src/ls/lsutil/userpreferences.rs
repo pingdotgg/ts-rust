@@ -490,34 +490,6 @@ impl FieldValue {
             _ => format!("<{:?} Value>", self.type_()),
         }
     }
-
-    // PORT: Go `reflect.Value.IsZero`. An empty `Vec` stands for a nil slice
-    // (see the file note).
-    fn is_zero(&self) -> bool {
-        match self {
-            FieldValue::Tristate(v) => *v == Tristate::Unknown,
-            FieldValue::IndentStyle(v) => v.0 == 0,
-            FieldValue::SemicolonPreference(v) => v.0.is_empty(),
-            FieldValue::QuotePreference(v) => v.0.is_empty(),
-            FieldValue::JsxAttributeCompletionStyle(v) => v.0.is_empty(),
-            FieldValue::IncludeInlayParameterNameHints(v) => v.0.is_empty(),
-            FieldValue::OrganizeImportsSort(v) => v.0 == 0,
-            FieldValue::OrganizeImportsCollation(v) => !v.0,
-            FieldValue::OrganizeImportsCaseFirst(v) => v.0 == 0,
-            FieldValue::OrganizeImportsTypeOrder(v) => v.0 == 0,
-            FieldValue::ImportModuleSpecifierPreference(v) => {
-                *v == ImportModuleSpecifierPreference::None
-            }
-            FieldValue::ImportModuleSpecifierEndingPreference(v) => {
-                *v == ImportModuleSpecifierEndingPreference::None
-            }
-            FieldValue::WorkspaceSymbolsScope(v) => v.0.is_empty(),
-            FieldValue::Int(v) => *v == 0,
-            FieldValue::String(v) => v.is_empty(),
-            FieldValue::Bool(v) => !*v,
-            FieldValue::StringSlice(v) => v.is_empty(),
-        }
-    }
 }
 
 // Go: ls/lsutil/userpreferences.go:300 typeParsers (at 673a5f17d713; removed by ts#64554, which generates the per-field code in ls/lsutil/userpreferences_generated.go)
@@ -1971,14 +1943,6 @@ impl UserPreferences {
             "",
             crate::frontend::vfs::vfsmatch::Usage::Exclude,
             use_case_sensitive_file_names,
-        )
-    }
-
-    // Go: ls/lsutil/userpreferences.go:215 (UserPreferences).IsModuleSpecifierExcluded
-    pub fn is_module_specifier_excluded(&self, module_specifier: &str) -> bool {
-        crate::modulespecifiers::is_excluded_by_regex(
-            module_specifier,
-            &self.auto_import_specifier_exclude_regexes,
         )
     }
 }

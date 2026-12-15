@@ -209,8 +209,7 @@ fn analyze_redundant_generator_map_error_candidate(
             return false;
         }
 
-        let yield_expr = expr;
-        if yield_expr.asterisk_token().is_nil() || yield_expr.expression().is_nil() {
+        if expr.asterisk_token().is_nil() || expr.expression().is_nil() {
             return false;
         }
 
@@ -462,19 +461,16 @@ fn is_hoist_sensitive_value_reference(node: Node) -> bool {
 
     match parent.kind() {
         SyntaxKind::PropertyAccessExpression => {
-            let prop = parent;
-            return prop.is_nil() || prop.name() != node;
+            return parent.is_nil() || parent.name() != node;
         }
         SyntaxKind::QualifiedName => {
-            let qn = parent;
-            return qn.is_nil() || qn.right() != node;
+            return parent.is_nil() || parent.right() != node;
         }
         SyntaxKind::PropertyAssignment => {
-            let assignment = parent;
-            if assignment.is_some()
-                && assignment.name() == node
-                && assignment.initializer().is_some()
-                && assignment.initializer() != node
+            if parent.is_some()
+                && parent.name() == node
+                && parent.initializer().is_some()
+                && parent.initializer() != node
             {
                 return false;
             }
@@ -486,8 +482,7 @@ fn is_hoist_sensitive_value_reference(node: Node) -> bool {
 }
 
 // Go: rules/redundant_map_error.go unwrapTransparentExpression
-pub fn unwrap_transparent_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn unwrap_transparent_expression(mut node: Node) -> Node {
     while node.is_some() {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression

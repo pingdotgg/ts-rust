@@ -156,7 +156,7 @@ impl Checker {
     }
 
     // Go: checker/symbolaccessibility.go:118 getWithAlternativeContainers
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs only for a symbol
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs only for a symbol
     // that is not accessible as it is.
     #[inline(never)]
     pub fn get_with_alternative_containers(
@@ -251,15 +251,13 @@ impl Checker {
         }
         let containing_file = get_source_file_of_node(enclosing_declaration);
         // PORT: Go keys `extendedContainersByFile` by the node id of the file.
-        // The Rust link keys by the file `Node` handle, which is the same identity.
-        let id = containing_file;
         // PORT: Go stores a nil slice under a key as "no entry" (`existing != nil`).
         // An empty Vec here plays the same role.
         if let Some(existing) = self
             .symbol_container_links
             .get(symbol)
             .extended_containers_by_file
-            .get(&id)
+            .get(&containing_file)
         {
             if !existing.is_empty() {
                 return existing.clone();
@@ -310,7 +308,7 @@ impl Checker {
                 self.symbol_container_links
                     .get(symbol)
                     .extended_containers_by_file
-                    .insert(id, results.clone());
+                    .insert(containing_file, results.clone());
                 return results;
             }
             if keep_import_miss {
@@ -681,7 +679,7 @@ impl Checker {
         });
         let link_key = AccessibleChainCacheKey {
             use_only_external_aliasing: ctx.use_only_external_aliasing,
-            location: first_relevant_location,
+            location: first_relevant_location.id(),
             meaning: ctx.meaning,
         };
         if let Some(existing) = self

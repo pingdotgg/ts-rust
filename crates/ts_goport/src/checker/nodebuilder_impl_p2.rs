@@ -14,8 +14,8 @@ type Nb = Rc<RefCell<NodeBuilderImpl>>;
 // PORT: small readers for `b.ctx` and `b.e`. Each one takes and drops the
 // borrow, so callers never hold it across a Checker call.
 // Go `b.ctx.<field>`. The context is its own `Rc<RefCell<..>>`. The readers
-// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone (nbctx1).
-// Rule (nbctx1): inside a `let b = b.borrow();` block, and inside an
+// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone.
+// Rule: inside a `let b = b.borrow();` block, and inside an
 // `nb_ctx` or `nb_ctx_mut` closure, touch ctx fields only. Make no Checker,
 // tracker or builder call there. The borrows of `b` and `b.ctx` live to the
 // end of the block. A Checker call can reach the cached to-string builder
@@ -459,14 +459,17 @@ impl Checker {
             };
         }
 
-        let context_file = enclosing_file;
         let mut resolution_mode = override_import_mode;
         if resolution_mode == ResolutionMode::NONE && original_module_specifier.is_some() {
-            resolution_mode = get_mode_for_usage_location(context_file, original_module_specifier);
-        } else if resolution_mode == ResolutionMode::NONE && context_file.is_some() {
-            resolution_mode = get_default_resolution_mode_for_file(context_file);
+            resolution_mode =
+                get_mode_for_usage_location(enclosing_file, original_module_specifier);
+        } else if resolution_mode == ResolutionMode::NONE && enclosing_file.is_some() {
+            resolution_mode = get_default_resolution_mode_for_file(enclosing_file);
         }
-        let cache_key = (source_file_info(context_file).path().0.clone(), resolution_mode);
+        let cache_key = (
+            source_file_info(enclosing_file).path().0.clone(),
+            resolution_mode,
+        );
         let cached = {
             let mut nb = b.borrow_mut();
             let links = nb.symbol_links.get(symbol);
@@ -500,7 +503,7 @@ impl Checker {
                 symbol,
                 self,
                 specifier_compiler_options,
-                &context_file,
+                &enclosing_file,
                 &host,
                 &ms::UserPreferences {
                     import_module_specifier_preference: specifier_pref,

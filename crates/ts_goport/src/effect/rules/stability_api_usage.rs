@@ -79,7 +79,7 @@ fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) 
     let mut diagnostics = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     ctx.tp
         .node_order(sf)
         .walk_preorder(|n| visit(ctx, &mut allow, &mut diagnostics, wanted, n));
@@ -392,8 +392,7 @@ fn trim_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {
 
 // Go: rules/stability_api_usage.go resolveStabilityAlias
 /// Synthetic default aliases have no alias declaration and cannot be resolved.
-pub fn resolve_stability_alias(c: &mut Checker, symbol: SymbolId) -> SymbolId {
-    let mut symbol = symbol;
+pub fn resolve_stability_alias(c: &mut Checker, mut symbol: SymbolId) -> SymbolId {
     let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
     while symbol.is_some() && symbol.flags().intersects(SymbolFlags::ALIAS) {
         if !seen.insert(symbol) {

@@ -251,11 +251,9 @@ impl Checker {
     pub fn instantiate_anonymous_type(
         &mut self,
         t: TypeId,
-        m: MapperId,
-        alias: TypeAliasId,
+        mut m: MapperId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut m = m;
-        let mut alias = alias;
         let t_object_flags = t.object_flags();
         let t_symbol = t.symbol();
         let result = self.new_object_type(
@@ -842,11 +840,6 @@ impl Checker {
             let instantiated = self.instantiate_type(t, m);
             out.push(instantiated);
         }
-    }
-
-    // Go: checker/checker.go:23297 instantiateSymbols
-    pub fn instantiate_symbols(&mut self, symbols: &[SymbolId], m: MapperId) -> Vec<SymbolId> {
-        self.instantiate_list(symbols, m, Checker::instantiate_symbol)
     }
 
     // Go: checker/checker.go:23301 instantiateSignatures

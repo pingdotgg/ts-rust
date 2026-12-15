@@ -63,20 +63,6 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/symbols.go:60 getDocumentSymbolInformations
-    // getDocumentSymbolInformations converts hierarchical DocumentSymbols to a flat SymbolInformation array
-    pub fn get_document_symbol_informations(
-        &self,
-        ctx: &Context,
-        file: Node,
-        document_uri: &lsproto::DocumentUri,
-    ) -> Vec<lsproto::SymbolInformation> {
-        // First get hierarchical symbols
-        let doc_symbols =
-            doc_symbols_to_lsp(&self.get_document_symbols_for_children(ctx, file, file));
-        flatten_document_symbols(&doc_symbols, document_uri)
-    }
-
     // Go: ls/symbols.go:95 getDocumentSymbolsForChildren
     fn get_document_symbols_for_children(
         &self,
@@ -186,7 +172,7 @@ struct DocumentSymbolsVisitor<'a> {
     ctx: &'a Context,
     file: Node,
     symbols: Vec<DocSymbol>,
-    expando_targets: FxHashSet<String>,
+    expando_targets: FxHashSet<&'static str>,
 }
 
 // PORT: the saved state that the Go `startNode` closure captures for the
@@ -194,7 +180,7 @@ struct DocumentSymbolsVisitor<'a> {
 struct EndNode {
     node: Node,
     name: Node,
-    save_expando_targets: FxHashSet<String>,
+    save_expando_targets: FxHashSet<&'static str>,
     save_symbols: Vec<DocSymbol>,
 }
 
@@ -415,10 +401,9 @@ impl DocumentSymbolsVisitor<'_> {
                         let property_name: Node;
                         // `A.b = ... ` or `A.prototype.b = ...`
                         if is_binary_expression(node) {
-                            let binary_expr = node;
-                            target = binary_expr.left();
+                            target = node.left();
                             target_function = target.expression();
-                            definition = binary_expr.right();
+                            definition = node.right();
                             // `A.b` or `A.prototype.b`
                             if is_property_access_expression(target) {
                                 property_name = target.name();
@@ -438,8 +423,7 @@ impl DocumentSymbolsVisitor<'_> {
                             target_function = target_function.expression();
                             // If we see a prototype assignment, start tracking the target as an expando target.
                             if is_identifier(target_function) {
-                                self.expando_targets
-                                    .insert(target_function.text().to_string());
+                                self.expando_targets.insert(target_function.text());
                             }
                         }
                         if is_identifier(target_function)
@@ -872,7 +856,7 @@ pub fn provide_workspace_symbols(
             if score >= 0 {
                 for &declaration in declarations {
                     infos.push(DeclarationInfo {
-                        name: name.clone(),
+                        name: name.to_string(),
                         declaration,
                         match_score: score,
                     });
@@ -890,7 +874,7 @@ pub fn provide_workspace_symbols(
         let container = get_container_node(info.declaration);
         let mut container_name: Option<String> = None;
         if container.is_some() {
-            container_name = str_ptr_to(&get_declaration_name(container));
+            container_name = str_ptr_to(get_declaration_name(container));
         }
         // Use the name node's span so that VS selects just the symbol name (matching
         // the TS5 navto behaviour). GetNameOfDeclaration is always non-nil here because
@@ -999,10 +983,7 @@ pub fn compare_declaration_infos(d1: &DeclarationInfo, d2: &DeclarationInfo) -> 
     let s1 = get_source_file_of_node(d1.declaration);
     let s2 = get_source_file_of_node(d2.declaration);
     if s1 != s2 {
-        return source_file_info(s1)
-            .path
-            .as_str()
-            .cmp(source_file_info(s2).path.as_str()) as i32;
+        return source_file_info(s1).path().cmp(source_file_info(s2).path()) as i32;
     }
     d1.declaration.pos() - d2.declaration.pos()
 }

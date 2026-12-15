@@ -277,10 +277,9 @@ impl Checker {
     pub fn instantiate_signature_ex(
         &mut self,
         sig: SignatureId,
-        m: MapperId,
+        mut m: MapperId,
         erase_type_parameters: bool,
     ) -> SignatureId {
-        let mut m = m;
         let type_parameters = sig.type_parameters();
         let mut fresh_type_parameters = List::NIL;
         if !type_parameters.is_empty() && !erase_type_parameters {
@@ -429,8 +428,7 @@ impl Checker {
             }
         }
         d.set_index_infos(self.list(&index_infos));
-        // memberflags1: code runs between these writes, so each one
-        // clears the weak bit.
+        // Code runs between these writes, so each one clears the weak bit.
         d.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
@@ -492,12 +490,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21198 instantiateSymbol
-    pub fn instantiate_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+    pub fn instantiate_symbol(&mut self, mut symbol: SymbolId, mut m: MapperId) -> SymbolId {
         if symbol.is_nil() {
             return SymbolId::NIL;
         }
-        let mut symbol = symbol;
-        let mut m = m;
         let (links_resolved_type, links_write_type, links_target, links_mapper, links_name_type) = {
             let links = self.value_symbol_links.get_by_id(symbol);
             (
@@ -588,8 +584,7 @@ impl Checker {
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved (the #64691 setter audit, bump E lane L3
-    /// report).
+    /// its members are resolved.
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE
@@ -1560,10 +1555,9 @@ impl Checker {
     // Go: checker/checker.go:21776 appendSignatures
     pub fn append_signatures(
         &mut self,
-        signatures: Vec<SignatureId>,
+        mut signatures: Vec<SignatureId>,
         new_signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let mut signatures = signatures;
         for &sig in new_signatures {
             let should_append = signatures.is_empty()
                 || signatures.iter().all(|&s| {
@@ -1588,11 +1582,10 @@ impl Checker {
     // Go: checker/checker.go:21787 appendIndexInfo
     pub fn append_index_info(
         &mut self,
-        index_infos: Vec<IndexInfoId>,
+        mut index_infos: Vec<IndexInfoId>,
         new_info: IndexInfoId,
         union: bool,
     ) -> Vec<IndexInfoId> {
-        let mut index_infos = index_infos;
         for i in 0..index_infos.len() {
             let info = index_infos[i];
             if info.key_type() == new_info.key_type() {

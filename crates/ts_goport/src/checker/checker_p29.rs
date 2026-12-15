@@ -353,10 +353,9 @@ impl Checker {
     pub fn add_types_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
+        mut includes: TypeFlags,
         types: &[TypeId],
     ) -> TypeFlags {
-        let mut includes = includes;
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
             includes = self.add_type_to_intersection(type_set, includes, regular);
@@ -368,11 +367,9 @@ impl Checker {
     pub fn add_type_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
-        t: TypeId,
+        mut includes: TypeFlags,
+        mut t: TypeId,
     ) -> TypeFlags {
-        let mut includes = includes;
-        let mut t = t;
         let flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION) {
             return self.add_types_to_intersection(type_set, includes, &t.types());
@@ -961,7 +958,7 @@ impl Checker {
             }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
-            // measured slower than this `Vec` on most perf cells (typeset1).
+            // measured slower than this `Vec` on most perf cells.
             let mut filtered = Vec::with_capacity(types.len() - 1);
             filtered.extend_from_slice(&types[..i]);
             filtered.extend_from_slice(&types[i + 1..]);
@@ -1012,11 +1009,6 @@ impl Checker {
         // a reference to an unresolved symbol. We want those to behave like the errorType.
         t == self.error_type || t.flags().intersects(TypeFlags::ANY) && t.alias().is_some()
     }
-}
-
-// Go: checker/checker.go:27249 compareTypeIds
-pub fn compare_type_ids(t1: TypeId, t2: TypeId) -> i32 {
-    t1.id() as i32 - t2.id() as i32
 }
 
 impl Checker {
@@ -1196,7 +1188,7 @@ impl Checker {
             let late_bound = self.get_late_bound_symbol(prop);
             let mut t = self.value_symbol_links.get_by_id(late_bound).name_type;
             if t.is_nil() {
-                // PERF: intern1 fix 2. An id compare, with no text read.
+                // PERF: An id compare, with no text read.
                 if prop.name().is_default_symbol_name() {
                     t = self.get_string_literal_type("default");
                 } else {
@@ -1205,8 +1197,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        let prop_name = symbol_name(prop);
-                        t = self.get_string_literal_type(&prop_name);
+                        t = self.get_string_literal_type(symbol_name(prop));
                     }
                 }
             }
@@ -1230,7 +1221,7 @@ impl Checker {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
         }
-        let property_name = property_name_text(name);
+        let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);
         }
@@ -1495,13 +1486,11 @@ impl Checker {
     pub fn get_indexed_access_type_or_undefined(
         &mut self,
         object_type: TypeId,
-        index_type: TypeId,
-        access_flags: AccessFlags,
+        mut index_type: TypeId,
+        mut access_flags: AccessFlags,
         access_node: Node,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut index_type = index_type;
-        let mut access_flags = access_flags;
         if object_type == self.wildcard_type || index_type == self.wildcard_type {
             return self.wildcard_type;
         }

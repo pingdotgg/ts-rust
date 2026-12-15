@@ -18,7 +18,7 @@ use std::cell::Cell;
 
 /// Go `func(location *ast.Node, name string, meaning ast.SymbolFlags, nameNotFoundMessage *diagnostics.Message, isUse bool, excludeGlobals bool) *ast.Symbol`.
 pub type ResolveNameHook =
-    fn(&mut Checker, Node, &str, SymbolFlags, Option<&'static Message>, bool, bool) -> SymbolId;
+    fn(&mut Checker, Node, Name, SymbolFlags, Option<&'static Message>, bool, bool) -> SymbolId;
 
 // Go: binder/referenceresolver.go:18 ReferenceResolverHooks
 #[derive(Clone, Copy, Default)]
@@ -128,7 +128,7 @@ impl ReferenceResolver {
             return resolve_name(
                 c.hook_checker(),
                 location,
-                reference.text(),
+                reference.text_name(),
                 meaning,
                 None,  /*nameNotFoundMessage*/
                 false, /*isUse*/
@@ -156,7 +156,7 @@ impl ReferenceResolver {
         resolver.resolve(
             c,
             location,
-            reference.text(),
+            reference.text_name(),
             meaning,
             None,  /*nameNotFoundMessage*/
             false, /*isUse*/

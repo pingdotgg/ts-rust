@@ -29,17 +29,16 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if node.kind() == SyntaxKind::ClassDeclaration {
-            let class_decl = node;
             if node.name().is_some()
-                && class_decl.type_parameter_list().is_some()
-                && class_decl.heritage_clauses().is_some()
+                && node.type_parameter_list().is_some()
+                && node.heritage_clauses().is_some()
             {
                 let class_sym = ctx.tp.get_symbol_at_location(node.name());
                 if class_sym.is_some() {

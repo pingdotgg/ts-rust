@@ -23,8 +23,8 @@
 //! followups38 added the ids that `NewChecker` gives to binder symbols
 //! (merge errors) and the programs of one process with `--singleThreaded`
 //! (`tsc -b`, watch), whose counters run on from one program to the next
-//! (`program::CheckerPool::carry_symbol_ids`). idcarry1 added the same for
-//! the default checkers and `--checkers N`.
+//! (`ast::get_symbol_id`). idcarry1 added the same for the default checkers
+//! and `--checkers N`.
 
 use ts_goport::execute::tsc::ExitStatus;
 use ts_goport::fswatch::{Event, EventKind};

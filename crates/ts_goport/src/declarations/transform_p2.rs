@@ -13,14 +13,14 @@
 //! `ensureType`, `ensureModifiers`, `preserveJsDoc`, ...) are called with their
 //! Go snake names.
 
-use super::diagnostics::{SymbolAccessibilityDiagnostic, bound_symbol_declarations};
+use super::diagnostics::SymbolAccessibilityDiagnostic;
 use super::tracker::SymbolTrackerImpl;
 use super::transform::DeclarationTransformer;
 use super::transform_p3::is_common_js_alias_export;
 use super::util::{
     get_binding_name_visible, is_private_method_type_parameter, unwrap_parenthesized_expression,
 };
-use crate::ast::visitor::{NodeVisitor, syntax_list_children};
+use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::printer::{
     AutoGenerateOptions, EmitSymbolTracker, GeneratedIdentifierFlags, SymbolAccessibilityResult,
@@ -28,10 +28,7 @@ use crate::printer::{
 
 /// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsOptimistic}`.
 fn optimistic() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::OPTIMISTIC,
-        ..Default::default()
-    }
+    AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC)
 }
 
 /// Go `func(_ printer.SymbolAccessibilityResult) *SymbolAccessibilityDiagnostic`
@@ -65,12 +62,27 @@ impl DeclarationTransformer {
         &mut self,
         f: impl FnOnce(&mut NodeVisitor<'_, &mut DeclarationTransformer>) -> R,
     ) -> R {
+        self.with_visitor_of(DeclarationTransformer::visit, f)
+    }
+
+    /// Runs `f` with the visitor that Go keeps as a transformer field for the
+    /// callback `visit`.
+    pub(super) fn with_visitor_of<R>(
+        &mut self,
+        visit: impl Fn(&mut DeclarationTransformer, Node) -> Node,
+        f: impl FnOnce(&mut NodeVisitor<'_, &mut DeclarationTransformer>) -> R,
+    ) -> R {
         let emit_context = self.emit_context.clone();
         let mut visitor = emit_context.new_node_visitor(
-            |node, v: &mut NodeVisitor<'_, &mut DeclarationTransformer>| v.ctx.visit(node),
+            |node, v: &mut NodeVisitor<'_, &mut DeclarationTransformer>| visit(&mut *v.ctx, node),
             self,
         );
         f(&mut visitor)
+    }
+
+    /// Go `tx.tracker` passed to a resolver call.
+    pub(super) fn emit_tracker(&self) -> EmitSymbolTracker {
+        Some(self.tracker.clone())
     }
 
     // Go: transformers/declarations/transform.go:756 DeclarationTransformer.transformImportTypeNode
@@ -175,8 +187,8 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:836 DeclarationTransformer.transformVariableDeclaration
     pub(super) fn transform_variable_declaration(&mut self, input: Node) -> Node {
         let current_source_file = self.state.borrow().current_source_file;
-        if source_file_info(current_source_file)
-            .common_js_module_indicator
+        if source_file(current_source_file)
+            .common_js_module_indicator()
             .is_some()
             && is_variable_declaration_initialized_to_require(input)
         {
@@ -188,17 +200,9 @@ impl DeclarationTransformer {
         // Variable declaration types also suppress new diagnostic contexts, provided the contexts wouldn't be made for binding pattern types
         self.suppress_new_diagnostic_contexts = true;
         let ec = self.emit_context.clone();
-        // PORT: Go `tx.bindingNameVisitor.VisitNode`; the visitor is built on
-        // demand with the `visitBindingName` callback (see `with_visitor`).
-        let name = {
-            let mut v = ec.new_node_visitor(
-                |node, v: &mut NodeVisitor<'_, &mut DeclarationTransformer>| {
-                    v.ctx.visit_binding_name(node)
-                },
-                &mut *self,
-            );
+        let name = self.with_visitor_of(DeclarationTransformer::visit_binding_name, |v| {
             v.visit_node(input.name())
-        };
+        });
         let type_node = self.ensure_type(input, false);
         let initializer = self.ensure_no_initializer(input);
         ec.factory()
@@ -494,7 +498,7 @@ impl DeclarationTransformer {
     pub(super) fn omit_private_method_type(&mut self, input: Node) -> Node {
         let symbol = input.symbol();
         if symbol.is_some() {
-            let declarations = bound_symbol_declarations(symbol);
+            let declarations = symbol.declarations();
             if !declarations.is_empty() && declarations[0] != input {
                 return Node::NIL;
             }

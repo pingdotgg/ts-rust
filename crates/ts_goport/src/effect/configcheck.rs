@@ -121,9 +121,9 @@ fn property_value(node: Node, name: &str) -> Node {
     Node::NIL
 }
 
-fn array_elements(node: Node) -> Vec<Node> {
+fn array_elements(node: Node) -> NodeSlice {
     if node.is_some() && is_array_literal_expression(node) {
-        return node.elements().to_vec();
+        return node.elements();
     }
-    Vec::new()
+    NodeSlice::NIL
 }

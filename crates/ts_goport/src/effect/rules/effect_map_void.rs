@@ -67,30 +67,30 @@ fn is_void_callback(node: Node) -> bool {
     // zero parameters, no type parameters, and a block body with zero statements.
     match node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = node;
-            if fn_.type_parameter_list().is_some() && !fn_.type_parameter_list().nodes().is_empty()
+            if node.type_parameter_list().is_some()
+                && !node.type_parameter_list().nodes().is_empty()
             {
                 return false;
             }
-            if fn_.parameter_list().is_some() && !fn_.parameter_list().nodes().is_empty() {
+            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
                 return false;
             }
-            if fn_.body().is_some() && fn_.body().kind() == SyntaxKind::Block {
-                let block = fn_.body();
+            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
+                let block = node.body();
                 return block.statement_list().is_nil() || block.statements().is_empty();
             }
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = node;
-            if fn_.type_parameter_list().is_some() && !fn_.type_parameter_list().nodes().is_empty()
+            if node.type_parameter_list().is_some()
+                && !node.type_parameter_list().nodes().is_empty()
             {
                 return false;
             }
-            if fn_.parameter_list().is_some() && !fn_.parameter_list().nodes().is_empty() {
+            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
                 return false;
             }
-            if fn_.body().is_some() && fn_.body().kind() == SyntaxKind::Block {
-                let block = fn_.body();
+            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
+                let block = node.body();
                 return block.statement_list().is_nil() || block.statements().is_empty();
             }
         }

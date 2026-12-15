@@ -542,17 +542,16 @@ pub fn analyze_node_builtin_import(
     for stmt in sf.statements().iter() {
         match stmt.kind() {
             SyntaxKind::ImportDeclaration => {
-                let import_decl = stmt;
-                if import_decl.module_specifier().is_nil()
-                    || import_decl.module_specifier().kind() != SyntaxKind::StringLiteral
+                if stmt.module_specifier().is_nil()
+                    || stmt.module_specifier().kind() != SyntaxKind::StringLiteral
                 {
                     continue;
                 }
-                let specifier = import_decl.module_specifier().text();
+                let specifier = stmt.module_specifier().text();
                 if let Some(alt) = lookup_module_alternative(alternatives, specifier) {
                     matches.push(NodeBuiltinImportMatch {
                         source_file: sf,
-                        location: get_error_range_for_node(sf, import_decl.module_specifier()),
+                        location: get_error_range_for_node(sf, stmt.module_specifier()),
                         alternative: alt.alternative.to_string(),
                         package: alt.package.to_string(),
                         module: alt.module.to_string(),
@@ -561,22 +560,20 @@ pub fn analyze_node_builtin_import(
             }
 
             SyntaxKind::VariableStatement => {
-                let var_stmt = stmt;
-                if var_stmt.declaration_list().is_nil() {
+                if stmt.declaration_list().is_nil() {
                     continue;
                 }
-                let decl_list = var_stmt.declaration_list();
+                let decl_list = stmt.declaration_list();
                 if decl_list.declarations().is_nil() {
                     continue;
                 }
                 for decl_node in decl_list.declarations().nodes().iter() {
-                    let decl = decl_node;
-                    if decl.initializer().is_nil()
-                        || decl.initializer().kind() != SyntaxKind::CallExpression
+                    if decl_node.initializer().is_nil()
+                        || decl_node.initializer().kind() != SyntaxKind::CallExpression
                     {
                         continue;
                     }
-                    let call_expr = decl.initializer();
+                    let call_expr = decl_node.initializer();
                     if call_expr.expression().is_nil()
                         || call_expr.expression().kind() != SyntaxKind::Identifier
                     {

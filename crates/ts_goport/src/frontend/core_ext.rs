@@ -61,26 +61,25 @@ pub fn resolve_config_file_name_of_project_reference(path: &str) -> String {
 
 /// Go interface `ast.HasFileName`.
 pub trait HasFileName {
-    fn file_name(&self) -> String;
-    fn path(&self) -> Path;
+    fn file_name(&self) -> &str;
+    fn path(&self) -> &Path;
 }
 
 impl HasFileName for HasFileNameImpl {
-    fn file_name(&self) -> String {
-        self.file_name.clone()
+    fn file_name(&self) -> &str {
+        &self.file_name
     }
-    fn path(&self) -> Path {
-        Path(self.path.clone())
+    fn path(&self) -> &Path {
+        &self.path
     }
 }
 
-// Go: ast.SourceFile implements `ast.HasFileName`.
 impl HasFileName for SourceFile {
-    fn file_name(&self) -> String {
-        SourceFileInfo::file_name(self).to_string()
+    fn file_name(&self) -> &str {
+        &self.parse_options.file_name
     }
-    fn path(&self) -> Path {
-        SourceFileInfo::path(self).clone()
+    fn path(&self) -> &Path {
+        &self.parse_options.path
     }
 }
 

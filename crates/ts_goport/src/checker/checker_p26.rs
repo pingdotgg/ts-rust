@@ -5,6 +5,10 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const ZERO: Known = Known::new("0");
+const LENGTH: Known = Known::new("length");
 
 impl Checker {
     // Go: checker/checker.go:23778 getTypeArgumentsFromNode
@@ -497,11 +501,11 @@ impl Checker {
 
     // Go: checker/checker.go:24106 isTupleLikeType
     pub fn is_tuple_like_type(&mut self, t: TypeId) -> bool {
-        if self.is_tuple_type(t) || self.get_property_of_type(t, "0").is_some() {
+        if self.is_tuple_type(t) || self.get_property_of_type(t, ZERO).is_some() {
             return true;
         }
         if self.is_array_like_type(t) {
-            let length_type = self.get_type_of_property_of_type(t, "length");
+            let length_type = self.get_type_of_property_of_type(t, LENGTH);
             if length_type.is_some() {
                 return self.every_type(length_type, &mut |_c: &mut Checker, t: TypeId| {
                     t.flags().intersects(TypeFlags::NUMBER_LITERAL)
@@ -831,10 +835,9 @@ impl Checker {
     // Go: checker/checker.go:24327 getOuterTypeParameters
     pub fn get_outer_type_parameters(
         &mut self,
-        node: Node,
+        mut node: Node,
         include_this_types: bool,
     ) -> Vec<TypeId> {
-        let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -942,10 +945,9 @@ impl Checker {
     // Go: checker/checker.go:24382 appendLocalTypeParametersOfClassOrInterfaceOrTypeAlias
     pub fn append_local_type_parameters_of_class_or_interface_or_type_alias(
         &mut self,
-        types: Vec<TypeId>,
+        mut types: Vec<TypeId>,
         symbol: SymbolId,
     ) -> Vec<TypeId> {
-        let mut types = types;
         for node in symbol.declarations() {
             if node_kind_is(
                 node,
@@ -968,10 +970,9 @@ impl Checker {
     // Go: checker/checker.go:24394 appendTypeParameters
     pub fn append_type_parameters(
         &mut self,
-        type_parameters: Vec<TypeId>,
+        mut type_parameters: Vec<TypeId>,
         declarations: NodeSlice,
     ) -> Vec<TypeId> {
-        let mut type_parameters = type_parameters;
         for declaration in declarations {
             let symbol = self.get_symbol_of_declaration(declaration);
             let tp = self.get_declared_type_of_type_parameter(symbol);

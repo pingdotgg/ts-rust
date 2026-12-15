@@ -88,15 +88,14 @@ pub fn analyze_catch_all_to_map_error(
             if expr.is_nil() || expr.kind() != SyntaxKind::CallExpression {
                 continue;
             }
-            let call = expr;
-            if call.is_nil() || call.expression().is_nil() {
+            if expr.is_nil() || expr.expression().is_nil() {
                 continue;
             }
-            if call.argument_list().is_nil() || call.arguments().is_empty() {
+            if expr.argument_list().is_nil() || expr.arguments().is_empty() {
                 continue;
             }
 
-            if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail")) {
+            if !tp.is_node_reference_to_effect_module_api(expr.expression(), member!("fail")) {
                 continue;
             }
 
@@ -105,10 +104,9 @@ pub fn analyze_catch_all_to_map_error(
             let mut catch_method_name = "catch".to_string();
             let callee = transformation.callee;
             if callee.kind() == SyntaxKind::PropertyAccessExpression {
-                let prop = callee;
-                if prop.is_some() && prop.name().is_some() {
-                    callee_name_node = prop.name();
-                    catch_method_name = prop.name().text().to_string();
+                if callee.is_some() && callee.name().is_some() {
+                    callee_name_node = callee.name();
+                    catch_method_name = callee.name().text().to_string();
                 }
             }
 
@@ -119,7 +117,7 @@ pub fn analyze_catch_all_to_map_error(
                 callee_name_node,
                 catch_method_name,
                 fail_call_expression: expr,
-                fail_argument: call.arguments().get(0),
+                fail_argument: expr.arguments().get(0),
             });
         }
     }

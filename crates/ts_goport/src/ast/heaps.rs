@@ -4,34 +4,35 @@
 //! freed with the memory that was current on its thread when a factory made
 //! it. That is the first of these that exists:
 //!
-//! 1. the print memory, for the factory of a to-string call of the checker
+//! 1. the memory of the factory (`NodeFactory::with_memory`): the emit of a
+//!    file;
+//! 2. the print memory, for the factory of a to-string call of the checker
 //!    (`enter_print_scope`). The end of the call frees it;
-//! 2. the memory of the innermost open `NodeHeap::enter`: the synthetic
-//!    imports of a program load, or the lazy JSDoc of a file version
-//!    (`enter_file_synthetic_owner`);
-//! 3. the memory of the current language server program version
+//! 3. the memory of the innermost open scope: the lazy JSDoc and the tokens of
+//!    a file (`with_node_memory`), or `enter_base_synthetic_owner`;
+//! 4. the memory of the current language server program version
 //!    (`open_synthetic_owner`);
-//! 4. the memory of the thread (`free_synthetic_nodes`).
+//! 5. the memory of the thread (`free_synthetic_nodes`).
 //!
 //! All threads can read all nodes. After the memory is freed a new node can
 //! get the handle of an old one, so a map that lives longer than its nodes
 //! uses `Node::id` as the key. The parser does not use this file: its nodes
 //! are in the memory of the parsed file (`NodeFactory::for_file`).
 
-use super::file_version::{dead_file_versions, dead_files_since, file_version_probe};
 use super::source_file::forget_factory_files;
 use crate::prelude::*;
 use goport_cell::heap::Mark;
 use std::marker::PhantomData;
 
-/// Memory for synthetic nodes. A clone is the same memory. The last drop
-/// frees the nodes.
+/// A `NodeMemory` that is the current one of this thread at some time. A
+/// clone is the same memory.
 #[derive(Clone, Default)]
-pub struct NodeHeap(Rc<Memory>);
+struct NodeHeap(Rc<NodeMemory>);
 
+/// The memory of synthetic nodes. The drop frees the nodes.
 #[derive(Default)]
-struct Memory {
-    nodes: Bump,
+pub struct NodeMemory {
+    pub(super) nodes: Bump,
     /// The nodes of the to-string calls that ran while this memory was the
     /// current one. A call frees its nodes at its end, unless it is pinned.
     print: Bump,
@@ -39,7 +40,40 @@ struct Memory {
     files: RefCell<Vec<Node>>,
 }
 
-impl Drop for Memory {
+impl NodeMemory {
+    /// The memory of a parsed file (`goport_cell::heap::owner`).
+    pub(super) fn with_owner(owner: u32) -> Self {
+        Self {
+            nodes: Bump::with_owner(owner),
+            print: Bump::new(),
+            files: RefCell::default(),
+        }
+    }
+
+    /// Moves the nodes to a new `NodeMemory`, for example to give them to
+    /// another thread. This one is empty then.
+    #[must_use]
+    pub fn take(&self) -> Self {
+        Self {
+            nodes: self.nodes.take(),
+            print: self.print.take(),
+            files: RefCell::new(self.files.take()),
+        }
+    }
+
+    /// Notes a new factory SourceFile of this memory.
+    pub(super) fn note_factory_file(&self, file: Node) {
+        self.files.borrow_mut().push(file);
+    }
+}
+
+impl std::fmt::Debug for NodeMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NodeMemory({} bytes)", self.nodes.bytes())
+    }
+}
+
+impl Drop for NodeMemory {
     fn drop(&mut self) {
         forget_factory_files(self.files.get_mut());
     }
@@ -51,10 +85,6 @@ struct Heaps {
     scope: Option<NodeHeap>,
     /// By `GoProgram::id`.
     programs: FxHashMap<u32, NodeHeap>,
-    /// The lazy JSDoc of each freeable file version, by file id.
-    files: FxHashMap<usize, NodeHeap>,
-    /// The number of dead file versions that `files` knows.
-    dead_seen: usize,
     print: Option<PrintCall>,
 }
 
@@ -101,22 +131,17 @@ pub(super) fn with_synthetic_heap<R>(print: bool, f: impl FnOnce(&Bump) -> R) ->
     })
 }
 
-/// Notes a new factory SourceFile.
+/// Notes a new factory SourceFile of the current memory of the thread.
 pub(super) fn note_factory_file(file: Node) {
-    HEAPS.with(|heaps| heaps.borrow().current().0.files.borrow_mut().push(file));
+    HEAPS.with(|heaps| heaps.borrow().current().0.note_factory_file(file));
 }
 
 // ── Scopes ────────────────────────────────────────────────────────────
 
 impl NodeHeap {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The new synthetic nodes of this thread go to this memory while the
     /// guard lives.
-    pub fn enter(&self) -> NodeHeapScope {
+    fn enter(&self) -> NodeHeapScope {
         let outer = HEAPS.with(|heaps| heaps.borrow_mut().scope.replace(self.clone()));
         NodeHeapScope {
             outer,
@@ -125,7 +150,7 @@ impl NodeHeap {
     }
 }
 
-/// From `NodeHeap::enter`.
+/// From `enter_base_synthetic_owner`.
 #[must_use = "new nodes go to the memory only while the scope lives"]
 pub struct NodeHeapScope {
     outer: Option<NodeHeap>,
@@ -139,34 +164,27 @@ impl Drop for NodeHeapScope {
     }
 }
 
-/// `NodeHeap::enter` for the memory of the thread. Open it around code whose
-/// nodes a cache keeps across program versions.
+/// Runs `f`. The synthetic nodes that it makes on this thread go to
+/// `memory`, also when it panics.
+pub(super) fn with_node_memory<R>(memory: &mut NodeMemory, f: impl FnOnce() -> R) -> R {
+    struct GiveBack<'a>(&'a mut NodeMemory, NodeHeap);
+    impl Drop for GiveBack<'_> {
+        fn drop(&mut self) {
+            *self.0 = self.1.0.take();
+        }
+    }
+    let heap = NodeHeap(Rc::new(memory.take()));
+    let _back = GiveBack(memory, heap.clone());
+    let _scope = heap.enter();
+    f()
+}
+
+/// The new synthetic nodes of this thread go to the memory of the thread
+/// while the guard lives. Open it around code whose nodes a cache keeps
+/// across program versions.
 pub fn enter_base_synthetic_owner() -> NodeHeapScope {
     let thread = HEAPS.with(|heaps| heaps.borrow().thread.clone());
     thread.enter()
-}
-
-/// `NodeHeap::enter` for the memory that the thread keeps for the file
-/// version of the parsed node `node`: its lazy JSDoc. The first call after
-/// the version is dead frees it. A file that lives as long as the process
-/// uses the memory of the thread.
-pub fn enter_file_synthetic_owner(node: Node) -> NodeHeapScope {
-    let heap = HEAPS.with(|heaps| {
-        let heaps = &mut *heaps.borrow_mut();
-        if heaps.dead_seen != dead_file_versions() {
-            let (dead, seen) = dead_files_since(heaps.dead_seen);
-            heaps.dead_seen = seen;
-            for file in dead {
-                heaps.files.remove(&file);
-            }
-        }
-        let file = node.file_index();
-        if file_version_probe(node).is_some() {
-            return heaps.files.entry(file).or_default().clone();
-        }
-        heaps.thread.clone()
-    });
-    heap.enter()
 }
 
 /// The synthetic nodes that this thread makes while program version `id` is
@@ -210,7 +228,6 @@ pub fn synthetic_live_bytes() -> usize {
             .into_iter()
             .chain(&heaps.scope)
             .chain(heaps.programs.values())
-            .chain(heaps.files.values())
             .map(|heap| heap.0.nodes.bytes() + heap.0.print.bytes())
             .sum()
     })
@@ -386,15 +403,19 @@ mod tests {
         assert_eq!(made.text(), "made");
     }
 
+    fn new_program() -> &'static GoProgram {
+        Box::leak(Box::new(GoProgram {
+            id: next_program_id(),
+            options: Box::leak(Box::default()),
+            state: std::sync::OnceLock::new(),
+        }))
+    }
+
     // The nodes that a thread makes while a program version is current go
     // with it. The nodes from before stay.
     #[test]
     fn program_owner_frees_its_entries() {
-        let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
-            id: next_program_id(),
-            options: Box::leak(Box::default()),
-            state: std::sync::OnceLock::new(),
-        }));
+        let program = new_program();
         let f = NodeFactory::new();
         let base = f.new_identifier("base");
         let before = synthetic_live_bytes();
@@ -410,20 +431,48 @@ mod tests {
         assert_eq!(base.text(), "base");
     }
 
-    // The synthetic imports of a load live as long as a holder of their
-    // memory.
+    // After a client pause the memory of a program version goes with the
+    // next `drop_garbage`, after the answer to the client.
     #[test]
-    fn load_owner_frees_imports_after_its_last_holder_drops() {
+    fn owner_chunks_wait_for_drop_garbage_after_a_client_pause() {
+        use crate::gostd::local;
+        let program = new_program();
+        local::keep_garbage();
+        local::note_message_gap(std::time::Duration::from_millis(20));
+        open_synthetic_owner(program.id);
+        let owned = {
+            let _program = enter_program(Some(program));
+            NodeFactory::new().new_identifier("owned")
+        };
+        free_synthetic_owner(program.id);
+        assert_eq!(synthetic_live_bytes(), 0);
+        assert_eq!((local::garbage_len(), owned.text()), (1, "owned"));
+        local::drop_garbage(|| false);
+        assert_eq!(local::garbage_len(), 0);
+    }
+
+    // The nodes that a scope makes go with its memory. The nodes from before
+    // and after are in the memory of the thread. A panic keeps the nodes that
+    // the memory had.
+    #[test]
+    fn with_node_memory_keeps_the_nodes_of_its_scope() {
         let f = NodeFactory::new();
         let base = f.new_identifier("base");
-        let owner = NodeHeap::new();
-        let other = owner.clone();
-        let import = {
-            let _owner = owner.enter();
-            f.new_string_literal("tslib", TokenFlags::NONE)
-        };
-        drop(owner);
-        assert_eq!((import.text(), base.text()), ("tslib", "base"));
-        assert_eq!(Rc::strong_count(&other.0), 1);
+        let live = synthetic_live_bytes();
+        let mut memory = NodeMemory::default();
+        let first = with_node_memory(&mut memory, || f.new_identifier("first"));
+        let caught = catch_unwind(AssertUnwindSafe(|| {
+            with_node_memory(&mut memory, || {
+                let _ = f.new_identifier("second");
+                panic!("in the scope");
+            })
+        }));
+        assert!(caught.is_err());
+        let after = f.new_identifier("after");
+        assert_eq!(synthetic_live_bytes(), live);
+        assert!(memory.nodes.bytes() > 0);
+        assert_eq!(first.text(), "first");
+        drop(memory);
+        assert_eq!((base.text(), after.text()), ("base", "after"));
     }
 }

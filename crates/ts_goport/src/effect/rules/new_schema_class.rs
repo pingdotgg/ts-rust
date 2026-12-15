@@ -39,7 +39,7 @@ pub struct NewSchemaClassMatch {
     pub new_node: Node,
     pub class_expr: Node,
     pub class_text: String,
-    pub arguments: Vec<Node>,
+    pub arguments: NodeSlice,
 }
 
 // Go: rules/new_schema_class.go AnalyzeNewSchemaClass
@@ -57,32 +57,25 @@ pub fn analyze_new_schema_class(tp: &mut TypeParser<'_>, sf: Node) -> Vec<NewSch
         matches: &mut Vec<NewSchemaClassMatch>,
     ) {
         if node.kind() == SyntaxKind::NewExpression {
-            let new_expr = node;
-            if new_expr.expression().is_some()
-                && is_v4_schema_class_expression(tp, new_expr.expression())
-            {
-                let mut args = Vec::new();
-                if new_expr.argument_list().is_some() {
-                    args = new_expr.arguments().to_vec();
-                }
+            if node.expression().is_some() && is_v4_schema_class_expression(tp, node.expression()) {
                 matches.push(NewSchemaClassMatch {
                     source_file: sf,
-                    location: get_error_range_for_node(sf, new_expr.expression()),
+                    location: get_error_range_for_node(sf, node.expression()),
                     new_node: node,
-                    class_expr: new_expr.expression(),
+                    class_expr: node.expression(),
                     class_text: get_source_text_of_node_from_source_file(
                         sf,
-                        new_expr.expression(),
+                        node.expression(),
                         false,
                     ),
-                    arguments: args,
+                    arguments: node.arguments(),
                 });
             }
         }
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, n, &mut matches);
     }

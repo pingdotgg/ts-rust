@@ -875,6 +875,13 @@ impl Bump {
         }
     }
 
+    /// The owner of the objects (`with_owner`), or 0.
+    #[inline(always)]
+    #[must_use]
+    pub const fn owner(&self) -> u32 {
+        self.owner
+    }
+
     /// `units` units of zeros. Returns their handle.
     #[inline(always)]
     pub fn alloc(&self, units: u32) -> u32 {
@@ -1006,6 +1013,19 @@ impl Bump {
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.pages.get() as usize * PAGE
+    }
+
+    /// Moves the objects to a new `Bump`. This one is empty then.
+    #[must_use]
+    pub fn take(&self) -> Self {
+        Self {
+            next: Cell::new(self.next.take()),
+            end: Cell::new(self.end.take()),
+            chunks: Cell::new(self.chunks.replace(NIL)),
+            spare: Cell::new(self.spare.replace(NIL)),
+            pages: Cell::new(self.pages.take()),
+            owner: self.owner,
+        }
     }
 
     /// Keeps the objects until the process ends.

@@ -5,10 +5,13 @@
 //! Other parts (printer_p2 to printer_p5) add more `impl Printer` blocks.
 
 use crate::flags_macros::go_enum;
-use crate::gostd::debug::kind_string;
+use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
+use crate::sourcemap::source::Source;
 use std::borrow::Cow;
 use std::cell::{Cell, RefMut};
+use std::ops::Deref;
 
 // Go: printer/printer.go:35 PrinterOptions
 #[derive(Clone, Debug, Default)]
@@ -60,61 +63,34 @@ pub struct PrintHandlers {
 }
 
 // Go: sourcemap/source.go:5 Source
-/// Go `sourcemap.Source` as the printer holds it. Go `*ast.SourceFile`
-/// implements the interface, and the port keeps that source file as its
-/// `Node` (nil is `SourceMapSource::NIL`). ts#63936:
-/// `PrintHandlers.map_source_position` can return a source that is not a
-/// node (Go `compiler.declarationMapSource` in `emitter.rs`).
+/// Go `sourcemap.Source` as the printer holds it: a source file, or (ts#63936)
+/// the source that `PrintHandlers.map_source_position` gives (Go
+/// `compiler.declarationMapSource` in `emitter.rs`).
 #[derive(Clone)]
 pub enum SourceMapSource {
-    Node(Node),
-    Other(Rc<dyn crate::sourcemap::source::Source>),
+    File(FileRef<SourceFile>),
+    Other(Rc<dyn Source>),
 }
 
-impl SourceMapSource {
-    pub const NIL: SourceMapSource = SourceMapSource::Node(Node::NIL);
+impl Deref for SourceMapSource {
+    type Target = dyn Source;
 
-    /// Go `source == nil`.
-    pub fn is_nil(&self) -> bool {
-        matches!(self, SourceMapSource::Node(node) if node.is_nil())
-    }
-
-    /// Go `source != nil`.
-    pub fn is_some(&self) -> bool {
-        !self.is_nil()
-    }
-
-    /// Go `source.FileName()`.
-    pub fn file_name(&self) -> &str {
+    fn deref(&self) -> &Self::Target {
         match self {
-            SourceMapSource::Node(node) => source_file_file_name(*node),
-            SourceMapSource::Other(source) => source.file_name(),
-        }
-    }
-
-    /// Go `source.Text()`.
-    // PORT: the text of a freeable file version is not `'static`
-    // (`FileText`, textleak1), so it is copied. Only `inlineSources` reads
-    // it.
-    pub fn text(&self) -> Cow<'_, str> {
-        match self {
-            SourceMapSource::Node(node) => match source_file_text(*node) {
-                FileText::Static(text) => Cow::Borrowed(text),
-                text @ FileText::Shared(_) => Cow::Owned(text.to_string()),
-            },
-            SourceMapSource::Other(source) => Cow::Borrowed(source.text()),
+            SourceMapSource::File(file) => &**file,
+            SourceMapSource::Other(source) => &**source,
         }
     }
 }
 
-/// Go interface equality: the same source file node, or the same pointer.
+/// Go interface equality: the same pointer.
 impl PartialEq for SourceMapSource {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (SourceMapSource::Node(a), SourceMapSource::Node(b)) => a == b,
-            (SourceMapSource::Other(a), SourceMapSource::Other(b)) => {
-                std::ptr::addr_eq(Rc::as_ptr(a), Rc::as_ptr(b))
+            (SourceMapSource::File(a), SourceMapSource::File(b)) => {
+                std::ptr::eq::<SourceFile>(&**a, &**b)
             }
+            (SourceMapSource::Other(a), SourceMapSource::Other(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -125,23 +101,46 @@ pub use crate::sourcemap::generator::Generator as SourceMapGenerator;
 /// Go `sourcemap.SourceIndex`.
 pub use crate::sourcemap::generator::SourceIndex;
 
-/// Go `file.ScriptKind` of a parsed or factory SourceFile.
-// PORT: the printer prints transformed SourceFiles. Those are factory
-// (synthetic) nodes, and `source_file_info` only reads parsed files.
-pub(crate) fn source_file_script_kind(file: Node) -> ScriptKind {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.script_kind);
-    }
-    source_file_info(file).script_kind
+/// Go `p.currentSourceFile`. It derefs to the data of the file.
+#[derive(Clone)]
+pub(crate) struct CurrentFile {
+    pub(crate) data: FileRef<SourceFile>,
+    /// Go `p.emitContext.MostOriginal(p.currentSourceFile)`.
+    pub(crate) original: Node,
+    /// The pos and the result of the last `skip_trivia`.
+    last_trivia: Cell<(i32, i32)>,
 }
 
-/// Go `file.IsDeclarationFile` of a parsed or factory SourceFile.
-// PORT: see `source_file_script_kind`.
-pub(crate) fn source_file_is_declaration_file(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.is_declaration_file);
+impl CurrentFile {
+    /// `None` for a nil `file`.
+    fn new(emit_context: &EmitContext, file: Node) -> Option<Self> {
+        file.is_some().then(|| Self {
+            data: source_file(file),
+            original: emit_context.most_original(file),
+            last_trivia: Cell::new((-1, -1)),
+        })
     }
-    source_file_info(file).is_declaration_file
+
+    /// Go `scanner.SkipTrivia(file.Text(), pos)`.
+    // PERF: nested nodes often start at the same pos, and the source map pos
+    // of a node and the text of its first identifier skip the same trivia.
+    pub(crate) fn skip_trivia(&self, pos: i32) -> i32 {
+        let (last_pos, last_result) = self.last_trivia.get();
+        if pos == last_pos {
+            return last_result;
+        }
+        let result = skip_trivia(&self.text, pos);
+        self.last_trivia.set((pos, result));
+        result
+    }
+}
+
+impl Deref for CurrentFile {
+    type Target = SourceFile;
+
+    fn deref(&self) -> &SourceFile {
+        &self.data
+    }
 }
 
 // Go: printer/printer.go:117 Printer
@@ -150,7 +149,8 @@ pub struct Printer {
     pub print_handlers: PrintHandlers,
     pub options: PrinterOptions,
     pub(crate) emit_context: Rc<EmitContext>,
-    pub(crate) current_source_file: Node,
+    /// `enter_source_file` and `leave_source_file` set it.
+    pub(crate) current_source_file: Option<CurrentFile>,
     // PORT: a nil Go map is `None`. Go checks `uniqueHelperNames != nil`.
     pub(crate) unique_helper_names: Option<FxHashMap<String, Node>>,
     pub(crate) external_helpers_module_name: Node,
@@ -163,13 +163,12 @@ pub struct Printer {
     pub(crate) write_kind: WriteKind,
     pub(crate) source_maps_disabled: bool,
     pub(crate) source_map_generator: Option<Rc<RefCell<SourceMapGenerator>>>,
-    // PORT: Go `sourcemap.Source` is an interface; see `SourceMapSource`.
-    pub(crate) source_map_source: SourceMapSource,
+    pub(crate) source_map_source: Option<SourceMapSource>,
     pub(crate) source_map_source_index: SourceIndex,
     pub(crate) source_map_source_is_json: bool,
     // PORT: Go `*lineCharacterCache`; nil is `None`.
     pub(crate) source_map_line_char_cache: Option<LineCharacterCache>,
-    pub(crate) most_recent_source_map_source: SourceMapSource,
+    pub(crate) most_recent_source_map_source: Option<SourceMapSource>,
     pub(crate) most_recent_source_map_source_index: SourceIndex,
     pub(crate) container_pos: i32,
     pub(crate) container_end: i32,
@@ -180,42 +179,16 @@ pub struct Printer {
     pub(crate) in_extends: bool, // whether we are emitting the `extends` clause of a ConditionalTypeNode or InferTypeNode
     pub(crate) name_generator: NameGenerator,
     // PORT: the name generator callbacks in Go read `p.currentSourceFile`
-    // through the captured Printer. The Rust callbacks capture this cell
-    // instead. `sync_name_generator` copies `current_source_file` into it
-    // before each call into the name generator.
-    pub(crate) name_generator_source_file: Rc<Cell<Node>>,
+    // through the captured Printer. The Rust callbacks capture this cell,
+    // which always has the node of `current_source_file`.
+    name_generator_source_file: Rc<Cell<Node>>,
     // PORT: Go `makeFileLevelOptimisticUniqueName func(string) string` is a
     // closure over the Printer. Rust cannot store a closure that borrows its
     // owner, so it is the method `make_file_level_optimistic_unique_name`.
-    // PORT: Go `commentStateArena` and `sourceMapStateArena` only allocate
-    // states. `PrinterState` holds the states by value, so no arena is kept.
+    // PORT: no Go `commentStateArena` and `sourceMapStateArena`:
+    // `PrinterState` holds the states by value.
     // PORT: a nil Go map is `None`.
     pub id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
-    // PERF: one-entry caches keyed by `current_source_file`. See
-    // `current_source_file_original` and `current_line_map`.
-    // `set_source_file` clears them.
-    pub(crate) current_original_cache: Cell<(Node, Node)>,
-    pub(crate) current_line_map_cache: Cell<(Node, &'static [i32])>,
-    pub(crate) current_text_cache: Cell<(Node, &'static str)>,
-    pub(crate) skip_trivia_memo: SkipTriviaMemo,
-}
-
-/// One-entry memo of `skip_trivia(source_file_text(file), pos)`.
-// PERF: nested nodes often start at the same pos. The source map pos of each
-// node and the text of a leaf identifier skip the same trivia.
-#[derive(Default)]
-pub(crate) struct SkipTriviaMemo(Cell<(Node, i32, i32)>);
-
-impl SkipTriviaMemo {
-    pub(crate) fn skip_trivia(&self, file: Node, pos: i32) -> i32 {
-        let (memo_file, memo_pos, memo_result) = self.0.get();
-        if memo_file == file && memo_pos == pos && file.is_some() {
-            return memo_result;
-        }
-        let result = skip_trivia(&source_file_text(file), pos);
-        self.0.set((file, pos, result));
-        result
-    }
 }
 
 // Go: printer/printer.go:149 detachedCommentsInfo
@@ -240,12 +213,10 @@ pub(crate) struct CommentState {
 pub(crate) struct SourceMapState {
     pub(crate) emit_flags: EmitFlags, // holds the emit flags for the current node
     pub(crate) source_map_range: TextRange, // holds the source map range calculated for the current node
-    pub(crate) has_token_source_map_range: bool, // captures whether the source map range was set for the current node
 }
 
 // Go: printer/printer.go:168 printerState
-// PORT: Go holds arena pointers that may be nil. Rust holds the states by
-// value; a nil pointer is `None`.
+// PORT: Go holds pointers to the states; a nil pointer is `None`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PrinterState {
     pub(crate) comment_state: Option<CommentState>,
@@ -270,7 +241,7 @@ pub fn new_printer(
         print_handlers: handlers,
         options,
         emit_context: Rc::clone(&emit_context),
-        current_source_file: Node::NIL,
+        current_source_file: None,
         unique_helper_names: None,
         external_helpers_module_name: Node::NIL,
         next_list_element_pos: 0,
@@ -279,11 +250,11 @@ pub fn new_printer(
         write_kind: WriteKind::NONE,
         source_maps_disabled: false,
         source_map_generator: None,
-        source_map_source: SourceMapSource::NIL,
+        source_map_source: None,
         source_map_source_index: 0,
         source_map_source_is_json: false,
         source_map_line_char_cache: None,
-        most_recent_source_map_source: SourceMapSource::NIL,
+        most_recent_source_map_source: None,
         most_recent_source_map_source_index: 0,
         container_pos: 0,
         container_end: 0,
@@ -294,10 +265,6 @@ pub fn new_printer(
         name_generator: NameGenerator::default(),
         name_generator_source_file: Rc::new(Cell::new(Node::NIL)),
         id_to_symbol: None,
-        current_original_cache: Cell::default(),
-        current_line_map_cache: Cell::default(),
-        current_text_cache: Cell::default(),
-        skip_trivia_memo: SkipTriviaMemo::default(),
     };
     printer.name_generator.context = Some(Rc::clone(&emit_context));
     // PORT: the Go closures capture the Printer. The Rust closures capture the
@@ -311,14 +278,11 @@ pub fn new_printer(
         let target = printer.options.target;
         printer.name_generator.get_text_of_node =
             Some(Rc::new(move |generator: &mut NameGenerator, node: Node| {
-                let current_source_file = source_file.get();
-                let skip_trivia_memo = SkipTriviaMemo::default();
+                let current_source_file = CurrentFile::new(&emit_context, source_file.get());
                 let state = NodeTextState {
                     emit_context: &emit_context,
-                    current_source_file,
-                    current_original: emit_context.most_original(current_source_file),
+                    current_source_file: current_source_file.as_ref(),
                     target,
-                    skip_trivia_memo: &skip_trivia_memo,
                 };
                 get_text_of_node_worker(generator, state, node, false).into_owned()
             }));
@@ -332,16 +296,13 @@ pub fn new_printer(
             .name_generator
             .is_file_level_unique_name_in_current_file =
             Some(Rc::new(move |name: &str, _private_name: bool| {
-                let current_source_file = source_file.get();
-                if current_source_file.is_some() {
-                    emit_context.is_file_level_unique_name(
-                        current_source_file,
+                let file = source_file.get();
+                file.is_nil()
+                    || emit_context.is_file_level_unique_name(
+                        file,
                         name,
                         has_global_name.as_deref(),
                     )
-                } else {
-                    true
-                }
             }));
     }
     printer.container_pos = -1;
@@ -364,53 +325,28 @@ impl Printer {
     // Go: printer/printer.go:183 (closure) makeFileLevelOptimisticUniqueName
     // PORT: the Go closure field becomes a method.
     pub(crate) fn make_file_level_optimistic_unique_name(&mut self, name: &str) -> String {
-        self.sync_name_generator()
+        self.name_generator
             .make_file_level_optimistic_unique_name(name)
     }
 
-    /// Returns the name generator after its callbacks see the current
-    /// source file. Use it for every call into the name generator.
-    // PORT: no Go counterpart. See `name_generator_source_file`.
-    pub(crate) fn sync_name_generator(&mut self) -> &mut NameGenerator {
-        self.name_generator_source_file
-            .set(self.current_source_file);
-        &mut self.name_generator
-    }
-
     // Go: printer/printer.go:196 getLiteralTextOfNode
+    // PORT: Go has the parameter `sourceFile`, which is nil for every caller
+    // but the function itself (`get_literal_text_of_node_worker`).
+    // PERF: `Cow`, borrowed when the text is a part of the source text or
+    // `node.text()`.
     pub(crate) fn get_literal_text_of_node(
         &mut self,
         node: Node,
-        source_file: Node,
-        flags: GetLiteralTextFlags,
-    ) -> String {
-        self.get_literal_text_of_node_cow(node, source_file, flags)
-            .into_owned()
-    }
-
-    /// `get_literal_text_of_node` that borrows a source text slice or
-    /// `node.text()` in place of a new String.
-    // PERF: for the hot callers in this file.
-    pub(crate) fn get_literal_text_of_node_cow(
-        &mut self,
-        node: Node,
-        source_file: Node,
         flags: GetLiteralTextFlags,
     ) -> Cow<'static, str> {
         let (state, generator) = self.node_text_parts();
+        let source_file = state.current_source_file;
         get_literal_text_of_node_worker(generator, state, node, source_file, flags)
     }
 
     // Go: printer/printer.go:230 getTextOfNode
     // `node` must be one of Identifier | PrivateIdentifier | LiteralExpression | JsxNamespacedName
-    pub(crate) fn get_text_of_node(&mut self, node: Node, include_trivia: bool) -> String {
-        self.get_text_of_node_cow(node, include_trivia).into_owned()
-    }
-
-    /// `get_text_of_node` that borrows a source text slice or `node.text()`
-    /// in place of a new String.
-    // PERF: for the hot callers in this file.
-    pub(crate) fn get_text_of_node_cow(
+    pub(crate) fn get_text_of_node(
         &mut self,
         node: Node,
         include_trivia: bool,
@@ -419,106 +355,39 @@ impl Printer {
         get_text_of_node_worker(generator, state, node, include_trivia)
     }
 
-    /// The state the text workers read, and the name generator synced to
-    /// the current source file (see `sync_name_generator`).
-    // PORT: split field borrows, so the emit context `Rc` is not cloned.
+    /// The state that the text workers read, and the name generator.
     fn node_text_parts(&mut self) -> (NodeTextState<'_>, &mut NameGenerator) {
-        let current_original = self.current_source_file_original();
-        self.name_generator_source_file
-            .set(self.current_source_file);
         let state = NodeTextState {
             emit_context: &self.emit_context,
-            current_source_file: self.current_source_file,
-            current_original,
+            current_source_file: self.current_source_file.as_ref(),
             target: self.options.target,
-            skip_trivia_memo: &self.skip_trivia_memo,
         };
         (state, &mut self.name_generator)
     }
 
-    /// `emit_context.most_original(current_source_file)`.
-    // PERF: cached for one file in `current_original_cache`.
-    pub(crate) fn current_source_file_original(&self) -> Node {
-        let file = self.current_source_file;
-        let (cached_file, cached_original) = self.current_original_cache.get();
-        if cached_file == file && file.is_some() {
-            return cached_original;
-        }
-        let original = self.emit_context.most_original(file);
-        self.current_original_cache.set((file, original));
-        original
+    /// Go `p.currentSourceFile = file`. Returns the old file, for
+    /// `leave_source_file`.
+    pub(crate) fn enter_source_file(&mut self, file: Node) -> Option<CurrentFile> {
+        self.name_generator_source_file.set(file);
+        let file = CurrentFile::new(&self.emit_context, file);
+        std::mem::replace(&mut self.current_source_file, file)
     }
 
-    /// Go `p.currentSourceFile.Text()`.
-    // PERF: a static text is cached for one file in `current_text_cache`,
-    // so the comment reads of each node do no store lookup. The text of a
-    // freeable file version (textleak1) is read each time: the cache keeps
-    // no `FileText`.
-    pub(crate) fn current_source_file_text(&self) -> FileText {
-        let file = self.current_source_file;
-        let (cached_file, cached_text) = self.current_text_cache.get();
-        if cached_file == file && file.is_some() {
-            return FileText::Static(cached_text);
-        }
-        let text = source_file_text(file);
-        if let Some(static_text) = text.as_static() {
-            self.current_text_cache.set((file, static_text));
-        }
-        text
-    }
-
-    /// Go `p.currentSourceFile.ECMALineMap()`.
-    // PERF: a transformed SourceFile is a synthetic node with the text of its
-    // most original parsed file. It reads the frozen line map of that file,
-    // as `set_source_map_source` does. `source_file_ecma_line_map` of the
-    // synthetic node would compute and leak a new map for each file. The
-    // result is cached for one file in `current_line_map_cache`.
-    // lsshells M3b: the map of a freeable file version is a pinned guard,
-    // which the cache does not keep.
-    pub(crate) fn current_line_map(&self) -> FileRef<[i32]> {
-        let file = self.current_source_file;
-        let (cached_file, cached_line_map) = self.current_line_map_cache.get();
-        if cached_file == file && file.is_some() {
-            return FileRef::Static(cached_line_map);
-        }
-        let mut line_source = file;
-        if is_synthetic_node(file) {
-            let original = self.current_source_file_original();
-            if original.is_some() && !is_synthetic_node(original) && is_source_file(original) {
-                let text = source_file_text(file);
-                let original_text = source_file_text(original);
-                let same_text =
-                    std::ptr::eq::<str>(&*text, &*original_text) || text == original_text;
-                debug_assert!(
-                    same_text,
-                    "transformed SourceFile text differs from its original"
-                );
-                // Same line map only for the same text.
-                if same_text {
-                    line_source = original;
-                }
-            }
-        }
-        let line_map = source_file_ecma_line_map(line_source);
-        if let Some(static_map) = line_map.as_static() {
-            self.current_line_map_cache.set((file, static_map));
-        }
-        line_map
+    pub(crate) fn leave_source_file(&mut self, saved: Option<CurrentFile>) {
+        let node = saved.as_ref().map_or(Node::NIL, |file| file.root);
+        self.name_generator_source_file.set(node);
+        self.current_source_file = saved;
     }
 }
 
-/// The Printer state that the text-of-node workers read.
-// PORT: Go reads `p.emitContext`, `p.currentSourceFile` and
-// `p.Options.Target`. The name generator callback has no Printer (see
-// `new_printer`), so the workers take this view.
+/// The fields of the Printer that the text-of-node workers read. The name
+/// generator callback has no Printer (see `new_printer`), so the workers take
+/// these.
 #[derive(Clone, Copy)]
 struct NodeTextState<'a> {
     emit_context: &'a EmitContext,
-    current_source_file: Node,
-    /// `emit_context.most_original(current_source_file)`.
-    current_original: Node,
+    current_source_file: Option<&'a CurrentFile>,
     target: ScriptTarget,
-    skip_trivia_memo: &'a SkipTriviaMemo,
 }
 
 /// Go `emitContext.textSource[node]`, or nil.
@@ -535,13 +404,11 @@ fn text_source_of(emit_context: &EmitContext, node: Node) -> Node {
 // PORT: body of the Printer method as a free function over the Printer state
 // it reads (`NodeTextState` and `p.nameGenerator`). The name generator
 // callback runs it without the Printer. See `new_printer`.
-// PERF: returns a Cow, borrowed where the text is a source slice or
-// `node.text()`.
 fn get_literal_text_of_node_worker(
     generator: &mut NameGenerator,
     state: NodeTextState<'_>,
     node: Node,
-    source_file: Node,
+    source_file: Option<&CurrentFile>,
     flags: GetLiteralTextFlags,
 ) -> Cow<'static, str> {
     let emit_context = state.emit_context;
@@ -560,11 +427,15 @@ fn get_literal_text_of_node_worker(
                     text = get_text_of_node_worker(generator, state, text_source_node, false);
                 }
                 _ => {
+                    let source_file =
+                        CurrentFile::new(emit_context, get_source_file_of_node(text_source_node));
+                    // Go: core.Coalesce(sourceFile, p.currentSourceFile)
+                    let source_file = source_file.as_ref().or(state.current_source_file);
                     return get_literal_text_of_node_worker(
                         generator,
                         state,
                         text_source_node,
-                        get_source_file_of_node(text_source_node),
+                        source_file,
                         flags,
                     );
                 }
@@ -602,22 +473,12 @@ fn get_literal_text_of_node_worker(
     if state.target >= ScriptTarget::ES2021 {
         flags |= GetLiteralTextFlags::ALLOW_NUMERIC_SEPARATOR;
     }
-    // Go: core.Coalesce(sourceFile, p.currentSourceFile)
-    let source_file = if source_file.is_some() {
-        source_file
-    } else {
-        state.current_source_file
-    };
-    get_literal_text_cow(node, source_file, flags, state.skip_trivia_memo)
+    get_literal_text(node, source_file, flags)
 }
 
 // Go: printer/printer.go:230 getTextOfNode
 // PORT: free function form of the Printer method. See
 // `get_literal_text_of_node_worker`.
-// `Printer::write_factory_name_text` takes the `node.Text()` return of the
-// Identifier arm for a factory name. It uses the same two tests
-// (`has_auto_generate_info` and `can_use_source_file`). A change to this
-// function must change it too.
 fn get_text_of_node_worker(
     generator: &mut NameGenerator,
     state: NodeTextState<'_>,
@@ -625,9 +486,6 @@ fn get_text_of_node_worker(
     include_trivia: bool,
 ) -> Cow<'static, str> {
     let emit_context = state.emit_context;
-    // PERF: printfast1. Go reads `node.Kind` for `IsMemberName`,
-    // `IsStringLiteral` and the switch. A factory node reads its kind in
-    // the thread's arena, so the port reads it once.
     let kind = node.kind();
     if matches!(kind, SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier)
         && emit_context.has_auto_generate_info(node)
@@ -642,14 +500,17 @@ fn get_text_of_node_worker(
         }
     }
 
-    let current_source_file = state.current_source_file;
-
     match kind {
         SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier | SyntaxKind::JsxNamespacedName => {
-            if !can_use_source_file(current_source_file, node)
-                || get_source_file_of_node(node) != state.current_original
-            {
-                return Cow::Borrowed(node.text());
+            match state.current_source_file {
+                Some(file)
+                    if node.parent().is_some()
+                        && !node_is_synthesized(node)
+                        && get_source_file_of_node(node) == file.original =>
+                {
+                    source_text_of_node(file, node, include_trivia)
+                }
+                _ => Cow::Borrowed(node.text()),
             }
         }
         SyntaxKind::StringLiteral
@@ -658,44 +519,24 @@ fn get_text_of_node_worker(
         | SyntaxKind::NoSubstitutionTemplateLiteral
         | SyntaxKind::TemplateHead
         | SyntaxKind::TemplateMiddle
-        | SyntaxKind::TemplateTail => {
-            return get_literal_text_of_node_worker(
-                generator,
-                state,
-                node,
-                Node::NIL, /*sourceFile*/
-                GetLiteralTextFlags::NONE,
-            );
-        }
-        kind => panic!("unexpected node: {}", kind_string(kind)),
+        | SyntaxKind::TemplateTail => get_literal_text_of_node_worker(
+            generator,
+            state,
+            node,
+            state.current_source_file,
+            GetLiteralTextFlags::NONE,
+        ),
+        kind => unexpected_kind("unexpected node", kind),
     }
-    source_text_of_node_cow(
-        current_source_file,
-        node,
-        include_trivia,
-        state.skip_trivia_memo,
-    )
 }
 
-/// Go `canUseSourceFile` of `getTextOfNode` (printer.go:241): the text of
-/// `node` can come from `current_source_file`. `get_text_of_node_worker`
-/// and `Printer::write_factory_name_text` both use it.
-fn can_use_source_file(current_source_file: Node, node: Node) -> bool {
-    current_source_file.is_some() && node.parent().is_some() && !node_is_synthesized(node)
-}
-
-/// Go `scanner.GetSourceTextOfNodeFromSourceFile` that borrows the source
-/// slice. The missing-node, reparser-literal and JSDoc cases use the String
-/// form.
-// PERF: no new String for the common case.
-// PORT: the JSDoc test is a cheap superset of the private scanner
-// `isJSDocTypeExpressionOrChild` (tsgo#4839). The String form makes the exact
-// check and strips the ` * ` line prefixes of a JSDoc type.
-fn source_text_of_node_cow(
-    source_file: Node,
+// Go: scanner/utilities.go:22 GetSourceTextOfNodeFromSourceFile
+// PERF: borrows the source text. The missing-node, reparser-literal and JSDoc
+// cases (a superset of Go `isJSDocTypeExpressionOrChild`) use the String form.
+pub(crate) fn source_text_of_node(
+    file: &CurrentFile,
     node: Node,
     include_trivia: bool,
-    skip_trivia_memo: &SkipTriviaMemo,
 ) -> Cow<'static, str> {
     if node_is_missing(node)
         || is_js_doc_type_expression(node)
@@ -703,85 +544,23 @@ fn source_text_of_node_cow(
             NodeFlags::REPARSER_TRANSFORMED_LITERAL | NodeFlags::JS_DOC | NodeFlags::REPARSED,
         )
     {
-        return Cow::Owned(get_source_text_of_node_from_source_file(
-            source_file,
+        return Cow::Owned(get_text_of_node_from_source_text(
+            &file.text,
             node,
             include_trivia,
         ));
     }
-    let text = source_file_text(source_file);
     let pos = if include_trivia {
         node.pos()
     } else {
-        skip_trivia_memo.skip_trivia(source_file, node.pos())
+        file.skip_trivia(node.pos())
     };
     let range = pos as usize..node.end() as usize;
-    // A freeable file version's text is not `'static` (`FileText`).
-    match text.as_static() {
+    // The text of a freeable file is not `'static` (`FileText`).
+    match file.text.as_static() {
         Some(text) => Cow::Borrowed(&text[range]),
-        None => Cow::Owned(text[range].to_string()),
+        None => Cow::Owned(file.text[range].to_string()),
     }
-}
-
-/// Go `getLiteralText` (printer/utilities.go) that borrows where the result
-/// is a source slice or `node.text()`. Other cases call `get_literal_text`.
-// PERF: no new String for the common literal cases.
-fn get_literal_text_cow(
-    node: Node,
-    source_file: Node,
-    flags: GetLiteralTextFlags,
-    skip_trivia_memo: &SkipTriviaMemo,
-) -> Cow<'static, str> {
-    let text = if source_file.is_some() && can_use_original_text(node, flags) {
-        source_text_of_node_cow(
-            source_file,
-            node,
-            false, /*includeTrivia*/
-            skip_trivia_memo,
-        )
-    } else if matches!(
-        node.kind(),
-        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral
-    ) {
-        Cow::Borrowed(node.text())
-    } else {
-        return Cow::Owned(get_literal_text(node, source_file, flags));
-    };
-    debug_assert_eq!(&*text, &*get_literal_text(node, source_file, flags));
-    text
-}
-
-// Go: printer/utilities.go:199 canUseOriginalText
-// PORT: a copy of the private `can_use_original_text` in utilities.rs, for
-// `get_literal_text_cow`. Keep the two the same. The debug_assert in
-// `get_literal_text_cow` checks the result against `get_literal_text`.
-fn can_use_original_text(node: Node, flags: GetLiteralTextFlags) -> bool {
-    // A synthetic node has no original text, nor does a node without a parent as we would be unable to find the
-    // containing SourceFile. We also cannot use the original text if the literal was unterminated and the caller has
-    // requested proper termination of unterminated literals
-    if node_is_synthesized(node)
-        || node.parent().is_nil()
-        || flags.intersects(GetLiteralTextFlags::TERMINATE_UNTERMINATED_LITERALS)
-            && is_unterminated_literal(node)
-    {
-        return false;
-    }
-
-    if node.kind() == SyntaxKind::NumericLiteral {
-        let token_flags = node.token_flags();
-        // For a numeric literal, we cannot use the original text if the original text was an invalid literal
-        if token_flags.intersects(TokenFlags::IS_INVALID) {
-            return false;
-        }
-        // We also cannot use the original text if the literal contains numeric separators, but numeric separators
-        // are not permitted
-        if token_flags.intersects(TokenFlags::CONTAINS_SEPARATOR) {
-            return flags.intersects(GetLiteralTextFlags::ALLOW_NUMERIC_SEPARATOR);
-        }
-    }
-
-    // Finally, we do not use the original text of a BigInt literal
-    node.kind() != SyntaxKind::BigIntLiteral
 }
 
 //
@@ -821,13 +600,6 @@ impl Printer {
     // Go: printer/printer.go:307 write
     pub(crate) fn write(&mut self, text: &str) {
         self.write_as(text, self.write_kind);
-    }
-
-    // Go: printer/printer.go:311 setWriteKind
-    pub(crate) fn set_write_kind(&mut self, kind: WriteKind) -> WriteKind {
-        let previous = self.write_kind;
-        self.write_kind = kind;
-        previous
     }
 
     // Go: printer/printer.go:317 writeSymbol
@@ -1021,27 +793,22 @@ impl Printer {
             return 1;
         }
 
-        if self.current_source_file.is_some()
+        if let Some(file) = &self.current_source_file
             && !node_is_synthesized(parent)
             && !node_is_synthesized(node1)
             && !node_is_synthesized(node2)
         {
-            let current_source_file = self.current_source_file;
             if self.options.preserve_source_newlines {
                 return self.get_effective_lines(&|include_comments| {
                     get_lines_between_range_end_and_range_start(
                         node1.loc(),
                         node2.loc(),
-                        current_source_file,
+                        file,
                         include_comments,
                     )
                 });
             }
-            return if range_end_is_on_same_line_as_range_start(
-                node1.loc(),
-                node2.loc(),
-                current_source_file,
-            ) {
+            return if range_end_is_on_same_line_as_range_start(node1.loc(), node2.loc(), file) {
                 0
             } else {
                 1
@@ -1049,6 +816,13 @@ impl Printer {
         }
 
         0
+    }
+
+    /// Go `p.currentSourceFile != nil && RangeIsOnSingleLine(node.Loc, p.currentSourceFile)`.
+    pub(crate) fn is_on_single_line(&self, node: Node) -> bool {
+        self.current_source_file
+            .as_ref()
+            .is_some_and(|file| range_is_on_single_line(node.loc(), file))
     }
 
     // Go: printer/printer.go:482 getEffectiveLines
@@ -1091,10 +865,7 @@ impl Printer {
             }
 
             if first_child.is_nil() {
-                return if parent_node.is_nil()
-                    || self.current_source_file.is_some()
-                        && range_is_on_single_line(parent_node.loc(), self.current_source_file)
-                {
+                return if parent_node.is_nil() || self.is_on_single_line(parent_node) {
                     0
                 } else {
                     1
@@ -1122,19 +893,18 @@ impl Printer {
                 // JsxText will be written with its leading whitespace, so don't add more manually.
                 return 0;
             }
-            if self.current_source_file.is_some()
+            if let Some(file) = &self.current_source_file
                 && parent_node.is_some()
                 && !position_is_synthesized(parent_node.pos())
                 && !node_is_synthesized(first_child)
                 && (first_child.parent().is_nil()/*|| getOriginalNode(firstChild.Parent) == getOriginalNode(parentNode)*/)
             {
-                let current_source_file = self.current_source_file;
                 if self.options.preserve_source_newlines {
                     return self.get_effective_lines(&|include_comments| {
                         get_lines_between_position_and_preceding_non_whitespace_character(
                             first_child.pos(),
                             parent_node.pos(),
-                            current_source_file,
+                            file,
                             include_comments,
                         )
                     });
@@ -1142,7 +912,7 @@ impl Printer {
                 return if range_start_positions_are_on_same_line(
                     parent_node.loc(),
                     first_child.loc(),
-                    current_source_file,
+                    file,
                 ) {
                     0
                 } else {
@@ -1174,11 +944,10 @@ impl Printer {
             if next_node.kind() == SyntaxKind::JsxText {
                 // JsxText will be written with its leading whitespace, so don't add more manually.
                 return 0;
-            } else if self.current_source_file.is_some()
+            } else if let Some(file) = &self.current_source_file
                 && !node_is_synthesized(previous_node)
                 && !node_is_synthesized(next_node)
             {
-                let current_source_file = self.current_source_file;
                 if self.options.preserve_source_newlines
                     && sibling_node_positions_are_comparable(
                         &self.emit_context,
@@ -1190,7 +959,7 @@ impl Printer {
                         get_lines_between_range_end_and_range_start(
                             previous_node.loc(),
                             next_node.loc(),
-                            current_source_file,
+                            file,
                             include_comments,
                         )
                     });
@@ -1205,7 +974,7 @@ impl Printer {
                     return if range_end_is_on_same_line_as_range_start(
                         previous_node.loc(),
                         next_node.loc(),
-                        current_source_file,
+                        file,
                     ) {
                         0
                     } else {
@@ -1247,29 +1016,25 @@ impl Printer {
                 return 1;
             }
             if last_child.is_nil() {
-                return if parent_node.is_nil()
-                    || self.current_source_file.is_some()
-                        && range_is_on_single_line(parent_node.loc(), self.current_source_file)
-                {
+                return if parent_node.is_nil() || self.is_on_single_line(parent_node) {
                     0
                 } else {
                     1
                 };
             }
-            if self.current_source_file.is_some()
+            if let Some(file) = &self.current_source_file
                 && parent_node.is_some()
                 && !position_is_synthesized(parent_node.pos())
                 && !node_is_synthesized(last_child)
                 && (last_child.parent().is_nil() || last_child.parent() == parent_node)
             {
-                let current_source_file = self.current_source_file;
                 if self.options.preserve_source_newlines {
                     let end = greatest_end(last_child.end(), &[&children_text_range]);
                     return self.get_effective_lines(&|include_comments| {
                         get_lines_between_position_and_next_non_whitespace_character(
                             end,
                             parent_node.end(),
-                            current_source_file,
+                            file,
                             include_comments,
                         )
                     });
@@ -1277,7 +1042,7 @@ impl Printer {
                 return if range_end_positions_are_on_same_line(
                     parent_node.loc(),
                     last_child.loc(),
-                    current_source_file,
+                    file,
                 ) {
                     0
                 } else {
@@ -1298,13 +1063,15 @@ impl Printer {
 
     // Go: printer/printer.go:638 writeCommentRange
     pub(crate) fn write_comment_range(&mut self, comment: CommentRange) {
-        if self.current_source_file.is_nil() {
+        let Some(file) = self.current_source_file.clone() else {
             return;
-        }
-
-        let text = self.current_source_file_text();
-        let line_map = self.current_line_map();
-        self.write_comment_range_worker(&text, &line_map, comment.kind, comment.text_range);
+        };
+        self.write_comment_range_worker(
+            &file.text,
+            file.ecma_line_map(),
+            comment.kind,
+            comment.text_range,
+        );
     }
 
     // Go: printer/printer.go:648 writeCommentRangeWorker
@@ -1423,10 +1190,9 @@ impl Printer {
     // Go: printer/printer.go:748 shouldWriteComment
     pub(crate) fn should_write_comment(&self, comment: CommentRange) -> bool {
         !self.options.only_print_js_doc_style
-            || self.current_source_file.is_some()
-                && is_js_doc_like_text(&self.current_source_file_text(), comment)
-            || self.current_source_file.is_some()
-                && is_pinned_comment(&self.current_source_file_text(), comment)
+            || self.current_source_file.as_ref().is_some_and(|file| {
+                is_js_doc_like_text(&file.text, comment) || is_pinned_comment(&file.text, comment)
+            })
     }
 
     // Go: printer/printer.go:754 shouldEmitIndented
@@ -1476,8 +1242,10 @@ impl Printer {
         }
 
         if !node_is_synthesized(body)
-            && self.current_source_file.is_some()
-            && !range_is_on_single_line(body.loc(), self.current_source_file)
+            && self
+                .current_source_file
+                .as_ref()
+                .is_some_and(|file| !range_is_on_single_line(body.loc(), file))
         {
             return false;
         }
@@ -1539,7 +1307,7 @@ impl Printer {
     pub(crate) fn should_emit_token_source_maps(
         &self,
         token: SyntaxKind,
-        pos: i32,
+        _pos: i32,
         context_node: Node,
         flags: TokenEmitFlags,
     ) -> bool {
@@ -1569,14 +1337,6 @@ impl Printer {
             .intersects(EmitFlags::NO_TRAILING_COMMENTS)
     }
 
-    // Go: printer/printer.go:840 shouldEmitNestedComments
-    pub(crate) fn should_emit_nested_comments(&self, node: Node) -> bool {
-        !self
-            .emit_context
-            .emit_flags(node)
-            .intersects(EmitFlags::NO_NESTED_COMMENTS)
-    }
-
     // Go: printer/printer.go:844 shouldEmitDetachedComments
     pub(crate) fn should_emit_detached_comments(&self, node: Node) -> bool {
         if !is_source_file(node) {
@@ -1595,22 +1355,12 @@ impl Printer {
 
     // Go: printer/printer.go:858 hasCommentsAtPosition
     pub(crate) fn has_comments_at_position(&self, pos: i32) -> bool {
-        if self.current_source_file.is_nil() {
+        let Some(file) = &self.current_source_file else {
             return false;
-        }
-
+        };
         let factory = self.emit_context.factory().as_node_factory();
-        let text = self.current_source_file_text();
-        if !crate::frontend::scanner::get_trailing_comment_ranges(factory, &text, pos + 1)
-            .is_empty()
-        {
-            return true;
-        }
-        if !crate::frontend::scanner::get_leading_comment_ranges(factory, &text, pos + 1).is_empty()
-        {
-            return true;
-        }
-        false
+        !get_trailing_comment_ranges(factory, &file.text, pos + 1).is_empty()
+            || !get_leading_comment_ranges(factory, &file.text, pos + 1).is_empty()
     }
 
     // Go: printer/printer.go:872 shouldEmitIndirectCall
@@ -1622,8 +1372,10 @@ impl Printer {
 
     // Go: printer/printer.go:876 shouldAllowTrailingComma
     pub(crate) fn should_allow_trailing_comma(&self, node: Node, list: NodeList) -> bool {
-        if self.current_source_file.is_nil()
-            || source_file_script_kind(self.current_source_file) == ScriptKind::JSON
+        if self
+            .current_source_file
+            .as_ref()
+            .is_none_or(|file| file.script_kind == ScriptKind::JSON)
         {
             return false;
         }
@@ -1649,11 +1401,7 @@ impl Printer {
             | SyntaxKind::ImportAttributes => true,
             SyntaxKind::ClassExpression
             | SyntaxKind::ClassDeclaration
-            | SyntaxKind::InterfaceDeclaration => {
-                // PORT: Go compares `*NodeList` pointers. NodeList handles
-                // are compared by list identity.
-                same_node_list(list, node.type_parameter_list())
-            }
+            | SyntaxKind::InterfaceDeclaration => list == node.type_parameter_list(),
             SyntaxKind::FunctionDeclaration
             | SyntaxKind::FunctionExpression
             | SyntaxKind::MethodDeclaration => true,
@@ -1723,11 +1471,7 @@ impl Printer {
         }
 
         let state = self.enter_token_node(node, flags);
-        // PERF: printfast1. Go `writeTokenText(node.Kind, WriteKindKeyword,
-        // node.Pos())` and drops the result, the only use of the position.
-        // A factory node reads its position in the thread's arena, so the
-        // port writes the token text with no position read.
-        self.write_as(token_to_string(node.kind()), WriteKind::KEYWORD);
+        self.write_token_text(node.kind(), WriteKind::KEYWORD, node.pos());
         self.exit_token_node(node, state);
     }
 
@@ -1763,7 +1507,7 @@ impl Printer {
         } else if is_punctuation_kind(node.kind()) {
             self.emit_punctuation_node_ex(node, flags);
         } else {
-            panic!("unexpected TokenNode: {}", kind_string(node.kind()));
+            unexpected_kind("unexpected TokenNode", node.kind());
         }
     }
 
@@ -1792,7 +1536,7 @@ impl Printer {
             flags |= GetLiteralTextFlags::TERMINATE_UNTERMINATED_LITERALS;
         }
 
-        let text = self.get_literal_text_of_node_cow(node, Node::NIL /*sourceFile*/, flags);
+        let text = self.get_literal_text_of_node(node, flags);
 
         // !!! Printer option to control source map emit, which causes us to use a different write method on the
         // emit text writer:
@@ -1908,19 +1652,15 @@ impl Printer {
 
     // Go: printer/printer.go:1118 emitIdentifierText
     pub(crate) fn emit_identifier_text(&mut self, node: Node) {
-        // PERF: printfast1. Go evaluates `GetSourceFileOfNode` for its
-        // `debug.Assert` in every build. It only reads, so a release build
-        // skips the parent walk.
         debug_assert!({
             let f = get_source_file_of_node(node);
             f.is_nil()
-                || self.current_source_file.is_nil()
-                || source_file_file_name(f) == source_file_file_name(self.current_source_file)
+                || self
+                    .current_source_file
+                    .as_ref()
+                    .is_none_or(|file| source_file_file_name(f) == file.file_name())
         });
-        if is_synthetic_node(node) && self.write_factory_name_text(node) {
-            return;
-        }
-        let text = self.get_text_of_node_cow(node, false /*includeTrivia*/);
+        let text = self.get_text_of_node(node, false /*includeTrivia*/);
 
         let symbol = self
             .id_to_symbol
@@ -1931,47 +1671,6 @@ impl Printer {
             return;
         }
         self.write(&text);
-    }
-
-    /// `emitIdentifierText` of factory name `node` when Go `getTextOfNode`
-    /// (printer.go:230) gives `node.Text()`: the name has no auto-generate
-    /// record and Go `canUseSourceFile` is false. Writes the text of its
-    /// node data. False, with nothing written, in any other case.
-    // PERF: printfast1. `Node::text` of a factory name interns the text of
-    // its node data at each read (`scoped_node_text`). Go reads a field.
-    // Type text (`typeToString`) prints its names here.
-    // PORT: the tests are the ones of the Identifier arm of
-    // `get_text_of_node_worker` (`has_auto_generate_info`,
-    // `can_use_source_file`), so the two cannot differ.
-    fn write_factory_name_text(&mut self, node: Node) -> bool {
-        if !matches!(
-            node.kind(),
-            SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier
-        ) || self.emit_context.has_auto_generate_info(node)
-            || can_use_source_file(self.current_source_file, node)
-        {
-            return false;
-        }
-        let symbol = self
-            .id_to_symbol
-            .as_ref()
-            .and_then(|id_to_symbol| id_to_symbol.get(&node).copied());
-        with_ast_data(node, |data| {
-            let text = match data {
-                crate::astdata::NodeData::Identifier(d) => d.text.as_str(),
-                crate::astdata::NodeData::PrivateIdentifier(d) => d.text.as_str(),
-                _ => return false,
-            };
-            // `Node::text` of an empty data text reads the store name.
-            if text.is_empty() {
-                return false;
-            }
-            match symbol {
-                Some(symbol) => self.write_symbol(text, symbol),
-                None => self.write(text),
-            }
-            true
-        })
     }
 
     // Go: printer/printer.go:1132 emitIdentifierName
@@ -1999,11 +1698,9 @@ impl Printer {
         if helper_name.is_nil() {
             let helper_name = self.emit_context.factory.new_unique_name_ex(
                 name,
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::FILE_LEVEL
-                        | GeneratedIdentifierFlags::OPTIMISTIC,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::FILE_LEVEL | GeneratedIdentifierFlags::OPTIMISTIC,
+                ),
             );
             self.generate_name(helper_name);
             // PORT: Go writes to a nil map would panic; callers only reach
@@ -2085,7 +1782,7 @@ impl Printer {
     // Go: printer/printer.go:1204 emitPrivateIdentifier
     pub(crate) fn emit_private_identifier(&mut self, node: Node) {
         let state = self.enter_node(node);
-        let text = self.get_text_of_node_cow(node, false /*includeTrivia*/);
+        let text = self.get_text_of_node(node, false /*includeTrivia*/);
         self.write(&text);
         self.exit_node(node, state);
     }
@@ -2118,7 +1815,7 @@ impl Printer {
                 // TS's emitter handles this via generic emit(); we dispatch to expression emitter here.
                 self.emit_expression(node, OperatorPrecedence::DISALLOW_COMMA);
             }
-            kind => panic!("unexpected EntityName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected EntityName", kind),
         }
     }
 
@@ -2132,7 +1829,7 @@ impl Printer {
             SyntaxKind::Identifier => self.emit_binding_identifier(node),
             SyntaxKind::ObjectBindingPattern => self.emit_object_binding_pattern(node),
             SyntaxKind::ArrayBindingPattern => self.emit_array_binding_pattern(node),
-            kind => panic!("unexpected BindingName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected BindingName", kind),
         }
     }
 
@@ -2155,7 +1852,7 @@ impl Printer {
             SyntaxKind::NumericLiteral => self.emit_numeric_literal(node),
             SyntaxKind::BigIntLiteral => self.emit_big_int_literal(node),
             SyntaxKind::ComputedPropertyName => self.emit_computed_property_name(node),
-            kind => panic!("unexpected PropertyName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected PropertyName", kind),
         }
 
         self.write_kind = saved_write_kind;
@@ -2170,7 +1867,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::PrivateIdentifier => self.emit_private_identifier(node),
-            kind => panic!("unexpected MemberName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected MemberName", kind),
         }
     }
 
@@ -2183,7 +1880,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_binding_identifier(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleName", kind),
         }
     }
 
@@ -2196,7 +1893,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleExportName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleExportName", kind),
         }
     }
 
@@ -2205,7 +1902,7 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ImportAttributeName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ImportAttributeName", kind),
         }
     }
 
@@ -2218,23 +1915,12 @@ impl Printer {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_name(node),
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
-            kind => panic!("unexpected ModuleName: {}", kind_string(kind)),
+            kind => unexpected_kind("unexpected ModuleName", kind),
         }
     }
 }
 
-// PORT: Go compares `*ast.NodeList` pointers. Two handles name the same list
-// when both are nil, or both point at the same list in the same file.
-fn same_node_list(a: NodeList, b: NodeList) -> bool {
-    match (a.list_ptr(), b.list_ptr()) {
-        (None, None) => true,
-        (Some(x), Some(y)) => a.file() == b.file() && x == y,
-        _ => false,
-    }
-}
-
 // Go: stringutil/util.go:87 SplitLines
-// PORT: the stringutil package has no port yet; this private copy serves writeLines.
 fn split_lines(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut lines = Vec::with_capacity(text.matches('\n').count() + 1); // preallocate
@@ -2272,7 +1958,6 @@ fn split_lines(text: &str) -> Vec<&str> {
 }
 
 // Go: stringutil/util.go:115 GuessIndentation
-// PORT: the stringutil package has no port yet; this private copy serves writeLines.
 fn guess_indentation(lines: &[&str]) -> usize {
     const MAX_SMI_X86: usize = 0x3fff_ffff;
     let mut indentation = MAX_SMI_X86;

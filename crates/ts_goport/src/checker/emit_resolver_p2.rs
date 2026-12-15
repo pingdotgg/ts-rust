@@ -761,7 +761,7 @@ impl EmitResolver {
                                     get_first_identifier(comp.name().expression());
                                 let name = c.resolve_name(
                                     first_identifier,
-                                    first_identifier.text(),
+                                    first_identifier.text_name(),
                                     SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
                                     None,  /*nameNotFoundMessage*/
                                     true,  /*isUse*/

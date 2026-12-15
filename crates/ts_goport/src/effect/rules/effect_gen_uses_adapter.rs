@@ -30,7 +30,7 @@ fn run_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, n, &mut diags);
     }

@@ -576,9 +576,8 @@ impl Checker {
                 // declaration emit keeps it.
                 let rewrites = crate::program::content_mapper_extension_rewrites();
                 let case_sensitive = use_case_sensitive_file_names();
-                let specifier = module_reference;
                 let mapped_specifier = tspath::rewrite_module_specifier_extension(
-                    specifier,
+                    module_reference,
                     &rewrites,
                     case_sensitive,
                 )
@@ -618,7 +617,7 @@ impl Checker {
                         if ts_extension.is_empty() {
                             // Fallback: do a best-effort extraction using strings.Contains.
                             // This handles cases where a wildcard pattern matches a TS extension that's
-                            // not at the end of the module specifier, e.g., "#/foo.ts.omg" through "#/*.omg": "./src/*"
+                            // not at the end of the module module_reference, e.g., "#/foo.ts.omg" through "#/*.omg": "./src/*"
                             for &ext in tspath_p17::SUPPORTED_TS_EXTENSIONS_FLAT {
                                 if module_reference.contains(ext) {
                                     ts_extension = ext;
@@ -649,7 +648,7 @@ impl Checker {
                         || check_declaration_rewrite)
                 {
                     let should_rewrite = tspath::should_rewrite_module_specifier_extension(
-                        specifier,
+                        module_reference,
                         &rewrites,
                         case_sensitive,
                     );
@@ -1006,7 +1005,7 @@ impl Checker {
             return resolved_symbol;
         }
         if !self.pattern_ambient_modules.is_empty() {
-            // PERF: chkport1 item 3. Go filters a slice of pointers. A clone
+            // PERF: Go filters a slice of pointers. A clone
             // of the whole list copied two strings per pattern on each call,
             // so the list is read by index and only candidates are cloned.
             // `initialize_checker` sets the list before any check.
@@ -1219,7 +1218,7 @@ impl Checker {
             stored_package_name = "";
         }
 
-        // PERF: chkport1 item 3. Go `program.GetPackagesMap()` builds the
+        // PERF: Go `program.GetPackagesMap()` builds the
         // map once per program; the port's builds it on each call, so the
         // checker's memo (Go `c.packagesMap`) is passed in.
         let program = self.program;
@@ -1265,7 +1264,7 @@ impl Checker {
         if tspath_p17::is_external_module_name_relative(module_name) {
             return SymbolId::NIL;
         }
-        // PERF: chkport1 item 3. Go concatenates the three strings; `format!`
+        // PERF: Go concatenates the three strings; `format!`
         // runs the formatting machinery for each lookup.
         let mut quoted = String::with_capacity(module_name.len() + 2);
         quoted.push('"');
@@ -1323,7 +1322,7 @@ impl Checker {
     //
     // Resolves the given external module symbol, possibly removing call and construct signatures or creating a
     // wrapper module with a synthetic default.
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per module
     // reference.
     #[inline(never)]
     pub fn resolve_es_module_symbol(
@@ -1572,7 +1571,7 @@ impl Checker {
         // Make sure require is not a local function
         let resolved_require = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             true,  /*isUse*/
@@ -1607,7 +1606,7 @@ impl Checker {
         &mut self,
         symbol: SymbolId,
         original_symbol: SymbolId,
-        anonymous_symbol: SymbolId,
+        mut anonymous_symbol: SymbolId,
     ) -> TypeId {
         let member_table = SymbolTable::new(&self.heap);
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
@@ -1617,7 +1616,6 @@ impl Checker {
         let alias_target = self.resolve_symbol(symbol);
         self.alias_symbol_links.get(new_symbol).alias_target = alias_target;
         member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
-        let mut anonymous_symbol = anonymous_symbol;
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
             anonymous_symbol =
                 self.new_symbol(SymbolFlags::OBJECT_LITERAL, INTERNAL_SYMBOL_NAME_OBJECT);
@@ -1735,15 +1733,10 @@ impl Checker {
                 if resolve_location.is_nil() {
                     resolve_location = name;
                 }
-                // PERF: U1 (a). The name interned at parse
-                // (`Node::text_name`) goes to each resolve call with its
-                // text (`resolver_name_text`), so neither the node data nor
-                // an intern is needed.
-                let name_key = name.text_name();
                 if meaning == SymbolFlags::NAMESPACE {
                     let resolved = self.resolve_name(
                         resolve_location,
-                        resolver_name_text(name_key),
+                        name.text_name(),
                         meaning,
                         None,
                         true,  /*isUse*/
@@ -1753,7 +1746,7 @@ impl Checker {
                     if symbol.is_nil() {
                         let resolved_alias = self.resolve_name(
                             resolve_location,
-                            resolver_name_text(name_key),
+                            name.text_name(),
                             SymbolFlags::ALIAS,
                             None,
                             true,  /*isUse*/
@@ -1770,7 +1763,7 @@ impl Checker {
                         resolve_name(
                             self,
                             resolve_location,
-                            resolver_name_text(name_key),
+                            name.text_name(),
                             meaning,
                             message,
                             true,  /*isUse*/
@@ -1782,7 +1775,7 @@ impl Checker {
                     let resolved = resolve_name(
                         self,
                         resolve_location,
-                        resolver_name_text(name_key),
+                        name.text_name(),
                         meaning,
                         message,
                         true,  /*isUse*/
@@ -1957,11 +1950,10 @@ pub(crate) mod tspath_p17 {
     fn relative_path_from_normalized_paths(
         from: &str,
         to: &str,
-        use_case_sensitive_file_names: bool,
+        mut use_case_sensitive_file_names: bool,
     ) -> String {
         let mut from_components = get_path_components(from, "");
         let mut to_components = get_path_components(to, "");
-        let mut use_case_sensitive_file_names = use_case_sensitive_file_names;
         if is_encoded_dynamic_file_name(from) || is_encoded_dynamic_file_name(to) {
             for root in [&mut from_components[0], &mut to_components[0]] {
                 if root.ends_with('/') {
@@ -2095,7 +2087,11 @@ mod core_p17 {
     // Go: core/nodemodules.go NodeCoreModules
     // PORT: Go builds a map once (each unprefixed name plus its "node:" form,
     // plus the exclusively prefixed names). This checks membership directly.
+    // Most names are relative paths, and no module name starts with a dot.
     pub fn is_node_core_module(name: &str) -> bool {
+        if name.starts_with('.') {
+            return false;
+        }
         let unprefixed = name.strip_prefix("node:").unwrap_or(name);
         UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
             || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)
@@ -2407,8 +2403,7 @@ mod relative_path_tests {
     // Go: tspath/path.go:754 getPathComponentsRelativeTo, through
     // RelativePathFromPath (relative_path.go:82): the root component
     // compares without case and the rest by the case sensitivity. Disk, file
-    // URL and UNC roots, and the TS2876 depths of the paths skeptic's probes
-    // s2 and s6. The values are the Go N' (fed0bf24149f) results.
+    // URL and UNC roots, and the TS2876 depths. The values are the Go N' (fed0bf24149f) results.
     #[test]
     fn test_relative_path_root_compare_and_depths() {
         let cases = [

@@ -5,10 +5,7 @@
 //! add new statements to the reparse list.
 //!
 //! PORT: Go list appends (`list.Nodes = append(list.Nodes, n)`) make a new
-//! list with the same `Loc`, because Rust lists cannot change.
-//!
-//! PORT: Go `p.nodeSliceArena` only saves allocations. Here each call uses a
-//! new `Vec`.
+//! list with the same `Loc`: a list cannot grow.
 
 use crate::frontend::prelude::*;
 
@@ -785,17 +782,13 @@ impl<'a> Parser<'a> {
                         let modifier = self.factory.new_modifier(keyword);
                         set_node_loc(modifier, tag.loc());
                         set_node_flags(modifier, self.context_flags | NodeFlags::REPARSED);
-                        let nodes: Vec<Node>;
-                        let loc;
-                        if parent.modifiers().is_nil() {
-                            nodes = vec![modifier];
-                            loc = tag.loc();
+                        let mut nodes = parent.modifier_nodes().to_vec();
+                        nodes.push(modifier);
+                        let loc = if parent.modifiers().is_nil() {
+                            tag.loc()
                         } else {
-                            let mut v = parent.modifier_nodes().to_vec();
-                            v.push(modifier);
-                            nodes = v;
-                            loc = parent.modifiers().loc();
-                        }
+                            parent.modifiers().loc()
+                        };
                         let list = self.new_modifier_list(loc, &nodes);
                         parent.set_modifiers(list);
                         self.finish_mutated_node(parent);
@@ -816,7 +809,6 @@ impl<'a> Parser<'a> {
                             .find(|node| node.token() == SyntaxKind::ImplementsKeyword)
                             .unwrap_or(Node::NIL);
                         if implements_clause.is_some() {
-                            // PORT: Go appends to `Types.Nodes` in place. Here a new list with the same Loc.
                             let old_types = implements_clause.types();
                             let mut types = old_types.nodes().to_vec();
                             types.push(self.add_deep_clone_reparse(class_name));
@@ -837,7 +829,6 @@ impl<'a> Parser<'a> {
                     let new_heritage_clauses = if heritage_clauses.is_nil() {
                         self.new_node_list(class_name.loc(), &[heritage_clause])
                     } else {
-                        // PORT: Go appends to `HeritageClauses.Nodes` in place. Here a new list with the same Loc.
                         let mut clauses = heritage_clauses.nodes().to_vec();
                         clauses.push(heritage_clause);
                         self.factory

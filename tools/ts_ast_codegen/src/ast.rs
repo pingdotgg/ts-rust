@@ -710,9 +710,17 @@ use SyntaxKind as K;
             .unwrap();
             if SETTERS.contains(name) && *storage != Storage::Type {
                 let getter = getter.trim_end_matches('_').trim_start_matches("own_");
+                // Go `SetModifiers` has no case for the other kinds. The
+                // other setters of Go panic.
+                let guard = match getter {
+                    "modifiers" => {
+                        "        if MODIFIERS[self.class()] == 0 && !self.is_nil() {\n            return;\n        }\n"
+                    }
+                    _ => "",
+                };
                 writeln!(
                     setters,
-                    "    pub fn set_{getter}(self, value: {ty}) {{\n        self.set_{from}({place}, value);\n    }}"
+                    "    pub fn set_{getter}(self, value: {ty}) {{\n{guard}        self.set_{from}({place}, value);\n    }}"
                 )
                 .unwrap();
             }
@@ -734,7 +742,8 @@ use SyntaxKind as K;
         writeln!(
             out,
             "/// The fields of Go. A node without the field gives nil, or zero. A setter\n\
-             /// of a field that the node does not have panics.\n\
+             /// of a field that the node does not have panics, but `set_modifiers` does\n\
+             /// nothing, as in Go.\n\
              impl Node {{\n{methods}\n{setters}}}\n"
         )
         .unwrap();
@@ -953,7 +962,6 @@ fn param_type(field: &Field) -> &'static str {
         Storage::NodeList => "NodeList",
         Storage::ModifierList => "ModifierList",
         Storage::Nodes => "&[Node]",
-        Storage::Text if field.name == "text" => "Vec<String>",
         Storage::Name | Storage::Text => "impl AsRef<str>",
         Storage::Kind => "SyntaxKind",
         Storage::TokenFlags => "TokenFlags",
@@ -978,7 +986,6 @@ fn slot_value(node: &str, field: &Field) -> String {
     match field.storage {
         Storage::Nodes => format!("self.raw_list({name})"),
         Storage::Name => format!("Name::from({name}.as_ref()).id()"),
-        Storage::Text if field.name == "text" => format!("self.text(&{name}.concat())"),
         Storage::Text => format!("self.text({name}.as_ref())"),
         Storage::Kind => format!("u32::from({name}.0)"),
         Storage::TokenFlags => {

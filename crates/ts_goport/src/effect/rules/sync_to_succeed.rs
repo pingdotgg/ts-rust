@@ -56,25 +56,24 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
     // PORT: the body of Go's recursive `walk` closure, for one node.
     fn visit(tp: &mut TypeParser<'_>, sf: Node, matches: &mut Vec<SyncToSucceedMatch>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
-            if call.expression().is_some()
-                && tp.is_node_reference_to_effect_module_api(call.expression(), member!("sync"))
-                && call.argument_list().is_some()
-                && call.arguments().len() == 1
+            if node.expression().is_some()
+                && tp.is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+                && node.argument_list().is_some()
+                && node.arguments().len() == 1
             {
                 let lazy =
-                    parse_lazy_expression(call.arguments().get(0), LazyExpressionFlags::THUNK);
+                    parse_lazy_expression(node.arguments().get(0), LazyExpressionFlags::THUNK);
                 if let Some(lazy) = lazy
                     && tp.is_expression_value_stable_at_location(lazy.expression, node)
                 {
                     let mut callee_name = Node::NIL;
-                    if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-                        callee_name = call.expression().name();
+                    if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
+                        callee_name = node.expression().name();
                     }
                     matches.push(SyncToSucceedMatch {
                         source_file: sf,
-                        location: get_error_range_for_node(sf, call.expression()),
-                        callee: call.expression(),
+                        location: get_error_range_for_node(sf, node.expression()),
+                        callee: node.expression(),
                         callee_name,
                         thunk: lazy.node,
                         constant_value: lazy.expression,
@@ -85,7 +84,7 @@ pub fn analyze_sync_to_succeed(tp: &mut TypeParser<'_>, sf: Node) -> Vec<SyncToS
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

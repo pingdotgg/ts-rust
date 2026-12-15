@@ -129,9 +129,7 @@ fn parse_own_config_of_json(
 }
 
 // Go: tsoptions/tsconfigparsing.go:890 readJsonConfigFile
-// PORT: the parser keeps source text for the program, so the text and the
-// file name are leaked. The empty file gets its own node store, like the
-// parsed one.
+// PORT: the file is static: diagnostics keep its nodes.
 fn read_json_config_file(
     file_name: &str,
     path: Path,
@@ -139,48 +137,31 @@ fn read_json_config_file(
 ) -> (TsConfigSourceFile, Vec<Diagnostic>) {
     let (text, diagnostic) =
         try_read_file(file_name, &mut |name: &str| read_file(name), Vec::new());
-    if !text.is_empty() {
-        let source_file = parse_source_file(
-            &SourceFileParseOptions {
-                file_name: file_name.to_string(),
-                path,
-                ..Default::default()
-            },
-            FileText::Static(Box::leak(text.into_boxed_str())),
-            ScriptKind::JSON,
-        );
-        (
-            TsConfigSourceFile {
-                source_file: source_file.root,
-                path: source_file.path().clone(),
-                file_name: source_file.file_name().to_string(),
-                ..Default::default()
-            },
-            diagnostic,
-        )
+    let parse_options = SourceFileParseOptions {
+        file_name: file_name.to_string(),
+        path,
+        ..Default::default()
+    };
+    let source_file = if !text.is_empty() {
+        parse_source_file(&parse_options, FileText::new(text, false), ScriptKind::JSON)
     } else {
-        let factory = NodeFactory::for_file(new_file_store(
-            Box::leak(file_name.to_string().into_boxed_str()),
-            "",
-        ));
-        let file = TsConfigSourceFile {
-            path: path.clone(),
-            file_name: file_name.to_string(),
-            source_file: factory.new_parsed_source_file(
-                &SourceFileParseOptions {
-                    file_name: file_name.to_string(),
-                    path,
-                    ..Default::default()
-                },
-                "",
-                factory.new_node_list(&[]),
-                factory.new_token(SyntaxKind::EndOfFile),
-            ),
+        let mut factory = NodeFactory::for_file(new_file_id());
+        let source_file = factory.new_parsed_source_file(
+            factory.new_node_list(&[]),
+            factory.new_token(SyntaxKind::EndOfFile),
+        );
+        let info = SourceFileInfo {
+            parse_options,
+            diagnostics: diagnostic.clone(),
             ..Default::default()
         };
-        set_source_file_diagnostics(file.source_file, diagnostic.clone());
-        (file, diagnostic)
-    }
+        register_source_file(source_file, info, factory.take_file_heap().freeze(), false)
+    };
+    let file = TsConfigSourceFile {
+        source_file: source_file.root,
+        ..Default::default()
+    };
+    (file, diagnostic)
 }
 
 // Go: tsoptions/tsconfigparsing.go:909 getExtendedConfig
@@ -1495,7 +1476,7 @@ pub fn create_diagnostic_at_reference_syntax(
             if value.len() > index {
                 return Some(create_diagnostic_for_node_in_source_file(
                     source_file,
-                    value.get(index),
+                    value[index],
                     message,
                     args.clone(),
                 ));
@@ -1520,16 +1501,14 @@ fn create_diagnostic_at_project_reference_property(
         node = for_each_tsconfig_prop_array(source_file.source_file, "references", |property| {
             if is_array_literal_expression(property.initializer()) {
                 let elements = property.initializer().elements();
-                if elements.len() > index && is_object_literal_expression(elements.get(index)) {
-                    if let Some(property_node) = for_each_property_assignment(
-                        elements.get(index),
+                if elements.len() > index && is_object_literal_expression(elements[index]) {
+                    let property_node = for_each_property_assignment(
+                        elements[index],
                         property_name,
-                        |property| Some(property.initializer()),
+                        |property| property.initializer().get(),
                         &[],
-                    ) {
-                        return Some(property_node);
-                    }
-                    return Some(elements.get(index));
+                    );
+                    return property_node.or(Some(elements[index]));
                 }
             }
             None
@@ -1594,19 +1573,17 @@ fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: &str) -> No
         if index < 0 || index as usize >= elements.len() {
             return Some(property.initializer());
         }
-        let element = elements.get(index as usize);
-        if !sub_key.is_empty() && is_object_literal_expression(element) {
-            let node = for_each_property_assignment(
+        let element = elements[index as usize];
+        if !sub_key.is_empty()
+            && is_object_literal_expression(element)
+            && let Some(node) = for_each_property_assignment(
                 element,
                 sub_key,
-                |property| Some(property.initializer()),
+                |property| property.initializer().get(),
                 &[],
-            );
-            if let Some(node) = node
-                && node.is_some()
-            {
-                return Some(node);
-            }
+            )
+        {
+            return Some(node);
         }
         Some(element)
     })
@@ -1646,7 +1623,7 @@ pub fn get_content_mapper_option_diagnostic_location(
             if let Ok(i) = usize::try_from(segment.index)
                 && i < elements.len()
             {
-                next = elements.get(i);
+                next = elements[i];
             }
         } else if !segment.is_index && is_object_literal_expression(node) {
             next = for_each_property_assignment(
@@ -1690,14 +1667,13 @@ fn get_content_mappers_key_syntax(source_file: Node) -> Node {
 // mapper at index, falling back to the "extensions" array or the mapper element.
 fn get_content_mapper_extension_syntax(source_file: Node, index: i32, ext: &str) -> Node {
     let node = get_content_mapper_syntax(source_file, index, "extensions");
-    if node.is_some() && is_array_literal_expression(node) {
-        if let Some(element) = node
+    if is_array_literal_expression(node)
+        && let Some(element) = node
             .elements()
             .iter()
             .find(|element| is_string_literal(*element) && element.text() == ext)
-        {
-            return element;
-        }
+    {
+        return element;
     }
     node
 }
@@ -1712,7 +1688,7 @@ fn set_content_mapper_diagnostic_location(
     node: Node,
 ) -> Diagnostic {
     if source_file.is_some() && node.is_some() {
-        diagnostic.set_file(source_file);
+        diagnostic.set_file(source_file, source_file_file_name(source_file));
         diagnostic.set_location(TextRange::new(
             skip_trivia(&source_file_text(source_file), node.pos()),
             node.end(),
@@ -1723,88 +1699,31 @@ fn set_content_mapper_diagnostic_location(
 
 // Go: tsoptions/tsconfigparsing.go:1743 ForEachPropertyAssignment
 // PORT: Go `*T` results are `Option<T>`. The Go variadic `key2` is a slice.
-// The Go loop is `find_property_assignment`: Go returns `callback` of the
-// first property assignment whose name is `key` or `key2[0]`.
 pub fn for_each_property_assignment<T>(
     object_literal: Node,
     key: &str,
-    mut callback: impl FnMut(Node) -> Option<T>,
+    callback: impl FnOnce(Node) -> Option<T>,
     key2: &[&str],
 ) -> Option<T> {
-    if object_literal.is_some() {
-        let is_key =
-            |prop_name: &str| prop_name == key || (!key2.is_empty() && key2[0] == prop_name);
-        if let Some(property) = find_property_assignment(object_literal, is_key) {
+    for property in object_literal.properties() {
+        if !is_property_assignment(property) {
+            continue;
+        }
+        let (prop_name, ok) = try_get_text_of_property_name(property.name());
+        if ok && (prop_name == key || key2.first().is_some_and(|key2| prop_name == *key2)) {
             return callback(property);
         }
     }
     None
 }
 
-/// The first property assignment of `object_literal` whose name text
-/// (`try_get_property_name_text`) `is_key` accepts: the loop of Go
-/// `ForEachPropertyAssignment`.
-// PERF: pathsdiag1. As in Go, each diagnostic of a `paths` entry scans the
-// `paths` keys up to its own: N^2/2 steps for N entries (Bun 0137 has
-// 120,000). The config file checks of a program run before the publish, so
-// there a step reads the config file store directly (`BuildStoreReads`):
-// no store lookup per node and no copy of the name.
-fn find_property_assignment(object_literal: Node, is_key: impl Fn(&str) -> bool) -> Option<Node> {
-    let properties = object_literal.properties();
-    let mut start = 0;
-    if let Some((file, ids)) = properties.store_ids()
-        && let Some(scan) =
-            with_build_store_reads(file, |reads| scan_property_assignments(reads, ids, &is_key))
-    {
-        match scan {
-            Ok(found) => return found,
-            Err(i) => start = i,
-        }
-    }
-    properties.iter().skip(start).find(|&property| {
-        is_property_assignment(property)
-            && try_get_property_name_text(property.name()).is_some_and(|name| is_key(&name))
-    })
-}
-
-/// The steps of `find_property_assignment` over the property ids `ids` of
-/// a build store. `Err(i)` when property `i` needs the `Node` reads: it or
-/// its name is not a node of the store with `'static` data, or the kind of
-/// its name is not a literal kind (`BuildStoreReads::literal_text`).
-fn scan_property_assignments(
-    reads: &BuildStoreReads<'_>,
-    ids: &[crate::astdata::NodeId],
-    is_key: &impl Fn(&str) -> bool,
-) -> Result<Option<Node>, usize> {
-    for (i, &id) in ids.iter().enumerate() {
-        let property = reads.node(id);
-        let name = match reads.kind_and_data(property) {
-            Some((
-                SyntaxKind::PropertyAssignment,
-                crate::astdata::NodeData::PropertyAssignment(d),
-            )) => reads.node(d.name),
-            Some((kind, _)) if kind != SyntaxKind::PropertyAssignment => continue,
-            _ => return Err(i),
-        };
-        match reads.literal_text(name) {
-            Some(text) if is_key(text) => return Ok(Some(property)),
-            Some(_) => {}
-            None => return Err(i),
-        }
-    }
-    Ok(None)
-}
-
 // Go: tsoptions/tsconfigparsing.go:1759 getTsConfigObjectLiteralExpression
 fn get_tsconfig_object_literal_expression(tsconfig_source_file: Node) -> Node {
-    if tsconfig_source_file.is_some() {
-        let statements = tsconfig_source_file.statements();
-        if !statements.is_empty() {
-            let expression = statements.get(0).expression();
-            if is_object_literal_expression(expression) {
-                return expression;
-            }
-        }
+    if tsconfig_source_file.is_some()
+        && let Some(statement) = tsconfig_source_file.statements().first()
+        && is_object_literal_expression(statement.expression())
+    {
+        return statement.expression();
     }
     Node::NIL
 }
@@ -2481,47 +2400,15 @@ mod go_lower_tests {
 mod property_assignment_tests {
     use super::*;
 
-    /// The loop of Go `ForEachPropertyAssignment` with the `Node` reads.
-    fn node_reads_find(object_literal: Node, key: &str, key2: &[&str]) -> Option<Node> {
-        object_literal.properties().iter().find(|&property| {
-            if !is_property_assignment(property) {
-                return false;
-            }
-            let (name, ok) = try_get_text_of_property_name(property.name());
-            ok && (name == key || (!key2.is_empty() && key2[0] == name))
-        })
-    }
-
-    // pathsdiag1: before the publish `find_property_assignment` reads the
-    // config file store directly (`BuildStoreReads`), and from a computed
-    // name on it reads with the `Node` reads. Both find the property that
-    // the Go loop finds.
-    #[test]
-    fn build_store_scan_finds_the_go_property() {
-        let source_file = new_tsconfig_source_file_from_file_path(
-            "/p/tsconfig.json",
-            to_path("/p/tsconfig.json", "", true),
-            r#"{ "compilerOptions": { "a": 1, b: 2, 3: 3, "": 4, d, "a": 5, 'g': 6, ["c"]: 7, ...e, "f": 8, "c": 9 } }"#,
-        )
-        .source_file;
-        let root = get_tsconfig_object_literal_expression(source_file);
-        let options =
-            for_each_property_assignment(root, "compilerOptions", |p| Some(p.initializer()), &[])
-                .expect("compilerOptions");
-        assert!(with_build_store_reads(options.file_index(), |_| ()).is_some());
-        for key in ["a", "b", "3", "", "c", "d", "e", "f", "g", "x"] {
-            for key2 in [&[][..], &[""], &["f"]] {
-                assert_eq!(
-                    for_each_property_assignment(options, key, Some, key2),
-                    node_reads_find(options, key, key2),
-                    "{key} {key2:?}"
-                );
-            }
-        }
+    /// The initializer text of the property that `for_each_property_assignment`
+    /// finds in `object_literal`.
+    fn find(object_literal: Node, key: &str, key2: &[&str]) -> Option<&'static str> {
+        for_each_property_assignment(object_literal, key, |p| Some(p.initializer().text()), key2)
     }
 
     /// The `compilerOptions` object literal of a new tsconfig file.
-    fn compiler_options(file_name: &str, text: &str) -> Node {
+    fn compiler_options(text: &str) -> Node {
+        let file_name = "/p/tsconfig.json";
         let source_file =
             new_tsconfig_source_file_from_file_path(file_name, to_path(file_name, "", true), text)
                 .source_file;
@@ -2530,87 +2417,52 @@ mod property_assignment_tests {
             .expect("compilerOptions")
     }
 
-    /// `scan_property_assignments` for `key` over the properties of
-    /// `object_literal`, as `find_property_assignment` calls it.
-    fn scan(object_literal: Node, key: &str) -> Option<Result<Option<Node>, usize>> {
-        let (file, ids) = object_literal.properties().store_ids().expect("store ids");
-        with_build_store_reads(file, |reads| {
-            scan_property_assignments(reads, ids, &|name: &str| name == key)
-        })
+    // The first property assignment with one of the two names. A computed
+    // name with a literal has a text; a shorthand property and a spread are
+    // not property assignments.
+    #[test]
+    fn build_store_scan_finds_the_go_property() {
+        let options = compiler_options(
+            r#"{ "compilerOptions": { "a": 1, b: 2, 3: 3, "": 4, d, "a": 5, 'g': 6, ["c"]: 7, ...e, "f": 8, "c": 9 } }"#,
+        );
+        for (key, alone, or_empty, or_f) in [
+            ("a", Some("1"), Some("1"), Some("1")),
+            ("b", Some("2"), Some("2"), Some("2")),
+            ("3", Some("3"), Some("3"), Some("3")),
+            ("", Some("4"), Some("4"), Some("4")),
+            ("c", Some("7"), Some("4"), Some("7")),
+            ("d", None, Some("4"), Some("8")),
+            ("e", None, Some("4"), Some("8")),
+            ("f", Some("8"), Some("4"), Some("8")),
+            ("g", Some("6"), Some("4"), Some("6")),
+            ("x", None, Some("4"), Some("8")),
+        ] {
+            assert_eq!(find(options, key, &[]), alone, "{key}");
+            assert_eq!(find(options, key, &[""]), or_empty, "{key} or empty");
+            assert_eq!(find(options, key, &["f"]), or_f, "{key} or f");
+        }
+        assert_eq!(find(Node::NIL, "a", &[]), None);
     }
 
-    // pathsdiag1: escaped names, quotes and numeric spellings. The scan
-    // reads the text columns that `Node::text` reads, so it finds each key
-    // with no `Node` reads.
+    // Escaped names, quotes and numeric spellings.
     #[test]
     fn build_store_scan_reads_escaped_names() {
         let options = compiler_options(
-            "/p/tsconfig.json",
             r#"{ "compilerOptions": { "a": 1, b: 2, "c\"d": 3, 'e\'': 4, "\x66": 5, "😀": 6, 1e3: 7, 0x10: 8 } }"#,
         );
-        for key in [
-            "a",
-            "b",
-            "c\"d",
-            "e'",
-            "f",
-            "\u{1F600}",
-            "1000",
-            "16",
-            "1e3",
-            "x",
+        for (key, value) in [
+            ("a", Some("1")),
+            ("b", Some("2")),
+            ("c\"d", Some("3")),
+            ("e'", Some("4")),
+            ("f", Some("5")),
+            ("\u{1F600}", Some("6")),
+            ("1000", Some("7")),
+            ("16", Some("8")),
+            ("1e3", None),
+            ("x", None),
         ] {
-            let found = node_reads_find(options, key, &[]);
-            assert_eq!(scan(options, key), Some(Ok(found)), "{key}");
-            assert_eq!(
-                for_each_property_assignment(options, key, Some, &[]),
-                found,
-                "{key}"
-            );
-        }
-        for key in ["a", "b", "c\"d", "e'", "f"] {
-            assert!(node_reads_find(options, key, &[]).is_some(), "{key}");
-        }
-    }
-
-    // pathsdiag1: in a store with alias slots (a child of another store),
-    // the scan reads each id through its record. A property or a name of
-    // another store (another file, synthetic) stops the scan there, and the
-    // `Node` reads go on from it. A parsed file is finished (no new nodes),
-    // so the own nodes are in a new store.
-    #[test]
-    fn build_store_scan_with_alias_slots_finds_the_go_property() {
-        let other = compiler_options(
-            "/q/tsconfig.json",
-            r#"{ "compilerOptions": { "c": 3, "a": 4 } }"#,
-        );
-        let other: Vec<Node> = other.properties().iter().collect();
-        let f = NodeFactory::for_file(new_file_store("/p/aliases.json", ""));
-        let property = |name: Node| {
-            let initializer = f.new_numeric_literal("1", TokenFlags::NONE);
-            f.new_property_assignment(ModifierList::NIL, name, Node::NIL, Node::NIL, initializer)
-        };
-        let own_a = property(f.new_string_literal("a", TokenFlags::NONE));
-        let own_b = property(f.new_identifier("b"));
-        let synthetic_name = property(NodeFactory::new().new_string_literal("d", TokenFlags::NONE));
-        let other_file = f.new_object_literal_expression(
-            f.new_node_list(&[own_a, other[0], other[1], own_b]),
-            false,
-        );
-        let synthetic = f
-            .new_object_literal_expression(f.new_node_list(&[own_b, synthetic_name, own_a]), false);
-        assert_eq!(scan(other_file, "a"), Some(Ok(Some(own_a))));
-        assert_eq!(scan(other_file, "b"), Some(Err(1)));
-        assert_eq!(scan(synthetic, "b"), Some(Ok(Some(own_b))));
-        assert_eq!(scan(synthetic, "a"), Some(Err(1)));
-        for object_literal in [other_file, synthetic] {
-            for key in ["a", "b", "c", "d", "x"] {
-                assert_eq!(
-                    for_each_property_assignment(object_literal, key, Some, &[]),
-                    node_reads_find(object_literal, key, &[]),
-                    "{key}"
-                );
-            }
+            assert_eq!(find(options, key, &[]), value, "{key}");
         }
     }
 }

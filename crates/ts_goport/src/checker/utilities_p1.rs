@@ -39,20 +39,6 @@ pub fn new_diagnostic_chain_for_node(
     new_diagnostic_for_node(node, message, args)
 }
 
-// Go: checker/utilities.go:39 findInMap
-// PORT: Go returns the zero value of V when nothing matches; here `V::default()`.
-pub fn find_in_map<K, V: Default + Clone>(
-    m: &FxHashMap<K, V>,
-    mut predicate: impl FnMut(&V) -> bool,
-) -> V {
-    for value in m.values() {
-        if predicate(value) {
-            return value.clone();
-        }
-    }
-    V::default()
-}
-
 // Go: checker/utilities.go:48 tokenIsIdentifierOrKeyword
 pub fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
     token >= SyntaxKind::Identifier
@@ -86,27 +72,10 @@ pub fn has_readonly_modifier(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
-        // PERF: the binder names the symbol of a private-identifier class
-        // element `INTERNAL_SYMBOL_NAME_PREFIX` + "#..." (or
-        // `INTERNAL_SYMBOL_NAME_MISSING` outside a class, or "default" when
-        // the element has a `default` modifier, see `declare_symbol_ex`).
-        // Checker copies (instantiated, transient, merged, union and spread
-        // properties) keep the name of a symbol that has that value
-        // declaration. Any other name gives false without a declaration load.
-        if !s.name().is_internal() && !s.name().is_default_symbol_name() {
-            return false;
-        }
         let value_declaration = s.value_declaration();
-        value_declaration.is_some()
-            && is_private_identifier_class_element_declaration(value_declaration)
+        is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
     }
-}
-
-// Go: checker/utilities.go:76 isEmptyObjectLiteral
-// PORT: renamed; `is_empty_object_literal` is `ast.IsEmptyObjectLiteral` (same body).
-pub fn checker_is_empty_object_literal(expression: Node) -> bool {
-    is_object_literal_expression(expression) && expression.properties().len() == 0
 }
 
 // PORT: Go `type AssignmentKind int32` with its consts is `flags::AssignmentKind`
@@ -114,7 +83,7 @@ pub fn checker_is_empty_object_literal(expression: Node) -> bool {
 // `*ast.Node` alias, so it is `Node`.
 
 // Go: checker/utilities.go:90 getAssignmentTargetKind
-// PERF: deferbody1. Inline with the first step of `get_assignment_target`:
+// PERF: Inline with the first step of `get_assignment_target`:
 // most calls end there with no target, with no call. The kind of a target
 // is read out of line.
 #[inline(always)]
@@ -174,15 +143,6 @@ pub fn is_compound_like_assignment(assignment: Node) -> bool {
         && checker_is_shift_operator_or_higher(right.operator_token().kind())
 }
 
-// Go: checker/utilities.go:128 isConstTypeReference
-// PORT: renamed; `is_const_type_reference` is `ast.IsConstTypeReference` (same body).
-pub fn checker_is_const_type_reference(node: Node) -> bool {
-    is_type_reference_node(node)
-        && node.type_arguments().len() == 0
-        && is_identifier(node.type_name())
-        && node.type_name().text() == "const"
-}
-
 // Go: checker/utilities.go:134 isConstTypeReferenceName
 // isConstTypeReferenceName reports whether node is the `const` type name of a `const`
 // assertion (`x as const` / `<const>x`), which must not be resolved as a real name.
@@ -211,18 +171,6 @@ pub fn is_export_assignment_expression_name(node: Node) -> bool {
     current.parent().is_some()
         && is_export_assignment(current.parent())
         && current.parent().expression() == current
-}
-
-// Go: checker/utilities.go:155 GetSingleVariableOfVariableStatement
-pub fn get_single_variable_of_variable_statement(node: Node) -> Node {
-    if !is_variable_statement(node) {
-        return Node::NIL;
-    }
-    let declarations = node.declaration_list().declarations().nodes();
-    if declarations.is_empty() {
-        return Node::NIL;
-    }
-    declarations.get(0)
 }
 
 // Go: checker/utilities.go:162 isTypeReferenceIdentifier
@@ -408,11 +356,6 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:291 isJSDocOptionalParameter
-pub fn is_js_doc_optional_parameter(node: Node) -> bool {
-    false // !!!
-}
-
 // Go: checker/utilities.go:295 isExclamationToken
 pub fn is_exclamation_token(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::ExclamationToken
@@ -470,12 +413,6 @@ fn find_parameter_index(node: Node) -> i32 {
     -1
 }
 
-// Go: checker/utilities.go:330 isEmptyArrayLiteral
-// PORT: renamed; `is_empty_array_literal` is `ast.IsEmptyArrayLiteral` (same body).
-pub fn checker_is_empty_array_literal(expression: Node) -> bool {
-    is_array_literal_expression(expression) && expression.elements().len() == 0
-}
-
 // Go: checker/utilities.go:334 declarationBelongsToPrivateAmbientMember
 // PORT: Go also has a `Checker` method with this name (checker.go:18465,
 // ported in checker_p20.rs); methods and free functions do not clash in Rust.
@@ -492,7 +429,7 @@ pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool 
 pub fn is_private_within_ambient(node: Node) -> bool {
     (has_modifier(node, ModifierFlags::PRIVATE)
         || is_private_identifier_class_element_declaration(node))
-        && !node.parser_flags(NodeFlags::AMBIENT).is_empty()
+        && node.flags().intersects(NodeFlags::AMBIENT)
 }
 
 // Go: checker/utilities.go:347 isTypeAssertion
@@ -765,7 +702,7 @@ pub(crate) struct SymbolSortKey {
     ///
     /// Equal orders (same declaration, same position, or names with the
     /// same prefix) fall through to the full comparator.
-    // PERF (sortmisc1): on elysia-eden 86% of the `get_named_members`
+    // PERF: on elysia-eden 86% of the `get_named_members`
     // comparisons (1.59 M of 1.85 M; Go makes 1.59 M of 1.99 M) are of two
     // symbols without a declaration (mapped type members), which the full
     // comparator orders by name text. The prefix decides all of them there.
@@ -1152,7 +1089,7 @@ impl Checker {
     }
 }
 
-// PERF: unionsort1. The union sort and the union searches decide most
+// PERF: The union sort and the union searches decide most
 // comparisons at the first steps of `compare_types`: the sort-order flags,
 // the name, or the first value that the type's arm compares.
 // `union_sort_key` packs those steps into one `u128` per type, read once per
@@ -1402,7 +1339,7 @@ impl Checker {
         }
     }
 
-    /// `sort_union_types` for lists over `KEYED_SORT_MAX` (bigsort1). These
+    /// `sort_union_types` for lists over `KEYED_SORT_MAX`. These
     /// lists repeat their types (eslint-plugin-svelte: 1.6 M entries, 56 k
     /// types) and are mostly intersections whose keys tie. So the sort moves
     /// `u32` slots into a table with one entry per distinct type: the same
@@ -1467,7 +1404,7 @@ impl Checker {
     /// comparisons in Go's order. On eslint-plugin-svelte (sources of
     /// 43,000 to 56,000 types in unions of about the same size) the entries
     /// decide 93% of the comparisons.
-    // PERF (unionsub1): for long searches only; making the entries costs
+    // PERF: for long searches only; making the entries costs
     // about one comparison per type.
     pub(crate) fn contains_types_by_entries(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
         let table: Vec<LargeSortEntry> =
@@ -1514,7 +1451,7 @@ impl Checker {
     /// Go `slices.BinarySearchFunc(types, t, CompareTypes)`: the index where
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
-    /// more comparisons on realworld repos (unionsort1), and a comparison can
+    /// more comparisons on realworld repos, and a comparison can
     /// assign lazy symbol ids. No keys: one search reads too few elements.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {
@@ -1582,14 +1519,14 @@ pub fn get_sort_order_flags(t: TypeId) -> i64 {
 
 impl Checker {
     // Go: checker/utilities.go:636 compareTypeNames
-    // PERF: unionfn1. Inlined into `compare_types`, its one caller.
+    // PERF: Inlined into `compare_types`, its one caller.
     #[inline(always)]
     pub fn compare_type_names(&self, t1: TypeId, t2: TypeId) -> i32 {
         let s1 = get_type_name_symbol(t1);
         let s2 = get_type_name_symbol(t2);
         if s1 == s2 {
             let (a1, a2) = (t1.alias().type_arguments(), t2.alias().type_arguments());
-            // PERF: unionfn1. Two empty lists compare as 0 (`compare_type_lists`).
+            // PERF: Two empty lists compare as 0 (`compare_type_lists`).
             // Unnamed types (both symbols nil) take this branch, so skip the call.
             if a1.is_empty() && a2.is_empty() {
                 return 0;
@@ -1624,16 +1561,6 @@ pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
         .intersects(TypeFlags::TYPE_PARAMETER | TypeFlags::STRING_MAPPING)
         || t.object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
-    {
-        return t.symbol();
-    }
-    SymbolId::NIL
-}
-
-// Go: checker/utilities.go:665 getObjectTypeName
-pub fn get_object_type_name(t: TypeId) -> SymbolId {
-    if t.object_flags()
-        .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
     {
         return t.symbol();
     }
@@ -1692,7 +1619,7 @@ impl Checker {
             return s1.len() as i32 - s2.len() as i32;
         }
         for (&t1, &t2) in s1.iter().zip(s2) {
-            // PERF: unionfn1. `compare_types` of a type and itself is 0.
+            // PERF: `compare_types` of a type and itself is 0.
             if t1 == t2 {
                 continue;
             }
@@ -1903,23 +1830,6 @@ pub fn checker_is_bitwise_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_bitwise_operator(kind) || checker_is_equality_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:869 isLogicalOperatorOrHigher
-pub fn checker_is_logical_operator_or_higher(kind: SyntaxKind) -> bool {
-    is_logical_binary_operator(kind) || checker_is_bitwise_operator_or_higher(kind)
-}
-
-// Go: checker/utilities.go:873 isAssignmentOperatorOrHigher
-pub fn checker_is_assignment_operator_or_higher(kind: SyntaxKind) -> bool {
-    kind == SyntaxKind::QuestionQuestionToken
-        || checker_is_logical_operator_or_higher(kind)
-        || is_assignment_operator(kind)
-}
-
-// Go: checker/utilities.go:877 isBinaryOperator
-pub fn checker_is_binary_operator(kind: SyntaxKind) -> bool {
-    checker_is_assignment_operator_or_higher(kind) || kind == SyntaxKind::CommaToken
-}
-
 impl Checker {
     // Go: checker/utilities.go:881 isObjectLiteralType
     pub fn is_object_literal_type(&self, t: TypeId) -> bool {
@@ -1992,18 +1902,6 @@ pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
         node.parent(),
         is_function_like_or_class_static_block_declaration,
     )
-}
-
-// Go: checker/utilities.go:991 isNodeDescendantOf
-// PORT: renamed; `is_node_descendant_of` is `ast.IsNodeDescendantOf` (same body).
-pub fn checker_is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
-    while node.is_some() {
-        if node == ancestor {
-            return true;
-        }
-        node = node.parent();
-    }
-    false
 }
 
 impl Checker {
@@ -2183,7 +2081,7 @@ pub(crate) mod union_sort_tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -2526,7 +2424,7 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         });
     }
 
-    /// `contains_types_by_entries` (unionsub1) gives Go's answer: each
+    /// `contains_types_by_entries` gives Go's answer: each
     /// source searched with `compare_types` in Go's order of the targets,
     /// up to the first miss. The types are those of
     /// `large_union_sort_matches_go`; the targets lack some of them.

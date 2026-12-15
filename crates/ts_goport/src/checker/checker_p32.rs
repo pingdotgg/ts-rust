@@ -251,10 +251,10 @@ impl Checker {
         // new type. The texts, the key and the created type are the same.
         let mut new_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut ends: SmallVec<[usize; 5]> = SmallVec::new();
-        // PERF (tcsplit1): reserve the texts and the direct string literal
+        // PERF: reserve the texts and the direct string literal
         // spans once, so a long joined text is not copied as it grows. The
         // reserve stops at the length limit: past it the type is an error.
-        // PERF (perffu1): a span type with one of these flags is not a
+        // PERF: a span type with one of these flags is not a
         // literal, a template, a generic index type or a placeholder, so
         // `add_spans` returns `string` there. Then only the first text,
         // which is written before the spans, is reserved.
@@ -363,7 +363,7 @@ impl Checker {
         // PORT: Go joins the texts by bytes. `go_value` gives the port form
         // of the joined Go bytes (see `scanner_util::GO_STRING_MARKER`).
         if new_types.is_empty() {
-            // PERF (tcsplit1): without a marker, `go_value` and
+            // PERF: without a marker, `go_value` and
             // `combine_surrogate_pairs_cow` return `buf` as is, so one scan
             // is enough.
             if !crate::scanner_util::contains_go_string_marker(&buf) {
@@ -653,12 +653,8 @@ impl Checker {
      * @param node the expression whose contextual type will be returned.
      * @returns the contextual type of an expression.
      */
-    // PERF: deferbody1. Go reads `node.Flags`, `node.Parent` and
-    // `parent.Kind` as fields. Here each read was a registry lookup, so they
-    // are read through the node's view (`NodeRef`): one lookup.
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
-        let view = node;
-        if view.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
         }
@@ -671,9 +667,12 @@ impl Checker {
         if index >= 0 {
             return self.contextual_infos[index as usize].t;
         }
-        let parent_view = view.parent();
-        let parent = parent_view;
-        match parent_view.kind() {
+        let parent = node.parent();
+        if parent.is_nil() {
+            // An API client can ask for the source file. Go reads `parent.Kind`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
+        match parent.kind() {
             SyntaxKind::VariableDeclaration
             | SyntaxKind::Parameter
             | SyntaxKind::PropertyDeclaration
@@ -850,7 +849,6 @@ impl Checker {
                 .map_or(-1, |i| i as i32);
             if has_dot_dot_dot_token(parameter) {
                 let any_type = self.any_type;
-                let args: Vec<Node> = args.iter().collect();
                 return self.get_spread_argument_type(
                     &args,
                     index_of_parameter,
@@ -1107,9 +1105,8 @@ impl Checker {
             let index = declaration
                 .parent()
                 .elements()
-                .to_vec()
                 .iter()
-                .position(|&e| e == declaration)
+                .position(|e| e == declaration)
                 .map_or(-1, |i| i as i32);
             if index < 0 {
                 return TypeId::NIL;

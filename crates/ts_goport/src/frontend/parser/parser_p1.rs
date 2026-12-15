@@ -143,7 +143,7 @@ impl ParseDiagnostics {
 // Rust vectors own their data, so they are not ported. `hasParseError` is in
 // `ParseDiagnostics` (see there). Go `setParentFromContext` is a closure
 // field; p5 `override_parent_in_immediate_children` uses `current_parent`
-// directly. `store` is the node store of the file (Go has no store).
+// directly.
 pub struct Parser<'a> {
     pub scanner: Scanner<'a>,
     pub factory: NodeFactory,
@@ -183,6 +183,8 @@ pub struct Parser<'a> {
     /// `SourceFileInfo::has_decorated_parameter`: set when this parse
     /// made a parameter with a decorator (`parse_parameter_ex`).
     pub has_decorated_parameter: bool,
+    /// `SourceFileInfo::has_enum_declaration`
+    pub has_enum_declaration: bool,
 
     /// The owner of a JSDoc text whose cut splits a char, given by the
     /// caller of the parse (see `parse_js_doc_comment`).
@@ -231,6 +233,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
+        has_enum_declaration: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
         jsdoc_discards: FxHashMap::default(),
@@ -404,14 +407,15 @@ impl<'a> Parser<'a> {
         let node = self.factory.new_parsed_source_file(statements, eof);
         let node = self.finish_node(node, pos);
         if let Some(first) = statements.nodes().first() {
-            self.validate_json_value(node, first.expression());
+            self.validate_json_value(first.expression());
         }
         let info = self.finish_source_file(node, false);
         (node, info)
     }
 
     // Go: parser.go:235 validateJsonValue
-    pub fn validate_json_value(&mut self, source_file: Node, value_expression: Node) {
+    // PORT: Go gives the source file. Here `finish_source_file` sets it.
+    pub fn validate_json_value(&mut self, value_expression: Node) {
         if value_expression.is_nil() {
             return;
         }
@@ -425,7 +429,7 @@ impl<'a> Parser<'a> {
             SyntaxKind::StringLiteral => {
                 if !is_double_quoted_string(value_expression) {
                     let d = new_diagnostic(
-                        source_file,
+                        Node::NIL,
                         get_error_span_for_node(self.source_text, value_expression),
                         diag::String_literal_with_double_quotes_expected,
                         args![],
@@ -443,19 +447,19 @@ impl<'a> Parser<'a> {
                 // not valid JSON syntax
             }
             SyntaxKind::ObjectLiteralExpression => {
-                self.validate_json_object_literal(source_file, value_expression);
+                self.validate_json_object_literal(value_expression);
                 return;
             }
             SyntaxKind::ArrayLiteralExpression => {
                 for element in value_expression.elements().iter() {
-                    self.validate_json_value(source_file, element);
+                    self.validate_json_value(element);
                 }
                 return;
             }
             _ => {}
         }
         let d = new_diagnostic(
-            source_file,
+            Node::NIL,
             get_error_span_for_node(self.source_text, value_expression),
             diag::Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_literal,
             args![],
@@ -465,11 +469,11 @@ impl<'a> Parser<'a> {
 
     // Go: parser.go:269 validateJsonObjectLiteral
     /// validateJsonObjectLiteral validates properties of a JSON object literal.
-    pub fn validate_json_object_literal(&mut self, source_file: Node, node: Node) {
+    pub fn validate_json_object_literal(&mut self, node: Node) {
         for element in node.properties().iter() {
             if element.kind() != SyntaxKind::PropertyAssignment {
                 let d = new_diagnostic(
-                    source_file,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, element),
                     diag::Property_assignment_expected,
                     args![],
@@ -480,14 +484,14 @@ impl<'a> Parser<'a> {
             let name = element.name();
             if !name.is_nil() && !is_double_quoted_string(name) {
                 let d = new_diagnostic(
-                    source_file,
+                    Node::NIL,
                     get_error_span_for_node(self.source_text, name),
                     diag::String_literal_with_double_quotes_expected,
                     args![],
                 );
                 self.diagnostics.diagnostics.borrow_mut().push(d);
             }
-            self.validate_json_value(source_file, element.initializer());
+            self.validate_json_value(element.initializer());
         }
     }
 
@@ -737,7 +741,8 @@ impl<'a> Parser<'a> {
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
         if is_in_js_file(node) {
-            info.js_diagnostics = attach_file_to_diagnostics(self.js_diagnostics.clone(), root);
+            info.js_diagnostics =
+                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
         }
         (root, info)
     }
@@ -752,6 +757,7 @@ impl<'a> Parser<'a> {
             language_variant: self.language_variant,
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
+            has_enum_declaration: self.has_enum_declaration,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
             identifier_count: self.identifier_count,
@@ -762,8 +768,10 @@ impl<'a> Parser<'a> {
         };
         self.process_pragmas_into_fields(&mut info);
         let diagnostics = self.diagnostics.diagnostics.borrow().clone();
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root);
-        info.jsdoc_diagnostics = attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root);
+        let file_name = &self.opts.file_name;
+        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
+        info.jsdoc_diagnostics =
+            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
@@ -815,7 +823,7 @@ impl<'a> Parser<'a> {
         if self.possible_await_spans.len() % 2 == 1 {
             panic!("possibleAwaitSpans malformed: odd number of indices, not paired into spans.");
         }
-        let source_statements = source_file.statement_list().nodes().to_vec();
+        let source_statements = source_file.statement_list().nodes();
         let mut statements: Vec<Node> = Vec::new();
         let saved_parse_diagnostics = self.diagnostics.diagnostics.take();
 
@@ -917,9 +925,8 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:613 parseListIndex
-    // PERF: identparse1. Go's `make([]*ast.Node, 0, 16)` stays on the stack
-    // (the list is cloned into the arena at the end), so the scratch list is
-    // a `SmallVec` of 16, not a heap `Vec` per list.
+    // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
+    // `SmallVec` does.
     pub fn parse_list_index(
         &mut self,
         kind: ParsingContext,
@@ -979,8 +986,6 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << (kind as i32);
-        // PERF: `new_node_list` copies the nodes out, so the scratch list
-        // stays on the stack. Most lists hold 16 nodes or fewer.
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
             if self.is_list_element(kind, false /*inErrorRecovery*/) {
@@ -1479,8 +1484,7 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:1005 parseExpectedWithDiagnostic
-    // PERF: parsefast2. The matched token is inline; the error is out of
-    // line (`parse_expected_failed`).
+    // PERF: the matched token is inline, the error is out of line.
     #[inline]
     pub fn parse_expected_with_diagnostic(
         &mut self,

@@ -4,7 +4,7 @@
 use super::Subtests;
 use super::childprog::{in_child, install_map_fs, new_program, source_file};
 use super::emittestutil::check_emit;
-use super::parsetestutil::{check_diagnostics, parse_type_script_published};
+use super::parsetestutil::{check_diagnostics, parse_type_script};
 use crate::support::vfstest::MapFs;
 use ts_goport::checker::emit_resolver_p1::new_emit_resolver_of_shared_checker;
 use ts_goport::gostd::context;
@@ -67,12 +67,6 @@ impl ts_goport::printer::EmitResolver for NilResolver {
         nil_emit_resolver()
     }
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
-        nil_emit_resolver()
-    }
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        nil_emit_resolver()
-    }
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
         nil_emit_resolver()
     }
     fn is_referenced_alias_declaration(&self, node: Node) -> bool {
@@ -350,18 +344,12 @@ const TYPE_ERASER: &[(&str, &str, &str, bool, bool)] = &[
 ];
 
 // Go: transformers/tstransforms/typeeraser_test.go:14 TestTypeEraser
-// PORT: runs in a child process, because the transform and the printer
-// need the parsed file published (see `parse_type_script_published`).
 #[test]
 fn test_type_eraser() {
-    in_child(module_path!(), "test_type_eraser", type_eraser);
-}
-
-fn type_eraser() {
     let mut t = Subtests::new("TestTypeEraser");
     for &(title, input, output, jsx, vms) in TYPE_ERASER {
         t.run(title, || {
-            let file = parse_type_script_published(input, jsx);
+            let file = parse_type_script(input, jsx);
             check_diagnostics(file)?;
             let mut compiler_options = CompilerOptions::default();
             if vms {

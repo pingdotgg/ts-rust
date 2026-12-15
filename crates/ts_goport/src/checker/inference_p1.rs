@@ -252,11 +252,11 @@ impl InferenceVisitedMap {
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
-/// is its handle, in the low 32 bits. A symbol or type
-/// goes in the high 32 bits with zero low bits: a symbol as its handle, a
-/// type as its handle with bit 31 set. One that does not fit (nil, or a symbol or type
-/// handle of 2^31 or more) has no key, and
-/// the entry is stored as an entry with unknown ids (`inference_stack_ids`).
+/// is its handle, in the low 32 bits. A symbol or type goes in the high 32
+/// bits with zero low bits: a symbol as its handle, a type as its handle with
+/// bit 31 set. One that does not fit (nil, or a symbol or type handle of 2^31
+/// or more) has no key, and the entry is stored as an entry with unknown ids
+/// (`inference_stack_ids`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursionKey(u64);
 
@@ -299,9 +299,8 @@ impl From<RecursionKey> for Option<RecursionId> {
 }
 
 impl FlatKey for RecursionKey {
-    // The murmur3 finalizer: node keys differ in both halves and symbol and
-    // type keys only in the high half, so both halves are mixed into the
-    // low bits.
+    // The murmur3 finalizer: node keys differ in the low half and symbol and
+    // type keys in the high half, so both halves are mixed into the low bits.
     #[inline]
     fn flat_hash(&self) -> u64 {
         let mut x = self.0;
@@ -2627,9 +2626,9 @@ mod tests {
     #[test]
     fn recursion_key_round_trip() {
         let ids = [
-            RecursionId::Node(Node(1)),
-            RecursionId::Node(Node((7 << 32) | 3)),
-            RecursionId::Node(Node((0xffff_fffe << 32) | 0xffff_ffff)),
+            RecursionId::Node(Node::of(1)),
+            RecursionId::Node(Node::of(0x7fff_ffff)),
+            RecursionId::Node(Node::of(0xffff_ffff)),
             RecursionId::Symbol(SymbolId::of(1)),
             RecursionId::Symbol(SymbolId::of(0x7fff_ffff)),
             RecursionId::Type(TypeId::of(0)),
@@ -2646,7 +2645,7 @@ mod tests {
         }
         for id in [
             None,
-            Some(RecursionId::Node(Node(5 << 32))),
+            Some(RecursionId::Node(Node::NIL)),
             Some(RecursionId::Symbol(SymbolId::of(0))),
             Some(RecursionId::Symbol(SymbolId::of(0x8000_0000))),
             Some(RecursionId::Type(TypeId::of(0x8000_0000))),
@@ -2682,7 +2681,7 @@ mod tests {
     fn stack_answer_matches_scan() {
         let keys = [
             RecursionKey::NONE,
-            RecursionKey::new(Some(RecursionId::Node(Node((1 << 32) | 9)))),
+            RecursionKey::new(Some(RecursionId::Node(Node::of(9)))),
             RecursionKey::new(Some(RecursionId::Symbol(SymbolId::of(9)))),
             RecursionKey::new(Some(RecursionId::Type(TypeId::of(9)))),
             RecursionKey::new(Some(RecursionId::Type(TypeId::of(10)))),

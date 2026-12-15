@@ -31,7 +31,7 @@ fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diag
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

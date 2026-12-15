@@ -561,7 +561,8 @@ pub(super) static TYPES: [u8; CLASSES] = [
 ];
 
 /// The fields of Go. A node without the field gives nil, or zero. A setter
-/// of a field that the node does not have panics.
+/// of a field that the node does not have panics, but `set_modifiers` does
+/// nothing, as in Go.
 impl Node {
     #[inline]
     pub fn argument(self) -> Node {
@@ -1103,6 +1104,9 @@ impl Node {
         self.set_row(&LOCALS, value);
     }
     pub fn set_modifiers(self, value: ModifierList) {
+        if MODIFIERS[self.class()] == 0 && !self.is_nil() {
+            return;
+        }
         self.set_row(&MODIFIERS, value);
     }
     pub fn set_next_container(self, value: Node) {
@@ -2634,23 +2638,23 @@ impl NodeFactory {
             ],
         )
     }
-    pub fn new_js_doc_link(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLink, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLink, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
-    pub fn new_js_doc_link_code(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link_code(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLinkCode, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLinkCode, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link_code(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
-    pub fn new_js_doc_link_plain(&self, name: Node, text: Vec<String>) -> Node {
+    pub fn new_js_doc_link_plain(&self, name: Node, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocLinkPlain, &[name.bits(), self.text(&text.concat())])
+        self.make(K::JsDocLinkPlain, &[name.bits(), self.text(text.as_ref())])
     }
     pub fn update_js_doc_link_plain(&self, node: Node, name: Node, text: &str) -> Node {
         self.update_text(node, &[name.bits(), self.same_text(node, text)])
@@ -2874,9 +2878,9 @@ impl NodeFactory {
             ],
         )
     }
-    pub fn new_js_doc_text(&self, text: Vec<String>) -> Node {
+    pub fn new_js_doc_text(&self, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(K::JsDocText, &[self.text(&text.concat())])
+        self.make(K::JsDocText, &[self.text(text.as_ref())])
     }
     pub fn new_js_doc_this_tag(
         &self,

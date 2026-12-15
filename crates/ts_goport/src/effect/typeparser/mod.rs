@@ -140,7 +140,7 @@ pub struct TypeParser<'c> {
     pub program: &'static GoProgram,
     pub checker: &'c mut Checker,
     /// PORT: the node order of the file the rules run on
-    /// (`TypeParser::node_order`, effperf4). Not in Go.
+    /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
 }
 
@@ -250,26 +250,20 @@ impl Default for CachedId {
     }
 }
 
-/// A cached `Node` in a node link page, kept like `CachedId`: 8 bytes in
-/// an `Option`. The default is nil.
-#[derive(Clone, Copy)]
-pub struct CachedNode(std::num::NonZeroU64);
+/// A cached `Node` in a node link page, kept as a `CachedId`. The default is
+/// nil.
+#[derive(Clone, Copy, Default)]
+pub struct CachedNode(CachedId);
 
 impl CachedNode {
     #[must_use]
     pub fn new(node: Node) -> Self {
-        Self(std::num::NonZeroU64::new(node.0.wrapping_add(1)).expect("node handle below u64::MAX"))
+        Self(CachedId::new(node.bits()))
     }
 
     #[must_use]
     pub fn get(self) -> Node {
-        Node(self.0.get() - 1)
-    }
-}
-
-impl Default for CachedNode {
-    fn default() -> Self {
-        Self::new(Node::NIL)
+        Node::of(self.0.get())
     }
 }
 
@@ -368,23 +362,23 @@ mod tests {
 
     #[test]
     fn node_cache_slots_keep_cached_nil() {
-        let file_node = Node((3 << 32) | 70);
-        let synthetic_node = Node((u64::from(u32::MAX) << 32) | 5);
+        let f = NodeFactory::new();
+        let nodes = [f.new_identifier("a"), f.new_identifier("b")];
 
         assert_eq!(CachedId::default().get(), 0);
         assert_eq!(CachedId::new(7).get(), 7);
         assert_eq!(CachedNode::default().get(), Node::NIL);
-        assert_eq!(CachedNode::new(file_node).get(), file_node);
+        assert_eq!(CachedNode::new(nodes[0]).get(), nodes[0]);
 
         let mut ids: LinkStore<Node, CachedId> = LinkStore::default();
-        for node in [file_node, synthetic_node] {
+        for node in nodes {
             assert!(ids.try_get(node).is_none());
             *ids.get(node) = CachedId::new(TypeId::NIL.bits());
             assert_eq!(ids.try_get(node).map(|id| id.get()), Some(0));
         }
 
         let mut opt: NodeOptCache<u32> = NodeOptCache::default();
-        for node in [file_node, synthetic_node] {
+        for node in nodes {
             assert_eq!(opt.get(node), None);
             opt.insert(node, Some(Rc::new(1)));
             assert_eq!(opt.get(node), Some(Some(Rc::new(1))));

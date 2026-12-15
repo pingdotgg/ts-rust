@@ -64,7 +64,7 @@ pub fn analyze_unnecessary_effect_gen(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -97,12 +97,11 @@ fn analyze_unnecessary_effect_gen_node(
         return None;
     }
 
-    let block = body;
-    if block.statements().len() != 1 {
+    if body.statements().len() != 1 {
         return None;
     }
 
-    let stmt = block.statements().get(0);
+    let stmt = body.statements().get(0);
 
     let expr;
     let explicit_return;
@@ -126,12 +125,11 @@ fn analyze_unnecessary_effect_gen_node(
     if expr.kind() != SyntaxKind::YieldExpression {
         return None;
     }
-    let yield_ = expr;
-    if yield_.asterisk_token().is_nil() || yield_.expression().is_nil() {
+    if expr.asterisk_token().is_nil() || expr.expression().is_nil() {
         return None;
     }
 
-    let yielded_expr = yield_.expression();
+    let yielded_expr = expr.expression();
     if for_each_yield_expression(yielded_expr, &mut is_yield_star_expression) {
         return None;
     }

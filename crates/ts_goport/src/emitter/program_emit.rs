@@ -6,14 +6,17 @@
 
 use crate::prelude::*;
 
+use std::any::Any;
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use super::emitter::{DeclarationPrint, EmitOnly, Emitter, JsPrint, js_emit_needs_checker};
-use crate::frontend::outputpaths::{ForceEmitPaths, OutputPaths};
+use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
+use crate::frontend::outputpaths::ForceEmitPaths;
 use crate::frontend::tspath::{Path, has_extension, path_is_relative, to_path};
 use crate::printer::emit_context::{ParseEmitNodes, PrintTables};
+use crate::program::EmitHost;
 use crate::sourcemap::generator::RawSourceMap;
 
 // Go: compiler/program.go:1873 WriteFileData
@@ -54,39 +57,70 @@ pub struct EmitOptions {
 /// `emitOnly`, `forceEmit` and `writeFile`), and the force flags that Go
 /// `Program.Emit` computes from them.
 #[derive(Clone)]
-struct EmitterOptions {
-    emit_only: EmitOnly,
-    force_emit: bool,
-    write_file: Option<WriteFile>,
+pub struct EmitterOptions {
+    pub emit_only: EmitOnly,
+    pub force_emit: bool,
+    pub write_file: Option<WriteFile>,
+    pub(super) spare_memory: SpareMemory,
 }
 
 impl EmitterOptions {
-    fn of(options: &EmitOptions) -> Self {
+    #[must_use]
+    pub fn of(options: &EmitOptions) -> Self {
         Self {
             emit_only: options.emit_only,
             force_emit: options.force_emit,
             write_file: options.write_file.clone(),
+            spare_memory: SpareMemory::default(),
         }
     }
 
     /// Go `forceDtsEmit` in `Program.Emit` (#4699, #4849).
-    fn force_dts_emit(&self) -> bool {
+    #[must_use]
+    pub fn force_dts_emit(&self) -> bool {
         self.emit_only == EmitOnly::BuilderSignature
             || self.force_emit && self.emit_only == EmitOnly::Dts
     }
 
     /// Go `forceJsEmit` in `Program.Emit` (#4699).
-    fn force_js_emit(&self) -> bool {
+    #[must_use]
+    pub fn force_js_emit(&self) -> bool {
         self.force_emit && self.emit_only == EmitOnly::Js
     }
 
     /// Go `outputpaths.ForceEmitPaths` in `Program.Emit` (#4699).
-    fn force_emit_paths(&self) -> ForceEmitPaths {
+    pub(super) fn force_emit_paths(&self) -> ForceEmitPaths {
         ForceEmitPaths {
             dts: self.force_dts_emit(),
             js: self.force_js_emit(),
             declaration_map: self.force_emit && self.emit_only == EmitOnly::Dts,
         }
+    }
+}
+
+/// PORT: not in Go. The memory of the files of one emit that are done. The
+/// next files take it, so they need no new pages from the operating system.
+// PERF: the kernel time of an effect `--noCheck` emit goes down by 20%.
+#[derive(Clone, Default)]
+pub(super) struct SpareMemory(Arc<Mutex<Vec<NodeMemory>>>);
+
+impl SpareMemory {
+    fn list(&self) -> MutexGuard<'_, Vec<NodeMemory>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The emit context of the next file.
+    pub(super) fn new_emit_context(&self) -> Rc<EmitContext> {
+        let memory = self.list().pop().unwrap_or_default();
+        new_emit_context_with_memory(memory)
+    }
+
+    /// Frees the nodes of `context`, whose outputs are written.
+    pub(super) fn end_emit_context(&self, context: &EmitContext) {
+        let memory = context.factory().memory();
+        let mut memory = memory.expect("a context that owns its nodes").take();
+        memory.clear();
+        self.list().push(memory);
     }
 }
 
@@ -112,22 +146,17 @@ pub struct SourceMapEmitResult {
 }
 
 // Go: compiler/program.go:1903 Program.Emit
-// PORT: Go queues one emit per file on a work group and takes a writer from
-// a pool. Each file's emit runs on the thread of its checker (the emit
-// resolver reaches that checker there), and the results combine in file
-// order. Each emit makes its own text writer. When the emit pool is on
-// (`program::emit_pool_enabled`), the JS part of a file whose transforms
-// make no checker call runs on the pool instead, and the prints of the
-// parts that run on a checker go to its twin (`start_emit_files_with_pool`).
-// Go `ctx.Err()` checks are not ported: the port has no context here.
+// PORT: Go queues one emit per file on a work group and locks the checker of
+// the file only for each resolver call. Here the transforms of a file run on
+// the thread of its checker, and the prints on the emit pool when it is on
+// (`start_emit_files_with_pool`). The results combine in file order. Go
+// `ctx.Err()` checks are not ported: the port has no context here.
 pub fn emit(options: EmitOptions) -> EmitResult {
     emit_with(options, |emit_file| emit_file())
 }
 
-/// `emit` with `wrap` around each file's emit, on the file's checker
-/// thread. `goport` uses it to guard each file on its own. When a file's
-/// emit is split, `wrap` is around each part: a panic in one part does not
-/// stop the other.
+/// `emit` with `wrap` around each file's emit. `goport` uses it to guard
+/// each file on its own.
 pub fn emit_with(
     options: EmitOptions,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
@@ -168,7 +197,7 @@ fn emit_results_with(
     match pooled {
         Some(results) => results,
         None => run_emit_jobs(source_files, move |source_file| {
-            wrap(&|| emit_source_file(source_file, &target))
+            wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, &target))
         }),
     }
 }
@@ -225,28 +254,7 @@ pub fn start_emit_batch(targets: Vec<EmitOptions>) -> PendingEmitBatch {
     start_emit_batch_with(targets, |emit_file| emit_file())
 }
 
-/// `emit_with` for many targets at once, one result per target in input
-/// order. Each result is the same as `emit_with` of that target alone.
-///
-/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
-/// inside a work group, so the files emit in parallel. `emit_files_incremental`
-/// builds one `EmitOptions` per pending file (one target file each, from
-/// `get_emit_options`) and calls this once instead of `emit` per file.
-/// Each checker thread runs its files in `targets` order, also with
-/// `--singleThreaded`.
-///
-/// Each target must name one source file, and no file can be in the batch
-/// twice. With `noEmitOnError` each target runs through `emit_with`, one at
-/// a time, because the diagnostics check must come first. With `noEmit`
-/// each target also runs through `emit_with` (#4407).
-pub fn emit_batch_with(
-    targets: Vec<EmitOptions>,
-    wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
-) -> Vec<EmitResult> {
-    start_emit_batch_with(targets, wrap).wait()
-}
-
-/// An `emit_batch_with` whose jobs are sent and not waited for yet
+/// An emit of many targets whose jobs are sent and not waited for yet
 /// (`start_emit_batch_with`).
 pub struct PendingEmitBatch(PendingBatch);
 
@@ -269,7 +277,7 @@ enum PendingFiles {
 
 impl PendingEmitBatch {
     /// Waits for every job and returns one result per target, in target
-    /// order: the result of `emit_batch_with`.
+    /// order.
     #[must_use]
     pub fn wait(self) -> Vec<EmitResult> {
         let (has_file, files) = match self.0 {
@@ -296,12 +304,20 @@ impl PendingEmitBatch {
     }
 }
 
-/// The first half of `emit_batch_with`: sends the jobs of every target to
+/// `emit_with` for many targets at once: sends the jobs of every target to
 /// the emit pool and the checker threads, and returns without waiting.
-/// Each checker thread runs them after the jobs sent to it before (the
-/// early emit: `execute::incremental::Program::start_emit`).
-/// With `noEmitOnError` or `noEmit` it emits every target before it
-/// returns.
+/// Each result is the same as `emit_with` of that target alone.
+///
+/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
+/// inside a work group, so the files emit in parallel. The port builds one
+/// `EmitOptions` per pending file and calls this once. Each checker thread
+/// runs its files in `targets` order, also with `--singleThreaded`, after the
+/// jobs sent to it before (the early emit:
+/// `execute::incremental::Program::start_emit`).
+///
+/// Each target must name one source file, and no file can be in the batch
+/// twice. With `noEmitOnError` or `noEmit` (#4407) each target runs through
+/// `emit_with`, one at a time, before this returns.
 pub fn start_emit_batch_with(
     targets: Vec<EmitOptions>,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
@@ -323,13 +339,17 @@ pub fn start_emit_batch_with(
     let mut files = Vec::new();
     let mut has_file = Vec::with_capacity(targets.len());
     let mut file_targets: FxHashMap<Node, EmitterOptions> = FxHashMap::default();
+    let spare_memory = SpareMemory::default();
     for target in targets {
         let target_files = target.target_source_files.as_deref();
         debug_assert!(
             target_files.is_some_and(|files| files.len() == 1),
             "emit_batch target without one file"
         );
-        let emitter_options = EmitterOptions::of(&target);
+        let emitter_options = EmitterOptions {
+            spare_memory: spare_memory.clone(),
+            ..EmitterOptions::of(&target)
+        };
         let file = get_source_files_to_emit(
             target_files,
             emitter_options.force_dts_emit(),
@@ -368,7 +388,7 @@ pub fn start_emit_batch_with(
                     // One Go `Program.Emit` trace event per target, on the emit thread.
                     let _trace = trace_emit();
                     let target = &file_targets[&source_file];
-                    wrap(&|| emit_source_file(source_file, target))
+                    wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, target))
                 },
             ))
         }
@@ -468,8 +488,8 @@ pub fn check_cannot_see_outputs() -> bool {
     let files = source_files();
     if !output_dirs.is_empty()
         && files.iter().any(|&file| {
-            let path = Path(source_file_info(file).path().clone());
-            output_dirs.iter().any(|dir| dir.contains_path(&path))
+            let info = source_file_info(file);
+            output_dirs.iter().any(|dir| dir.contains_path(info.path()))
         })
     {
         return false;
@@ -485,13 +505,13 @@ pub fn check_cannot_see_outputs() -> bool {
         }
         let info = source_file_info(file);
         let synthetic = [
-            get_import_helpers_import_specifier(&info.path()),
-            get_jsx_runtime_import_specifier(&info.path()).1,
+            get_import_helpers_import_specifier(info.path()),
+            get_jsx_runtime_import_specifier(info.path()).1,
         ];
         info.imports
             .iter()
-            .chain(&info.module_augmentations)
-            .chain(synthetic.iter().filter(|name| name.is_some()))
+            .chain(info.module_augmentations)
+            .chain(synthetic.into_iter().filter(|name| name.is_some()))
             .any(|name| {
                 let name = name.text();
                 path_is_relative(name) && !has_extension(name)
@@ -553,26 +573,27 @@ fn wait_emit_jobs<R>(wait: impl FnOnce() -> R) -> R {
     }
 }
 
-/// The `wrap` of `emit_with` and `emit_batch_with`.
+/// The `wrap` of `emit_with` and `start_emit_batch_with`.
 type Wrap = fn(&dyn Fn() -> EmitResult) -> EmitResult;
 
 /// Where one file's emit runs when the emit pool is on (`file_emit`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FileEmit {
-    /// All of it on the file's checker thread, as with the pool off.
+    /// The transforms on the file's checker thread, then the prints on the
+    /// pool.
     OnChecker,
-    /// The JS part on the emit pool, the d.ts part on the checker thread.
+    /// The JS part on the pool. The transforms of the d.ts part on the
+    /// checker thread, then its print on the pool.
     Split,
-    /// All of it on the emit pool: it has a JS part and no d.ts part.
+    /// All of it on the pool: it has a JS part and no d.ts part.
     OnPool,
 }
 
 /// PORT: not in Go. Where the emit of `source_file` with `target` runs.
 /// A JS part goes to the emit pool when its transforms make no checker call
-/// (`js_emit_needs_checker`). The d.ts part always needs the checker.
-/// A forced emit (#4699, the API) runs on the checker thread, so a split
-/// emit never has `force_emit` and its parts get the paths of the whole
-/// emit.
+/// (`js_emit_needs_checker`). The d.ts transforms always need the checker.
+/// A split emit never has `force_emit` (#4699, the API), so its parts get
+/// the paths of the whole emit.
 fn file_emit(source_file: Node, target: &EmitterOptions) -> FileEmit {
     if target.force_emit {
         return FileEmit::OnChecker;
@@ -601,52 +622,32 @@ fn file_emit(source_file: Node, target: &EmitterOptions) -> FileEmit {
     }
 }
 
-/// The part of one file's emit that runs on its checker thread when the
-/// emit pool is on (`start_emit_files_with_pool`).
-struct CheckerPart {
-    target: EmitterOptions,
-    /// The JS part on the emit pool when the file's emit is split; this is
-    /// then the d.ts part.
-    js_part: Option<PoolJs>,
-}
-
-/// The JS part of a split file on the emit pool, as its d.ts part sees it.
-struct PoolJs {
+/// The JS part of a split file, as its d.ts part sees it.
+struct JsPart {
     job: EmitPoolJob<EmitResult>,
-    /// ts#64649: what the JS transforms wrote on parse-tree nodes
-    /// (`emit_source_file_on_pool`). The pool job sends it after its
-    /// transforms, or drops the sender when it ran none (skipped, blocked) or
-    /// panicked.
+    /// ts#64649: what the JS transforms wrote on parse-tree nodes. Nothing
+    /// comes when they do not run (skipped, blocked) or panic.
     emit_nodes: Receiver<ParseEmitNodes>,
 }
 
-impl PoolJs {
-    /// Waits until the JS transforms ended, and returns what they wrote on
-    /// parse-tree nodes, or None when they did not run.
-    fn js_emit_nodes(&self) -> Option<ParseEmitNodes> {
-        self.emit_nodes.recv().ok()
-    }
-}
-
-/// PORT: not in Go. Starts `emit_with` and `emit_batch_with` of `files`
-/// (each with its `target`: `emit_only`, `force_emit` and `write_file`) with the emit
-/// pool, and returns without waiting. None, before any work, when the pool
-/// is off (`emit_pool_enabled`), or when it would get no file and the
-/// twins are off (`dts_twin_mode`): the caller then runs every file on its
-/// checker thread as before.
+/// PORT: not in Go. Starts `emit_with` and `start_emit_batch_with` of `files`
+/// (each with its `target`) with the emit pool, and returns without waiting.
+/// None, before any work, when the pool is off (`emit_pool_enabled`) or
+/// brings nothing: the caller then runs every file on its checker thread.
 ///
-/// First the JS part of each file that `file_emit` moves goes to the emit
-/// pool, in file order. Then the rest goes to the checker threads exactly
-/// as with the pool off: each checker thread gets its files in file order,
-/// with the whole emit or the d.ts part, so each checker gets the same
-/// checker calls in the same order. The JS part makes no checker call.
-/// A d.ts part waits for the JS transforms of its file before its own
-/// transforms (ts#64649, `PoolJs::js_emit_nodes`), and for its JS part
-/// before it writes (`Emitter::js_part`), so the outputs of a file are
-/// written in Go's order. The pool jobs never wait for a checker, and they
-/// are sent first, so the wait always ends. With the twins on, a checker
-/// thread runs only the transforms of its parts, and its twin prints and
-/// writes them (`emit_declaration_part`, `emit_on_twin`).
+/// Each checker thread gets its files in file order and runs the transforms
+/// of a file, JS first, so each checker gets the same calls in the same order
+/// with and without the pool. Then a pool job prints and writes the outputs
+/// in Go's order (`FilePrint`).
+///
+/// It always ends: a JS part waits for nothing, and it runs when another job
+/// waits for it. The d.ts transforms of a split file wait for its JS
+/// transforms, and the d.ts print for the JS part.
+///
+/// One case is different from Go: a panic in the JS print comes after the
+/// checker calls of the d.ts transforms. They can add to the caches of the
+/// checker and make types. The writes and the result are the same.
+#[cfg(not(target_family = "wasm"))]
 fn start_emit_files_with_pool(
     files: &[Node],
     target: impl Fn(Node) -> EmitterOptions,
@@ -655,875 +656,234 @@ fn start_emit_files_with_pool(
     if files.is_empty() || !emit_pool_enabled() {
         return None;
     }
-    // The rule reads the binder data. Sending a job binds too, but the rule
-    // runs first.
+    // `file_emit` reads the binder data.
     bind_all();
-    let ways: Vec<FileEmit> = files
-        .iter()
-        .map(|&file| file_emit(file, &target(file)))
-        .collect();
-    let twin_mode = dts_twin_mode();
-    if twin_mode == DtsTwinMode::Off && ways.iter().all(|&way| way == FileEmit::OnChecker) {
+    if let &[file] = files
+        && file_emit(file, &target(file)) == FileEmit::OnChecker
+    {
         return None;
     }
 
-    let mut pool_jobs = Vec::new();
-    let mut js_emit_nodes = Vec::new();
-    for (&file, &way) in files.iter().zip(&ways) {
-        if way == FileEmit::OnChecker {
-            continue;
-        }
-        let mut target = target(file);
-        let sender = (way == FileEmit::Split).then(|| {
-            target.emit_only = EmitOnly::Js;
-            let (sender, receiver) = sync_channel(1);
-            js_emit_nodes.push(receiver);
-            sender
-        });
-        pool_jobs.push(move || wrap(&|| emit_source_file_on_pool(file, &target, sender.as_ref())));
-    }
-    let mut pool_jobs = send_emit_pool_jobs(pool_jobs).into_iter();
-    let mut js_emit_nodes = js_emit_nodes.into_iter();
-
+    let pool = emit_pool_sender(files.len());
+    let mut jobs = Vec::with_capacity(files.len());
     let mut checker_files = Vec::new();
     let mut checker_parts = FxHashMap::default();
-    let mut on_pool = Vec::new();
-    for (index, (&file, &way)) in files.iter().zip(&ways).enumerate() {
-        if way == FileEmit::OnPool {
-            on_pool.push((index, pool_jobs.next().expect("a pool job per pool file")));
-            continue;
+    for &file in files {
+        let mut target = target(file);
+        let mut js_part = None;
+        match file_emit(file, &target) {
+            FileEmit::OnPool => {
+                jobs.push(Some(pool.send(move || {
+                    count_emit(|counts| counts.transforms += 1);
+                    wrap(&|| emit_source_file(&new_emit_host_without_checker(), file, &target))
+                })));
+                continue;
+            }
+            FileEmit::Split => {
+                target.emit_only = EmitOnly::Js;
+                let js_target = target.clone();
+                target.emit_only = EmitOnly::Dts;
+                let (sender, emit_nodes) = sync_channel(1);
+                let job = pool.send(move || {
+                    count_emit(|counts| counts.transforms += 1);
+                    let emitter = Emitter::new(file, &js_target);
+                    emitter.emit(&new_emit_host_without_checker(), |emit_context| {
+                        let _ = sender.send(emit_context.export_parse_emit_nodes());
+                    })
+                });
+                js_part = Some(JsPart { job, emit_nodes });
+            }
+            FileEmit::OnChecker => {}
         }
-        let js_part = (way == FileEmit::Split).then(|| PoolJs {
-            job: pool_jobs.next().expect("a pool job per split file"),
-            emit_nodes: js_emit_nodes
-                .next()
-                .expect("a JS emit node channel per split file"),
-        });
+        jobs.push(None);
         checker_files.push(file);
-        checker_parts.insert(
-            file,
-            CheckerPart {
-                target: target(file),
-                js_part,
-            },
-        );
+        checker_parts.insert(file, (target, js_part));
     }
 
     // The closure gets only the file, so it takes the file's part here.
     let checker_parts = Mutex::new(checker_parts);
-    let checker = catch_unwind(AssertUnwindSafe(|| {
-        send_on_checker_threads_for_files(&checker_files, move |source_file| {
-            let part = checker_parts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&source_file)
-                .expect("one checker part per file");
-            match part.js_part {
-                Some(js_part) => emit_declaration_part(source_file, part.target, js_part, wrap),
-                None if twin_mode != DtsTwinMode::Off && twin_can_print(&part.target) => {
-                    emit_on_twin(source_file, &part.target, wrap, twin_mode)
-                }
-                None => CheckerOutput::Done(wrap(&|| emit_source_file(source_file, &part.target))),
-            }
-        })
-    }));
-    Some(PendingPoolEmit {
-        file_count: files.len(),
-        checker,
-        on_pool,
-    })
+    let checker = send_on_checker_threads_for_files(&checker_files, move |file| {
+        let (target, js_part) = checker_parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&file)
+            .expect("one checker part per file");
+        let print = Cell::new(Some(transform_file(file, &target, js_part)));
+        // First, so that the trees that wait take little memory.
+        pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))
+    });
+    Some(PendingPoolEmit { jobs, checker })
 }
 
-/// What the job of one file on its checker thread returns when the emit
-/// pool is on.
-enum CheckerOutput {
-    /// The file's emit result.
-    Done(EmitResult),
-    /// The twin of the checker prints the file's parts and merges them
-    /// (`emit_declaration_part`, `emit_on_twin`).
-    Twin(EmitPoolJob<EmitResult>),
+/// wasm has one thread, so no emit pool.
+#[cfg(target_family = "wasm")]
+fn start_emit_files_with_pool(
+    _: &[Node],
+    _: impl Fn(Node) -> EmitterOptions,
+    _: Wrap,
+) -> Option<PendingPoolEmit> {
+    None
 }
 
 /// The jobs that `start_emit_files_with_pool` sent.
 struct PendingPoolEmit {
-    file_count: usize,
-    /// The checker thread jobs, or the payload of a panic while they were
-    /// sent.
-    checker: std::thread::Result<PendingCheckerJobs<CheckerOutput>>,
-    /// The files whose whole emit runs on the pool, by file position.
-    on_pool: Vec<(usize, EmitPoolJob<EmitResult>)>,
+    /// The job of each file. `None`: its checker thread makes the job.
+    jobs: Vec<Option<EmitPoolJob<EmitResult>>>,
+    checker: PendingCheckerJobs<EmitPoolJob<EmitResult>>,
 }
 
 impl PendingPoolEmit {
     /// Waits for every job and returns one result per file, in file order.
-    /// Every pool and twin job ends before a panic goes on
-    /// (`wait_emit_jobs`).
+    /// Every job ends before a panic goes on (`wait_emit_jobs`).
     fn wait(self) -> Vec<EmitResult> {
-        wait_emit_jobs(|| self.wait_here())
-    }
-
-    /// `wait` without `wait_emit_jobs`.
-    fn wait_here(self) -> Vec<EmitResult> {
-        let checker_results = self.checker.map(|jobs| {
-            jobs.wait_all()
+        wait_emit_jobs(|| {
+            let mut checker_jobs = self.checker.wait().into_iter();
+            let results: Vec<_> = self
+                .jobs
                 .into_iter()
-                .map(|output| match output? {
-                    CheckerOutput::Done(result) => Ok(result),
-                    CheckerOutput::Twin(job) => job.join(),
+                .map(|job| {
+                    job.unwrap_or_else(|| checker_jobs.next().expect("a job per checker file"))
+                        .join()
                 })
-                .collect::<Vec<_>>()
-        });
-        let on_pool: Vec<(usize, std::thread::Result<EmitResult>)> = self
-            .on_pool
-            .into_iter()
-            .map(|(index, job)| (index, job.join()))
-            .collect();
-        // The first panic of a checker file, in file order, goes on first.
-        let mut checker_results = checker_results
-            .unwrap_or_else(|payload| resume_unwind(payload))
-            .into_iter()
-            .map(|result| result.unwrap_or_else(|payload| resume_unwind(payload)))
-            .collect::<Vec<_>>()
-            .into_iter();
-        let mut on_pool = on_pool.into_iter().peekable();
-        (0..self.file_count)
-            .map(
-                |index| match on_pool.next_if(|(pool_index, _)| *pool_index == index) {
-                    Some((_, result)) => result.unwrap_or_else(|payload| resume_unwind(payload)),
-                    None => checker_results.next().expect("one result per checker file"),
-                },
-            )
-            .collect()
-    }
-}
-
-/// The JS part of a file's emit when the d.ts part runs in another emitter
-/// (`Emitter::js_part`): a job on the emit pool, or the result of the JS
-/// print that ran before it on the twin (`TwinFile::run`).
-pub struct PoolJsPart {
-    job: Option<EmitPoolJob<EmitResult>>,
-    result: Option<std::thread::Result<EmitResult>>,
-}
-
-impl PoolJsPart {
-    /// Waits for the JS part to end. Only the first call waits.
-    pub fn wait(&mut self) {
-        if let Some(job) = self.job.take() {
-            self.result = Some(job.join());
-        }
-    }
-
-    /// The diagnostics of the JS part, after `wait`. None when it panicked.
-    #[must_use]
-    pub fn diagnostics(&self) -> &[Diagnostic] {
-        match &self.result {
-            Some(Ok(result)) => &result.diagnostics,
-            _ => &[],
-        }
-    }
-
-    /// Waits, then takes the result, or the payload of the JS part's panic.
-    fn take_result(&mut self) -> std::thread::Result<EmitResult> {
-        self.wait();
-        self.result.take().expect("the JS part is taken once")
-    }
-}
-
-/// The d.ts part of a split file's emit, on its checker thread, merged with
-/// the JS part `js_part` from the emit pool. `wrap` is around the d.ts part
-/// only (the pool job wraps the JS part). Both parts end before a panic of
-/// either goes on. With d.ts twins on (`dts_twin_mode`), the checker runs
-/// the declaration transforms and its twin the print and the merge.
-fn emit_declaration_part(
-    source_file: Node,
-    target: EmitterOptions,
-    js_part: PoolJs,
-    wrap: Wrap,
-) -> CheckerOutput {
-    let target = EmitterOptions {
-        emit_only: EmitOnly::Dts,
-        ..target
-    };
-    let mode = dts_twin_mode();
-    if mode == DtsTwinMode::Off {
-        return CheckerOutput::Done(emit_declaration_part_here(
-            source_file,
-            &target,
-            js_part,
-            wrap,
-        ));
-    }
-
-    let twin_print: RefCell<Option<TwinPrint>> = RefCell::new(None);
-    let dts = catch_unwind(AssertUnwindSafe(|| {
-        wrap(&|| {
-            let mut emitter = new_emitter(new_emit_host(source_file), source_file, &target, None);
-            match emitter.transform_declaration_part(js_part.js_emit_nodes()) {
-                Some(print) => {
-                    *twin_print.borrow_mut() = Some(TwinPrint::declaration(
-                        emitter,
-                        print,
-                        mode == DtsTwinMode::Check,
-                    ));
-                    EmitResult::default()
-                }
-                None => {
-                    emitter.writer = None;
-                    emitter.emit_result
-                }
-            }
-        })
-    }));
-    let js_part = js_part.job;
-    match (dts, twin_print.into_inner()) {
-        (Ok(_), Some(twin_print)) => {
-            CheckerOutput::Twin(send_dts_twin_job(move || twin_print.run(js_part, wrap)))
-        }
-        // Nothing to print, or a panic: the part ends here.
-        (dts, _) => {
-            let js = PoolJsPart {
-                job: Some(js_part),
-                result: None,
-            }
-            .take_result();
-            let dts = dts.unwrap_or_else(|payload| resume_unwind(payload));
-            let js = js.unwrap_or_else(|payload| resume_unwind(payload));
-            CheckerOutput::Done(merge_emit_parts(js, dts))
-        }
-    }
-}
-
-/// PORT: not in Go (perf). True when the twin of a checker can print the
-/// parts of a file's emit with `target` (`emit_on_twin`). A forced emit
-/// (#4699, the API) and a builder signature emit stay on the checker
-/// thread.
-fn twin_can_print(target: &EmitterOptions) -> bool {
-    !target.force_emit
-        && matches!(
-            target.emit_only,
-            EmitOnly::All | EmitOnly::Js | EmitOnly::Dts
-        )
-}
-
-/// PORT: not in Go (perf). The whole emit of a file on its checker thread
-/// (`FileEmit::OnChecker`), with the twins on (`mode` is not `Off`). The
-/// checker runs the JS transforms, then the declaration transforms, as
-/// before, and its twin prints and writes the JS part, then the d.ts part
-/// (`TwinFile::run`), so the outputs of the file are written in Go's order
-/// (map, JS, declaration map, d.ts). The prints make no checker call, so
-/// each checker gets the same calls in the same order.
-///
-/// The file emits as two parts, a JS part (`emit_only` is `Js`) and a d.ts
-/// part (`Dts`), as a split file does (`emit_declaration_part`), and the
-/// d.ts part's writes get the diagnostics of the JS part too. `wrap` is
-/// around the transforms on the checker and around the prints on the twin:
-/// a panic in either gives the file `wrap`'s result, as the emit of the
-/// whole file on the checker does.
-///
-/// A panic in the declaration transforms goes on in the twin's `wrap`
-/// after the twin printed and wrote the JS part, so the file's map and JS
-/// are written, as in Go (`emitJSFile` writes before `emitDeclarationFile`
-/// starts) and on the checker with the twins off.
-///
-/// One case is different from Go and from the twins off: a panic in the
-/// JS print on the twin. In Go, that panic stops the file's emit before its
-/// declaration transforms start. Here the checker ran them before the twin
-/// printed. So the checker made their checker calls: they can add to its
-/// caches and make types, and later files on that checker see these. A
-/// panic or an unported hit in these transforms also shows: the panic hook
-/// prints it and the unported counts get it. The writes are the same: the
-/// file has no d.ts output, and its JS outputs are what the JS print wrote
-/// before its panic. To keep Go's calls in this case, the checker must wait
-/// for each JS print before the declaration transforms. That takes away
-/// what the twin gains. With `DtsTwinMode::Check` the checker also prints
-/// the JS part before the declaration transforms, so a panic in that print
-/// comes first, as with the twins off.
-fn emit_on_twin(
-    source_file: Node,
-    target: &EmitterOptions,
-    wrap: Wrap,
-    mode: DtsTwinMode,
-) -> CheckerOutput {
-    let check = mode == DtsTwinMode::Check;
-    let twin_file: RefCell<Option<TwinFile>> = RefCell::new(None);
-    let here = wrap(&|| {
-        let host = new_emit_host(source_file);
-        let part_target = |emit_only| EmitterOptions {
-            emit_only,
-            ..target.clone()
-        };
-        // ts#64649: what the JS transforms wrote on parse-tree nodes, for
-        // the d.ts part (`Emitter::transform_declaration_part`).
-        let mut js_emit_nodes = None;
-        let js = matches!(target.emit_only, EmitOnly::All | EmitOnly::Js).then(|| {
-            let mut emitter =
-                new_emitter(host.clone(), source_file, &part_target(EmitOnly::Js), None);
-            match emitter.transform_js_part() {
-                Some(print) => {
-                    js_emit_nodes = Some(print.emit_context.export_parse_emit_nodes());
-                    TwinPart::Print(TwinPrint::js(emitter, print, check))
-                }
-                None => TwinPart::Done(emitter.emit_result),
-            }
-        });
-        let dts = matches!(target.emit_only, EmitOnly::All | EmitOnly::Dts).then(|| {
-            catch_unwind(AssertUnwindSafe(|| {
-                let mut emitter =
-                    new_emitter(host.clone(), source_file, &part_target(EmitOnly::Dts), None);
-                match emitter.transform_declaration_part(js_emit_nodes) {
-                    Some(print) => TwinPart::Print(TwinPrint::declaration(emitter, print, check)),
-                    None => TwinPart::Done(emitter.emit_result),
-                }
-            }))
-            .unwrap_or_else(TwinPart::Panicked)
-        });
-        let file = TwinFile {
-            js: js.unwrap_or_default(),
-            dts: dts.unwrap_or_default(),
-        };
-        match file.done() {
-            Ok(result) => result,
-            Err(file) => {
-                *twin_file.borrow_mut() = Some(file);
-                EmitResult::default()
-            }
-        }
-    });
-    match twin_file.into_inner() {
-        Some(file) => CheckerOutput::Twin(send_dts_twin_job(move || {
-            let file = RefCell::new(Some(file));
-            wrap(&|| {
-                file.borrow_mut()
-                    .take()
-                    .expect("a twin file runs once")
-                    .run()
-            })
-        })),
-        None => CheckerOutput::Done(here),
-    }
-}
-
-/// One part of a file's emit in `emit_on_twin`.
-enum TwinPart {
-    /// The part ended on the checker thread (no print), with this result.
-    Done(EmitResult),
-    /// The twin prints the part.
-    Print(TwinPrint),
-    /// The transforms of the d.ts part panicked on the checker thread with
-    /// this payload. The panic goes on after the JS part is printed.
-    Panicked(Box<dyn std::any::Any + Send>),
-}
-
-impl Default for TwinPart {
-    /// A part that the target does not emit.
-    fn default() -> Self {
-        TwinPart::Done(EmitResult::default())
-    }
-}
-
-/// The two parts of a file's emit that `emit_on_twin` sends to the twin.
-struct TwinFile {
-    js: TwinPart,
-    dts: TwinPart,
-}
-
-impl TwinFile {
-    /// The merged result when no part has a print, else the file. When the
-    /// JS part has no print and the d.ts transforms panicked, the panic goes
-    /// on here.
-    fn done(self) -> Result<EmitResult, TwinFile> {
-        match self {
-            TwinFile {
-                js: TwinPart::Done(js),
-                dts: TwinPart::Done(dts),
-            } => Ok(merge_emit_parts(js, dts)),
-            TwinFile {
-                js: TwinPart::Done(_),
-                dts: TwinPart::Panicked(payload),
-            } => resume_unwind(payload),
-            file => Err(file),
-        }
-    }
-
-    /// On the twin: prints and writes the JS part, then the d.ts part, and
-    /// returns their merged result. A panic of the d.ts transforms goes on
-    /// after the JS part is written.
-    fn run(self) -> EmitResult {
-        let js = match self.js {
-            TwinPart::Done(result) => result,
-            TwinPart::Print(print) => print.print(None),
-            TwinPart::Panicked(payload) => resume_unwind(payload),
-        };
-        let js_part = Rc::new(RefCell::new(PoolJsPart {
-            job: None,
-            result: Some(Ok(js)),
-        }));
-        let dts = match self.dts {
-            TwinPart::Done(result) => result,
-            TwinPart::Print(print) => print.print(Some(js_part.clone())),
-            TwinPart::Panicked(payload) => resume_unwind(payload),
-        };
-        let js = js_part
-            .borrow_mut()
-            .take_result()
-            .unwrap_or_else(|payload| resume_unwind(payload));
-        merge_emit_parts(js, dts)
-    }
-}
-
-/// `emit_declaration_part` with the whole d.ts part on the checker thread.
-fn emit_declaration_part_here(
-    source_file: Node,
-    target: &EmitterOptions,
-    js_part: PoolJs,
-    wrap: Wrap,
-) -> EmitResult {
-    let PoolJs { job, emit_nodes } = js_part;
-    let js_part = Rc::new(RefCell::new(PoolJsPart {
-        job: Some(job),
-        result: None,
-    }));
-    let dts = catch_unwind(AssertUnwindSafe(|| {
-        wrap(&|| {
-            let mut emitter = new_emitter(
-                new_emit_host(source_file),
-                source_file,
-                target,
-                Some(js_part.clone()),
-            );
-            // `PoolJs::js_emit_nodes`
-            if let Some(print) = emitter.transform_declaration_part(emit_nodes.recv().ok()) {
-                emitter.finish_declaration_part(print);
-            }
-            emitter.writer = None;
-            emitter.emit_result
-        })
-    }));
-    let js = js_part.borrow_mut().take_result();
-    let dts = dts.unwrap_or_else(|payload| resume_unwind(payload));
-    let js = js.unwrap_or_else(|payload| resume_unwind(payload));
-    merge_emit_parts(js, dts)
-}
-
-/// Where the parts whose transforms run on a checker thread print: the d.ts
-/// part of a split file, and the JS and d.ts parts of a file whose JS part
-/// needs the checker (`GOPORT_DTS_TWIN`, `GOPORT_DTS_TWIN_CHECK`,
-/// `set_dts_twin_mode`). The twins are on only with the emit pool
-/// (`program::emit_pool_enabled`: not with `--singleThreaded` or a trace).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DtsTwinMode {
-    /// On the checker thread, after its transforms.
-    Off,
-    /// On the twin of the checker (`program::send_dts_twin_job`).
-    On,
-    /// On the twin, and on the checker too: the twin panics when its text
-    /// differs from the checker's (tests and checks).
-    Check,
-}
-
-/// The mode that `set_dts_twin_mode` set: 0 for none, else the mode + 1.
-static DTS_TWIN_MODE_SET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Sets the d.ts twin mode of this process, or with `None` goes back to the
-/// environment (`dts_twin_mode`). Tests use it.
-pub fn set_dts_twin_mode(mode: Option<DtsTwinMode>) {
-    let value = match mode {
-        None => 0,
-        Some(DtsTwinMode::Off) => 1,
-        Some(DtsTwinMode::On) => 2,
-        Some(DtsTwinMode::Check) => 3,
-    };
-    DTS_TWIN_MODE_SET.store(value, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// PORT: not in Go (perf). The d.ts twin mode: `set_dts_twin_mode`, else
-/// `Off` when `GOPORT_DTS_TWIN=0`, `Check` when `GOPORT_DTS_TWIN_CHECK=1`,
-/// else `On`. The environment is read once.
-pub fn dts_twin_mode() -> DtsTwinMode {
-    static ENV: OnceLock<DtsTwinMode> = OnceLock::new();
-    match DTS_TWIN_MODE_SET.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => DtsTwinMode::Off,
-        2 => DtsTwinMode::On,
-        3 => DtsTwinMode::Check,
-        _ => *ENV.get_or_init(|| {
-            if std::env::var("GOPORT_DTS_TWIN").as_deref() == Ok("0") {
-                DtsTwinMode::Off
-            } else if std::env::var("GOPORT_DTS_TWIN_CHECK").as_deref() == Ok("1") {
-                DtsTwinMode::Check
-            } else {
-                DtsTwinMode::On
-            }
-        }),
-    }
-}
-
-/// The JS or d.ts print of a file part that its checker thread hands to its
-/// twin (`emit_declaration_part`, `emit_on_twin`): the emitter state after
-/// the transforms, the transformed tree with a copy of the synthetic nodes
-/// it reaches (`PrintPack`), and the side tables of its emit context.
-struct TwinPrint {
-    emit_only: EmitOnly,
-    emitter_diagnostics: DiagnosticsCollection,
-    paths: OutputPaths,
-    source_file: Node,
-    emit_result: EmitResult,
-    force_emit: bool,
-    write_file: Option<WriteFile>,
-    /// The transformed SourceFile.
-    root: Node,
-    tree: TwinTree,
-    tables: PrintTables,
-    pack: PrintPack,
-    /// `DtsTwinMode::Check`: the writes of the print on the checker, in
-    /// order (file name and text).
-    expected: Option<Vec<(String, String)>>,
-}
-
-/// The kind of tree that a `TwinPrint` prints.
-enum TwinTree {
-    /// A JS file (`JsPrint`).
-    Js,
-    /// A d.ts file (`DeclarationPrint`).
-    Declaration {
-        /// `DeclarationPrint::content_mapped_source`: a parsed SourceFile,
-        /// which every thread reads.
-        content_mapped_source: Node,
-        emit_declaration_map: bool,
-    },
-}
-
-/// The JS prints sent to twins in this process (`js_twin_print_count`).
-static JS_TWIN_PRINTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// The number of JS prints sent to twins in this process so far. Tests use
-/// it to see that the twins printed JS files.
-pub fn js_twin_print_count() -> usize {
-    JS_TWIN_PRINTS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-impl TwinPrint {
-    /// The print of `emitter` after `transform_js_part` returned `print`.
-    /// With `check`, it prints on this thread too and keeps the writes,
-    /// without writing.
-    fn js(emitter: Emitter, print: JsPrint, check: bool) -> Self {
-        let root = print.source_file;
-        let (tables, pack) = export_print(&print.emit_context, &[root], check);
-        let expected =
-            check.then(|| record_print(&emitter, |recorder| recorder.finish_js_part(print)));
-        JS_TWIN_PRINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self::from_parts(emitter, root, TwinTree::Js, tables, pack, expected)
-    }
-
-    /// The print of `emitter` after `transform_declaration_part` returned
-    /// `print`. With `check`, it prints on this thread too and keeps the
-    /// writes, without writing.
-    fn declaration(emitter: Emitter, print: DeclarationPrint, check: bool) -> Self {
-        let root = print.source_file;
-        let tree = TwinTree::Declaration {
-            content_mapped_source: print.content_mapped_source,
-            emit_declaration_map: print.emit_declaration_map,
-        };
-        // The walk skips a parsed `content_mapped_source`.
-        let (tables, pack) = export_print(
-            &print.emit_context,
-            &[root, print.content_mapped_source],
-            check,
-        );
-        let expected = check
-            .then(|| record_print(&emitter, |recorder| recorder.finish_declaration_part(print)));
-        Self::from_parts(emitter, root, tree, tables, pack, expected)
-    }
-
-    fn from_parts(
-        emitter: Emitter,
-        root: Node,
-        tree: TwinTree,
-        tables: PrintTables,
-        pack: PrintPack,
-        expected: Option<Vec<(String, String)>>,
-    ) -> Self {
-        let Emitter {
-            emit_only,
-            emitter_diagnostics,
-            paths,
-            source_file,
-            emit_result,
-            force_emit,
-            write_file,
-            ..
-        } = emitter;
-        TwinPrint {
-            emit_only,
-            emitter_diagnostics,
-            paths,
-            source_file,
-            emit_result,
-            force_emit,
-            write_file,
-            root,
-            tree,
-            tables,
-            pack,
-            expected,
-        }
-    }
-
-    /// On the d.ts twin: prints and writes the d.ts part of a split file,
-    /// waits for the JS part `js_part` on the emit pool, and returns their
-    /// merged result, as `emit_declaration_part_here` does on the checker
-    /// thread.
-    fn run(self, js_part: EmitPoolJob<EmitResult>, wrap: Wrap) -> EmitResult {
-        let js_part = Rc::new(RefCell::new(PoolJsPart {
-            job: Some(js_part),
-            result: None,
-        }));
-        let print = RefCell::new(Some(self));
-        let dts = catch_unwind(AssertUnwindSafe(|| {
-            wrap(&|| {
-                print
-                    .borrow_mut()
-                    .take()
-                    .expect("a d.ts print runs once")
-                    .print(Some(js_part.clone()))
-            })
-        }));
-        let js = js_part.borrow_mut().take_result();
-        let dts = dts.unwrap_or_else(|payload| resume_unwind(payload));
-        let js = js.unwrap_or_else(|payload| resume_unwind(payload));
-        merge_emit_parts(js, dts)
-    }
-
-    /// On the twin: the print and the writes of the part. A d.ts part gets
-    /// its file's JS part `js_part` (`Emitter::js_part`).
-    fn print(self, js_part: Option<Rc<RefCell<PoolJsPart>>>) -> EmitResult {
-        install_print_pack(self.pack);
-        let emit_context =
-            crate::printer::emit_context::EmitContext::from_print_tables(self.tables);
-        let expected = self
-            .expected
-            .map(|expected| Arc::new(Mutex::new(expected.into_iter())));
-        let write_file = match &expected {
-            None => self.write_file,
-            Some(expected) => Some(checked_write_file(self.write_file, Arc::clone(expected))),
-        };
-        let new_line = options().new_line.get_new_line_character();
-        let mut emitter = Emitter {
-            host: new_emit_host_without_checker(),
-            emit_only: self.emit_only,
-            emitter_diagnostics: self.emitter_diagnostics,
-            writer: Some(Rc::new(RefCell::new(new_text_writer(new_line, 0)))),
-            paths: self.paths,
-            source_file: self.source_file,
-            emit_result: self.emit_result,
-            force_emit: self.force_emit,
-            write_file,
-            js_part,
-        };
-        match self.tree {
-            TwinTree::Js => emitter.finish_js_part(JsPrint::new(self.root, emit_context)),
-            TwinTree::Declaration {
-                content_mapped_source,
-                emit_declaration_map,
-            } => emitter.finish_declaration_part(DeclarationPrint::new(
-                self.root,
-                content_mapped_source,
-                emit_declaration_map,
-                emit_context,
-            )),
-        }
-        emitter.writer = None;
-        // The twin keeps the nodes of one print at a time.
-        release_print_packs();
-        if let Some(expected) = expected {
-            let rest: Vec<String> = expected
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .by_ref()
-                .map(|(name, _)| name)
                 .collect();
-            assert!(
-                rest.is_empty(),
-                "twin check: the twin did not write {rest:?}"
-            );
-        }
-        emitter.emit_result
+            results
+                .into_iter()
+                .map(|result| result.unwrap_or_else(|payload| resume_unwind(payload)))
+                .collect()
+        })
     }
 }
 
-/// The side tables of `emit_context` after its transforms, and a copy of
-/// the synthetic nodes that `roots` and the tables reach (`PrintPack`).
-/// With `check` the tables are copied, so the checker can print too; else
-/// they move out.
-fn export_print(
-    emit_context: &EmitContext,
-    roots: &[Node],
-    check: bool,
-) -> (PrintTables, PrintPack) {
-    let tables = if check {
-        emit_context.clone_print_tables()
-    } else {
-        emit_context.take_print_tables()
-    };
-    let mut roots = roots.to_vec();
-    tables.for_each_value_node(|n| roots.push(n));
-    let pack = export_print_pack(&roots, |n, more| {
-        tables.for_each_emit_node_value(n, |n| more.push(n));
-    });
-    (tables, pack)
+/// A file after its transforms (`transform_file`). Any thread can print it.
+struct FilePrint {
+    emitter: Emitter,
+    /// In Go's order: JS first.
+    outputs: Vec<Transformed>,
+    tables: PrintTables,
 }
 
-/// `DtsTwinMode::Check` on the checker thread: runs `finish` (the rest of
-/// the part's emit) on an emitter like `emitter` on this thread, and
-/// returns its writes in order, without writing them.
-fn record_print(emitter: &Emitter, finish: impl FnOnce(&mut Emitter)) -> Vec<(String, String)> {
-    let writes: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
-    let sink = Arc::clone(&writes);
-    let record: WriteFile = Arc::new(move |name: &str, text: &str, _data: &mut WriteFileData| {
-        sink.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((name.to_string(), text.to_string()));
-        Ok(())
-    });
-    let target = EmitterOptions {
-        emit_only: emitter.emit_only,
-        force_emit: emitter.force_emit,
-        write_file: Some(record),
-    };
-    let mut recorder = new_emitter(emitter.host.clone(), emitter.source_file, &target, None);
-    finish(&mut recorder);
-    std::mem::take(&mut *writes.lock().unwrap_or_else(PoisonError::into_inner))
+/// What the transforms of one output of a file gave.
+enum Transformed {
+    Js(Node),
+    /// `Emitter::run_declaration_transformers`
+    Declarations(Node, Vec<Diagnostic>),
+    /// The transforms panicked. The panic goes on after the outputs before it
+    /// are written, as in Go.
+    Panicked(Box<dyn Any + Send>),
 }
 
-/// `DtsTwinMode::Check` on the d.ts twin: `write_file` (or the emit host
-/// write when it is None) after a check that each write is the next one in
-/// `expected`, the writes of the same print on the checker thread. It
-/// panics at the first difference.
-fn checked_write_file(
-    write_file: Option<WriteFile>,
-    expected: Arc<Mutex<std::vec::IntoIter<(String, String)>>>,
-) -> WriteFile {
-    Arc::new(move |name: &str, text: &str, data: &mut WriteFileData| {
-        let next = expected
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .next();
-        match next {
-            Some((expected_name, expected_text))
-                if expected_name == name && expected_text == text => {}
-            Some((expected_name, expected_text)) => {
-                let at = expected_text
-                    .bytes()
-                    .zip(text.bytes())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(expected_text.len().min(text.len()));
-                panic!(
-                    "twin check: the twin wrote {name} ({} bytes), the checker {expected_name} ({} bytes); they differ at byte {at}",
-                    text.len(),
-                    expected_text.len()
-                );
-            }
-            None => panic!("twin check: the checker did not write {name}"),
-        }
-        match &write_file {
-            Some(write_file) => write_file(name, text, data),
-            None => crate::printer::EmitHost::write_file(
-                new_emit_host_without_checker().as_ref(),
-                name,
-                text,
-            ),
-        }
-    })
-}
-
-/// Go `emitter.emit` of one file from its two parts, JS first, as Go runs
-/// them. Go keeps the diagnostics of both parts in one collection; each
-/// part's are sorted (`get_diagnostics`), and the merge sorts them together.
-fn merge_emit_parts(js: EmitResult, dts: EmitResult) -> EmitResult {
-    let mut diagnostics = DiagnosticsCollection::default();
-    for diagnostic in js.diagnostics.into_iter().chain(dts.diagnostics) {
-        diagnostics.add(diagnostic);
-    }
-    let mut emitted_files = js.emitted_files;
-    emitted_files.extend(dts.emitted_files);
-    let mut source_maps = js.source_maps;
-    source_maps.extend(dts.source_maps);
-    EmitResult {
-        emit_skipped: js.emit_skipped || dts.emit_skipped,
-        diagnostics: diagnostics.get_diagnostics(),
-        emitted_files,
-        source_maps,
-    }
-}
-
-/// The JS part of a file's emit on the emit pool (`emit_only` is `Js`), or
-/// its whole emit when it has no d.ts part: `emit_source_file` with a host
-/// that has no checker. A JS part sends what its transforms wrote on
-/// parse-tree nodes to `js_emit_nodes`, for the file's d.ts part
-/// (ts#64649, `Emitter::transform_declaration_part`), before its print, so
-/// the d.ts part can start. When it runs no transforms (skipped, blocked)
-/// or panics, it sends nothing, and the sender drops when the job ends.
-fn emit_source_file_on_pool(
+/// The transforms of a file, on its checker thread: Go `emitter.emit` without
+/// its prints. For a split file, `target` is that of its d.ts part.
+fn transform_file(
     source_file: Node,
     target: &EmitterOptions,
-    js_emit_nodes: Option<&SyncSender<ParseEmitNodes>>,
-) -> EmitResult {
-    let host = new_emit_host_without_checker();
-    let Some(js_emit_nodes) = js_emit_nodes else {
-        return emit_source_file_with(host, source_file, target);
-    };
-    let mut emitter = new_emitter(host, source_file, target, None);
-    if let Some(print) = emitter.transform_js_part() {
-        // The channel holds one value, and only this job sends. The d.ts
-        // part may have dropped the receiver after a panic.
-        let _ = js_emit_nodes.try_send(print.emit_context.export_parse_emit_nodes());
-        emitter.finish_js_part(print);
+    js_part: Option<JsPart>,
+) -> FilePrint {
+    let host = new_emit_host(source_file);
+    let mut emitter = Emitter::new(source_file, target);
+    let emit_context = target.spare_memory.new_emit_context();
+    if let Some(JsPart { job, emit_nodes }) = js_part {
+        emitter.js_part = Some(job);
+        // Go runs both parts in one context.
+        if let Ok(emit_nodes) = emit_nodes.recv() {
+            emit_context.import_parse_emit_nodes(emit_nodes);
+        }
     }
-    emitter.writer = None;
-    emitter.emit_result
+    let mut outputs = Vec::new();
+    let transforms = catch_unwind(AssertUnwindSafe(|| {
+        let emit_resolver = host.new_emit_resolver(emit_context.clone());
+        if emitter.emits_js() {
+            let source_file = emitter.run_script_transformers(&host, &emit_resolver);
+            outputs.push(Transformed::Js(source_file));
+        }
+        if emitter.emits_declarations() {
+            let (source_file, diags) = emitter.run_declaration_transformers(&host, emit_resolver);
+            outputs.push(Transformed::Declarations(source_file, diags));
+        }
+    }));
+    if let Err(payload) = transforms {
+        outputs.push(Transformed::Panicked(payload));
+    }
+    FilePrint {
+        emitter,
+        outputs,
+        tables: emit_context.take_print_tables(),
+    }
+}
+
+impl FilePrint {
+    /// Prints and writes the outputs, and frees the nodes of the transforms.
+    fn run(self) -> EmitResult {
+        let Self {
+            mut emitter,
+            outputs,
+            tables,
+        } = self;
+        let emit_context = EmitContext::from_print_tables(tables);
+        for output in outputs {
+            match output {
+                Transformed::Js(source_file) => {
+                    count_emit(|counts| counts.js_prints += 1);
+                    emitter.print_js_file(source_file, &emit_context);
+                }
+                Transformed::Declarations(source_file, diags) => {
+                    count_emit(|counts| counts.declaration_prints += 1);
+                    emitter.print_declaration_file(source_file, diags, &emit_context);
+                }
+                Transformed::Panicked(payload) => {
+                    let _js = emitter.finish();
+                    resume_unwind(payload);
+                }
+            }
+        }
+        let spare_memory = emitter.spare_memory.clone();
+        let result = emitter.finish();
+        spare_memory.end_emit_context(&emit_context);
+        result
+    }
+}
+
+/// What the emit pool did in this process (`emit_pool_counts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmitPoolCounts {
+    /// The JS parts and the whole files whose transforms ran on the pool.
+    pub transforms: usize,
+    /// The JS outputs that it printed after their transforms on a checker.
+    pub js_prints: usize,
+    /// The same for the declaration outputs.
+    pub declaration_prints: usize,
+}
+
+static EMIT_POOL_COUNTS: Mutex<EmitPoolCounts> = Mutex::new(EmitPoolCounts {
+    transforms: 0,
+    js_prints: 0,
+    declaration_prints: 0,
+});
+
+fn count_emit(count: impl FnOnce(&mut EmitPoolCounts)) {
+    count(
+        &mut EMIT_POOL_COUNTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+}
+
+/// For tests: they use it to see that the pool ran.
+#[must_use]
+pub fn emit_pool_counts() -> EmitPoolCounts {
+    *EMIT_POOL_COUNTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The body of the Go `wg.Queue` closure in `Program.Emit`.
-fn emit_source_file(source_file: Node, target: &EmitterOptions) -> EmitResult {
-    emit_source_file_with(new_emit_host(source_file), source_file, target)
-}
-
-/// `emit_source_file` with the emit host.
-fn emit_source_file_with(
-    host: Rc<crate::program::EmitHost>,
+#[must_use]
+pub fn emit_source_file(
+    host: &Rc<EmitHost>,
     source_file: Node,
     target: &EmitterOptions,
 ) -> EmitResult {
-    let mut emitter = new_emitter(host, source_file, target, None);
-    emitter.emit();
-    emitter.writer = None;
-    emitter.emit_result
-}
-
-/// The emitter of `source_file` with `target`, before its emit.
-fn new_emitter(
-    host: Rc<crate::program::EmitHost>,
-    source_file: Node,
-    target: &EmitterOptions,
-    js_part: Option<Rc<RefCell<PoolJsPart>>>,
-) -> Emitter {
-    let new_line = options().new_line.get_new_line_character();
-    let writer: Rc<RefCell<dyn EmitTextWriter>> =
-        Rc::new(RefCell::new(new_text_writer(new_line, 0)));
-    writer.borrow_mut().clear();
-    let paths =
-        get_output_paths_for_source_file(source_file, host.as_ref(), target.force_emit_paths());
-    Emitter {
-        host,
-        emit_only: target.emit_only,
-        emitter_diagnostics: DiagnosticsCollection::default(),
-        writer: Some(writer),
-        paths,
-        source_file,
-        emit_result: EmitResult::default(),
-        force_emit: target.force_emit,
-        write_file: target.write_file.clone(),
-        js_part,
-    }
+    Emitter::new(source_file, target).emit(host, |_| {})
 }
 
 // Go: compiler/program.go:1975 CombineEmitResults

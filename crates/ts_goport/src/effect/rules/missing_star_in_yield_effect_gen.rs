@@ -72,9 +72,7 @@ pub fn analyze_missing_star_in_yield_effect_gen(
         n: Node,
     ) {
         if n.kind() == SyntaxKind::YieldExpression {
-            let yield_ = n;
-            if yield_.is_some() && yield_.expression().is_some() && yield_.asterisk_token().is_nil()
-            {
+            if n.is_some() && n.expression().is_some() && n.asterisk_token().is_nil() {
                 if tp
                     .get_effect_context_flags(n)
                     .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
@@ -94,7 +92,7 @@ pub fn analyze_missing_star_in_yield_effect_gen(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

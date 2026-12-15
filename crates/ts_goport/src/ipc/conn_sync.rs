@@ -459,8 +459,7 @@ mod tests {
     // PORT: not in Go. The panic answer runs in the deferred recover of
     // `handleRequest` (ipc/conn_sync.go:134), so the Go runtime prints the
     // recovered panic before a panic in it. Go's stderr for `Run` on a
-    // plain goroutine, as tsgo --api runs it (followups41
-    // `go test -overlay`): `panic: handler panic [recovered]`, then
+    // plain goroutine, as tsgo --api runs it: `panic: handler panic [recovered]`, then
     // `\tpanic: write panic`.
     #[test]
     fn a_panic_in_the_panic_answer_keeps_the_recovered_panic_first() {

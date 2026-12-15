@@ -8,6 +8,18 @@ use crate::printer::factory::NodeFactory;
 use crate::printer::{AutoGenerateOptions, EmitContext};
 use crate::transformers::modifier_visitor::extract_modifiers;
 
+/// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsOptimistic | GeneratedIdentifierFlagsFileLevel}`.
+pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
+    AutoGenerateOptions::of(
+        GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+    )
+}
+
+/// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsReservedInNestedScopes}`.
+pub(super) fn reserved_in_nested_scopes() -> AutoGenerateOptions {
+    AutoGenerateOptions::of(GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES)
+}
+
 /// Go `transformers.Transformer` visitor plumbing.
 ///
 /// PORT: Go builds `tx.visitor` once (`transformers/transformer.go:23`) and
@@ -84,14 +96,6 @@ pub(crate) trait TxVisitors: Sized {
         self.with_visitor(Self::root_visit, |v| ec.visit_parameters(nodes, v))
     }
 
-    /// Go `tx.EmitContext().VisitVariableEnvironment(nodes, tx.Visitor())`.
-    fn visit_variable_environment(&mut self, nodes: NodeList) -> NodeList {
-        let ec = self.ec();
-        self.with_visitor(Self::root_visit, |v| {
-            ec.visit_variable_environment(nodes, v)
-        })
-    }
-
     // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
     fn transform_source_file_impl(&mut self, file: Node) -> Node {
         self.with_visitor(Self::root_visit, |v| v.visit_source_file(file))
@@ -128,37 +132,6 @@ macro_rules! impl_es_transformer {
 }
 pub(crate) use impl_es_transformer;
 
-/// Go `node.AsSourceFile().ScriptKind` for a parsed or factory-made file.
-pub(crate) fn source_file_script_kind(file: Node) -> ScriptKind {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.script_kind);
-    }
-    source_file_info(file).script_kind
-}
-
-/// Go `node.AsSourceFile().IsDeclarationFile` for a parsed or factory-made file.
-pub(crate) fn source_file_is_declaration_file(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.is_declaration_file);
-    }
-    source_file_info(file).is_declaration_file
-}
-
-/// Go `ast.IsExternalModule(file)` for a parsed or factory-made file.
-// PORT: `ast::is_external_module` reads `SourceFileInfo`, which exists only
-// for parsed files. An earlier transformer may have updated the file.
-pub(crate) fn source_file_is_external_module(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.external_module_indicator.is_some());
-    }
-    is_external_module(file)
-}
-
-/// Go `^flags` for a `ModifierFlags` mask.
-pub(crate) fn all_modifiers_except(flags: ModifierFlags) -> ModifierFlags {
-    !flags
-}
-
 // Go: transformers/estransforms/utilities.go:10 convertClassDeclarationToClassExpression
 pub(crate) fn convert_class_declaration_to_class_expression(
     emit_context: &EmitContext,
@@ -169,7 +142,7 @@ pub(crate) fn convert_class_declaration_to_class_expression(
         extract_modifiers(
             emit_context,
             node.modifiers(),
-            all_modifiers_except(ModifierFlags::EXPORT_DEFAULT),
+            !ModifierFlags::EXPORT_DEFAULT,
         ),
         node.name(),
         node.type_parameter_list(),

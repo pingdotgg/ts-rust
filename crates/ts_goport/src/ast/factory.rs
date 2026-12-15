@@ -2,8 +2,9 @@
 //!
 //! `ast_generated.rs` has one `new_*` and one `update_*` for each kind. They
 //! call `make` and `update` with the words of the slots. A node goes to the
-//! memory of the factory: that of a parsed file (`NodeFactory::for_file`), or
-//! the memory of the thread for synthetic nodes (`heaps.rs`).
+//! memory of the factory: that of a parsed file (`NodeFactory::for_file`) or
+//! of an emit (`NodeFactory::with_memory`), else to the memory of the thread
+//! (`heaps.rs`).
 
 use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
 use super::heaps;
@@ -45,8 +46,8 @@ pub struct NodeFactory {
     hooks: NodeFactoryHooks,
     node_count: Cell<usize>,
     text_count: Cell<usize>,
-    /// The memory of a parsed file. `None`: the nodes are synthetic.
-    file: Option<Bump>,
+    /// The memory of the nodes. `None`: that of the thread.
+    memory: Option<NodeMemory>,
     /// Set by `set_print_owned`.
     print_owned: Cell<bool>,
 }
@@ -81,15 +82,29 @@ impl NodeFactory {
         }
     }
 
+    /// A factory of synthetic nodes that go to `memory`. They live as long
+    /// as the factory, or as the `NodeMemory` that `memory().take()` gives.
+    #[must_use]
+    pub fn with_memory(hooks: NodeFactoryHooks, memory: NodeMemory) -> Self {
+        Self {
+            hooks,
+            memory: Some(memory),
+            ..Self::default()
+        }
+    }
+
+    /// The memory of `with_memory`.
+    #[must_use]
+    pub fn memory(&self) -> Option<&NodeMemory> {
+        self.memory.as_ref()
+    }
+
     /// The factory of the parser for file `file` (`new_file_id`). Its nodes
     /// are in the memory that `take_file_heap` gives.
     #[must_use]
     pub fn for_file(file: usize) -> Self {
         let owner = u32::try_from(file + 1).expect("a file id is below 2^32");
-        Self {
-            file: Some(Bump::with_owner(owner)),
-            ..Self::default()
-        }
+        Self::with_memory(NodeFactoryHooks::default(), NodeMemory::with_owner(owner))
     }
 
     /// The memory of the nodes that a factory of `for_file` made. After this
@@ -99,13 +114,8 @@ impl NodeFactory {
     ///
     /// When the factory is not one of `for_file`, or on a second call.
     pub fn take_file_heap(&mut self) -> Bump {
-        self.file.take().expect("a factory of a parsed file")
-    }
-
-    /// The memory of the file, for a parser that rewinds a failed try.
-    #[must_use]
-    pub fn file_heap(&self) -> Option<&Bump> {
-        self.file.as_ref()
+        let memory = self.memory.take().expect("a factory of a parsed file");
+        memory.nodes.take()
     }
 
     /// The new nodes of a to-string call of the checker go to the print
@@ -139,8 +149,8 @@ impl NodeFactory {
 
     #[inline]
     fn with_heap<R>(&self, f: impl FnOnce(&Bump) -> R) -> R {
-        match &self.file {
-            Some(heap) => f(heap),
+        match &self.memory {
+            Some(memory) => f(&memory.nodes),
             None => heaps::with_synthetic_heap(self.print_owned.get(), f),
         }
     }
@@ -166,6 +176,17 @@ fn new_node(heap: &Bump, kind: SyntaxKind, class: u8, bits: NodeBits, flags: Nod
 // ── Make and update ───────────────────────────────────────────────────
 
 impl NodeFactory {
+    /// Go `make(ast.SymbolTable)` with one symbol, for the locals of a node
+    /// of this factory. It is freed with the nodes.
+    #[must_use]
+    pub fn new_symbol_table(&self, name: &str, symbol: SymbolId) -> SymbolTable {
+        self.with_heap(|heap| {
+            let table = SymbolTable::new(heap);
+            table.set(heap, name, symbol);
+            table
+        })
+    }
+
     /// Counts a text (Go `f.textCount++`).
     pub(super) fn count_text(&self) {
         add(&self.text_count, 1);
@@ -255,10 +276,11 @@ impl NodeFactory {
         node
     }
 
-    /// The memory of a parsed file. Its factory has no hooks.
+    /// The memory of a parsed file (`for_file`). Its factory has no hooks.
     #[inline(always)]
     fn parse_heap(&self) -> Option<&Bump> {
-        self.file.as_ref()
+        let nodes = &self.memory.as_ref()?.nodes;
+        (nodes.owner() != 0).then_some(nodes)
     }
 
     /// True when the constructors set the parent of the children.
@@ -504,9 +526,12 @@ impl NodeFactory {
     }
 
     fn set_source_file(&self, node: Node, info: Arc<SourceFileInfo>, original: Node) {
-        debug_assert!(self.file.is_none(), "a parsed file has its own data");
+        debug_assert!(is_synthetic_node(node), "a parsed file has its own data");
         set_factory_file(node, info, original);
-        heaps::note_factory_file(node);
+        match &self.memory {
+            Some(memory) => memory.note_factory_file(node),
+            None => heaps::note_factory_file(node),
+        }
     }
 
     /// Go `f.NewSourceFile(node.parseOptions, node.text, statements,
@@ -611,46 +636,19 @@ impl NodeFactory {
         is_name_first: bool,
         comment: NodeList,
     ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        self.make_as(kind, class, bits, NodeFlags::NONE, &slots)
-    }
-
-    // Go: ast/ast_generated.go:8734 UpdateJSDocParameterOrPropertyTag
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_js_doc_parameter_or_property_tag(
-        &self,
-        node: Node,
-        tag_name: Node,
-        name: Node,
-        is_bracketed: bool,
-        type_expression: Node,
-        is_name_first: bool,
-        comment: NodeList,
-    ) -> Node {
-        let (class, slots) = tag_slots(tag_name, name, type_expression, is_name_first, comment);
-        let bits = NodeBits::IS_BRACKETED.when(is_bracketed);
-        if class == node.class_byte() {
-            return self.update_with(node, bits, node.flags(), &slots);
-        }
-        self.updated(node, class, bits, &slots)
-    }
-}
-
-/// The class and the slots of a JSDoc parameter or property tag: its children
-/// in Go's order.
-fn tag_slots(
-    tag_name: Node,
-    name: Node,
-    type_expression: Node,
-    is_name_first: bool,
-    comment: NodeList,
-) -> (u8, [u32; 4]) {
-    let (name, ty) = (name.bits(), type_expression.bits());
-    if is_name_first {
-        (NAME_FIRST, [tag_name.bits(), name, ty, comment.bits()])
-    } else {
-        (TYPE_FIRST, [tag_name.bits(), ty, name, comment.bits()])
+        // The slots are the children in Go's order.
+        let (class, first, second) = if is_name_first {
+            (NAME_FIRST, name, type_expression)
+        } else {
+            (TYPE_FIRST, type_expression, name)
+        };
+        self.make_as(
+            kind,
+            class,
+            NodeBits::IS_BRACKETED.when(is_bracketed),
+            NodeFlags::NONE,
+            &[tag_name.bits(), first.bits(), second.bits(), comment.bits()],
+        )
     }
 }
 
@@ -731,7 +729,7 @@ mod tests {
         assert!(new != old && new.expression() == y && old.expression() == x);
         assert_eq!((new.loc(), new.flags()), (old.loc(), old.flags()));
         // An update of an empty text list compares the texts.
-        let link = f.new_js_doc_link(x, vec!["a".to_string()]);
+        let link = f.new_js_doc_link(x, "a");
         assert_eq!(f.update_js_doc_link(link, x, "a"), link);
         assert_ne!(f.update_js_doc_link(link, x, "b"), link);
     }

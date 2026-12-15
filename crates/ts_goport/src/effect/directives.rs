@@ -261,13 +261,6 @@ impl DirectiveSet {
         self.effective_severity(rule_name, line, default_severity).0
     }
 
-    // Go: IsSuppressed
-    #[must_use]
-    pub fn is_suppressed(&self, rule_name: &str, line: i32) -> bool {
-        let severity = self.get_effective_severity(rule_name, line, Severity::Error);
-        severity == Severity::Off || severity == Severity::SkipFile
-    }
-
     // Go: IsSkipFile
     #[must_use]
     pub fn is_skip_file(&self, rule_name: &str) -> bool {

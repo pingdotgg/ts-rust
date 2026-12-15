@@ -248,7 +248,7 @@ fn run(project: &str, out_dir: &str) -> i32 {
     let dir = project_dir(project);
     let units: Vec<Unit> = source_files()
         .into_iter()
-        .filter(|&f| !is_source_file_default_library(&source_file_info(f).path))
+        .filter(|&f| !is_source_file_default_library(source_file_info(f).path()))
         .map(|f| {
             let file_name = source_file_file_name(f);
             let header = relative_path(&dir, file_name);

@@ -297,7 +297,7 @@ pub struct FlowLoopInfo {
 // InferenceContext
 
 // Go: checker/checker.go:279 InferenceContext
-// PERF (infermem1): 56 bytes (asserted below), not 120. The port keeps every context
+// PERF: 56 bytes (asserted below), not 120. The port keeps every context
 // of a run (typebox: about 3.9M, almost all from conditional types with
 // `infer`), so the fields that those contexts never set are in `rare`, a box
 // that is made on the first write. The accessors give Go's zero values while
@@ -305,7 +305,7 @@ pub struct FlowLoopInfo {
 #[derive(Clone)]
 pub struct InferenceContext {
     /// Inferences made for each type parameter
-    // PERF (infermem1): a boxed slice, 8 bytes less than a `Vec`. The list
+    // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
     // never changes its length after the context is made.
     pub inferences: Box<[InferenceInfo]>,
     /// Generic signature for which inferences are made (if any)
@@ -396,11 +396,11 @@ impl Default for InferenceContext {
 
 // Go: checker/checker.go:293 InferenceInfo
 // PORT: Go `*InferenceInfo` is an index into `InferenceContext::inferences`.
-// PERF (infermem1): 32 bytes (asserted below), not 72. The two candidate
+// PERF: 32 bytes (asserted below), not 72. The two candidate
 // lists are in one box that the second candidate makes (typebox: about 6M
 // infos, under a third of them with candidates). The first candidate is
 // kept inline in `first_candidate`, so a single candidate needs no box and
-// no list (inferfast1). `candidates()` and `contra_candidates()` give Go's
+// no list. `candidates()` and `contra_candidates()` give Go's
 // lists.
 #[derive(Clone, Debug, Default)]
 pub struct InferenceInfo {
@@ -655,7 +655,7 @@ pub type NodeTestFn = Rc<dyn Fn(&mut Checker, Node) -> bool>;
 /// Go `func(location, name, meaning, nameNotFoundMessage, isUse, excludeGlobals) *ast.Symbol`.
 /// A nil Go message is `None` (see `NameNotFound`).
 pub type ResolveNameFn =
-    Rc<dyn Fn(&mut Checker, Node, &str, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
+    Rc<dyn Fn(&mut Checker, Node, Name, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
 /// Go `func(*ast.Symbol, *ast.Symbol) int`.
 pub type CompareSymbolsFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolId) -> i32>;
 /// Go `func([]*ast.Symbol, []*ast.Symbol) int`.
@@ -683,7 +683,7 @@ fn nil_resolve_name_fn() -> ResolveNameFn {
     Rc::new(
         |_: &mut Checker,
          _: Node,
-         _: &str,
+         _: Name,
          _: SymbolFlags,
          _: Option<NameNotFound>,
          _: bool,
@@ -942,7 +942,6 @@ pub struct Checker {
     pub unknown_symbol: SymbolId,
     pub unresolved_symbols: FxHashMap<String, SymbolId>,
     pub error_types: CacheKeyMap<TypeId>,
-    pub module_symbols: FxHashMap<Node, SymbolId>,
     pub global_this_symbol: SymbolId,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -969,7 +968,7 @@ pub struct Checker {
     // Go N' checker.go:673 mergedExportsChecked (ts#64566)
     pub merged_exports_checked: FxHashSet<SymbolId>,
     pub factory: NodeFactory,
-    // Link stores (lspage1). Sparse pages where few keys of a page have a
+    // Link stores. Sparse pages where few keys of a page have a
     // record (2% to 30% on VS Code). Dense pages for `value_symbol_links`
     // (80% to 98%), for the symbols made in runs (`mapped_symbol_links`,
     // `reverse_mapped_symbol_links`: up to 63% and 40%), and for small
@@ -1010,7 +1009,7 @@ pub struct Checker {
     /// Go `lazyMemberTables` (microsoft/TypeScript#64475, not in the pin;
     /// lazy_members.rs). Empty unless `lazy_members` is on.
     pub(crate) lazy_member_tables: crate::checker::lazy_members::LazyMemberTables,
-    /// lazymem1: `GOPORT_LAZY_MEMBERS=1` or fast mode (lazy_members.rs). Not in Go. Set
+    /// `GOPORT_LAZY_MEMBERS=1` or fast mode (lazy_members.rs). Not in Go. Set
     /// once at creation; off, no lazy member table is made.
     pub lazy_members: bool,
     pub context_free_types: FxHashMap<Node, TypeId>,
@@ -1094,7 +1093,7 @@ pub struct Checker {
     pub global_function_type: TypeId,
     pub global_callable_function_type: TypeId,
     pub global_newable_function_type: TypeId,
-    /// PERF (propfilt1): `get_property_of_type_ex`'s filters of the member
+    /// PERF: `get_property_of_type_ex`'s filters of the member
     /// names of the 4 types above (`augment_lookups_miss`). A type's filter
     /// is built when its members are set (`augment_members_set`), dropped
     /// at the base types reset (`drop_augment_filter_of`), and built again
@@ -1134,9 +1133,6 @@ pub struct Checker {
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
     pub flow_type_cache: FxHashMap<Node, TypeId>,
-    /// PERF (cfcache1, not in Go): `get_control_flow_container`'s memo, a
-    /// direct-mapped table of (node, container). A nil key is an empty slot.
-    pub control_flow_containers: Box<[(Node, Node); CONTROL_FLOW_CONTAINER_SLOTS]>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
@@ -1221,7 +1217,7 @@ pub struct Checker {
     pub is_string_index_signature_only_type: TypeTestFn,
     pub mark_node_assignments: NodeTestFn,
     pub compare_types_assignable: TypeComparer,
-    pub _jsx_namespace: String,
+    pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
     pub skip_direct_inference_nodes: FxHashSet<Node>,
     pub ctx: Option<Context>,
@@ -1254,7 +1250,7 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`).
     pub(crate) merge_version: u64,
-    /// PERF: not in Go (memberflags1). Set when `merge_symbol` adds
+    /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
     /// when no property changed. From then on, `is_weak_type` does not read
@@ -1283,9 +1279,6 @@ pub struct Checker {
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
     pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
-    // PERF (infermem1): a `ChunkedArena`, not a `Vec`: a doubling `Vec` kept
-    // up to half its room unused and copied every context when it grew
-    // (typebox: buffers of 512 and 256 MiB).
     pub inference_contexts: ChunkedArena<InferenceContext>,
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
@@ -1433,7 +1426,6 @@ impl Checker {
             unknown_symbol: SymbolId::NIL,
             unresolved_symbols: FxHashMap::default(),
             error_types: CacheKeyMap::default(),
-            module_symbols: FxHashMap::default(),
             global_this_symbol: SymbolId::NIL,
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
@@ -1595,9 +1587,6 @@ impl Checker {
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
             flow_type_cache: FxHashMap::default(),
-            control_flow_containers: Box::new(
-                [(Node::NIL, Node::NIL); CONTROL_FLOW_CONTAINER_SLOTS],
-            ),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
@@ -1675,7 +1664,7 @@ impl Checker {
             is_string_index_signature_only_type: nil_type_test_fn(),
             mark_node_assignments: nil_node_test_fn(),
             compare_types_assignable: nil_type_comparer(),
-            _jsx_namespace: String::new(),
+            _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),
             ctx: None,
@@ -1750,7 +1739,7 @@ impl Checker {
         c.resolve_name = Rc::new(
             move |c: &mut Checker,
                   location: Node,
-                  name: &str,
+                  name: Name,
                   meaning: SymbolFlags,
                   name_not_found_message: Option<NameNotFound>,
                   is_use: bool,
@@ -1771,7 +1760,7 @@ impl Checker {
         c.resolve_name_for_symbol_suggestion = Rc::new(
             move |c: &mut Checker,
                   location: Node,
-                  name: &str,
+                  name: Name,
                   meaning: SymbolFlags,
                   name_not_found_message: Option<NameNotFound>,
                   is_use: bool,

@@ -36,17 +36,22 @@ static STATIC_FILES: [OnceLock<Chunk>; 4096] = [const { OnceLock::new() }; 4096]
 static FREEABLE_FILES: RwLock<FxHashMap<usize, Weak<SourceFile>>> =
     RwLock::new(FxHashMap::with_hasher(rustc_hash::FxBuildHasher));
 
-/// The ids of the freeable files that died, in order.
+/// The ids of the freeable files that died.
 static DEAD_FILES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-
-/// `DEAD_FILES.len()`, so a reader sees a new death without the lock.
-static DEAD_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// The number of freeable files that were made.
 static MADE: AtomicUsize = AtomicUsize::new(0);
 
+/// The memory of the nodes of a file: from the parse, the bind and the
+/// caches.
+pub(super) type FileMemory = (
+    Pages,
+    Option<FileBindData>,
+    Option<Box<Mutex<super::source_file_ls::FileCaches>>>,
+);
+
 /// The memory of the dead files, with the pin epoch of the death.
-static DEAD_MEMORY: Mutex<Vec<(usize, Pages, Option<FileBindData>)>> = Mutex::new(Vec::new());
+static DEAD_MEMORY: Mutex<Vec<(usize, FileMemory)>> = Mutex::new(Vec::new());
 
 /// The number of pin releases (`release_file_version_pins`). A thread whose
 /// pins are from an older epoch drops them at its next pinned read.
@@ -210,17 +215,13 @@ pub fn register_source_file(
 }
 
 /// The death of a freeable file. `SourceFile::drop` calls it.
-pub(super) fn note_dead_file(file: usize, nodes: Pages, bind: Option<FileBindData>) {
+pub(super) fn note_dead_file(file: usize, memory: FileMemory) {
     FREEABLE_FILES
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&file);
-    {
-        let mut dead = lock(&DEAD_FILES);
-        dead.push(file);
-        DEAD_COUNT.store(dead.len(), Ordering::Release);
-    }
-    lock(&DEAD_MEMORY).push((PIN_EPOCH.load(Ordering::Acquire), nodes, bind));
+    lock(&DEAD_FILES).push(file);
+    lock(&DEAD_MEMORY).push((PIN_EPOCH.load(Ordering::Acquire), memory));
 }
 
 /// The static file `file` (a file id), or `None`.
@@ -351,8 +352,7 @@ pub fn release_file_version_pins() {
 
 /// `release_file_version_pins` after the answer to the client
 /// (`gostd::local::drop_later`). The release of a source file lease calls it
-/// when the parse has no other holder (`project::drop_released_lease`). One
-/// release waits at a time.
+/// (`project::SourceFileLease::release`). One release waits at a time.
 pub fn release_file_version_pins_later() {
     struct Release;
     thread_local! {
@@ -458,92 +458,9 @@ pub fn file_versions_made() -> usize {
 }
 
 /// The number of freeable files that died.
-#[inline]
 #[must_use]
 pub fn dead_file_versions() -> usize {
-    DEAD_COUNT.load(Ordering::Acquire)
-}
-
-/// The files that died after the first `seen` deaths, and the number of
-/// deaths.
-pub(crate) fn dead_files_since(seen: usize) -> (Vec<usize>, usize) {
-    let dead = lock(&DEAD_FILES);
-    (dead[seen.min(dead.len())..].to_vec(), dead.len())
-}
-
-/// A thread-local map with per-file entries: each key is a node, and the
-/// entry belongs to the file of that node. It forgets the entries of dead
-/// file versions when it is next written (`write`). A read (`Deref`) can
-/// still find such an entry before that; its value is owned by the map, so
-/// it is still valid, but a key of a dead version is never read again.
-#[derive(Clone, Debug)]
-pub(crate) struct PerFileMap<V> {
-    /// `DEAD_COUNT` when the map last forgot dead entries.
-    seen: usize,
-    map: FxHashMap<Node, V>,
-    /// The ids of the dead file versions that the map knows of (the first
-    /// `seen` of `DEAD_FILES`), so a miss can tell a node of a dead version
-    /// (`is_dead`).
-    // PERF: one id per edit.
-    dead: FxHashSet<usize>,
-}
-
-impl<V> PerFileMap<V> {
-    pub(crate) const fn new() -> Self {
-        Self {
-            seen: 0,
-            map: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-            dead: FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
-        }
-    }
-
-    /// True when `node` is a node of a dead file version. Call it after
-    /// `write`, which brings the dead ids up to date.
-    // PERF: no hash in a process that frees no file version.
-    #[inline]
-    pub(crate) fn is_dead(&self, node: Node) -> bool {
-        !self.dead.is_empty() && self.dead.contains(&node.file_index())
-    }
-
-    /// The map for a write, after it forgets the entries of the file
-    /// versions that died since its last write.
-    // PERF: one atomic load. A process that frees no file version never
-    // takes the cold path.
-    #[inline]
-    pub(crate) fn write(&mut self) -> &mut FxHashMap<Node, V> {
-        if self.seen != DEAD_COUNT.load(Ordering::Acquire) {
-            self.forget_dead();
-        }
-        &mut self.map
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn forget_dead(&mut self) {
-        let (new, seen) = dead_files_since(self.seen);
-        self.seen = seen;
-        self.dead.extend(new);
-        // After the lock ends: a dropped entry can hold a file version.
-        if !self.map.is_empty() {
-            let dead = &self.dead;
-            self.map
-                .retain(|node, _| !dead.contains(&node.file_index()));
-        }
-    }
-}
-
-impl<V> Default for PerFileMap<V> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<V> Deref for PerFileMap<V> {
-    type Target = FxHashMap<Node, V>;
-
-    fn deref(&self) -> &FxHashMap<Node, V> {
-        &self.map
-    }
+    lock(&DEAD_FILES).len()
 }
 
 // ── Borrows of file data ──────────────────────────────────────────────
@@ -752,26 +669,51 @@ mod tests {
         )
     }
 
-    // A map keeps the entries of a dead version until its next write, then
-    // forgets them and keeps the entries of other files.
+    // All threads see one cache of a file: the lazy JSDoc, the tokens and
+    // the data. The caches go with the file, at the second pin release after
+    // its death.
     #[test]
-    fn per_file_map_forgets_dead_file_versions() {
-        let (dying, other) = (parse_freeable("/map/a.ts"), parse_freeable("/map/b.ts"));
-        let mut map = PerFileMap::new();
-        map.write().insert(dying.root, 1);
-        map.write().insert(other.root, 2);
-        let root = dying.root;
-        let probe = file_version_probe(root).expect("the registry has the version");
-        let text = dying.text.weak().expect("a shared text");
-        drop(dying);
-        assert!(probe.is_freed() && text.upgrade().is_none());
-        assert!(file_version_probe(root).is_none());
-        assert_eq!(map.get(&root), Some(&1));
-        assert!(!map.is_dead(root));
-        map.write();
-        assert_eq!(map.get(&root), None);
-        assert!(map.is_dead(root) && !map.is_dead(other.root));
-        assert_eq!(map.get(&other.root), Some(&2));
+    fn the_caches_of_a_file_are_shared_and_go_with_it() {
+        let options = SourceFileParseOptions {
+            file_name: "/caches.ts".to_string(),
+            ..Default::default()
+        };
+        let file = {
+            let _freeable = enter_freeable_parse();
+            let text = "/** A comment. */ function f() {}".to_string();
+            parse_source_file(&options, FileText::new(text, true), ScriptKind::TS)
+        };
+        let root = file.root;
+        let probe = file_version_probe(root).expect("a live version");
+        let key = new_source_file_data_key::<Arc<str>>();
+        let read = move || {
+            let f = root.statements().get(0);
+            let docs = f.js_doc(root).to_vec();
+            assert_eq!((docs.len(), docs[0].parent()), (1, f));
+            assert_eq!(f.eager_js_doc(root).to_vec(), docs);
+            let token = source_file_get_or_create_token(
+                root,
+                SyntaxKind::FunctionKeyword,
+                18,
+                26,
+                f,
+                TokenFlags::NONE,
+            );
+            let data = source_file_get_or_compute_data(root, &key, |_| Arc::from("data"));
+            (docs, token, data)
+        };
+        assert!(root.statements().get(0).eager_js_doc(root).is_empty());
+        let (docs, token, data) = read();
+        let other = std::thread::spawn(read).join().expect("the reads end");
+        assert_eq!((&other.0, other.1), (&docs, token));
+        assert!(Arc::ptr_eq(&other.2, &data));
+        let weak = Arc::downgrade(&data);
+        drop((file, data, other));
+        release_file_version_pins();
+        assert!(probe.is_freed() && file_version_probe(root).is_none());
+        release_file_version_pins();
+        release_file_version_pins();
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

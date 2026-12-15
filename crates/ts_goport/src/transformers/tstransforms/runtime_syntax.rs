@@ -1101,7 +1101,7 @@ impl RuntimeSyntaxTransformer {
             self.push_scope(body);
 
         ec.start_variable_environment();
-        let body_statements = body.statements().to_vec();
+        let body_statements = body.statements();
         let (prologue, rest) = f.split_standard_prologue(&body_statements);
         let mut statements: Vec<Node> = prologue.to_vec();
 
@@ -1207,9 +1207,8 @@ impl RuntimeSyntaxTransformer {
                 self.push_scope(try_block);
 
             // visit the `try` block
-            let try_block_statements_in = try_block.statements().to_vec();
             let try_block_statements = self.transform_constructor_body_worker(
-                &try_block_statements_in,
+                &try_block.statements(),
                 &super_path[1..],
                 initializer_statements,
             );

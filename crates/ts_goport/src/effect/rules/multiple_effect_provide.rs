@@ -121,12 +121,11 @@ pub fn analyze_multiple_effect_provide(
                         if property.is_nil() || property.kind() != SyntaxKind::PropertyAssignment {
                             continue;
                         }
-                        let assignment = property;
-                        let name = assignment.name();
+                        let name = property.name();
                         if name.is_some()
                             && name.kind() == SyntaxKind::Identifier
                             && name.text() == "local"
-                            && assignment.initializer().kind() == SyntaxKind::TrueKeyword
+                            && property.initializer().kind() == SyntaxKind::TrueKeyword
                         {
                             is_local_provide = true;
                             break;

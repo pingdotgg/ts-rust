@@ -69,12 +69,11 @@ fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec
                 .get_effect_context_flags(node)
                 .intersects(EffectContextFlags::IN_EFFECT);
             if in_effect == check_in_effect {
-                let call = node;
-                let sym = ctx.tp.get_symbol_at_location(call.expression());
+                let sym = ctx.tp.get_symbol_at_location(node.expression());
                 if ctx.tp.resolve_to_global_symbol(sym) == fetch_symbol {
                     diags.push(ctx.new_diagnostic(
                         ctx.source_file,
-                        get_error_range_for_node(ctx.source_file, call.expression()),
+                        get_error_range_for_node(ctx.source_file, node.expression()),
                         message,
                         Vec::new(),
                         vec![package_name.to_string()],
@@ -87,7 +86,7 @@ fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(
             ctx,

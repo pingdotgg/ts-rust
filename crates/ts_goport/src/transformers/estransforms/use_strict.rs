@@ -1,9 +1,7 @@
 //! Port of Go `transformers/estransforms/usestrict.go`.
 
 use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{
-    TxVisitors, impl_es_transformer, source_file_is_external_module, source_file_script_kind,
-};
+use super::utilities::{TxVisitors, impl_es_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -36,11 +34,11 @@ impl UseStrictTransformer {
 
     // Go: transformers/estransforms/usestrict.go:30 useStrictTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if source_file_script_kind(node) == ScriptKind::JSON {
+        if source_file_info(node).script_kind == ScriptKind::JSON {
             return node;
         }
 
-        let is_external_module = source_file_is_external_module(node);
+        let is_external_module = is_external_module(node);
         let module_kind = self.compiler_options.get_emit_module_kind();
         let format = (self.get_emit_module_format_of_file)(node);
 
@@ -55,7 +53,7 @@ impl UseStrictTransformer {
 
         let ec = self.ec();
         let f = ec.factory();
-        let statements = f.ensure_use_strict(&node.statements().to_vec());
+        let statements = f.ensure_use_strict(&node.statements());
         let statement_list = f.new_node_list_with_loc(&statements, node.statement_list().loc());
         f.update_source_file(node, statement_list, node.end_of_file_token())
     }

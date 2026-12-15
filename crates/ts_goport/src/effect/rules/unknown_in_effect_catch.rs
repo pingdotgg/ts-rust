@@ -39,7 +39,7 @@ fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }
@@ -52,9 +52,8 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
     if !is_unknown_catch_callee(ctx.tp, callee) {
         return None;
     }

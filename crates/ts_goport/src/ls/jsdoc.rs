@@ -90,22 +90,20 @@ pub fn get_symbol_js_doc_tags(symbol: SymbolId) -> Vec<JSDocTagInfo> {
 // Go: ls/jsdoc.go:85 declarationJSDocTags
 /// declarationJSDocTags returns the JSDoc tags associated with a declaration, walking the
 /// JSDoc comment location chain like the checker's getAllJSDocTags.
-fn declaration_js_doc_tags(node: Node) -> Vec<Node> {
+fn declaration_js_doc_tags(node: Node) -> NodeSlice {
     if !node.flags().intersects(NodeFlags::JS_DOC) {
         let mut current = node;
         while current.is_some() {
-            let jsdocs = current.js_doc(Node::NIL);
-            if !jsdocs.is_empty() {
-                let last_js_doc = jsdocs.get(jsdocs.len() - 1);
+            if let Some(last_js_doc) = current.js_doc(Node::NIL).last() {
                 let tags = last_js_doc.tags();
-                if !tags.is_nil() {
-                    return tags.nodes().to_vec();
+                if tags.is_some() {
+                    return tags.nodes();
                 }
             }
             current = get_next_js_doc_comment_location(current);
         }
     }
-    Vec::new()
+    NodeSlice::NIL
 }
 
 // Go: ls/jsdoc.go:103 getJSDocTagText

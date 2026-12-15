@@ -70,7 +70,7 @@ pub fn analyze_deterministic_keys(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -255,8 +255,7 @@ fn match_custom_pattern(
 
     while let Some(current) = nodes_to_visit.pop_front() {
         if is_call_expression(current) {
-            let call = current;
-            let arguments = call.argument_list();
+            let arguments = current.argument_list();
             if arguments.is_some() {
                 for (i, arg) in arguments.nodes().iter().enumerate() {
                     if !is_string_literal(arg) {
