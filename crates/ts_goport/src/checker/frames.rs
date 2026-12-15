@@ -152,6 +152,8 @@ macro_rules! fact_maps {
             BaseTypes,
             ReducedIntersection,
             ContextChecked,
+            EnumValues,
+            InitializerIsUndefined,
             UnionProperty,
             KeyProperty,
         }
@@ -169,6 +171,8 @@ macro_rules! fact_maps {
             BaseTypes(TypeId),
             ReducedIntersection(TypeId),
             ContextChecked(Node),
+            EnumValues(Node),
+            InitializerIsUndefined(Node),
             UnionProperty(UnionProperty),
             KeyProperty(TypeId),
         }
@@ -190,6 +194,10 @@ macro_rules! fact_maps {
                     Self::BaseTypes(t) => to(BaseTypes(t), c, value),
                     Self::ReducedIntersection(t) => to(ReducedIntersection(t), c, value),
                     Self::ContextChecked(node) => to(ContextChecked(node), c, value),
+                    Self::EnumValues(node) => to(EnumValues(node), c, value),
+                    Self::InitializerIsUndefined(node) => {
+                        to(InitializerIsUndefined(node), c, value)
+                    }
                     Self::UnionProperty(slot) => to(slot, c, value),
                     Self::KeyProperty(t) => to(KeyProperty(t), c, value),
                 }
@@ -387,32 +395,58 @@ impl Slot for UnionProperty {
     }
 }
 
-/// Go `NodeCheckFlagsContextChecked`: 1 when the parameters of a function
-/// expression have their contextual types.
-#[derive(Clone, Copy)]
-pub struct ContextChecked(pub Node);
+/// Facts that are flags of a node (Go `NodeLinks.flags`).
+macro_rules! node_flag_slots {
+    ($($(#[$doc:meta])* $kind:ident -> $value:ty: |$flags:ident| $get:expr, |$set:pat_param| $new:expr;)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy)]
+        pub struct $kind(pub Node);
 
-impl Slot for ContextChecked {
-    type Value = u32;
-    #[inline(always)]
-    fn load(self, c: &Checker) -> Option<u32> {
-        let flags = c.find_node_links(self.0).flags();
-        flags
-            .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-            .then_some(1)
-    }
-    fn store(self, c: &mut Checker, value: u32) -> u32 {
-        c.add_node_check_flags(self.0, NodeCheckFlags::CONTEXT_CHECKED);
-        value
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::ContextChecked(self.0)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::ContextChecked, self.0.bits())
-    }
+        impl Slot for $kind {
+            type Value = $value;
+            #[inline(always)]
+            fn load(self, c: &Checker) -> Option<$value> {
+                let $flags = c.find_node_links(self.0).flags();
+                Some($get)
+            }
+            fn store(self, c: &mut Checker, value: $value) -> $value {
+                let $set = value;
+                c.add_node_check_flags(self.0, $new);
+                value
+            }
+            #[inline(always)]
+            fn place(self) -> Place {
+                Place::$kind(self.0)
+            }
+            #[inline(always)]
+            fn code(self) -> u64 {
+                object_code(Kind::$kind, self.0.bits())
+            }
+        }
+    )*};
+}
+
+node_flag_slots! {
+    /// 1 when the parameters of a function expression have their contextual
+    /// types.
+    ContextChecked -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::CONTEXT_CHECKED)),
+        |_| NodeCheckFlags::CONTEXT_CHECKED;
+    /// 1 when the members of an enum declaration have their values
+    /// (`enum_member_value`).
+    EnumValues -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED)),
+        |_| NodeCheckFlags::ENUM_VALUES_COMPUTED;
+    /// Go `parameterInitializerContainsUndefined`.
+    InitializerIsUndefined -> Tristate:
+        |flags| if !flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED) {
+            Tristate::Unknown
+        } else {
+            bool_to_tristate(flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED))
+        },
+        |value| if value.is_true() {
+            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED | NodeCheckFlags::INITIALIZER_IS_UNDEFINED
+        } else {
+            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
+        };
 }
 
 /// Go `typeNodeLinks.Get(node).resolvedType`.

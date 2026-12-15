@@ -358,10 +358,11 @@ impl Checker {
     // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
-        let links = self.signature_links(node);
-        if links.decorator_signature().is_nil() {
-            let any_signature = self.any_signature;
-            links.set_decorator_signature(any_signature);
+        let slot = self.signature_links(node).decorator_signature();
+        let mut decorator_signature = self.get(slot);
+        if decorator_signature.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(slot, self.any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -373,7 +374,7 @@ impl Checker {
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig =
                         self.new_call_signature(&[], SymbolId::NIL, &[target_param], return_type);
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::Parameter => 'arm: {
                     if !is_constructor_declaration(node.parent())
@@ -422,7 +423,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -456,7 +457,7 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        links.set_decorator_signature(sig);
+                        let _ = self.set(slot, sig);
                     } else {
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig = self.new_call_signature(
@@ -465,13 +466,17 @@ impl Checker {
                             &[target_param, key_param],
                             union,
                         );
-                        links.set_decorator_signature(sig);
+                        let _ = self.set(slot, sig);
                     }
                 }
                 _ => {}
             }
+            decorator_signature = self.get(slot);
+            if decorator_signature == self.any_signature {
+                decorator_signature = self.set(slot, decorator_signature);
+            }
+            self.end(frame);
         }
-        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }
@@ -561,10 +566,11 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent();
-        let links = self.signature_links(node);
-        if links.decorator_signature().is_nil() {
-            let any_signature = self.any_signature;
-            links.set_decorator_signature(any_signature);
+        let slot = self.signature_links(node).decorator_signature();
+        let mut decorator_signature = self.get(slot);
+        if decorator_signature.is_nil() {
+            let frame = self.begin();
+            self.set_unfinished(slot, self.any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -577,7 +583,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -627,7 +633,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 SyntaxKind::PropertyDeclaration => 'arm: {
                     if !is_class_like(node.parent()) {
@@ -673,12 +679,16 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    links.set_decorator_signature(sig);
+                    let _ = self.set(slot, sig);
                 }
                 _ => {}
             }
+            decorator_signature = self.get(slot);
+            if decorator_signature == self.any_signature {
+                decorator_signature = self.set(slot, decorator_signature);
+            }
+            self.end(frame);
         }
-        let decorator_signature = links.decorator_signature();
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
         }

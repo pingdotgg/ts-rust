@@ -480,8 +480,8 @@ impl Checker {
             symbol.check_flags().intersects(CheckFlags::LATE),
             "Expected a late-bound symbol."
         );
-        self.late_bound_links(member.symbol())
-            .set_late_symbol(symbol);
+        let late_symbol = self.late_bound_links(member.symbol()).late_symbol();
+        let _ = self.set(late_symbol, symbol);
         let member_symbol_flags = member.symbol().flags();
         if symbol.declarations().is_empty()
             || !member_symbol_flags.intersects(SymbolFlags::REPLACEABLE_BY_METHOD)

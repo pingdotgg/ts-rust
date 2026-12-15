@@ -122,24 +122,27 @@ impl Checker {
     // Go: checker/flow.go:1933 isExhaustiveSwitchStatement
     pub fn is_exhaustive_switch_statement(&mut self, node: Node) -> bool {
         self.note_flow_effect();
-        let links = self.switch_statement_links(node);
-        let state = links.exhaustive_state();
+        let slot = self.switch_statement_links(node).exhaustive_state();
+        let mut state = self.get(slot);
         if state == ExhaustiveState::UNKNOWN {
+            let frame = self.begin();
             // Indicate resolution is in process
-            links.set_exhaustive_state(ExhaustiveState::COMPUTING);
+            self.set_unfinished(slot, ExhaustiveState::COMPUTING);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
-            if links.exhaustive_state() == ExhaustiveState::COMPUTING {
-                links.set_exhaustive_state(if is_exhaustive {
+            state = self.get(slot);
+            if state == ExhaustiveState::COMPUTING {
+                state = if is_exhaustive {
                     ExhaustiveState::TRUE
                 } else {
                     ExhaustiveState::FALSE
-                });
+                };
             }
+            state = self.finish(frame, slot, state);
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
-            links.set_exhaustive_state(ExhaustiveState::FALSE);
+            let _ = self.set(slot, ExhaustiveState::FALSE);
         }
-        links.exhaustive_state() == ExhaustiveState::TRUE
+        state == ExhaustiveState::TRUE
     }
 
     // Go: checker/flow.go:1949 computeExhaustiveSwitchStatement
@@ -203,8 +206,8 @@ impl Checker {
     // Go: checker/flow.go:1989 getSwitchClauseTypeOfWitnesses
     // PORT: Go nil is an empty list (see computeExhaustiveSwitchStatement).
     pub fn get_switch_clause_type_of_witnesses(&mut self, node: Node) -> List<Name> {
-        let links = self.switch_statement_links(node);
-        let mut result = links.witnesses();
+        let slot = self.switch_statement_links(node).witnesses();
+        let mut result = self.get(slot);
         if result.is_nil() {
             let clauses = node.case_block().clauses().nodes();
             let mut witnesses: Vec<Name> = vec![Name::default(); clauses.len()];
@@ -221,7 +224,8 @@ impl Checker {
                 }
             }
             result = List::new(&self.heap, &witnesses);
-            links.set_witnesses(result);
+            // It depends on the text only.
+            result = self.set_final(slot, result);
         }
         result
     }
@@ -252,16 +256,17 @@ impl Checker {
 
     // Go: checker/flow.go:2026 getSwitchClauseTypes
     pub fn get_switch_clause_types(&mut self, node: Node) -> List<TypeId> {
-        let links = self.switch_statement_links(node);
-        let mut result = links.switch_types();
+        let slot = self.switch_statement_links(node).switch_types();
+        let mut result = self.get(slot);
         if result.is_nil() {
+            let frame = self.begin();
             let clauses = node.case_block().clauses().nodes();
             let mut types: Vec<TypeId> = vec![TypeId::NIL; clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
                 types[i] = self.get_type_of_switch_clause(clause);
             }
             result = List::new(&self.heap, &types);
-            links.set_switch_types(result);
+            result = self.finish(frame, slot, result);
         }
         result
     }
@@ -282,9 +287,14 @@ impl Checker {
         if flow.has_no_effects(self.flow_bit) {
             return SignatureId::NIL;
         }
-        let signature = self.get_effects_signature(flow.node());
-        // A lookup that still runs can set the links again.
-        if signature.is_nil() && self.effects_lookups == 0 {
+        let node = flow.node();
+        let signature = self.get_effects_signature(node);
+        // A lookup that still runs can set the links again, and a private
+        // answer is not final.
+        if signature.is_nil()
+            && self.effects_lookups == 0
+            && (self.get_private(self.find_signature_links(node).effects_signature())).is_nil()
+        {
             flow.set_has_no_effects(self.flow_bit);
         }
         signature
@@ -292,8 +302,9 @@ impl Checker {
 
     // Go: checker/flow.go:2047 getEffectsSignature
     pub fn get_effects_signature(&mut self, node: Node) -> SignatureId {
-        let mut signature = self.find_signature_links(node).effects_signature();
+        let mut signature = self.get(self.find_signature_links(node).effects_signature());
         if signature.is_nil() {
+            let frame = self.begin();
             self.effects_lookups += 1;
             self.note_flow_effect();
             // A call expression parented by an expression statement is a potential assertion. Other call
@@ -338,7 +349,8 @@ impl Checker {
             if !(signature.is_some() && self.has_type_predicate_or_never_return_type(signature)) {
                 signature = self.unknown_signature;
             }
-            self.signature_links(node).set_effects_signature(signature);
+            let slot = self.signature_links(node).effects_signature();
+            signature = self.finish(frame, slot, signature);
             self.effects_lookups -= 1;
         }
         if signature == self.unknown_signature {

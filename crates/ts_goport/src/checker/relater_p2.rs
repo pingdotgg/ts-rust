@@ -1621,58 +1621,78 @@ impl Checker {
         signature: SignatureId,
         flags: MinArgumentCountFlags,
     ) -> i32 {
+        let slot = signature.resolved_min_argument_count();
+        if (flags & MinArgumentCountFlags::VOID_IS_NON_OPTIONAL).0 == 0 {
+            let resolved = self.get(slot);
+            if resolved != 0 {
+                return resolved as i32 - 1;
+            }
+        }
+        let frame = self.begin();
+        let (mut count, is_resolved) = self.compute_min_argument_count(signature, flags);
+        if is_resolved {
+            count = self.set(slot, count as u32 + 1) as i32 - 1;
+        }
+        self.end(frame);
+        count
+    }
+
+    /// Go `getMinArgumentCountEx` without `resolvedMinArgumentCount`, and
+    /// whether Go keeps the count there.
+    fn compute_min_argument_count(
+        &mut self,
+        signature: SignatureId,
+        flags: MinArgumentCountFlags,
+    ) -> (i32, bool) {
         let strong_arity_for_untyped_js =
             flags & MinArgumentCountFlags::STRONG_ARITY_FOR_UNTYPED_JS;
         let void_is_non_optional = flags & MinArgumentCountFlags::VOID_IS_NON_OPTIONAL;
-        if void_is_non_optional.0 != 0 || signature.resolved_min_argument_count() == -1 {
-            let mut min_argument_count: i32 = -1;
-            if self.signature_has_rest_parameter(signature) {
-                let parameters_len = signature.parameters().len();
-                let last = signature.parameters()[parameters_len - 1];
-                let rest_type = self.get_type_of_symbol(last);
-                if self.is_tuple_type(rest_type) {
-                    let tuple = rest_type.target_tuple_type();
-                    let first_optional_index: i32 = tuple
-                        .element_infos()
-                        .iter()
-                        .position(|info| !info.flags().intersects(ElementFlags::REQUIRED))
-                        .map_or(-1, |i| i as i32);
-                    let mut required_count = first_optional_index;
-                    if first_optional_index < 0 {
-                        required_count = tuple.fixed_length();
-                    }
-                    if required_count > 0 {
-                        min_argument_count = parameters_len as i32 - 1 + required_count;
-                    }
+        let mut min_argument_count: i32 = -1;
+        if self.signature_has_rest_parameter(signature) {
+            let parameters_len = signature.parameters().len();
+            let last = signature.parameters()[parameters_len - 1];
+            let rest_type = self.get_type_of_symbol(last);
+            if self.is_tuple_type(rest_type) {
+                let tuple = rest_type.target_tuple_type();
+                let first_optional_index: i32 = tuple
+                    .element_infos()
+                    .iter()
+                    .position(|info| !info.flags().intersects(ElementFlags::REQUIRED))
+                    .map_or(-1, |i| i as i32);
+                let mut required_count = first_optional_index;
+                if first_optional_index < 0 {
+                    required_count = tuple.fixed_length();
+                }
+                if required_count > 0 {
+                    min_argument_count = parameters_len as i32 - 1 + required_count;
                 }
             }
-            if min_argument_count == -1 {
-                if strong_arity_for_untyped_js.0 == 0
-                    && signature
-                        .flags()
-                        .intersects(SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE)
-                {
-                    return 0;
-                }
-                min_argument_count = signature.min_argument_count();
-            }
-            if void_is_non_optional.0 != 0 {
-                return min_argument_count;
-            }
-            let mut i = min_argument_count - 1;
-            while i >= 0 {
-                let t = self.get_type_at_position(signature, i);
-                if !self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-                    t.flags().intersects(TypeFlags::VOID)
-                }) {
-                    break;
-                }
-                min_argument_count = i;
-                i -= 1;
-            }
-            signature.set_resolved_min_argument_count(min_argument_count);
         }
-        signature.resolved_min_argument_count()
+        if min_argument_count == -1 {
+            if strong_arity_for_untyped_js.0 == 0
+                && signature
+                    .flags()
+                    .intersects(SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE)
+            {
+                return (0, false);
+            }
+            min_argument_count = signature.min_argument_count();
+        }
+        if void_is_non_optional.0 != 0 {
+            return (min_argument_count, false);
+        }
+        let mut i = min_argument_count - 1;
+        while i >= 0 {
+            let t = self.get_type_at_position(signature, i);
+            if !self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
+                t.flags().intersects(TypeFlags::VOID)
+            }) {
+                break;
+            }
+            min_argument_count = i;
+            i -= 1;
+        }
+        (min_argument_count, true)
     }
 
     // Go: checker/relater.go:1782 hasEffectiveRestParameter
