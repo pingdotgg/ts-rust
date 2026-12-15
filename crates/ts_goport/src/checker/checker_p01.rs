@@ -1230,6 +1230,10 @@ pub struct Checker {
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
+    /// PERF: not in Go. The searches of `get_alias_for_symbol_in_container`:
+    /// for an exports table and a symbol, the `merge_version` from before the
+    /// search and what it found.
+    pub(crate) aliases_in_exports: FxHashMap<(SymbolTable, SymbolId), (u64, SymbolId)>,
     /// Go `memberLayoutCache` (ts#64915).
     pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
@@ -1243,8 +1247,11 @@ pub struct Checker {
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
-    /// `global_spelling_suggestions`).
+    /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    /// PERF: not in Go. `merge_version` when the globals were complete, or
+    /// `u64::MAX` before that (`names_are_final`).
+    pub(crate) merges_at_start: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
@@ -1664,11 +1671,13 @@ impl Checker {
             member_layouts: Default::default(),
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
+            aliases_in_exports: FxHashMap::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             managed_memo: Default::default(),
             merge_version: 0,
+            merges_at_start: u64::MAX,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),

@@ -121,11 +121,14 @@ impl Checker {
         );
         let links = self.alias_symbol_links(symbol);
         if links.immediate_target().is_nil() {
-            let node = self.get_declaration_of_alias_symbol(symbol);
-            if node.is_nil() {
-                panic!("Unexpected nil in getImmediateAliasedSymbol");
+            let mut target = self.kept_alias_target(symbol);
+            if target.is_nil() {
+                let node = self.get_declaration_of_alias_symbol(symbol);
+                if node.is_nil() {
+                    panic!("Unexpected nil in getImmediateAliasedSymbol");
+                }
+                target = self.get_target_of_alias_declaration(node);
             }
-            let target = self.get_target_of_alias_declaration(node);
             links.set_immediate_target(target);
         }
         links.immediate_target()
