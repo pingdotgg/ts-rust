@@ -254,6 +254,9 @@ heap_bits! {
     go_plain, set_go_plain = 11;
     /// Union: Go `keyPropertyName` is computed.
     key_property_known, set_key_property_known = 12;
+    /// PERF: no Go field. An inference walk to this type was long
+    /// (`infer_memo.rs`).
+    long_inference, set_long_inference = 13;
 }
 
 /// The Go struct that a type's data is.

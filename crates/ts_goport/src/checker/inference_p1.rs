@@ -590,7 +590,7 @@ impl Checker {
             s.priority = priority;
             s.inference_priority = InferencePriority::MAX_VALUE;
             s.contravariant = contravariant;
-            self.infer_from_types(s, original_source, original_target);
+            self.infer_from_types_memo(s, original_source, original_target);
         }
         self.put_inference_state(n);
     }
@@ -599,6 +599,7 @@ impl Checker {
     pub fn infer_from_types(&mut self, n: &mut InferenceState, source: TypeId, target: TypeId) {
         let mut source = source;
         let mut target = target;
+        self.infer_memo.steps = self.infer_memo.steps.wrapping_add(1);
         if !self.could_contain_type_variables(target) || self.is_no_infer_type(target) {
             return;
         }

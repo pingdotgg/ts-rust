@@ -682,6 +682,13 @@ impl Bump {
         first
     }
 
+    /// A number that each allocation changes.
+    #[inline]
+    #[must_use]
+    pub fn mark(&self) -> u64 {
+        u64::from(self.pages.get()) << 32 | u64::from(self.next.get())
+    }
+
     /// The bytes that this owner holds.
     #[must_use]
     pub fn bytes(&self) -> usize {
