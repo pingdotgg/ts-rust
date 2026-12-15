@@ -398,6 +398,7 @@ impl Checker {
         if let Some(&signature) = self.jsx_intrinsic_signatures.get(&key) {
             return signature;
         }
+        let reads = self.unfinished_reads();
         if namespace.is_some() {
             let exports = self.get_exports_of_symbol(namespace);
             let type_symbol = self.get_symbol(exports, "Element", SymbolFlags::TYPE);
@@ -422,7 +423,7 @@ impl Checker {
             TypePredicateId::NIL,
             1,
         );
-        if crate::fast_mode::enabled() {
+        if crate::fast_mode::enabled() && reads == self.unfinished_reads() {
             self.jsx_intrinsic_signatures.insert(key, signature);
         }
         signature

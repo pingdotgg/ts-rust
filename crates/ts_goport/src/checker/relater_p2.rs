@@ -642,6 +642,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
+        let reads = self.unfinished_reads();
         let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
@@ -678,7 +679,10 @@ impl Checker {
             }
             if !mismatched {
                 // A type that is being resolved can be another type later.
-                if !is_narrowed && self.type_resolutions.is_empty() {
+                if !is_narrowed
+                    && self.type_resolutions.is_empty()
+                    && reads == self.unfinished_reads()
+                {
                     discriminator.set_matches_all(n);
                 }
                 continue;

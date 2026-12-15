@@ -970,8 +970,11 @@ impl Checker {
         // Fast mode does not keep the counts of `template_literal_rejects`,
         // so it tests the text ends here.
         let ends = ends.filter(|_| crate::fast_mode::enabled());
+        let reads = self.unfinished_reads();
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
-        if info.is_nil() || info.key_type() != self.unknown_type {
+        if (info.is_nil() || info.key_type() != self.unknown_type)
+            && reads == self.unfinished_reads()
+        {
             self.applicable_index_infos.insert(key, info);
         }
         info

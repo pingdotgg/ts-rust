@@ -1071,9 +1071,10 @@ impl Checker {
         if let Some(answer) = self.const_type_variable_memo.get(key) {
             return answer;
         }
-        let mark = self.const_type_variable_memo.mark;
+        let mark = |c: &Checker| c.const_type_variable_memo.mark + c.unfinished_reads();
+        let before = mark(self);
         let answer = self.is_const_type_variable_walk(t, depth);
-        if self.const_type_variable_memo.mark == mark {
+        if mark(self) == before {
             self.const_type_variable_memo.put(key, answer);
         }
         answer

@@ -1003,13 +1003,16 @@ impl Checker {
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
         // flowskip1 verify: an effect site (flow_skip.rs).
         self.flow_skip.effects += 1;
+        let reads = self.unfinished_reads();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
             false, /*noCacheCheck*/
         );
-        self.last_flow_node = flow;
-        self.last_flow_node_reachable = result;
+        if reads == self.unfinished_reads() {
+            self.last_flow_node = flow;
+            self.last_flow_node_reachable = result;
+        }
         result
     }
 
@@ -1030,9 +1033,12 @@ impl Checker {
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
                         return reachable;
                     }
+                    let reads = self.unfinished_reads();
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    self.flow_node_reachable.insert(flow, reachable);
+                    if reads == self.unfinished_reads() {
+                        self.flow_node_reachable.insert(flow, reachable);
+                    }
                     return reachable;
                 }
                 no_cache_check = false;

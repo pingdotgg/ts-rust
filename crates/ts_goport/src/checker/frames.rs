@@ -628,6 +628,8 @@ pub struct Frames {
     /// The start of the newest computation.
     time: Time,
     low: Cell<Time>,
+    /// See `unfinished_reads`.
+    reads: Cell<u64>,
     /// The private values, oldest first.
     privates: Vec<Private>,
     /// The newest private value of each chain: its number from 1, or 0.
@@ -667,6 +669,7 @@ impl Frames {
             on,
             time: if on { 0 } else { FINAL },
             low: Cell::new(FINAL),
+            reads: Cell::new(0),
             privates: Vec::new(),
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
@@ -867,18 +870,29 @@ impl Checker {
     }
 
     /// The oldest unfinished state that the running computation has read. A
-    /// cache that is not a fact keeps it with its values, for `depends_on`.
+    /// cache that is not a fact and ends with its computation keeps it with
+    /// its values, for `depends_on`.
     #[inline(always)]
     pub(crate) fn low(&self) -> Time {
         self.frames.low.get()
+    }
+
+    /// Moves when unfinished state is read. A cache that is not a fact and
+    /// lives longer than a computation keeps a value only when this did not
+    /// move while the value was computed: a time says nothing later.
+    #[inline(always)]
+    pub(crate) fn unfinished_reads(&self) -> u64 {
+        self.frames.reads.get()
     }
 
     /// The running computation has read unfinished state that was made at
     /// `time`.
     #[inline(always)]
     pub(crate) fn depends_on(&self, time: Time) {
-        if time < self.frames.low.get() {
-            self.frames.low.set(time);
+        if time != FINAL {
+            let Frames { low, reads, .. } = &self.frames;
+            low.set(low.get().min(time));
+            reads.set(reads.get() + 1);
         }
     }
 
@@ -905,6 +919,13 @@ impl Checker {
             Some(value) if value.to_bits() != 0 => value,
             _ => self.get_private(slot),
         }
+    }
+
+    /// The value of a fact when it is final, or nil. For a cache that lives
+    /// longer than the running computation.
+    #[inline(always)]
+    pub(crate) fn get_final<S: Slot>(&self, slot: S) -> S::Value {
+        slot.load(self).unwrap_or(S::Value::from_bits(0))
     }
 
     /// As `get`, when the slot was nil a moment ago.

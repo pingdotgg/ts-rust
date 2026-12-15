@@ -101,6 +101,7 @@ impl Checker {
             + self.suggestion_diagnostics.count as u64
             + u64::from(self.infer_memo.unsettled)
             + self.const_type_variable_memo.mark
+            + self.unfinished_reads()
     }
 
     /// Appends all that a walk reads and writes of the inferences of `n`.

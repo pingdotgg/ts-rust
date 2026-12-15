@@ -1882,7 +1882,7 @@ impl Checker {
     #[inline(never)]
     fn is_weak_resolved_object_type_stored(&self, t: TypeId) -> bool {
         let weak = self.is_weak_resolved_object_type(t);
-        if !self.weak_bits_off {
+        if !self.weak_bits_off && self.get_final(Members(t)).is_some() {
             t.set_is_weak(weak);
             t.set_weak_known(true);
         }
