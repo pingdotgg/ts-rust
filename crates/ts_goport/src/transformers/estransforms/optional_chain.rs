@@ -2,6 +2,8 @@
 
 use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use super::utilities::create_not_null_condition;
+use crate::core::go_panic;
+use crate::gostd::debug::kind_string;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::utilities::is_simple_copiable_expression;
@@ -316,6 +318,20 @@ fn flatten_chain(f: &NodeFactory, mut chain: Node) -> (Node, Nodes) {
     go_assert!(!is_non_null_chain(chain));
     let mut links = Nodes::of(f, &[chain]);
     while !is_tagged_template_expression(chain) && chain.question_dot_token().is_nil() {
+        // PORT: Go `QuestionDotToken` panics for other kinds: `o?.x.#p()` in
+        // a target without private names. The field is nil here, and this
+        // loop would not end.
+        if !matches!(
+            chain.kind(),
+            SyntaxKind::PropertyAccessExpression
+                | SyntaxKind::ElementAccessExpression
+                | SyntaxKind::CallExpression
+        ) {
+            go_panic(format!(
+                "Unhandled case in Node.QuestionDotToken: {}",
+                kind_string(chain.kind())
+            ));
+        }
         chain = skip_partially_emitted_expressions(chain.expression());
         go_assert!(!is_non_null_chain(chain));
         links.push(f, chain);
