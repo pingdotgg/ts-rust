@@ -137,9 +137,6 @@ impl Checker {
         self.resolved_specifiers.clear();
         self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
-        self.settled_callees = Default::default();
-        self.settled_property_types = Default::default();
-        self.settled_optional_types = Default::default();
         self.popped_contextual_info = Default::default();
     }
 

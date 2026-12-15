@@ -103,7 +103,7 @@ impl Checker {
                         args![declaration_name],
                     )));
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         } else {
             self.error(
@@ -324,7 +324,7 @@ impl Checker {
         let type_only_declaration = self
             .alias_symbol_links(source_symbol)
             .type_only_declaration();
-        if self.get(type_only_declaration).is_some() {
+        if self.get_optional(type_only_declaration).is_some() {
             return true;
         }
         if is_type_only_import_or_export_declaration(alias_declaration) {

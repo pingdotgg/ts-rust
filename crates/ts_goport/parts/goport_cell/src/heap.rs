@@ -1410,11 +1410,15 @@ mod region_tests {
         assert_eq!(region::map(at, RUN as usize * PAGE, false), Some(at));
         raw::store64(other * PAGE_UNITS, 0, 7);
         let heap = Bump::new();
-        // Each list takes 2 MiB of the region.
+        // Each list takes 2 MiB of the region, or pages that another test
+        // gave back.
         let items: Vec<u32> = (0..300_000).collect();
-        let lists: Vec<_> = (0..64).map(|_| List::new(&heap, &items)).collect();
+        let mut lists = Vec::new();
+        while REGION.with(|region| region.next) <= other + RUN {
+            assert!(lists.len() < 1024, "the region does not go on");
+            lists.push(List::new(&heap, &items));
+        }
         assert!(lists.iter().all(|list| **list == *items));
-        assert!(REGION.with(|region| region.next) > other + RUN);
         assert_eq!(raw::load64(other * PAGE_UNITS, 0), 7);
         assert_eq!(raw::load64(other * PAGE_UNITS, 8), 0);
     }

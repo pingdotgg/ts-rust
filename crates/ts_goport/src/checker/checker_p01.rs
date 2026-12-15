@@ -8,7 +8,6 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::checker_p34::SettledAnswers;
 use crate::checker::member_layout::MemberLayouts;
 use crate::checker::shared_rules::SharedRules;
 use crate::checker::tables::ObjectIds;
@@ -81,7 +80,9 @@ pub struct ContextualInfo {
     pub t: TypeId,
     pub is_cache: bool,
     /// PERF, not in Go: the answers of a cached entry that can be given
-    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    /// again (see `Checker::effects`) while `lazy::changes` is `changes`.
+    /// `is_settled` is true when `t` is one.
+    pub changes: u64,
     pub is_settled: bool,
     pub is_const_context: Option<bool>,
     pub apparent_type: TypeId,
@@ -893,8 +894,9 @@ pub struct Checker {
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
-    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
-    /// now. Such a type can have an incomplete member table.
+    /// Not in Go: the calls of `resolve_structured_type_members_slow` and
+    /// `get_base_types` that run now. A member table can be incomplete, or the
+    /// end of the call can replace it.
     pub members_in_progress: u32,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
@@ -956,8 +958,6 @@ pub struct Checker {
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
-    /// The count at the start of the `get_type_of_expression` that runs now, or -1.
-    pub flow_count_reader: i32,
     pub flow_type_cache: FxHashMap<Node, (TypeId, Time)>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
@@ -967,16 +967,7 @@ pub struct Checker {
     pub(crate) flow_bit: FlowFlags,
     /// The number of `get_effects_signature` calls that look for a signature.
     pub(crate) effects_lookups: u32,
-    pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
-    /// PERF, not in Go: the type of a callee, and whether its check can start
-    /// a flow analysis (see `Checker::check_callee`).
-    pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
-    /// PERF, not in Go: the type of a property (type, name) of a contextual type.
-    pub(crate) settled_property_types: SettledAnswers<TypeId>,
-    /// PERF, not in Go: the union of a type and `undefined`.
-    pub(crate) settled_optional_types: SettledAnswers<TypeId>,
-    /// PERF, not in Go: the number of contextual types that were asked for.
-    pub(crate) contextual_type_reads: u64,
+    pub flow_node_post_super: LazyMap<FlowNodeId, bool>,
     pub contextual_infos: Vec<ContextualInfo>,
     /// PERF, not in Go: the cached entry that the last change of
     /// `contextual_infos` popped, or the zero value.
@@ -1036,6 +1027,9 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    /// PERF: not in Go. `merge_version` when the globals were complete, or
+    /// `u64::MAX` before that (`names_are_final`).
+    pub(crate) merges_at_start: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
@@ -1120,6 +1114,7 @@ impl Checker {
             identity_relation,
         ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
         let job = FileJob::with_errors(errors.iter());
+        let merges_at_start = if fixed.globals_complete { 0 } else { u64::MAX };
         let flow_bit = crate::ast::checker_bit(links.number());
         Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
@@ -1192,18 +1187,13 @@ impl Checker {
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
-            flow_count_reader: -1,
             flow_type_cache: FxHashMap::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
-            flow_node_reachable: FxHashMap::default(),
+            flow_node_reachable: Default::default(),
             flow_bit,
             effects_lookups: 0,
-            flow_node_post_super: FxHashMap::default(),
-            settled_callees: Default::default(),
-            settled_property_types: Default::default(),
-            settled_optional_types: Default::default(),
-            contextual_type_reads: 0,
+            flow_node_post_super: Default::default(),
             contextual_infos: Vec::new(),
             popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),
@@ -1239,6 +1229,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
+            merges_at_start,
             weak_bits_off,
             union_subset_answers: FxHashMap::default(),
             made_types: 0,

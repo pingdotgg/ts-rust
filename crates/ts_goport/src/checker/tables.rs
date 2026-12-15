@@ -245,7 +245,8 @@ impl Instantiations {
             Some(fact) if value.is_some() => TypeId::from_bits(fact.publish(value.to_bits())),
             Some(_) => value,
             None => {
-                self.own.insert(key, (value, depth));
+                let old = self.own.insert(key, (value, depth));
+                lazy::replaces(old.map_or(TypeId::NIL, |old| old.0), value);
                 value
             }
         }
@@ -286,8 +287,8 @@ pub trait Map: Default {
     type Key: Key;
     type Value: Word;
     fn find(&self, key: Self::Key) -> Option<Self::Value>;
-    /// Also when the key has a value.
-    fn put(&mut self, key: Self::Key, value: Self::Value);
+    /// Also when the key has a value. Returns the value before.
+    fn put(&mut self, key: Self::Key, value: Self::Value) -> Option<Self::Value>;
 }
 
 impl<K: Key + Eq + Hash, V: Word, S: BuildHasher + Default> Map for HashMap<K, V, S> {
@@ -298,8 +299,8 @@ impl<K: Key + Eq + Hash, V: Word, S: BuildHasher + Default> Map for HashMap<K, V
         self.get(&key).copied()
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -311,8 +312,8 @@ impl<K: Word, V: Word> Map for HMap<K, V> {
         self.get(key)
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -324,8 +325,8 @@ impl<K: Key + FlatKey, V: Word + Default> Map for FlatMap<K, V> {
         self.get(&key).copied()
     }
     #[inline]
-    fn put(&mut self, key: K, value: V) {
-        self.insert(key, value);
+    fn put(&mut self, key: K, value: V) -> Option<V> {
+        self.insert(key, value)
     }
 }
 
@@ -389,13 +390,14 @@ impl<M: Map> Table<M> {
         value
     }
 
-    /// `insert` for a table that only this checker has. Else nothing: the
-    /// value is in with `fact`.
+    /// `insert` for a table that only this checker has. Returns the value
+    /// before. Else nothing: the value is in with `fact`.
     #[inline]
-    pub fn insert_own(&mut self, key: M::Key, value: M::Value) {
-        if self.shared.is_none() {
-            self.own.put(key, value);
+    pub fn insert_own(&mut self, key: M::Key, value: M::Value) -> Option<M::Value> {
+        if self.shared.is_some() {
+            return None;
         }
+        self.own.put(key, value)
     }
 
     /// Gives `key` the value also when it has another one. No other thread
@@ -404,8 +406,21 @@ impl<M: Map> Table<M> {
     pub fn put(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
         match &self.shared {
             Some(shared) => shared.fact(heap, key).init(value.to_bits()),
-            None => self.own.put(key, value),
+            None => {
+                self.own.put(key, value);
+            }
         }
+    }
+
+    /// `put` of a fact that only this checker has. It counts for the memos
+    /// (`goport_cell::lazy`).
+    #[inline]
+    pub fn put_lazy(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
+        if self.shared.is_some() {
+            return self.put(heap, key, value);
+        }
+        let old = self.own.put(key, value);
+        lazy::replaces(old.map_or(0, Word::to_bits), value.to_bits());
     }
 
     /// The place of the value of `key`, for `fact::commit`. `None`: only this

@@ -213,7 +213,7 @@ impl Checker {
         let (t, depth) = self.get_with_depth(key);
         if depth > 0 {
             // A kept answer (`Checker::effects`) would not count it again.
-            self.infer_memo.unsettled += 1;
+            lazy::touch();
             let depth = self.instantiation_stack.len() + usize::from(depth);
             self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
             if depth > 100 {

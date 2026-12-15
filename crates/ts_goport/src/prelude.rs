@@ -21,6 +21,7 @@ pub use crate::unported;
 pub use goport_cell::heap::Bump;
 #[cfg(target_family = "wasm")]
 pub use goport_cell::heap::nil_is_zero;
+pub use goport_cell::lazy;
 pub use goport_cell::list::{List, Span};
 pub use indexmap::{IndexMap, IndexSet};
 pub use rustc_hash::{FxHashMap, FxHashSet};

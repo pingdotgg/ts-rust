@@ -324,6 +324,7 @@ impl Checker {
         // PORT: port-only. Lets `get_suggestion_for_symbol_name_lookup` keep
         // results from the globals table (see there).
         self.fixed.globals_complete = true;
+        self.merges_at_start = self.merge_version;
     }
 
     // Go: checker/checker.go:1423 mergeGlobalSymbol
@@ -1412,7 +1413,7 @@ impl Checker {
                     type_only_declaration,
                     &name,
                 );
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
         // Look at 'compilerOptions.isolatedModules' and not 'getIsolatedModules(...)' (which considers 'verbatimModuleSyntax')
@@ -1521,7 +1522,7 @@ impl Checker {
                     diag::X_0_is_declared_here,
                     args![declaration_name],
                 )));
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         }
     }

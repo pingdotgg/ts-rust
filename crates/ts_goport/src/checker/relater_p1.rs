@@ -124,6 +124,13 @@ impl std::hash::Hasher for CacheKeyHasher {
 pub type CacheKeyMap<V> =
     std::collections::HashMap<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
 
+/// A `CacheKeyMap` of values that are computed between the lookup and the
+/// insert. So a nested computation can insert the same key first.
+pub type LazyCacheKeyMap<V> =
+    lazy::Cache<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+/// An `FxHashMap` of such values.
+pub type LazyMap<K, V> = lazy::Cache<K, V, rustc_hash::FxBuildHasher>;
+
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
 // low half as is (the same bits `CacheKeyHasher` uses).
 impl FlatKey for CacheHashKey {
@@ -268,6 +275,9 @@ impl PlainResultTable {
             loop {
                 let old = self.slots[i];
                 if old >> RESULT_BITS == packed {
+                    if old != entry {
+                        lazy::change();
+                    }
                     self.slots[i] = entry;
                     return;
                 }
@@ -501,15 +511,20 @@ impl Relation {
             *first = result;
             return result;
         }
-        match key {
-            RelationKey::Plain(key) => self.set_plain(key, result),
+        let old = match key {
+            RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
                 if let Some(store) = &self.store {
                     store.count(&mut self.new_results);
+                    return self.generic.insert(heap, key, result);
                 }
-                self.generic.insert(heap, key, result)
+                self.generic.insert_own(key, result)
             }
+        };
+        if let Some(old) = old {
+            lazy::overwrites(old, result);
         }
+        result
     }
 
     #[inline]
@@ -526,7 +541,9 @@ impl Relation {
         match key.packed() {
             Some(packed) => self.plain.insert(packed, result),
             None => {
-                self.plain_wide.insert(key, result);
+                if let Some(old) = self.plain_wide.insert(key, result) {
+                    lazy::overwrites(old, result);
+                }
             }
         }
         result

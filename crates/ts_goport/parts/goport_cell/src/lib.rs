@@ -24,6 +24,7 @@ pub mod frames;
 pub mod heap;
 pub mod ids;
 pub mod index;
+pub mod lazy;
 pub mod list;
 pub mod map;
 pub mod record;

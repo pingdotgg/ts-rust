@@ -529,12 +529,12 @@ impl Checker {
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
                     {
                         let frame = self.begin();
-                        self.set_unfinished(slot, known);
+                        self.show_part(slot, known);
                         let prop_type = self.get_type_of_symbol(prop);
                         if !self.is_generic_type(prop_type) {
                             known |= CheckFlags::IS_DISCRIMINANT;
                         }
-                        known = self.finish(frame, slot, known);
+                        known = self.settle_part(frame, slot, known);
                     } else {
                         known = self.set_final(slot, known);
                     }
@@ -964,7 +964,7 @@ impl Checker {
                 )
             });
             if let Some(stack_index) = self.get_variance_stack_index(symbol) {
-                self.depends_on(self.variance_stack[stack_index].time);
+                self.sees_unfinished(self.variance_stack[stack_index].time);
                 // We've detected a circularity. Since we may compute different variances depending on where
                 // we enter a circularity, we find the generic type with the "smallest" symbol in the circular
                 // region of the variance stack and restart the computation from there if necessary. This
@@ -1097,8 +1097,10 @@ impl Checker {
             }
         }
         let variances = self.get(slot);
-        // An open computation can show an empty list.
-        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        if variances.is_empty() {
+            // The marker of an open computation.
+            lazy::touch();
+        }
         variances
     }
 

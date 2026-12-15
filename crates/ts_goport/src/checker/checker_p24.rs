@@ -954,14 +954,12 @@ impl Checker {
             let mut reduced = self.get(ReducedIntersection(t));
             if reduced.is_nil() {
                 let frame = self.begin();
-                self.set_unfinished(ReducedIntersection(t), t);
                 // The flag can be seen before the answer.
-                self.infer_memo.partial += 1;
+                self.show_part(ReducedIntersection(t), t);
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
-                self.infer_memo.partial -= 1;
                 reduced = if is_never { self.never_type } else { t };
-                reduced = self.finish(frame, ReducedIntersection(t), reduced);
+                reduced = self.settle_part(frame, ReducedIntersection(t), reduced);
             }
             return reduced;
         }
@@ -1401,10 +1399,6 @@ impl Checker {
         if self.pop_type_resolution() {
             if self.get(slot).is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                // constvar1: the instantiation can write the list first.
-                let old = self.get(slot);
-                let changed = old.is_some() && old[..] != resolved[..];
-                self.const_type_variable_memo.overwrite(changed);
                 return self.finish(frame, slot, self.list_non_nil(&resolved));
             }
         } else {
@@ -1585,7 +1579,7 @@ impl Checker {
                 }
                 if self.get(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    return self.finish(frame, slot, default_type);
+                    return self.settle(frame, slot, default_type);
                 }
             }
             self.end(frame);
@@ -1841,11 +1835,8 @@ impl Checker {
                 Some(key) => cache.aliased.get(key),
             };
             if let Some(&cached_type) = cached {
-                if cache.low != FINAL {
-                    self.depends_on(cache.low);
-                }
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                self.sees_unfinished(cache.low);
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1891,8 +1882,7 @@ impl Checker {
         // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
         // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-        self.const_type_variable_memo.mark += 1;
+        lazy::touch();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,

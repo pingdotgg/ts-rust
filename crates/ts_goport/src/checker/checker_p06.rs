@@ -1627,7 +1627,7 @@ impl Checker {
                             type_only_declaration,
                             id.text(),
                         );
-                        self.add_diagnostic(diagnostic);
+                        self.add_diagnostic_then_related(diagnostic);
                     }
                 }
             }

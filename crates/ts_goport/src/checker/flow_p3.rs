@@ -1018,6 +1018,8 @@ impl Checker {
     // Go: checker/flow.go:2513 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
         self.note_flow_effect();
+        // A later lookup can give another answer, so no memo keeps this one.
+        lazy::touch();
         let reads = self.unfinished_reads();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
