@@ -902,34 +902,51 @@ fn simple_normalize_path(path: &str) -> Option<String> {
 // hasRelativePathSegment reports whether p contains ".", "..", "./", "../", "/.", "/..", "//", "/./", or "/../".
 fn has_relative_path_segment(p: &str) -> bool {
     // PORT: the answer is true exactly when a segment is "." or ".." or
-    // empty between two slashes. memchr jumps from '/' to '/' and tests
-    // only the bytes after it, so a `node_modules/.pnpm` segment (a dot
-    // that starts a name) does not need the byte loop of Go.
+    // empty between two slashes.
     let fast = has_dot_or_empty_segment(p.as_bytes());
     debug_assert_eq!(fast, has_relative_path_segment_go(p), "{p}");
     fast
 }
 
 /// True when a segment of `b` is "." or "..", or a slash follows a slash.
-/// Two SIMD searches, for "//" and for "/." (a dot that starts a segment,
-/// rare in a path), cost less than a search per slash.
 fn has_dot_or_empty_segment(b: &[u8]) -> bool {
-    static SLASH_SLASH: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"//"));
-    static SLASH_DOT: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"/."));
-    // The segment that starts at `i` is "." or "..".
-    let dot_segment = |i: usize| match b.get(i) {
-        Some(b'.') => match b.get(i + 1) {
-            None | Some(b'/') => true,
-            Some(b'.') => matches!(b.get(i + 2), None | Some(b'/')),
-            Some(_) => false,
-        },
-        _ => false,
+    // True when `b` starts with a slash or with the segment "." or "..".
+    let starts_with_one = |b: &[u8]| {
+        matches!(
+            b,
+            [b'/', ..] | [b'.'] | [b'.', b'/', ..] | [b'.', b'.'] | [b'.', b'.', b'/', ..]
+        )
     };
-    dot_segment(0)
-        || SLASH_SLASH.find(b).is_some()
-        || SLASH_DOT.find_iter(b).any(|i| dot_segment(i + 1))
+    if b.first() == Some(&b'.') && starts_with_one(b) {
+        return true;
+    }
+    // PERF: "//" and "/." are rare, so look for them in 8 byte pairs at once.
+    // '.' and '/' differ in the lowest bit: a byte of `pairs` is 0 for each
+    // of the two. The lowest bit of `zeros` is in the first 0 byte.
+    const SLASHES: u64 = u64::from_ne_bytes([b'/'; 8]);
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    let mut rest = b;
+    while let Some(window) = rest.first_chunk::<9>() {
+        let word = |bytes: Option<&[u8; 8]>| u64::from_le_bytes(*bytes.expect("8 of 9 bytes"));
+        let (bytes, next) = (word(window.first_chunk()), word(window.last_chunk()));
+        let pairs = (bytes ^ SLASHES) | ((next | ONES) ^ SLASHES);
+        let zeros = pairs.wrapping_sub(ONES) & !pairs & (ONES << 7);
+        if zeros == 0 {
+            rest = &rest[8..];
+            continue;
+        }
+        rest = &rest[zeros.trailing_zeros() as usize / 8 + 1..];
+        if starts_with_one(rest) {
+            return true;
+        }
+    }
+    while let [first, after @ ..] = rest {
+        if *first == b'/' && starts_with_one(after) {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 // Go: tspath/path.go:554 hasRelativePathSegment (the debug check of
@@ -2262,7 +2279,7 @@ mod relative_segment_tests {
     }
 
     /// The fast `has_relative_path_segment` gives Go's answer for every path
-    /// of up to 8 bytes over '.', '/' and 'a'.
+    /// of up to 8 bytes over '.', '/' and 'a', also inside a longer path.
     #[test]
     fn has_relative_path_segment_matches_go() {
         let mut level = vec![String::new()];
@@ -2272,11 +2289,17 @@ mod relative_segment_tests {
                 .flat_map(|path| ['.', '/', 'a'].map(|c| format!("{path}{c}")))
                 .collect();
             for path in &level {
-                assert_eq!(
-                    has_dot_or_empty_segment(path.as_bytes()),
-                    has_relative_path_segment_go(path),
-                    "{path}"
-                );
+                for path in [
+                    path.clone(),
+                    format!("/node_modules{path}/index"),
+                    format!("/node_modules/abc{path}"),
+                ] {
+                    assert_eq!(
+                        has_dot_or_empty_segment(path.as_bytes()),
+                        has_relative_path_segment_go(&path),
+                        "{path}"
+                    );
+                }
             }
         }
     }
