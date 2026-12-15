@@ -1233,7 +1233,7 @@ impl Checker {
                     b.push('@');
                     b.push_str(&symbol.name());
                     b.push('@');
-                    b.push_str(&get_symbol_id(symbol).to_string());
+                    b.push_str(&symbol_number(symbol).to_string());
                     unique_type = self.new_unique_es_symbol_type(symbol, &b);
                     self.unique_es_symbol_types.insert(symbol, unique_type);
                 }

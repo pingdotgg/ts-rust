@@ -161,7 +161,7 @@ pub fn symbol_handle(symbol: SymbolId) -> SymbolID {
     if symbol.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    SymbolID(get_symbol_id(symbol))
+    SymbolID(symbol_handle_number(symbol))
 }
 
 // Go: proto.go:59 TypeHandle

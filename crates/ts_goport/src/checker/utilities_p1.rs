@@ -602,9 +602,7 @@ impl Checker {
             self.type_order.needs_id.set(true);
             return 1;
         }
-        let id1 = get_symbol_id(s1);
-        let id2 = get_symbol_id(s2);
-        id1.cmp(&id2) as i32
+        symbol_number(s1).cmp(&symbol_number(s2)) as i32
     }
 
     // Go: checker/utilities.go:393 compareNodes
@@ -2075,7 +2073,7 @@ type Copy = ReturnType<typeof spread>;
                 .expect("a spread with the symbol of `s`");
             assert!(!c.type_order.not_transitive.get());
             // The later expression gets the lower symbol id.
-            assert!(get_symbol_id(n.symbol()) < get_symbol_id(s.symbol()));
+            assert!(symbol_number(n.symbol()) < symbol_number(s.symbol()));
             for (a, b) in [(copy, s), (s, n), (n, copy)] {
                 assert!(c.compare_types(a, b) < 0, "{a:?} {b:?}");
             }

@@ -5093,7 +5093,7 @@ mod tests {
                 bind.private_name_classes
                     .iter()
                     .map(|class| {
-                        let id = crate::ast::get_symbol_id(class.symbol());
+                        let id = crate::ast::symbol_number(class.symbol());
                         let name = class.name();
                         let name = if name.is_nil() { "" } else { name.text() };
                         (name.to_string(), id)

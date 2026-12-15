@@ -10,21 +10,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 // symbol name is `next_pattern_id`.
 /// The last id of `next_pattern_id`.
 static LAST_PATTERN_ID: AtomicU32 = AtomicU32::new(0);
-static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(0);
-/// Go `nextSymbolBlockId`: the start of the next block of symbol ids that a
-/// link store takes (`SymbolIdGenerator`).
-static NEXT_SYMBOL_BLOCK_ID: AtomicU32 = AtomicU32::new(0);
-
-// Go: ast/utilities.go:49 BlockIdOffset
-/// The first block id. A block id is always 15 digits long, and the text
-/// of a late-bound name holds it (`__@k@<id>`): the node builder counts its
-/// length, and `compare_symbols` compares names as text before ids.
-pub const BLOCK_ID_OFFSET: u64 = 0x1_0000_0000_0000;
-// Go: ast/utilities.go:50 BlockIdSize (core.LinkPageSize)
-const BLOCK_ID_SIZE: u32 = 256;
-/// `SymbolId::go_id` holds the block id `BLOCK_ID_OFFSET + n` as
-/// `BLOCK_ID | n`.
-const BLOCK_ID: u32 = 1 << 31;
 
 /// The id in the name of the symbol of an ambient module with a pattern and
 /// import attributes (binder.go:314), where Go writes `GetNodeId` of the
@@ -33,73 +18,161 @@ pub fn next_pattern_id() -> u32 {
     LAST_PATTERN_ID.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+// PORT: a Go symbol has one 64-bit id. Go uses it as a key, and it shows the
+// order and the text of a few ids. Here these are two things:
+// - the key is the place of the symbol in memory (`get_symbol_id`);
+// - the number that Go shows (`symbol_number`) is `SymbolId::go_id`, with 32
+//   bits. Its ranges are below, in the order of Go's ids. A language server
+//   gives 559,616 for one edit of a large file, so it leaves the numbers of Go
+//   after 950 edits. Two symbols can have the same number then: it only
+//   decides the order of symbols with the same name and declaration.
+
+/// From 1: the symbols that get an id from `get_symbol_id`.
+static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(1);
+/// All those that come after the end of this range.
+const LAST_SYMBOL_ID: u32 = OF_CHECKERS - 1;
+/// The ids from checkers. Each checker takes blocks from one counter.
+const OF_CHECKERS: u32 = 1 << 29;
+static NEXT_BLOCK: AtomicU32 = AtomicU32::new(OF_CHECKERS);
+/// From here on that counter is only for the symbols of files (5,637 for one
+/// edit), as all checkers see them.
+const OF_FILES: u32 = 1 << 30;
+/// The symbols that a checker makes after that. No other checker sees them, so
+/// each checker counts from here.
+const OWN: u32 = 1 << 31;
+
+// Go: ast/utilities.go:49 BlockIdOffset
+/// The first id of a checker in Go. Such an id is always 15 digits long, and
+/// the text of a late-bound name holds it (`__@k@<id>`): the node builder
+/// counts its length, and `compare_symbols` compares names as text before ids.
+pub const BLOCK_ID_OFFSET: u64 = 0x1_0000_0000_0000;
+// Go: ast/utilities.go:50 BlockIdSize (core.LinkPageSize)
+const BLOCK_ID_SIZE: u32 = 256;
+
 // Go: ast/utilities.go:36 GetSymbolId
+/// The key of `symbol`. As in Go, a symbol without an id gets one here.
 // PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`.
 #[inline]
 pub fn get_symbol_id(symbol: SymbolId) -> u64 {
-    symbol_id_or(symbol, || {
-        NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1
-    })
+    give_symbol_id(symbol, || {
+        let id = NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed);
+        if id >= LAST_SYMBOL_ID {
+            NEXT_SYMBOL_ID.store(LAST_SYMBOL_ID, Ordering::Relaxed);
+        }
+        id.min(LAST_SYMBOL_ID)
+    });
+    u64::from(symbol.bits())
 }
 
-/// The id of `symbol`, from `give` when it has none.
+/// The value of Go `GetSymbolId`, where Go shows it: in a text, or in the
+/// order of symbols. It gives an id as `get_symbol_id` does.
+pub fn symbol_number(symbol: SymbolId) -> u64 {
+    get_symbol_id(symbol);
+    let id = u64::from(symbol.go_id());
+    match id.checked_sub(u64::from(OF_CHECKERS)) {
+        Some(n) => BLOCK_ID_OFFSET + n,
+        None => id,
+    }
+}
+
+/// A number that no other symbol has, for a client of the API. It is
+/// `symbol_number` for the ids of Go: such a client can find that number in
+/// the name of a late-bound member.
+pub fn symbol_handle_number(symbol: SymbolId) -> u64 {
+    let number = symbol_number(symbol);
+    match symbol.go_id() {
+        LAST_SYMBOL_ID | OF_FILES.. => 1 << 32 | get_symbol_id(symbol),
+        _ => number,
+    }
+}
+
+/// `symbol` gets the id of `next` when it has none.
 #[inline(always)]
-fn symbol_id_or(symbol: SymbolId, give: impl FnOnce() -> u32) -> u64 {
-    let mut id = symbol.go_id();
-    if id == 0 {
+fn give_symbol_id(symbol: SymbolId, next: impl FnOnce() -> u32) {
+    if symbol.go_id() == 0 {
         if symbol.is_nil() {
             // Go loads `symbol.id`.
             crate::core::go_nil_dereference_at(0x8);
         }
-        id = symbol.publish_go_id(give());
+        symbol.publish_go_id(next());
     }
-    u64::from(id & !BLOCK_ID) + u64::from(id >> 31) * BLOCK_ID_OFFSET
 }
 
 // Go: ast/utilities.go:74 SymbolIdGenerator
-/// The block ids of one checker (`Checker::value_symbol_links`). It
-/// takes a block of `BLOCK_ID_SIZE` ids when it has given the last one, and
-/// gives them in order. The rest of a block is lost with the store, as in
-/// Go.
+/// The ids that one checker gives (`Checker::value_symbol_links`). It takes a
+/// block of `BLOCK_ID_SIZE` ids when it has given the last one, and gives them
+/// in order. The rest of a block is lost with the store, as in Go.
 // PORT: `Cell`s, as the store's `TryGet` reads take `&self`.
 #[derive(Debug, Default)]
 pub struct SymbolIdGenerator {
+    /// The next id of the block. At the end of a block it is a multiple of
+    /// `BLOCK_ID_SIZE`.
     next: std::cell::Cell<u32>,
-    /// The end of the block of `next`.
-    end: std::cell::Cell<u32>,
+    /// The number of ids that it gave from `OWN`.
+    own: std::cell::Cell<u32>,
 }
 
 impl SymbolIdGenerator {
     // Go: ast/utilities.go:79 (*SymbolIdGenerator).GetSymbolId
-    /// The id of `symbol`: a block id of this generator when it has no id.
-    /// A symbol with an id (global or block) keeps it, and takes nothing.
-    pub fn get_symbol_id(&self, symbol: SymbolId) -> u64 {
-        symbol_id_or(symbol, || self.next_id())
+    /// Gives `symbol` the next id of this checker when it has no id.
+    pub fn give_id(&self, symbol: SymbolId) {
+        give_symbol_id(symbol, || {
+            let own = symbol.flags().intersects(SymbolFlags::TRANSIENT);
+            self.take(&NEXT_BLOCK, own, 1).0
+        });
     }
 
-    /// The next block id, as `SymbolId::go_id` holds it.
+    /// The next id for a symbol that this checker makes, as `SymbolId::go_id`
+    /// holds it.
     #[inline]
     pub(crate) fn next_id(&self) -> u32 {
-        let mut next = self.next.get();
-        if next == self.end.get() {
-            next = NEXT_SYMBOL_BLOCK_ID.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
-            self.end.set(next + BLOCK_ID_SIZE);
-        }
-        self.next.set(next + 1);
-        BLOCK_ID | next
+        self.take(&NEXT_BLOCK, true, 1).0
     }
 
-    /// The next `n` block ids: `add` gets the first one and the number of
+    /// `next_id` for `n` symbols: `add` gets the first one and the number of
     /// each run of ids that follow each other.
     pub(crate) fn next_ids(&self, mut n: u32, mut add: impl FnMut(u32, u32)) {
         while n != 0 {
-            let first = self.next_id();
-            let more = (n - 1).min(self.end.get() - self.next.get());
-            self.next.set(self.next.get() + more);
-            add(first, more + 1);
-            n -= more + 1;
+            let (first, count) = self.take(&NEXT_BLOCK, true, n);
+            add(first, count);
+            n -= count;
         }
     }
+
+    /// At most `n` ids that follow each other: the first one and their number.
+    /// `own`: they are for symbols that this checker makes.
+    #[inline]
+    fn take(&self, blocks: &AtomicU32, own: bool, n: u32) -> (u32, u32) {
+        let mut next = self.next.get();
+        let end = next.is_multiple_of(BLOCK_ID_SIZE);
+        let block = if end {
+            blocks.load(Ordering::Relaxed)
+        } else {
+            next
+        };
+        if own && block >= OF_FILES {
+            let given = self.own.get();
+            self.own.set(given + n);
+            return (OWN + given, n);
+        }
+        if end {
+            next = next_block(blocks);
+        }
+        let n = n.min(BLOCK_ID_SIZE - next % BLOCK_ID_SIZE);
+        self.next.set(next + n);
+        (next, n)
+    }
+}
+
+/// The first id of the next block. After the last one before `OWN` comes
+/// `OF_FILES` again.
+#[cold]
+fn next_block(blocks: &AtomicU32) -> u32 {
+    let block = blocks.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
+    if block == OWN - BLOCK_ID_SIZE {
+        blocks.store(OF_FILES, Ordering::Relaxed);
+    }
+    block
 }
 
 // Go: ast/utilities.go:95 GetSymbolTable
@@ -1165,6 +1238,12 @@ pub fn set_parent_in_children(node: Node) {
 mod symbol_id_tests {
     use super::*;
 
+    /// `symbol_number`, from `ids` when the symbol has no id.
+    fn number_from(ids: &SymbolIdGenerator, symbol: SymbolId) -> u64 {
+        ids.give_id(symbol);
+        symbol_number(symbol)
+    }
+
     /// A block id is 15 digits long, and a symbol keeps the id that it got
     /// first, from a link store or from `get_symbol_id`.
     #[test]
@@ -1173,13 +1252,13 @@ mod symbol_id_tests {
         let symbol = || SymbolId::new(&heap, SymbolFlags::NONE, "x");
         let (read, named) = (symbol(), symbol());
         let ids = SymbolIdGenerator::default();
-        let block = ids.get_symbol_id(read);
+        let block = number_from(&ids, read);
         assert_eq!(block.to_string().len(), 15);
-        assert_eq!(get_symbol_id(read), block);
-        let id = get_symbol_id(named);
-        assert!(id < u64::from(BLOCK_ID));
-        assert_eq!(ids.get_symbol_id(named), id);
-        assert_eq!(ids.get_symbol_id(symbol()), block + 1);
+        assert_eq!(symbol_number(read), block);
+        let id = symbol_number(named);
+        assert!(id < u64::from(OF_CHECKERS));
+        assert_eq!(number_from(&ids, named), id);
+        assert_eq!(number_from(&ids, symbol()), block + 1);
     }
 
     /// The symbols that checkers make have ids of their own. A binder symbol
@@ -1191,7 +1270,7 @@ mod symbol_id_tests {
         let checker = || {
             let heap = Bump::new();
             let own = SymbolId::new(&heap, SymbolFlags::NONE, "own");
-            (get_symbol_id(own), get_symbol_id(shared))
+            (symbol_number(own), symbol_number(shared))
         };
         let [(first, id), (second, same_id)] = std::thread::scope(|s| {
             [s.spawn(checker), s.spawn(checker)].map(|t| t.join().expect("a checker"))
@@ -1205,13 +1284,13 @@ mod symbol_id_tests {
     fn block_ids_come_with_the_block_counter() {
         let heap = Bump::new();
         let [a, b] = ["a", "b"].map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
-        let id = SymbolIdGenerator::default().get_symbol_id(a);
+        let id = number_from(&SymbolIdGenerator::default(), a);
         let worker = || {
-            assert_eq!(get_symbol_id(a), id);
-            SymbolIdGenerator::default().get_symbol_id(b)
+            assert_eq!(symbol_number(a), id);
+            number_from(&SymbolIdGenerator::default(), b)
         };
         let other = std::thread::scope(|s| s.spawn(worker).join().expect("a worker"));
-        assert_eq!(get_symbol_id(b), other);
+        assert_eq!(symbol_number(b), other);
         assert_ne!(id, other);
         for id in [id, other] {
             assert_eq!((id - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
@@ -1226,10 +1305,10 @@ mod symbol_id_tests {
         let symbols: Vec<_> = (0..2000)
             .map(|_| SymbolId::new(&heap, SymbolFlags::NONE, "x"))
             .collect();
-        let global = || symbols.iter().map(|&s| get_symbol_id(s)).collect();
+        let global = || symbols.iter().map(|&s| symbol_number(s)).collect();
         let block = || {
             let ids = SymbolIdGenerator::default();
-            symbols.iter().map(|&s| ids.get_symbol_id(s)).collect()
+            symbols.iter().map(|&s| number_from(&ids, s)).collect()
         };
         let threads: [Vec<u64>; 4] = std::thread::scope(|s| {
             [
@@ -1255,13 +1334,32 @@ mod symbol_id_tests {
         let given: Vec<u64> = (0..300)
             .map(|_| {
                 let global = symbol();
-                assert_eq!(get_symbol_id(global), ids.get_symbol_id(global));
-                ids.get_symbol_id(symbol())
+                assert_eq!(symbol_number(global), number_from(&ids, global));
+                number_from(&ids, symbol())
             })
             .collect();
         for block in given.chunks(BLOCK_ID_SIZE as usize) {
             assert_eq!((block[0] - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
             assert!(block.windows(2).all(|pair| pair[1] == pair[0] + 1));
         }
+    }
+
+    /// After `OF_FILES` the symbols that a checker makes take no more blocks.
+    /// The symbols of files take the last one, and then the first again.
+    #[test]
+    fn own_symbols_take_no_block_after_the_common_ones() {
+        let blocks = AtomicU32::new(OF_FILES - BLOCK_ID_SIZE);
+        let [a, b] = [(); 2].map(|()| SymbolIdGenerator::default());
+        assert_eq!(a.take(&blocks, true, 300), (OF_FILES - BLOCK_ID_SIZE, 256));
+        for ids in [&a, &b] {
+            assert_eq!(ids.take(&blocks, true, 300), (OWN, 300));
+            assert_eq!(ids.take(&blocks, true, 1), (OWN + 300, 1));
+        }
+        assert_eq!(a.take(&blocks, false, 1), (OF_FILES, 1));
+        blocks.store(OWN - BLOCK_ID_SIZE, Ordering::Relaxed);
+        assert_eq!(b.take(&blocks, false, 1), (OWN - BLOCK_ID_SIZE, 1));
+        let c = SymbolIdGenerator::default();
+        assert_eq!(c.take(&blocks, false, 1), (OF_FILES, 1));
+        assert_eq!(a.take(&blocks, false, 1), (OF_FILES + 1, 1));
     }
 }
