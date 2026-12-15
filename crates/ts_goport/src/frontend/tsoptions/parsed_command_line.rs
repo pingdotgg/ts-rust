@@ -1159,6 +1159,7 @@ impl ParsedCommandLine {
             Some(&**self.compiler_options()),
             fs,
             &self.content_mapper_extensions(),
+            1,
         );
         parsed_config.file_names = file_names;
         ParsedCommandLine {

@@ -15,8 +15,6 @@ const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
     "GOPORT_FAST_SPLIT",
-    "GOPORT_FAST_SPLIT_DEP",
-    "GOPORT_FAST_STEAL",
 ];
 
 /// Writes `files` to a new scratch dir and returns it.
@@ -207,12 +205,10 @@ fn split_go(checkers: usize) -> String {
 /// each of 3 runs, for each other N from 2 to 7. The `--checkers 1` run
 /// shows that the port's output also depends on the split.
 ///
-/// `skipLibCheck` keeps the lib files out of the check work, so the
-/// work-stealing pass (`GOPORT_FAST_STEAL=1`, not deterministic) would move
-/// some of these files to another checker. tsgo gets no `GOPORT_FAST_STEAL`
-/// of the caller (`run_bin`), so the result does not depend on it. Only the
-/// last run sets it, without `--fast`: the steal pass is part of fast mode,
-/// so the default keeps Go's split.
+/// The checkers of `--fast` share out the files while they check, so the
+/// files of each checker change from run to run. The TS5114 errors make
+/// `--fast` check again with Go's split. `GOPORT_FAST_SPLIT=random:<seed>`
+/// starts from a random split. Without `--fast` it does nothing.
 #[test]
 fn same_output_on_every_run() {
     let mut files = vec![("deep.ts".to_string(), format!("{REC_TS}\n"))];
@@ -245,7 +241,11 @@ fn same_output_on_every_run() {
             check(&["--fast", "--checkers", &count], checkers, &label);
         }
     }
-    let steal = [("GOPORT_FAST_STEAL", "1")];
-    check_with(&[], &steal, 4, "GOPORT_FAST_STEAL=1 without --fast");
+    for seed in ["1", "2", "3", "4", "5"] {
+        let split = format!("random:{seed}");
+        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+        check_with(&["--fast"], &vars, 4, &format!("--fast, {split}"));
+        check_with(&[], &vars, 4, &format!("{split} without --fast"));
+    }
     fs::remove_dir_all(&dir).unwrap();
 }

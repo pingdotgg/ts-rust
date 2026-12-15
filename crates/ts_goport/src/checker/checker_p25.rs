@@ -384,29 +384,19 @@ impl Checker {
                     } else {
                         self.tag_of_extends_type(root, new_mapper)
                     };
-                    // The instantiations that one member with another tag counts.
-                    let mut other_tag = None;
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                            let skip = tag.is_some_and(|tag| c.has_other_tag(t, tag));
-                            if skip && let Some(count) = other_tag {
-                                c.instantiation_count += count;
+                            if tag.is_some_and(|tag| c.has_other_tag(t, tag)) {
                                 return c.never_type;
                             }
-                            let count = c.instantiation_count;
                             let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
-                            let result = c.get_conditional_type(
+                            c.get_conditional_type(
                                 root,
                                 prepended,
                                 for_constraint,
                                 TypeAliasId::NIL,
-                            );
-                            if skip {
-                                debug_assert!(result == c.never_type);
-                                other_tag = Some(c.instantiation_count.wrapping_sub(count));
-                            }
-                            result
+                            )
                         },
                         alias,
                     );

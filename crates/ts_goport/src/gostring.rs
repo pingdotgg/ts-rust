@@ -305,6 +305,11 @@ pub fn go_to_valid_utf8(s: &str) -> Cow<'_, str> {
 /// byte that Go `utf8.DecodeRuneInString` reads as RuneError of size 1
 /// becomes one invalid byte unit, and each real U+FDD0 becomes M + M.
 pub fn go_string_from_bytes(bytes: Vec<u8>) -> String {
+    // PERF: one pass for a file that is all ASCII, as most files are.
+    let bytes = match goport_cell::window::ascii_text(bytes) {
+        Ok(text) => return text,
+        Err(bytes) => bytes,
+    };
     match String::from_utf8(bytes) {
         Ok(text) => go_string_from_utf8(text),
         Err(err) => {

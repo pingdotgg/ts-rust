@@ -330,8 +330,6 @@ impl<'a> Parser<'a> {
         let save_context_flags = self.context_flags;
         let save_parsing_contexts = self.parsing_contexts;
         let save_scanner_state = self.scanner.mark();
-        // Not in Go (parsefast2): `set_text` clears it.
-        let save_text_has_no_go_string_marker = self.scanner.text_has_no_go_string_marker;
         // Go: jsdoc.go:153 Mark saves the `commentDirectives` slice header,
         // SetText (jsdoc.go:164, scanner.go:400) starts a nil slice, so the
         // JSDoc scan appends to a new array, and Rewind (jsdoc.go:181) gives
@@ -339,7 +337,7 @@ impl<'a> Parser<'a> {
         // dropped. PORT: the scanner state keeps only a length into the
         // scanner's one `Vec`, so the save also takes that `Vec` (issue #49).
         let save_comment_directives = std::mem::take(&mut self.scanner.comment_directives);
-        let save_diagnostics_length = self.diagnostics.borrow().diagnostics.len();
+        let save_diagnostics_length = self.diagnostics.diagnostics.borrow().len();
         let save_has_parse_error = self.has_parse_error();
         let save_has_await_identifier = self.statement_has_await_identifier;
 
@@ -357,7 +355,6 @@ impl<'a> Parser<'a> {
         // parse. The positions after the split char differ from Go's, so
         // the nodes, lists and diagnostics map them (`jsdoc_tail_pos`).
         let (cut, kept) = jsdoc_text_cut(save_source_text, end as usize);
-        let cut_has_no_tail = kept.is_empty();
         self.source_text = if kept.is_empty() {
             &save_source_text[..cut]
         } else {
@@ -376,10 +373,6 @@ impl<'a> Parser<'a> {
             }
         };
         self.scanner.set_text(self.source_text);
-        // A cut of the text with no kept tail is a prefix of the text; a
-        // tail holds invalid byte units, which are markers.
-        self.scanner
-            .set_text_has_no_go_string_marker(cut_has_no_tail && save_text_has_no_go_string_marker);
         // +3 for leading `/**`
         self.scanner.reset_pos(start + 3);
         self.set_context_flags(NodeFlags::JS_DOC, true);
@@ -389,8 +382,8 @@ impl<'a> Parser<'a> {
         // move jsdoc diagnostics to jsdocDiagnostics -- for JS files only
         let mut moved = self
             .diagnostics
-            .borrow_mut()
             .diagnostics
+            .borrow_mut()
             .split_off(save_diagnostics_length);
         if self.jsdoc_tail_first != i32::MAX {
             for d in &mut moved {
@@ -405,8 +398,6 @@ impl<'a> Parser<'a> {
 
         self.source_text = save_source_text;
         self.scanner.set_text(self.source_text);
-        self.scanner
-            .set_text_has_no_go_string_marker(save_text_has_no_go_string_marker);
         self.parsing_contexts = save_parsing_contexts;
         self.context_flags = save_context_flags;
         self.scanner.comment_directives = save_comment_directives;
@@ -1567,20 +1558,20 @@ impl<'a> Parser<'a> {
                             // PORT: Go gets the appended `*Diagnostic` back and
                             // adds related info through the pointer. Here the
                             // new diagnostic is the last one in the shared sink.
-                            let before = self.diagnostics.borrow().diagnostics.len();
+                            let before = self.diagnostics.diagnostics.borrow().len();
                             self.parse_error_at_current_token(
                                 diag::A_JSDoc_typedef_comment_may_not_contain_multiple_type_tags,
                                 vec![],
                             );
-                            let mut sink = self.diagnostics.borrow_mut();
-                            if sink.diagnostics.len() > before {
+                            let mut sink = self.diagnostics.diagnostics.borrow_mut();
+                            if sink.len() > before {
                                 let related = new_diagnostic(
                                     Node::NIL,
                                     TextRange::new(0, 0),
                                     diag::The_tag_was_first_specified_here,
                                     vec![],
                                 );
-                                if let Some(last_error) = sink.diagnostics.last_mut() {
+                                if let Some(last_error) = sink.last_mut() {
                                     last_error.add_related_info(Some(related));
                                 }
                             }
@@ -2055,13 +2046,13 @@ impl<'a> Parser<'a> {
                     args![text],
                 );
             }
-            let n = self.new_identifier("");
+            let n = self.new_identifier(Name::EMPTY);
             let pos = self.node_pos();
             return self.finish_node(n, pos);
         }
         let pos = self.scanner.token_start();
         let end = self.scanner.token_end();
-        let text = self.scanner.token_value();
+        let text = self.scanner.token_value_name();
         self.next_token_js_doc();
         let n = self.new_identifier(text);
         self.finish_node_with_end(n, pos, end)

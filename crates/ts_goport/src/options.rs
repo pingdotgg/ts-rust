@@ -295,8 +295,15 @@ impl CompilerOptions {
     // Go: core/compileroptions.go:183 Clone
     // Clone creates a shallow copy of the CompilerOptions.
     // PORT: Go copies every exported field by reflection. The derived
-    // `Clone::clone` copies every field, which is the same set, so Go
-    // `options.Clone()` ports to `options.clone()` with no inherent method.
+    // `Clone::clone` copies every field, which is the same set. It is
+    // inline, so each crate that calls it has its own 4 KB copy. This
+    // method is one copy for all.
+    #[allow(clippy::should_implement_trait)]
+    #[inline(never)]
+    #[must_use]
+    pub fn clone(&self) -> Self {
+        Clone::clone(self)
+    }
 
     /// Go `reflect.DeepEqual` of two option sets: `==`, and the same `paths`
     /// key order. Go `OrderedMap` keeps its keys in a slice, and module

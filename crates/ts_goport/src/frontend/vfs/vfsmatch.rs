@@ -1,6 +1,12 @@
 use crate::frontend::prelude::*;
 use crate::gostd::strings;
 use std::borrow::Cow;
+use std::hash::BuildHasher;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use super::osvfs::osvfs_fs;
 
 // This file ports vfs/vfsmatch/vfsmatch.go and stringer_generated.go.
 // It implements the glob matching algorithm specified in MATCHING_ALGORITHM.md.
@@ -46,16 +52,51 @@ pub fn read_directory(
     includes: &[String],
     depth: i32,
 ) -> Vec<String> {
-    match_files(
-        path,
-        extensions,
-        excludes,
-        includes,
-        host.use_case_sensitive_file_names(),
-        current_dir,
-        depth,
-        host,
-    )
+    let path = combine_paths(&normalize_path(current_dir), &[&normalize_path(path)]);
+    let case_sensitive = host.use_case_sensitive_file_names();
+    let matchers = GlobMatchers::new(&path, extensions, excludes, includes, case_sensitive);
+    let base_paths = get_base_paths(&path, includes, case_sensitive);
+    match_files(host, &matchers, &base_paths, depth)
+}
+
+/// `read_directory` with no depth limit on the OS file system (`host` is
+/// `is_wrapped_os_fs`), on up to `threads` threads.
+#[must_use]
+pub fn read_os_directory(
+    host: &dyn Fs,
+    path: &str,
+    extensions: &[String],
+    excludes: &[String],
+    includes: &[String],
+    threads: usize,
+) -> Vec<String> {
+    let path = normalize_path(path);
+    let case_sensitive = host.use_case_sensitive_file_names();
+    let matchers = GlobMatchers::new(&path, extensions, excludes, includes, case_sensitive);
+    let base_paths = get_base_paths(&path, includes, case_sensitive);
+    // Below two base paths, a link can give one directory two names.
+    let has_link = |paths: &[String]| paths.iter().any(|path| host.realpath(path) != *path);
+    if base_paths.len() > 1 && has_link(&base_paths) {
+        return match_files(host, &matchers, &base_paths, UNLIMITED_DEPTH);
+    }
+    let roots = matchers.roots(&base_paths, UNLIMITED_DEPTH, Some(""));
+    let walk = Arc::new(SharedWalk {
+        matchers,
+        state: Mutex::new(SharedState {
+            waiting: vec![(0, roots)],
+            parts: vec![Default::default()],
+            visited: Vec::new(),
+            running: 0,
+        }),
+        changed: Condvar::new(),
+        idle: AtomicUsize::new(0),
+        threads,
+        started: AtomicUsize::new(1),
+        stopped: AtomicBool::new(false),
+    });
+    walk.run();
+    let serial = || match_files(host, &walk.matchers, &base_paths, UNLIMITED_DEPTH);
+    walk.files().unwrap_or_else(serial)
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:41 IsImplicitGlob
@@ -156,8 +197,10 @@ struct GlobPattern {
     /// for "files" patterns, exclude .min.js by default
     exclude_min_js: bool,
     /// PERF (cfgwalk1): bit `i` is set when component `i` is `**` (see
-    /// `prefix_states`).
+    /// `step_states`).
     double_asterisks: u64,
+    /// PERF: bit `i` is set when `pattern_satisfied(i)`.
+    satisfied: u64,
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:110 component
@@ -252,15 +295,20 @@ fn compile_glob_pattern(
         // Avoid slice growth during compilation.
         components: Vec::with_capacity(parts.len()),
         double_asterisks: 0,
+        satisfied: 0,
     };
 
     for part in &parts {
         p.components
             .push(parse_component(part, usage != Usage::Exclude));
     }
-    for (i, comp) in p.components.iter().enumerate().take(64) {
-        if comp.kind == ComponentKind::DoubleAsterisk {
-            p.double_asterisks |= 1 << i;
+    if p.has_states() {
+        for (i, comp) in p.components.iter().enumerate() {
+            let is_double_asterisk = comp.kind == ComponentKind::DoubleAsterisk;
+            p.double_asterisks |= u64::from(is_double_asterisk) << i;
+        }
+        for i in 0..=p.components.len() {
+            p.satisfied |= u64::from(p.pattern_satisfied(i)) << i;
         }
     }
     Some(p)
@@ -436,25 +484,24 @@ impl GlobPattern {
     }
 
     // PERF (cfgwalk1): `match_path_parts` as a set of states, so that the
-    // parts of a directory are matched once for all its entries (see
-    // `GlobVisitor::visit`). Go matches every part of the absolute path again
-    // for each entry. A state is a component index, bit `i` of a `u64`; bit
-    // `len` is the state after the last component. `match_path_parts` is an
-    // OR over its branches with no side effects, so the states give the same
-    // result:
+    // parts of a directory are matched once for all that is below it (see
+    // `Directory`). Go matches every part of the absolute path again for each
+    // entry. A state is a component index, bit `i` of a `u64`; bit `len` is
+    // the state after the last component. The start is state 0.
+    // `match_path_parts` is an OR over its branches with no side effects, so
+    // the states give the same result:
     // - `**` at `i` tries `i + 1` on the same part (the closure), and keeps
     //   `i` on the next part unless an include meets a hidden or package
     //   folder part;
     // - a literal or wildcard at `i` goes to `i + 1` when it matches the part;
-    // - a part left at state `len` ends that branch with
-    //   `is_exclude && !prefix_only` (`overrun`);
+    // - a part left at state `len` ends the branch of an include. An exclude
+    //   matches then, so it stays in that state;
     // - at the end of the path a state `i` gives `prefix_only ||
     //   pattern_satisfied(i)`.
-    // Patterns of 64 or more components use `match_path_parts`.
 
-    /// The start state, or `None` when the pattern is too long for the states.
-    fn start_states(&self) -> Option<u64> {
-        (self.components.len() < 64).then_some(1)
+    /// False for a pattern with too many components for the states.
+    fn has_states(&self) -> bool {
+        self.components.len() < 64
     }
 
     /// The states and the `**` states that they reach on the same part.
@@ -469,16 +516,15 @@ impl GlobPattern {
     }
 
     /// Steps the states `live` over one path part (`part_bytes` is its Go
-    /// bytes). Returns the next states and whether a branch had the part left
-    /// after the last component (`overrun`).
-    fn step_states(&self, live: u64, part: &str, part_bytes: &[u8]) -> (u64, bool) {
+    /// bytes).
+    fn step_states(&self, live: u64, part: &str, part_bytes: &[u8]) -> u64 {
         if live == 0 {
-            return (0, false);
+            return 0;
         }
         let live = self.state_closure(live);
         let end = 1u64 << self.components.len();
         let mut rest = live & !end;
-        let mut next = 0u64;
+        let mut next = if self.is_exclude { live & end } else { 0 };
         while rest != 0 {
             let i = rest.trailing_zeros() as usize;
             rest &= rest - 1;
@@ -503,83 +549,8 @@ impl GlobPattern {
                 }
             }
         }
-        (next, live & end != 0)
+        next
     }
-
-    /// The states after `parts`, the parts of a path that ends in '/' and
-    /// their Go bytes (`prefix_parts`).
-    fn prefix_states(&self, parts: &[(&str, Cow<'_, [u8]>)]) -> Option<PrefixStates> {
-        let mut live = self.start_states()?;
-        let mut overrun = false;
-        for (part, part_bytes) in parts {
-            if live == 0 {
-                break;
-            }
-            let (next, over) = self.step_states(live, part, part_bytes);
-            live = next;
-            overrun |= over;
-        }
-        Some(PrefixStates { live, overrun })
-    }
-
-    /// `match_path_parts(prefix, suffix, 0, 0, prefix_only)` from the states
-    /// of `prefix` (`prefix_states`). `suffix_bytes` is the Go bytes of
-    /// `suffix`.
-    fn match_suffix(
-        &self,
-        states: PrefixStates,
-        suffix: &str,
-        suffix_bytes: &[u8],
-        prefix_only: bool,
-    ) -> bool {
-        let overrun_matches = self.is_exclude && !prefix_only;
-        if states.overrun && overrun_matches {
-            return true;
-        }
-        // `next_path_part_parts` gives the whole suffix as one part.
-        let mut live = states.live;
-        if !suffix.is_empty() {
-            let (next, over) = self.step_states(live, suffix, suffix_bytes);
-            if over && overrun_matches {
-                return true;
-            }
-            live = next;
-        }
-        if prefix_only {
-            return live != 0;
-        }
-        let mut rest = live;
-        while rest != 0 {
-            let i = rest.trailing_zeros() as usize;
-            rest &= rest - 1;
-            if self.pattern_satisfied(i) {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-// PERF (cfgwalk1): the parts of `prefix`, a path that ends in '/', as
-// `next_path_part_parts(prefix, suffix, ..)` gives them before the suffix,
-// with their Go bytes.
-fn prefix_parts(prefix: &str) -> Vec<(&str, Cow<'_, [u8]>)> {
-    let mut parts = Vec::new();
-    let mut offset = 0;
-    while let Some((part, next_offset)) = next_path_part_single(prefix, offset) {
-        parts.push((part, go_string_bytes(part)));
-        offset = next_offset;
-    }
-    parts
-}
-
-// PERF (cfgwalk1): the states of one pattern after the parts of a directory
-// path (see `GlobPattern::prefix_states`).
-#[derive(Clone, Copy, Debug)]
-struct PrefixStates {
-    live: u64,
-    /// A branch had a part left after the last component.
-    overrun: bool,
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:304 nextPathPartSingle
@@ -839,14 +810,6 @@ fn is_package_folder(name: &str) -> bool {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:504 ensureTrailingSlash (at 673a5f17d713; removed by ts#64159)
-fn ensure_trailing_slash(s: &str) -> String {
-    if !s.is_empty() && !s.ends_with('/') {
-        return format!("{s}/");
-    }
-    s.to_string()
-}
-
 // PORT: Go `utf8.DecodeRuneInString`. An invalid or truncated sequence
 // gives U+FFFD with width 1. The input is never empty at the call sites.
 fn decode_rune(s: &[u8]) -> (char, usize) {
@@ -875,6 +838,8 @@ struct GlobMatcher {
     excludes: Vec<GlobPattern>,
     /// true if include specs were provided (even if none compiled)
     had_includes: bool,
+    /// All patterns have states (`GlobPattern::step_states`).
+    has_states: bool,
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:521 newGlobMatcher
@@ -889,6 +854,7 @@ fn new_glob_matcher(
         had_includes: !include_specs.is_empty(),
         includes: Vec::with_capacity(include_specs.len()),
         excludes: Vec::with_capacity(exclude_specs.len()),
+        has_states: true,
     };
 
     for spec in include_specs {
@@ -901,7 +867,8 @@ fn new_glob_matcher(
             m.excludes.push(p);
         }
     }
-    m
+    let has_states = m.patterns().all(GlobPattern::has_states);
+    GlobMatcher { has_states, ..m }
 }
 
 impl GlobMatcher {
@@ -929,84 +896,60 @@ impl GlobMatcher {
         None
     }
 
-    /// PERF (cfgwalk1): the states of each pattern after the parts of
-    /// `prefix`, a directory path that ends in '/' (see
-    /// `GlobPattern::prefix_states`). `None` for a pattern that
-    /// `match_path_parts` matches.
-    fn prefix_states(&self, prefix: &str) -> MatcherPrefixStates {
-        let parts = prefix_parts(prefix);
-        let states = |patterns: &[GlobPattern]| -> Vec<Option<PrefixStates>> {
-            patterns.iter().map(|p| p.prefix_states(&parts)).collect()
-        };
-        MatcherPrefixStates {
-            excludes: states(&self.excludes),
-            includes: states(&self.includes),
-        }
+    fn patterns(&self) -> impl Iterator<Item = &GlobPattern> {
+        self.excludes.iter().chain(&self.includes)
     }
 
-    /// `matches_file_parts(prefix, suffix)` from `states`, the states of
-    /// `prefix` (`prefix_states`).
-    fn matches_file_in(
-        &self,
-        states: &MatcherPrefixStates,
-        prefix: &str,
-        suffix: &str,
-    ) -> Option<usize> {
-        let suffix_bytes = go_string_bytes(suffix);
-        let matches = |p: &GlobPattern, st: Option<PrefixStates>| match st {
-            Some(st) => p.match_suffix(st, suffix, &suffix_bytes, false),
-            None => p.matches_parts(prefix, suffix),
-        };
-        for (exclude, st) in self.excludes.iter().zip(&states.excludes) {
-            if matches(exclude, *st) {
-                return None;
+    /// The states of `patterns` after the parts of `path`.
+    fn states(&self, path: &str) -> Vec<u64> {
+        let mut states = vec![1; self.excludes.len() + self.includes.len()];
+        let mut offset = 0;
+        while let Some((part, next_offset)) = next_path_part_single(path, offset) {
+            states = self.step(&states, part).collect();
+            offset = next_offset;
+        }
+        states
+    }
+
+    /// `states` after one more part.
+    fn step<'a>(&'a self, states: &'a [u64], part: &'a str) -> impl Iterator<Item = u64> + 'a {
+        let part_bytes = go_string_bytes(part);
+        let step = move |(pattern, &live): (&GlobPattern, _)| {
+            if self.has_states {
+                pattern.step_states(live, part, &part_bytes)
+            } else {
+                0
             }
+        };
+        self.patterns().zip(states).map(step)
+    }
+
+    /// `matches_file_parts` of the path with these states.
+    fn matches_file_states(&self, mut states: impl Iterator<Item = u64>) -> Option<usize> {
+        let mut matches = |pattern: &GlobPattern| {
+            let live = states.next().expect("one for each pattern");
+            live & pattern.satisfied != 0
+        };
+        if self.excludes.iter().any(&mut matches) {
+            return None;
         }
         if self.includes.is_empty() {
-            if self.had_includes {
-                return None;
-            }
-            return Some(0);
+            return (!self.had_includes).then_some(0);
         }
-        for (i, (include, st)) in self.includes.iter().zip(&states.includes).enumerate() {
-            if matches(include, *st) {
-                return Some(i);
-            }
-        }
-        None
+        self.includes.iter().position(matches)
     }
 
-    /// `matches_directory_parts(prefix, suffix)` from `states`, the states of
-    /// `prefix` (`prefix_states`).
-    fn matches_directory_in(
-        &self,
-        states: &MatcherPrefixStates,
-        prefix: &str,
-        suffix: &str,
-    ) -> bool {
-        let suffix_bytes = go_string_bytes(suffix);
-        for (exclude, st) in self.excludes.iter().zip(&states.excludes) {
-            let excluded = match st {
-                Some(st) => exclude.match_suffix(*st, suffix, &suffix_bytes, false),
-                None => exclude.matches_parts(prefix, suffix),
-            };
-            if excluded {
-                return false;
-            }
+    /// `matches_directory_parts` of the path with these states.
+    fn matches_directory_states(&self, states: &[u64]) -> bool {
+        let (excludes, includes) = states.split_at(self.excludes.len());
+        let excluded = |(pattern, live): (&GlobPattern, &u64)| live & pattern.satisfied != 0;
+        if self.excludes.iter().zip(excludes).any(excluded) {
+            return false;
         }
         if self.includes.is_empty() {
             return !self.had_includes;
         }
-        for (include, st) in self.includes.iter().zip(&states.includes) {
-            let included = match st {
-                Some(st) => include.match_suffix(*st, suffix, &suffix_bytes, true),
-                None => include.matches_prefix_parts(prefix, suffix),
-            };
-            if included {
-                return true;
-            }
-        }
-        false
+        includes.iter().any(|&live| live != 0)
     }
 
     // Go: vfs/vfsmatch/vfsmatch.go:564 (*globMatcher).matchesDirectoryParts
@@ -1029,176 +972,312 @@ impl GlobMatcher {
     }
 }
 
-// PERF (cfgwalk1): the prefix states of the patterns of a `GlobMatcher`.
-struct MatcherPrefixStates {
-    excludes: Vec<Option<PrefixStates>>,
-    includes: Vec<Option<PrefixStates>>,
+/// The matchers and the extensions of a walk.
+struct GlobMatchers {
+    files: GlobMatcher,
+    directories: GlobMatcher,
+    extensions: Vec<String>,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:582 globVisitor
-/// Traverses directories matching files against glob patterns.
-/// PORT: Go `vfs.FS` is a borrowed `&dyn Fs` for the length of the walk.
-struct GlobVisitor<'a> {
-    host: &'a dyn Fs,
-    file_matcher: GlobMatcher,
-    directory_matcher: GlobMatcher,
-    extensions: Vec<&'a str>,
-    use_case_sensitive_file_names: bool,
-    visited: FxHashSet<String>,
-    results: Vec<Vec<String>>,
+/// A directory that the walk visits.
+struct Directory {
+    path: String,
+    /// How many levels the walk still visits, with this one.
+    depth: i32,
+    /// `None`: `Realpath` gives it.
+    real_path: Option<String>,
+    /// PERF: the states of the two matchers for `path`, so the parts of a
+    /// path are not matched again for each directory below it.
+    file_states: Vec<u64>,
+    directory_states: Vec<u64>,
 }
 
-impl GlobVisitor<'_> {
-    // Go: vfs/vfsmatch/vfsmatch.go:596 (*globVisitor).visit
-    /// Walks a directory tree, collecting files that match the glob patterns.
-    /// resolved_real_path, when non-empty, is the already-resolved real path for this
-    /// directory (computed incrementally from the parent). When empty, Realpath is
-    /// called to resolve symlinks.
-    fn visit(
-        &mut self,
+impl GlobMatchers {
+    fn new(
         path: &str,
-        absolute_path: &str,
-        mut depth: i32,
-        resolved_real_path: String,
-    ) {
-        // Detect symlink cycles
-        let real_path = if !resolved_real_path.is_empty() {
-            resolved_real_path
-        } else {
-            self.host.realpath(absolute_path)
-        };
-        let canonical_path =
-            get_canonical_file_name(&real_path, self.use_case_sensitive_file_names);
-        if self.visited.contains(&canonical_path) {
-            return;
+        extensions: &[String],
+        excludes: &[String],
+        includes: &[String],
+        case_sensitive: bool,
+    ) -> Self {
+        let matcher = |usage| new_glob_matcher(includes, excludes, path, case_sensitive, usage);
+        GlobMatchers {
+            files: matcher(Usage::Files),
+            directories: matcher(Usage::Directories),
+            extensions: extensions.to_vec(),
         }
-        self.visited.insert(canonical_path);
+    }
 
-        let entries = self.host.get_accessible_entries(absolute_path);
+    /// One list of files for each include.
+    fn no_results(&self) -> Vec<Vec<String>> {
+        vec![Vec::new(); self.files.includes.len().max(1)]
+    }
 
-        let path_prefix = ensure_trailing_slash(path);
-        let abs_prefix = ensure_trailing_slash(absolute_path);
+    /// The base paths as a stack: the first one is on top.
+    fn roots(&self, paths: &[String], depth: i32, real_path: Option<&str>) -> Vec<Directory> {
+        let root = |path: &String| Directory {
+            path: path.clone(),
+            depth,
+            real_path: real_path.map(str::to_string),
+            file_states: self.files.states(path),
+            directory_states: self.directories.states(path),
+        };
+        paths.iter().rev().map(root).collect()
+    }
 
-        // PERF (cfgwalk1): match the parts of `abs_prefix` once for all
-        // entries (see `GlobPattern::prefix_states`). `abs_prefix` ends in
-        // '/' unless it is empty, and the states need the '/'.
-        let use_states = abs_prefix.ends_with('/');
+    // Go: vfs/vfsmatch/vfsmatch.go:596 (*globVisitor).visit, after the check of the cycles
+    /// Collects the files of `directory` that match, and puts the
+    /// directories to visit next on `stack`, the first one on top.
+    fn visit(
+        &self,
+        host: &dyn Fs,
+        directory: &Directory,
+        results: &mut [Vec<String>],
+        stack: &mut Vec<Directory>,
+    ) {
+        let entries = host.get_accessible_entries(&directory.path);
+        let prefix = ensure_trailing_directory_separator(&directory.path);
 
-        let file_states = (use_states && !entries.files.is_empty())
-            .then(|| self.file_matcher.prefix_states(&abs_prefix));
         for file in &entries.files {
-            if !self.extensions.is_empty() && !file_extension_is_one_of(file, &self.extensions) {
+            if !self.extensions.is_empty()
+                && !self
+                    .extensions
+                    .iter()
+                    .any(|ext| file_extension_is(file, ext))
+            {
                 continue;
             }
-            let matched = match &file_states {
-                Some(states) => self.file_matcher.matches_file_in(states, &abs_prefix, file),
-                None => self.file_matcher.matches_file_parts(&abs_prefix, file),
+            let matched = if self.files.has_states {
+                let states = self.files.step(&directory.file_states, file);
+                self.files.matches_file_states(states)
+            } else {
+                self.files.matches_file_parts(&prefix, file)
             };
             if let Some(idx) = matched {
-                // PERF: `format!` without the formatter.
-                let mut name = String::with_capacity(path_prefix.len() + file.len());
-                name.push_str(&path_prefix);
-                name.push_str(file);
-                self.results[idx].push(name);
+                results[idx].push([&*prefix, file].concat());
             }
         }
 
-        if depth != UNLIMITED_DEPTH {
-            depth -= 1;
-            if depth == 0 {
-                return;
-            }
+        if directory.depth == 1 {
+            return;
         }
 
-        let directory_states = (use_states && !entries.directories.is_empty())
-            .then(|| self.directory_matcher.prefix_states(&abs_prefix));
-        for dir in &entries.directories {
-            let matched = match &directory_states {
-                Some(states) => {
-                    self.directory_matcher
-                        .matches_directory_in(states, &abs_prefix, dir)
-                }
-                None => self
-                    .directory_matcher
-                    .matches_directory_parts(&abs_prefix, dir),
+        for dir in entries.directories.iter().rev() {
+            let directory_states: Vec<u64> = self
+                .directories
+                .step(&directory.directory_states, dir)
+                .collect();
+            let matched = if self.directories.has_states {
+                self.directories.matches_directory_states(&directory_states)
+            } else {
+                self.directories.matches_directory_parts(&prefix, dir)
             };
             if !matched {
                 continue;
             }
-            let abs_dir = format!("{abs_prefix}{dir}");
-            let mut child_real_path = String::new();
-            if let Some(symlinks) = &entries.symlinks {
-                if !symlinks.contains(dir) {
-                    // Non-symlink directory: compute realpath incrementally.
-                    child_real_path = combine_paths(&real_path, &[dir.as_str()]);
-                }
-                // else: symlink directory; leave child_real_path empty to force Realpath call.
-            }
-            // If Symlinks is nil, the FS doesn't track symlinks;
-            // leave child_real_path empty to call Realpath (preserving old behavior).
-            self.visit(
-                &format!("{path_prefix}{dir}"),
-                &abs_dir,
-                depth,
-                child_real_path,
-            );
+            // Non-symlink directory: compute realpath incrementally. If
+            // Symlinks is nil, the FS doesn't track symlinks.
+            let is_symlink = entries
+                .symlinks
+                .as_ref()
+                .is_none_or(|symlinks| symlinks.contains(dir));
+            let real_path = directory
+                .real_path
+                .as_ref()
+                .filter(|_| !is_symlink)
+                .map(|real_path| {
+                    if real_path.is_empty() {
+                        String::new()
+                    } else {
+                        combine_paths(real_path, &[dir])
+                    }
+                });
+            stack.push(Directory {
+                path: [&*prefix, dir].concat(),
+                depth: directory.depth - 1,
+                real_path,
+                file_states: self.files.step(&directory.file_states, dir).collect(),
+                directory_states,
+            });
         }
     }
 }
 
+/// A walk on the OS file system that many threads do together. A thread
+/// walks its part in the order of Go. For a thread with no work it splits
+/// the end of its part off.
+///
+/// Go visits a directory only once. The threads do not know what the others
+/// visited: when a directory can have two names, one thread does the walk.
+// PERF: VS Code has 2,700 directories: 9 ms of system calls.
+struct SharedWalk {
+    matchers: GlobMatchers,
+    state: Mutex<SharedState>,
+    changed: Condvar,
+    /// The threads that wait for a part.
+    idle: AtomicUsize,
+    /// How many threads there can be, and how many have started.
+    threads: usize,
+    started: AtomicUsize,
+    /// There is a link to a directory, or a thread panicked.
+    stopped: AtomicBool,
+}
+
+struct SharedState {
+    /// The parts that no thread has: the number, and the directories as a stack.
+    waiting: Vec<(usize, Vec<Directory>)>,
+    /// What each part found, and the number of the part after it in the
+    /// order of Go. The first part is also after the last one.
+    parts: Vec<(Vec<Vec<String>>, usize)>,
+    /// The hash of the canonical path of each directory.
+    visited: Vec<u64>,
+    /// The threads in `run`.
+    running: usize,
+}
+
+/// A thread with so many directories to visit starts another thread. A
+/// start takes 20 us, as 3 directories do, and the thread runs 50 us later.
+const DIRECTORIES_FOR_A_THREAD: usize = 12;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl SharedWalk {
+    /// Walks until no part is left.
+    fn run(self: &Arc<Self>) {
+        let host = osvfs_fs();
+        let case_sensitive = host.use_case_sensitive_file_names();
+        lock(&self.state).running += 1;
+        while let Some((number, mut stack)) = self.next_part() {
+            let mut results = self.matchers.no_results();
+            let mut visited = Vec::new();
+            while let Some(directory) = stack.pop() {
+                if directory.real_path.is_none() {
+                    self.stopped.store(true, Relaxed);
+                }
+                if self.stopped.load(Relaxed) {
+                    break;
+                }
+                let canonical_path = get_canonical_file_name(&directory.path, case_sensitive);
+                visited.push(rustc_hash::FxBuildHasher.hash_one(canonical_path));
+                self.matchers
+                    .visit(&*host, &directory, &mut results, &mut stack);
+                if stack.len() > 1 && self.idle.load(Relaxed) > 0
+                    || stack.len() >= DIRECTORIES_FOR_A_THREAD && self.start_thread()
+                {
+                    let rest = stack.split_off(stack.len() / 2);
+                    let end = std::mem::replace(&mut stack, rest);
+                    let mut state = lock(&self.state);
+                    let end_number = state.parts.len();
+                    let after = std::mem::replace(&mut state.parts[number].1, end_number);
+                    state.parts.push((Vec::new(), after));
+                    state.waiting.push((end_number, end));
+                    self.changed.notify_one();
+                }
+            }
+            let mut state = lock(&self.state);
+            state.parts[number].0 = results;
+            state.visited.append(&mut visited);
+        }
+    }
+
+    /// Waits for a part. `None` when all threads wait.
+    fn next_part(&self) -> Option<(usize, Vec<Directory>)> {
+        let mut state = lock(&self.state);
+        self.idle.fetch_add(1, Relaxed);
+        loop {
+            if let Some(part) = state.waiting.pop() {
+                self.idle.fetch_sub(1, Relaxed);
+                return Some(part);
+            }
+            if self.idle.load(Relaxed) == state.running {
+                self.changed.notify_all();
+                return None;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn start_thread(self: &Arc<Self>) -> bool {
+        if self.started.load(Relaxed) >= self.threads
+            || self.started.fetch_add(1, Relaxed) >= self.threads
+        {
+            return false;
+        }
+        let walk = Arc::clone(self);
+        let run = move || {
+            // The others would wait for a thread that panics. The walk on
+            // one thread then panics in the same way.
+            if catch_unwind(AssertUnwindSafe(|| walk.run())).is_err() {
+                walk.stopped.store(true, Relaxed);
+                lock(&walk.state).running -= 1;
+                walk.changed.notify_all();
+            }
+        };
+        let builder = std::thread::Builder::new().name("goport-glob".to_string());
+        builder.spawn(run).is_ok()
+    }
+
+    /// The files in the order of Go, or `None` when one thread has to do the walk.
+    fn files(&self) -> Option<Vec<String>> {
+        let mut state = lock(&self.state);
+        let mut visited = FxHashSet::default();
+        if self.stopped.load(Relaxed) || !state.visited.iter().all(|&hash| visited.insert(hash)) {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(state.parts.len());
+        let mut number = 0;
+        loop {
+            let (results, after) = std::mem::take(&mut state.parts[number]);
+            parts.push(results);
+            if after == 0 {
+                return Some(flatten(parts));
+            }
+            number = after;
+        }
+    }
+}
+
+/// The files of the first include of all parts, then those of the next one.
+fn flatten(mut parts: Vec<Vec<Vec<String>>>) -> Vec<String> {
+    let count = parts.iter().flatten().map(Vec::len).sum();
+    let mut files = Vec::with_capacity(count);
+    for include in 0..parts[0].len() {
+        for part in &mut parts {
+            files.append(&mut part[include]);
+        }
+    }
+    files
+}
+
 // Go: vfs/vfsmatch/vfsmatch.go:647 matchFiles (at 673a5f17d713;
 // ts#64159 renames it matchFileNames, vfs/vfsmatch/vfsmatch.go:649)
-#[allow(clippy::too_many_arguments)]
 fn match_files(
-    path: &str,
-    extensions: &[String],
-    excludes: &[String],
-    includes: &[String],
-    use_case_sensitive_file_names: bool,
-    current_directory: &str,
-    depth: i32,
     host: &dyn Fs,
+    matchers: &GlobMatchers,
+    base_paths: &[String],
+    depth: i32,
 ) -> Vec<String> {
-    let path = normalize_path(path);
-    let current_directory = normalize_path(current_directory);
-    let absolute_path = combine_paths(&current_directory, &[path.as_str()]);
-
-    let file_matcher = new_glob_matcher(
-        includes,
-        excludes,
-        &absolute_path,
-        use_case_sensitive_file_names,
-        Usage::Files,
-    );
-    let directory_matcher = new_glob_matcher(
-        includes,
-        excludes,
-        &absolute_path,
-        use_case_sensitive_file_names,
-        Usage::Directories,
-    );
-
-    let results_len = file_matcher.includes.len().max(1);
-    let mut v = GlobVisitor {
-        host,
-        file_matcher,
-        directory_matcher,
-        extensions: extensions.iter().map(String::as_str).collect(),
-        use_case_sensitive_file_names,
-        visited: FxHashSet::default(),
-        results: vec![Vec::new(); results_len],
-    };
-
-    for base_path in get_base_paths(&path, includes, use_case_sensitive_file_names) {
-        let abs = combine_paths(&current_directory, &[base_path.as_str()]);
-        v.visit(&base_path, &abs, depth, String::new());
+    let mut results = matchers.no_results();
+    let mut visited: FxHashSet<String> = FxHashSet::default();
+    let mut stack = matchers.roots(base_paths, depth, None);
+    while let Some(mut directory) = stack.pop() {
+        // Detect symlink cycles
+        let real_path = directory
+            .real_path
+            .unwrap_or_else(|| host.realpath(&directory.path));
+        let canonical_path =
+            get_canonical_file_name(&real_path, host.use_case_sensitive_file_names());
+        if visited.insert(canonical_path) {
+            directory.real_path = Some(real_path);
+            matchers.visit(host, &directory, &mut results, &mut stack);
+        }
     }
-
-    // Fast path: a single include bucket (or no includes) doesn't need flattening.
-    if v.results.len() == 1 {
-        return v.results.pop().unwrap_or_default();
-    }
-    v.results.into_iter().flatten().collect()
+    flatten(vec![results])
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:676 SpecMatcher
@@ -1277,8 +1356,8 @@ mod tests {
         }
     }
 
-    // cfgwalk1: the prefix states (`GlobMatcher::matches_file_in` and
-    // `matches_directory_in`) give the results of `match_path_parts` for
+    // cfgwalk1: the states (`GlobMatcher::matches_file_states` and
+    // `matches_directory_states`) give the results of `match_path_parts` for
     // random patterns and paths.
     #[test]
     fn prefix_states_match_path_parts() {
@@ -1366,17 +1445,25 @@ mod tests {
                     prefix.push_str(NAMES[next(NAMES.len())]);
                     prefix.push('/');
                 }
-                let file_states = files.prefix_states(&prefix);
-                let dir_states = dirs.prefix_states(&prefix);
+                let file_states = files.states(&prefix);
+                let dir_states = dirs.states(&prefix);
                 for name in NAMES.iter().copied().chain(["", "q.ts", "Q.d.ts"]) {
+                    // No name: the states of the prefix.
+                    let step = |matcher: &GlobMatcher, states: &Vec<u64>| -> Vec<u64> {
+                        if name.is_empty() {
+                            states.clone()
+                        } else {
+                            matcher.step(states, name).collect()
+                        }
+                    };
                     assert_eq!(
-                        files.matches_file_in(&file_states, &prefix, name),
+                        files.matches_file_states(step(&files, &file_states).into_iter()),
                         files.matches_file_parts(&prefix, name),
                         "file {prefix}{name} includes {includes:?} excludes {excludes:?} \
                          case {case_sensitive}"
                     );
                     assert_eq!(
-                        dirs.matches_directory_in(&dir_states, &prefix, name),
+                        dirs.matches_directory_states(&step(&dirs, &dir_states)),
                         dirs.matches_directory_parts(&prefix, name),
                         "dir {prefix}{name} includes {includes:?} excludes {excludes:?} \
                          case {case_sensitive}"
@@ -1386,5 +1473,59 @@ mod tests {
             }
         }
         assert_eq!(checked, 400 * 60 * (NAMES.len() + 3));
+    }
+    // The walk with threads gives the files of the walk on one thread, in
+    // the same order: with enough directories for all threads, with two
+    // lists of files, and where Go comes to one directory two times, below
+    // two base paths or through a link.
+    #[cfg(unix)]
+    #[test]
+    fn threads_give_the_files_of_one_thread() {
+        let dir = std::env::temp_dir().join(format!("ts_goport_glob_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for i in 0..400 {
+            let sub = dir.join(format!("p/a{}/b{}", i / 20, i % 20));
+            std::fs::create_dir_all(&sub).unwrap();
+            for name in ["x.ts", "y.d.ts", "z.js", "z.min.js"] {
+                std::fs::write(sub.join(name), "").unwrap();
+            }
+        }
+        let host = osvfs_fs();
+        let root = host.realpath(dir.to_str().unwrap()) + "/p";
+        let strings = |texts: &[&str]| texts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let check = |includes: &[&str], count: usize| {
+            let (extensions, includes) = (strings(&[".ts", ".js"]), strings(includes));
+            let excludes = strings(&["a3", "**/b4"]);
+            let files = read_directory(
+                &*host,
+                &root,
+                &root,
+                &extensions,
+                &excludes,
+                &includes,
+                UNLIMITED_DEPTH,
+            );
+            assert_eq!(files.len(), count, "{includes:?}");
+            for threads in [2, 8] {
+                let same =
+                    read_os_directory(&*host, &root, &extensions, &excludes, &includes, threads);
+                assert_eq!(same, files, "{includes:?} on {threads} threads");
+            }
+        };
+        let directories = 19 * 19;
+        check(&["**/*"], directories * 3);
+        check(&["a1*/**/*.ts", "a2", "**/z.js"], (11 * 2 + 3 + 18) * 19);
+
+        // The parent of `path` is a base path too.
+        check(&["../**/*.ts"], directories * 2);
+
+        let link = |target: &str, name: &str| {
+            std::os::unix::fs::symlink(dir.join(target), dir.join(name)).unwrap();
+        };
+        link("p/a5", "q");
+        check(&["**/*", "../q/**/*"], directories * 3);
+        link("p/a5", "p/a4/a5");
+        check(&["**/*"], directories * 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

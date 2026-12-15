@@ -843,7 +843,9 @@ impl Checker {
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
         // (see below).
-        let shared = crate::fast_mode::enabled() && self.tracer.is_none();
+        let shared = crate::fast_mode::enabled()
+            && self.tracer.is_none()
+            && !symbol.declarations().is_empty();
         if shared && links.variances().is_nil() {
             let declaration = symbol.declarations()[0];
             let variances =
