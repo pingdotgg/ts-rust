@@ -107,7 +107,7 @@ heap_struct! {
         search_repeats, set_search_repeats: bool = 6; // PERF (not in Go): see `resolve_alias`
         immediate_target, set_immediate_target: SymbolId = 8, lazy; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target, set_alias_target: SymbolId = 12, lazy; // Resolved (non-alias) target of an alias
-        type_only_declaration, set_type_only_declaration: Node = 16, lazy; // First resolved alias declaration that makes the symbol only usable in type constructs
+        type_only_declaration, set_type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
     }
 
     // Links for module symbols

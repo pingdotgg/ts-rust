@@ -579,13 +579,15 @@ impl Checker {
     // a write does: no node id reaches output. Nil has no links.
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
+    // Who finds no symbol gets it and links it, or reports an error. So a
+    // missing symbol is no `lazy::touch`. Each check of a name links one.
     #[inline]
     pub fn linked_symbol(&self, node: Node) -> SymbolId {
-        lazy::seen(SymbolId::of(self.links.node_symbols.get(node.known_id())))
+        SymbolId::of(self.links.node_symbols.get(node.known_id()))
     }
 
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
-        lazy::replaces(self.linked_symbol(node), symbol);
+        lazy::overwrites(self.linked_symbol(node), symbol);
         self.links
             .node_symbols
             .set(&self.heap, node.id(), symbol.bits());

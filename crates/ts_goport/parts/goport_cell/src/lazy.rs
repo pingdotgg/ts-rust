@@ -84,6 +84,12 @@ pub fn seen<T: Word>(value: T) -> T {
 #[inline(always)]
 pub fn replaces<T: Word>(old: T, new: T) {
     touch();
+    overwrites(old, new);
+}
+
+/// `replaces` for a value that a memo can keep right after its first write.
+#[inline(always)]
+pub fn overwrites<T: Word>(old: T, new: T) {
     if old.to_bits() != 0 && old.to_bits() != new.to_bits() {
         change();
     }
