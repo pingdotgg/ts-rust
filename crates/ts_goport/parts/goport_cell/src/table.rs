@@ -393,6 +393,7 @@ mod tests {
 
     #[test]
     fn a_name_map_is_a_map_in_insert_order() {
+        let _one = crate::heap::ONE_TEST.lock();
         let nil = NameMap::<u32>::NIL;
         assert!(nil.is_nil() && nil.is_empty() && nil.get(Atom::new("a")) == 0);
         let heap = Bump::new();

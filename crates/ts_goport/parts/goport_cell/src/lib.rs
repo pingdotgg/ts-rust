@@ -24,6 +24,8 @@ pub mod index;
 pub mod list;
 pub mod map;
 pub mod shape;
+#[cfg(all(target_pointer_width = "64", not(miri)))]
+mod sys;
 pub mod table;
 pub mod window;
 #[cfg(target_os = "linux")]
