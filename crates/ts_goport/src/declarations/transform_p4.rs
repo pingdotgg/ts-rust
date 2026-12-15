@@ -8,7 +8,7 @@
 //! PORT: Go keeps `*ast.NodeVisitor` fields made by
 //! `EmitContext.NewNodeVisitor` (bindingNameVisitor, expressionVisitor,
 //! cjsExportAssignmentVisitor). Each use here builds one on demand with
-//! `EmitContext::new_node_visitor` and the same callback (`with_tx_visitor`),
+//! `EmitContext::new_node_visitor` and the same callback (`with_visitor_of`),
 //! so the emit context hooks are attached as in Go. The two whole-tree walks
 //! (`visit_cjs_export_assignments`, `visit_nested_expression`) build one
 //! visitor per walk and recurse through it. Go
@@ -19,7 +19,6 @@
 //! runs the cleanup in a `defer`, so every return path below runs it.
 
 use crate::ast::visitor::NodeVisitor;
-use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::declarations::SymbolTrackerSharedState;
 use crate::declarations::diagnostics::{
     create_diagnostic_for_node, create_get_symbol_accessibility_diagnostic_for_node,
@@ -34,38 +33,6 @@ use crate::declarations::util::{
     unwrap_parenthesized_expression,
 };
 use crate::prelude::*;
-use crate::printer::EmitSymbolTracker;
-
-/// A Go visitor callback on the transformer.
-type TxVisitFn = fn(&mut DeclarationTransformer, Node) -> Node;
-
-/// Builds the visitor that Go keeps as a transformer field, with `visit` as
-/// its callback, and runs `f` with it. See the module comment.
-fn with_tx_visitor<R>(
-    tx: &mut DeclarationTransformer,
-    visit: TxVisitFn,
-    f: impl FnOnce(&mut NodeVisitor<'_, &mut DeclarationTransformer>) -> R,
-) -> R {
-    let ec = tx.emit_context.clone();
-    let mut v = ec.new_node_visitor(
-        move |node, v: &mut NodeVisitor<'_, &mut DeclarationTransformer>| visit(&mut *v.ctx, node),
-        tx,
-    );
-    f(&mut v)
-}
-
-/// Go `tx.Visitor().VisitSlice(nodes)`.
-fn root_visit_slice(tx: &mut DeclarationTransformer, nodes: &[Node]) -> Vec<Node> {
-    with_tx_visitor(tx, DeclarationTransformer::visit, |v| {
-        v.visit_slice(nodes).0
-    })
-}
-
-/// Go `tx.tracker` passed to a resolver call.
-fn emit_tracker(tx: &DeclarationTransformer) -> EmitSymbolTracker {
-    let tracker: Rc<dyn SymbolTracker> = tx.tracker.clone();
-    Some(tracker)
-}
 
 // Go: transformers/declarations/transform.go:2704 DeclarationTransformer.visitCJSExportAssignments
 /// The body of `visit_cjs_export_assignments` and the callback of its walk
@@ -153,29 +120,6 @@ fn visit_nested_expression_in(
     Node::NIL
 }
 
-/// Go `node.FunctionLikeData() != nil && node.FunctionLikeData().FullSignature != nil`.
-// PORT: `Node::full_signature` panics on kinds without FunctionLikeData, where
-// Go `FunctionLikeData()` returns nil.
-fn has_full_signature(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::FunctionDeclaration
-            | SyntaxKind::CallSignature
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::Constructor
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::FunctionType
-            | SyntaxKind::ConstructorType
-            | SyntaxKind::JsDocSignature
-    ) && node.full_signature().is_some()
-}
-
 impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:2218 DeclarationTransformer.walkBindingPattern
     pub(crate) fn walk_binding_pattern(&mut self, pattern: Node, param: Node) -> Vec<Node> {
@@ -227,10 +171,10 @@ impl DeclarationTransformer {
                 .into_iter()
                 .partition(|&n| is_variable_declaration_initialized_to_require(n));
             input_nodes = normal_declarations;
-            extra_imports = root_visit_slice(self, &imports);
+            extra_imports = self.with_visitor(|v| v.visit_slice(&imports).0);
         }
 
-        let nodes = root_visit_slice(self, &input_nodes);
+        let nodes = self.with_visitor(|v| v.visit_slice(&input_nodes).0);
         if nodes.is_empty() {
             if !extra_imports.is_empty() {
                 return self.emit_context.factory().new_syntax_list(&extra_imports);
@@ -384,9 +328,7 @@ impl DeclarationTransformer {
         {
             return NodeList::NIL;
         }
-        let mut type_parameters = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
-            v.visit_nodes(params)
-        });
+        let mut type_parameters = self.with_visitor(|v| v.visit_nodes(params));
         if type_parameters.is_some() {
             return type_parameters;
         }
@@ -405,7 +347,7 @@ impl DeclarationTransformer {
             }
         }
 
-        if has_full_signature(node) {
+        if node.full_signature().is_some() {
             let nodes = self
                 .resolver
                 .create_type_parameters_of_signature_declaration(
@@ -413,7 +355,7 @@ impl DeclarationTransformer {
                     self.enclosing_declaration,
                     DECLARATION_EMIT_NODE_BUILDER_FLAGS,
                     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                    emit_tracker(self),
+                    self.emit_tracker(),
                 );
             // PORT: Go tests `nodes != nil`. The Rust resolver returns a Vec,
             // and the Go node builder returns a nil slice when there are no
@@ -472,7 +414,7 @@ impl DeclarationTransformer {
                 question_token = f.new_token(SyntaxKind::QuestionToken);
             }
         }
-        let name = with_tx_visitor(self, DeclarationTransformer::visit_binding_name, |v| {
+        let name = self.with_visitor_of(DeclarationTransformer::visit_binding_name, |v| {
             v.visit_node(p.name())
         });
         let type_node = self.ensure_type(p, true);
@@ -500,7 +442,7 @@ impl DeclarationTransformer {
             let ec = self.emit_context.clone();
             return self
                 .resolver
-                .create_literal_const_value(ec.parse_node(node), emit_tracker(self));
+                .create_literal_const_value(ec.parse_node(node), self.emit_tracker());
         }
         Node::NIL
     }
@@ -509,11 +451,10 @@ impl DeclarationTransformer {
     pub(crate) fn visit_binding_name(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::Identifier | SyntaxKind::OmittedExpression => node,
-            SyntaxKind::ArrayBindingPattern | SyntaxKind::ObjectBindingPattern => {
-                with_tx_visitor(self, DeclarationTransformer::visit_binding_name, |v| {
+            SyntaxKind::ArrayBindingPattern | SyntaxKind::ObjectBindingPattern => self
+                .with_visitor_of(DeclarationTransformer::visit_binding_name, |v| {
                     v.visit_each_child(node)
-                })
-            }
+                }),
             SyntaxKind::BindingElement => {
                 if node.property_name().is_some()
                     && is_computed_property_name(node.property_name())
@@ -524,7 +465,7 @@ impl DeclarationTransformer {
                         self.enclosing_declaration,
                     );
                 }
-                let name = with_tx_visitor(self, DeclarationTransformer::visit_binding_name, |v| {
+                let name = self.with_visitor_of(DeclarationTransformer::visit_binding_name, |v| {
                     v.visit_node(node.name())
                 });
                 let ec = self.emit_context.clone();
@@ -712,9 +653,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:2612 DeclarationTransformer.transformJSDocTypeLiteral
     pub(crate) fn transform_js_doc_type_literal(&mut self, input: Node) -> Node {
-        let (members, _) = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
-            v.visit_slice(&input.js_doc_property_tags())
-        });
+        let (members, _) = self.with_visitor(|v| v.visit_slice(&input.js_doc_property_tags()));
         let ec = self.emit_context.clone();
         let f = ec.factory();
         let replacement = f.new_type_literal_node(f.new_node_list(&members));

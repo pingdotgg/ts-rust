@@ -7,7 +7,6 @@ use crate::frontend::scanner::{for_each_comment_range, get_leading_comment_range
 use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
 use crate::printer::semicolon_writer::get_trailing_semicolon_deferring_writer;
-use crate::printer::*;
 
 impl Printer {
     //
@@ -712,7 +711,7 @@ impl Printer {
     // Go: printer/printer.go:5339 emitCommentsBeforeToken
     pub(crate) fn emit_comments_before_token(
         &mut self,
-        token: SyntaxKind,
+        _token: SyntaxKind,
         mut pos: i32,
         context_node: Node,
         flags: TokenEmitFlags,
@@ -755,7 +754,7 @@ impl Printer {
     // Go: printer/printer.go:5371 emitCommentsAfterToken
     pub(crate) fn emit_comments_after_token(
         &mut self,
-        token: SyntaxKind,
+        _token: SyntaxKind,
         pos: i32,
         context_node: Node,
         state: Option<CommentState>,
@@ -814,7 +813,7 @@ impl Printer {
     // Go: printer/printer.go:5404 emitDetachedCommentsAfterStatementList
     pub(crate) fn emit_detached_comments_after_statement_list(
         &mut self,
-        node: Node,
+        _node: Node,
         detached_range: TextRange,
         state: Option<CommentState>,
     ) {
@@ -1538,9 +1537,9 @@ impl Printer {
     // Go: printer/printer.go:5998 emitSourceMapsAfterToken
     pub(crate) fn emit_source_maps_after_token(
         &mut self,
-        token: SyntaxKind,
+        _token: SyntaxKind,
         pos: i32,
-        context_node: Node,
+        _context_node: Node,
         previous_state: Option<SourceMapState>,
     ) {
         let Some(previous_state) = previous_state else {

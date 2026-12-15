@@ -5,7 +5,7 @@
 //! is a constant, so a field read of a handle is one machine instruction on
 //! x86-64 (`mov eax, [h*8 + BASE + offset]`): no registry, no chunk table and
 //! no bounds check. Handles are half the size of a pointer. On wasm32 a
-//! handle is the address itself, and a field read is one `i32.load`.
+//! handle is the distance in bytes from the nil page, which is a static.
 //!
 //! Why the field functions are safe to call with any handle:
 //! - the whole region is mapped readable and writable (or, where the system
@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 /// Each object starts at a multiple of this many bytes.
 pub const ALIGN: usize = 8;
 /// log2 of the bytes of one handle unit: `ALIGN`, so that 32 bits reach 32
-/// GiB. On a 32-bit target a handle is the address itself.
+/// GiB. On a 32-bit target a handle is a distance in bytes.
 #[cfg(target_pointer_width = "64")]
 const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
@@ -84,7 +84,14 @@ pub const fn after(h: u32, bytes: usize) -> u32 {
 /// The address of a handle.
 #[inline(always)]
 fn address(h: u32) -> usize {
-    region::base() + ((h as usize) << UNIT_SHIFT)
+    region::base().wrapping_add((h as usize) << UNIT_SHIFT)
+}
+
+/// The handle of an address. On a 32-bit target it can wrap: the statics
+/// have no order.
+#[cfg(not(target_pointer_width = "64"))]
+pub(crate) fn handle<T>(at: *const T) -> u32 {
+    at.expose_provenance().wrapping_sub(region::base()) as u32
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
@@ -156,33 +163,41 @@ mod region {
     pub const PAGES: u32 = (SIZE / super::PAGE) as u32 - 1;
 }
 
-// wasm32, other 32-bit targets and Miri: the region is a set of blocks of
-// the global allocator. Handles stay `address / 8` from a base of 0 (Miri:
-// from the start of one block).
-#[cfg(any(not(target_pointer_width = "64"), miri))]
+// wasm32 and other 32-bit targets: the region is a set of blocks of the
+// global allocator (`take_pages`), and the base is the nil page.
+#[cfg(not(target_pointer_width = "64"))]
+mod region {
+    use super::{AtomicU64, PAGE};
+
+    #[repr(align(4096))]
+    struct NilPage([AtomicU64; PAGE / 8]);
+
+    /// A read of the address 0 is undefined behavior, also on wasm32.
+    static NIL_PAGE: NilPage = NilPage([const { AtomicU64::new(0) }; PAGE / 8]);
+
+    #[inline(always)]
+    pub fn base() -> usize {
+        NIL_PAGE.0.as_ptr().expose_provenance()
+    }
+}
+
+// Miri: the region is one block of the global allocator.
+#[cfg(all(target_pointer_width = "64", miri))]
 mod region {
     #[cfg(miri)]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[cfg(miri)]
     static BLOCK: AtomicUsize = AtomicUsize::new(0);
-    #[cfg(miri)]
     pub const PAGES: u32 = 4096;
 
-    #[cfg(miri)]
     pub fn pages() -> u32 {
         PAGES
     }
 
-    #[cfg(miri)]
     #[inline(always)]
     pub fn base() -> usize {
         BLOCK.load(Ordering::Relaxed)
-    }
-    #[cfg(not(miri))]
-    #[inline(always)]
-    pub fn base() -> usize {
-        0
     }
 
     #[cfg(miri)]
@@ -195,9 +210,8 @@ mod region {
         BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
     }
 
-    #[cfg(miri)]
     pub fn commit(_at: usize, _len: usize) {}
-    #[cfg(miri)]
+
     pub fn fill(_at: usize, _len: usize) {}
 
     pub fn release(at: usize, len: usize) {
@@ -417,7 +431,7 @@ fn fail(message: &str) -> ! {
 
 /// Maps the region and its nil page. It runs before `main` (`INIT`), so a
 /// nil handle can be read at any time. A 32-bit target needs no start: the
-/// address 0 is memory that nothing uses.
+/// nil page is a static.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     region::reserve();
@@ -657,7 +671,7 @@ fn take_pages(n: u32) -> u32 {
         if p.is_null() {
             fail("out of memory");
         }
-        (p.expose_provenance() >> UNIT_SHIFT) as u32
+        handle(p)
     }
     #[cfg(target_pointer_width = "64")]
     {
@@ -1094,22 +1108,26 @@ impl Drop for Pages {
             if self.owner != 0 {
                 set_owner(chunk / PAGE_UNITS, pages, 0);
             }
-            region::release(at, pages as usize * PAGE);
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
+                let block = std::ptr::with_exposed_provenance_mut::<u8>(at);
                 // SAFETY: `take_pages` allocated the chunk with this layout.
                 // wasm32 is single-threaded, and the owner is dead.
                 #[allow(unsafe_code)]
                 unsafe {
-                    std::alloc::dealloc(std::ptr::with_exposed_provenance_mut(at), layout);
+                    block.write_bytes(0, layout.size());
+                    std::alloc::dealloc(block, layout);
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            if let Ok(mut free) = FREE.lock() {
-                add_range(&mut free, chunk / PAGE_UNITS, pages);
+            {
+                region::release(at, pages as usize * PAGE);
+                if let Ok(mut free) = FREE.lock() {
+                    add_range(&mut free, chunk / PAGE_UNITS, pages);
+                }
             }
             chunk = before;
         }

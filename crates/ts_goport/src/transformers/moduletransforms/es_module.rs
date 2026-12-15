@@ -406,11 +406,9 @@ impl ESModuleTransformer {
         if self.import_require_statements.is_none() {
             let create_require_name = f.new_unique_name_ex(
                 "_createRequire",
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::OPTIMISTIC
-                        | GeneratedIdentifierFlags::FILE_LEVEL,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+                ),
             );
             let import_statement = f.new_import_declaration(
                 ModifierList::NIL, /*modifiers*/
@@ -430,11 +428,9 @@ impl ESModuleTransformer {
 
             let require_helper_name = f.new_unique_name_ex(
                 "__require",
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::OPTIMISTIC
-                        | GeneratedIdentifierFlags::FILE_LEVEL,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+                ),
             );
             let require_statement = f.new_variable_statement(
                 ModifierList::NIL, /*modifiers*/

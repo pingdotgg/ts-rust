@@ -647,6 +647,7 @@ struct JsPart {
 /// One case is different from Go: a panic in the JS print comes after the
 /// checker calls of the d.ts transforms. They can add to the caches of the
 /// checker and make types. The writes and the result are the same.
+#[cfg(not(target_family = "wasm"))]
 fn start_emit_files_with_pool(
     files: &[Node],
     target: impl Fn(Node) -> EmitterOptions,
@@ -712,6 +713,16 @@ fn start_emit_files_with_pool(
         pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))
     });
     Some(PendingPoolEmit { jobs, checker })
+}
+
+/// wasm has one thread, so no emit pool.
+#[cfg(target_family = "wasm")]
+fn start_emit_files_with_pool(
+    _: &[Node],
+    _: impl Fn(Node) -> EmitterOptions,
+    _: Wrap,
+) -> Option<PendingPoolEmit> {
+    None
 }
 
 /// The jobs that `start_emit_files_with_pool` sent.

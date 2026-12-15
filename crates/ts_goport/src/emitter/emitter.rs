@@ -184,11 +184,9 @@ impl Emitter {
                 options(),
                 declaration_file_path,
             )),
-            // PORT: Go passes the source file, and the transformer reads its
-            // `SupplementalSourceFiles()`. The Rust transformer takes that list.
             Box::new(new_supplemental_references_transformer(
                 host.clone(),
-                source_file_supplemental_source_files(self.source_file).to_vec(),
+                self.source_file,
                 declaration_file_path,
                 force_dts_emit,
             )),

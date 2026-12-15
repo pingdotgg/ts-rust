@@ -496,28 +496,6 @@ pub fn emit_pool_sender(files: usize) -> EmitPoolSender {
     })
 }
 
-/// wasm has no emit pool (`emit_thread_count`, `emit_pool_enabled`).
-#[cfg(target_family = "wasm")]
-pub fn emit_pool_sender(_files: usize) -> EmitPoolSender {
-    unreachable!("emit pool on wasm")
-}
-
-/// wasm has no emit pool, so no value of this type.
-#[cfg(target_family = "wasm")]
-#[derive(Clone)]
-pub enum EmitPoolSender {}
-
-#[cfg(target_family = "wasm")]
-impl EmitPoolSender {
-    pub fn send<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
-        match *self {}
-    }
-
-    pub fn send_first<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
-        match *self {}
-    }
-}
-
 /// Work for one checker worker. It runs on the worker thread, where
 /// `with_checker_at` reaches that worker's checker.
 type Job = Box<dyn FnOnce() + Send>;
@@ -762,13 +740,6 @@ impl GoProgram {
     pub fn source_files(&'static self) -> impl Iterator<Item = crate::ast::FileRef<SourceFile>> {
         let tables = held_tables(self);
         (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
-    }
-
-    /// The file ids of `source_files`, in the same order.
-    #[must_use]
-    pub fn source_file_order(&'static self) -> Vec<usize> {
-        let tables = held_tables(self);
-        tables.source_files.iter().map(|f| f.file_index()).collect()
     }
 
     // Go: compiler/program.go:596 (*Program).SingleThreaded

@@ -195,7 +195,7 @@ impl Checker {
                     | TypeFlags::ANY_OR_UNKNOWN,
             )
             || flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty()
+                && self.get_string_literal_value(t).is_empty()
             || flags.intersects(TypeFlags::NUMBER_LITERAL)
                 && self.get_number_literal_value(t).0 == 0.0
             || flags.intersects(TypeFlags::BIG_INT_LITERAL) && self.is_zero_big_int(t)
@@ -286,7 +286,7 @@ impl Checker {
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-                capacity += self.get_string_literal_value_ref(t).len();
+                capacity += self.get_string_literal_value(t).len();
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
@@ -460,7 +460,7 @@ impl Checker {
             });
         }
         if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value_ref(t));
+            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value(t));
             return self.get_string_literal_type(mapped);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
