@@ -247,12 +247,8 @@ pub fn go_fatal_newosproc(err: &std::io::Error) -> ! {
     if err.kind() == std::io::ErrorKind::WouldBlock {
         text.push_str("runtime: may need to increase max user processes (ulimit -u)\n");
     }
-    let location = std::panic::Location::caller();
-    text.push_str(&format!(
-        "fatal error: newosproc\n\n\t{}:{}\n",
-        go_site_file(location.file()),
-        location.line()
-    ));
+    text.push_str("fatal error: newosproc\n\n");
+    text.push_str(&go_site_line(std::panic::Location::caller()));
     use std::io::Write;
     let _ = std::io::stderr().write_all(text.as_bytes());
     std::process::exit(EXIT_GO_PANIC)
@@ -489,6 +485,16 @@ pub fn go_site_file(file: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(pieces.concat())
 }
 
+/// The line of a port site in a panic text (`\t<file>:<line>`). Empty in a
+/// build without locations (`-Zlocation-detail=none`: the wasm module of
+/// scripts/wasm/build.sh), where each site is `<redacted>:0`.
+fn go_site_line(location: &std::panic::Location<'_>) -> String {
+    match location.line() {
+        0 => String::new(),
+        line => format!("\t{}:{line}\n", go_site_file(location.file())),
+    }
+}
+
 /// Prints a caught `go_panic` to stderr and returns true. The first lines
 /// are the Go runtime ones (Go `printpanics`): `panic: <value> [recovered]`
 /// for each earlier panic in `recovered_before`, each next line after a
@@ -503,10 +509,9 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     };
     let signal = panic.fault_address.map(go_signal_line).unwrap_or_default();
     let text = format!(
-        "{}\n{signal}\n\t{}:{}\n",
+        "{}\n{signal}\n{}",
         go_panic_lines(panic),
-        go_site_file(panic.location.file()),
-        panic.location.line()
+        go_site_line(panic.location)
     );
     use std::io::Write;
     let _ = std::io::stderr().write_all(&crate::scanner_util::go_string_bytes(&text));
@@ -515,7 +520,7 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
 
 /// The port's text for Go `debug.Stack()` after a `recover()` of `r`: the
 /// port site of a Go panic, which takes the place of the goroutine trace as
-/// in `print_go_panic` (`\t<file>:<line>` and a newline). For any other
+/// in `print_go_panic` (`go_site_line`). For any other
 /// payload, the Rust backtrace when `RUST_BACKTRACE` enables it
 /// (`gostd::backtrace::text`), else "".
 // PORT: a Rust backtrace names each function by its crate. Since crate
@@ -523,11 +528,7 @@ pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
 // not `ts_goport::...`.
 pub fn go_recovered_stack(r: &(dyn std::any::Any + Send)) -> String {
     if let Some(panic) = r.downcast_ref::<GoPanic>() {
-        return format!(
-            "\t{}:{}\n",
-            go_site_file(panic.location.file()),
-            panic.location.line()
-        );
+        return go_site_line(panic.location);
     }
     let backtrace = std::backtrace::Backtrace::capture();
     if backtrace.status() == std::backtrace::BacktraceStatus::Captured {

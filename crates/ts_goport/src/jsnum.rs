@@ -1395,6 +1395,8 @@ mod tests {
     fn parse_float_rounds_like_the_standard_library() {
         let mut texts: Vec<String> = [
             "0e-999999999999999999999",
+            "5e9223372036854775807",
+            "0.05e-9223372036854775808",
             "0.1",
             "9007199254740993",
             "9007199254740993e0",

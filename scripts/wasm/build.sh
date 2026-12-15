@@ -94,8 +94,11 @@ if [[ "$profile" == wasm ]]; then
   rustflags="${size_flags[*]}${rustflags:+ $rustflags}"
   features+=(--enable-simd)
 fi
-# -lmu: no code reads an address under 1024 (the stack is there), so an
-# offset can move into a load or a store.
+# -lmu: a constant under 1024 that is added to an address moves into the
+# offset of the load or store. An add wraps around at 4 GiB, an offset does
+# not, so no add may wrap around to an address under 1024. None does: only nil
+# and the empty list are there (goport_cell/src/heap.rs), and their addresses
+# are a handle of 0 or 8 and a constant.
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and the two -Oz runs then shrink it.
 # -ocimfs 20: a function with one caller stays a function, unless it is very

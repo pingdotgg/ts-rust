@@ -654,8 +654,8 @@ impl Checker {
                         | SyntaxKind::JsDocImportTag
                 ) {
                     go_panic(format!(
-                        "Unhandled case in Node.ModuleSpecifier: Kind{:?}",
-                        node.kind()
+                        "Unhandled case in Node.ModuleSpecifier: {}",
+                        crate::gostd::debug::kind_string(node.kind())
                     ));
                 }
                 let import_attributes_type =

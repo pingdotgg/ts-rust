@@ -41,6 +41,15 @@ const OP_CHTIMES = 7;
 const KIND_CHAR = { file: "f", directory: "d", symlink: "l", other: "o" };
 
 /**
+ * A host function for the module. JS gets each i32 as a signed number, but
+ * the module only passes addresses, sizes and ids: an address above 2 GiB
+ * must not be negative. (An i64 is a BigInt.)
+ */
+function hostFunction(call) {
+    return (...values) => call(...values.map(value => (typeof value === "number" ? value >>> 0 : value)));
+}
+
+/**
  * The result of a host write method: undefined or true when it worked,
  * false when it failed, or a string with Go's text of its error (for
  * example `open /a.js: permission denied`), which tsc then reports.
@@ -209,9 +218,9 @@ function prepareRun(module, options) {
     };
     const imports = { wasi_snapshot_preview1: {}, ts_host: {} };
     for (const { module: name, name: field } of WebAssembly.Module.imports(module)) {
-        if (name === "wasi_snapshot_preview1") imports[name][field] = wasi[field] ?? (() => ENOSYS);
+        if (name === "wasi_snapshot_preview1") imports[name][field] = hostFunction(wasi[field] ?? (() => ENOSYS));
     }
-    imports.ts_host.fs = (op, ptr, len) => {
+    imports.ts_host.fs = hostFunction((op, ptr, len) => {
         const result = fsCall(fs, op, u8().slice(ptr, ptr + len));
         if (result === undefined) return -1;
         if (result.error !== undefined) {
@@ -220,11 +229,11 @@ function prepareRun(module, options) {
         }
         staged = result;
         return staged.length;
-    };
-    imports.ts_host.fs_take = ptr => {
+    });
+    imports.ts_host.fs_take = hostFunction(ptr => {
         u8().set(staged, ptr);
         staged = undefined;
-    };
+    });
 
     let exports;
     return {
@@ -237,7 +246,7 @@ function prepareRun(module, options) {
             if (diagnosticsJson) flags |= FLAG_DIAGNOSTICS_JSON;
             if (caseInsensitive) flags |= FLAG_CASE_INSENSITIVE;
             const request = encoder.encode([cwd, String(flags), ...args].join("\0"));
-            const input = exports.ts_input(request.length);
+            const input = exports.ts_input(request.length) >>> 0;
             u8().set(request, input);
             return exports.ts_run;
         },
@@ -262,7 +271,7 @@ function prepareRun(module, options) {
             }
             let diagnostics;
             if (diagnosticsJson) {
-                const ptr = exports.ts_output();
+                const ptr = exports.ts_output() >>> 0;
                 const len = exports.ts_output_len();
                 diagnostics = len ? JSON.parse(decoder.decode(u8().subarray(ptr, ptr + len))) : [];
             }
