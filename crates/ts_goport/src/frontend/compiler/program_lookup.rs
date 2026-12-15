@@ -894,22 +894,13 @@ impl NewProgram {
     pub fn common_source_directory(&self) -> String {
         self.common_source_directory
             .get_or_init(|| {
-                let options = self.options();
-                let case_sensitive = self.use_case_sensitive_file_names();
-                // PERF: with a root directory, `check` only reads the files
-                // outside of it, so the other files get no name here.
-                let root = if options.root_dir.is_empty() {
-                    get_directory_path(&options.config_file_path)
-                } else {
-                    options.root_dir.clone()
-                };
                 let files = || -> Vec<String> {
+                    // `check` only reads the files outside of the root.
+                    // Without a root, this list has every source file.
                     self.processed_files
-                        .files
+                        .outside_root
                         .iter()
-                        .filter(|file| {
-                            !contains_rooted_path(&root, file.file_name(), case_sensitive)
-                        })
+                        .filter_map(|path| self.processed_files.files_by_path.get(path))
                         .filter(|file| {
                             // #4699: Go `sourceFileMayBeEmitted(file, p, false
                             // /*forceDtsEmit*/, false /*forceJsEmit*/)`.
@@ -923,10 +914,10 @@ impl NewProgram {
                     self.check_source_files_belong_to_path(source_files, root_directory)
                 };
                 get_common_source_directory(
-                    options,
+                    self.options(),
                     files,
                     &self.get_current_directory(),
-                    case_sensitive,
+                    self.use_case_sensitive_file_names(),
                     Some(&mut check),
                 )
             })

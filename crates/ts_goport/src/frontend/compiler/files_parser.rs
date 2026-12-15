@@ -6,6 +6,7 @@ use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
 use rustc_hash::FxBuildHasher;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
@@ -120,6 +121,8 @@ pub struct ParseTask {
 
     /// The hash of the path in lower case (`case_hash`).
     case_hash: u64,
+    /// `is_outside_root` of the file.
+    outside_root: bool,
     /// The index of the path in `FilesParser::data`.
     data: usize,
 }
@@ -234,6 +237,11 @@ impl ParseTask {
         };
 
         self.file = Some(file.clone());
+        self.outside_root = is_outside_root(
+            loader.opts.config.compiler_options(),
+            &file,
+            loader.compare_paths_options.use_case_sensitive_file_names,
+        );
         let virtual_file_name = file.virtual_file_name();
         if !virtual_file_name.is_empty() {
             self.metadata.implied_node_format = get_implied_node_format_for_file(
@@ -346,6 +354,7 @@ impl ParseTask {
         let Some(file) = self.file.clone() else {
             return;
         };
+        self.outside_root = load.outside_root;
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
         let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
@@ -972,6 +981,7 @@ impl FilesParser {
         let mut missing_files: Vec<String> = Vec::new();
         let mut duplicate_source_files: Vec<DuplicateSourceFile> = Vec::new();
         let mut files: Vec<Arc<SourceFile>> = Vec::with_capacity(total_file_count - lib_file_count);
+        let mut outside_root: Vec<Path> = Vec::new();
         // totalFileCount here since we append files to it later to construct the final list
         let mut lib_files: Vec<Arc<SourceFile>> = Vec::with_capacity(total_file_count);
 
@@ -1020,6 +1030,7 @@ impl FilesParser {
             missing_files: &'a mut Vec<String>,
             duplicate_source_files: &'a mut Vec<DuplicateSourceFile>,
             files: &'a mut Vec<Arc<SourceFile>>,
+            outside_root: &'a mut Vec<Path>,
             lib_files: &'a mut Vec<Arc<SourceFile>>,
             files_by_path: &'a mut FxHashMap<Path, Arc<SourceFile>>,
             /// `None` when no two loaded paths differ only in case.
@@ -1262,6 +1273,9 @@ impl FilesParser {
                     } else {
                         self.files.push(file.clone());
                     }
+                    if task.outside_root {
+                        self.outside_root.push(path.clone());
+                    }
                     self.files_by_path.insert(path.clone(), file);
                     // PORT: Go adds an empty map too, which no reader sees.
                     if !task.type_resolutions_in_file.is_empty() {
@@ -1307,6 +1321,7 @@ impl FilesParser {
                 missing_files: &mut missing_files,
                 duplicate_source_files: &mut duplicate_source_files,
                 files: &mut files,
+                outside_root: &mut outside_root,
                 lib_files: &mut lib_files,
                 files_by_path: &mut files_by_path,
                 include_processor: &mut include_processor,
@@ -1376,6 +1391,7 @@ impl FilesParser {
                     .unwrap_or_default(),
             )),
             finished_processing: true,
+            outside_root,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
             resolver: loader.resolver.clone(),
             files: Arc::new(all_files),
@@ -1770,6 +1786,7 @@ pub(crate) struct FileLoad {
     /// options and place the resolutions use.
     redirect: Option<(String, String)>,
     case_hash: u64,
+    outside_root: bool,
     synthetic: SyntheticImports,
     /// Go resolutionsInFile.
     resolutions: ModeAwareCache<Arc<ResolvedModule>>,
@@ -2808,6 +2825,7 @@ impl PrefetchShared {
             Box::new(FileLoad {
                 meta: input.meta,
                 case_hash: case_hash(file.path()),
+                outside_root: input.outside_root,
                 synthetic: input.synthetic,
                 logs: vec![input.logs],
                 ..FileLoad::default()
@@ -3343,6 +3361,11 @@ impl<'s> PrefetchWorker<'s> {
                     meta,
                     logs,
                     synthetic: resolver.synthetic_imports(config, &parse.info),
+                    outside_root: is_outside_root(
+                        &config.options,
+                        &parse.info,
+                        shared.config.use_case_sensitive_file_names,
+                    ),
                 });
             result.load = shared.queue_references(&*self.fs, &parse.info, resolver, input);
         }
@@ -3703,6 +3726,27 @@ struct LoadInput {
     meta: SourceFileMetaData,
     logs: LookupLogs,
     synthetic: SyntheticImports,
+    outside_root: bool,
+}
+
+/// True when `file` can be a source file outside the root directory of a
+/// program with `options`. With no root directory and no config file, the
+/// files give the directory, and this is true for each source file.
+// PERF: Go makes the list of all source files and tests each one
+// (`checkSourceFilesBelongToPath`). A file is not in the cache then: this
+// took 4 ms on VS Code. The thread that loads the file knows the answer.
+fn is_outside_root(
+    options: &CompilerOptions,
+    file: &SourceFileInfo,
+    use_case_sensitive_file_names: bool,
+) -> bool {
+    let root = if options.root_dir.is_empty() {
+        Cow::Owned(get_directory_path(&options.config_file_path))
+    } else {
+        Cow::Borrowed(options.root_dir.as_str())
+    };
+    !file.is_declaration_file
+        && !contains_rooted_path(&root, file.file_name(), use_case_sensitive_file_names)
 }
 
 /// The lookups that Go `cachedvfs` caches (all but `Stat`), in maps that

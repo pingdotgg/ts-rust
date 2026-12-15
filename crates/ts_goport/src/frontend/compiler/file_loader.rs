@@ -181,6 +181,9 @@ impl HasFileName for RedirectsFile {
 #[derive(Clone)]
 pub struct ProcessedFiles {
     pub resolver: Option<Rc<dyn Resolver>>,
+    /// The source files outside the root directory, in the order of `files`
+    /// (`is_outside_root`).
+    pub(super) outside_root: Vec<Path>,
     pub files: Arc<Vec<Arc<SourceFile>>>,
     // duplicateSourceFiles tracks parsed files loaded during program construction
     // that were later dropped from the final program, such as losing filename
