@@ -617,7 +617,6 @@ impl Checker {
         self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
     }
 
-    #[inline(never)]
     fn is_simple_type_related_to_worker(
         &mut self,
         source: TypeId,
