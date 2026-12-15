@@ -212,9 +212,7 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
-                self.type_resolutions[i].result = false;
-            }
+            self.close_resolution_cycle(resolution_cycle_start_index as usize);
             return false;
         }
         self.type_resolutions.push(TypeResolution {
@@ -224,6 +222,17 @@ impl Checker {
             result: true,
         });
         true
+    }
+
+    /// The part of Go `pushTypeResolution` for a cycle. Who asks first decides
+    /// which fact of the cycle gets the error, so nothing that comes from here
+    /// is for other threads.
+    #[cold]
+    fn close_resolution_cycle(&mut self, start: usize) {
+        self.never_final();
+        for resolution in &mut self.type_resolutions[start..] {
+            resolution.result = false;
+        }
     }
 
     // Go: checker/checker.go:19211 popTypeResolution
