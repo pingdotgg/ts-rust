@@ -249,7 +249,7 @@ mod region {
 
 #[cold]
 #[inline(never)]
-fn fail(message: &dyn std::fmt::Display) -> ! {
+pub(crate) fn fail(message: &dyn std::fmt::Display) -> ! {
     eprintln!("error: {message}");
     std::process::abort()
 }

@@ -112,6 +112,7 @@ impl<'a> Parser<'a> {
             _ => {}
         }
         self.parse_identifier_with_diagnostic(Some(diag::Expression_expected), None)
+            .give_new_id()
     }
 
     // Go: parser/parser.go:5653 parseParenthesizedExpression

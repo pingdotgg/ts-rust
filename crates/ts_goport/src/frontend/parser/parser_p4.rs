@@ -1903,7 +1903,7 @@ impl<'a> Parser<'a> {
                 );
             }
         }
-        self.finish_node(property_access, pos)
+        self.finish_node(property_access, pos).give_new_id()
     }
 
     // Go: parser.go:5473 tryReparseOptionalChain
@@ -2012,7 +2012,7 @@ impl<'a> Parser<'a> {
                         NodeFlags::NONE
                     },
                 );
-                let node = self.finish_node(node, pos);
+                let node = self.finish_node(node, pos).give_new_id();
                 expression = self.check_js_syntax(node);
                 self.unparse_expression_with_type_arguments(inner, type_arguments, expression);
                 continue;

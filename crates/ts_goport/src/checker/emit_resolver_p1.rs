@@ -951,7 +951,7 @@ impl crate::printer::EmitResolver for EmitResolver {
         }
         self.with_checker(|c| {
             c.compute_enum_member_values(node.parent());
-            c.enum_member_links(node).value.clone()
+            c.enum_member_value(node)
         })
     }
 
