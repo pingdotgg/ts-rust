@@ -692,11 +692,7 @@ impl Checker {
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
         if g.flags().intersects(TypeFlags::OBJECT) {
-            for (name, _) in g.as_structured_type().members() {
-                let (a, b) = augment_filter_bits(&name);
-                bits[a >> 6] |= 1 << (a & 63);
-                bits[b >> 6] |= 1 << (b & 63);
-            }
+            augment_filter_add_members(&mut bits, g);
         }
         let globals = self.augment_globals();
         let filters = &mut self.augment_filters;
@@ -1915,6 +1911,15 @@ pub const AUGMENT_OBJECT: usize = 3;
 pub(crate) fn augment_filter_bits(name: &Name) -> (usize, usize) {
     let mixed = name.id().wrapping_mul(0x9E37_79B9);
     ((mixed >> 24) as usize, ((mixed >> 16) & 255) as usize)
+}
+
+/// Adds the names of the members of the resolved type `t` to `filter`.
+pub(crate) fn augment_filter_add_members(filter: &mut [u64; 4], t: TypeId) {
+    for (name, _) in t.as_structured_type().members() {
+        let (a, b) = augment_filter_bits(&name);
+        filter[a >> 6] |= 1 << (a & 63);
+        filter[b >> 6] |= 1 << (b & 63);
+    }
 }
 
 /// False when `filter` rejects the name with `bits`.

@@ -5,6 +5,8 @@ use crate::prelude::*;
 use goport_cell::map::HMap;
 use smallvec::{SmallVec, smallvec};
 
+use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
+
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
     pub fn find_best_type_for_invokable(
@@ -200,6 +202,67 @@ impl Checker {
             }
         }
         SymbolId::NIL
+    }
+
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`,
+    /// with the property of `source` for each property of `target` that the
+    /// last loop there reads. `Err`: the unmatched property. A nil property
+    /// of `source` is one that Go looks up only in the last loop.
+    ///
+    /// PERF: Go looks a required property up in both loops. And a JSX element
+    /// has some attributes where its props type has hundreds of optional
+    /// properties: the filter drops most of them without a lookup.
+    pub fn pair_properties(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        require_optional_properties: bool,
+    ) -> Result<SmallVec<[(SymbolId, SymbolId); 16]>, SymbolId> {
+        let mut pairs = SmallVec::new();
+        let target_props = self.get_properties_of_type(target);
+        let mut filter = None;
+        for target_prop in target_props {
+            let mut source_prop = SymbolId::NIL;
+            if require_optional_properties
+                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+            {
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                if !self.is_static_private_identifier_property(target_prop) {
+                    source_prop = self.get_property_of_type(source, target_prop.name());
+                    if source_prop.is_nil() {
+                        return Err(target_prop);
+                    }
+                }
+            } else if filter
+                .get_or_insert_with(|| self.property_name_filter(source, target_props.len()))
+                .is_some_and(|filter| {
+                    !augment_filter_has(&filter, augment_filter_bits(&target_prop.name()))
+                })
+            {
+                continue;
+            }
+            pairs.push((target_prop, source_prop));
+        }
+        Ok(pairs)
+    }
+
+    /// The names that `get_property_of_type` can find in `t`. None when a
+    /// lookup that finds nothing can change the state of the checker, and
+    /// when `t` has so many members that the filter costs more than the
+    /// `count` lookups.
+    fn property_name_filter(&self, t: TypeId, count: usize) -> Option<[u64; 4]> {
+        let object_flags = t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        if !t.flags().intersects(TypeFlags::OBJECT)
+            || object_flags != ObjectFlags::MEMBERS_RESOLVED
+            || self.members_in_progress != 0
+            || t.as_structured_type().members().len() >= count
+        {
+            return None;
+        }
+        let mut filter = self.augment_filters.all?;
+        augment_filter_add_members(&mut filter, t);
+        Some(filter)
     }
 
     // PORT: Go package function; it makes a list, so it is a `Checker` method.

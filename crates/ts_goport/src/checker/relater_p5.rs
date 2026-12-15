@@ -619,24 +619,21 @@ impl Checker {
             && !self.is_object_literal_type(source)
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
-        let unmatched_property = self.get_unmatched_property(
-            source,
-            target,
-            require_optional_properties,
-            false, /*matchDiscriminantProperties*/
-        );
-        if unmatched_property.is_some() {
-            if report_errors && self.should_report_unmatched_property_error(source, target) {
-                self.report_unmatched_property(
-                    r,
-                    source,
-                    target,
-                    unmatched_property,
-                    require_optional_properties,
-                );
+        let pairs = match self.pair_properties(source, target, require_optional_properties) {
+            Ok(pairs) => pairs,
+            Err(unmatched_property) => {
+                if report_errors && self.should_report_unmatched_property_error(source, target) {
+                    self.report_unmatched_property(
+                        r,
+                        source,
+                        target,
+                        unmatched_property,
+                        require_optional_properties,
+                    );
+                }
+                return Ternary::FALSE;
             }
-            return Ternary::FALSE;
-        }
+        };
         if self.is_object_literal_type(target) {
             let source_props = self.get_properties_of_type(source);
             for source_prop in self.exclude_properties(source_props, excluded_properties) {
@@ -659,16 +656,18 @@ impl Checker {
         }
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
-        let properties = self.get_properties_of_type(target);
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        for target_prop in self.exclude_properties(properties, excluded_properties) {
+        for (target_prop, mut source_prop) in pairs {
             let name = target_prop.name();
             let target_prop_flags = target_prop.flags();
-            if !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
+            if !excluded_properties.contains(&name)
+                && !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                let source_prop = self.get_property_of_type(source, name);
+                if source_prop.is_nil() {
+                    source_prop = self.get_property_of_type(source, name);
+                }
                 if source_prop.is_some() && source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(

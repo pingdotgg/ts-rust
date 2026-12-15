@@ -1832,10 +1832,20 @@ impl Checker {
     #[inline(never)]
     fn is_weak_unresolved_object_type(&mut self, t: TypeId) -> bool {
         if self.lazy_members {
+            // The answer is kept as for a resolved type (`is_weak_type`).
+            let keep = !self.weak_bits_off && self.members_in_progress == 0;
+            if keep && t.weak_known() {
+                return t.is_weak();
+            }
             let lazy = crate::checker::lazy_members::opaque(
                 Self::is_weak_object_type_lazy as fn(&mut Self, TypeId) -> bool,
             );
-            return lazy(self, t);
+            let weak = lazy(self, t);
+            if keep {
+                t.set_is_weak(weak);
+                t.set_weak_known(true);
+            }
+            return weak;
         }
         self.resolve_structured_type_members(t);
         self.is_weak_resolved_object_type(t)
