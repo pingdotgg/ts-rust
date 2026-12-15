@@ -1362,11 +1362,11 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
     Some(cpus)
 }
 
-/// The most threads that parse (the loading thread included) and that bind
-/// a program.
+/// The most workers that parse the files of a program, and the most threads
+/// that bind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadBudget {
-    /// The parse threads of a load on enough cores.
+    /// The parse workers of a load on enough cores.
     parse: usize,
     /// When the process may run on `WIDE_CORES` physical cores
     /// (`wide_cores`), a large load (`note_program_load`) parses and binds
@@ -1401,9 +1401,10 @@ impl ThreadBudget {
     // -2.4 to -2.7 ms, peak RSS -1.5 MiB. 15 workers and 16 bind threads
     // were slower there than 7 and 8 (-1.6 against -2.6 ms).
     // PERF (load): since then the loading thread only joins the files that
-    // the workers loaded (`FilesParser`), so 11 workers parse. On 16 cores
-    // this is 3 ms faster than 7 for packages/server of tRPC, and as fast
-    // for its smaller packages.
+    // the workers loaded (`FilesParser`), so there is one worker per core
+    // beside it, up to 12. With 2 cores tsc checks packages/server of tRPC in
+    // 168 ms with 2 workers and in 199 ms with 1. On 16 cores 11 or 12 workers
+    // are 3 ms faster than 7 there, and as fast for its smaller packages.
     // PERF (progstart1): the physical cores are read at the first large
     // load (`limit`), not here at process start: on 16 CPUs or more that
     // is one sysfs file per core, which `tsgo --version` and small projects
@@ -1413,8 +1414,7 @@ impl ThreadBudget {
         widen: true,
     };
 
-    /// The threads that load a program, the loading thread included: one
-    /// per core, up to the limit.
+    /// The workers that parse a program: one per core, up to the limit.
     pub fn threads(self, large: bool) -> usize {
         self.limit(large, self.parse)
     }
