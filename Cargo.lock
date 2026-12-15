@@ -188,7 +188,6 @@ dependencies = [
  "nix",
  "notify",
  "num-bigint",
- "num-traits",
  "rustc-hash",
  "rustix",
  "ryu-js",

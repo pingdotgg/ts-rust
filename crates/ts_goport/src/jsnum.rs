@@ -3,9 +3,6 @@
 
 use std::{fmt, ops};
 
-use num_bigint::{BigInt, BigUint, Sign};
-use num_traits::ToPrimitive;
-
 pub const MAX_SAFE_INTEGER: Number = Number(9_007_199_254_740_991.0);
 pub const MIN_SAFE_INTEGER: Number = Number(-9_007_199_254_740_991.0);
 
@@ -76,13 +73,7 @@ impl Number {
         if !self.0.is_finite() || self.0 == 0.0 {
             return 0;
         }
-        let integer = self.0.trunc() % 4_294_967_296.0;
-        let unsigned = if integer < 0.0 {
-            integer + 4_294_967_296.0
-        } else {
-            integer
-        };
-        unsigned.to_u32().unwrap_or(0).cast_signed()
+        (self.0.trunc() % 4_294_967_296.0) as i64 as i32
     }
 
     /// ECMAScript `ToUint32`.
@@ -176,8 +167,19 @@ impl Number {
             let magnitude = e * go_math::log2(b.abs());
             if magnitude > 53.0 && magnitude <= go_math::log2(f64::MAX) {
                 // |b| >= 2 here, so the magnitude limit keeps e <= 1024.
-                let exact = BigInt::from(go_math::int64(b)).pow(go_math::int64(e) as u32);
-                return Self(big_float_to_f64(&exact, 256));
+                let (base, exponent) = (go_math::int64(b), go_math::int64(e));
+                let mut power = Natural(vec![1]);
+                for _ in 0..exponent {
+                    power.multiply_add(base.unsigned_abs(), 0);
+                }
+                // Go: `new(big.Float).SetPrec(256).SetInt(..).Float64()`.
+                let dropped_bits = power.round_to_256_bits();
+                let magnitude = power.to_f64(dropped_bits, false);
+                return Self(if base < 0 && exponent % 2 == 1 {
+                    -magnitude
+                } else {
+                    magnitude
+                });
             }
         }
         Self(go_math::pow(b, e))
@@ -192,6 +194,11 @@ impl Number {
 
 impl fmt::Display for Number {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // PERF: most numbers are small integers, which need no tables.
+        let integer = self.0 as i32;
+        if f64::from(integer) == self.0 {
+            return write!(formatter, "{integer}");
+        }
         let mut buffer = ryu_js::Buffer::new();
         formatter.write_str(buffer.format(self.0))
     }
@@ -299,13 +306,16 @@ fn parse_integer_literal(text: &str) -> Option<Number> {
         return Some(Number(value as f64));
     }
     // Go: `new(big.Int).SetString(s, 0)` then `bi.Float64()` (jsnum/string.go
-    // tryParseInt), which does not round in `SetInt`.
-    let integer = BigInt::parse_bytes(digits.as_bytes(), radix)?;
-    Some(Number(big_float_to_f64(&integer, integer.bits())))
+    // tryParseInt), which rounds once.
+    if digits.len() > 1024 {
+        return Some(Number::infinity(1));
+    }
+    let integer = Natural::parse(digits.as_bytes(), radix);
+    Some(Number(integer.to_f64(0, false)))
 }
 
 /// The value of `digits` (valid digits of `radix`) when it is at most
-/// 2^53, so that the `f64` is exact and equals the `BigInt` path's.
+/// 2^53, so that the `f64` is exact and equals the `Natural` path's.
 // PERF: Go `jsnum.FromString` tries `strconv.ParseInt` first too; most
 // literals are small. The Effect plugin's re-checks parse each literal again
 // (effperf3 item 8).
@@ -361,8 +371,8 @@ pub fn parse_float(text: &str) -> Option<f64> {
     } else if count <= 19 && exponent.abs() <= 19 {
         scale_by_power_of_ten(digits, exponent)
     } else {
-        let digits = BigUint::parse_bytes([integer, fraction].concat().as_bytes(), 10)?;
-        scale_big_by_power_of_ten(digits, exponent)
+        let digits = [integer, fraction].concat();
+        scale_big_by_power_of_ten(digits.trim_start_matches('0').as_bytes(), exponent)
     };
     Some(sign * magnitude)
 }
@@ -405,24 +415,36 @@ fn scale_by_power_of_ten(digits: u64, exponent: i64) -> f64 {
     round_to_f64(quotient, -i64::from(shift), scaled != quotient * power)
 }
 
-/// `digits * 10^exponent` for numbers of any size. `digits` is not 0.
-fn scale_big_by_power_of_ten(digits: BigUint, exponent: i64) -> f64 {
-    let power = BigUint::from(10_u8).pow(exponent.unsigned_abs() as u32);
-    let (mut numerator, mut denominator) = if exponent < 0 {
-        (digits, power)
-    } else {
-        (digits * power, BigUint::from(1_u8))
-    };
-    // The shift that gives the quotient 64 or 65 bits.
-    let shift = 64 + denominator.bits() as i64 - numerator.bits() as i64;
-    if shift < 0 {
-        denominator <<= -shift;
-    } else {
-        numerator <<= shift;
+/// `digits * 10^exponent` for numbers of any size. `digits` starts with a
+/// digit that is not 0.
+fn scale_big_by_power_of_ten(digits: &[u8], mut exponent: i64) -> f64 {
+    // Go: strconv/decimal.go: the numbers in the middle of two `f64` have at
+    // most 767 digits. So of the digits after the first 800, only it matters
+    // that one is not 0.
+    let (kept, dropped) = digits.split_at(digits.len().min(800));
+    let mut number = Natural::parse(kept, 10);
+    if dropped.iter().any(|&digit| digit != b'0') {
+        number.multiply_add(10, 1);
+        exponent -= 1;
     }
-    let quotient = &numerator / &denominator;
-    let rest = numerator != &quotient * denominator;
-    round_to_f64(quotient.to_u128().unwrap_or_default(), -shift, rest)
+    exponent += dropped.len() as i64;
+    let power = exponent.unsigned_abs() as u32;
+    let (nineteens, last) = (power / 19, 10_u64.pow(power % 19));
+    if exponent >= 0 {
+        for _ in 0..nineteens {
+            number.multiply_add(TEN_TO_19, 0);
+        }
+        number.multiply_add(last, 0);
+        return number.to_f64(0, false);
+    }
+    // 10^19 is under 2^64, so with these zeros the quotient has over 64 bits.
+    let zeros = nineteens as usize + 2;
+    number.0.splice(0..0, std::iter::repeat_n(0, zeros));
+    let mut rest = number.divide(last) != 0;
+    for _ in 0..nineteens {
+        rest |= number.divide(TEN_TO_19) != 0;
+    }
+    number.to_f64(-64 * zeros as i64, rest)
 }
 
 /// `value * 2^exponent`, and a little more when `rest`, as the nearest
@@ -430,10 +452,17 @@ fn scale_big_by_power_of_ten(digits: BigUint, exponent: i64) -> f64 {
 /// bits.
 fn round_to_f64(value: u128, exponent: i64, rest: bool) -> f64 {
     let bits = 128 - i64::from(value.leading_zeros());
+    if bits + exponent > 1024 {
+        return f64::INFINITY;
+    }
+    // The highest 64 bits are enough, and whether there is more.
+    let extra = (bits - 64).max(0);
+    let rest = rest || value & ((1 << extra) - 1) != 0;
+    let value = value >> extra;
     // The exponent of the last bit of the result: a result has 53 bits, but
     // no bit below 2^-1074.
     let last = (bits + exponent - 53).max(-1074);
-    let dropped = last - exponent;
+    let dropped = last - (exponent + extra);
     let kept = if dropped <= 0 {
         value << -dropped
     } else {
@@ -443,9 +472,8 @@ fn round_to_f64(value: u128, exponent: i64, rest: bool) -> f64 {
         kept + u128::from(low > half || low == half && (rest || kept & 1 == 1))
     };
     // Bit 52 of `kept` adds the 1 that the exponent field of a normal number
-    // needs, and a carry to 2^53 adds one more.
-    let bits = ((last + 1074) as u64) << 52;
-    f64::from_bits((bits + kept as u64).min(f64::INFINITY.to_bits()))
+    // needs, and a carry to 2^53 adds one more (from the largest number: Inf).
+    f64::from_bits((((last + 1074) as u64) << 52) + kept as u64)
 }
 
 fn is_number_character(character: char) -> bool {
@@ -567,67 +595,113 @@ pub fn parse_pseudo_big_int(text: &str) -> String {
         return if value.is_empty() { "0" } else { value }.to_owned();
     };
     let digits = text[2..].replace('_', "");
-    BigInt::parse_bytes(digits.as_bytes(), radix)
-        .unwrap_or_else(|| panic!("Failed to parse big int: {text:?}"))
-        .to_string()
+    assert!(
+        !digits.is_empty() && digits.chars().all(|digit| digit.is_digit(radix)),
+        "Failed to parse big int: {text:?}"
+    );
+    Natural::parse(digits.as_bytes(), radix).to_decimal()
 }
 
-/// Go's `new(big.Float).SetPrec(precision).SetInt(value).Float64()`
-/// (math/big/float.go:601 and :961): `SetInt` rounds `value` to `precision`
-/// bits, then `Float64` rounds that to 53 bits, both half to even. The `f64`
-/// of the result is exact, or ±Inf from 2^1024 up. `Exponentiate` uses
-/// precision 256. `big.Int.Float64` (the literal parser) is the case
-/// `precision >= value.bits()`: one rounding.
-///
-/// Do not use num-bigint's `to_f64`: its sticky bit can miss 1 bits below
-/// the top 64, so a tie can round down where Go rounds up (gopow1 skeptic).
-fn big_float_to_f64(value: &BigInt, precision: u64) -> f64 {
-    let (kept, first_shift) = round_half_even(value.magnitude(), precision);
-    let (kept, second_shift) = round_half_even(&kept, 53);
-    // At most 2^53 (a carry), so the conversion is exact.
-    let mantissa = kept.to_u64().unwrap_or_default();
-    if mantissa == 0 {
-        return 0.0;
-    }
-    // The value is `mantissa << shift`, and `top` is its bit length. Go:
-    // `e := r.exp - 1`, Inf when `e > 1023`.
-    let shift = first_shift + second_shift;
-    let top = u64::from(64 - mantissa.leading_zeros()) + shift;
-    let magnitude = if top > 1024 {
-        f64::INFINITY
-    } else {
-        // Go: `msb64(r.mant) >> ebits` puts the leading 1 at bit 52, and the
-        // mask drops it. The bits that this shift drops are zero.
-        let fraction = ((mantissa << mantissa.leading_zeros()) >> 11) & ((1 << 52) - 1);
-        f64::from_bits(((top - 1 + 1023) << 52) | fraction)
-    };
-    if value.sign() == Sign::Minus {
-        -magnitude
-    } else {
-        magnitude
-    }
-}
+const TEN_TO_19: u64 = 10_u64.pow(19);
 
-/// Go's `big.Float.round` (math/big/float.go:400) in its default mode,
-/// ToNearestEven, for an integer: the top `precision` bits of `magnitude`,
-/// one higher when the dropped bits are over half, or exactly half and the
-/// kept bits are odd. Returns the kept bits and the count of dropped bits. A
-/// carry gives `1 << precision`, the same value as Go's `exp++`.
-fn round_half_even(magnitude: &BigUint, precision: u64) -> (BigUint, u64) {
-    let shift = magnitude.bits().saturating_sub(precision);
-    if shift == 0 {
-        return (magnitude.clone(), 0);
+/// A natural number of any size: its digits of 64 bits, the lowest first. The
+/// highest digit is not 0.
+// PORT: Go `big.Int`, as far as this file uses it. The num-bigint crate is
+// 30 KB of the binary.
+struct Natural(Vec<u64>);
+
+impl Natural {
+    /// The number that `digits` (valid digits of `radix`) writes.
+    fn parse(digits: &[u8], radix: u32) -> Self {
+        let mut number = Self(Vec::new());
+        // 16^15 is under 2^64.
+        for digits in digits.chunks(15) {
+            let (mut scale, mut value) = (1, 0);
+            for &digit in digits {
+                let digit = char::from(digit).to_digit(radix).unwrap_or_default();
+                scale *= u64::from(radix);
+                value = value * u64::from(radix) + u64::from(digit);
+            }
+            number.multiply_add(scale, value);
+        }
+        number
     }
-    let mut kept = magnitude >> shift;
-    // Go's rbit is the top dropped bit; its sbit is 1 when any bit below is 1.
-    let round_bit = magnitude.bit(shift - 1);
-    let sticky_bit = magnitude
-        .trailing_zeros()
-        .is_some_and(|zeros| zeros < shift - 1);
-    if round_bit && (sticky_bit || kept.bit(0)) {
-        kept += 1_u8;
+
+    /// `self = self * factor + term`. `factor` is not 0.
+    fn multiply_add(&mut self, factor: u64, term: u64) {
+        let mut carry = term;
+        for digit in &mut self.0 {
+            let product = u128::from(*digit) * u128::from(factor) + u128::from(carry);
+            *digit = product as u64;
+            carry = (product >> 64) as u64;
+        }
+        if carry != 0 {
+            self.0.push(carry);
+        }
     }
-    (kept, shift)
+
+    /// `self = self / divisor`. Returns the remainder.
+    fn divide(&mut self, divisor: u64) -> u64 {
+        let divisor = u128::from(divisor);
+        let mut rest = 0;
+        for digit in self.0.iter_mut().rev() {
+            let value = rest << 64 | u128::from(*digit);
+            *digit = (value / divisor) as u64;
+            rest = value % divisor;
+        }
+        if self.0.last() == Some(&0) {
+            self.0.pop();
+        }
+        rest as u64
+    }
+
+    fn to_decimal(mut self) -> String {
+        let mut groups = Vec::new();
+        while !self.0.is_empty() {
+            groups.push(self.divide(TEN_TO_19));
+        }
+        let mut text = groups.pop().unwrap_or_default().to_string();
+        for group in groups.iter().rev() {
+            text.push_str(&format!("{group:019}"));
+        }
+        text
+    }
+
+    /// Go's `big.Float.round` (math/big/float.go:400) to 256 bits in its
+    /// default mode, ToNearestEven. `self` is not 0. The new value of `self`
+    /// is the rounded number divided by the power of 2 with the returned
+    /// exponent.
+    fn round_to_256_bits(&mut self) -> i64 {
+        // Then the highest 4 digits have 256 bits.
+        let zeros = self.0.last().map_or(0, |digit| digit.leading_zeros());
+        self.multiply_add(1 << zeros, 0);
+        let dropped = self.0.len().saturating_sub(4);
+        let below: Vec<u64> = self.0.drain(..dropped).collect();
+        if let [low @ .., high] = below.as_slice() {
+            // Go's rbit is the top dropped bit; its sbit is 1 when any bit
+            // below is 1.
+            let round_bit = high >> 63 == 1;
+            let sticky_bit = high << 1 != 0 || low.iter().any(|&digit| digit != 0);
+            if round_bit && (sticky_bit || self.0[0] & 1 == 1) {
+                self.multiply_add(1, 1);
+            }
+        }
+        64 * dropped as i64 - i64::from(zeros)
+    }
+
+    /// `self * 2^exponent`, and a little more when `rest`, as the nearest
+    /// `f64`, half to even. With `rest`, `self` has more than 64 bits.
+    fn to_f64(&self, exponent: i64, rest: bool) -> f64 {
+        match self.0.as_slice() {
+            [] => 0.0,
+            [digit] => round_to_f64((*digit).into(), exponent, rest),
+            [below @ .., low, high] => round_to_f64(
+                u128::from(*high) << 64 | u128::from(*low),
+                exponent + 64 * below.len() as i64,
+                rest || below.iter().any(|&digit| digit != 0),
+            ),
+        }
+    }
 }
 
 /// The Go `math` functions that `**` folding uses, ported from Go 1.27
@@ -982,9 +1056,10 @@ mod go_math {
 #[cfg(test)]
 mod tests {
     use super::{
-        BigInt, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Number, PseudoBigInt, parse_float,
+        MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Natural, Number, PseudoBigInt, parse_float,
         parse_pseudo_big_int,
     };
+    use num_bigint::BigInt;
 
     // The expected bits are Go's: `math.Float64bits(float64(jsnum.FromString(text)))`
     // at pin 3e9236361fa9 (Go 1.27.1, amd64). The last five literals are
@@ -1140,14 +1215,10 @@ mod tests {
             (&edge, f64::INFINITY.to_bits(), f64::MAX.to_bits()),
         ];
         for (value, precision_256, single) in cases {
-            assert_eq!(super::big_float_to_f64(value, 256).to_bits(), precision_256);
-            assert_eq!(
-                super::big_float_to_f64(value, value.bits()).to_bits(),
-                single
-            );
-            let negative = -value;
-            let bits = super::big_float_to_f64(&negative, 256).to_bits();
-            assert_eq!(bits, precision_256 | 1 << 63);
+            let mut value = Natural::parse(value.to_str_radix(16).as_bytes(), 16);
+            assert_eq!(value.to_f64(0, false).to_bits(), single);
+            let dropped_bits = value.round_to_256_bits();
+            assert_eq!(value.to_f64(dropped_bits, false).to_bits(), precision_256);
         }
         for literal in [
             "0x200000000000050000000000000000400",

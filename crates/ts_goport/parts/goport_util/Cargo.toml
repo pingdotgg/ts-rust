@@ -16,10 +16,9 @@ goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
 indexmap = "=2.14.0"
 memchr = "=2.8.2"
-# jsnum.rs (was the ts_jsnum crate).
-num-bigint = "=0.4.6"
-num-traits = "=0.2.19"
-ryu-js = "=1.0.2"
+# jsnum.rs (was the ts_jsnum crate). `small` has smaller tables: it gives
+# the same digits, a little slower.
+ryu-js = { version = "=1.0.2", features = ["small"] }
 # gostd/compress.rs (the one user of the deflate code on native).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
@@ -28,10 +27,6 @@ miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-
 # LZMA decoder is about twice as fast as lzma-rs's on wasm (lib.dom and
 # lib.es5: about 20 ms, not 45 ms) and 7 KB larger.
 lzma-rust2 = { version = "=0.21.0", default-features = false, features = ["std"] }
-# wasm only: ryu-js's smaller tables for number to string (jsnum.rs). It
-# gives the same digits, a little slower, and the module is 10 KB smaller
-# with gzip.
-ryu-js = { version = "=1.0.2", features = ["small"] }
 
 [build-dependencies]
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
@@ -49,6 +44,7 @@ unicode-normalization = "=0.1.25"
 
 [dev-dependencies]
 unicode-normalization = "=0.1.25"
+num-bigint = "=0.4.6"
 
 # fswatch/unix.rs (Linux only): fanotify_init/fanotify_mark and
 # name_to_handle_at, which rustix does not wrap (safe APIs; see the module
