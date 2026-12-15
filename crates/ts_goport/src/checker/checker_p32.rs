@@ -883,9 +883,7 @@ impl Checker {
                     CheckMode::NORMAL,
                 );
             }
-            let cached = self.linked_signature(iife);
-            let any_signature = self.any_signature;
-            let _ = self.link_signature(iife, any_signature);
+            self.open_iifes.push((iife, self.now()));
             let t;
             if index_of_parameter < args.len() as i32 {
                 let arg_type = self.check_expression(args.get(index_of_parameter as usize));
@@ -895,7 +893,7 @@ impl Checker {
             } else {
                 t = self.undefined_widening_type;
             }
-            let _ = self.link_signature(iife, cached);
+            self.open_iifes.pop();
             return t;
         }
         let contextual_signature = self.get_contextual_signature(fn_);

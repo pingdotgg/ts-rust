@@ -1507,10 +1507,16 @@ impl Checker {
         // However, it is possible that either candidatesOutArray was not passed in the first time,
         // or that a different candidatesOutArray was passed in. Therefore, we need to redo the work
         // to correctly fill the candidatesOutArray.
-        let cached = self.linked_signature(node);
-        if cached.is_some() && cached != self.resolving_signature && candidates_out_array.is_none()
-        {
-            return cached;
+        if candidates_out_array.is_none() {
+            let open = self.open_iifes.iter().find(|&&(iife, _)| iife == node);
+            if let Some(&(_, time)) = open {
+                self.depends_on(time);
+                return self.any_signature;
+            }
+            let cached = self.linked_signature(node);
+            if cached.is_some() && cached != self.resolving_signature {
+                return cached;
+            }
         }
         let slot = NodeSignature(node);
         let frame = self.begin();

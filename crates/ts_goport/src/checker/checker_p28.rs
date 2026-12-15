@@ -78,16 +78,16 @@ impl Checker {
         index_infos: &[IndexInfoId],
     ) -> TypeId {
         let t = self.new_object_type(ObjectFlags::ANONYMOUS, symbol);
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
         let signatures = self.join_signatures(call_signatures, construct_signatures);
         self.write_type_members_ex(
-            t,
+            ResolvedMembers::of(t.bits()),
             members,
             in_order,
             signatures,
             call_signatures.len(),
             self.list(index_infos),
         );
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
         t
     }
 
@@ -192,29 +192,47 @@ impl Checker {
         construct_signatures: &[SignatureId],
         index_infos: &[IndexInfoId],
     ) {
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
         self.write_type_members(
-            t,
+            ResolvedMembers::of(t.bits()),
             members,
             call_signatures,
             construct_signatures,
             index_infos,
         );
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+    }
+
+    /// The object for the members of `t`, for `resolve_structured_type_members`.
+    /// `finish` copies them to `t`.
+    #[inline]
+    pub(crate) fn new_members(&self, t: TypeId) -> ResolvedMembers {
+        if self.has_frames() {
+            let members = ResolvedMembers::alloc(&self.heap);
+            members.set_symbol(t.symbol());
+            members
+        } else {
+            ResolvedMembers::of(t.bits())
+        }
     }
 
     /// Go `setStructuredTypeMembers(t, members, nil, nil, nil)` at the start
     /// of a resolve: the code that `resolve_structured_type_members` runs then
     /// finds `members` when it asks for the members of `t`.
-    pub(crate) fn start_type_members(&mut self, t: TypeId, members: SymbolTable) {
-        self.set_unfinished(Members(t), t);
-        self.write_type_members(t, members, &[], &[], &[]);
+    pub(crate) fn start_type_members(
+        &mut self,
+        t: TypeId,
+        resolved: ResolvedMembers,
+        members: SymbolTable,
+    ) {
+        self.set_unfinished(Members(t), resolved);
+        self.write_type_members(resolved, members, &[], &[], &[]);
     }
 
     /// Go `setStructuredTypeMembers`, for `resolve_structured_type_members`:
     /// it says that the members are complete.
     pub(crate) fn write_type_members(
         &mut self,
-        t: TypeId,
+        resolved: ResolvedMembers,
         members: SymbolTable,
         call_signatures: &[SignatureId],
         construct_signatures: &[SignatureId],
@@ -222,7 +240,7 @@ impl Checker {
     ) {
         let signatures = self.join_signatures(call_signatures, construct_signatures);
         self.write_type_members_ex(
-            t,
+            resolved,
             members,
             false, /*in_order*/
             signatures,
@@ -247,33 +265,32 @@ impl Checker {
     // in their order, so these need no keys.
     pub(crate) fn write_type_members_ex(
         &mut self,
-        t: TypeId,
+        resolved: ResolvedMembers,
         members: SymbolTable,
         in_order: bool,
         signatures: List<SignatureId>,
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
     ) {
-        t.as_structured_type().set_members(members);
-        let t_symbol = t.symbol();
+        resolved.set_members(members);
         // `get_named_members` returns the final list (one exact-size
         // allocation), so it is stored without a copy.
         let properties = if in_order && !members.is_empty() {
             let column = members.column();
             List::build(&self.heap, column.len(), |i| column.get(i))
         } else {
-            self.get_named_members(members, t_symbol)
+            self.get_named_members(members, resolved.symbol())
         };
         debug_assert!(
-            !in_order || *properties == *self.get_named_members(members, t_symbol),
+            !in_order || *properties == *self.get_named_members(members, resolved.symbol()),
             "the members of a type are not in the order of its properties"
         );
-        t.set_properties(properties);
-        t.set_signatures(signatures, call_signature_count as i32, index_infos);
+        resolved.set_properties(properties);
+        resolved.set_signatures(signatures, call_signature_count as i32, index_infos);
         // After the last write. `get_named_members` above can resolve aliases
         // and run relations, and a weak bit stored then saw the old
         // properties.
-        t.clear_weak_bits();
+        resolved.clear_weak_bits();
     }
 
     // Go: checker/checker.go:25756 newTypeParameter
@@ -617,11 +634,11 @@ impl Checker {
     pub fn string_literal_go_plain(&self, t: TypeId) -> bool {
         let literal = t.as_literal_type();
         if !literal.go_plain_known() {
-            literal.set_go_plain_known(true);
-            literal.set_go_plain(
-                literal.literal_kind() == LiteralKind::String
-                    && !crate::scanner_util::contains_go_string_marker(&literal.literal_text()),
-            );
+            let plain = literal.literal_kind() == LiteralKind::String
+                && !crate::scanner_util::contains_go_string_marker(&literal.literal_text());
+            let shared = self.has_frames();
+            literal.put_go_plain(plain, shared);
+            literal.put_go_plain_known(true, shared);
         }
         literal.go_plain()
     }
@@ -1548,8 +1565,8 @@ impl Checker {
         if has_object_types {
             for &t in types.iter() {
                 if t.flags().intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t) {
-                    self.resolve_structured_type_members(t);
-                    if self.is_empty_resolved_type(t) {
+                    let resolved = self.resolve_structured_type_members(t);
+                    if self.is_empty_resolved_type(t, resolved) {
                         has_empty_object = true;
                         break;
                     }

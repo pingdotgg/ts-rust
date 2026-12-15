@@ -820,8 +820,13 @@ pub struct Checker {
     pub signature_count: u32,
     pub(super) type_ids: ObjectIds,
     pub(super) signature_ids: ObjectIds,
-    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
-    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
+    /// The base types that the running calls of `get_base_types` have found.
+    pub found_base_types: Vec<(TypeId, List<TypeId>)>,
+    /// The calls of function expressions whose arguments give a parameter its
+    /// type now, with the start of the computation. Their signature is
+    /// `any_signature` as long as that takes.
+    // PORT: Go sets `resolvedSignature`, but other threads can see that.
+    pub(super) open_iifes: Vec<(Node, Time)>,
     pub total_instantiation_count: u32,
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
@@ -1091,7 +1096,8 @@ impl Checker {
             signature_count: 0,
             type_ids,
             signature_ids,
-            constituent_maps: FxHashMap::default(),
+            found_base_types: Vec::new(),
+            open_iifes: Vec::new(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
             cut_constraints: FxHashSet::default(),

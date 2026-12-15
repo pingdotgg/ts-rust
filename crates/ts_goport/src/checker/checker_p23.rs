@@ -335,10 +335,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21086 resolveAnonymousTypeMembers
-    pub fn resolve_anonymous_type_members(&mut self, t: TypeId) {
+    pub fn resolve_anonymous_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let d = t.as_object_type();
         if d.target().is_some() {
-            self.start_type_members(t, SymbolTable::NIL);
+            self.start_type_members(t, resolved, SymbolTable::NIL);
             let properties = self.get_properties_of_object_type(d.target());
             let members = self.create_instantiated_symbol_table(&properties, d.mapper());
             let calls = self.get_signatures_of_type(d.target(), SignatureKind::CALL);
@@ -349,7 +349,7 @@ impl Checker {
             let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
             let signatures = self.join_signatures(&call_signatures, &construct_signatures);
             self.write_type_members_ex(
-                t,
+                resolved,
                 members,
                 true, /*in_order*/
                 signatures,
@@ -360,7 +360,7 @@ impl Checker {
         }
         let symbol = self.get_merged_symbol(t.symbol());
         if symbol.flags().intersects(SymbolFlags::TYPE_LITERAL) {
-            self.start_type_members(t, SymbolTable::NIL);
+            self.start_type_members(t, resolved, SymbolTable::NIL);
             let members = self.get_members_of_symbol(symbol);
             let call_symbol = members.get(INTERNAL_SYMBOL_NAME_CALL);
             let call_signatures = self.get_signatures_of_symbol(call_symbol);
@@ -368,7 +368,7 @@ impl Checker {
             let construct_signatures = self.get_signatures_of_symbol(new_symbol);
             let index_infos = self.get_index_infos_of_symbol(symbol);
             self.write_type_members(
-                t,
+                resolved,
                 members,
                 &call_signatures,
                 &construct_signatures,
@@ -393,7 +393,7 @@ impl Checker {
             members = vars_only;
         }
         let mut base_constructor_index_info = IndexInfoId::NIL;
-        self.start_type_members(t, members);
+        self.start_type_members(t, resolved, members);
         if symbol.flags().intersects(SymbolFlags::CLASS) {
             let class_type = self.get_declared_type_of_class_or_interface(symbol);
             let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
@@ -404,7 +404,7 @@ impl Checker {
                 members = members.copy(&self.heap);
                 let base_properties = self.get_properties_of_type(base_constructor_type);
                 self.add_inherited_members(members, &base_properties);
-                self.write_type_members(t, members, &[], &[], &[]);
+                self.write_type_members(resolved, members, &[], &[], &[]);
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = self.any_base_type_index_info;
             }
@@ -420,7 +420,7 @@ impl Checker {
             if symbol.flags().intersects(SymbolFlags::ENUM) {
                 let declared_type = self.get_declared_type_of_symbol(symbol);
                 if declared_type.flags().intersects(TypeFlags::ENUM)
-                    || self.get_properties(d).into_iter().any(|prop| {
+                    || self.get_properties(resolved).into_iter().any(|prop| {
                         let prop_type = self.get_type_of_symbol(prop);
                         prop_type.flags().intersects(TypeFlags::NUMBER_LIKE)
                     })
@@ -429,9 +429,9 @@ impl Checker {
                 }
             }
         }
-        d.set_index_infos(self.list(&index_infos));
+        resolved.set_index_infos(self.list(&index_infos));
         // Code runs between these writes, so each one clears the weak bit.
-        d.clear_weak_bits();
+        resolved.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
         // in the process of resolving (see issue #6072). The temporarily empty signature list
@@ -441,9 +441,9 @@ impl Checker {
             .intersects(SymbolFlags::FUNCTION | SymbolFlags::METHOD)
         {
             let signatures = self.get_signatures_of_symbol(symbol);
-            d.set_signatures_list(self.list(&signatures));
-            d.set_call_signature_count(signatures.len() as i32);
-            d.clear_weak_bits();
+            resolved.set_signatures_list(self.list(&signatures));
+            resolved.set_call_signature_count(signatures.len() as i32);
+            resolved.clear_weak_bits();
         }
         // And likewise for construct signatures for classes
         if symbol.flags().intersects(SymbolFlags::CLASS) {
@@ -453,8 +453,9 @@ impl Checker {
             if construct_signatures.is_empty() {
                 construct_signatures = self.get_default_construct_signatures(class_type);
             }
-            d.set_signatures_list(self.append_to_list(d.signatures(), &construct_signatures));
-            d.clear_weak_bits();
+            let signatures = self.append_to_list(resolved.signatures(), &construct_signatures);
+            resolved.set_signatures_list(signatures);
+            resolved.clear_weak_bits();
         }
     }
 
@@ -742,11 +743,11 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21335 resolveMappedTypeMembers
-    pub fn resolve_mapped_type_members(&mut self, t: TypeId) {
+    pub fn resolve_mapped_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let members = SymbolTable::new(&self.heap);
         let mut index_infos: Vec<IndexInfoId> = Vec::new();
         // Resolve upfront such that recursive references see an empty object type.
-        self.start_type_members(t, SymbolTable::NIL);
+        self.start_type_members(t, resolved, SymbolTable::NIL);
         // In { [P in K]: T }, we refer to P as the type parameter type, K as the constraint type,
         // and T as the template type.
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
@@ -908,7 +909,7 @@ impl Checker {
             }
         }
         let index_infos = self.list(&index_infos);
-        self.write_type_members_ex(t, members, in_order, List::NIL, 0, index_infos);
+        self.write_type_members_ex(resolved, members, in_order, List::NIL, 0, index_infos);
     }
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
@@ -1040,7 +1041,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21493 resolveUnionTypeMembers
-    pub fn resolve_union_type_members(&mut self, t: TypeId) {
+    pub fn resolve_union_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         // The members and properties collections are empty for union types. To get all properties of a union
         // type use getPropertiesOfType (only the language service uses this).
         let types = t.types();
@@ -1067,7 +1068,7 @@ impl Checker {
         let construct_signatures = self.get_union_signatures(&construct_signature_lists);
         let index_infos = self.get_union_index_infos(&types);
         self.write_type_members(
-            t,
+            resolved,
             SymbolTable::NIL,
             &call_signatures,
             &construct_signatures,
@@ -1472,7 +1473,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21743 resolveIntersectionTypeMembers
-    pub fn resolve_intersection_type_members(&mut self, t: TypeId) {
+    pub fn resolve_intersection_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         // The members and properties collections are empty for intersection types. To get all properties of an
         // intersection type use getPropertiesOfType (only the language service uses this).
         let mut call_signatures: Vec<SignatureId> = Vec::new();
@@ -1516,7 +1517,7 @@ impl Checker {
             }
         }
         self.write_type_members(
-            t,
+            resolved,
             SymbolTable::NIL,
             &call_signatures,
             &construct_signatures,
