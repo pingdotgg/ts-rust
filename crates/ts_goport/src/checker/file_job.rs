@@ -74,7 +74,6 @@ pub(crate) struct Mark {
     renamed: usize,
     unreachable: usize,
     checked: usize,
-    unused: usize,
     helpers: ExternalEmitHelpers,
 }
 
@@ -241,7 +240,6 @@ impl Checker {
             renamed: job.renamed_binding_elements_in_types.len(),
             unreachable: job.reported_unreachable_nodes.len(),
             checked: job.checked.len(),
-            unused: links.map_or(0, |links| links.identifier_check_nodes.len()),
             helpers: links.map_or(ExternalEmitHelpers::default(), |links| {
                 links.requested_external_emit_helpers
             }),
@@ -249,7 +247,8 @@ impl Checker {
     }
 
     /// Forgets what the job found since `mark`: the statement runs again.
-    // The deferred nodes are a set, so they can stay.
+    // The deferred nodes and the nodes for the check of unused names stay. A
+    // fact that has found one can be public now, so nobody computes it again.
     pub(crate) fn undo_job(&mut self, mark: Mark) {
         let job = &mut self.job;
         job.diagnostics.truncate(mark.diagnostics);
@@ -259,7 +258,6 @@ impl Checker {
         job.reported_unreachable_nodes.truncate(mark.unreachable);
         job.checked.truncate(mark.checked);
         let links = self.source_file_links(self.checking_file);
-        links.identifier_check_nodes.truncate(mark.unused);
         links.requested_external_emit_helpers = mark.helpers;
     }
 }
