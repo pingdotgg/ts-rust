@@ -666,7 +666,10 @@ pub fn build_symbol_response(
         // first gets the Go class id (`go_symbol_name`).
         name: escape_symbol_name(&go_symbol_name(symbol)),
         flags: symbol.flags().0,
-        check_flags: symbol.check_flags().0,
+        check_flags: symbol
+            .check_flags()
+            .without(CheckFlags::PLAIN_DECLARATIONS)
+            .0,
         parent: new_symbol_reference(parent),
         export_symbol: new_symbol_reference(export_symbol),
         ..Default::default()

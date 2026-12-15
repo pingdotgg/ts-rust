@@ -35,6 +35,11 @@ go_flags!(CheckFlags, u32 {
     IS_DISCRIMINANT_COMPUTED = 0x1000000; // CheckFlagsIsDiscriminantComputed
     IS_DISCRIMINANT = 0x2000000; // CheckFlagsIsDiscriminant
     INDEX_SYMBOL = 0x4000000; // CheckFlagsIndexSymbol
+    // Not in Go: what the binder knows of all declarations of a symbol. A symbol
+    // without the bit can still have such declarations only.
+    NO_MODIFIERS = 0x8000000; // no declaration has combined modifier flags or a private name
+    NO_DEPRECATION = 0x10000000; // no declaration has NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG
+    PLAIN_DECLARATIONS = 0x18000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial
