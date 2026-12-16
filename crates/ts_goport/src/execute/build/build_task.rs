@@ -1522,7 +1522,7 @@ impl BuildTask {
                     continue;
                 }
                 // ts#63936: a supplemental file that exists is an input like any other.
-                if is_content_mapper_supplemental_build_info_path(input_path, reader.roots())
+                if is_content_mapper_virtual_file_path(input_path, reader)
                     && !CompilerHost::fs(&*orchestrator.host).file_exists(input_file)
                 {
                     continue;
@@ -2011,35 +2011,23 @@ pub fn can_update_js_dts_output_timestamps(options: &CompilerOptions) -> bool {
     !options.no_emit.is_true() && !options.is_incremental()
 }
 
-// Go: build/buildtask.go:623 isContentMapperSupplementalBuildInfoPath (tsgo#4712)
+// Go: build/buildtask.go:725 isContentMapperVirtualFilePath (ts#64898)
+/// Whether `input_path` names a file that a content mapper makes for a root of
+/// the build info: `<root>.<number><extension>`.
 // PORT: Go `strconv.Atoi(index) == nil` is `index.parse::<i64>().is_ok()`:
-// both take an optional sign and decimal digits, and fail on an empty
-// text and on overflow of a 64-bit int.
-fn is_content_mapper_supplemental_build_info_path<'a>(
-    input_path: &Path,
-    roots: impl Iterator<Item = &'a Path>,
-) -> bool {
-    for root in roots {
-        let Some(suffix) = input_path
-            .as_str()
-            .strip_prefix(root.as_str())
-            .and_then(|rest| rest.strip_prefix('.'))
-        else {
-            continue;
-        };
-        let Some((index, extension)) = suffix.split_once('.') else {
-            continue;
-        };
-        if extension.is_empty() {
-            continue;
-        }
-        if index.parse::<i64>().is_ok()
-            && contentmapper::is_supported_virtual_extension(&format!(".{extension}"))
-        {
-            return true;
-        }
+// both take an optional sign and decimal digits, and fail on an empty text and
+// on overflow of a 64-bit int. It comes before the look for the root here, so
+// only a path with a number makes a `Path`.
+fn is_content_mapper_virtual_file_path(input_path: &Path, roots: &BuildInfoRootInfoReader) -> bool {
+    let input_path = input_path.as_str();
+    let extension = try_get_extension_from_path(input_path);
+    if !contentmapper::is_supported_virtual_extension(extension) {
+        return false;
     }
-    false
+    let path_without_extension = remove_extension(input_path, extension);
+    path_without_extension
+        .rsplit_once('.')
+        .is_some_and(|(root, index)| index.parse::<i64>().is_ok() && roots.has_root(&root.into()))
 }
 
 /// The build info that the emit wrote: its file name, Go
@@ -2190,32 +2178,88 @@ fn elapsed(sys: &dyn System, start: SystemTime) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execute::incremental::build_info::{
+        BuildInfoFileId, BuildInfoResolvedRoot, BuildInfoRoot,
+    };
 
-    // Go: build/buildtask_contentmapper_test.go:11 TestIsContentMapperSupplementalBuildInfoPath (tsgo#4712)
+    /// Go `buildInfo.GetBuildInfoRootInfoReader("/", tspath.CaseSensitive)`.
+    fn root_reader(build_info: &BuildInfo) -> BuildInfoRootInfoReader {
+        let options = ComparePathsOptions {
+            use_case_sensitive_file_names: true,
+            current_directory: "/".to_string(),
+        };
+        build_info.get_build_info_root_info_reader("/", &options)
+    }
+
+    // Go: build/buildtask_contentmapper_test.go:12 TestContentMapperVirtualFilePaths (ts#64898)
     #[test]
-    fn test_is_content_mapper_supplemental_build_info_path() {
-        let roots = [Path::from("/src/app.vue"), Path::from("/src/index.ts")];
-        let path = |text: &str| Path::from(text.to_string());
+    fn test_content_mapper_virtual_file_paths() {
+        let root = |name: &str| BuildInfoRoot {
+            non_incremental: name.to_string(),
+            ..BuildInfoRoot::default()
+        };
+        let roots = root_reader(&BuildInfo {
+            root: Some(
+                ["/src/a.vue", "/src/b.ts", "/src/a.vue.0"]
+                    .map(root)
+                    .to_vec(),
+            ),
+            ..BuildInfo::default()
+        });
+        for (path, is_virtual) in [
+            ("/src/a.vue.0.ts", true),
+            ("/src/a.vue.1.tsx", true),
+            ("/src/a.vue.12.mts", true),
+            ("/src/a.vue.2.cts", true),
+            ("/src/a.vue.0.js", true),
+            ("/src/a.vue.0.jsx", true),
+            ("/src/a.vue.0.mjs", true),
+            ("/src/a.vue.0.cjs", true),
+            ("/src/a.vue.0.json", true),
+            ("/src/b.ts.0.ts", true),
+            ("/src/a.vue.0.1.ts", true),
+            ("/src/a.vue.+1.ts", true),
+            ("/src/a.vue.-1.ts", true),
+            ("/src/a.vue.001.ts", true),
+            ("/src/a.vue.ts", false),
+            ("/src/a.vue.0.txt", false),
+            ("/src/a.vue.0.d.ts", false),
+            ("/src/a.vue.0.d.mts", false),
+            ("/src/a.vue.0.d.cts", false),
+            ("/src/a.vue.0", false),
+            ("/src/a.vue..ts", false),
+            ("/src/a.vue.x.ts", false),
+            ("/src/a.vue.99999999999999999999.ts", false),
+            ("/src/a.vue.1.0.ts", false),
+            ("/src/b.vue.0.ts", false),
+            ("/src/a.vuex.0.ts", false),
+            ("/src/a.ts", false),
+            ("/src/.0.ts", false),
+            ("/src/..0.ts", false),
+        ] {
+            let result = is_content_mapper_virtual_file_path(&Path::from(path), &roots);
+            assert_eq!(result, is_virtual, "{path}");
+        }
+    }
 
-        assert!(is_content_mapper_supplemental_build_info_path(
-            &path("/src/app.vue.0.ts"),
-            roots.iter()
-        ));
-        assert!(is_content_mapper_supplemental_build_info_path(
-            &path("/src/app.vue.12.mts"),
-            roots.iter()
-        ));
-        assert!(!is_content_mapper_supplemental_build_info_path(
-            &path("/src/app.vue.ts"),
-            roots.iter()
-        ));
-        assert!(!is_content_mapper_supplemental_build_info_path(
-            &path("/src/app.vue.0.txt"),
-            roots.iter()
-        ));
-        assert!(!is_content_mapper_supplemental_build_info_path(
-            &path("/src/other.vue.0.ts"),
-            roots.iter()
-        ));
+    // Go: build/buildtask_contentmapper_test.go:55 TestContentMapperVirtualFilePathsUseOriginalRoots (ts#64898)
+    #[test]
+    fn test_content_mapper_virtual_file_paths_use_original_roots() {
+        let roots = root_reader(&BuildInfo {
+            file_names: Some(["./src/a.vue", "./src/b.vue"].map(str::to_string).to_vec()),
+            root: Some(vec![BuildInfoRoot {
+                start: BuildInfoFileId(2),
+                ..BuildInfoRoot::default()
+            }]),
+            resolved_root: Some(vec![BuildInfoResolvedRoot {
+                resolved: BuildInfoFileId(2),
+                root: BuildInfoFileId(1),
+            }]),
+            ..BuildInfo::default()
+        });
+        for (path, is_virtual) in [("/src/a.vue.0.ts", true), ("/src/b.vue.0.ts", false)] {
+            let result = is_content_mapper_virtual_file_path(&Path::from(path), &roots);
+            assert_eq!(result, is_virtual, "{path}");
+        }
     }
 }
