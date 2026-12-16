@@ -37,6 +37,8 @@ use std::{
 };
 
 mod fast_check;
+#[cfg(not(target_family = "wasm"))]
+mod second_check;
 mod file_jobs;
 mod file_queue;
 mod go_frontend;
@@ -2856,7 +2858,7 @@ fn create_checkers() -> CheckerPool {
         go_frontend::fill_include_diagnostics(&np);
     }
     let count = checker_count();
-    let mut pool = start_checkers(count);
+    let mut pool = start_checkers(count, uses_store(), Checker::new);
     let tables = held_tables(prog());
     let associations = match go_frontend_program() {
         Some(np) => {
@@ -2982,6 +2984,13 @@ pub(crate) fn uses_store() -> bool {
 /// PORT: not in Go. Ends the checkers of the current program and makes new
 /// ones, which check with Go's default split (`fast_mode::check_as_go`).
 fn restart_checkers() {
+    end_checkers();
+    // Makes the new ones: a file has another checker now.
+    with_pool(|_| ());
+}
+
+/// The first half of `restart_checkers`.
+fn end_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
@@ -2994,8 +3003,6 @@ fn restart_checkers() {
     pool.expect("checker pool").shut_down();
     with_declaration_diagnostic_cache(FxHashMap::clear);
     file_jobs::drop_planned_emit();
-    // Makes the new ones: a file has another checker now.
-    with_pool(|_| ());
 }
 
 /// What the first checker of a store gives to the others.
@@ -3008,6 +3015,7 @@ type FirstStart = Result<crate::checker::worker::Start, go_frontend::PanicCopy>;
 fn new_worker_checker(
     index: usize,
     store: bool,
+    new: fn(usize) -> Checker,
     start: Option<goport_cell::channel::Receiver<FirstStart>>,
     give: Vec<goport_cell::channel::Sender<FirstStart>>,
 ) -> Result<Box<Checker>, go_frontend::PanicCopy> {
@@ -3019,7 +3027,7 @@ fn new_worker_checker(
     let new = std::panic::AssertUnwindSafe(|| match start {
         Some(start) => Box::new(Checker::with_start(index, start)),
         None => {
-            let mut checker = Box::new(Checker::new(index));
+            let mut checker = Box::new(new(index));
             if is_first {
                 checker.end_start();
             }
@@ -3042,10 +3050,10 @@ fn new_worker_checker(
 }
 
 /// Starts `count` checker workers, each on its own thread with its own
-/// checker, and returns the pool.
+/// checker, and returns the pool. `new` makes the checkers that do not go on
+/// after the start of another one.
 #[cfg(not(target_family = "wasm"))]
-fn start_checkers(count: usize) -> CheckerPool {
-    let store = uses_store();
+fn start_checkers(count: usize, store: bool, new: fn(usize) -> Checker) -> CheckerPool {
     // The checkers of a store go on after one start, which the first makes.
     let others = if store { count - 1 } else { 0 };
     let (mut give, take): (Vec<_>, Vec<_>) = (0..others)
@@ -3063,7 +3071,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    match new_worker_checker(index, store, start, give) {
+                    match new_worker_checker(index, store, new, start, give) {
                         Ok(checker) => WORKER_CHECKER.set(Some(checker)),
                         Err(panic) => NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic))),
                     }
@@ -3102,7 +3110,7 @@ fn start_checkers(count: usize) -> CheckerPool {
 /// wasm has one thread: each checker is made on the loading thread by its
 /// first job (`InlineChecker::into_checker`).
 #[cfg(target_family = "wasm")]
-fn start_checkers(count: usize) -> CheckerPool {
+fn start_checkers(count: usize, _store: bool, _new: fn(usize) -> Checker) -> CheckerPool {
     CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
@@ -3235,15 +3243,22 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
+    with_pool(|pool| send_to_pool(pool, index, f))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn send_to_pool<R: Send + 'static>(
+    pool: &mut CheckerPool,
+    index: usize,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> JobReceiver<R> {
     let (sender, receiver) = goport_cell::channel::channel();
-    with_pool(|pool| {
-        let job: Job = Box::new(move || {
-            let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
-        });
-        pool.workers[index]
-            .send(job)
-            .expect("checker thread stopped");
+    let job: Job = Box::new(move || {
+        let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
     });
+    pool.workers[index]
+        .send(job)
+        .expect("checker thread stopped");
     receiver
 }
 
@@ -3517,11 +3532,23 @@ impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
+        #[cfg(not(target_family = "wasm"))]
         if let Some((pass, cb)) = self.pass {
+            let start = || second_check::SecondCheck::start(&self.files, cb);
+            let second = pass.wait_for_doubt().then(start);
             let Some(diagnostics) = pass.wait(cb) else {
-                restart_checkers();
-                return for_each_checker_group_do(&self.files, cb);
+                let found = match second {
+                    Some(second) => second.finish(self.files.len()),
+                    None => {
+                        restart_checkers();
+                        None
+                    }
+                };
+                return found.unwrap_or_else(|| for_each_checker_group_do(&self.files, cb));
             };
+            if let Some(second) = second {
+                second.stop();
+            }
             if options().no_emit_on_error.is_true() {
                 keep_checked(&self.files, cb, &diagnostics);
             }

@@ -147,6 +147,11 @@ impl SharedRules {
         RulesOfMode(SharedRules::named(names.as_deref().unwrap_or(mode)))
     }
 
+    /// The rules of `Checker::again`.
+    pub fn again() -> RulesOfMode {
+        RulesOfMode(SharedRules::AGAIN)
+    }
+
     /// The rules of `Checker::of_one_file`.
     pub fn alone() -> RulesOfMode {
         RulesOfMode(SharedRules::ALONE)

@@ -2018,6 +2018,7 @@ impl Checker {
                     self.depends_on(low);
                 }
                 Stats::add_rounds(round);
+                self.tell_private_values();
                 return;
             }
             self.undo_job(mark);

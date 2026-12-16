@@ -825,7 +825,7 @@ pub struct Checker {
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
-    /// For the job of a file without outputs (`Checker::tell_sign`).
+    /// For the job of a file (`Checker::tell_sign`).
     pub(crate) early_signs: Option<OfThreads<super::job_order::EarlySigns>>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
@@ -1250,6 +1250,15 @@ impl Checker {
         let mut checker = Self::first(checker_index, false, false);
         checker.fixed.shared_rules = SharedRules::alone();
         checker.begin_order(file);
+        checker
+    }
+
+    /// A checker for the second check of a program in fast mode
+    /// (`program::second_check`).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn again(checker_index: usize) -> Checker {
+        let mut checker = Self::first(checker_index, false, false);
+        checker.fixed.shared_rules = SharedRules::again();
         checker
     }
 

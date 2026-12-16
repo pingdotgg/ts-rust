@@ -101,6 +101,11 @@ pub struct JobOrder {
     pub budget: Option<OfThreads<Budget>>,
     /// `Checker::tell_sign` has told that the file has a sign.
     pub has_told: Cell<bool>,
+    /// `Checker::tell_private_values`.
+    told_private: Cell<u64>,
+    /// The file has outputs. They need the types of the checker that has checked
+    /// it.
+    pub has_outputs: bool,
     /// The part of `Checker::all_work` that is paid.
     paid: Cell<u64>,
     /// `Checker::own_order_decides`.
@@ -137,63 +142,119 @@ pub struct Budget {
     spent: AtomicU64,
     largest: AtomicU64,
     most: u64,
+    signs: OfThreads<EarlySigns>,
 }
 
 impl Budget {
     #[must_use]
-    pub fn new(most: u64) -> Budget {
+    pub fn new(most: u64, signs: OfThreads<EarlySigns>) -> Budget {
         Budget {
             spent: AtomicU64::new(0),
             largest: AtomicU64::new(0),
             most,
+            signs,
         }
+    }
+
+    fn paid(&self) -> u64 {
+        let spent = self.spent.load(Ordering::Acquire);
+        spent - self.largest.load(Ordering::Relaxed)
     }
 
     #[must_use]
     pub fn is_over(&self) -> bool {
-        let spent = self.spent.load(Ordering::Acquire);
-        spent - self.largest.load(Ordering::Relaxed) >= self.most
+        self.paid() >= self.most
     }
 
     /// A check has done `new` more work, and `work` together.
     fn pay(&self, new: u64, work: u64) {
+        let before = self.paid();
         // The order matters: so nobody sees too much.
         self.largest.fetch_max(work, Ordering::Relaxed);
         self.spent.fetch_add(new, Ordering::Release);
+        let paid = self.paid();
+        let is_over = |part: u64| before <= part && paid > part;
+        if is_over(self.most / 2) {
+            self.signs.doubt(Doubt::Probably);
+        } else if is_over(self.most / 8) {
+            self.signs.doubt(Doubt::Perhaps);
+        }
     }
 }
 
-/// The files with a sign whose job still runs. A thread without a file begins
-/// their second check (`fast_check::Pass::run_early`).
+/// What the jobs of a pass tell while they run. A thread without a file begins
+/// the second check of a file with a sign (`fast_check::Pass::run_early`).
 pub struct EarlySigns {
-    /// None after the last file.
-    files: Mutex<Option<Vec<Node>>>,
+    state: Mutex<EarlyState>,
     changed: Condvar,
+    /// How many values only one job knows, of all jobs. When all files use a
+    /// constant that needs itself (TS7022), each job computes all that depends
+    /// on it again: 1,000 values for each file and more. Sentry has 10, most
+    /// projects 0 to 2, and one with many open orders 50.
+    private: AtomicU64,
+    most_private: u64,
+}
+
+struct EarlyState {
+    /// The files for these threads. None after the last job.
+    files: Option<Vec<Node>>,
+    /// The threads that wait for one.
+    idle: usize,
+    doubt: Doubt,
+}
+
+/// Can the pass end without a result?
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doubt {
+    No,
+    Perhaps,
+    Probably,
 }
 
 impl EarlySigns {
     #[must_use]
-    pub fn new(has_files: bool) -> EarlySigns {
+    pub fn new(files: usize) -> EarlySigns {
         EarlySigns {
-            files: Mutex::new(has_files.then(Vec::new)),
+            state: Mutex::new(EarlyState {
+                files: (files > 0).then(Vec::new),
+                idle: 0,
+                doubt: Doubt::No,
+            }),
             changed: Condvar::new(),
+            private: AtomicU64::new(0),
+            most_private: 30_000 + 100 * files as u64,
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Vec<Node>>> {
-        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, EarlyState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The last file has ended.
+    fn wait<'a>(&self, state: MutexGuard<'a, EarlyState>) -> MutexGuard<'a, EarlyState> {
+        (self.changed.wait(state)).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The last job has ended.
     pub fn end(&self) {
-        *self.lock() = None;
+        self.lock().files = None;
         self.changed.notify_all();
     }
 
-    fn add(&self, file: Node) {
-        if let Some(files) = &mut *self.lock() {
+    pub fn doubt(&self, doubt: Doubt) {
+        let mut state = self.lock();
+        if state.doubt < doubt {
+            state.doubt = doubt;
+            self.changed.notify_all();
+        }
+    }
+
+    /// Only the job of a file with outputs can check it again.
+    fn add(&self, file: Node, has_outputs: bool) {
+        if let Some(files) = &mut self.lock().files
+            && !has_outputs
+        {
             files.push(file);
-            self.changed.notify_one();
+            self.changed.notify_all();
         }
     }
 
@@ -201,8 +262,7 @@ impl EarlySigns {
     /// when another thread has begun it.
     #[must_use]
     pub fn take_back(&self, file: Node) -> bool {
-        let mut files = self.lock();
-        let Some(files) = &mut *files else {
+        let Some(files) = &mut self.lock().files else {
             return false;
         };
         let at = files.iter().position(|&it| it == file);
@@ -211,13 +271,30 @@ impl EarlySigns {
 
     /// Waits for a file. None when there is none any more.
     pub fn next(&self) -> Option<Node> {
-        let mut files = self.lock();
+        let mut state = self.lock();
+        state.idle += 1;
+        self.changed.notify_all();
         loop {
-            if let Some(file) = files.as_mut()?.pop() {
+            if let Some(file) = state.files.as_mut()?.pop() {
+                state.idle -= 1;
                 return Some(file);
             }
-            files = (self.changed.wait(files)).unwrap_or_else(PoisonError::into_inner);
+            state = self.wait(state);
         }
+    }
+
+    /// Waits until the pass is in doubt and `count` threads have no file, or
+    /// until it probably fails. False when its last job has ended before.
+    pub fn wait_for_doubt(&self, count: usize) -> bool {
+        let mut state = self.lock();
+        while state.files.is_some() {
+            let has_threads = state.idle >= count;
+            if state.doubt == Doubt::Probably || state.doubt == Doubt::Perhaps && has_threads {
+                return true;
+            }
+            state = self.wait(state);
+        }
+        false
     }
 }
 
@@ -358,11 +435,15 @@ impl Checker {
             file,
             lost_forms: before.lost_forms,
             has_told: before.has_told,
+            has_outputs: before.has_outputs,
+            told_private: before.told_private,
             ..JobOrder::default()
         };
         if is_new {
             self.job_order.lost_forms.clear();
             self.job_order.has_told.set(false);
+            self.job_order.has_outputs = false;
+            self.job_order.told_private.set(0);
         }
         self.type_ids.start_job(self.type_count);
         for kind in RelationKind::ALL {
@@ -507,7 +588,7 @@ impl Checker {
     /// Ends a check that has made `JobOrder::most_types`, that nobody can pay, or
     /// that nobody waits for. The instantiations ask for it.
     pub fn end_long_check(&self) {
-        if self.job_order.budget.is_none() {
+        if self.is_stopped.is_none() || self.has_frames() {
             return;
         }
         let most = self.job_order.most_types;
@@ -547,7 +628,36 @@ impl Checker {
         if let Some(signs) = &self.early_signs
             && !self.job_order.has_told.replace(true)
         {
-            signs.add(self.job_order.file);
+            signs.add(self.job_order.file, self.job_order.has_outputs);
+        }
+    }
+
+    /// A statement has ended. Tells how many values only this job knows. When
+    /// all jobs have too many, the way of Go is faster, so the pass ends. Their
+    /// number at the end of the jobs is the same in each run, and until then it
+    /// only grows.
+    pub(crate) fn tell_private_values(&self) {
+        let count = self.private_values() as u64;
+        let before = self.job_order.told_private.get();
+        if count > before
+            && let Some(signs) = &self.early_signs
+        {
+            self.job_order.told_private.set(count);
+            let new = count - before;
+            let all = signs.private.fetch_add(new, Ordering::Relaxed) + new;
+            let most = signs.most_private;
+            // Many jobs with some each say nothing: a project that uses Effect has
+            // 3/4 of the most, and a result.
+            if count > most / 16 {
+                signs.doubt(if all > most / 2 {
+                    Doubt::Probably
+                } else {
+                    Doubt::Perhaps
+                });
+            }
+            if all > most {
+                self.stop_workers("too many values that only one job knows");
+            }
         }
     }
 
