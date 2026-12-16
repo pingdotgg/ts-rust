@@ -201,12 +201,26 @@ impl ExpandingFlags {
     /// too many levels (`Nesting::Cut`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
 
+    /// Not in Go. The order of this job says if `SOURCE` or `TARGET` is set
+    /// (`Nesting::YesHere`, `Nesting::NoHere`). Another job can have another
+    /// order.
+    pub fn only_here(self) -> ExpandingFlags {
+        ExpandingFlags(self.0 << 5)
+    }
+
     /// True when only the files that were checked before decide if this is
     /// `BOTH`.
     #[inline]
     #[must_use]
     pub fn is_unsure(self) -> bool {
         self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
+    }
+
+    /// True when the order of this job decides if this is `BOTH`.
+    #[inline]
+    #[must_use]
+    pub fn is_only_here(self) -> bool {
+        self.0 > 31 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3 && !self.is_unsure()
     }
 
     /// The flag that this one of `Checker::nested` is in this run of a
@@ -225,7 +239,11 @@ impl InferencePriority {
     /// Not in Go. `CIRCULARITY` or a greater priority: only the files that
     /// were checked before decide (`ExpandingFlags::is_unsure`). A circularity
     /// that is sure is less, so it wins.
-    pub const UNSURE: InferencePriority = InferencePriority(-1);
+    pub const UNSURE: InferencePriority = InferencePriority(-2);
+
+    /// Not in Go. As `UNSURE`, but the order of this job says that it is no
+    /// circularity (`ExpandingFlags::is_only_here`).
+    pub const ONLY_HERE: InferencePriority = InferencePriority(-1);
 }
 
 /// The results that a comparison found in its two runs, when they are not the

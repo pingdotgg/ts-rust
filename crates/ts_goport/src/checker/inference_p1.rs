@@ -988,10 +988,15 @@ impl Checker {
             if expanding_flags.is_unsure() {
                 n.inference_priority =
                     std::cmp::min(n.inference_priority, InferencePriority::UNSURE);
+            } else if expanding_flags.is_only_here() {
+                n.inference_priority =
+                    std::cmp::min(n.inference_priority, InferencePriority::ONLY_HERE);
             }
         } else {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
+            } else if expanding_flags.is_only_here() {
+                self.never_final();
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1013,6 +1018,8 @@ impl Checker {
     fn inference_changed(&mut self, n: &InferenceState) {
         if n.expanding_flags.is_unsure() {
             self.first_decides();
+        } else if n.expanding_flags.is_only_here() {
+            self.never_final();
         }
         self.clear_cached_inferences(n.inferences);
     }
@@ -1398,7 +1405,7 @@ impl Checker {
             // so they live on the stack up to 16 and 8 entries.
             let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
             let mut inference_circularity = false;
-            let mut unsure = false;
+            let mut lowest_priority = InferencePriority::MAX_VALUE;
             // First infer to types that are not naked type variables. For each source type we
             // track whether inferences were made from that particular type to some target with
             // equal priority (i.e. of equal quality) to what we would infer for a naked type
@@ -1418,7 +1425,7 @@ impl Checker {
                         }
                         inference_circularity = inference_circularity
                             || s.inference_priority == InferencePriority::CIRCULARITY;
-                        unsure |= s.inference_priority == InferencePriority::UNSURE;
+                        lowest_priority = std::cmp::min(lowest_priority, s.inference_priority);
                         s.inference_priority =
                             std::cmp::min(s.inference_priority, save_inference_priority);
                     }
@@ -1452,8 +1459,10 @@ impl Checker {
                     }
                 }
                 if !unmatched.is_empty() {
-                    if unsure {
-                        self.first_decides();
+                    match lowest_priority {
+                        InferencePriority::UNSURE => self.first_decides(),
+                        InferencePriority::ONLY_HERE => self.never_final(),
+                        _ => {}
                     }
                     let union = self.get_union_type(&unmatched);
                     self.infer_from_types(n, union, naked_type_variable);

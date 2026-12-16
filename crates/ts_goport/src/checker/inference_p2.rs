@@ -192,6 +192,8 @@ impl Checker {
         let expanding = self.reverse_expanding_flags.contains(ExpandingFlags::BOTH);
         if expanding || self.reverse_expanding_flags.is_unsure() {
             self.first_decides();
+        } else if self.reverse_expanding_flags.is_only_here() {
+            self.never_final();
         }
         if !expanding {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);

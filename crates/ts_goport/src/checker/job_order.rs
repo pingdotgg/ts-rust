@@ -42,9 +42,21 @@ pub struct JobOrder {
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
-    /// Rule `depth`: the base constraints that this job has made itself, and
-    /// how many levels are below them (`Checker::base_constraint_in_chain`).
-    pub constraints: Notes<u8>,
+    /// Rule `depth`: the base constraints that this job has asked for
+    /// (`Checker::base_constraint_in_chain`).
+    pub constraints: Notes<ConstraintOfJob>,
+    /// One of `constraints` has `needs_order`.
+    pub has_own_constraints: bool,
+}
+
+/// What a check of only the file of this job has as base constraint of a type.
+#[derive(Clone, Copy, Default)]
+pub struct ConstraintOfJob {
+    pub constraint: TypeId,
+    /// How many levels are below it.
+    pub depth: u8,
+    /// Where the chains of this job began decides it.
+    pub needs_order: bool,
 }
 
 impl JobOrder {
@@ -69,6 +81,21 @@ impl<T: Copy> Notes<T> {
         self.0.get(&t).map(|&(value, _)| value)
     }
 
+    /// The note of `t`, and how many notes are older than it.
+    #[inline]
+    pub fn find(&self, t: TypeId) -> Option<(usize, T)> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let index = self.0.get_index_of(&t)?;
+        let (_, &(value, _)) = self.0.get_index(index)?;
+        Some((index, value))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// `now`: `Checker::now`. False when `t` had a note.
     pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
         self.0.insert(t, (value, now)).is_none()
@@ -85,10 +112,14 @@ impl<T: Copy> Notes<T> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Nesting {
     No,
+    /// `No` in the order of this job.
+    NoHere,
     /// The files that were checked before decide.
     Unsure,
     /// `Unsure` for so many levels that this ends here.
     Cut,
+    /// `Yes` in the order of this job.
+    YesHere,
     Yes,
 }
 
@@ -409,6 +440,8 @@ impl Checker {
         };
         match nesting {
             Nesting::Yes => side,
+            Nesting::YesHere => side | side.only_here(),
+            Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure => side.unsure(),
             // Go keeps only what the first creator of a type reference was
@@ -433,11 +466,18 @@ impl Checker {
         if !self.shared_rules.nesting {
             return true;
         }
-        let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
-        if nesting.is_open() {
-            self.first_decides();
+        match self.nesting(stack[stack.len() - 1], stack, 10) {
+            Nesting::No => false,
+            Nesting::Yes => true,
+            nesting @ (Nesting::NoHere | Nesting::YesHere) => {
+                self.never_final();
+                nesting == Nesting::YesHere
+            }
+            Nesting::Unsure | Nesting::Cut => {
+                self.first_decides();
+                true
+            }
         }
-        nesting != Nesting::No
     }
 
     /// Go `isDeeplyNestedType` (relater.go:766). It counts a type of `stack`
@@ -467,11 +507,11 @@ impl Checker {
         }
         let own_counts = !self.shared_rules.values || self.import_in_evaluation().is_nil();
         if own_counts {
-            nesting = self.count_levels(&same, max_depth, true);
-            if !nesting.is_open() {
-                self.never_final();
-                return nesting;
-            }
+            nesting = match self.count_levels(&same, max_depth, true) {
+                Nesting::No => return Nesting::NoHere,
+                Nesting::Yes => return Nesting::YesHere,
+                nesting => nesting,
+            };
         }
         if self.shared_rules.alone {
             // All types are of this checker.
@@ -509,7 +549,10 @@ impl Checker {
             Nesting::Yes
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
-        } else if (same.windows(2).rev().take(MORE_LEVELS)).all(|t| self.grows_from(t[1], t[0])) {
+        } else if (same.len() - MORE_LEVELS..same.len()).all(|i| {
+            // Two generic types can take turns: `F<T>[K]` and the `F<T>` in it.
+            (i.saturating_sub(3)..i).any(|j| self.grows_from(same[i], same[j]))
+        }) {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
@@ -536,15 +579,32 @@ impl Checker {
         }
     }
 
-    /// When somebody has a constraint for `form`, it is not known if this job
-    /// has asked before, and what others compared with it is known here.
+    /// What others compared with the constraint of `form` is known here. That is
+    /// a sign when it is another answer without the constraint.
     fn test_restrictive_form(&mut self, form: TypeId) {
-        let slot = form
-            .as_conditional_type()
-            .resolved_constraint_of_distributive();
-        let constraint = self.get(slot);
-        if constraint.is_some() && constraint != self.no_constraint_type {
+        let conditional = form.as_conditional_type();
+        let constraint = self.get(conditional.resolved_constraint_of_distributive());
+        if constraint.is_nil() || constraint == self.no_constraint_type {
+            return;
+        }
+        let known = self.get(form.resolved_base_constraint());
+        if form.needs_constraint()
+            || known.is_some() && {
+                let default = self.get_default_constraint_of_conditional_type(form);
+                self.base_constraint_of_others(default) != known
+            }
+        {
             self.first_decides();
+        }
+    }
+
+    /// The constraint of the distributive conditional type `t` decides a
+    /// result. A job that asks for `t` as a restrictive form has another one
+    /// (`test_restrictive_form`).
+    #[inline(never)]
+    pub fn need_distributive_constraint(&mut self, t: TypeId) {
+        if self.shared_rules.known && !t.needs_constraint() {
+            t.put_needs_constraint(true, self.has_frames());
         }
     }
 

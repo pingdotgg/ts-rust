@@ -804,6 +804,8 @@ impl Checker {
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
+            } else if expanding_flags.is_only_here() {
+                self.never_final();
             }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
@@ -851,14 +853,17 @@ impl Checker {
             // Go does not look into types that are nested too deep.
             // PERF: without a store a doubt can cost a second check of the
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
-            if expanding_flags.is_unsure()
-                && !save_expanding_flags.is_unsure()
+            if expanding_flags.0 > ExpandingFlags::BOTH.0
                 && (result == Ternary::FALSE
                     || self.has_frames()
                         && (result != Ternary::TRUE
                             || propagating_variance_flags != RelationComparisonResult::NONE))
             {
-                self.open_doubt(rb);
+                if expanding_flags.is_only_here() {
+                    self.never_final();
+                } else if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
+                    self.open_doubt(rb);
+                }
             }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
         };
@@ -2013,9 +2018,21 @@ impl Checker {
             if !target_flags.intersects(TypeFlags::CONDITIONAL)
                 && self.has_non_circular_base_constraint(source)
             {
-                let distributive_constraint =
-                    self.get_constraint_of_distributive_conditional_type(source);
-                if distributive_constraint.is_some() {
+                let distributive_constraint = self.get_distributive_constraint(source);
+                if distributive_constraint.is_some() && self.is_restrictive_in_job(source) {
+                    // Go has no constraint here. A checker of other files can
+                    // have one.
+                    let other = self.is_related_to(
+                        r,
+                        distributive_constraint,
+                        target,
+                        RecursionFlags::SOURCE,
+                        false, /*reportErrors*/
+                    );
+                    if other != Ternary::FALSE {
+                        self.never_final();
+                    }
+                } else if distributive_constraint.is_some() {
                     self.restore_error_state(r, save_error_state.clone());
                     result = self.is_related_to(
                         r,
@@ -2025,6 +2042,7 @@ impl Checker {
                         report_errors,
                     );
                     if result != Ternary::FALSE {
+                        self.need_distributive_constraint(source);
                         return result;
                     }
                 }

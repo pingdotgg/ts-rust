@@ -2,6 +2,7 @@
 
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
+use crate::checker::job_order::ConstraintOfJob;
 use crate::prelude::*;
 use goport_cell::writers::allow;
 use smallvec::SmallVec;
@@ -38,6 +39,11 @@ struct ConstraintChain {
     /// The deepest level below the open step, or `CUT` and more when the
     /// chain was cut there.
     deepest: usize,
+    /// How many notes the job had when the chain began
+    /// (`JobOrder::constraints`).
+    first_note: usize,
+    /// A note from before the chain decides what the open step gets.
+    needs_order: bool,
 }
 
 impl Checker {
@@ -895,7 +901,7 @@ impl Checker {
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
             let resolved = self.get(t.as_constrained_type().resolved_base_constraint());
-            if resolved.is_some() {
+            if resolved.is_some() && !self.is_constraint_noted(t) {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -928,65 +934,88 @@ impl Checker {
             return t;
         }
         let known = self.get(t.resolved_base_constraint());
-        if known.is_some() {
+        if known.is_some() && !self.is_constraint_noted(t) {
             return known;
         }
-        self.base_constraint_in_chain(t, &mut ConstraintChain::default())
+        let mut chain = ConstraintChain {
+            first_note: self.job_order.constraints.len(),
+            ..ConstraintChain::default()
+        };
+        let constraint = self.base_constraint_in_chain(t, &mut chain);
+        if chain.needs_order {
+            self.read_constraint_of_job(t, constraint);
+        }
+        constraint
+    }
+
+    /// Does this job note that it reads the base constraint of `t`, which is
+    /// known?
+    #[inline]
+    fn is_constraint_noted(&self, t: TypeId) -> bool {
+        self.shared_rules.depth && t.base_constraint_depth() > 0
     }
 
     /// Go `getResolvedBaseConstraint` with a stack.
     ///
     /// In Go the value depends on where the chain began: from level 10 on
     /// (28071) it ends at an identity that repeats, but a value that is known
-    /// ends it at once (28053). When a chain ends before level 10, its value is
-    /// the same in each chain that does so, too.
+    /// ends it at once (28053).
     ///
-    /// So with the rule `depth` a job gives others only such a value, with the
-    /// number of levels below it. A chain that comes to level 10 in the value of
-    /// another job makes it again. All others are only for the job
-    /// (`JobOrder::constraints`).
+    /// So with the rule `depth` others get only what Go gives when `t` is the
+    /// start and nothing in its chain is known: that depends only on `t`. All
+    /// that this job asks for has a note (`JobOrder::constraints`), and only a
+    /// value with a note ends a chain that can come to level 10. A value for
+    /// which such a note, or a start above `t`, decides is only for the job.
     fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if !has_base_constraint(t) {
             return t;
         }
-        let known = self.get(t.resolved_base_constraint());
         let level = chain.stack.len();
+        if let Some((index, own)) = self.job_order.constraints.find(t) {
+            let deepest = level + usize::from(own.depth);
+            chain.deepest = chain.deepest.max(deepest);
+            chain.needs_order |=
+                index < chain.first_note && (own.needs_order || deepest >= TESTED_LEVEL);
+            return own.constraint;
+        }
+        let known = self.get(t.resolved_base_constraint());
         if known.is_some() {
-            let own = self.job_order.constraints.get(t);
-            let depth = own.unwrap_or_else(|| t.base_constraint_depth());
+            let depth = t.base_constraint_depth();
             let deepest = level + usize::from(depth);
-            if deepest < TESTED_LEVEL
-                || own.is_some()
+            if deepest < TESTED_LEVEL && !self.job_order.has_own_constraints
                 || known == self.circular_constraint_type
                 || !self.shared_rules.depth
                 || self.shared_rules.alone
             {
+                if self.shared_rules.depth {
+                    self.note_constraint(t, known, usize::from(depth), false);
+                }
                 chain.deepest = chain.deepest.max(deepest);
                 return known;
             }
-            let outer = std::mem::replace(&mut chain.deepest, level);
-            let constraint = self.base_constraint_from_next(t, chain);
-            let depth = chain.deepest - level;
-            chain.deepest = chain.deepest.max(outer);
-            if constraint != known {
-                self.first_decides();
-            }
-            self.note_constraint(t, depth);
-            return constraint;
         }
-        let frame = self.begin_fact(t.resolved_base_constraint());
-        if !self.push_type_resolution(
-            TypeSystemEntity::Type(t),
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-        ) {
-            self.end(frame);
+        // A known value is made again only for its stack: it is in no cycle.
+        let frame = known
+            .is_nil()
+            .then(|| self.begin_fact(t.resolved_base_constraint()));
+        if known.is_nil()
+            && !self.push_type_resolution(
+                TypeSystemEntity::Type(t),
+                TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
+            )
+        {
+            frame.map(|frame| self.end(frame));
             return self.circular_constraint_type;
         }
-        let outer = std::mem::replace(&mut chain.deepest, level);
+        let deepest = std::mem::replace(&mut chain.deepest, level);
+        let needs_order = std::mem::take(&mut chain.needs_order);
         let mut constraint = self.base_constraint_from_next(t, chain);
         let depth = chain.deepest - level;
-        chain.deepest = chain.deepest.max(outer);
-        if !self.pop_type_resolution() {
+        chain.deepest = chain.deepest.max(deepest);
+        let is_for_job =
+            constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
+        chain.needs_order |= needs_order;
+        if known.is_nil() && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
                 if error_node.is_some() {
@@ -1018,17 +1047,22 @@ impl Checker {
             constraint = self.circular_constraint_type;
         }
         if self.shared_rules.depth {
-            if depth > 0 {
-                self.note_constraint(t, depth);
-            }
-            if depth >= TESTED_LEVEL {
+            self.note_constraint(t, constraint, depth, is_for_job);
+            if depth >= CUT {
                 // Another chain in an import can have made it.
                 self.import_decides(t);
-                self.never_final();
-            } else {
-                // Before the value: other threads read both.
-                allow(|| t.set_base_constraint_depth(depth as u8));
             }
+        }
+        let Some(frame) = frame else {
+            return constraint;
+        };
+        if self.shared_rules.depth {
+            if is_for_job && !self.shared_rules.alone {
+                self.end(frame);
+                return constraint;
+            }
+            // Before the value: other threads read both.
+            allow(|| t.set_base_constraint_depth(depth.min(CUT) as u8));
         } else if depth >= CUT {
             // The value is for the start of this chain only.
             self.never_final();
@@ -1040,11 +1074,57 @@ impl Checker {
         if winner.is_some() { winner } else { constraint }
     }
 
-    /// This job has made the base constraint of `t`, from `depth` levels.
-    fn note_constraint(&mut self, t: TypeId, depth: usize) {
+    /// This job has asked for the base constraint of `t`.
+    fn note_constraint(
+        &mut self,
+        t: TypeId,
+        constraint: TypeId,
+        depth: usize,
+        needs_order: bool,
+    ) {
+        let note = ConstraintOfJob {
+            constraint,
+            depth: depth.min(CUT) as u8,
+            needs_order,
+        };
         let now = self.now();
-        let depth = depth.min(CUT) as u8;
-        self.job_order.constraints.insert(t, depth, now);
+        self.job_order.constraints.insert(t, note, now);
+        self.job_order.has_own_constraints |= needs_order;
+    }
+
+    /// This job reads the base constraint of `t`, and its order decided it. When
+    /// the others have the same one, that says nothing.
+    #[cold]
+    #[inline(never)]
+    fn read_constraint_of_job(&mut self, t: TypeId, constraint: TypeId) {
+        if self.shared_rules.alone {
+            return;
+        }
+        if self.base_constraint_of_others(t) != constraint {
+            self.never_final();
+        }
+    }
+
+    /// The base constraint of `t` as if this job had asked for nothing else.
+    #[cold]
+    #[inline(never)]
+    pub fn base_constraint_of_others(&mut self, t: TypeId) -> TypeId {
+        if !has_base_constraint(t) {
+            return t;
+        }
+        let mut constraint = self.get(t.resolved_base_constraint());
+        if constraint.is_nil() {
+            let constraints = std::mem::take(&mut self.job_order.constraints);
+            let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+            let results: Vec<bool> = self.type_resolutions.iter().map(|r| r.result).collect();
+            constraint = self.base_constraint_in_chain(t, &mut ConstraintChain::default());
+            for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
+                resolution.result = result;
+            }
+            self.job_order.constraints = constraints;
+            self.job_order.has_own_constraints = has_own;
+        }
+        constraint
     }
 
     /// The base constraint of `t` from those of the next level, or that there is
@@ -1169,7 +1249,15 @@ impl Checker {
             self.conditional_constraint_depth += 1;
             let constraint = self.get_constraint_from_conditional_type(t);
             self.conditional_constraint_depth -= 1;
-            return self.get_next_base_constraint(constraint, chain);
+            let base = self.get_next_base_constraint(constraint, chain);
+            if self.is_restrictive_in_job(t) {
+                // A checker of other files can have this one.
+                let other = self.get_distributive_constraint(t);
+                if other.is_some() && self.base_constraint_of_others(other) != base {
+                    self.never_final();
+                }
+            }
+            return base;
         } else if flags.intersects(TypeFlags::SUBSTITUTION) {
             let intersection = self.get_substitution_intersection(t);
             return self.get_next_base_constraint(intersection, chain);

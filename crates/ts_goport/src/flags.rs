@@ -500,7 +500,7 @@ go_flags!(InferencePriority, i32 {
     ALWAYS_STRICT = 1024; // InferencePriorityAlwaysStrict
     MAX_VALUE = 2048; // InferencePriorityMaxValue
     // -1 in Go. Here -1 is `InferencePriority::UNSURE`.
-    CIRCULARITY = -2; // InferencePriorityCircularity
+    CIRCULARITY = -3; // InferencePriorityCircularity
     PRIORITY_IMPLIES_COMBINATION = 416; // InferencePriorityPriorityImpliesCombination
 });
 

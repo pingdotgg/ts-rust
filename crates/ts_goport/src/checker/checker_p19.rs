@@ -695,12 +695,21 @@ impl Checker {
     // Go: checker/checker.go:17657 getConstraintOfConditionalType
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
+            if self.is_restrictive_in_job(t) {
+                if self.get_distributive_constraint(t).is_some() {
+                    // Another job can get that one.
+                    self.never_final();
+                }
+            } else if self.get_distributive_constraint(t).is_some() {
+                self.need_distributive_constraint(t);
+            }
             return self.get_constraint_from_conditional_type(t);
         }
         TypeId::NIL
     }
 
     // Go: checker/checker.go:17664 getConstraintFromConditionalType
+    // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let constraint = self.get_constraint_of_distributive_conditional_type(t);
         if constraint.is_some() {
@@ -752,12 +761,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
+    // The caller looks at `is_restrictive_in_job`.
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.is_restrictive_in_job(t) {
-            // Another job can find a constraint.
-            self.never_final();
             return TypeId::NIL;
         }
+        self.get_distributive_constraint(t)
+    }
+
+    /// The constraint of the distributive conditional type `t` when nobody has
+    /// asked for the restrictive form that it is, or nil.
+    pub fn get_distributive_constraint(&mut self, t: TypeId) -> TypeId {
         let slot = t
             .as_conditional_type()
             .resolved_constraint_of_distributive();
@@ -768,6 +782,20 @@ impl Checker {
             constraint = self.finish(frame, slot, constraint);
         }
         if constraint == self.no_constraint_type {
+            return TypeId::NIL;
+        }
+        constraint
+    }
+
+    /// The constraint of the check type of the conditional type `t`, or nil. It
+    /// is another type than the check type.
+    fn constraint_of_check_type(&mut self, t: TypeId) -> TypeId {
+        let check_type = t.as_conditional_type().check_type();
+        let mut constraint = self.get_simplified_type(check_type, false /*writing*/);
+        if constraint == check_type {
+            constraint = self.get_constraint_of_type(constraint);
+        }
+        if constraint == check_type {
             return TypeId::NIL;
         }
         constraint
@@ -790,12 +818,8 @@ impl Checker {
             // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
             // likely doesn't need to exist.
             if d.root().is_distributive() && !self.is_restrictive_instantiation(t) {
-                let mut constraint =
-                    self.get_simplified_type(d.check_type(), false /*writing*/);
-                if constraint == d.check_type() {
-                    constraint = self.get_constraint_of_type(constraint);
-                }
-                if constraint.is_some() && constraint != d.check_type() {
+                let constraint = self.constraint_of_check_type(t);
+                if constraint.is_some() {
                     let mapper =
                         self.prepend_type_mapping(d.root().check_type(), constraint, d.mapper());
                     let instantiated = self.get_conditional_type_instantiation(
