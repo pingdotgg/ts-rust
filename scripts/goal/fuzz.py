@@ -1534,6 +1534,15 @@ class Project:
             self.files["src/package.json"] = json.dumps({"type": choose(rng, ["module", "commonjs"])})
         for p in self.paths:
             self.files[p] = self.content(p)
+        if rng.random() < 0.1:
+            name = choose(rng, ["lib-es5", "lib-dom", "lib-esnext", "lib-es2015/promise", "lib-dom/iterable", "lib-es2020"])
+            text = "interface Array<T> { length: number; replaced: T } interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {}\n"
+            text += "interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}\n"
+            self.files[f"node_modules/@typescript/{name}/index.d.ts" if rng.random() < 0.7 else f"node_modules/@typescript/{name}.d.ts"] = text
+        if rng.random() < 0.15:
+            self.files["node_modules/tslib/package.json"] = '{ "name": "tslib", "types": "tslib.d.ts" }'
+            helpers = rng.sample(["__extends", "__assign", "__rest", "__decorate", "__awaiter", "__importStar", "__importDefault", "__exportStar", "__esDecorate"], 5)
+            self.files["node_modules/tslib/tslib.d.ts"] = "".join(f"export declare function {h}(...a: any[]): any;\n" for h in helpers)
         for name, text in (("src/data.json", '{ "a": 1, "b": { "c": "x" }, "l": [1, "2", null] }'), ("src/style.css", "a {}"),
                            ("src/style.d.css.ts", "declare const s: { a: string }; export default s;"), ("data.json", "[1, 2]")):
             if rng.random() < 0.25:
@@ -1629,8 +1638,12 @@ class Project:
         q, spec, names = self.count, self.specifier(at, to), self.names[to]
         name, kind = choose(rng, names) or ("none", "const")
         a = f"i{q}"
-        use = [f"export const u{q} = {a};", f"export const u{q} = {a}.{name};", f"let u{q} = {a}; u{q} = 1;", f"{a}.none;", f"{a}();", f"new {a}();"]
+        use = [f"export const u{q} = {a};", f"export const u{q} = {a}.{name};", f"let u{q} = {a}; u{q} = 1;", f"{a}.none;", f"{a}();", f"new {a}();",
+               f"export const u{q} = () => new {a}();", f"export const u{q} = {{ x: [{a}] }};", f"export function u{q}(p) {{ return {a}(p); }}",
+               f"export class u{q} extends {a} {{ m() {{ return {a}; }} }}"]
         if not js:
+            use += [f"export const u{q} = null! as {a};", f"export const u{q} = (p: {a}) => [p];", f"export const u{q} = null! as Array<typeof {a}>;",
+                    f"export function u{q}<T extends {a}>(p: T) {{ return {{ p, q: {a} }}; }}", f"export abstract class u{q} {{ p = {a}; abstract q: {a}; }}"] * 2
             use += [f"export type U{q} = {a};", f"export type U{q} = typeof {a};", f"export let u{q}: {a};", f"export let u{q}: {a}.{name};",
                     f"export class K{q} extends {a} {{}}", f"export interface J{q} extends {a} {{ z: 1 }}", f"export default {a};"]
         forms = [f"import {{ {name} as {a} }} from \"{spec}\";"] * 6 + [
@@ -1651,7 +1664,11 @@ class Project:
                       f"import type {{ {name} as {a} }} from \"{spec}\" with {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }};",
                       f"type {a} = import(\"{spec}\", {{ with: {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }} }}).{name};",
                       f"declare module \"{spec}\" {{ interface {name} {{ extra: 1 }} export const extra{q}: 1; }} type {a} = 1;"]
-        return [choose(rng, forms), *([choose(rng, use)] if rng.random() < 0.8 else [])]
+        out = [choose(rng, forms), *([choose(rng, use)] if rng.random() < 0.8 else [])]
+        if m := re.search(r"export (?:const|let|function|class|abstract class) (u\d+)", out[-1]):
+            names_here = self.names[at]
+            names_here.append((m[1], "class" if "class" in m[0] else "const"))  # a later file can import it
+        return out
 
     def export(self, at, name, kind, js, declaration):
         rng = self.rng
@@ -1710,7 +1727,8 @@ class Project:
                             ("verbatimModuleSyntax", .15), ("allowArbitraryExtensions", .15), ("preserveSymlinks", .1), ("skipLibCheck", .3),
                             ("forceConsistentCasingInFileNames", .1), ("noUncheckedSideEffectImports", .15), ("allowUmdGlobalAccess", .05),
                             ("resolvePackageJsonExports", .05), ("resolvePackageJsonImports", .05), ("noResolve", .02),
-                            ("rewriteRelativeImportExtensions", .1), ("deduplicatePackages", .1)):
+                            ("rewriteRelativeImportExtensions", .1), ("deduplicatePackages", .1), ("libReplacement", .15), ("importHelpers", .1),
+                            ("experimentalDecorators", .05)):
             if rng.random() < share:
                 o[name] = rng.random() < 0.9 if name not in ("resolvePackageJsonExports", "resolvePackageJsonImports", "esModuleInterop",
                                                               "deduplicatePackages") else name == "esModuleInterop"
@@ -2959,6 +2977,16 @@ class Fuzz:
                 t = change(rng, t, self.pool, rng.choice([1, 1, 2]), JS_CHANGES if re.search(r"\.[cm]?jsx?$", n) else CHANGES)
             if t != files[n]:
                 files[n + THEN] = t
+        packages = [n for n in files if n.endswith("package.json")]
+        if packages and rng.random() < 0.15:
+            n = choose(rng, packages)
+            files[n + THEN] = choose(rng, [GONE, "{}", re.sub(r'"(?:types|main|exports|type|imports)"', '"was"', files[n], count=1), re.sub(r"\./\w+", "./index", files[n], count=1)])
+        if code and rng.random() < 0.12:
+            n = choose(rng, code)
+            stem, ext = split_ext(n)
+            files[(stem + choose(rng, [e for e in CODE_EXT if e != ext]) if rng.random() < 0.6 else f"{stem}/index.ts") + THEN] = files[n]
+            if rng.random() < 0.5:
+                files[n + THEN] = GONE
         if rng.random() < 0.08 and code:
             files["then.ts" + THEN] = f'import * as z from "./{re.sub(r"(?:[.]d)?[.][cm]?[jt]sx?$", "", choose(rng, code))}";\nexport const then3 = z;\n'
         if rng.random() < 0.3:
