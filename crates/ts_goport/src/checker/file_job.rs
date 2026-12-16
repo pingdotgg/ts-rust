@@ -1504,6 +1504,23 @@ impl Checker {
         }
     }
 
+    /// A callback of a public fact has read a value that only this job knows. In
+    /// Go who needs the fact runs it, and can make the value there. So all that
+    /// this job has found or met can be in a text inside of a text then.
+    fn doubt_all_finds(&self) {
+        let mut files = self.job.found_for.clone();
+        if let Some(foreign) = self.foreign_nodes.get() {
+            let all = foreign.found();
+            for found in (self.frames.costs.borrow().met.iter()).filter_map(|slot| all.get(slot)) {
+                files.extend(found.errors.iter().flatten());
+                files.extend(&found.callbacks);
+            }
+        }
+        let doubts = files.into_iter();
+        let doubts = doubts.map(|file| FileDoubt::Dropped(file, Node::NIL));
+        self.job.doubts.borrow_mut().extend(doubts);
+    }
+
     /// Does Go drop something that is found now? The text of an error drops what
     /// a text in it finds, and a callback the callbacks that it adds.
     pub(super) fn is_in_text(&self) -> bool {
@@ -1636,11 +1653,7 @@ impl Checker {
             }
             if is_private.get() && callback.reach == Reach::All {
                 self.job.has_private_text = true;
-                // What the callback has read can have brought these. For another
-                // file that is a callback in a callback.
-                let files = self.job.found_for.iter();
-                let doubts = files.map(|&file| FileDoubt::Dropped(file, Node::NIL));
-                self.job.doubts.borrow_mut().extend(doubts);
+                self.doubt_all_finds();
             }
         }
         self.job.callback = None;

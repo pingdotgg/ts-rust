@@ -107,6 +107,8 @@ fn have_finds(notes: &[(Time, u32)]) -> bool {
 pub(super) struct Costs {
     /// The slots whose cost the file has paid, or made itself.
     known: FxHashSet<u64>,
+    /// The ones that the file has met, with `finds_of` their cost.
+    pub(super) met: Vec<u64>,
     /// Costs of slots in `known`, each at the place of its number.
     // PERF: a file reads most costs many times.
     recent: [u32; RECENT],
@@ -125,6 +127,7 @@ impl Default for Costs {
     fn default() -> Self {
         Self {
             known: FxHashSet::default(),
+            met: Vec::new(),
             recent: [0; RECENT],
             expression: 0,
             paid: 0,
@@ -138,6 +141,7 @@ impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
         self.known.clear();
+        self.met.clear();
         self.recent = [0; RECENT];
     }
 
@@ -299,16 +303,15 @@ impl Checker {
         // The next part is the last one. `END`: the ones of a cost end here,
         // and `before` has the count that it began with.
         let (mut parts, mut before) = (Vec::new(), Vec::new());
-        let mut met = Vec::new();
-        let is_in_text = self.is_in_text();
+        let (met, mut finds) = (costs.met.len(), 0);
         let mut next = id.word();
         loop {
             if let Some(id) = CostId::of(next) {
                 let cost = id.get();
                 if costs.known.insert(cost.slot) {
-                    let finds = finds_of(cost);
-                    if finds & FOUND_DROPPED != 0 || finds != 0 && is_in_text {
-                        met.push(cost.slot);
+                    if finds_of(cost) != 0 {
+                        finds |= finds_of(cost);
+                        costs.met.push(cost.slot);
                     }
                     before.push(count);
                     parts.push(END);
@@ -328,9 +331,11 @@ impl Checker {
         }
         if counts {
             costs.paid = count - own;
+            if finds & FOUND_DROPPED != 0 || finds != 0 && self.is_in_text() {
+                self.meet_finds(&costs.met[met..]);
+            }
             drop(costs);
             self.test_limit(most);
-            self.meet_finds(&met);
         }
     }
 
