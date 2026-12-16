@@ -273,12 +273,14 @@ impl Checker {
         let mut result: TypeId;
         let mut extra_types: Vec<TypeId> = Vec::new();
         let mut tail_count = 0;
+        let (mut context, mut owners) = (InferenceContextId::NIL, 0);
         // We loop here for an immediately nested conditional type in the false position, effectively treating
         // types of the form 'A extends B ? X : C extends D ? Y : E extends F ? Z : ...' as a single construct for
         // purposes of resolution. We also loop here when resolution of a conditional type ends in resolution of
         // another (or, through recursion, possibly the same) conditional type. In the potentially tail-recursive
         // cases we increment the tail recursion counter and stop after 1000 iterations.
         loop {
+            self.end_conditional_context(std::mem::take(&mut context), owners);
             if tail_count == 1000 {
                 lazy::touch();
                 self.error_at_current_node(
@@ -317,17 +319,11 @@ impl Checker {
                 // This means we have two mappers that need applying:
                 //    * The original `mapper` used to create this conditional
                 //    * The mapper that maps the infer type parameter to its inference result (`context.mapper`)
-                let context = self.new_inference_context(
-                    &root.infer_type_parameters(),
-                    SignatureId::NIL, /*signature*/
-                    InferenceFlags::NONE,
-                    TypeComparer::Assignable,
-                );
-                if mapper.is_some() {
-                    context.set_non_fixing_mapper(
-                        self.combine_type_mappers(context.non_fixing_mapper(), mapper),
-                    );
-                }
+                // It's possible for 'infer T' type parameters to be given uninstantiated constraints when the
+                // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
+                // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
+                (context, combined_mapper, owners) =
+                    self.new_conditional_context(root.infer_type_parameters(), mapper);
                 if !check_type_deferred {
                     // We don't want inferences from constraints as they may cause us to eagerly resolve the
                     // conditional type instead of deferring resolution. Also, we always want strict function
@@ -339,15 +335,6 @@ impl Checker {
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
                     );
-                }
-                // It's possible for 'infer T' type parameters to be given uninstantiated constraints when the
-                // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
-                // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
-                let context_mapper = context.mapper();
-                if mapper.is_some() {
-                    combined_mapper = self.combine_type_mappers(context_mapper, mapper);
-                } else {
-                    combined_mapper = context_mapper;
                 }
             }
             // Instantiate the extends type including inferences for 'infer T' type parameters
@@ -483,6 +470,7 @@ impl Checker {
             }
             break;
         }
+        self.end_conditional_context(context, owners);
         if !extra_types.is_empty() {
             extra_types.push(result);
             return self.get_union_type(&extra_types);

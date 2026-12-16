@@ -1233,6 +1233,22 @@ impl Bump {
         h
     }
 
+    /// Clears the object `h` of `bytes` bytes (`FREED` in a debug build):
+    /// nothing uses it. The caller can give its memory to `reuse`.
+    pub fn free_bytes(&self, h: u32, bytes: usize) {
+        wipe(h, h + all_units(bytes) as u32);
+    }
+
+    /// The memory that `free_bytes` cleared for an object of `bytes` bytes, as
+    /// a new object: all zero.
+    #[must_use]
+    pub fn reuse(&self, h: u32, bytes: usize) -> u32 {
+        if cfg!(debug_assertions) {
+            write_all(h, h + all_units(bytes) as u32, 0);
+        }
+        h
+    }
+
     #[cold]
     #[inline(never)]
     fn grow(&self, units: usize) -> u32 {
@@ -1688,6 +1704,21 @@ mod tests {
         assert_eq!(heap.bytes(), bytes);
         for (i, &h) in kept.iter().enumerate() {
             assert_eq!(raw::load64(h, 0), i as u64 + 1);
+        }
+    }
+
+    #[test]
+    fn a_freed_object_is_zero_when_it_is_used_again() {
+        let heap = Bump::new();
+        let all = fill(&heap, 3);
+        heap.free_bytes(all[1], 16);
+        let freed = if cfg!(debug_assertions) { FREED } else { 0 };
+        assert_eq!(raw::load64(all[1], 8), freed);
+        let again = heap.reuse(all[1], 16);
+        assert_eq!((raw::load64(again, 0), raw::load64(again, 8)), (0, 0));
+        // The objects beside it stay.
+        for i in [0, 2] {
+            assert_eq!(raw::load64(all[i], 0), i as u64 + 1);
         }
     }
 

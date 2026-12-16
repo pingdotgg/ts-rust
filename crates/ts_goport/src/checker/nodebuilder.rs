@@ -571,22 +571,29 @@ impl Checker {
         nb
     }
 
-    /// A lost computation has printed types. Their texts are kept for each
-    /// declaration around them, and they can have parts that nobody has now.
-    /// The builder has the module specifiers too, and would find them without
-    /// a lookup. It must stay: a text around the lost computation is open, and
-    /// at its end this builder forgets the nodes of the memory that it frees.
-    pub(crate) fn forget_printed_types(&mut self) {
-        self.forget_texts();
-        let Some(nb) = &self.type_to_string_nodebuilder else {
-            return;
-        };
-        let nb = nb.borrow();
-        let mut builder = nb.impl_.borrow_mut();
-        for links in builder.links.values_mut() {
-            links.serialized_types.clear();
+    /// A computation that began at `start` is lost, and it has printed types.
+    /// Their texts are kept for each declaration around them, and they can have
+    /// parts that nobody has now. The older texts stay: a text around the lost
+    /// computation can be open, and a type in it that has its text already is
+    /// not cut when the text gets too long (`visit_and_transform_type`).
+    pub(crate) fn forget_printed_types(&mut self, start: Time) {
+        let texts = self.take_texts(start);
+        if let Some(nb) = &self.type_to_string_nodebuilder {
+            let nb = nb.borrow();
+            let links = &mut nb.impl_.borrow_mut().links;
+            for (declaration, key) in texts {
+                if let Some(links) = links.get_mut(&declaration) {
+                    links.serialized_types.remove(&key);
+                }
+            }
         }
-        builder.symbol_links.clear();
+    }
+
+    /// The module specifiers of the texts.
+    pub(crate) fn forget_specifiers(&mut self) {
+        if let Some(nb) = &self.type_to_string_nodebuilder {
+            nb.borrow().impl_.borrow_mut().symbol_links.clear();
+        }
     }
 
     // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx
