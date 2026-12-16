@@ -39,6 +39,9 @@ pub struct NameGenerator {
     name_generation_scope: Option<Box<NameGenerationScope>>,
     private_name_generation_scope: Option<Box<NameGenerationScope>>,
     generated_names: FxHashSet<String>, // NOTE: Used to match Strada, but should be moved to nameGenerationScope after port is complete.
+    /// PERF: for each form of a unique name, how many numbers from 1 on are in
+    /// `generated_names`. Go tries them all again for each new name.
+    numbers_in_use: FxHashMap<String, usize>,
 }
 
 /// Go `nameGenerationScope`.
@@ -570,14 +573,22 @@ impl NameGenerator {
             base_name.push('_');
         }
 
-        let mut i = 1;
+        let form = format!("{prefix}{base_name}\0{suffix}");
+        let is_general = check_fn.is_none() && !private_name;
+        let in_use = is_general.then(|| self.numbers_in_use.get(&form));
+        let mut i = 1 + in_use.flatten().copied().unwrap_or(0);
+        let mut all_in_use = is_general && !scoped;
         loop {
             let full_name =
                 format_generated_name(private_name, prefix, &format!("{base_name}{i}"), suffix);
             if self.check_unique_name(&full_name, private_name, check_fn) {
                 self.reserve_name(&full_name, private_name, scoped, false /*temp*/);
+                if all_in_use {
+                    self.numbers_in_use.insert(form, i);
+                }
                 return full_name;
             }
+            all_in_use = all_in_use && self.generated_names.contains(&full_name);
             i += 1;
         }
     }

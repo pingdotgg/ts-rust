@@ -223,7 +223,9 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn is_unsure(self) -> bool {
-        self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
+        // Without the answers that `answer` gave.
+        let sure = self.0 & !(self.0 >> 2) & 3;
+        self.0 > 3 && sure != 3 && (sure | self.0 >> 2) & 3 == 3
     }
 
     /// True when the order of this job decides if this is `BOTH`.
@@ -245,14 +247,20 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
-        let Some(doubt) = doubt else {
-            return self;
-        };
-        let asks = self.0 >> 2 | if doubt.has_own { self.0 >> 5 } else { 0 };
-        if !doubt.is_second || asks & 3 == 0 {
+        if self.0 <= 3 {
             return self;
         }
-        ExpandingFlags(self.0 & !3 | if doubt.relates_more { asks & 3 } else { 0 })
+        let (mut asks, mut relates_more) = (self.0 >> 2 & 3, true);
+        if let Some(doubt) = doubt
+            && doubt.is_guess
+        {
+            relates_more = doubt.relates_more;
+            asks |= if doubt.has_own { self.0 >> 5 & 3 } else { 0 };
+        }
+        if asks == 0 {
+            return self;
+        }
+        ExpandingFlags(self.0 & !3 | if relates_more { asks } else { 0 })
     }
 }
 
@@ -299,8 +307,8 @@ pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonR
 /// (`Checker::settle_doubt`).
 #[derive(Default)]
 pub struct Doubt {
-    /// The second run takes one answer for all questions.
-    is_second: bool,
+    /// This run takes one answer for all questions.
+    is_guess: bool,
     /// It is the one with which more types are related.
     relates_more: bool,
     /// The order of this job answers a question (`ExpandingFlags::only_here`).
@@ -319,6 +327,34 @@ pub struct Doubt {
     for_job: FxHashSet<RelationKey>,
 }
 
+/// The end of a run of a comparison.
+pub struct Run {
+    answer: Ternary,
+    flags: RelationComparisonResult,
+    error: ErrorState,
+    doubt: Doubt,
+}
+
+impl Run {
+    fn is_same(&self, other: &Run) -> bool {
+        (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
+            && self.flags == other.flags
+            && is_same_error(&self.error, &other.error)
+    }
+}
+
+/// The most work of a run with other answers (`Checker::guess`): so many times
+/// the work of the first run, or so much. All files need the variances of an
+/// alias, so they are worth more.
+const MOST_TIMES: u32 = 4;
+const WORK_OF_ONE: u32 = 2_000;
+const WORK_OF_VARIANCE: u32 = 20_000;
+/// The same for an inference.
+pub const WORK_OF_INFERENCE: u32 = 500;
+
+/// In `Fixed::doubts`: a guess had no answer.
+const IN_VAIN: u32 = 1;
+
 impl Relater {
     /// The doubt of a part of this comparison that began with `questions`.
     #[inline]
@@ -326,6 +362,18 @@ impl Relater {
         self.doubt
             .as_deref_mut()
             .filter(|_| self.questions != questions)
+    }
+
+    fn end_run(&mut self, answer: Ternary, flags: RelationComparisonResult) -> Run {
+        Run {
+            answer,
+            flags,
+            error: ErrorState {
+                error_chain: self.error_chain.take(),
+                related_info: std::mem::take(&mut self.related_info),
+            },
+            doubt: *self.doubt.take().unwrap_or_default(),
+        }
     }
 
     /// The comparison has reached a limit. True when it is a test, which has no
@@ -341,11 +389,6 @@ impl Relater {
 const TEST_SIZE: i32 = 20_000;
 
 impl Doubt {
-    /// The order of this job answers all questions of this comparison.
-    fn is_own(&self) -> bool {
-        self.has_own && !self.has_unsure
-    }
-
     #[cold]
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
@@ -536,6 +579,9 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn reach_limit(&self) {
+        if self.fails_guess() {
+            return;
+        }
         // A lost check begins again, and what it finds now does not count. It
         // even puts its count to the limit, to end soon (`note_instantiations`).
         if self.shared_rules.limits && !self.job.is_lost {
@@ -552,6 +598,9 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn reach_silent_limit(&self) {
+        if self.fails_guess() {
+            return;
+        }
         if self.shared_rules.limits {
             self.limit_decides.set(true);
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
@@ -579,6 +628,9 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn first_decides(&self) {
+        if self.fails_guess() {
+            return;
+        }
         if self.shared_rules.creators {
             self.first_file_decides.set(true);
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
@@ -596,6 +648,9 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn order_is_open(&self, by_creator: bool) {
+        if self.fails_guess() {
+            return;
+        }
         if !self.has_frames() {
             self.first_decides();
         }
@@ -622,29 +677,97 @@ impl Checker {
         self.never_final();
     }
 
+    // ── The other orders ──────────────────────────────────────────────
+
+    /// Counts the work of the job: the pairs of types that it compares, and its
+    /// instantiations. True when the guess that runs has no answer, so nobody
+    /// looks at what it finds from now on.
+    #[inline]
+    pub fn count_work(&mut self, work: u32) -> bool {
+        self.job_order.work = self.job_order.work.saturating_add(work);
+        match self.job_order.guess.get() {
+            None => false,
+            Some(most) if self.job_order.work <= most => false,
+            Some(_) => {
+                self.job_order.guess.set(Some(0));
+                // No memo keeps what comes now.
+                lazy::touch();
+                true
+            }
+        }
+    }
+
+    /// Runs `run` as a check with another order of types would. That is only a
+    /// guess, so it leaves nothing. None when it takes more than `most` units of
+    /// work, or would leave a sign.
+    pub fn guess<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        if !self.has_frames() {
+            return Some(run(self));
+        }
+        if self.is_checked_again() {
+            return None;
+        }
+        let most = self.job_order.work.saturating_add(most);
+        let outer = self.job_order.guess.get();
+        let most = outer.map_or(most, |outer| most.min(outer));
+        self.job_order.guess.set(Some(most));
+        let has_cycle = self.cycle_decides;
+        let (result, _) = self.try_out(run);
+        self.cycle_decides = has_cycle;
+        (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
+    }
+
+    /// PERF: this file has a sign, so it needs no more answers.
+    fn is_checked_again(&self) -> bool {
+        self.first_file_decides.get() || self.limit_decides.get()
+    }
+
+    /// PERF: is it useful to compare `source` and `target` with other orders?
+    /// When the order of this job answers all questions (`is_own`), and it is the
+    /// one of Go, only others need it. Mostly there are none, so the second job
+    /// that has the doubt does it. Nobody does it when another job has had no
+    /// answer.
+    fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool) -> bool {
+        if self.is_checked_again() {
+            return false;
+        }
+        let job = (self.checked_file_index() as u32 + 1) << 1;
+        let first = self.doubts.insert(pair(source, target), job);
+        first & IN_VAIN == 0 && (!is_own || first != job || self.has_files_before())
+    }
+
+    /// Something in a guess needs a sign: then the guess has no answer, and the
+    /// file needs no sign.
+    pub(super) fn fails_guess(&self) -> bool {
+        let is_guess = self.job_order.guess.get().is_some();
+        if is_guess {
+            self.job_order.guess.set(Some(0));
+            self.never_final();
+        }
+        is_guess
+    }
+
     /// The end of the outermost comparison with the relater `r`. When it has a
-    /// doubt it has met an open question: only the files that were checked
-    /// before decide if a type is nested too deep
-    /// (`ExpandingFlags::is_unsure`), or if a failure is known
-    /// (`Checker::known_failure`).
+    /// doubt it has met an open question: is a type nested too deep
+    /// (`Checker::nested`), or is a failure known (`Checker::known_failure`)?
     ///
-    /// Go takes types that are nested too deep as related and does not look
-    /// at them. So the more of them there are, the more types are related. The
-    /// first run took the answer with which less types are related for each
-    /// question. A second one takes the other answer. When both end with the
-    /// same answer, flags and error, the comparison ends so in each order. Else
-    /// the first file decides.
+    /// Go takes types that are nested too deep as related and does not look at
+    /// them. So the more of them there are, the more types are related. The
+    /// comparison runs again with the answers with which more types are related,
+    /// or less, when that can change its answer. When it ends with the same
+    /// answer, flags and error, it does so in each order. When it does not, or
+    /// takes too long (`Checker::guess`), the first file decides.
     ///
-    /// A result inside of them that is not the same stays open
-    /// (`Checker::unsettled`): who asks for it has an open question, too. A
-    /// `FAILED` that only one run has found is no such result: the types can
-    /// be compared again.
+    /// The first run takes types as nested when only other files decide that:
+    /// it is short then, and types that are not related so are not related in
+    /// each order.
+    ///
+    /// A result inside of them that is not known for each order stays open
+    /// (`Checker::unsettled`): who asks for it has an open question, too.
     ///
     /// When the order of this job answers all questions, the first run has its
-    /// answers. The second one takes the ones that can change the result. Then
-    /// no result stays open: this job has its own one, and others can have it
-    /// when it is the same in both runs. When it answers only some of them, and
-    /// each time with no, the two runs are still the two ends of all orders.
+    /// answers. Then no result stays open: this job has its own one, and others
+    /// can have it when it is the same in each order.
     #[cold]
     #[inline(never)]
     pub fn settle_doubt(
@@ -655,109 +778,117 @@ impl Checker {
         head_message: Option<&'static Message>,
         answer: Ternary,
     ) {
-        let take = |r: &mut Relater, next| {
-            let doubt = std::mem::replace(&mut r.doubt, next).unwrap_or_default();
-            let error = ErrorState {
-                error_chain: r.error_chain.take(),
-                related_info: std::mem::take(&mut r.related_info),
-            };
-            (doubt.results, doubt.for_job, error)
-        };
-        let flags = self.reliability_flags;
-        // Without a doubt all results of the first run are known already, and
-        // the second run is only for the text.
-        let is_open = r.borrow().doubt.is_some();
-        let (is_own, has_own, has_yes) = {
-            let rb = r.borrow();
-            let doubt = rb.doubt.as_ref();
-            doubt.map_or((false, false, false), |it| {
-                (it.is_own(), it.has_own, it.has_own_yes)
-            })
-        };
-        if is_own && !has_yes && answer != Ternary::FALSE {
-            // More nested types cannot change the answer, but what failed.
+        let (first, kind, knows_failure, work) = {
             let rb = &mut *r.borrow_mut();
-            let (first, for_job, error) = take(rb, None);
-            (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
-            for (key, result) in first {
-                let slot = Related(rb.kind, key);
-                if result == RelationComparisonResult::SUCCEEDED && !for_job.contains(&key) {
-                    let _ = self.set(slot, result);
-                } else {
-                    self.set_for_job(slot, result);
-                }
+            if rb.overflow {
+                // The program is checked again.
+                rb.doubt = None;
+                return;
             }
-            return;
-        }
-        if !is_own && has_yes {
-            self.never_final();
-        }
-        let (first, for_job, error, reports) = {
-            let rb = &mut *r.borrow_mut();
-            self.reliability_flags = rb.flags_before;
-            let size = self.relation_of(rb.kind).borrow().size();
-            rb.relation_count = (16_000_000 - size) / 8;
-            let other = Doubt {
-                is_second: true,
-                relates_more: !is_own || answer == Ternary::FALSE,
-                has_own: has_own && (is_own || !has_yes),
-                ..Doubt::default()
-            };
-            let (first, for_job, error) = take(rb, Some(Box::new(other)));
-            (first, for_job, error, rb.error_node.is_some())
+            let work = self.job_order.work - rb.work_before;
+            (
+                rb.end_run(answer, self.reliability_flags),
+                rb.kind,
+                rb.knows_failure,
+                work,
+            )
         };
-        let other_answer = self.is_related_to_ex(
-            r,
-            source,
-            target,
-            RecursionFlags::BOTH,
-            reports,
-            head_message,
-            IntersectionState::NONE,
-        );
-        let rb = &mut *r.borrow_mut();
-        let (second, also_for_job, other_error) = take(rb, None);
-        if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
-            || self.reliability_flags != flags
-            || !is_same_error(&error, &other_error)
+        // Without a doubt all results of the first run are known already.
+        let Doubt {
+            has_own,
+            has_own_yes,
+            has_unsure,
+            ..
+        } = first.doubt;
+        let is_own = has_own && !has_unsure;
+        let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
+        let fails = answer == Ternary::FALSE;
+        let is_useful = self.is_guess_useful(source, target, is_own);
+        let least = match self.variance_stack.is_empty() {
+            true => WORK_OF_ONE,
+            false => WORK_OF_VARIANCE,
+        };
+        let most = work.saturating_mul(MOST_TIMES).max(least);
+        let mut run = |relates_more| {
+            if !is_useful {
+                return None;
+            }
+            let run = self.guess(most, |c| {
+                let reports = {
+                    let rb = &mut *r.borrow_mut();
+                    c.reliability_flags = rb.flags_before;
+                    let size = c.relation_of(kind).borrow().size();
+                    rb.relation_count = (16_000_000 - size) / 8;
+                    rb.doubt = Some(Box::new(Doubt {
+                        is_guess: true,
+                        relates_more,
+                        has_own,
+                        ..Doubt::default()
+                    }));
+                    rb.error_node.is_some()
+                };
+                let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
+                let answer =
+                    c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
+                r.borrow_mut().end_run(answer, c.reliability_flags)
+            });
+            if run.is_none() && self.job_order.guess.get().is_none() {
+                self.doubts.or(pair(source, target), IN_VAIN);
+            }
+            run
+        };
+        // Only the text of an error or the flags of a variance can change when
+        // nested types are not related. Without a yes of this job the first run
+        // has related as less as a run can.
+        let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
+        let more = (fails && (has_own || knows_failure)).then(|| run(true));
+        let mut runs = less.iter().chain(&more);
+        let is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
         {
-            if is_own {
-                self.own_order_decides();
-            } else {
-                self.first_decides();
-            }
+            let rb = &mut *r.borrow_mut();
+            (rb.overflow, rb.doubt) = (false, None);
+            (rb.error_chain, rb.related_info) = (first.error.error_chain, first.error.related_info);
         }
-        self.reliability_flags = flags;
-        (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
-        if !is_open {
+        self.reliability_flags = first.flags;
+        if !is_settled && is_own {
+            self.own_order_decides();
+        } else if !is_settled {
+            self.first_decides();
+        }
+        if !has_own && !has_unsure {
             return;
         }
-        if is_own {
-            for (key, result) in first {
-                let slot = Related(rb.kind, key);
-                if second.get(&key) == Some(&result) && !for_job.contains(&key) {
-                    let _ = self.set(slot, result);
-                } else {
+        let has_answer = !matches!(less, Some(None)) && !matches!(more, Some(None));
+        let (less, more) = (less.flatten(), more.flatten());
+        let find = |run: &Option<Run>, key: &RelationKey| {
+            let results = run.as_ref().map(|run| &run.doubt.results);
+            results.and_then(|results| results.get(key)).copied()
+        };
+        let mut unsettled = self.unsettled.take().unwrap_or_default();
+        let Doubt {
+            results, for_job, ..
+        } = first.doubt;
+        for (key, result) in results {
+            let slot = Related(kind, key);
+            let has_failed = result.intersects(RelationComparisonResult::FAILED);
+            let (less, more) = (find(&less, &key), find(&more, &key));
+            // The guess that could end in another way.
+            let (guess, is_known) = match has_failed {
+                true => (more, !has_own && !knows_failure),
+                false => (less, !has_unsure && !has_own_yes),
+            };
+            let is_same = [less, more].iter().flatten().all(|it| *it == result);
+            let is_fact = has_answer && is_same && (is_known || guess.is_some());
+            if is_fact && !for_job.contains(&key) {
+                let _ = self.set(slot, result);
+            } else if is_fact || is_own {
+                // Another job can know a failure that needs no order: it has
+                // compared other types before.
+                if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            }
-            return;
-        }
-        let mut unsettled = self.unsettled.take().unwrap_or_default();
-        let only_second = second.keys().filter(|&key| !first.contains_key(key));
-        for &key in first.keys().chain(only_second) {
-            let [mut fewest, mut most] = unsettled.remove(&(rb.kind, key)).unwrap_or_default();
-            fewest = first.get(&key).copied().unwrap_or(fewest);
-            most = second.get(&key).copied().unwrap_or(most);
-            if fewest == most {
-                let slot = Related(rb.kind, key);
-                if for_job.contains(&key) || also_for_job.contains(&key) {
-                    self.set_for_job(slot, fewest);
-                } else {
-                    let _ = self.set(slot, fewest);
-                }
-            } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
-                unsettled.insert((rb.kind, key), [fewest, most]);
+            } else if !has_failed {
+                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
             }
         }
         self.unsettled = Some(unsettled);
@@ -768,7 +899,7 @@ impl Checker {
         if order != OrderTest::OfJob {
             r.relation_count = TEST_SIZE;
             r.doubt = Some(Box::new(Doubt {
-                is_second: true,
+                is_guess: true,
                 relates_more: order == OrderTest::Most,
                 has_own: true,
                 is_test: true,
@@ -817,13 +948,25 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn open_question(&mut self, r: &mut Relater, flags: ExpandingFlags) {
-        if r.doubt.as_ref().is_some_and(|doubt| doubt.is_second) {
+        if r.doubt.as_ref().is_some_and(|doubt| doubt.is_guess) {
             r.questions += 1;
         } else if flags.is_only_here() {
             self.open_own_doubt(r, flags.contains(ExpandingFlags::BOTH));
         } else {
             self.open_doubt(r);
         }
+    }
+
+    /// `flags` say if a conditional type is nested too deep
+    /// (`Checker::nested_conditional`). Is it, in this run?
+    pub fn ends_expansion(&mut self, r: &mut Relater, flags: ExpandingFlags) -> bool {
+        let flags = flags.answer(&r.doubt);
+        if flags.intersects(ExpandingFlags::CUT) {
+            self.first_decides();
+        } else if flags.has_question() {
+            self.open_question(r, flags);
+        }
+        flags.contains(ExpandingFlags::BOTH)
     }
 
     /// As `open_doubt`, when the order of this job decides.
@@ -867,10 +1010,16 @@ impl Checker {
         else {
             return RelationComparisonResult::NONE;
         };
-        r.questions += 1;
-        let doubt = r.doubt.get_or_insert_default();
-        doubt.has_unsure = true;
-        if doubt.relates_more { most } else { fewest }
+        let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
+        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+            true => fewest,
+            false => most,
+        };
+        if result != RelationComparisonResult::NONE {
+            r.questions += 1;
+            r.doubt.get_or_insert_default().has_unsure = true;
+        }
+        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.
@@ -987,7 +1136,8 @@ impl Checker {
             return result;
         }
         match &r.doubt {
-            Some(doubt) if doubt.is_second => {
+            // The other answer relates more types.
+            Some(doubt) if doubt.is_guess && doubt.relates_more => {
                 r.questions += 1;
                 doubt.results.get(&key).copied().unwrap_or_default()
             }

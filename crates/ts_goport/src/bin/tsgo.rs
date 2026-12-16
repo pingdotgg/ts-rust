@@ -32,8 +32,7 @@
 //! data limit), like the other goport bins.
 //! PORT: Go `osSys` and `newSystem` (cmd/tsc/sys.go) are ported as
 //! `OsSystem` and `new_os_system` in execute/tsc/compile.rs.
-//! PORT: `enablevtprocessing_windows.go` (the Windows console) is not
-//! ported.
+//! Go `enablevtprocessing_windows.go` is `enable_escape_codes`.
 //! PORT: on Windows the main thread ends the process: it returns the exit
 //! code from `main` (`exit`).
 
@@ -104,6 +103,8 @@ fn main() -> MainResult {
     let signals = go_runtime_start();
     // Go: `System.SinceStart` counts from the process start.
     let start = Instant::now();
+    #[cfg(windows)]
+    goport_cell::windows::enable_escape_codes();
     install_panic_hook();
     // The thread ends the process itself once `run_main` has written the
     // output, so the exit does not wait for the thread stacks (up to 1 GiB

@@ -321,8 +321,8 @@ impl Checker {
         target: TypeId,
         require_optional_properties: bool,
         match_discriminant_properties: bool,
-    ) -> Frees<Vec<SymbolId>> {
-        let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
+    ) -> Vec<SymbolId> {
+        let mut props: Vec<SymbolId> = Vec::new();
         self.get_unmatched_properties_worker(
             source,
             target,
@@ -1343,17 +1343,24 @@ impl Checker {
         }
         let same_as_first = self.find_variance_links(symbol).same_as_first();
         let is_right = first == symbol || self.get(same_as_first) != 0;
-        if !is_right {
+        // In Go the first file of a checker that asks decides. So each file has to
+        // ask itself. A library type has too many users for that: there each file
+        // has the variances of its own order.
+        let asks_itself = Self::is_of_checked_file(first);
+        if !is_right || asks_itself {
             self.never_final();
         }
         // The first type of the group that this file asks for decides.
         if self.has_checked(Once::Variances, first) {
             return;
         }
-        self.note_first(first, if is_right { first } else { symbol });
-        if is_right {
+        if asks_itself {
+            self.note_first(first, if is_right { first } else { symbol });
+        }
+        if is_right || asks_itself {
             let _ = self.first_check(Once::Variances, first);
-        } else {
+        }
+        if !is_right {
             self.first_decides();
         }
     }

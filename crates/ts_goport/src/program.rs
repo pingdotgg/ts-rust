@@ -290,7 +290,7 @@ impl CheckerPool {
     /// instance) ends.
     #[cfg(target_family = "wasm")]
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
-        self.checkers.into_iter().for_each(InlineChecker::release);
+        drop(self.checkers);
         Vec::new()
     }
 }
@@ -2779,9 +2779,7 @@ fn checker_count() -> usize {
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
-        if file.is_declaration_file {
-            size.declaration_nodes += file.node_count;
-        } else {
+        if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
         }
@@ -2925,7 +2923,7 @@ fn place_in_line(file: Node) -> (usize, usize) {
 }
 
 /// Fast mode: the files that are checked before `file` in its line.
-fn line_before(file: Node) -> Vec<Node> {
+pub(crate) fn line_before(file: Node) -> Vec<Node> {
     let (line, at) = place_in_line(file);
     let before = with_tables(|tables| tables.source_files[..at].to_vec());
     before
@@ -3108,16 +3106,6 @@ impl InlineChecker {
             InlineChecker::Released => std::panic!("checker {index} used after its release"),
         }
     }
-
-    /// Drops the checker and frees its tables.
-    fn release(self) {
-        if let InlineChecker::Made(mut checker) = self {
-            checker.free_shared_tables();
-            // Not `drop(checker)`: a `Box` drops nothing in the module that
-            // npm/wasm ships (scripts/wasm/std.patch).
-            drop(*checker);
-        }
-    }
 }
 
 /// wasm: drops checker `index` of the current program's pool, as its
@@ -3133,10 +3121,8 @@ pub fn release_checker(index: usize) {
         Some(std::mem::replace(slot, InlineChecker::Released))
     });
     // The drop runs outside the pool borrow.
-    match slot {
-        Some(InlineChecker::Busy) => std::panic!("checker {index} released while in use"),
-        Some(slot) => slot.release(),
-        None => {}
+    if let Some(InlineChecker::Busy) = slot {
+        std::panic!("checker {index} released while in use");
     }
 }
 

@@ -67,10 +67,6 @@ notify = { version = "=8.2.0", default-features = false, features = ["macos_fsev
 # fswatch/windows.rs: ReadDirectoryChangesW through notify's safe
 # `ReadDirectoryChangesWatcher` (see the module comment).
 [target.'cfg(windows)'.dependencies]
-# Go `time.Local` on Windows (time/zoneinfo_windows.go) asks the system for
-# its zone. jiff does the same with `tz-system`; Windows has no zoneinfo
-# files, so the zone data comes with the binary. See gostd/local_time.rs.
-jiff = { version = "=0.2.37", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 notify = { version = "=8.2.0", default-features = false }
 
 [features]

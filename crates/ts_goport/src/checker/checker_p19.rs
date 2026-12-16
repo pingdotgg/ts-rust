@@ -1261,7 +1261,7 @@ fn xxh3_hash128(p: &[u8]) -> (u64, u64) {
 #[derive(Clone)]
 pub struct KeyBuilder {
     pub inline_length: usize,
-    pub overflow_buffer: Frees<Vec<u8>>,
+    pub overflow_buffer: Vec<u8>,
     pub inline_buffer: [u8; KEY_BUILDER_INLINE_BUFFER_LEN],
 }
 
@@ -1273,7 +1273,7 @@ impl Default for KeyBuilder {
     fn default() -> Self {
         KeyBuilder {
             inline_length: 0,
-            overflow_buffer: frees(Vec::new()),
+            overflow_buffer: Vec::new(),
             inline_buffer: [0; KEY_BUILDER_INLINE_BUFFER_LEN],
         }
     }

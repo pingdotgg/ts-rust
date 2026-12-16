@@ -490,7 +490,7 @@ impl Checker {
         if properties.is_nil() {
             let frame = self.begin_fact(d.resolved_properties());
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
-            let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
+            let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
             let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)

@@ -102,6 +102,9 @@ impl Default for DefinitelyUnrelatedCache {
 /// clears it once per inference.
 pub type InferenceVisitedMap = ClearMap<InferenceKey, InferencePriority>;
 
+/// Not in Go: the pair was only in a guess (`Checker::infer_in_doubt`).
+const NOT_VISITED: InferencePriority = InferencePriority(i32::MIN);
+
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
 /// is its handle, in the low 32 bits. A symbol or type goes in the high 32
@@ -363,6 +366,9 @@ pub struct InferenceState {
     // (`Checker::infer_action`). Both are empty after a walk.
     pub open_action: Option<u64>,
     pub calls: Vec<InferenceCall>,
+    /// Not in Go: what `Checker::infer_in_doubt` has added to `visited` while
+    /// it looks.
+    pub guessed: Option<Vec<InferenceKey>>,
     pub next: Option<Rc<RefCell<InferenceState>>>,
 }
 
@@ -403,6 +409,7 @@ impl Checker {
                 generation,
                 open_action: _,
                 calls: _,
+                guessed: _,
                 next,
             } = &mut *guard;
             // Go `clear(n.visited)`. It writes no slot (see
@@ -942,14 +949,22 @@ impl Checker {
             bivariant: n.bivariant,
         };
         self.log_call(n, (key, action));
+        if self.has_frames() && self.count_work(1) {
+            return;
+        }
         // PORT: the insert after a miss finds the probed slots in cache.
         {
             let s = &mut *n;
-            if let Some(p) = s.visited.get(&key) {
+            if let Some(p) = s.visited.get(&key)
+                && p != NOT_VISITED
+            {
                 s.inference_priority = s.inference_priority.lower(p);
                 return;
             }
             s.visited.insert(key, InferencePriority::CIRCULARITY);
+            if let Some(guessed) = &mut s.guessed {
+                guessed.push(key);
+            }
         }
         let save_inference_priority;
         let save_expanding_flags;
@@ -987,10 +1002,15 @@ impl Checker {
             is_nested,
         );
         let expanding_flags = n.expanding_flags;
+        let is_unsure = expanding_flags.is_unsure();
         if !expanding_flags.contains(ExpandingFlags::BOTH) {
-            self.infer_action(n, (key, action));
+            if is_unsure && !save_expanding_flags.is_unsure() && self.has_frames() {
+                self.infer_in_doubt(n, (key, action));
+            } else {
+                self.infer_action(n, (key, action));
+            }
             if n.inference_priority != InferencePriority::CIRCULARITY {
-                if expanding_flags.is_unsure() {
+                if is_unsure {
                     n.inference_priority |= InferencePriority::UNSURE;
                     if expanding_flags.intersects(ExpandingFlags::BY_CREATOR) {
                         n.inference_priority |= InferencePriority::BY_CREATOR;
@@ -1020,10 +1040,53 @@ impl Checker {
         }
     }
 
+    /// Go stops at this level of `n` or goes on: only the files that were
+    /// checked before decide that. So this looks first if the levels from here
+    /// on infer something. Mostly they do not have the type parameters. When
+    /// they infer, this goes on. When nobody knows it, this stops and leaves a
+    /// sign.
+    #[cold]
+    #[inline(never)]
+    fn infer_in_doubt(&mut self, n: &mut InferenceState, call: InferenceCall) {
+        if !self.can_infer_in(call.0.target, n.inferences, &mut FxHashSet::default()) {
+            return;
+        }
+        let read = |n: &InferenceState| {
+            let mut words = Vec::new();
+            Self::push_inferences(n.inferences, &mut words);
+            words
+        };
+        let before = read(n);
+        n.guessed = Some(Vec::new());
+        let after = self.guess(shared_rules::WORK_OF_INFERENCE, |c| {
+            c.infer_action(n, call);
+            read(n)
+        });
+        let guessed = n.guessed.take().unwrap_or_default();
+        self.set_inferences(n.inferences, &mut before.iter().copied());
+        self.clear_cached_inferences(n.inferences);
+        match after {
+            Some(after) if after == before => {}
+            Some(_) => {
+                for key in guessed {
+                    n.visited.insert(key, NOT_VISITED);
+                }
+                n.inference_priority = InferencePriority::MAX_VALUE;
+                self.infer_action(n, call);
+            }
+            None => {
+                self.first_decides();
+                n.inference_priority = InferencePriority::CIRCULARITY;
+            }
+        }
+    }
+
     /// After a change of an inference of `n`. With other files before this one,
     /// Go would not infer here (`ExpandingFlags::is_unsure`).
     fn inference_changed(&mut self, n: &InferenceState) {
-        if n.expanding_flags.is_unsure() {
+        if n.guessed.is_some() {
+            // `infer_in_doubt` sees the change.
+        } else if n.expanding_flags.is_unsure() {
             self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
         } else if n.expanding_flags.is_only_here() {
             self.own_order_decides();
@@ -1466,8 +1529,10 @@ impl Checker {
                 }
                 if !unmatched.is_empty() {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
-                        let by_creator = lowest_priority.intersects(InferencePriority::BY_CREATOR);
-                        self.order_is_open(by_creator);
+                        if n.guessed.is_none() {
+                            let by_creator = InferencePriority::BY_CREATOR;
+                            self.order_is_open(lowest_priority.intersects(by_creator));
+                        }
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
                         self.own_order_decides();
                     }

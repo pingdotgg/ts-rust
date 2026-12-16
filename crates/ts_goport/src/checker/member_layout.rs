@@ -631,7 +631,7 @@ impl Checker {
         let store = store.get().filter(|_| self.globals_complete);
         let symbols = store.and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
-            let mut named = frees(Vec::with_capacity(declared.slots()));
+            let mut named = Vec::with_capacity(declared.slots());
             for (id, symbol) in declared {
                 if self.is_named_member(symbol, &id) {
                     named.push(symbol);

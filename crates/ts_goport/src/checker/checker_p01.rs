@@ -603,6 +603,9 @@ pub struct Fixed {
     /// The answers for the default of `import()`, by the type of the module
     /// (`Checker::ask_import_default`). For all workers.
     pub(crate) import_defaults: Arc<PairMap>,
+    /// PERF: the comparisons with a doubt, for all workers
+    /// (`Checker::is_guess_useful`).
+    pub(crate) doubts: Arc<PairMap>,
     /// The global types and symbols that are looked up later.
     pub(crate) lazy_globals: LazyGlobals,
 }
@@ -753,6 +756,11 @@ impl Fixed {
             } else {
                 PairMap::private()
             }),
+            doubts: Arc::new(if store {
+                PairMap::shared()
+            } else {
+                PairMap::private()
+            }),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             lazy_globals: LazyGlobals::NIL,
         }
@@ -895,7 +903,7 @@ pub struct Checker {
     pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
-        Option<Frees<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>>,
+        Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
@@ -1063,22 +1071,6 @@ pub struct Checker {
 // PORT: Go `make(map...)` initializations are the `Default` values in the
 // struct literal; Go nil fields not set here keep their nil value.
 impl Checker {
-    /// Frees the large tables that a drop of the checker leaves in the wasm
-    /// module: those in an `Rc`, whose drop does nothing there
-    /// (scripts/wasm/std.patch).
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn free_shared_tables(&mut self) {
-        for relation in [
-            &self.subtype_relation,
-            &self.strict_subtype_relation,
-            &self.assignable_relation,
-            &self.comparable_relation,
-            &self.identity_relation,
-        ] {
-            relation.take();
-        }
-    }
-
     /// A checker that goes on after `start`. All that is not in it is empty.
     pub(crate) fn with_start(checker_index: usize, start: Start) -> Checker {
         let Start {

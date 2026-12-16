@@ -26,7 +26,7 @@
 //! before. So the file can need a second check
 //! (`Checker::own_order_decides`, `Checker::note_first`).
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,7 +36,7 @@ use goport_cell::small::SmallVec;
 
 use crate::checker::shared_rules::OtherCreator;
 use crate::prelude::*;
-use crate::program::goes_before;
+use crate::program::{goes_before, line_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -61,6 +61,15 @@ pub struct JobOrder {
     pub has_own_constraints: bool,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
+    /// PERF: it has no answer, so what is left of it does not matter.
+    pub trial_fails: bool,
+    /// How many had no answer.
+    pub vain_trials: u32,
+    /// How much work the job has done (`Checker::count_work`).
+    pub work: u32,
+    /// `Checker::guess` runs until the job has done so much work. 0: it has no
+    /// answer.
+    pub guess: Cell<Option<u32>>,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
@@ -81,10 +90,14 @@ pub struct JobOrder {
     paid: Cell<u64>,
     /// `Checker::own_order_decides`.
     pub own_order_decides: Cell<bool>,
+    /// `Checker::has_files_before`.
+    has_files_before: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
+    /// PERF: what `Checker::last_import_of` has found.
+    last_files: RefCell<FxHashMap<TypeId, Node>>,
     /// PERF: what `Checker::contains_part` has found.
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// PERF: what `Checker::size_of_type` has counted.
@@ -217,6 +230,8 @@ const MOST_OPEN_LEVELS: u32 = 8_000;
 
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
+/// The same for `Checker::can_infer_in`.
+const MOST_SEEN: usize = 1_000;
 
 /// Which orders of two types `Checker::is_newer` knows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -270,6 +285,13 @@ impl Checker {
             && goes_before(file, own)
     }
 
+    /// Is `symbol` of a file that Go checks?
+    pub fn is_of_checked_file(symbol: SymbolId) -> bool {
+        let declarations = symbol.declarations();
+        let file = declarations.first().map(|&it| get_source_file_of_node(it));
+        file.is_some_and(|file| !skip_type_checking(file, false))
+    }
+
     /// The import that can have made `t` first, or nil. When one checker of Go
     /// has both files, it checks the import before the importer, so `t` has
     /// the order of the import.
@@ -289,11 +311,16 @@ impl Checker {
         if !self.shared_rules.imports || self.is_of_start(t) {
             return Node::NIL;
         }
+        if let Some(&import) = self.job_order.last_files.borrow().get(&t) {
+            return import;
+        }
         let mut last = Node::NIL;
         self.last_file_of(t, &mut last, &mut BUDGET.clone());
         let own = self.job_order.file;
         let is_before = last.is_some() && own.is_some() && self.compare_nodes(last, own) < 0;
-        if is_before { last } else { Node::NIL }
+        let import = if is_before { last } else { Node::NIL };
+        self.job_order.last_files.borrow_mut().insert(t, import);
+        import
     }
 
     /// Sets `last` to the last checked file that `t` needs (`last_import_of`).
@@ -302,7 +329,6 @@ impl Checker {
             return;
         }
         *budget -= 1;
-        let symbol = t.symbol();
         let mut add = |declaration: Node| {
             let file = get_source_file_of_node(declaration);
             if file != *last
@@ -312,10 +338,12 @@ impl Checker {
                 *last = file;
             }
         };
-        if symbol.is_some()
-            && let Some(&declaration) = symbol.declarations().first()
-        {
-            add(declaration);
+        for symbol in [t.symbol(), t.alias().symbol()] {
+            if symbol.is_some()
+                && let Some(&declaration) = symbol.declarations().first()
+            {
+                add(declaration);
+            }
         }
         // Some types are found by their type node, not only by names.
         if t.object_flags().intersects(ObjectFlags::REFERENCE) {
@@ -412,8 +440,17 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn own_order_decides(&self) {
-        self.job_order.own_order_decides.set(true);
+        if self.has_files_before() && !self.fails_guess() {
+            self.job_order.own_order_decides.set(true);
+        }
         self.never_final();
+    }
+
+    /// Does the checker of Go that checks this file have others before it?
+    pub fn has_files_before(&self) -> bool {
+        let file = self.job_order.file;
+        let has_files = || file.is_some() && !line_before(file).is_empty();
+        *self.job_order.has_files_before.get_or_init(has_files)
     }
 
     /// In Go the first file that asks for `question` decides it for all later
@@ -423,7 +460,8 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
-        if !self.has_frames() {
+        // A guess leaves nothing.
+        if !self.has_frames() || self.job_order.guess.get().is_some() {
             return;
         }
         let [question, answer] = [
@@ -498,6 +536,55 @@ impl Checker {
             found = found || p == part || self.is_made_from(p, part, budget);
         });
         found
+    }
+
+    /// Can an inference that goes into `t` find one of the type parameters of
+    /// `inferences`? When not, it changes nothing at any depth. `seen`: the types
+    /// that this has looked at.
+    pub fn can_infer_in(
+        &mut self,
+        t: TypeId,
+        inferences: Inferences,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        if !self.could_contain_type_variables(t) || seen.contains(&t) {
+            return false;
+        }
+        if seen.len() >= MOST_SEEN || inferences.iter().any(|it| it.type_parameter() == t) {
+            return true;
+        }
+        seen.insert(t);
+        let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        let mut add = |part| parts.push(part);
+        let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
+        match t.kind() {
+            TypeKind::TypeReference => {
+                let arguments = self.get(t.resolved_type_arguments());
+                if arguments.is_nil() {
+                    // Its node can name them.
+                    return true;
+                }
+                arguments.into_iter().for_each(add);
+            }
+            TypeKind::Object if t.has_given_members() => self.for_each_part(t, &mut add),
+            TypeKind::Object | TypeKind::Mapped | TypeKind::InstantiationExpression
+                if is_instance =>
+            {
+                Self::for_each_mapper_target(t.mapper(), &mut add);
+            }
+            // Its declaration can name them.
+            TypeKind::InstantiationExpression => return true,
+            TypeKind::Conditional if t.mapper().is_nil() => return true,
+            TypeKind::Object | TypeKind::Mapped => {
+                let parameters = t.instantiation_parameters().plain();
+                if parameters.is_nil() {
+                    return true;
+                }
+                parameters.iter().copied().for_each(add);
+            }
+            _ => self.for_each_part(t, &mut add),
+        }
+        (parts.into_iter()).any(|part| self.can_infer_in(part, inferences, seen))
     }
 
     /// Do the last of the types in `same` get larger and larger? That is a
@@ -586,6 +673,35 @@ impl Checker {
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
+        if nesting != Nesting::No
+            || !self.shared_rules.creators
+            || flags.intersects(side.unsure())
+        {
+            return self.flags_of(nesting, side);
+        }
+        // Go keeps only what the first creator of a type reference was
+        // (`FROM_TYPE_NODE`, relater.go:849 and 856).
+        match self.nested_with_other_creators(t, stack, max_depth) {
+            None => ExpandingFlags::NONE,
+            Some(OtherCreator::Later) => side.only_here(),
+            Some(OtherCreator::Known) => {
+                self.flags_of(Nesting::Unsure, side) | ExpandingFlags::BY_CREATOR
+            }
+        }
+    }
+
+    /// The end of the test for 10 levels of one conditional type
+    /// (relater.go:3576 and 3757), the last one of `stack`: `BOTH` when it is
+    /// nested too deep.
+    pub fn nested_conditional(&mut self, stack: &[TypeId]) -> ExpandingFlags {
+        if !self.shared_rules.nesting {
+            return ExpandingFlags::BOTH;
+        }
+        let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
+        self.flags_of(nesting, ExpandingFlags::BOTH)
+    }
+
+    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags) -> ExpandingFlags {
         match nesting {
             Nesting::Yes => side,
             Nesting::YesHere => side | side.only_here(),
@@ -593,46 +709,7 @@ impl Checker {
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
-            Nesting::No if !self.shared_rules.creators || flags.intersects(side.unsure()) => {
-                ExpandingFlags::NONE
-            }
-            // Go keeps only what the first creator of a type reference was
-            // (`FROM_TYPE_NODE`, relater.go:849 and 856).
-            Nesting::No => match self.nested_with_other_creators(t, stack, max_depth) {
-                None => ExpandingFlags::NONE,
-                Some(OtherCreator::Later) => side.only_here(),
-                Some(OtherCreator::Known) if self.job_order.in_other_order => {
-                    side | side.only_here()
-                }
-                Some(OtherCreator::Known) => side.unsure() | ExpandingFlags::BY_CREATOR,
-            },
-        }
-    }
-
-    /// The end of the test for 10 levels of one conditional type
-    /// (relater.go:3576 and 3757). It is rare, so a level that depends on the
-    /// files that were checked before is a sign at once.
-    #[cold]
-    #[inline(never)]
-    pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
-        if !self.shared_rules.nesting {
-            return true;
-        }
-        match self.nesting(stack[stack.len() - 1], stack, 10) {
-            Nesting::No => false,
-            Nesting::Yes => true,
-            nesting @ (Nesting::NoHere | Nesting::YesHere) => {
-                self.own_order_decides();
-                nesting == Nesting::YesHere
-            }
-            Nesting::Unsure => {
-                self.order_is_open(false);
-                self.job_order.in_other_order
-            }
-            Nesting::Cut => {
-                self.first_decides();
-                true
-            }
+            Nesting::No => ExpandingFlags::NONE,
         }
     }
 
@@ -812,9 +889,10 @@ impl Checker {
     /// variable, such as `A<T>` of `type A<T> = 1 | 2`.
     ///
     /// Go instantiates the type when it is not known yet, and else it keeps the
-    /// member with its type (checker.go:21205). It is known when the check of
-    /// the declaration is done. In all other cases this file can have asked for
-    /// it before or not. That shows only in a text (`read_alias`).
+    /// member with its type (checker.go:21205). It is known when the type node of
+    /// the declaration is checked: Go asks for the type after that
+    /// (`check_variable_like_declaration`). In all other cases this file can have
+    /// asked for it before or not. That shows only in a text (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
@@ -823,7 +901,9 @@ impl Checker {
             let is_known = declaration.is_some() && {
                 let file = get_source_file_of_node(declaration);
                 if file == self.job_order.file {
-                    declaration.pos() < self.current_node.pos()
+                    let type_node = declaration.type_();
+                    let now = self.current_node.pos();
+                    declaration.pos() < now && (type_node.is_nil() || type_node.end() <= now)
                 } else {
                     self.is_checked_before(file)
                 }

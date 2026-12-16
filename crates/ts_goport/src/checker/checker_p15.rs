@@ -1858,7 +1858,7 @@ impl Checker {
 /// A direct-mapped table: a slot holds `(key << 1) | answer`, and 0 is empty.
 pub(crate) struct ConstTypeVariableMemo {
     /// A power of two of slots.
-    slots: Frees<Box<[u64]>>,
+    slots: Box<[u64]>,
     /// A hash shifted right by this amount is a slot index.
     shift: u32,
     /// Puts since the table last grew or was cleared (a put that evicts an
@@ -1883,7 +1883,7 @@ impl ConstTypeVariableMemo {
 
     fn with_slots(len: usize) -> Self {
         Self {
-            slots: frees(vec![0; len].into_boxed_slice()),
+            slots: vec![0; len].into_boxed_slice(),
             shift: 64 - len.trailing_zeros(),
             added: 0,
             changes: lazy::changes(),

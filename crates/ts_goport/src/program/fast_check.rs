@@ -331,6 +331,8 @@ struct State {
     later_errors: Vec<LaterError>,
     /// The files that have any (`Checker::note_first`).
     firsts: Vec<(usize, Firsts)>,
+    /// `FileJob::open_texts` of all jobs.
+    open_texts: Vec<usize>,
     /// How many values only one job knows, for all files that are done. When all
     /// files use a constant that needs itself (TS7022), each job computes all
     /// that depends on it again: 1,000 values for each file and more. Sentry
@@ -558,9 +560,7 @@ impl Pass {
         checker.end_restrictive_forms();
         let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
-        // Without files before this one the job has the order of Go.
-        let own_order_decides =
-            checker.job_order.own_order_decides.take() && !line_before(file).is_empty();
+        let own_order_decides = checker.job_order.own_order_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_order_decides;
         let open_imports = checker.job_order.open_imports.take();
         let by_order = checker.job_order.is_open_by_order.take();
@@ -579,6 +579,7 @@ impl Pass {
             has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
         };
+        let open_texts = std::mem::take(&mut checker.job.open_texts);
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
         let cycle_errors = found.filter(|error| CYCLE_CODES.contains(&error.code));
@@ -650,6 +651,8 @@ impl Pass {
             state.known_order.insert(i);
         }
         state.cycle_errors.extend(cycle_errors);
+        let open_texts = open_texts.into_iter();
+        (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
         state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
@@ -974,6 +977,25 @@ impl Pass {
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        again.append(&mut state.open_texts);
+        // A check alone has found an error in a later file. In Go a file before
+        // both can have asked for the fact first, in another way. Then one checker
+        // checks all of them.
+        for error in errors.iter().filter(|error| !error.is_public) {
+            let (job, file) = (error.job, error.file);
+            let mut own = results[file].own.iter();
+            if results[job].is_as_go
+                && self.goes_before(job, file)
+                && !own.any(|own| is_same(own, &error.error))
+            {
+                let count = again.len();
+                let is_before = |&i: &usize| results[i].is_as_go && self.goes_before(i, job);
+                again.extend((0..results.len()).filter(is_before));
+                if again.len() > count {
+                    again.extend([job, file]);
+                }
+            }
+        }
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);

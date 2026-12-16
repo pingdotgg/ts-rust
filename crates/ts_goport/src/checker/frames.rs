@@ -1013,6 +1013,9 @@ pub struct Frames {
     contexts: Vec<(Time, InferenceContextId)>,
     /// The newest loop that was read (`Checker::reads_loop`).
     read_loop: Cell<Time>,
+    /// The accesses that ask for the type of their property
+    /// (`Checker::link_before_type`).
+    open_links: Vec<(Node, SymbolId)>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1169,6 +1172,7 @@ impl Frames {
             count_start: 0,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
+            open_links: Vec::new(),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -2658,9 +2662,37 @@ impl Checker {
         let _ = self.set(slot, property);
     }
 
+    /// `link_property` before the type of the property is asked. True when nobody
+    /// knows that type: the link is only for the running access then, and the
+    /// caller asks `link_after_type`. Who finds a link does not check the access,
+    /// and so it would not meet a circle in the type.
+    #[inline]
+    pub(crate) fn link_before_type(&mut self, node: Node, property: SymbolId) -> bool {
+        let is_open = self.shares() && self.known_type_of_symbol(property).is_none();
+        if is_open {
+            self.frames.open_links.push((node, property));
+        } else {
+            self.link_property(node, property);
+        }
+        is_open
+    }
+
+    /// The type of the newest open link is known, or nobody asks for it.
+    #[inline]
+    pub(crate) fn link_after_type(&mut self) {
+        let (node, property) = self.frames.open_links.pop().expect("a link is open");
+        self.link_property(node, property);
+    }
+
     /// The property that the last check of the node has found.
     #[inline]
     pub(crate) fn linked_property(&self, node: Node) -> SymbolId {
+        let mut open = self.frames.open_links.iter();
+        if let Some(&(_, property)) = open.find(|link| link.0 == node) {
+            // Who asks first checks the access.
+            self.never_final();
+            return property;
+        }
         self.get_own(NodeSymbol(node))
     }
 }

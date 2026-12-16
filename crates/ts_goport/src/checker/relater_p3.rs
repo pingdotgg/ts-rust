@@ -490,7 +490,9 @@ impl Checker {
     /// `asker` is the function whose return expressions ask for the return type
     /// of their context. This can be the signature of the function itself, when
     /// a call around it infers its type arguments from it. Then the evaluation
-    /// is the one of `asker`, for each checker.
+    /// is the one of `asker`, for each checker. But only when no other one is in
+    /// between: a function that the return expression calls can be the first one
+    /// that another file asks for, and Go finds a circle there.
     // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
     pub fn is_resolving_return_type_of_signature(
         &mut self,
@@ -502,16 +504,26 @@ impl Checker {
                 return true;
             }
         }
-        let resolving = self.get(signature.resolved_return_type()).is_nil()
-            && self.find_resolution_cycle_start_index(
-                TypeSystemEntity::Signature(signature),
-                TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
-            ) >= 0;
-        if resolving && (asker.is_nil() || signature.declaration() != asker) {
+        if self.get(signature.resolved_return_type()).is_some() {
+            return false;
+        }
+        let start = self.find_resolution_cycle_start_index(
+            TypeSystemEntity::Signature(signature),
+            TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
+        );
+        if start < 0 {
+            return false;
+        }
+        let of_asker = |open: &TypeResolution| match open.target {
+            TypeSystemEntity::Signature(s) => s.declaration() == asker,
+            _ => false,
+        };
+        let open = &self.type_resolutions[start as usize..];
+        if asker.is_nil() || !open.iter().all(of_asker) {
             // Who asks after the evaluation gets the type.
             self.never_final();
         }
-        resolving
+        true
     }
 
     // Go: checker/relater.go:2153 findMatchingSignatures
@@ -1434,6 +1446,8 @@ pub struct Relater {
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
     /// this comparison.
     pub flags_before: RelationComparisonResult,
+    /// The same for `JobOrder::work`.
+    pub work_before: u32,
     /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
@@ -1597,6 +1611,7 @@ impl Checker {
             texts,
             // The next user sets them first.
             flags_before: _,
+            work_before: _,
             doubt,
             low_of_target,
             questions: _,
