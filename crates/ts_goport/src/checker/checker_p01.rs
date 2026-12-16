@@ -1287,6 +1287,10 @@ pub struct Checker {
     /// count also a type with this number or less, and `Checker::nesting`
     /// decides.
     pub counted_number: u32,
+    /// How many levels of a stack were not sure in this file (`Checker::nesting`).
+    pub unsure_levels: u32,
+    /// The results of `Checker::last_file_of`.
+    pub last_files: std::cell::RefCell<FxHashMap<TypeId, Node>>,
     /// The number of types that this call of `get_spread_type` or
     /// `get_rest_type` has made (`MadeFrom::place`).
     pub(crate) made_types: u32,
@@ -1729,6 +1733,8 @@ impl Checker {
             relations_of_file: Vec::new(),
             noted_results: RelationComparisonResult::READS_ORDER,
             failures: Failures::default(),
+            unsure_levels: 0,
+            last_files: std::cell::RefCell::default(),
             counted_number: 0,
             made_types: 0,
             free_property_counts: Vec::new(),

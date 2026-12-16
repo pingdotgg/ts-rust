@@ -468,6 +468,7 @@ impl Checker {
             self.file_start_symbol = self.take_symbol_id();
         }
         self.has_checked_file = true;
+        self.unsure_levels = 0;
         self.restrictive_in_file.clear();
         for t in std::mem::take(&mut self.unconstrained_in_file) {
             t.as_conditional_type()
@@ -999,6 +1000,9 @@ impl Checker {
         // How many levels to go on when it is not known. No types of the 11
         // benchmark projects need more.
         const MORE: usize = 6;
+        // How many times a file can go on. Each level can have many
+        // comparisons. No file of these projects has 5,000.
+        const MANY: u32 = 8_000;
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             let parts = target.types().into_iter();
@@ -1032,7 +1036,10 @@ impl Checker {
         if lowest >= max_depth {
             return Nesting::Yes;
         }
-        if highest < max_depth + MORE {
+        self.unsure_levels += 1;
+        if self.unsure_levels > MANY {
+            Nesting::Cut
+        } else if highest < max_depth + MORE {
             Nesting::Unsure
         } else if same
             .windows(2)
@@ -1067,8 +1074,13 @@ impl Checker {
         if !self.shared_rules.imports || self.checks_again || t.number() <= self.start_type_count {
             return Node::NIL;
         }
-        let mut last = Node::NIL;
-        self.last_file_of(t, &mut last, &mut 200);
+        let known = self.last_files.borrow().get(&t).copied();
+        let last = known.unwrap_or_else(|| {
+            let mut last = Node::NIL;
+            self.last_file_of(t, &mut last, &mut 200);
+            self.last_files.borrow_mut().insert(t, last);
+            last
+        });
         let is_before = last.is_some()
             && self.file_in_check.is_some()
             && self.compare_nodes(last, self.file_in_check) < 0;
