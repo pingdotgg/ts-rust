@@ -478,7 +478,9 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
             OWNERS[(page >> 10) as usize].store(take_pages(1), Ordering::Relaxed);
         }
         let (at, offset) = owner_slot(page);
-        raw::store32(at, offset, owner);
+        // The table is older than the store, but only the thread that has the
+        // page writes here.
+        crate::writers::allow(|| raw::store32(at, offset, owner));
     }
 }
 
