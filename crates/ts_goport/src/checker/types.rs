@@ -195,10 +195,11 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:336 ArrayLiteralLinks
+    /// PORT: 0 until it is computed. Go has a bool for that, but a thread can
+    /// see such a mark before the numbers of another one.
     pub struct ArrayLiteralLinks: (16) {
-        indices_computed, set_indices_computed: bool = 5;
-        first_spread_index, set_first_spread_index: i32 = 8; // Index of first spread expression (or -1 if none)
-        last_spread_index, set_last_spread_index: i32 = 12; // Index of last spread expression (or -1 if none)
+        first_spread, set_first_spread: i32 = 8; // Index of first spread expression (or -1 if none) + 2
+        last_spread, set_last_spread: i32 = 12; // Index of last spread expression (or -1 if none) + 2
     }
 
     // Links for late-binding containers
