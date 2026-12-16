@@ -55,7 +55,9 @@ impl Checker {
                     right_type.symbol(),
                     true, /*excludeClasses*/
                 );
-                self.report_nonexistent_property(left, right_type, is_unchecked_js);
+                self.report_once(left, |c| {
+                    c.report_nonexistent_property(left, right_type, is_unchecked_js);
+                });
             }
         } else {
             // The type of the left operand must be assignable to string, number, or symbol.

@@ -755,6 +755,7 @@ impl Checker {
             | Place::ContextChecked(_)
             | Place::EnumValues(_)
             | Place::AssignmentsMarked(_)
+            | Place::PropertyReported(_)
             | Place::Merged(_) => {}
         }
     }
