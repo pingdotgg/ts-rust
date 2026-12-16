@@ -18,6 +18,9 @@ pub(crate) struct OpenVariances {
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
     reads_marker: bool,
+    /// The places in the variance stack of the types whose known variances
+    /// are computed again (`Checker::marker_matters`).
+    again: Vec<usize>,
 }
 
 impl OpenVariances {
@@ -1246,11 +1249,11 @@ impl Checker {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        let is_known = |it: &VarianceStackEntry| {
+        let is_known = |(place, it): (usize, &VarianceStackEntry)| {
             let variances = self.find_variance_links(it.symbol).variances();
-            variances.ready().is_some()
+            variances.ready().is_some() && !self.open_variances.again.contains(&place)
         };
-        if self.variance_stack.iter().any(is_known) {
+        if self.variance_stack.iter().enumerate().any(is_known) {
             // Another thread was faster. This computation has begun without
             // its variances, so now it would read old and new ones.
             self.never_final();
@@ -1522,12 +1525,14 @@ impl Checker {
             t.as_interface_type().type_parameters().to_vec()
         };
         let mut is_final = false;
+        self.open_variances.again.push(self.variance_stack.len());
         let is_same = self.try_variances(VarianceTest::None, |c| {
             let start = c.now();
             let new = c.compute_variances(symbol, &type_parameters, |_| false);
             is_final = c.low() == start;
             new[..] == variances[..] && !c.open_variances.reads_marker
         });
+        self.open_variances.again.pop();
         if is_final {
             let _ = self.set_final(links.marker(), if is_same { 1 } else { 2 });
         }
