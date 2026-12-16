@@ -443,15 +443,13 @@ impl Pass {
                 }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
+                checker.end_check();
             });
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
                 if checker.has_sign() {
                     checker.stop_workers("a sign in a declaration or an output");
-                }
-                if self.works_after_check() {
-                    checker.keep_errors();
                 }
                 checker.end_file();
                 for other in &mut more.0 {
@@ -926,19 +924,41 @@ impl Pass {
             }
         }
         self.change_errors(&mut results, errors, &used, check);
-        let globals = results.iter_mut();
-        let globals = globals
-            .flat_map(|r| std::mem::take(&mut r.globals))
-            .collect();
-        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
-        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        let is_same =
+            |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
         lookups.iter().for_each(use_lookups);
-        self.lock().globals = globals;
-        Some(results)
+        self.keep_first_globals(&mut results);
+        let globals = results.iter_mut();
+        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
+        self.lock().globals = globals.collect();
+        Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// An error without a file belongs to the first file of a checker of Go whose
+    /// check finds it. The build info names this file.
+    fn keep_first_globals(&self, results: &mut [Checked]) {
+        let place = |&i: &usize| place_in_go(self.files[i]);
+        let mut files: Vec<usize> = (0..results.len()).collect();
+        files.retain(|&i| !results[i].globals.is_empty());
+        files.sort_unstable_by_key(place);
+        for files in files.chunk_by(|a, b| place(a).0 == place(b).0) {
+            let mut found = DiagnosticsCollection::default();
+            for &i in files {
+                let Checked {
+                    diagnostics,
+                    globals,
+                    ..
+                } = &mut results[i];
+                diagnostics.retain(|d| !d.file.is_nil() || found.position(d).is_none());
+                for error in globals {
+                    found.add(error.clone());
+                }
+            }
+        }
     }
 
     /// Adds `errors` to the results of their files, without the ones that the
