@@ -86,7 +86,7 @@ fn watch_ends_soon_after_sigint_or_sigterm() {
             .wait_exit(LIMIT)
             .expect("tsgo -w did not end after the signal");
         took.push(exited - start);
-        assert_eq!(status.code(), Some(0), "{signal:?}: {status:?}");
+        assert_eq!(status.signal(), Some(signal.as_raw()), "{status:?}");
         assert_eq!(tsgo.stderr(), "", "{signal:?}");
     }
     took.sort();

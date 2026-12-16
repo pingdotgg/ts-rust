@@ -8,7 +8,7 @@ use crate::cmd::tsgo::isprocessalive_other::{PROCESS_ALIVE_SUPPORTED, is_process
 use crate::cmd::tsgo::isprocessalive_unix::{PROCESS_ALIVE_SUPPORTED, is_process_alive};
 #[cfg(windows)]
 use crate::cmd::tsgo::isprocessalive_windows::{PROCESS_ALIVE_SUPPORTED, is_process_alive};
-use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set, notify_context};
+use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set};
 use crate::execute::tsc::compile::{Writer, spawn_process};
 use crate::execute::tsc::stdio;
 use crate::frontend::bundled;
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 // Go: cmd/tsc/lsp.go:21 runLSP (ts#64836)
-pub fn run_lsp(args: &[String]) -> i32 {
+pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
     let mut flag = new_flag_set("lsp", ErrorHandling::ContinueOnError);
     let stdio = flag.bool("stdio", false, "use stdio for communication");
     let pprof_dir = flag.string(
@@ -71,8 +71,7 @@ pub fn run_lsp(args: &[String]) -> i32 {
     // (cmd/tsc/lsp.go:48 RootedDirectoryPathFromAbsolute).
     let cwd = tspath::get_normalized_absolute_path(&must_getwd(), "");
 
-    // Go: ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    let (ctx, stop) = notify_context(&context::background());
+    let (ctx, stop) = context::with_cancel(ctx);
 
     let s = crate::lsp::new_server(crate::lsp::ServerOptions {
         // Go: os.Stdin, os.Stdout and os.Stderr (see `execute::tsc::stdio`).

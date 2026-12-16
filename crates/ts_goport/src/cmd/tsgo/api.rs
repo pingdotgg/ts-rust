@@ -2,11 +2,10 @@
 
 use crate::cmd::tsgo::prelude::*;
 
-use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set, notify_context};
+use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set};
 use crate::contentmapper::{self, ProcessExitState};
 use crate::execute::tsc::stdio;
 use crate::frontend::bundled;
-use crate::gostd::context;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -90,7 +89,7 @@ impl contentmapper::Spawner for OsSystemSpawner {
 }
 
 // Go: cmd/tsc/api.go:45 runAPI
-pub fn run_api(args: &[String]) -> i32 {
+pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let Ok(flags) = parse_api_flags(args) else {
         return 2;
     };
@@ -147,13 +146,7 @@ pub fn run_api(args: &[String]) -> i32 {
 
     let mut s = crate::api::new_stdio_server(options);
 
-    // Go: ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    let (ctx, stop) = notify_context(&context::background());
-
-    let result = s.run(&ctx);
-    // Go: defer stop()
-    stop();
-    if let Err(err) = result {
+    if let Err(err) = s.run(ctx) {
         let _ = writeln!(stdio::Stderr, "{}", err.error());
         return 1;
     }

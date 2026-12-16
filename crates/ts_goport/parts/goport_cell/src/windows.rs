@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-use std::sync::{Mutex, PoisonError};
+use std::sync::OnceLock;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -86,16 +86,17 @@ pub fn is_process_alive(id: u32) -> bool {
     }
 }
 
-type OnSignal = Box<dyn FnOnce(i32) + Send>;
+type OnEnd = Box<dyn Fn() + Send + Sync>;
 
-static ON_SIGNAL: Mutex<Option<OnSignal>> = Mutex::new(None);
+static ON_END: OnceLock<OnEnd> = OnceLock::new();
 
-/// Calls `f` when the console or the system tells the process to end the first
-/// time: with SIGINT for Ctrl+C and Ctrl+Break, with SIGTERM when the window
-/// closes or the session ends. After this call no event ends the process.
-/// Windows makes a thread for each event, so `f` runs on a thread of its own.
-pub fn on_signal(f: impl FnOnce(i32) + Send + 'static) {
-    *ON_SIGNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(f));
+/// Calls `f` each time that the console or the system tells the process to
+/// end: for Ctrl+C and Ctrl+Break, and when the window closes or the session
+/// ends. After this call no event ends the process. Windows makes a thread for
+/// each event, so `f` runs on a thread of its own. Only the first call has an
+/// effect.
+pub fn on_end(f: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_END.set(Box::new(f));
     // SAFETY: the function lives as long as the process. As in Go, a failure
     // is no error: then Windows handles the events itself.
     unsafe { SetConsoleCtrlHandler(on_console_event, 1) };
@@ -107,17 +108,10 @@ pub fn on_signal(f: impl FnOnce(i32) + Send + 'static) {
 extern "system" fn on_console_event(event: u32) -> i32 {
     const CTRL_C: u32 = 0;
     const CTRL_BREAK: u32 = 1;
-    const SIGINT: i32 = 2;
-    const SIGTERM: i32 = 15;
-    let ends = !matches!(event, CTRL_C | CTRL_BREAK);
-    let f = ON_SIGNAL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    if let Some(f) = f {
-        f(if ends { SIGTERM } else { SIGINT });
+    if let Some(f) = ON_END.get() {
+        f();
     }
-    if ends {
+    if !matches!(event, CTRL_C | CTRL_BREAK) {
         // Windows ends the process when this function returns.
         loop {
             std::thread::park();
