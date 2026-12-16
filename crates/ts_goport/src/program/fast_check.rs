@@ -164,11 +164,24 @@ struct Checked {
     drops_other_errors: bool,
     /// `FileJob::has_private_text`.
     has_private_text: bool,
+    /// The job has found an error that only the store knows. It can have used a
+    /// comment that turns an error off.
+    has_silent_error: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
     /// What the check has looked up.
     lookups: Lookups,
+    /// The result of the job, when this one is of a second check. And the errors
+    /// that it has found for later files.
+    first: Option<Box<(Checked, Vec<LaterError>)>>,
+}
+
+impl Checked {
+    /// `own` of the job of the file.
+    fn own_of_job(&self) -> &[Diagnostic] {
+        (self.first.as_ref()).map_or(&self.own, |first| &first.0.own)
+    }
 }
 
 /// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
@@ -224,8 +237,10 @@ impl AsGo {
                 hides_errors: false,
                 drops_other_errors: false,
                 has_private_text: false,
+                has_silent_error: false,
                 is_as_go: true,
                 lookups,
+                first: None,
             },
         }
     }
@@ -299,6 +314,7 @@ pub(super) struct Pass {
 
 /// An error that the job of another file has found. Files are positions in
 /// `Pass::files`.
+#[derive(Clone)]
 struct LaterError {
     job: usize,
     file: usize,
@@ -312,6 +328,34 @@ struct LaterError {
 /// `export *` has one TS2308 for each name that another one has, too.
 fn is_same(a: &Diagnostic, b: &Diagnostic) -> bool {
     a.code == b.code && a.loc() == b.loc() && (a.code != 2308 || a.message_args == b.message_args)
+}
+
+/// The errors of a file: its `own`, and the `errors` of other jobs that are not in
+/// it. Without the ones for unused members that another file uses (`used`). True
+/// when that is not `own`.
+fn join_errors(
+    mut own: Vec<Diagnostic>,
+    mut errors: Vec<LaterError>,
+    used: &[&Diagnostic],
+) -> (DiagnosticsCollection, bool) {
+    let count = own.len();
+    own.retain(|error| !used.iter().any(|other| is_same(other, error)));
+    let mut is_changed = own.len() < count;
+    let mut all = DiagnosticsCollection::with(own);
+    let own = all.count;
+    stable_sort_by(&mut errors, |a, b| {
+        (!a.is_public, a.job).cmp(&(!b.is_public, b.job))
+    });
+    for LaterError {
+        error, is_public, ..
+    } in errors
+    {
+        if is_public || !all.all().iter().any(|own| is_same(own, &error)) {
+            all.add(error);
+        }
+    }
+    is_changed |= all.count > own;
+    (all, is_changed)
 }
 
 /// The error for the private member `member` when it has no use
@@ -496,7 +540,7 @@ impl Pass {
             with_checker_at(me, |checker| {
                 #[cfg(debug_assertions)]
                 if let Some(mut job) = checker.ask_random(file, &self.files) {
-                    self.add_errors_for_others(usize::MAX, job.public_errors());
+                    self.add_errors(self.errors_for_others(usize::MAX, job.public_errors()));
                     let globals = job.diagnostics.get_global_diagnostics();
                     self.lock().globals.extend(globals);
                 }
@@ -604,8 +648,10 @@ impl Pass {
             hides_errors: checker.job.hides_errors,
             drops_other_errors: checker.job.drops_other_errors(),
             has_private_text: checker.job.has_private_text,
+            has_silent_error: false,
             is_as_go: false,
             lookups,
+            first: None,
         };
         let mut doubts = std::mem::take(&mut checker.job.doubts);
         // Also the errors of the start in this file.
@@ -636,16 +682,15 @@ impl Pass {
         }
         if !checker.no_implicit_any {
             let is_shown = |error: &Diagnostic| !IMPLICIT_ANY_CODES.contains(&error.code);
+            let count = checked.own.len();
             checked.diagnostics.retain(is_shown);
             checked.own.retain(is_shown);
+            checked.has_silent_error = checked.own.len() < count;
         }
         let first = is_open.then(|| checked.diagnostics.clone());
-        // Before the file counts as checked (`State::open`).
-        if has_sign {
-            self.add_errors_for_others(i, checker.job.public_errors());
-        } else {
-            self.add_errors_for_others(i, checker.job.shared_errors());
-        }
+        let found = self.errors_for_others(i, checker.job.shared_errors());
+        let (mut found, mut for_later): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|error| error.is_public);
         let mut cause = None;
         if has_sign {
             let is_limited = has_doubt && !by_order;
@@ -660,11 +705,18 @@ impl Pass {
                         cause = Some("a limit decides about an error without a file");
                     }
                     self.lock().limits.push((i, found.diagnostics));
+                    for_later.clear();
                 }
-                Ok(found) => checked = found,
+                Ok(second) => {
+                    let first = std::mem::replace(&mut checked, second);
+                    checked.first = Some(Box::new((first, std::mem::take(&mut for_later))));
+                }
                 Err(why) => cause = Some(why),
             }
         }
+        // Before the file counts as checked (`State::open`).
+        found.append(&mut for_later);
+        self.add_errors(found);
         #[cfg(debug_assertions)]
         self.recheck(checker, cause.is_some());
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
@@ -711,11 +763,11 @@ impl Pass {
 
     /// The job of file `i` has found `errors`, and the ones in other files are
     /// for these. True for each that belongs to a public fact.
-    fn add_errors_for_others<'a>(
+    fn errors_for_others<'a>(
         &self,
         i: usize,
         errors: impl Iterator<Item = (&'a Diagnostic, bool)>,
-    ) {
+    ) -> Vec<LaterError> {
         let errors = errors.filter_map(|(error, is_public)| {
             let file = self.place_of(error).filter(|&file| file != i)?;
             let error = error.clone();
@@ -726,7 +778,10 @@ impl Pass {
                 error,
             })
         });
-        let errors: Vec<_> = errors.collect();
+        errors.collect()
+    }
+
+    fn add_errors(&self, errors: Vec<LaterError>) {
         if !errors.is_empty() {
             let mut state = self.lock();
             state.has_errors = true;
@@ -788,7 +843,8 @@ impl Pass {
             let work = alone.all_work();
             format!("{}, after {} files, work {work}", self.name(i), line.len())
         });
-        self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
+        let others = found.others.iter().map(|error| (error, false));
+        self.add_errors(self.errors_for_others(i, others));
         if self.works_after_check() {
             checker.job.outputs().others.0.push(alone);
         }
@@ -1060,13 +1116,19 @@ impl Pass {
         again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
         let doubts = std::mem::take(&mut state.doubts);
         let open = |doubt: &Doubt| self.is_open(doubt, &results);
-        again.extend(doubts.iter().filter_map(open));
+        // The second check shows what a file has dropped itself.
+        let is_own = |doubt: &&Doubt| matches!(doubt, Doubt::Dropped(file, by) if file == by);
+        let (own, others): (Vec<_>, Vec<_>) = doubts.iter().partition(is_own);
+        again.extend(own.into_iter().filter_map(open));
+        let mut in_doubt: FxHashSet<usize> = others.into_iter().filter_map(open).collect();
         let is_in_text = |e: &&LaterError| {
+            let mut own = results[e.file].own_of_job().iter();
             !e.is_public
                 && results[e.job].has_private_text
-                && !results[e.file].own.iter().any(|own| is_same(own, &e.error))
+                && !own.any(|own| is_same(own, &e.error))
         };
-        again.extend(errors.iter().filter(is_in_text).map(|error| error.file));
+        in_doubt.extend(errors.iter().filter(is_in_text).map(|error| error.file));
+        again.extend(in_doubt.iter().filter(|&&i| !results[i].is_as_go));
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker
         // checks all of them.
@@ -1096,16 +1158,33 @@ impl Pass {
             return None;
         };
         for (file, AsGo { checked, others }) in found {
-            results[file] = checked;
-            errors.retain(|error| error.job != file || error.is_public);
-            errors.extend(others.into_iter().filter_map(|error| {
-                Some(LaterError {
-                    job: file,
-                    file: self.place_of(&error)?,
-                    is_public: false,
-                    error,
-                })
-            }));
+            let is_later = |error: &LaterError| error.job == file && !error.is_public;
+            let for_later;
+            (for_later, errors) = errors.into_iter().partition(is_later);
+            let others = others.iter().map(|error| (error, false));
+            errors.extend(self.errors_for_others(file, others));
+            let mut first = std::mem::replace(&mut results[file], checked);
+            let before = first.first.take();
+            results[file].first = before.or_else(|| Some(Box::new((first, for_later))));
+        }
+        let uses = foreign.iter().flat_map(|foreign| foreign.hidden_uses());
+        let uses = uses.filter_map(|(user, member)| {
+            let error = unused_member_error(member);
+            Some((self.position[user]?, self.place_of(&error)?, error))
+        });
+        let uses: Vec<(usize, usize, Diagnostic)> = uses.collect();
+        // A second check tests what the jobs know. When it finds what they say for
+        // its line, their answer for the default split of Go counts, as for each
+        // other file. So the file has the same errors in a run without the check.
+        let is_right =
+            |i: &usize| !in_doubt.contains(i) && self.is_right(*i, &results, &errors, &uses);
+        let right: Vec<usize> = (0..results.len()).filter(is_right).collect();
+        for i in right {
+            if let Some((checked, mut for_later)) = results[i].first.take().map(|first| *first) {
+                results[i] = checked;
+                errors.retain(|error| error.job != i || error.is_public);
+                errors.append(&mut for_later);
+            }
         }
         if options().no_emit_on_error.is_true() {
             // The emit asks for the errors again, when all files are checked.
@@ -1129,16 +1208,11 @@ impl Pass {
             !results[error.file].is_as_go
                 && (error.is_public || self.goes_before(error.job, error.file))
         });
-        let mut used = Vec::new();
-        for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
-            let error = unused_member_error(member);
-            if let (Some(user), Some(file)) = (self.position[user], self.place_of(&error))
-                && !results[file].is_as_go
-                && self.goes_before(user, file)
-            {
-                used.push((file, error));
-            }
-        }
+        let is_used = |&(user, file, _): &(usize, usize, Diagnostic)| {
+            !results[file].is_as_go && self.goes_before(user, file)
+        };
+        let used = uses.into_iter().filter(is_used);
+        let used: Vec<_> = used.map(|(_, file, error)| (file, error)).collect();
         self.change_errors(&mut results, errors, &used, check);
         let is_same =
             |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
@@ -1162,21 +1236,43 @@ impl Pass {
             &Doubt::Use(declaration) => get_source_file_of_node(declaration),
         };
         let file = self.position[file.is_some().then(|| file.file_index())?]?;
-        let mut own = results[file].own.iter();
+        let mut own = results[file].own_of_job().iter();
         let is_open = match doubt {
             Doubt::Text(_) => true,
             Doubt::Error(error) => !own.any(|own| is_same(own, error)),
             &Doubt::Dropped(file, reader) => {
-                reader.is_nil() || reader == file || goes_before(reader, file) || {
-                    let [(line, at), (other, end)] = [reader, file].map(place_in_line);
-                    line == other && at < end
-                }
+                reader.is_nil()
+                    || reader == file
+                    || goes_before(reader, file)
+                    || comes_before(reader, file)
             }
             Doubt::Use(declaration) => {
                 own.any(|own| own.reports_unnecessary() && own.loc().overlaps(declaration.loc()))
             }
         };
         is_open.then_some(file)
+    }
+
+    /// Has the second check of file `i` found what the jobs say for its line?
+    fn is_right(
+        &self,
+        i: usize,
+        results: &[Checked],
+        errors: &[LaterError],
+        uses: &[(usize, usize, Diagnostic)],
+    ) -> bool {
+        let Some(first) = &results[i].first else {
+            return false;
+        };
+        let is_before = |other: usize| comes_before(self.files[other], self.files[i]);
+        let errors = errors.iter().filter(|error| error.file == i);
+        let errors = errors.filter(|error| error.is_public || is_before(error.job));
+        let used = uses
+            .iter()
+            .filter(|&&(user, file, _)| file == i && is_before(user));
+        let used: Vec<_> = used.map(|(.., error)| error).collect();
+        let (all, _) = join_errors(first.0.own.clone(), errors.cloned().collect(), &used);
+        has_same(all.all(), &results[i].own)
     }
 
     /// An error without a file belongs to the first file of a checker of Go whose
@@ -1219,30 +1315,15 @@ impl Pass {
         for error in errors {
             files.entry(error.file).or_default().push(error);
         }
-        for (i, mut errors) in files {
-            let mut own = std::mem::take(&mut results[i].own);
-            let count = own.len();
-            own.retain(|error| {
-                let is_used =
-                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, error);
-                !used.iter().any(is_used)
-            });
-            let mut is_changed = own.len() < count;
-            let mut all = DiagnosticsCollection::with(own);
-            let own = all.count;
-            stable_sort_by(&mut errors, |a, b| {
-                (!a.is_public, a.job).cmp(&(!b.is_public, b.job))
-            });
-            for LaterError {
-                error, is_public, ..
-            } in errors
-            {
-                if is_public || !all.all().iter().any(|own| is_same(own, &error)) {
-                    all.add(error);
-                }
-            }
-            is_changed |= all.count > own;
-            if !is_changed {
+        for i in (0..results.len()).filter(|&i| results[i].has_silent_error) {
+            files.entry(i).or_default();
+        }
+        for (i, errors) in files {
+            let own = std::mem::take(&mut results[i].own);
+            let used = used.iter().filter(|(file, _)| *file == i);
+            let used: Vec<_> = used.map(|(_, error)| error).collect();
+            let (all, is_changed) = join_errors(own, errors, &used);
+            if !is_changed && !results[i].has_silent_error {
                 continue;
             }
             let file = self.files[i];

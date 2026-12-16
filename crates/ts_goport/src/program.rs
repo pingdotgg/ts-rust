@@ -2983,6 +2983,12 @@ pub fn goes_before(file: Node, other: Node) -> bool {
     checker == other_checker && at < other_at
 }
 
+/// Fast mode: true when `file` is checked before `other` in the line of both.
+pub fn comes_before(file: Node, other: Node) -> bool {
+    let ((line, at), (other_line, other_at)) = (place_in_line(file), place_in_line(other));
+    line == other_line && at < other_at
+}
+
 /// True when the checkers of the current program are workers of a store
 /// (`checker/worker.rs`). They forget what belongs to a file with the job of
 /// the file, so each later question about a file is a job of its own, and the
