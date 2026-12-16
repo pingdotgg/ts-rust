@@ -517,10 +517,13 @@ export function get() {{ return options; }}
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The text of a program without `--fast`. With it the text is the same in the
-/// order of the program, in the other order and in random orders of the files,
-/// with 1 and 4 threads.
-fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
+/// The text of a program without `--fast`, with `checkers`. With `--fast` the
+/// text is the same in the order of the program, in the other order and in
+/// random orders of the files, with 1 and 4 threads.
+///
+/// Where the answer of Go depends on the number of checkers, it is 16 for a
+/// second check of some files (`place_in_line`), and 4 for one of all files.
+fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str, checkers: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
         .map(|&(name, text)| (name.into(), text.into()))
@@ -536,9 +539,13 @@ fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String 
         "--moduleResolution",
         "bundler",
         root,
-        "--fast",
     ];
-    let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
+    let text = stdout(&tsgo(
+        &dir,
+        &[&args[..], &["--checkers", checkers]].concat(),
+        &[],
+    ));
+    let args = [&args[..], &["--fast"]].concat();
     assert_eq!(stdout(&tsgo(&dir, &args, &[])), text, "{name}");
     for order in ["", "rev", "1", "2", "3", "4"] {
         for threads in ["1", "4"] {
@@ -567,7 +574,7 @@ fn an_error_of_a_circle_shows_as_in_go() {
         ),
         ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
     ];
-    let text = text_in_each_order("circle_error", &files, "a.ts");
+    let text = text_in_each_order("circle_error", &files, "a.ts", "16");
     assert_eq!(text.matches(": error TS").count(), 3, "{text}");
     assert!(!text.contains("b.ts(4,"), "{text}");
 }
@@ -595,7 +602,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, "m3.ts");
+    let text = text_in_each_order("circle_in_check", &files, "m3.ts", "16");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
@@ -692,7 +699,7 @@ export declare const api: Api<string, typeof coreName | typeof reactName>;
 ",
         ),
     ];
-    let text = text_in_each_order("late_member", &files, "use.ts");
+    let text = text_in_each_order("late_member", &files, "use.ts", "4");
     assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 
