@@ -1220,6 +1220,8 @@ impl Checker {
                     combined_flags = self.get_generic_object_flags(d.base_type())
                         | self.get_generic_object_flags(d.constraint());
                 }
+                // Go adds to the flags of a run inside of this one.
+                combined_flags |= self.get(GenericKind(t));
                 known = ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
                 known = self.finish(frame, GenericKind(t), known);
             }
