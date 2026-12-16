@@ -2541,6 +2541,8 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
+    /// The Go panic of `make_worker_checker`.
+    static WORKER_START_PANIC: RefCell<Option<Box<crate::core::GoPanic>>> = const { RefCell::new(None) };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2715,8 +2717,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let checker = Box::new(Checker::new(index));
-                    WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
+                    make_worker_checker(index);
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
                         job();
@@ -2744,6 +2745,28 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
+    }
+}
+
+/// Makes the checker of this worker thread. Go makes the checkers in a work
+/// group (checkerpool.go:370) and reads the global types there, so a program
+/// without the library can panic in it, and the panic ends the process. Here
+/// each job that asks for the checker gets it (`with_checker_at`), so it goes
+/// to the loading thread.
+#[cfg(not(target_family = "wasm"))]
+fn make_worker_checker(index: usize) {
+    let make = || Box::new(Checker::new(index));
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if single_threaded() {
+            make()
+        } else {
+            crate::core::go_work_group_task(make)
+        }
+    }));
+    match made.map_err(|payload| payload.downcast::<crate::core::GoPanic>()) {
+        Ok(checker) => WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker)),
+        Err(Ok(panic)) => WORKER_START_PANIC.with(|slot| *slot.borrow_mut() = Some(panic)),
+        Err(Err(payload)) => std::panic::resume_unwind(payload),
     }
 }
 
@@ -3050,7 +3073,19 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| match slot.borrow_mut().as_deref_mut() {
+        Some(checker) => f(checker),
+        None => no_worker_checker(),
+    })
+}
+
+/// The panic that ended the start of this worker's checker
+/// (`make_worker_checker`).
+#[cold]
+#[inline(never)]
+fn no_worker_checker() -> ! {
+    let panic = WORKER_START_PANIC.with(|slot| slot.borrow().clone());
+    std::panic::resume_unwind(panic.expect("worker checker"))
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
