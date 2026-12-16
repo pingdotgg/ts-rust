@@ -424,11 +424,10 @@ fn parse_unified_diff_header(s: &str) -> Option<([i64; 4], usize)> {
 // PORT: `rel` is the path under the local root (Go passes the full local
 // path). With a local root, every generated baseline is written, not only a
 // changed one, and a stale `.delete` marker is removed too.
-// PORT: at the merged layout Go writes the `.delete` marker of a
-// `NoContent` result whose reference exists and reports nothing. The port
-// reports it at both layouts, as Go did at the typescript-go layout: the
-// reference is the Go output, so a baseline that the port does not make is
-// a port failure.
+// PORT: Go from 5f647a841a to 37bcb0e907ba wrote the `.delete` marker of a
+// `NoContent` result whose reference exists and reported nothing. The port
+// reports it at each pin, as Go does again: the reference is the Go output,
+// so a baseline that the port does not make is a port failure.
 fn write_comparison(errors: &mut Vec<String>, actual_content: &str, rel: &str, reference: &Path) {
     assert!(
         !actual_content.is_empty(),

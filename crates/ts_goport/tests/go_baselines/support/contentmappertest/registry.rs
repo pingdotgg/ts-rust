@@ -16,12 +16,13 @@ use super::supplemental_globals::SupplementalGlobalsHandler;
 use super::supplemental_module::SupplementalModuleHandler;
 use super::synthesizing::SynthesizingHandler;
 use super::transforming::Handler;
-use super::verbatim::{ModuleVerbatimHandler, VerbatimHandler};
+use super::verbatim::{FormatVerbatimHandler, ModuleVerbatimHandler, VerbatimHandler};
 
 // Go: registry.go:10
 pub const TRANSFORMING_MAPPER: &str = "compiler-test-mapper";
 pub const VERBATIM_MAPPER: &str = "verbatim-mapper";
 pub const MODULE_VERBATIM_MAPPER: &str = "module-verbatim-mapper";
+pub const FORMAT_VERBATIM_MAPPER: &str = "format-verbatim-mapper";
 pub const DYNAMIC_VERBATIM_MAPPER: &str = "dynamic-verbatim-mapper";
 pub const DIAGNOSTIC_CODE_COLLISION_MAPPER: &str = "diagnostic-code-collision-mapper";
 pub const FAILING_MAPPER: &str = "failing-mapper";
@@ -49,6 +50,7 @@ fn new_mapper_handler(
         TRANSFORMING_MAPPER => Box::new(Handler::default()),
         VERBATIM_MAPPER => Box::new(VerbatimHandler),
         MODULE_VERBATIM_MAPPER => Box::new(ModuleVerbatimHandler),
+        FORMAT_VERBATIM_MAPPER => Box::new(FormatVerbatimHandler),
         DYNAMIC_VERBATIM_MAPPER => Box::new(DynamicVerbatimHandler {
             verbatim_handler: VerbatimHandler,
             lifecycle: lifecycle.cloned(),

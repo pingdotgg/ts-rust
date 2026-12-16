@@ -14,13 +14,14 @@ use std::sync::OnceLock;
 use ts_goport::api::to_rooted_path;
 use ts_goport::baseline::type_symbol::TestFile;
 use ts_goport::frontend::prelude::*;
-use ts_goport::program as tsprogram;
+use ts_goport::program::{self as tsprogram, ls_program};
 
 use super::go_regex;
 use super::harness::{
     CompilationResult, HarnessOptions, NamedTestConfiguration, SkipPayload, TestConfiguration,
     UnsupportedCompilerOptions, compile_files, enumerate_files, get_file_based_test_configurations,
     set_options_from_test_config, skip_unsupported_compiler_options,
+    test_program_is_single_threaded,
 };
 use super::test_case_parser::{
     RawCompilerSettings, TestCaseContent, TestUnit, extract_compiler_settings, make_units_from_test,
@@ -168,6 +169,7 @@ pub fn compiler_vary_by() -> &'static HashSet<String> {
         "deduplicatepackages",
         "diagnostics",
         "disabledynamicimportextensionrewriting",
+        "disabledynamicimportextensionrewriting",
         "disablereferencedprojectload",
         "disablesizelimit",
         "disablesolutionsearching",
@@ -248,6 +250,14 @@ pub fn compiler_vary_by() -> &'static HashSet<String> {
     SET.get_or_init(|| COMPILER_VARY_BY.iter().map(ToString::to_string).collect())
 }
 
+// Go: compiler_runner.go:205 compilerTestVaryBy
+/// `compiler_vary_by` and the harness options that may vary.
+fn compiler_test_vary_by() -> HashSet<String> {
+    let mut options = compiler_vary_by().clone();
+    options.insert("checkorder".to_string());
+    options
+}
+
 // Go: compiler_runner.go:189 compilerFileBasedTest
 pub struct CompilerFileBasedTest {
     pub filename: String,
@@ -270,7 +280,7 @@ pub fn read_test_file(filename: &str) -> String {
 pub fn get_compiler_file_based_test(filename: &str) -> CompilerFileBasedTest {
     let content = read_test_file(filename);
     let settings: RawCompilerSettings = extract_compiler_settings(&content);
-    let configurations = get_file_based_test_configurations(&settings, compiler_vary_by());
+    let configurations = get_file_based_test_configurations(&settings, &compiler_test_vary_by());
     CompilerFileBasedTest {
         filename: filename.to_string(),
         content,
@@ -459,7 +469,7 @@ pub fn new_compiler_test(
         named_configuration.map(|named| named.name.as_str()),
     );
 
-    let mut result = compile_files(
+    let result = compile_files(
         &inputs.to_be_compiled,
         &inputs.other_files,
         inputs.harness_config.as_ref(),
@@ -468,13 +478,13 @@ pub fn new_compiler_test(
         &inputs.symlinks,
     );
 
-    // Go: compiler_runner.go:350 (tsgo#4712)
+    // Go: compiler_runner.go:338 (tsgo#4712)
     // Content-mapped files are transformed during program construction; the transformed text is what the
     // compiler actually parses and reports positions against. Baseline that text (rather than the original
     // foreign source) so the type, symbol, and error baselines line up with the compiler's positions.
+    // `repeat` compiles the original source again.
     let mut to_be_compiled = inputs.to_be_compiled;
     let mut other_files = inputs.other_files;
-    let mut changed = false;
     for file in to_be_compiled.iter_mut().chain(other_files.iter_mut()) {
         // ts#64159 (compiler_runner.go:320): the program lookup roots the
         // unit name against the current directory.
@@ -486,12 +496,7 @@ pub fn new_compiler_test(
             file.content = result
                 .source_file_text(&file_name)
                 .expect("the program has the file");
-            changed = true;
         }
-    }
-    // PORT: Go changes the shared `*TestFile` values; `Repeat` sees them.
-    if changed {
-        result.set_repeat_files(&to_be_compiled, &other_files);
     }
 
     CompilerTest {
@@ -540,8 +545,8 @@ pub fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
         message.clone()
     } else if let Some(skip) = payload.downcast_ref::<SkipPayload>() {
         skip.0.clone()
-    } else if payload.is::<GoPanic>() {
-        "Go panic".to_string()
+    } else if let Some(panic) = payload.downcast_ref::<GoPanic>() {
+        format!("Go panic at {}: {}", panic.location, panic.value_text())
     } else {
         "panic".to_string()
     }
@@ -834,6 +839,7 @@ impl CompilerTest {
                 ..Options::default()
             },
             !self.result.diagnostics.is_empty(),
+            self.result.served.clone(),
             |message, f| match catch_unwind(AssertUnwindSafe(f)) {
                 Ok(result) => result,
                 Err(payload) => Err(format!("{message}:\n{}", payload_text(payload.as_ref()))),
@@ -887,11 +893,20 @@ impl CompilerTest {
     pub fn verify_union_ordering(&self, report: Report<'_>) {
         run_subtest(report, "unionordering", "Panic on union ordering", || {
             let _scope = self.result.enter();
-            let failures: Vec<String> =
-                tsprogram::for_each_checker_parallel(|_, checker| check_union_ordering(checker))
+            let mut failures: Vec<String> = Vec::new();
+            if let Some(program) = &self.result.served {
+                ls_program::for_each_checker_parallel(program, &mut |_, checker| {
+                    failures.extend(check_union_ordering(checker));
+                });
+            } else {
+                failures.extend(
+                    tsprogram::for_each_checker_parallel(|_, checker| {
+                        check_union_ordering(checker)
+                    })
                     .into_iter()
-                    .flatten()
-                    .collect();
+                    .flatten(),
+                );
+            }
             if failures.is_empty() {
                 Ok(())
             } else {
@@ -1160,12 +1175,43 @@ pub fn enumerate_config_cases(
     (cases, errors)
 }
 
-// Go: compiler_runner.go:169 runSingleConfigTest
+// Go: compiler_runner.go:172 concurrentSkippedTests
+// When a program checks its files on several checkers, these tests can see different results depending on which
+// checker answers a query first.
+const CONCURRENT_SKIPPED_TESTS: &[(&str, &str)] = &[
+    (
+        "checkOrderCircularDefaults.ts",
+        "Circular default results depend on which checker resolves the cycle first.",
+    ),
+    (
+        "checkOrderSpreadCycle.ts",
+        "Spread cycle results depend on which checker resolves the cycle first.",
+    ),
+    (
+        "checkOrderStableInstantiationErrors.ts",
+        "Instantiation limit errors depend on which checker instantiates first.",
+    ),
+];
+
+// Go: compiler_runner.go:178 runSingleConfigTest
 // PORT: the child side of one case. Each Go subtest reports through
 // `report`; `compile` is the Go test itself (its `RecoverAndFail` covers
 // `newCompilerTest`), and `config` reports a skipped configuration.
 pub fn run_single_config_test(case: &ConfigCase, report: Report<'_>) {
     let test = get_compiler_file_based_test(&case.filename);
+    if !test_program_is_single_threaded() {
+        let basename = get_base_file_name(&test.filename);
+        if let Some((_, message)) = CONCURRENT_SKIPPED_TESTS
+            .iter()
+            .find(|(name, _)| *name == basename)
+        {
+            report(
+                "config",
+                Outcome::Skip(format!("Skipping in concurrent mode: {message}")),
+            );
+            return;
+        }
+    }
     let config = match &case.configuration {
         Some(name) => {
             let Some(config) = test
