@@ -28,8 +28,10 @@
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle are checked again (`Pass::check_again`): each
-//! checker of Go is one line of these files, in the order of the program.
-//! Another file does not enter a cycle, so it changes nothing there.
+//! checker of Go is one line of these files, in the order of the program. Also
+//! the files with a cycle that is the same in each order
+//! (`Checker::meets_cycle`): a later file of the line finds it closed. Another
+//! file does not enter a cycle, so it changes nothing there.
 //!
 //! # No result
 //!
@@ -435,15 +437,13 @@ impl Pass {
                 }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
+                checker.end_check();
             });
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
                 if checker.has_sign() {
                     checker.stop_workers("a sign in a declaration or an output");
-                }
-                if self.works_after_check() {
-                    checker.keep_errors();
                 }
                 checker.end_file();
                 for other in &mut more.0 {
@@ -541,6 +541,7 @@ impl Pass {
             .filter_map(|error| Some((i, self.place_of(error)?, error.code, error.pos)));
         let cycle_errors: Vec<_> = cycle_errors.collect();
         // The errors do not tell each cycle.
+        let meets_cycle = checker.meets_cycle.take();
         let has_cycle = std::mem::take(&mut checker.cycle_decides)
             || cycle_errors.iter().any(|&(_, place, ..)| place == i);
         // Go keeps what a value inside of a cycle had when the cycle closed. No
@@ -597,7 +598,7 @@ impl Pass {
         });
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
-        if has_cycle {
+        if has_cycle || meets_cycle {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
@@ -731,18 +732,19 @@ impl Pass {
         goes_before(self.files[a], self.files[b])
     }
 
-    /// The files with a cycle, when its errors depend on the order of the files.
-    fn files_of_cycles(state: &mut State) -> Vec<usize> {
-        let found = &state.cycle_errors;
-        // Only the job of another file has found the error.
-        let is_missing = |&&(_, file, code, pos): &&(usize, usize, i32, i32)| {
-            !found.contains(&(file, file, code, pos))
-        };
-        let missing = found.iter().filter(is_missing).map(|&(_, file, ..)| file);
-        let mut files: Vec<usize> = missing.collect();
-        if state.order_shows || !files.is_empty() {
-            files.append(&mut state.cycles);
+    /// The files whose errors depend on the order of the files, because of a
+    /// cycle: all that have one, and the ones that do not see an error of it.
+    fn files_with_cycles(state: &mut State) -> Vec<usize> {
+        let errors = &state.cycle_errors;
+        let missing = errors.iter().filter_map(|&(_, file, code, pos)| {
+            (!errors.contains(&(file, file, code, pos))).then_some(file)
+        });
+        let missing: Vec<usize> = missing.collect();
+        if !state.order_shows && missing.is_empty() {
+            return missing;
         }
+        let mut files = std::mem::take(&mut state.cycles);
+        files.extend(missing);
         files
     }
 
@@ -859,7 +861,7 @@ impl Pass {
             })
         }));
         let limits = std::mem::take(&mut state.limits);
-        let mut again = Self::files_of_cycles(&mut state);
+        let mut again = Self::files_with_cycles(&mut state);
         // In Go the check of the file can lose the error, too.
         let hidden = |e: &&LaterError| {
             let result = &results[e.file];
@@ -916,19 +918,41 @@ impl Pass {
             }
         }
         self.change_errors(&mut results, errors, &used, check);
-        let globals = results.iter_mut();
-        let globals = globals
-            .flat_map(|r| std::mem::take(&mut r.globals))
-            .collect();
-        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
-        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        let is_same =
+            |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
         lookups.iter().for_each(use_lookups);
-        self.lock().globals = globals;
-        Some(results)
+        self.keep_first_globals(&mut results);
+        let globals = results.iter_mut();
+        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
+        self.lock().globals = globals.collect();
+        Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// An error without a file belongs to the first file of a checker of Go whose
+    /// check finds it. The build info names this file.
+    fn keep_first_globals(&self, results: &mut [Checked]) {
+        let place = |&i: &usize| place_in_go(self.files[i]);
+        let mut files: Vec<usize> = (0..results.len()).collect();
+        files.retain(|&i| !results[i].globals.is_empty());
+        files.sort_unstable_by_key(place);
+        for files in files.chunk_by(|a, b| place(a).0 == place(b).0) {
+            let mut found = DiagnosticsCollection::default();
+            for &i in files {
+                let Checked {
+                    diagnostics,
+                    globals,
+                    ..
+                } = &mut results[i];
+                diagnostics.retain(|d| !d.file.is_nil() || found.position(d).is_none());
+                for error in globals {
+                    found.add(error.clone());
+                }
+            }
+        }
     }
 
     /// Adds `errors` to the results of their files, without the ones that the

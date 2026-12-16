@@ -108,6 +108,8 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
+    /// `Checker::end_check` was called.
+    has_ended: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -636,6 +638,14 @@ impl Checker {
         self.forget_signs();
     }
 
+    /// The check of the file is over, and the job makes its outputs now. Go does
+    /// that after the check of all files, so nobody sees an error of it. A fact
+    /// with one is only for this job: a check that needs the fact, too, must find
+    /// the error.
+    pub(crate) fn end_check(&mut self) {
+        self.job.has_ended = true;
+    }
+
     /// The job has worked for a file before or after the check of the file. So
     /// this keeps the errors of the facts that are public now, for the check of
     /// their files (`ForeignNodes::errors`).
@@ -706,6 +716,16 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// True when only this job finds that `symbol`, of another file, is used
+    /// (`report_to_reader`). The check of that file does not count the use.
+    pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
+        self.job.special == Some(Reach::Later)
+            && symbol
+                .declarations()
+                .first()
+                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -818,7 +838,7 @@ impl Checker {
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
-        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
+        let special = if job.has_ended || file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else if self.serialization_level > 0 {
             // The text of an error can need the fact, and the check of its own
@@ -937,7 +957,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.finds_alone() {
+        if in_statement || self.job.callback.is_some() || self.job.has_ended || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));

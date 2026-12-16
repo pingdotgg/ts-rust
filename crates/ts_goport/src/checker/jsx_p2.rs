@@ -309,11 +309,13 @@ impl Checker {
                 {
                     // More than one property on ElementAttributesProperty is an error
                     let declaration = jsx_element_attrib_prop_interface_sym.declarations()[0];
-                    self.error(
-                        declaration,
-                        diag::The_global_type_JSX_0_may_not_have_more_than_one_property,
-                        args![name_of_attrib_prop_container.as_str()],
-                    );
+                    self.report_to_reader(|c| {
+                        c.error(
+                            declaration,
+                            diag::The_global_type_JSX_0_may_not_have_more_than_one_property,
+                            args![name_of_attrib_prop_container.as_str()],
+                        );
+                    });
                 }
             }
         }
