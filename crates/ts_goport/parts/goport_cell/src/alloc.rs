@@ -414,9 +414,7 @@ impl Pages {
     fn grow(&mut self, n: usize) -> Option<()> {
         // Large steps, so that a big program makes few system calls. They
         // cost only address space. Near a memory limit, only what is needed.
-        // On wasm they count as memory of the module, so there they are smaller.
-        let part = if cfg!(target_family = "wasm") { 32 } else { 8 };
-        let big = n.max((self.mapped / part).clamp(sys::STEP, 8 * sys::STEP));
+        let big = n.max((self.mapped / 8).clamp(sys::STEP, 8 * sys::STEP));
         let (start, len) = [big, n]
             .into_iter()
             .map(|n| n.next_multiple_of(sys::ALIGN))
