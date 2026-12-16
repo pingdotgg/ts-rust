@@ -553,6 +553,22 @@ fn test_decode_source_file_synthesized_ranges() {
     assert_eq!(ranges, [TextRange::new(-1, -1); 4]);
 }
 
+// PORT: no Go test. The API crawl of the compiler cases found it: Go's strings keep the bytes of a
+// lone surrogate, so the text, the string value and the positions after it are the same again.
+#[test]
+fn test_decode_source_file_keeps_lone_surrogates() {
+    let text: &str = go_string_from_bytes(b"/* \xed\xa0\x80 */ \"\\uD800\";".to_vec()).leak();
+    let sf = parse_source_file(text);
+    let (buf, _) = encode_source_file(sf).expect("assert.NilError");
+    let decoded = decode_source_file(&buf).expect("assert.NilError");
+    assert_eq!(source_file_text(decoded), text);
+    let literal = |file: Node| {
+        let node = file.statements().get(0).expression();
+        (node.kind(), node.text().to_string(), node.loc())
+    };
+    assert_eq!(literal(decoded), literal(sf));
+}
+
 // Go: api/encoder/decoder_test.go:39 TestDecodeSourceFile_Metadata (ts#64320)
 #[test]
 fn test_decode_source_file_metadata() {

@@ -13,6 +13,7 @@ use crate::api::encoder::prelude::*;
 use crate::frontend::parser::{ExternalModuleIndicatorOptions, SourceFileParseOptions};
 use crate::frontend::tspath::Path;
 use crate::gostd::errors;
+use crate::scanner_util::{go_string_from_bytes, go_value_from_bytes};
 
 // Go: api/encoder/decoder.go:14 astDecoder
 /// astDecoder reconstructs real *ast.Node objects from binary-encoded data.
@@ -141,12 +142,18 @@ impl AstDecoder<'_> {
     }
 
     // Go: api/encoder/decoder.go:117 (*astDecoder).getString
-    // PORT: Go substrings may hold any bytes. A Rust `String` is UTF-8, so
-    // bytes that are not UTF-8 become U+FFFD. The encoder writes UTF-8 text
-    // only, so its output decodes unchanged.
+    // PORT: Go substrings may hold any bytes. This is their value form (see
+    // `gostring`): a lone surrogate of the client is one unit.
     pub fn get_string(&self, idx: u32) -> Result<String, GoError> {
         self.get_string_bytes(idx)
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .map(|bytes| go_value_from_bytes(bytes).into_owned())
+    }
+
+    /// PORT: Go `getString(idx)` for the text of a source file. It is in the
+    /// form of a file that was read, which the position map counts in.
+    fn get_file_text(&self, idx: u32) -> Result<String, GoError> {
+        self.get_string_bytes(idx)
+            .map(|bytes| go_string_from_bytes(bytes.to_vec()))
     }
 
     /// PORT: the bytes of Go `getString(idx)`, for a Go `%q` of them.
@@ -274,7 +281,7 @@ impl AstDecoder<'_> {
         }
         let data = self.node_field(1, NODE_OFFSET_DATA) & NODE_DATA_STRING_INDEX_MASK;
         let ext_off = i64::from(self.ext_data) + i64::from(data);
-        let text = self.get_string(read_le32(self.raw, ext_off))?;
+        let text = self.get_file_text(read_le32(self.raw, ext_off))?;
         let position_map = compute_position_map(&text);
         Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
@@ -381,7 +388,7 @@ impl AstDecoder<'_> {
         // ts#64320
         let language_variant = LanguageVariant(read_le32(self.raw, ext_off + 12) as i32);
         let script_kind = ScriptKind(read_le32(self.raw, ext_off + 16) as i32);
-        let text = self.get_string(text_idx)?;
+        let text = self.get_file_text(text_idx)?;
         let file_name = self.get_string(file_name_idx)?;
         let path = self.get_string(path_idx)?;
         // ts#64159 (Go N' api/encoder/decoder.go:270): the path is a
@@ -394,8 +401,7 @@ impl AstDecoder<'_> {
         }
         // ts#64216
         if !crate::api::try_rooted_path_from_normalized(&file_name) {
-            // Go `%q` of the name's bytes (`file_name` has U+FFFD for
-            // bytes that are not valid UTF-8).
+            // Go `%q` of the name's bytes.
             return Err(errors::new(format!(
                 "invalid source file name {}",
                 crate::gostd::strconv::quote_bytes(self.get_string_bytes(file_name_idx)?)
@@ -471,7 +477,6 @@ mod tests {
     use super::*;
     use crate::flags::ScriptKind;
     use crate::frontend::parser;
-    use crate::scanner_util::go_string_from_bytes;
 
     // Go `%q` of a bad source file name quotes its bytes (decoder.go:271,
     // wrapped at :172). The encoder writes the Go bytes of the name
