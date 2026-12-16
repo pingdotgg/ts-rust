@@ -66,6 +66,9 @@ pub struct FileJob {
     /// How many errors in other files the job has found that were not public at
     /// once.
     errors: usize,
+    /// How often the job has found an error or added a callback, also one that
+    /// it had before. It only grows.
+    pub(super) finds: u32,
     files: FileLinks,
     /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
     /// the relation errors of each source file, for Effect rules. Kept only
@@ -300,11 +303,6 @@ impl FileJob {
         self.log.len() as u32
     }
 
-    /// How many errors and callbacks the job has found.
-    pub(super) fn found(&self) -> usize {
-        self.diagnostics.all().len() + self.deferred_diagnostic_callbacks.len()
-    }
-
     /// No computation runs, so nothing is taken back any more.
     pub(super) fn keep_changes(&mut self) {
         self.log.clear();
@@ -467,6 +465,17 @@ impl Checker {
         self.with_special_errors(Reach::Later, compute)
     }
 
+    /// Runs a trial (`try_out`): Go does not always do this work here. So no
+    /// other job gets a fact with an error, a callback or a node for its file.
+    pub(super) fn find_alone<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Job, run)
+    }
+
+    /// `find_alone` or `report_first` runs.
+    fn finds_alone(&self) -> bool {
+        self.job.special == Some(Reach::Job)
+    }
+
     fn with_special_errors<T>(&mut self, reach: Reach, run: impl FnOnce(&mut Self) -> T) -> T {
         let outer = self.job.special.replace(reach);
         let result = run(self);
@@ -520,6 +529,7 @@ impl Checker {
 
     /// Go `c.diagnostics.Add(diagnostic)`.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        self.job.finds += 1;
         let errors = self.job.diagnostics.all().len();
         let at = self.job.diagnostics.add_at(diagnostic);
         if at == errors {
@@ -633,6 +643,7 @@ impl Checker {
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
+        self.job.finds += 1;
         let at = self.job.deferred_diagnostic_callbacks.len();
         let in_statement = self.frames.runs_only_statements();
         self.job.deferred_diagnostic_callbacks.push(Callback {
@@ -646,7 +657,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() {
+        if in_statement || self.job.callback.is_some() || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
@@ -727,7 +738,7 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if self.can_know_loop() {
+        if self.can_know_loop() || self.finds_alone() {
             // As for an error (`wait_to_share`).
             self.only_for_job();
         } else if let Some(mut found) = foreign.of(file)

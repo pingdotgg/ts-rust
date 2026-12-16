@@ -17,10 +17,15 @@
 //! job that comes to the loop goes on with the trail, as if it had made it.
 //!
 //! A walk that met such a loop runs again, once as the first walk and once as
-//! a later one. Mostly both have the same type. If not, each job computes that
-//! type for itself (`never_final`). When another job has walked the loop, a
-//! job cannot know if it would be the first one: it can have taken a value for
-//! which Go walks the loop. Then its file is checked again (`first_decides`).
+//! a later one (`Checker::try_out`). Mostly both give the same: the type, the
+//! number of errors, and a cycle or none. If not, each job computes that type
+//! for itself (`never_final`). When two jobs walk the loop, a job cannot know
+//! if it would be the first one: it can have taken a value for which Go walks
+//! the loop. Then the program is checked again (`first_decides`).
+//!
+//! The first walk can need a value that no later walk asks for. When it runs
+//! inside of the computation of that value, Go finds a cycle. So the trail has
+//! these needs too, and a walk that finds one of them open is as above.
 //!
 //! Without a store nothing here runs.
 
@@ -64,6 +69,8 @@ pub struct MetLoops {
     is_foreign: bool,
     /// This job has walked one of them before.
     is_later: bool,
+    /// `FileJob::finds` when the walk met the first one.
+    finds: u32,
 }
 
 /// The place in a trail that has the number of its needs.
@@ -108,12 +115,14 @@ impl MetLoops {
     }
 
     fn can_give_another(&self, found: TypeId) -> bool {
-        self.can_differ
-            || self.can_differ_in_never && found.flags().intersects(TypeFlags::NEVER)
+        self.can_differ || self.can_differ_in_never && found.flags().intersects(TypeFlags::NEVER)
     }
 
     /// The walk has met the ones that `inside` has met.
     fn add(&mut self, inside: Self) {
+        if !self.has_trail {
+            self.finds = inside.finds;
+        }
         self.has_trail |= inside.has_trail;
         self.has_grown |= inside.has_grown;
         self.has_grown_part |= inside.has_grown_part;
@@ -171,7 +180,10 @@ impl Checker {
             t: TypeId::from_bits(t),
             incomplete: incomplete != 0,
         };
-        f.loops.has_trail = true;
+        if !f.loops.has_trail {
+            f.loops.has_trail = true;
+            f.loops.finds = self.job.finds;
+        }
         f.loops.has_grown |= has_grown != 0;
         f.loops.can_differ |= first.t != found.t;
         f.loops.can_differ_in_never |= first.incomplete;
@@ -343,7 +355,9 @@ impl Checker {
     /// type `any`.
     fn is_in_need(&self, trail: List<u32>) -> bool {
         let words = trail.all();
-        let needs = words[NEEDS + 1..].chunks_exact(2).take(words[NEEDS] as usize);
+        let needs = words[NEEDS + 1..]
+            .chunks_exact(2)
+            .take(words[NEEDS] as usize);
         let mut needs = needs.map(|need| [need[0], need[1]]);
         needs.any(|need| (self.type_resolutions.iter()).any(|open| words_of(open) == need))
     }
@@ -388,12 +402,21 @@ impl Checker {
         found: FlowType,
         walk: &dyn Fn(&mut Checker, &mut FlowState) -> FlowType,
     ) {
-        // Also an error or a cycle can be there in one order only.
+        // Also an error or a cycle can be there in one order only. The trials
+        // do not find the errors of a fact that `walk` has computed. So when
+        // it has found more, nobody knows.
+        let finds = self.job.finds.wrapping_sub(f.loops.finds);
         let [first, later] = [LoopOrder::First, LoopOrder::Later].map(|order| {
-            self.try_order(f, order, |c, f| (walk(c, f).t, c.job.found()))
+            self.try_order(f, order, |c, f| {
+                let before = c.job.finds;
+                let t = walk(c, f).t;
+                (t, c.job.finds - before)
+            })
         });
-        if first != later || first.0.0 != found.t {
-            if f.loops.is_foreign {
+        if first != later || first.0.0 != found.t || finds > first.0.1 {
+            // In another run the job of the other file comes first.
+            let is_foreign = get_source_file_of_node(f.reference) != self.checking_file;
+            if is_foreign || f.loops.is_foreign {
                 self.first_decides();
             }
             self.never_final();

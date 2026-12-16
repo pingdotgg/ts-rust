@@ -1799,7 +1799,7 @@ impl Checker {
     pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> (R, bool) {
         let older = self.older_state();
         let changes = self.frames.values.begin_trial(self.job.changes());
-        let result = run(self);
+        let result = self.find_alone(run);
         let start = self.frames.values.start();
         self.close_inference_contexts(start);
         let (mark, has_changed) = self.frames.values.end_trial(changes);

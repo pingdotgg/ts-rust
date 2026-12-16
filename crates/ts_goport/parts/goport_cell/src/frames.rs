@@ -42,13 +42,16 @@
 //! # Caches
 //!
 //! A cache of the user can keep a value with the `low` of its computation
-//! (`low_for_cache`). It must drop its values that are not final and were made
-//! since the start of a computation (`has_cached`) when
-//! - the computation or its group is lost: they can refer to lost values;
-//! - its caller does not hear what it has read, and that was something older:
-//!   a statement, or `end_final`. The `low` of a value can be the start of a
-//!   computation inside of this one, which has read that, too;
-//! - it is a statement in no other computation: a time says nothing after it.
+//! (`low_for_cache`). When a computation ends, the values that are not final
+//! and were made since its start (`has_cached`)
+//! - go away when the computation or its group is lost: they can refer to lost
+//!   values;
+//! - get its `low` or go away when its caller does not hear what it has read,
+//!   and that was something older: a statement, or `end_final`. The `low` of a
+//!   value can be the start of a computation inside of this one, which has read
+//!   that, too;
+//! - are final or go away when it is a statement in no other computation: a
+//!   time says nothing after it. But a `low` of 0 stays: never final.
 //!
 //! A statement or `end_final` can read a cached value with the `low` of a
 //! computation that has ended. The values that it leaves then go out at the end
@@ -60,7 +63,8 @@
 //! A computation that stops at a limit or reports an error is never final. Its
 //! values are in no commit, so nobody would see that another thread has
 //! published other ones for the same places. The statement can then have read
-//! both: `first_mixed` finds that, and the statement is lost.
+//! both: `first_mixed` finds that, and the statement is lost. When a statement
+//! before it has made that value, all statements are (`Ended::AllLost`).
 //!
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
