@@ -649,10 +649,9 @@ impl<'a> AffectedFilesHandler<'a> {
         } else {
             dts_emit_kind(options)
         };
-        // If not dts emit, nothing more to do. For a const enum the kind can be
-        // empty (`emitDeclarationOnly` without `declaration`): the file is
-        // pending also then.
-        if invalidate_js_files || options.get_emit_declarations() {
+        // If not dts emit, nothing more to do. Go also adds the empty kind of
+        // `GetFileEmitKind` (`emitDeclarationOnly` without `declaration`).
+        if invalidate_js_files || !emit_kind.is_empty() {
             self.set_dts_may_change(path.clone(), emit_kind);
         }
     }
