@@ -115,7 +115,7 @@ impl Checker {
 
     // Go: checker/checker.go:2222 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        crate::go_assert!(
+        debug_assert!(
             symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );

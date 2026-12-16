@@ -1317,7 +1317,7 @@ impl Checker {
         );
         let mut mapper = MapperId::NIL;
         for i in 0..type_argument_nodes.len() {
-            crate::go_assert!(
+            debug_assert!(
                 i < type_parameters.len() && type_parameters[i].is_some(),
                 "Should not call checkTypeArguments with too many type arguments"
             );

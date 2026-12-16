@@ -973,7 +973,7 @@ impl Checker {
             if symbol.is_some() {
                 let parent = error_location.parent();
                 if is_qualified_name(parent) {
-                    crate::go_assert!(
+                    debug_assert!(
                         parent.left() == error_location,
                         "Should only be resolving left side of qualified name as a namespace"
                     );
@@ -1660,7 +1660,7 @@ impl Checker {
     // Go: checker/checker.go:1955 checkResolvedBlockScopedVariable
     pub fn check_resolved_block_scoped_variable(&mut self, result: SymbolId, error_location: Node) {
         let result_flags = result.flags();
-        crate::go_assert!(
+        debug_assert!(
             result_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
                 || result_flags.intersects(SymbolFlags::CLASS)
                 || result_flags.intersects(SymbolFlags::ENUM)
@@ -1710,7 +1710,7 @@ impl Checker {
                     args![&declaration_name],
                 ));
             } else {
-                crate::go_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
+                debug_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
                 if self.compiler_options.get_isolated_modules() {
                     diagnostic = Some(new_diagnostic_for_node(
                         error_location,

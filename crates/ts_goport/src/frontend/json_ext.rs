@@ -405,8 +405,9 @@ pub fn unmarshal_json_method_error(
     go_type: &'static str,
     err: &crate::gostd::GoError,
 ) -> JsonError {
-    if let Some(err @ JsonError::Semantic(_)) = err.downcast::<JsonError>() {
-        return err;
+    let value = err.value().and_then(|value| value.downcast_ref());
+    if let Some(err @ JsonError::Semantic(_)) = value {
+        return err.clone();
     }
     let k = val.first().map_or(0, |&c| normalize_kind(c));
     SemanticError::after(k, GoType::Name(go_type), err.error()).into_json_error()

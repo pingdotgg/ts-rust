@@ -724,7 +724,7 @@ impl Checker {
     pub fn get_property_name_from_type_as_name(&self, t: TypeId) -> Name {
         let flags = t.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) && t.literal_kind() == LiteralKind::String {
-            return t.as_literal_type().literal_text();
+            return t.literal_text();
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
             let literal = t.as_literal_type();
@@ -763,8 +763,8 @@ impl Checker {
         let template_modifiers = self.get_mapped_type_modifiers(t);
         let include = TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE;
         let keyof = self.is_mapped_type_with_keyof_constraint_declaration(t);
-        // False when a member has not the declarations of the property that it
-        // is made for.
+        // False when a member has not the name and the declarations of the
+        // property that it is made for.
         let mut in_order = keyof && self.has_plain_property_order(modifiers_type);
         {
             // PORT: Go closure `addMemberForKeyTypeWorker`. It writes `members` (a
@@ -842,6 +842,7 @@ impl Checker {
                             links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
+                                in_order &= prop_name == modifiers_prop.name();
                             } else {
                                 in_order = false;
                             }
@@ -1217,7 +1218,7 @@ impl Checker {
                     || !self.share_signatures(types[i], types[index_with_length_over_one])
                 {
                     let signature = signatures[0];
-                    crate::go_assert!(
+                    debug_assert!(
                         signature.is_some(),
                         "getUnionSignatures bails early on empty signature lists and should not have empty lists on second pass"
                     );

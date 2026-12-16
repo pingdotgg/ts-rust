@@ -148,7 +148,7 @@ impl<'a> Parser<'a> {
             // It is definitely not an arrow function
             Tristate::False
         } else {
-            crate::go_assert!(first == SyntaxKind::LessThanToken);
+            debug_assert!(first == SyntaxKind::LessThanToken);
             // If we have "<" not followed by an identifier,
             // then this definitely is not an arrow function.
             if !self.is_identifier() && self.token != SyntaxKind::ConstKeyword {
@@ -521,7 +521,7 @@ impl<'a> Parser<'a> {
         jsdoc: JsdocScannerInfo,
         async_modifier: ModifierList,
     ) -> Node {
-        crate::go_assert!(
+        debug_assert!(
             self.token == SyntaxKind::EqualsGreaterThanToken,
             "parseSimpleArrowFunctionExpression should only have been called if we had a =>"
         );
@@ -798,7 +798,7 @@ impl<'a> Parser<'a> {
                     args![],
                 );
             } else {
-                crate::go_assert!(is_keyword_or_punctuation(unary_operator));
+                debug_assert!(is_keyword_or_punctuation(unary_operator));
                 self.parse_error_at(
                     pos,
                     end,
@@ -1469,7 +1469,7 @@ impl<'a> Parser<'a> {
 
     // Go: parser.go:5191 parseTypeAssertion
     pub fn parse_type_assertion(&mut self) -> Node {
-        crate::go_assert!(
+        debug_assert!(
             self.language_variant != LanguageVariant::JSX,
             "Type assertions should never be parsed in JSX; they should be parsed as comparisons or JSX elements/fragments."
         );

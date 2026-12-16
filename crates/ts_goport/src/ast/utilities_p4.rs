@@ -662,7 +662,7 @@ pub fn is_template_literal_token(node: Node) -> bool {
 
 // Go: ast/utilities.go:3366 GetExternalModuleImportEqualsDeclarationExpression
 pub fn get_external_module_import_equals_declaration_expression(node: Node) -> Node {
-    crate::go_assert!(is_external_module_import_equals_declaration(node));
+    debug_assert!(is_external_module_import_equals_declaration(node));
     node.module_reference().expression()
 }
 

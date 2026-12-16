@@ -119,7 +119,7 @@ impl Checker {
                     .is_nil()
         {
             let t_symbol = t.symbol();
-            crate::go_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
+            debug_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
             let const_enum_declaration = t_symbol.value_declaration();
             // PORT: Go `c.program.GetProjectReferenceFromOutputDts(file.Path())` is a
             // Program method, ported as a free function; `Path()` reads the
@@ -402,7 +402,7 @@ impl Checker {
                 }
                 let mut t = self.linked_literal_type(node);
                 if t.is_nil() {
-                    t = self.get_string_literal_type(node.text());
+                    t = self.get_type_of_literal_text(node.text());
                     t = self.get_fresh_type_of_literal_type(t);
                     self.link_literal_type(node, t);
                 }

@@ -736,7 +736,7 @@ impl Checker {
                     INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION,
                 );
                 let t_symbol = t.symbol();
-                crate::go_assert!(
+                debug_assert!(
                     t_symbol.is_some(),
                     "Instantiation expression source type must have a symbol"
                 );
@@ -876,7 +876,7 @@ impl Checker {
             );
         }
         let file = get_source_file_of_node(node);
-        crate::go_assert!(
+        debug_assert!(
             file.flags()
                 .intersects(NodeFlags::POSSIBLY_CONTAINS_IMPORT_META),
             "Containing file is missing import meta node flag."

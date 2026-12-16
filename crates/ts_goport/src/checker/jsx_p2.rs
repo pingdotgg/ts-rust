@@ -436,7 +436,7 @@ impl Checker {
         &mut self,
         node: Node,
     ) -> TypeId {
-        crate::go_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
+        debug_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
         let links = self.jsx_element_links(node);
         let resolved = links.resolved_jsx_element_attributes_type();
         if resolved.is_some() {

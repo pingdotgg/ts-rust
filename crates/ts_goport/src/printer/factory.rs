@@ -1606,6 +1606,7 @@ impl NodeFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::AssertUnwindSafe;
 
     // Go prints `%s` of the Kind in this panic (printer/factory.go:433
     // `panic(fmt.Sprintf("Unexpected outer expression kind: %s",
@@ -1615,11 +1616,14 @@ mod tests {
         let context = super::super::emit_context::new_emit_context();
         let f = &context.factory;
         let (outer, inner) = (f.new_identifier("x"), f.new_identifier("y"));
+        let payload =
+            std::panic::catch_unwind(AssertUnwindSafe(|| f.update_outer_expression(outer, inner)))
+                .expect_err("no panic");
         assert_eq!(
-            crate::core::go_panic_text(|| {
-                f.update_outer_expression(outer, inner);
-            }),
-            "Unexpected outer expression kind: KindIdentifier"
+            payload
+                .downcast_ref::<crate::core::GoPanic>()
+                .map(|panic| panic.message.as_str()),
+            Some("Unexpected outer expression kind: KindIdentifier")
         );
     }
 }

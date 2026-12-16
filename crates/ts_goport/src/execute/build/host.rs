@@ -11,13 +11,18 @@
 //! `time.Duration` is `Duration`, as in build_task.rs.
 
 use crate::contentmapper::{self, Mapper, Project, SourceFiles};
+#[cfg(not(target_family = "wasm"))]
+use crate::execute::build::cached_fs::{BuildCachedFs, cachedvfs_from};
 use crate::execute::build::command_line::ParsedBuildCommandLine;
 use crate::execute::build::config_prefetch::PrefetchPool;
 use crate::execute::build::parse_cache::ParseCache;
 use crate::execute::incremental::incremental;
 use crate::execute::tsc::compile::System;
 use crate::frontend::prelude::*;
+#[cfg(target_family = "wasm")]
+use crate::frontend::vfs::{CachedFs as BuildCachedFs, cachedvfs_from};
 use crate::gostd::GoError;
+use crate::switch::{OfThreads, THREADS};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -150,101 +155,6 @@ impl ModuleIndicatorInputs {
     }
 }
 
-// Go: vfs/cachedvfs/cachedvfs.go FS, the file system of the build host
-// (`cachedvfs.From(sys.FS())`, orchestrator.go:996).
-// PORT: the same cache as `CachedFs` (always enabled: the build host
-// never disables it), but the `FileExists`, `DirectoryExists`,
-// `Realpath` and `GetAccessibleEntries` lookups live in a
-// `BuildStatCache` that the parse workers of each program load read too
-// (`CompilerHost::stat_cache`), as Go parse tasks share the host's
-// cachedvfs. This cache lasts for the whole build, and a write does not
-// update it (cachedvfs.go:145), so a later program can find a lookup here
-// that an earlier program made before the build wrote that path. It holds
-// only the lookups that Go makes: the workers' own lookups stay out of it
-// unless the loader uses them (see `BuildStatCache`).
-pub struct BuildCachedFs {
-    fs: Rc<dyn Fs>,
-    stats: Arc<BuildStatCache>,
-    stat_cache: RefCell<FxHashMap<String, Option<FileInfo>>>,
-}
-
-impl BuildCachedFs {
-    // Go: cachedvfs.go:25 From
-    fn new(fs: Rc<dyn Fs>) -> BuildCachedFs {
-        BuildCachedFs {
-            fs,
-            stats: Arc::default(),
-            stat_cache: RefCell::default(),
-        }
-    }
-
-    // Go: cachedvfs.go:41 ClearCache
-    pub fn clear_cache(&self) {
-        self.stats.clear();
-        self.stat_cache.borrow_mut().clear();
-    }
-}
-
-impl Fs for BuildCachedFs {
-    fn use_case_sensitive_file_names(&self) -> bool {
-        self.fs.use_case_sensitive_file_names()
-    }
-
-    fn file_exists(&self, path: &str) -> bool {
-        self.stats.file_exists(path, || self.fs.file_exists(path))
-    }
-
-    fn read_file(&self, path: &str) -> (String, bool) {
-        self.fs.read_file(path)
-    }
-
-    fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        self.fs.write_file(path, data)
-    }
-
-    fn append_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        self.fs.append_file(path, data)
-    }
-
-    fn remove(&self, path: &str) -> Result<(), FsError> {
-        self.fs.remove(path)
-    }
-
-    fn chtimes(
-        &self,
-        path: &str,
-        a_time: Option<SystemTime>,
-        m_time: Option<SystemTime>,
-    ) -> Result<(), FsError> {
-        self.fs.chtimes(path, a_time, m_time)
-    }
-
-    fn directory_exists(&self, path: &str) -> bool {
-        self.stats
-            .directory_exists(path, || self.fs.directory_exists(path))
-    }
-
-    fn get_accessible_entries(&self, path: &str) -> Entries {
-        self.stats
-            .entries(path, || self.fs.get_accessible_entries(path))
-    }
-
-    fn stat(&self, path: &str) -> Option<FileInfo> {
-        if let Some(ret) = self.stat_cache.borrow().get(path) {
-            return ret.clone();
-        }
-        let ret = self.fs.stat(path);
-        self.stat_cache
-            .borrow_mut()
-            .insert(path.to_string(), ret.clone());
-        ret
-    }
-
-    fn realpath(&self, path: &str) -> String {
-        self.stats.realpath(path, || self.fs.realpath(path))
-    }
-}
-
 // Go: build/host.go:18 host
 pub struct BuildHost {
     // PORT: in place of Go `orchestrator *Orchestrator` (see top).
@@ -301,7 +211,8 @@ pub struct BuildHost {
 
 /// PORT: not in Go (perf). A set of paths (`BuildHost::written`), with a
 /// check that takes no lock while the set is empty (a build that writes
-/// nothing, such as a noop build).
+/// nothing, such as a noop build). Always empty on wasm, where no thread
+/// reads a file ahead of its check, and no watch keeps a parse.
 #[derive(Default)]
 pub struct WrittenPaths {
     any: std::sync::atomic::AtomicBool,
@@ -309,16 +220,20 @@ pub struct WrittenPaths {
 }
 
 impl WrittenPaths {
-    pub fn insert(&self, path: Path) {
-        self.paths
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path);
-        self.any.store(true, std::sync::atomic::Ordering::Release);
+    /// Adds the path that `path` makes.
+    pub fn insert(&self, path: impl FnOnce() -> Path) {
+        if THREADS {
+            self.paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(path());
+            self.any.store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        self.any.load(std::sync::atomic::Ordering::Acquire)
+        THREADS
+            && self.any.load(std::sync::atomic::Ordering::Acquire)
             && self
                 .paths
                 .lock()
@@ -327,11 +242,13 @@ impl WrittenPaths {
     }
 
     pub fn clear(&self) {
-        self.any.store(false, std::sync::atomic::Ordering::Release);
-        self.paths
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        if THREADS {
+            self.any.store(false, std::sync::atomic::Ordering::Release);
+            self.paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
     }
 }
 
@@ -347,7 +264,7 @@ impl BuildHost {
         compare_paths_options: ComparePathsOptions,
     ) -> BuildHost {
         let base = sys.fs();
-        let cached_fs = Rc::new(BuildCachedFs::new(base.clone()));
+        let cached_fs = cachedvfs_from(base.clone());
         // PORT: Go `NewCompilerHost`. The host sees through the cache to
         // `sys.FS()`, so on the OS file system the parse workers read and
         // resolve for it (`CompilerHost::is_plain_os_fs`), as for `tsc -p`.
@@ -480,6 +397,9 @@ impl BuildHost {
     /// watched). In the cycle that writes a file, `source_files` keeps
     /// giving the first parse of the cycle, as Go does.
     pub fn drop_written_watch_sources(&self) {
+        if !THREADS {
+            return;
+        }
         let written = self
             .written
             .paths
@@ -613,6 +533,17 @@ impl BuildHost {
         }
     }
 
+    /// PORT: not in Go. True when this host keeps a parse: of `source_files`,
+    /// or of `watch_sources`.
+    pub fn has_parses(&self) -> bool {
+        self.source_files.has_stored()
+            || self
+                .watch_sources
+                .borrow()
+                .as_ref()
+                .is_some_and(|sources| !sources.is_empty())
+    }
+
     // Go: build/host.go:72, the raw command line options of
     // `GetResolvedProjectReference`: wrapped in a "compilerOptions" key to
     // match the tsconfig.json structure.
@@ -670,7 +601,7 @@ impl BuildHost {
     // Go: build/host.go:94 (*host).SetMTime
     // PORT: it also notes the file in `written`.
     pub fn set_m_time(&self, file: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        self.written.insert(self.to_path(file));
+        self.written.insert(|| self.to_path(file));
         CompilerHost::fs(self).chtimes(file, None, m_time)
     }
 
@@ -844,7 +775,8 @@ impl CompilerHost for BuildHost {
     }
 
     // PORT: not in Go (see `CompilerHost::stat_cache`).
-    fn stat_cache(&self) -> Option<Arc<BuildStatCache>> {
+    #[cfg(not(target_family = "wasm"))]
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         Some(self.cached_fs.stats.clone())
     }
 
@@ -855,6 +787,9 @@ impl CompilerHost for BuildHost {
     // change.
     fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         let mut files = FxHashMap::default();
+        if !THREADS {
+            return files;
+        }
         let mut add = |key: &SourceFileParseOptions, file: &Arc<SourceFile>| {
             files.insert(key.file_name.clone(), CachedFile::kept_parse(file));
         };
@@ -927,17 +862,17 @@ impl ParseConfigHost for BuildHost {
         extra_extensions: &[String],
     ) -> (Vec<String>, i32) {
         let fs = ParseConfigHost::fs(self);
-        match &*self.config_prefetch.borrow() {
-            Some(prefetch) => prefetch.get_file_names_from_config_specs(
+        match (&*self.config_prefetch.borrow(), self.stat_cache()) {
+            (Some(prefetch), Some(stats)) => prefetch.get_file_names_from_config_specs(
                 config_file_name,
                 config_file_specs,
                 base_path,
                 options,
                 extra_extensions,
                 &*fs,
-                &self.cached_fs.stats,
+                &stats,
             ),
-            None => get_file_names_from_config_specs(
+            _ => get_file_names_from_config_specs(
                 config_file_specs,
                 base_path,
                 options,
@@ -946,21 +881,6 @@ impl ParseConfigHost for BuildHost {
                 1,
             ),
         }
-    }
-}
-
-// Go: build/host.go:35 `_ incremental.Host = (*host)(nil)`
-impl incremental::Host for BuildHost {
-    fn fs(&self) -> Rc<dyn Fs> {
-        CompilerHost::fs(self)
-    }
-
-    fn get_m_time(&self, file_name: &str) -> Option<SystemTime> {
-        BuildHost::get_m_time(self, file_name)
-    }
-
-    fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        BuildHost::set_m_time(self, file_name, m_time)
     }
 }
 
@@ -1050,7 +970,7 @@ impl CompilerHost for BuildCompilerHost {
     }
 
     // PORT: not in Go (see `CompilerHost::stat_cache`).
-    fn stat_cache(&self) -> Option<Arc<BuildStatCache>> {
+    fn stat_cache(&self) -> Option<OfThreads<BuildStatCache>> {
         self.host.stat_cache()
     }
 
@@ -1116,7 +1036,7 @@ mod tests {
         assert_eq!(text(), OLD);
         let m_time = std::fs::metadata(&dts).unwrap().modified().unwrap();
         // The task write: the path goes into `written`, then the file.
-        host.written.insert(opts.path.clone());
+        host.written.insert(|| opts.path.clone());
         std::fs::write(&dts, NEW).unwrap();
         let file = std::fs::File::options().write(true).open(&dts).unwrap();
         file.set_modified(m_time).unwrap();

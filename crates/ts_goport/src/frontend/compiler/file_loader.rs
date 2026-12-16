@@ -12,7 +12,7 @@ use crate::contentmapper::{
 use crate::frontend::prelude::*;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
-use crate::switch::OfThreads;
+use crate::switch::{OfThreads, THREADS};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
@@ -547,8 +547,10 @@ pub fn with_loader_state_forgotten<R>(f: impl FnOnce() -> R) -> R {
 // PORT: Go `*ast.SourceFile` is the file's SourceFile node. Go
 // `errors.AsType` on a found `*TransformError` searches that error and the
 // errors it wraps (`TransformError::to_go_error`).
+// `THREADS`: no mapper runs on wasm, so only the errors of a project that
+// did not open come there.
 fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -> Diagnostic {
-    if let Some(collision) = errors::as_type::<SupplementalFileCollisionError>(err) {
+    if THREADS && let Some(collision) = errors::as_type::<SupplementalFileCollisionError>(err) {
         return content_mapper_transform_diagnostic_chain(
             file,
             label,
@@ -559,6 +561,15 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
     if let Some(transform_error) = errors::as_type::<TransformError>(err) {
         let transform_err = transform_error.to_go_error();
         match transform_error.kind {
+            TransformErrorKind::PROJECT => {
+                return content_mapper_transform_diagnostic_chain(
+                    file,
+                    label,
+                    content_mapper_project_error_diagnostic(&transform_err),
+                    args![],
+                );
+            }
+            _ if !THREADS => {}
             TransformErrorKind::INITIALIZE => {
                 if let Some(initialize_error) = errors::as_type::<InitializeError>(&transform_err) {
                     match initialize_error.kind {
@@ -593,14 +604,6 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
                     file,
                     label,
                     diag::The_content_mapper_process_could_not_be_started_or_initialized,
-                    args![],
-                );
-            }
-            TransformErrorKind::PROJECT => {
-                return content_mapper_transform_diagnostic_chain(
-                    file,
-                    label,
-                    content_mapper_project_error_diagnostic(&transform_err),
                     args![],
                 );
             }
@@ -695,7 +698,7 @@ fn content_mapper_transform_diagnostic(file: Node, label: &str, err: &GoError) -
 // Go: fileloader.go:522 ContentMapperProjectErrorDiagnostic (tsgo#4712)
 // ContentMapperProjectErrorDiagnostic returns the localized diagnostic message for a project setup error.
 pub fn content_mapper_project_error_diagnostic(err: &GoError) -> &'static Message {
-    if let Some(project_error) = errors::as_type::<ProjectError>(err) {
+    if THREADS && let Some(project_error) = errors::as_type::<ProjectError>(err) {
         match project_error.kind {
             ProjectErrorKind::MALFORMED_RESPONSE => {
                 return diag::The_content_mapper_returned_a_project_response_that_could_not_be_decoded;
@@ -814,6 +817,7 @@ pub fn content_mapper_initialization_diagnostic(label: &str, err: &GoError) -> D
             diag::The_content_mapper_command_0_could_not_be_started_Colon_1,
             args![initialize_error.command, initialize_error.detail],
         )),
+        _ if !THREADS => None,
         InitializeErrorKind::PROCESS_EXIT => Some(new_compiler_diagnostic(
             diag::The_content_mapper_process_exited_before_responding_to_the_initialize_request_exit_code_0,
             args![initialize_error.exit_code],
@@ -1169,14 +1173,12 @@ impl FileLoader {
 
     // Go: fileloader.go:413 (*fileLoader).parseSourceFile
     pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Parse,
-                "createSourceFile",
-                vec![("path", t.normalized_file_path.as_str().to_string().into())],
-                true,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Parse,
+            "createSourceFile",
+            &[("path", t.normalized_file_path.as_str())],
+            true,
+        );
         let options = self
             .project_reference_file_mapper
             .borrow()
@@ -1264,10 +1266,14 @@ impl FileLoader {
             if !self.record_content_mapper_failure(&mapper, &label) {
                 return None;
             }
-            Some(match errors::as_type::<MappingError>(&err) {
-                Some(problem) => content_mapper_mapping_diagnostic(Node::NIL, &label, &problem),
-                None => content_mapper_transform_diagnostic(Node::NIL, &label, &err),
-            })
+            if THREADS && let Some(problem) = errors::as_type::<MappingError>(&err) {
+                return Some(content_mapper_mapping_diagnostic(
+                    Node::NIL,
+                    &label,
+                    &problem,
+                ));
+            }
+            Some(content_mapper_transform_diagnostic(Node::NIL, &label, &err))
         };
         Some(self.empty_content_mapped_file(
             &opts,
@@ -1360,7 +1366,8 @@ impl FileLoader {
     // PORT: not in Go (see `concurrent_transforms`).
     fn note_content_mapper_transform(&self, mapper: &Rc<Mapper>) {
         let key = Rc::as_ptr(mapper);
-        if self.concurrent_transforms.borrow().contains_key(&key)
+        if !THREADS
+            || self.concurrent_transforms.borrow().contains_key(&key)
             || !self.host.prefetch_content_mapped()
             || crate::switch::var("GOPORT_MAPPED_PREFETCH").is_some_and(|value| value == "0")
         {
@@ -1382,7 +1389,9 @@ impl FileLoader {
     /// Stops the worker transforms of a mapper that the loader disabled.
     // PORT: not in Go (see `concurrent_transforms`).
     fn disable_concurrent_transform(&self, mapper: &Rc<Mapper>) {
-        if let Some(transform) = self.concurrent_transforms.borrow().get(&Rc::as_ptr(mapper)) {
+        if THREADS
+            && let Some(transform) = self.concurrent_transforms.borrow().get(&Rc::as_ptr(mapper))
+        {
             transform.disable();
         }
     }
@@ -1625,14 +1634,12 @@ impl FileLoader {
         if file.type_reference_directives.is_empty() {
             return;
         }
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveTypeReferenceDirectiveNamesWorker",
-                vec![("containingFileName", file.file_name().to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveTypeReferenceDirectiveNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut type_resolutions_in_file: ModeAwareCache<Rc<ResolvedTypeReferenceDirective>> =
@@ -1715,24 +1722,16 @@ impl FileLoader {
 
     // Go: fileloader.go:826 (*fileLoader).resolveImportsAndModuleAugmentations
     pub(crate) fn resolve_imports_and_module_augmentations(&self, t: &mut ParseTask) {
-        let _trace = crate::tracing::get().map(|tr| {
-            let containing_file_name = t
-                .file
-                .as_ref()
-                .expect("resolveImportsAndModuleAugmentations runs on a parsed file")
-                .file_name()
-                .to_string();
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveModuleNamesWorker",
-                vec![("containingFileName", containing_file_name.into())],
-                false,
-            )
-        });
         let file = t
             .file
             .clone()
             .expect("resolveImportsAndModuleAugmentations runs on a parsed file");
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveModuleNamesWorker",
+            &[("containingFileName", file.file_name())],
+            false,
+        );
         let meta = t.metadata.clone();
 
         let mut module_names: Vec<Node> =
@@ -2042,14 +2041,12 @@ impl FileLoader {
         library_name: &str,
         resolve_from: &str,
     ) -> (Arc<ResolvedModule>, Vec<DiagAndArgs>) {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "resolveLibrary",
-                vec![("resolveFrom", resolve_from.to_string().into())],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "resolveLibrary",
+            &[("resolveFrom", resolve_from)],
+            false,
+        );
         let (resolved, trace, err) = self.resolver().resolve_module_name(
             library_name,
             resolve_from,

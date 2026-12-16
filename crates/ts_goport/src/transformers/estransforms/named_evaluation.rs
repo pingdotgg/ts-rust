@@ -1,6 +1,7 @@
 //! Port of Go `transformers/estransforms/namedevaluation.go`.
 
 use super::class_this::is_class_this_assignment_block;
+use crate::core::go_panic;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -161,16 +162,20 @@ pub(crate) fn get_assigned_name_of_property_name(
         return (assigned_name, name);
     }
 
-    if !is_computed_property_name(name) {
-        // A bigint name: Go `name.Expression()` has no case for it, so it does
-        // not come to its assert of a computed name.
-        crate::go_panic!("Unhandled case in Node.Expression: Kind{:?}", name.kind());
+    // The name of `{ 1n: class {} }` has no expression. Go's accessor stops.
+    if name.kind() == SyntaxKind::BigIntLiteral {
+        go_panic("Unhandled case in Node.Expression: KindBigIntLiteral".to_string());
     }
     let expression = name.expression();
     if is_property_name_literal(expression) && !is_identifier(expression) {
         let assigned_name = factory.new_string_literal_from_node(expression);
         return (assigned_name, name);
     }
+
+    go_assert!(
+        is_computed_property_name(name),
+        "Expected computed property name"
+    );
 
     let assigned_name = factory.new_generated_name_for_node(name);
     emit_context.add_variable_declaration(assigned_name);

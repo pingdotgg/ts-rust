@@ -645,9 +645,7 @@ fn alias_marking_target(node: Node) -> Option<Node> {
 pub(super) fn get_meaning_of_entity_name_reference(entity_name: Node) -> SymbolFlags {
     let parent = entity_name.parent();
     if parent.is_nil() {
-        // A name that the node builder made has no parent. Go loads
-        // `entityName.Parent.Kind` (offset 0): addr=0x0 (emitsupport.go:138).
-        // The tracer recovers from it and writes no display text.
+        // Go stops: the copy of a node has no parent.
         crate::core::go_nil_dereference_at(0x0);
     }
     // get symbol of the first identifier of the entityName

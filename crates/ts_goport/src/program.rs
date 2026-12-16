@@ -1186,14 +1186,12 @@ fn give_private_name_class_ids(files: &[Node]) {
 
 /// Go program.go:450: the "bindSourceFile" event of one file, when tracing.
 fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Bind,
-            "bindSourceFile",
-            vec![("path", source_file_info(file).path().into())],
-            true,
-        )
-    })
+    crate::tracing::push(
+        crate::tracing::Phase::Bind,
+        "bindSourceFile",
+        &[("path", source_file_info(file).path())],
+        true,
+    )
 }
 
 /// Number of bind threads for `files` files to bind:
@@ -1560,7 +1558,7 @@ impl BindThreads {
         }
         if let Some(payload) = panic {
             drop(bound);
-            resume_job_panic(payload);
+            resume_work_group_panic(payload);
         }
         for file in bound {
             file.install();
@@ -2541,8 +2539,10 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
-    /// The Go panic of `make_worker_checker`.
-    static WORKER_START_PANIC: RefCell<Option<Box<crate::core::GoPanic>>> = const { RefCell::new(None) };
+    /// The panic of `Checker::new` on a worker thread. Each job that needs the
+    /// checker ends with it.
+    static NEW_CHECKER_PANIC: std::cell::OnceCell<go_frontend::PanicCopy> =
+        const { std::cell::OnceCell::new() };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2717,7 +2717,14 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    make_worker_checker(index);
+                    let new = std::panic::AssertUnwindSafe(|| Box::new(Checker::new(index)));
+                    match std::panic::catch_unwind(new) {
+                        Ok(checker) => WORKER_CHECKER.set(Some(checker)),
+                        Err(payload) => {
+                            let panic = go_frontend::PanicCopy::of(&*payload);
+                            NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic)));
+                        }
+                    }
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
                         job();
@@ -2745,28 +2752,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-    }
-}
-
-/// Makes the checker of this worker thread. Go makes the checkers in a work
-/// group (checkerpool.go:370) and reads the global types there, so a program
-/// without the library can panic in it, and the panic ends the process. Here
-/// each job that asks for the checker gets it (`with_checker_at`), so it goes
-/// to the loading thread.
-#[cfg(not(target_family = "wasm"))]
-fn make_worker_checker(index: usize) {
-    let make = || Box::new(Checker::new(index));
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if single_threaded() {
-            make()
-        } else {
-            crate::core::go_work_group_task(make)
-        }
-    }));
-    match made.map_err(|payload| payload.downcast::<crate::core::GoPanic>()) {
-        Ok(checker) => WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker)),
-        Err(Ok(panic)) => WORKER_START_PANIC.with(|slot| *slot.borrow_mut() = Some(panic)),
-        Err(Err(payload)) => std::panic::resume_unwind(payload),
     }
 }
 
@@ -2866,20 +2851,10 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
-/// each value drops at once.
+/// there is nothing to wait for.
 #[cfg(target_family = "wasm")]
-pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize {
-    let id = prog().id;
-    POOLS.with(|pools| {
-        let pools = pools.borrow();
-        let Some(pool) = pools.get(&id) else {
-            return 0;
-        };
-        for _ in &pool.checkers {
-            drop(signal());
-        }
-        pool.checkers.len()
-    })
+pub fn send_checker_barrier<T: Send + 'static>(_signal: impl Fn() -> T) -> usize {
+    0
 }
 
 /// Runs `f` with the checker pool of the current program, made first when
@@ -2938,6 +2913,16 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
+    let program = enter_worker(index);
+    let result = f();
+    leave_worker(program, index);
+    JobReceiver(result)
+}
+
+/// Makes checker `index` the worker checker of this thread. Returns the id
+/// of its program.
+#[cfg(target_family = "wasm")]
+fn enter_worker(index: usize) -> u32 {
     assert!(
         worker_index().is_none(),
         "checker job sent from a checker job"
@@ -2949,49 +2934,50 @@ fn send_thread_job<R: Send + 'static>(
     let checker = slot.into_checker(index);
     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
     WORKER_INDEX.with(|slot| slot.set(Some(index)));
-    let result = f();
+    id
+}
+
+/// Gives the worker checker of this thread back to the pool of `program`.
+#[cfg(target_family = "wasm")]
+fn leave_worker(program: u32, index: usize) {
     WORKER_INDEX.with(|slot| slot.set(None));
     let checker = WORKER_CHECKER
         .with(|slot| slot.borrow_mut().take())
         .expect("worker checker");
     POOLS.with(|pools| {
-        if let Some(pool) = pools.borrow_mut().get_mut(&id) {
+        if let Some(pool) = pools.borrow_mut().get_mut(&program) {
             pool.checkers[index] = InlineChecker::Made(checker);
         }
     });
-    JobReceiver(result)
 }
 
-/// Waits for a job result. A panic in the job continues on this thread
-/// (`resume_job_panic`).
+/// Waits for a job result. A panic in the job continues on this thread. The
+/// callers are the loops of an incremental program, which Go runs on work
+/// groups too (incremental/programtosnapshot.go:99,
+/// affectedfileshandler.go:365).
 fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
-    job_result(receiver).unwrap_or_else(|payload| resume_job_panic(payload))
-}
-
-/// Continues the panic of a checker job on this thread. Go runs the work of
-/// each of these jobs on `core.NewWorkGroup(p.SingleThreaded())`
-/// (checkerpool.go:453 and :480, program.go:709, incremental/
-/// programtosnapshot.go:99, affectedfileshandler.go:365), so on a parallel
-/// group a Go panic gets ` [recovered, repanicked]`.
-#[cold]
-#[inline(never)]
-fn resume_job_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
-    let resume = || std::panic::resume_unwind(payload);
-    if single_threaded() {
-        resume()
-    } else {
-        crate::core::go_work_group_task(resume)
-    }
+    job_result(receiver).unwrap_or_else(|payload| resume_work_group_panic(payload))
 }
 
 /// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end.
+/// panic, in job order, continues on this thread after all jobs end. The
+/// jobs are the tasks of one Go work group.
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| resume_job_panic(payload)))
+        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
         .collect()
+}
+
+/// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
+/// on the thread that waits for the group.
+#[cold]
+fn resume_work_group_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
+    if single_threaded() {
+        std::panic::resume_unwind(payload)
+    }
+    crate::core::go_work_group_task(|| std::panic::resume_unwind(payload))
 }
 
 /// True once the checker pool of the current program exists.
@@ -3089,17 +3075,16 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
     );
     WORKER_CHECKER.with(|slot| match slot.borrow_mut().as_deref_mut() {
         Some(checker) => f(checker),
-        None => no_worker_checker(),
+        None => resume_new_checker_panic(),
     })
 }
 
-/// The panic that ended the start of this worker's checker
-/// (`make_worker_checker`).
+/// Continues the panic of this thread's `Checker::new` in a job. Go makes the
+/// checkers on a work group (compiler/checkerpool.go:370).
 #[cold]
-#[inline(never)]
-fn no_worker_checker() -> ! {
-    let panic = WORKER_START_PANIC.with(|slot| slot.borrow().clone());
-    std::panic::resume_unwind(panic.expect("worker checker"))
+fn resume_new_checker_panic() -> ! {
+    let panic = NEW_CHECKER_PANIC.with(|slot| slot.get().map(go_frontend::PanicCopy::copy));
+    resume_work_group_panic(panic.expect("worker checker").into_payload())
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
@@ -3159,8 +3144,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            let done = crate::core::go_work_group_task(|| pass.wait());
-            return done.unwrap_or_else(|| {
+            return pass.wait().unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });
@@ -5130,7 +5114,7 @@ mod tests {
                 bind.private_name_classes
                     .iter()
                     .map(|class| {
-                        let id = crate::ast::get_symbol_id(class.symbol());
+                        let id = crate::ast::symbol_number(class.symbol());
                         let name = class.name();
                         let name = if name.is_nil() { "" } else { name.text() };
                         (name.to_string(), id)

@@ -232,7 +232,7 @@ impl Checker {
             } else {
                 node
             };
-            crate::go_assert!(node.kind() != SyntaxKind::NamespaceExport);
+            debug_assert!(node.kind() != SyntaxKind::NamespaceExport);
             if is_export_specifier(node) {
                 // PORT: Go mutates the diagnostic returned by `c.error` after it
                 // was added. `Diagnostic` is owned here, so this builds it,
@@ -345,7 +345,7 @@ impl Checker {
                     | SyntaxKind::ImportSpecifier
                     | SyntaxKind::ImportEqualsDeclaration => {
                         if self.compiler_options.verbatim_module_syntax.is_true() {
-                            crate::go_assert!(
+                            debug_assert!(
                                 node.name().is_some(),
                                 "An ImportClause with a symbol should have a name"
                             );
@@ -1269,7 +1269,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node);
             if self.reference_kinds(symbol).is_empty() {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);
-                crate::go_assert!(
+                debug_assert!(
                     is_part_of_parameter_declaration(wrapping_declaration),
                     "Only parameter declaration should be checked here"
                 );

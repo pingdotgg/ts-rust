@@ -1638,7 +1638,7 @@ impl Printer {
 
     // Go: printer/printer.go:1109 emitTabStop
     pub(crate) fn emit_tab_stop(&mut self, node: Node, snippet_element: &SnippetElement) {
-        crate::go_assert!(
+        debug_assert!(
             node.kind() == SyntaxKind::EmptyStatement,
             "Snippet tab stops can only be emitted on empty statements"
         );
@@ -1652,7 +1652,7 @@ impl Printer {
 
     // Go: printer/printer.go:1118 emitIdentifierText
     pub(crate) fn emit_identifier_text(&mut self, node: Node) {
-        crate::go_assert!({
+        debug_assert!({
             let f = get_source_file_of_node(node);
             f.is_nil()
                 || self

@@ -550,7 +550,7 @@ impl Checker {
         let object_flags = t.object_flags();
 
         if object_flags.intersects(ObjectFlags::REFERENCE) {
-            crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
+            debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
             // When expanding, expand type references to their structural form
             if self.should_expand_type(b, t, false /*isAlias*/) {
                 ctx.borrow_mut().depth += 1;
@@ -676,7 +676,7 @@ impl Checker {
             }
         }
         if object_flags.intersects(ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED) {
-            crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
+            debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
             // The type is an object literal type.
             return self.create_anonymous_type_node(b, t);
         }

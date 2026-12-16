@@ -1649,7 +1649,7 @@ impl Checker {
                 f.new_type_operator_node(SyntaxKind::ReadonlyKeyword, array_type)
             }
         } else {
-            crate::go_assert!(target.object_flags().intersects(ObjectFlags::TUPLE));
+            debug_assert!(target.object_flags().intersects(ObjectFlags::TUPLE));
             let element_infos = target.as_tuple_type().element_infos();
             let readonly = target.is_readonly();
             for (i, arg) in type_arguments.iter_mut().enumerate() {

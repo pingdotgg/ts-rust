@@ -47,7 +47,7 @@ pub fn assert_never(detail: &str, message: Option<&str>) -> ! {
     fail(&format!("{} {detail}", message.unwrap_or("Illegal value:")))
 }
 
-/// The panic of a Go `switch node.Kind` that has no case for `kind`, with the
+/// The Go panic of a `switch node.Kind` that has no case for `kind`, with the
 /// text `what: kind`. Go reads the kind of a nil node (`Unknown` here) first
 /// and fails there.
 #[cold]

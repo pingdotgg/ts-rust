@@ -1353,7 +1353,7 @@ impl Checker {
                         && self.is_context_sensitive(attribute_decl)
                     {
                         let inference_context = self.get_inference_context(attributes);
-                        crate::go_assert!(inference_context.is_some());
+                        debug_assert!(inference_context.is_some());
                         // In CheckMode.Inferential we should always have an inference context
                         let inference_node = attribute_decl.initializer().expression();
                         self.add_intra_expression_inference_site(
@@ -1363,7 +1363,7 @@ impl Checker {
                         );
                     }
                 } else {
-                    crate::go_assert!(attribute_decl.kind() == SyntaxKind::JsxSpreadAttribute);
+                    debug_assert!(attribute_decl.kind() == SyntaxKind::JsxSpreadAttribute);
                     if attributes_table.len() != 0 {
                         let attrs_type = create_jsx_attributes_type(
                             self,

@@ -346,7 +346,7 @@ impl Checker {
         late_symbols: SymbolTable,
         decl: Node,
     ) -> SymbolId {
-        crate::go_assert!(
+        debug_assert!(
             decl.symbol().is_some(),
             "The member is expected to have a symbol."
         );
@@ -468,7 +468,7 @@ impl Checker {
         member: Node,
         symbol_flags: SymbolFlags,
     ) {
-        crate::go_assert!(
+        debug_assert!(
             symbol.check_flags().intersects(CheckFlags::LATE),
             "Expected a late-bound symbol."
         );
@@ -1493,7 +1493,7 @@ impl Checker {
                     let this_parameter = self.get_accessor_this_parameter(fn_);
                     if this_parameter.is_some() && declaration == this_parameter {
                         // Use the type from the *getter*
-                        crate::go_assert!(this_parameter.type_().is_nil());
+                        debug_assert!(this_parameter.type_().is_nil());
                         return self.get_type_of_symbol(getter_signature.this_parameter());
                     }
                     return self.get_return_type_of_signature(getter_signature);

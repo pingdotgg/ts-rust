@@ -737,7 +737,7 @@ pub fn go_private_name(symbol: SymbolId) -> Option<String> {
         .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
         .map(|&declaration| get_containing_class(declaration))
         .find(|&class| class.is_some() && key_of_class(class) == Some(key))?;
-    let id = get_symbol_id(class.symbol());
+    let id = symbol_number(class.symbol());
     Some(format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{id}@{description}"))
 }
 

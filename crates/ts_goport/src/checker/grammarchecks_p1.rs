@@ -127,7 +127,7 @@ impl Checker {
                 reg_exp_scanner.re_scan_slash_token(true) == SyntaxKind::RegularExpressionLiteral;
             reg_exp_scanner.set_text("");
             reg_exp_scanner.set_on_error(None);
-            crate::go_assert!(token_is_regular_expression_literal);
+            debug_assert!(token_is_regular_expression_literal);
 
             // Replay of the Go `SetOnError` callback. `last_error` is Go
             // `lastError`: its position, its length, and the stored diagnostic

@@ -472,7 +472,7 @@ impl Diagnostic {
 // PORT: `core::Diagnostic.message` is `&'static Message`, so the nil message
 // is this empty one. Its key is "" and its code 0; the diagnostic keeps its
 // own code and category.
-pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::Message::NIL;
+pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::NIL;
 
 /// True for the Go nil message: `NIL_MESSAGE`, or the message of an
 /// unknown key (`unknown_key_message`).
@@ -1725,11 +1725,13 @@ mod tests {
     fn unhandled_type_node_panic_names_the_go_kind() {
         let f = NodeFactory::new();
         let name = f.new_identifier("x");
+        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| get_type_node_precedence(name)))
+            .expect_err("no panic");
         assert_eq!(
-            crate::core::go_panic_text(|| {
-                let _ = get_type_node_precedence(name);
-            }),
-            "unhandled TypeNode: KindIdentifier"
+            payload
+                .downcast_ref::<crate::core::GoPanic>()
+                .map(|panic| panic.message.as_str()),
+            Some("unhandled TypeNode: KindIdentifier")
         );
     }
 }

@@ -37,7 +37,6 @@ macro_rules! unported {
 }
 
 /// The panic payload of `go_panic`.
-#[derive(Clone)]
 pub struct GoPanic {
     /// The Go panic value as the Go runtime prints it (port form). It is
     /// also the Go `%v` of the value that `recover()` returns.

@@ -147,7 +147,7 @@ impl Checker {
         chain: &[SymbolId],
         index: i32,
     ) -> NodeList {
-        crate::go_assert!(!chain.is_empty() && 0 <= index && (index as usize) < chain.len());
+        debug_assert!(!chain.is_empty() && 0 <= index && (index as usize) < chain.len());
         let symbol = chain[index as usize];
         // Go keys the list by `ast.GetSymbolId(symbol)`, which gives the
         // symbol its global id (`get_symbol_id`).
@@ -225,7 +225,7 @@ impl Checker {
                 yield_module_symbol,
             );
             chain = res;
-            crate::go_assert!(!chain.is_empty());
+            debug_assert!(!chain.is_empty());
         } else {
             chain.push(symbol);
         }
@@ -516,7 +516,7 @@ impl Checker {
                 false, /*forAutoImports*/
             )
         };
-        crate::go_assert!(!module_specifiers_result.specifiers.is_empty());
+        debug_assert!(!module_specifiers_result.specifiers.is_empty());
         let mut result = ModuleSpecifierResult {
             specifier: module_specifiers_result.specifiers[0].clone(),
             import_attributes_type: TypeId::NIL,
@@ -887,7 +887,7 @@ impl Checker {
 
     // Go: checker/nodebuilderimpl.go:1544 createMappedTypeNodeFromType
     pub fn create_mapped_type_node_from_type(&mut self, b: &Nb, t: TypeId) -> Node {
-        crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
+        debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
         let e = nb_e(b);
         let declaration = t.as_mapped_type().declaration();
         let mut readonly_token = Node::NIL;

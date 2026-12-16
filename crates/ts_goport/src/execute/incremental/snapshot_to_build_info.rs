@@ -21,6 +21,14 @@ fn non_empty<T>(items: Vec<T>) -> Option<Vec<T>> {
     if items.is_empty() { None } else { Some(items) }
 }
 
+/// The paths in the order of Go `slices.Sort`: by the bytes of the paths
+/// (see `compare_go_bytes`).
+fn sorted<'p>(paths: &mut dyn Iterator<Item = &'p Path>) -> Vec<Path> {
+    let mut paths: Vec<Path> = paths.cloned().collect();
+    stable_sort_by(&mut paths, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
+    paths
+}
+
 // Go: incremental/snapshottobuildinfo.go:17 snapshotToBuildInfo
 // PORT: Go `program.ContentMapperProject()` is the Go frontend program's
 // (none when no program is loaded).
@@ -176,40 +184,18 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:156 toBuildInfoDiagnosticsFromFileNameDiagnostics
     fn to_build_info_diagnostics_from_file_name_diagnostics(
         &mut self,
-        diagnostics: &[BuildInfoDiagnosticWithFileName],
+        diagnostics: &[BuildInfoDiagnostic],
     ) -> Vec<BuildInfoDiagnostic> {
+        let mut diagnostics = diagnostics.to_vec();
+        BuildInfoDiagnostic::for_each_mut(&mut diagnostics, &mut |d| {
+            let path = std::mem::take(&mut d.file_path);
+            d.file = if path.is_empty() {
+                BuildInfoFileId::default()
+            } else {
+                self.to_file_id(&path)
+            };
+        });
         diagnostics
-            .iter()
-            .map(|d| {
-                let mut file = BuildInfoFileId::default();
-                if !d.file.is_empty() {
-                    file = self.to_file_id(&d.file);
-                }
-                BuildInfoDiagnostic {
-                    file,
-                    no_file: d.no_file,
-                    pos: d.pos,
-                    end: d.end,
-                    code: d.code,
-                    category: d.category,
-                    source: d.source.clone(),
-                    message_text: d.message_text.clone(),
-                    message_key: d.message_key.clone(),
-                    message_args: d.message_args.clone(),
-                    // Go `core.Map` keeps nil and empty apart.
-                    message_chain: d.message_chain.as_deref().map(|chain| {
-                        self.to_build_info_diagnostics_from_file_name_diagnostics(chain)
-                    }),
-                    related_information: d.related_information.as_deref().map(|info| {
-                        self.to_build_info_diagnostics_from_file_name_diagnostics(info)
-                    }),
-                    reports_unnecessary: d.reports_unnecessary,
-                    reports_deprecated: d.reports_deprecated,
-                    skipped_on_no_emit: d.skipped_on_no_emit,
-                    repopulate_info: to_build_info_repopulate_info(d.repopulate_info.as_deref()),
-                }
-            })
-            .collect()
     }
 
     // Go: incremental/snapshottobuildinfo.go:183 toBuildInfoDiagnosticsFromDiagnostics
@@ -221,43 +207,22 @@ impl ToBuildInfo<'_> {
         diagnostics
             .iter()
             .map(|d| {
-                let mut file = BuildInfoFileId::default();
-                let mut no_file = false;
+                let mut b = BuildInfoDiagnostic::new(d);
                 if d.file().is_nil() {
-                    no_file = true;
+                    b.no_file = true;
                 } else if source_file_info(d.file()).path() != file_path {
-                    file = self.to_file_id(source_file_info(d.file()).path());
+                    b.file = self.to_file_id(source_file_info(d.file()).path());
                 }
-                // PORT: Go byte offsets (see `go_text_range`).
-                let (pos, end) = go_text_range(d.file(), d.loc());
-                BuildInfoDiagnostic {
-                    file,
-                    no_file,
-                    pos,
-                    end,
-                    code: d.code(),
-                    category: d.category().0,
-                    source: d.source().to_string(),
-                    message_text: d.message_text().to_string(),
-                    message_key: d.message_key().to_string(),
-                    message_args: non_empty(d.message_args().to_vec()),
-                    message_chain: non_empty(
-                        self.to_build_info_diagnostics_from_diagnostics(
-                            file_path,
-                            d.message_chain(),
-                        ),
-                    ),
-                    related_information: non_empty(
-                        self.to_build_info_diagnostics_from_diagnostics(
-                            file_path,
-                            d.related_information(),
-                        ),
-                    ),
-                    reports_unnecessary: d.reports_unnecessary(),
-                    reports_deprecated: d.reports_deprecated(),
-                    skipped_on_no_emit: d.skipped_on_no_emit(),
-                    repopulate_info: to_build_info_repopulate_info(d.repopulate_info().as_deref()),
-                }
+                let chain = d.message_chain();
+                b.message_chain =
+                    non_empty(self.to_build_info_diagnostics_from_diagnostics(file_path, chain));
+                let related = d.related_information();
+                b.related_information =
+                    non_empty(self.to_build_info_diagnostics_from_diagnostics(file_path, related));
+                b.reports_unnecessary = d.reports_unnecessary();
+                b.reports_deprecated = d.reports_deprecated();
+                b.skipped_on_no_emit = d.skipped_on_no_emit();
+                b
             })
             .collect()
     }
@@ -268,22 +233,20 @@ impl ToBuildInfo<'_> {
         file_path: &Path,
         diags: &DiagnosticsOrBuildInfoDiagnosticsWithFileName,
     ) -> Option<BuildInfoDiagnosticsOfFile> {
-        if let Some(diagnostics) = diags.diagnostics.as_ref().filter(|d| !d.is_empty()) {
-            return Some(BuildInfoDiagnosticsOfFile {
-                file_id: self.to_file_id(file_path),
-                diagnostics: self
-                    .to_build_info_diagnostics_from_diagnostics(file_path, diagnostics),
-            });
+        let from_checker = diags.diagnostics.as_deref().unwrap_or_default();
+        if from_checker.is_empty() && diags.build_info_diagnostics.is_empty() {
+            return None;
         }
-        if !diags.build_info_diagnostics.is_empty() {
-            return Some(BuildInfoDiagnosticsOfFile {
-                file_id: self.to_file_id(file_path),
-                diagnostics: self.to_build_info_diagnostics_from_file_name_diagnostics(
+        Some(BuildInfoDiagnosticsOfFile {
+            file_id: self.to_file_id(file_path),
+            diagnostics: if from_checker.is_empty() {
+                self.to_build_info_diagnostics_from_file_name_diagnostics(
                     &diags.build_info_diagnostics,
-                ),
-            });
-        }
-        None
+                )
+            } else {
+                self.to_build_info_diagnostics_from_diagnostics(file_path, from_checker)
+            },
+        })
     }
 
     // Go: incremental/snapshottobuildinfo.go:241 collectRootFiles
@@ -318,116 +281,63 @@ impl ToBuildInfo<'_> {
                 .file_infos
                 .get(&file_path)
                 .expect("file info of a program file");
-            // PERF: the check below computes the relative path of the file
-            // again. When `to_file_id` makes the id here, it stores that
-            // path or the lib name, which the check accepts, so only an id
-            // made before is checked (none today: program paths are unique
-            // and this is the first `to_file_id` caller). effect: about 650
-            // files.
-            let made_before = self.file_name_to_file_id.contains_key(&file_path);
+            // PORT: Go panics here when the name of `file_id` is not the
+            // relative path of the file or its lib name. This is the first
+            // caller of `to_file_id`, and a program has each path once, so
+            // `to_file_id` made the id now, with one of these names.
             let file_id = self.to_file_id(&file_path);
             //  tryAddRoot(key, fileId);
-            if made_before {
-                let stored_name = self.build_info.file_names.as_ref().expect("fileNames")
-                    [(file_id.0 - 1) as usize]
-                    .clone();
-                if stored_name != self.relative_to_build_info(&file_path) {
-                    let lib_file = get_default_lib_file(&file_path);
-                    if lib_file
-                        .is_none_or(|lib_file| lib_file.replaced || stored_name != lib_file.name)
-                    {
-                        crate::go_panic!(
-                            "File name at index {} does not match expected relative path or libName: {} != {}",
-                            file_id.0 - 1,
-                            stored_name,
-                            self.relative_to_build_info(&file_path)
-                        );
-                    }
-                }
-            }
             if snapshot.options.composite.is_true()
                 && !is_json_source_file(file)
                 && source_file_may_be_emitted(file, false)
             {
-                match snapshot.emit_signatures.get(&file_path) {
-                    None => {
-                        self.build_info
-                            .emit_signatures
-                            .get_or_insert_with(Vec::new)
-                            .push(BuildInfoEmitSignature {
-                                file_id,
-                                ..Default::default()
-                            });
+                let mut signature = BuildInfoEmitSignature {
+                    file_id,
+                    ..Default::default()
+                };
+                let mut differs = true;
+                if let Some(emitted) = snapshot.emit_signatures.get(&file_path) {
+                    let other_text = emitted.signature != info.signature;
+                    differs = other_text || emitted.with_different_options;
+                    signature.differs_only_in_dts_map = !other_text;
+                    signature.differs_in_options = other_text && emitted.with_different_options;
+                    if other_text {
+                        signature.signature.clone_from(&emitted.signature);
                     }
-                    Some(emit_signature) if emit_signature.signature != info.signature => {
-                        let mut incremental_emit_signature = BuildInfoEmitSignature {
-                            file_id,
-                            ..Default::default()
-                        };
-                        if !emit_signature.signature.is_empty() {
-                            incremental_emit_signature.signature = emit_signature.signature.clone();
-                        } else {
-                            let first = &emit_signature
-                                .signature_with_different_options
-                                .as_ref()
-                                .expect("signatureWithDifferentOptions")[0];
-                            if *first == info.signature {
-                                incremental_emit_signature.differs_only_in_dts_map = true;
-                            } else {
-                                incremental_emit_signature.signature = first.clone();
-                                incremental_emit_signature.differs_in_options = true;
-                            }
-                        }
-                        self.build_info
-                            .emit_signatures
-                            .get_or_insert_with(Vec::new)
-                            .push(incremental_emit_signature);
-                    }
-                    Some(_) => {}
+                }
+                if differs {
+                    self.build_info
+                        .emit_signatures
+                        .get_or_insert_with(Vec::new)
+                        .push(signature);
                 }
             }
-            file_infos.push(new_build_info_file_info(info));
+            file_infos.push(BuildInfoFileInfo::new(info));
         }
         self.build_info.file_infos = Some(file_infos);
     }
 
     // Go: incremental/snapshottobuildinfo.go:291 setRootOfIncrementalProgram
     fn set_root_of_incremental_program(&mut self) {
-        let mut keys: Vec<(Node, BuildInfoFileId)> = Vec::with_capacity(self.roots.len());
-        let files: Vec<Node> = self.roots.keys().copied().collect();
-        for file in files {
-            let id = self.to_file_id(source_file_info(file).path());
-            keys.push((file, id));
-        }
+        let mut keys: Vec<(BuildInfoFileId, Path)> = std::mem::take(&mut self.roots)
+            .into_iter()
+            .map(|(file, root)| (self.to_file_id(source_file_info(file).path()), root))
+            .collect();
         // Go: incremental/snapshottobuildinfo.go:261 slices.SortFunc(keys, ...) by file id
-        crate::gostd::slices::sort_func(&mut keys, |a, b| a.1.cmp(&b.1) as i32);
-        for (file, _) in keys {
-            let root_path = self.roots[&file].clone();
+        // PORT: each file has its own id, so the kind of sort does not count.
+        stable_sort_by(&mut keys, |a, b| a.0.cmp(&b.0));
+        for (resolved, root_path) in keys {
             let root = self.to_file_id(&root_path);
-            let resolved = self.to_file_id(source_file_info(file).path());
-            match &mut self.build_info.root {
-                None => {
-                    // First fileId as is
-                    self.build_info.root = Some(vec![BuildInfoRoot {
-                        start: resolved,
-                        ..Default::default()
-                    }]);
-                }
-                Some(roots) => {
-                    let last = roots.last_mut().expect("a root");
-                    if last.end.0 == resolved.0 - 1 {
-                        // If its [..., last = [start, end = fileId - 1]], update last to [start, fileId]
-                        last.end = resolved;
-                    } else if last.end.0 == 0 && last.start.0 == resolved.0 - 1 {
-                        // If its [..., last = start = fileId - 1 ], update last to [start, fileId]
-                        last.end = resolved;
-                    } else {
-                        roots.push(BuildInfoRoot {
-                            start: resolved,
-                            ..Default::default()
-                        });
-                    }
-                }
+            let roots = self.build_info.root.get_or_insert_with(Vec::new);
+            match roots.last_mut() {
+                // If its [..., last = [start, end = fileId - 1]], or
+                // [..., last = start = fileId - 1 ], update last to [start, fileId]
+                Some(last) if last.start.0.max(last.end.0) == resolved.0 - 1 => last.end = resolved,
+                // First fileId as is
+                _ => roots.push(BuildInfoRoot {
+                    start: resolved,
+                    ..Default::default()
+                }),
             }
             if root != resolved {
                 self.build_info
@@ -464,29 +374,26 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:336 setReferencedMap
     fn set_referenced_map(&mut self) {
         let snapshot = self.snapshot;
-        let mut keys = snapshot.referenced_map.get_paths_with_references();
-        // PORT: Go sorts by the bytes of the paths (see `compare_go_bytes`).
-        stable_sort_by(&mut keys, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
-        let entries: Vec<BuildInfoReferenceMapEntry> = keys
-            .iter()
-            .map(|file_path| {
-                let references = snapshot
-                    .referenced_map
-                    .get_references(file_path)
-                    .expect("references of a key");
-                BuildInfoReferenceMapEntry {
-                    file_id: self.to_file_id(file_path),
-                    file_id_list_id: self.to_file_id_list_id(references),
-                }
-            })
-            .collect();
+        let entries: Vec<BuildInfoReferenceMapEntry> =
+            sorted(&mut snapshot.referenced_map.get_paths_with_references())
+                .iter()
+                .map(|file_path| {
+                    let references = snapshot
+                        .referenced_map
+                        .get_references(file_path)
+                        .expect("references of a key");
+                    BuildInfoReferenceMapEntry {
+                        file_id: self.to_file_id(file_path),
+                        file_id_list_id: self.to_file_id_list_id(references),
+                    }
+                })
+                .collect();
         self.build_info.referenced_map = non_empty(entries);
     }
 
     // Go: incremental/snapshottobuildinfo.go:348 setChangeFileSet
     fn set_change_file_set(&mut self) {
-        let mut files: Vec<Path> = self.snapshot.changed_files_set.iter().cloned().collect();
-        stable_sort_by(&mut files, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
+        let files = sorted(&mut self.snapshot.changed_files_set.iter());
         let ids: Vec<BuildInfoFileId> = files.iter().map(|file| self.to_file_id(file)).collect();
         self.build_info.change_file_set = non_empty(ids);
     }
@@ -496,32 +403,23 @@ impl ToBuildInfo<'_> {
         let snapshot = self.snapshot;
         for file in source_files() {
             let file_path = source_file_info(file).path().clone();
+            let mut entry = BuildInfoSemanticDiagnostic::default();
             match snapshot.semantic_diagnostics_per_file.get(&file_path) {
-                None => {
-                    if !snapshot.changed_files_set.contains(&file_path) {
-                        let file_id = self.to_file_id(&file_path);
-                        self.build_info
-                            .semantic_diagnostics_per_file
-                            .get_or_insert_with(Vec::new)
-                            .push(BuildInfoSemanticDiagnostic {
-                                file_id,
-                                ..Default::default()
-                            });
-                    }
+                None if !snapshot.changed_files_set.contains(&file_path) => {
+                    entry.file_id = self.to_file_id(&file_path);
                 }
+                None => continue,
                 Some(value) => {
-                    let diagnostics = self.to_build_info_diagnostics_of_file(&file_path, value);
-                    if diagnostics.is_some() {
-                        self.build_info
-                            .semantic_diagnostics_per_file
-                            .get_or_insert_with(Vec::new)
-                            .push(BuildInfoSemanticDiagnostic {
-                                diagnostics,
-                                ..Default::default()
-                            });
+                    entry.diagnostics = self.to_build_info_diagnostics_of_file(&file_path, value);
+                    if entry.diagnostics.is_none() {
+                        continue;
                     }
                 }
             }
+            self.build_info
+                .semantic_diagnostics_per_file
+                .get_or_insert_with(Vec::new)
+                .push(entry);
         }
     }
 
@@ -530,8 +428,7 @@ impl ToBuildInfo<'_> {
     // both empty. It marshals as `null` (`BuildInfoDiagnosticsOfFilePtr`).
     fn set_emit_diagnostics(&mut self) {
         let snapshot = self.snapshot;
-        let mut files: Vec<Path> = snapshot.emit_diagnostics_per_file.keys().cloned().collect();
-        stable_sort_by(&mut files, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
+        let files = sorted(&mut snapshot.emit_diagnostics_per_file.keys());
         let mut entries = Vec::with_capacity(files.len());
         for file_path in &files {
             let value = &snapshot.emit_diagnostics_per_file[file_path];
@@ -545,12 +442,7 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:383 setAffectedFilesPendingEmit
     fn set_affected_files_pending_emit(&mut self) {
         let snapshot = self.snapshot;
-        let mut files: Vec<Path> = snapshot
-            .affected_files_pending_emit
-            .keys()
-            .cloned()
-            .collect();
-        stable_sort_by(&mut files, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
+        let files = sorted(&mut snapshot.affected_files_pending_emit.keys());
         let full_emit_kind = get_file_emit_kind(snapshot.options);
         for file_path in &files {
             let file = get_source_file_by_path(file_path);
@@ -592,38 +484,17 @@ impl ToBuildInfo<'_> {
 
     // Go: incremental/snapshottobuildinfo.go:408 setPackageJsons
     fn set_package_jsons(&mut self) {
-        let snapshot = self.snapshot;
-        if let Some(package_jsons) = &snapshot.package_jsons
-            && !package_jsons.is_empty()
-        {
-            let package_jsons = package_jsons
-                .iter()
-                .map(|package_json| self.relative_to_build_info(package_json))
-                .collect();
-            self.build_info.package_jsons = Some(package_jsons);
-        }
-        if let Some(missing_package_jsons) = &snapshot.missing_package_jsons
-            && !missing_package_jsons.is_empty()
-        {
-            let missing_package_jsons = missing_package_jsons
-                .iter()
-                .map(|package_json| self.relative_to_build_info(package_json))
-                .collect();
-            self.build_info.missing_package_jsons = Some(missing_package_jsons);
-        }
+        let relative = |package_jsons: &Option<Vec<String>>| {
+            let paths = items(package_jsons).iter();
+            non_empty(
+                paths
+                    .map(|path| self.relative_to_build_info(path))
+                    .collect(),
+            )
+        };
+        let package_jsons = relative(&self.snapshot.package_jsons);
+        let missing_package_jsons = relative(&self.snapshot.missing_package_jsons);
+        self.build_info.package_jsons = package_jsons;
+        self.build_info.missing_package_jsons = missing_package_jsons;
     }
-}
-
-// Go: incremental/snapshottobuildinfo.go:213 toBuildInfoRepopulateInfo
-#[must_use]
-pub fn to_build_info_repopulate_info(
-    info: Option<&RepopulateDiagnosticInfo>,
-) -> Option<BuildInfoRepopulateInfo> {
-    let info = info?;
-    Some(BuildInfoRepopulateInfo {
-        kind: info.kind,
-        module_reference: info.module_reference.clone(),
-        mode: info.mode,
-        package_name: info.package_name.clone(),
-    })
 }
