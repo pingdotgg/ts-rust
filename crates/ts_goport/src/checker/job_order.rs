@@ -293,15 +293,14 @@ impl Checker {
         noted.extend(imports.filter(|import| import.is_some()));
     }
 
-    /// An import can have given `t` another value than this job.
+    /// An import can have given `t` another value than this job. So this one is
+    /// only for this job. Both are of an order of Go.
     pub fn import_decides(&self, t: TypeId) {
-        if self.import_with(t).is_nil() {
-            return;
-        }
-        if self.shared_rules.alone {
-            self.note_imports_of(&[t]);
-        } else {
-            self.first_decides();
+        if self.import_with(t).is_some() {
+            if self.shared_rules.alone {
+                self.note_imports_of(&[t]);
+            }
+            self.never_final();
         }
     }
 

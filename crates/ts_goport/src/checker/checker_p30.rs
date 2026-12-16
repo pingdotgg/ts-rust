@@ -1050,8 +1050,7 @@ impl Checker {
         if self.shared_rules.depth {
             self.note_constraint(t, constraint, depth, is_for_job);
             if depth >= CUT {
-                // Another chain in an import can have made it.
-                self.never_final();
+                self.import_decides(t);
             }
         }
         let Some(frame) = frame else {
