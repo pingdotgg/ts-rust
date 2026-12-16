@@ -544,7 +544,7 @@ impl Orchestrator {
             // `BuildHost::drop_kept_parses_whose_module_indicator_options_change`).
             let before = self.dirty_configs();
             // Generate new tasks
-            self.generate_graph_reusing_old_tasks();
+            self.generate_graph_reusing_old_tasks(ctx);
             let changed = self.configs_with_new_module_indicator_inputs(before);
             if !changed.is_empty() {
                 self.host
@@ -552,12 +552,21 @@ impl Orchestrator {
             }
         }
 
+        if ctx.err().is_some() {
+            self.wm().borrow().unlock();
+            return;
+        }
+
         // PORT: not in Go (see `BuildHost::prefetch`). Go parses the files
         // of each build on goroutines. A cycle with a config change or an
         // overflow can parse many files again, so its builds parse ahead.
         self.host.prefetch.set(needs_config_update);
-        self.build_or_clean();
+        self.build_or_clean(ctx);
         self.host.prefetch.set(false);
+        if ctx.err().is_some() {
+            self.wm().borrow().unlock();
+            return;
+        }
         self.update_watch();
         let desired_dirs = self.compute_desired_watches();
         let reconciled = self.wm().borrow().reconcile_watches(&desired_dirs);

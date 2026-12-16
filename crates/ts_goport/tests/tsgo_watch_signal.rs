@@ -1,19 +1,18 @@
 //! How `tsgo -b -w` ends on SIGINT and SIGTERM, and how `-w` and `-b -w`
-//! end on a signal during a rebuild cycle, as Go's tsgo ends them. Go's
-//! watch loop (execute/watchmanager/watchmanager.go:382 `RunLoop`) selects
-//! on `ctx.Done()` and the cycle channel:
+//! end on a signal during a rebuild cycle, as Go's tsc ends them (ts#64085,
+//! cmd/tsc/main.go `runWithSignals`): the signal cancels the context of the
+//! run, and the process ends by the signal.
 //!
-//! - A signal while the loop waits ends the run at once with exit code 0.
+//! - A signal while the watch loop waits ends the run at once.
 //!   `tsgo_stdio_end.rs` has the `-w` case.
-//! - A signal during a cycle ends the run after that cycle. When a change
-//!   came during the cycle, both cases are ready, and Go picks one at
-//!   random: it can run one more cycle first. The tests accept both orders
-//!   and use only loose time limits.
+//! - A signal during a cycle ends the cycle at its next step. It writes no
+//!   file and no watch line. A change that came during the cycle can start
+//!   one more cycle (the loop selects on both), but that one ends at once.
 //!
 //! A cycle that the test holds open reads `src/a.ts` from a FIFO: the read
 //! waits until the test writes the text. `TS_WATCH_DEBUG=1` makes tsgo
 //! print each watch event, so the test knows when a change has reached the
-//! watch loop.
+//! watch loop. `TSGO_TEST_BIN` runs the tests on another tsgo, such as Go's.
 #![cfg(target_os = "linux")]
 
 use std::io::{Read, Write};
@@ -42,9 +41,6 @@ const NEW_TEXT: &[u8] = b"export const a: number = 2;\n";
 /// The line that each build of a watch run ends with.
 const WATCHING: &str = "Watching for file changes";
 
-/// The line that each rebuild cycle starts with.
-const CYCLE: &str = "File change detected";
-
 #[test]
 fn build_watch_ends_soon_after_sigint_or_sigterm() {
     for signal in [Signal::INT, Signal::TERM] {
@@ -61,17 +57,15 @@ fn build_watch_ends_soon_after_sigint_or_sigterm() {
             "{signal:?}: tsgo -b -w took {:?} to end",
             exited - start
         );
-        assert_eq!(status.code(), Some(0), "{signal:?}: {status:?}");
+        assert_eq!(status.signal(), Some(signal.as_raw()), "{status:?}");
         assert_eq!(tsgo.stderr(), "", "{signal:?}");
     }
 }
 
 /// A signal comes while a cycle reads `src/a.ts`, and a change of
-/// `src/b.ts` reaches the watch loop before the cycle ends. The run ends
-/// with exit code 0 after that cycle, or after one more (Go's random
-/// select), and each cycle ends with its watch line.
+/// `src/b.ts` reaches the watch loop before the cycle ends.
 #[test]
-fn watch_ends_after_the_cycle_that_a_signal_interrupts() {
+fn a_signal_ends_the_cycle_of_a_watch() {
     let modes: [(&[&str], Signal); 2] = [
         (&["-w", "-p", "tsconfig.json"], Signal::INT),
         (&["-b", "-w"], Signal::TERM),
@@ -91,27 +85,15 @@ fn watch_ends_after_the_cycle_that_a_signal_interrupts() {
         tsgo.wait_stdout_after(at_read, "b.ts");
         fifo.feed(reader, &what);
 
-        // Go can run one more cycle: it reads `src/a.ts` again if the
-        // cycle needs it.
-        let end = Instant::now() + LIMIT;
-        let status = loop {
-            if let Some((status, _)) = tsgo.wait_exit(Duration::from_millis(2)) {
-                break status;
-            }
-            assert!(Instant::now() < end, "{what}: tsgo did not end");
-            if let Some(reader) = fifo.reader() {
-                fifo.feed(reader, &what);
-            }
-        };
-        assert_eq!(status.code(), Some(0), "{what}: {status:?}");
+        let (status, _) = tsgo
+            .wait_exit(LIMIT)
+            .unwrap_or_else(|| panic!("{what}: tsgo did not end"));
+        assert_eq!(status.signal(), Some(signal.as_raw()), "{what}: {status:?}");
         assert_eq!(tsgo.stderr(), "", "{what}");
-        // The held cycle and each later one end with the watch line.
         let after = tsgo.stdout_from(at_read);
-        let last = after.rfind(CYCLE).map_or(0, |at| at + CYCLE.len());
-        assert!(
-            after[last..].contains(WATCHING),
-            "{what}: a cycle did not end: {after:?}"
-        );
+        assert!(!after.contains(WATCHING), "{what}: {after:?}");
+        let output = std::fs::read_to_string(dir.proj.join("out/a.js")).unwrap();
+        assert!(output.contains("a = 1"), "{what}: {output:?}");
     }
 }
 
@@ -263,7 +245,9 @@ struct Tsgo {
 
 impl Tsgo {
     fn start(args: &[&str], dir: &Path) -> Tsgo {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+        let bin =
+            std::env::var_os("TSGO_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_tsgo").into());
+        let mut child = Command::new(bin)
             .args(args)
             .current_dir(dir)
             .env("TS_WATCH_DEBUG", "1")

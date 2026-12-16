@@ -247,6 +247,9 @@ impl<'a> EmitFilesHandler<'a> {
     fn queue_affected_files(&mut self, options: &EmitOptions) -> Vec<QueuedEmit> {
         // Get all affected files
         collect_all_affected_files(self.program);
+        if self.program.is_cancelled() {
+            return Vec::new();
+        }
 
         let pending: Vec<(Path, FileEmitKind)> = self
             .program
@@ -334,8 +337,8 @@ impl<'a> EmitFilesHandler<'a> {
         write_file: Option<&WriteFile>,
     ) -> bool {
         // Go: emitfileshandler.go:124 `h.program.program.SingleThreaded()`.
-        let single_threaded = self.program.program().single_threaded();
-        let Some(failures) = flush_writes(writes, order, write_file, single_threaded) else {
+        let program = self.program.program();
+        let Some(failures) = flush_writes(writes, order, write_file, program) else {
             return false;
         };
         *self.shared.lock().expect("emit files lock") = EmitFilesShared::default();
@@ -350,6 +353,9 @@ impl<'a> EmitFilesHandler<'a> {
         queued: Vec<QueuedEmit>,
         results: Vec<EmitResult>,
     ) -> Vec<EmitResult> {
+        if self.program.is_cancelled() {
+            return Vec::new();
+        }
         debug_assert_eq!(results.len(), queued.len(), "one result per queued file");
         for ((path, emit_kind, pending_kind, _), result) in queued.into_iter().zip(results) {
             self.update_has_emit_diagnostics(Some(&result));
@@ -411,7 +417,7 @@ impl<'a> EmitFilesHandler<'a> {
         self.update_snapshot()
     }
 
-    // Go: incremental/emitfileshandler.go:196 getEmitOptions
+    // Go: incremental/emitfileshandler.go:196 getEmitOptions (ts#64712)
     // PORT: the callback runs on the checker thread of the emitted file. It
     // gets copies of the file infos and old emit signatures of the files that
     // the emit can write (Go reads them from the snapshot, which does not
@@ -476,10 +482,10 @@ impl<'a> EmitFilesHandler<'a> {
         let write_file: WriteFile = Arc::new(
             move |file_name: &str, text: &str, data: &mut WriteFileData| {
                 let mut differs_only_in_map = false;
-                // PORT: not in Go. True when the signature below read
-                // `data.diagnostics` (see `flush_writes`).
-                let mut signature_read_diagnostics = false;
-                if is_declaration_file_name(file_name) && can_use_incremental_state {
+                // The signature reads `data.diagnostics` (see `flush_writes`).
+                let computes_signature =
+                    is_declaration_file_name(file_name) && can_use_incremental_state;
+                if computes_signature {
                     let mut emit_signature = String::new();
                     // #4699: the file of `data.SourceFile`.
                     let path = path_of(data.source_file);
@@ -491,27 +497,23 @@ impl<'a> EmitFilesHandler<'a> {
                         .file_info
                         .as_ref()
                         .expect("file info of the emitted file");
-                    if info.signature == info.version {
-                        signature_read_diagnostics = true;
-                        let signature = compute_signature_with_diagnostics(
-                            data.source_file,
-                            text,
-                            data,
-                            context.hash_with_text,
-                        );
-                        // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
-                        if data.diagnostics.is_empty() {
-                            emit_signature = signature.clone();
-                        }
-                        if signature != info.version {
-                            // Update it
-                            context
-                                .shared
-                                .lock()
-                                .expect("emit files lock")
-                                .signatures
-                                .insert(path.clone(), signature);
-                        }
+                    let signature = compute_signature_with_diagnostics(
+                        data.source_file,
+                        text,
+                        data,
+                        context.hash_with_text,
+                    );
+                    // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
+                    if data.diagnostics.is_empty() {
+                        emit_signature = signature.clone();
+                    }
+                    if signature != info.signature {
+                        context
+                            .shared
+                            .lock()
+                            .expect("emit files lock")
+                            .signatures
+                            .insert(path.clone(), signature);
                     }
 
                     // Store d.ts emit hash so later can be compared to check if d.ts has changed.
@@ -536,7 +538,7 @@ impl<'a> EmitFilesHandler<'a> {
                     text,
                     data,
                     differs_only_in_map,
-                    signature_read_diagnostics,
+                    computes_signature,
                 )
             },
         );
@@ -838,9 +840,9 @@ const MAX_FLUSH_THREADS: usize = 8;
 /// map, then the JS, then the declaration map, then the declaration; a
 /// failed write does not stop the others. Here the files' outputs go in
 /// that order, the files in `order`, on up to `MAX_FLUSH_THREADS` threads
-/// (1 under `flush_writes_on_this_thread`). `single_threaded` is the
-/// emitting program's `--singleThreaded`. Returns what it did not write
-/// when a write failed (`FlushFailures`), else `None`.
+/// (1 under `flush_writes_on_this_thread`). `program` is the program that
+/// emits: no write starts when its run is cancelled (ts#64085). Returns what
+/// it did not write when a write failed (`FlushFailures`), else `None`.
 ///
 /// After a failed write of a file, Go's d.ts callback has the TS5033 in
 /// `data.Diagnostics`. When the callback computes the signature from them
@@ -852,7 +854,7 @@ fn flush_writes(
     mut writes: Vec<BufferedWrite>,
     order: &[Path],
     write_file: Option<&WriteFile>,
-    single_threaded: bool,
+    program: &GoProgram,
 ) -> Option<FlushFailures> {
     let order: FxHashMap<&Path, usize> = order
         .iter()
@@ -868,9 +870,9 @@ fn flush_writes(
     };
     crate::gostd::slices::stable_sort_by(&mut writes, |a, b| key(a).cmp(&key(b)));
     if let Some(calls) = CLIENT_WRITES.get()
-        && !single_threaded
+        && !program.single_threaded()
     {
-        return flush_client_writes(writes, calls, write_file);
+        return flush_client_writes(writes, calls, write_file, program);
     }
     let files: Vec<&mut [BufferedWrite]> =
         writes.chunk_by_mut(|a, b| a.source == b.source).collect();
@@ -892,6 +894,9 @@ fn flush_writes(
             };
             let mut failed = false;
             for write in file {
+                if program.is_cancelled() {
+                    return;
+                }
                 let result = if failed && write.signature_read_diagnostics {
                     None
                 } else {
@@ -977,6 +982,7 @@ fn flush_client_writes(
     writes: Vec<BufferedWrite>,
     calls: ClientWrites,
     write_file: Option<&WriteFile>,
+    program: &GoProgram,
 ) -> Option<FlushFailures> {
     // (declaration, the output's place among its file's outputs of that
     // kind, the file), and the write.
@@ -999,6 +1005,7 @@ fn flush_client_writes(
     crate::gostd::slices::stable_sort_by(&mut rounds, |a, b| a.0.cmp(&b.0));
     let mut flush = ClientFlush {
         // The files whose d.ts signature reads `data.diagnostics`.
+        program,
         reads_diagnostics: rounds
             .iter()
             .filter(|(_, write)| write.signature_read_diagnostics)
@@ -1031,6 +1038,7 @@ fn flush_client_writes(
 
 /// The state of `flush_client_writes`.
 struct ClientFlush<'a> {
+    program: &'a GoProgram,
     reads_diagnostics: FxHashSet<usize>,
     write_file: Option<&'a WriteFile>,
     /// The files with a failed output.
@@ -1042,8 +1050,11 @@ struct ClientFlush<'a> {
 
 impl ClientFlush<'_> {
     /// Makes the write of an output of `file` and records a failure (`fail`).
-    /// True when this failure dooms the file.
+    /// True when this failure dooms the file. A cancelled run writes nothing.
     fn write(&mut self, file: usize, mut write: BufferedWrite) -> bool {
+        if self.program.is_cancelled() {
+            return false;
+        }
         let result = if self.failed.contains(&file) && write.signature_read_diagnostics {
             None
         } else {
@@ -1334,6 +1345,9 @@ pub fn emit_files(program: &Program, options: EmitOptions, is_for_dts_errors: bo
         let emit_options = emit_handler.get_emit_options(options);
         let result = emit(emit_options);
         emit_handler.update_has_emit_diagnostics(Some(&result));
+        if program.is_cancelled() {
+            return cancelled_emit();
+        }
         emit_handler.update_snapshot();
         return result;
     }
@@ -1356,6 +1370,22 @@ pub(crate) struct StartedEmit {
     /// The writes of the emit, with `buffer_early_emit_writes`.
     buffer: Option<WriteBuffer>,
     threads: Threads,
+}
+
+impl StartedEmit {
+    /// Waits for the emit of a cancelled run and drops what it made.
+    pub(crate) fn end(self) {
+        drop(self.batch.wait());
+    }
+}
+
+/// The result of an emit of a cancelled run. Go returns nil. Nobody reads it:
+/// each caller tests the context first.
+pub(crate) fn cancelled_emit() -> EmitResult {
+    EmitResult {
+        emit_skipped: true,
+        ..EmitResult::default()
+    }
 }
 
 /// PORT: not in Go (perf). The first half of `emit_files(program, options,

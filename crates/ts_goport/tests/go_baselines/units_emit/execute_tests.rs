@@ -224,8 +224,9 @@ impl BuildOrderTestCase {
                 testing: None,
             })
         };
+        let ctx = context::background();
         let mut orchestrator = build("--dry");
-        orchestrator.generate_graph(None);
+        orchestrator.generate_graph(&ctx, None);
         let build_order: Vec<String> = orchestrator
             .order()
             .iter()
@@ -275,7 +276,7 @@ impl BuildOrderTestCase {
             }
         }
 
-        orchestrator.generate_graph_reusing_old_tasks();
+        orchestrator.generate_graph_reusing_old_tasks(&ctx);
         let build_order2: Vec<String> = orchestrator
             .order()
             .iter()
@@ -289,7 +290,7 @@ impl BuildOrderTestCase {
         }
 
         let mut orchestrator = build("--watch");
-        orchestrator.generate_graph(None);
+        orchestrator.generate_graph(&ctx, None);
         let build_order3: Vec<String> = orchestrator
             .order()
             .iter()

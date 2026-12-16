@@ -1,11 +1,14 @@
 //! Port of execute/incremental/affectedfileshandler.go.
 //!
-//! PORT: Go runs `getFilesAffectedBy` and `handleDtsMayChangeOfAffectedFile`
-//! on work groups, with `SyncMap`s and mutexes for the shared state. Here
-//! they run one after another on the loading thread, in the order Go queues
-//! them, so the handler state is plain fields. Go `dtsMayChange` maps are
-//! shared by reference between the list and the queued call; here the call
-//! for an affected file uses the last map of the list.
+//! PORT: Go runs the steps of the changed files and of the files that import
+//! them, and `handleDtsMayChangeOfAffectedFile`, on work groups (ts#64659),
+//! with `SyncMap`s and mutexes for the shared state. Here the steps run one
+//! after another on the loading thread, so the handler state is plain fields.
+//! Only the d.ts emits of the signatures, which take the time, run on the
+//! checker threads: one emit for all files whose step is ready
+//! (`update_shape_signatures`). Go `dtsMayChange` maps are shared by reference
+//! between the list and the queued call; here the call for an affected file
+//! uses the last map of the list.
 //!
 //! PORT: not in Go (t3inc1, t3inc3). In a `noEmit` program with more than
 //! `DTS_WALK_FILE_LIMIT` files, a changed file with a new d.ts signature
@@ -21,7 +24,7 @@
 //! is checked again, where Go checks only that file; when that file or a
 //! file of its closure affects the global scope, every file is checked again
 //! (when the changed file affects it, every file also computes its d.ts
-//! signature, Go's global path, about 2x a cold run on T3 Code apps/web).
+//! signature, Go's global path).
 //! When an emitting build without declarations came in between, that run
 //! also makes the files that import it pending (`affectedFilesPendingEmit`;
 //! Go: only that file), and the next emitting build writes them again, with
@@ -37,6 +40,7 @@ use super::snapshot::*;
 use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, emit};
 use crate::frontend::prelude::*;
+use crate::gostd::context::{Context, background};
 use crate::program::source_file_may_be_emitted;
 use goport_cell::once::OnceLock;
 use std::cell::OnceCell;
@@ -63,7 +67,8 @@ fn dts_walk_fallback_enabled() -> bool {
 pub type DtsMayChange = FxIndexMap<Path, FileEmitKind>;
 
 // Go: incremental/affectedfileshandler.go:24 updatedSignature
-// PORT: Go `mu` guards the parallel computation; there is none here.
+// PORT: Go `mu` guards an entry whose signature a thread computes. Here an
+// entry comes when its signature is known.
 #[derive(Clone, Debug, Default)]
 pub struct UpdatedSignature {
     pub signature: String,
@@ -71,13 +76,23 @@ pub struct UpdatedSignature {
 }
 
 // Go: incremental/affectedfileshandler.go:30 affectedFilesHandler
-// PORT: Go `ctx` is dropped (the port has no cancellation).
 pub struct AffectedFilesHandler<'a> {
+    ctx: Context,
     program: &'a Program,
     /// The snapshot of `program`. It changes when the handler is done
     /// (`SnapshotUpdate::update_snapshot`).
     snapshot: &'a Snapshot,
     has_all_files_excluding_default_library_file: bool,
+    /// Go `result` of `collectAllAffectedFiles`.
+    affected_files: FxIndexSet<Node>,
+    /// Go's first work group: the changed files (true), and the files that
+    /// import an affected file (false).
+    queue: Vec<(Node, bool)>,
+    /// PORT: one step after another, the last queued first, as Go's work group
+    /// of one thread (core/workgroup.go:78). The order of the d.ts emits then
+    /// is one of Go's. With a trace too, where each `computeDtsSignature` of Go
+    /// is an event of its own.
+    one_at_a_time: bool,
     update: SnapshotUpdate,
     cleaned_diagnostics_of_lib_files: bool,
     seen_file_and_references: FxHashMap<Path, bool>,
@@ -104,11 +119,20 @@ type ReferencedByCallback<'c, 'a> =
 
 impl<'a> AffectedFilesHandler<'a> {
     #[must_use]
-    fn new(program: &'a Program, snapshot: &'a Snapshot) -> Self {
+    fn new(
+        ctx: Context,
+        program: &'a Program,
+        snapshot: &'a Snapshot,
+        one_at_a_time: bool,
+    ) -> Self {
         AffectedFilesHandler {
+            ctx,
             program,
             snapshot,
             has_all_files_excluding_default_library_file: false,
+            affected_files: FxIndexSet::default(),
+            queue: Vec::new(),
+            one_at_a_time,
             update: SnapshotUpdate::default(),
             cleaned_diagnostics_of_lib_files: false,
             seen_file_and_references: FxHashMap::default(),
@@ -168,140 +192,193 @@ impl<'a> AffectedFilesHandler<'a> {
     }
 
     // Go: incremental/affectedfileshandler.go:69 computeDtsSignature
-    // PORT: emit runs `WriteFile` on the file's checker thread, so the
-    // signature comes back through a shared cell.
-    // PORT: this print comes before the check, on the checker that checks the
-    // file later. What it leaves there decides which errors the check finds. A
-    // job of a store leaves nothing, so the program has no store from here on.
-    fn compute_dts_signature(&self, file: Node) -> String {
+    // PORT: Go emits one file (`core.SingleElementSlice(file)`), and many
+    // threads do so at a time. Here one emit takes all `files`. Emit runs
+    // `WriteFile` on the checker threads, so the signatures come back through
+    // a shared map. A file with no d.ts has none.
+    // PORT: these prints come before the check, on the checkers that check the
+    // files later. What they leave there decides which errors the check finds.
+    // A job of a store leaves nothing, so the program has no store from here on.
+    fn compute_dts_signatures(&self, files: Vec<Node>) -> FxHashMap<Path, String> {
+        if files.is_empty() {
+            return FxHashMap::default();
+        }
         crate::program::leave_store();
         let done = self.program.begin_nested_emit();
-        let signature = Arc::new(Mutex::new(String::new()));
+        let signatures = Arc::new(Mutex::new(FxHashMap::default()));
         let hash_with_text = self.snapshot.hash_with_text;
-        let result_cell = Arc::clone(&signature);
+        let result = Arc::clone(&signatures);
         let write_file: WriteFile = Arc::new(
             move |file_name: &str, text: &str, data: &mut WriteFileData| {
                 if !is_declaration_file_name(file_name) {
                     panic!("File extension for signature expected to be dts, got : {file_name}");
                 }
-                *result_cell.lock().expect("signature lock") =
+                let file = data.source_file;
+                let signature =
                     compute_signature_with_diagnostics(file, text, data, hash_with_text);
+                let mut result = result.lock().expect("signature lock");
+                result.insert(path_of(file), signature);
                 Ok(())
             },
         );
         emit(EmitOptions {
-            // #4699: Go `core.SingleElementSlice(file)`; `file` is not nil.
-            target_source_files: Some(vec![file]),
+            target_source_files: Some(files),
             // #4849: renamed from Go `EmitOnlyForcedDts`.
             emit_only: EmitOnly::BuilderSignature,
             write_file: Some(write_file),
             ..EmitOptions::default()
         });
-        let result = signature.lock().expect("signature lock").clone();
         // Go: defer done()
         done();
-        result
+        std::mem::take(&mut *signatures.lock().expect("signature lock"))
     }
 
-    // Go: incremental/affectedfileshandler.go:87 updateShapeSignature (ts#64026)
+    // Go: incremental/affectedfileshandler.go:89 updateShapeSignature (ts#64026, ts#64659)
     fn update_shape_signature(&mut self, file: Node, use_file_version_as_signature: bool) -> bool {
         let path = path_of(file);
-        // If we have cached the result for this file, that means hence forth we should assume file shape is uptodate
-        let signatures = &mut self.update.updated_signatures;
-        if signatures.contains_key(&path) {
-            return false;
+        if use_file_version_as_signature {
+            self.set_signature(&path, String::new());
+        } else {
+            self.update_shape_signatures(vec![file]);
         }
-        signatures.insert(path.clone(), UpdatedSignature::default());
-
-        let info = self.file_info(&path);
-        let mut update = UpdatedSignature::default();
-        // JSON files have no declaration output from which to compute a shape
-        // signature, so use the file version to conservatively invalidate dependents.
-        if !source_file_info(file).is_declaration_file
-            && !is_json_source_file(file)
-            && !use_file_version_as_signature
-        {
-            update.signature = self.compute_dts_signature(file);
-        }
-        // Default is to use file version as signature
-        if update.signature.is_empty() {
-            update.signature.clone_from(&info.version);
-            update.kind = SignatureUpdateKind::UsedVersion;
-        }
-        let changed = update.signature != info.signature;
-        self.update.updated_signatures.insert(path, update);
-        changed
+        self.is_changed_signature(&path)
     }
 
-    // Go: incremental/affectedfileshandler.go:114 getFilesAffectedBy
-    fn get_files_affected_by(&mut self, path: &Path) -> Vec<Node> {
-        let file = get_source_file_by_path(path);
-        if file.is_nil() {
-            return Vec::new();
+    /// `updateShapeSignature` with the d.ts of each of `files` that has no
+    /// signature yet.
+    fn update_shape_signatures(&mut self, mut files: Vec<Node>) {
+        files.retain(|&file| !self.update.updated_signatures.contains_key(&path_of(file)));
+        // JSON files have no declaration output from which to compute a shape
+        // signature, so use the file version to conservatively invalidate dependents.
+        let has_dts =
+            |file: Node| !source_file_info(file).is_declaration_file && !is_json_source_file(file);
+        let emitted = files.iter().copied().filter(|&file| has_dts(file));
+        let mut signatures = self.compute_dts_signatures(emitted.collect());
+        for file in files {
+            let path = path_of(file);
+            let signature = signatures.remove(&path).unwrap_or_default();
+            self.set_signature(&path, signature);
+        }
+    }
+
+    /// Keeps the new signature of a file that has none yet. The default is the
+    /// file version.
+    fn set_signature(&mut self, path: &Path, signature: String) {
+        if self.update.updated_signatures.contains_key(path) {
+            return;
+        }
+        let mut update = UpdatedSignature {
+            signature,
+            ..UpdatedSignature::default()
+        };
+        if update.signature.is_empty() {
+            update.signature.clone_from(&self.file_info(path).version);
+            update.kind = SignatureUpdateKind::UsedVersion;
+        }
+        self.update.updated_signatures.insert(path.clone(), update);
+    }
+
+    /// Runs the queued steps, and the steps that they queue. The files of
+    /// `affected_files` are then the affected files.
+    fn run_queue(&mut self) {
+        while !self.queue.is_empty() && self.ctx.err().is_none() {
+            let first = if self.one_at_a_time {
+                self.queue.len() - 1
+            } else {
+                0
+            };
+            let steps = self.queue.split_off(first);
+            let mut files = Vec::with_capacity(steps.len());
+            for &(file, is_changed_file) in &steps {
+                // PORT: not in Go (t3inc1). Go computes the d.ts signature.
+                if is_changed_file && self.uses_version_for_changed_file(file) {
+                    self.set_signature(&path_of(file), String::new());
+                } else {
+                    files.push(file);
+                }
+            }
+            self.update_shape_signatures(files);
+            for (file, is_changed_file) in steps {
+                if is_changed_file {
+                    self.collect_files_affected_by(file);
+                } else if self.is_changed_signature(&path_of(file)) {
+                    self.collect_referencing_files(file);
+                }
+            }
+        }
+    }
+
+    // Go: incremental/affectedfileshandler.go:117 collectFilesAffectedBy (ts#64659)
+    // PORT: the signature of `file` is up to date (`run_queue`).
+    fn collect_files_affected_by(&mut self, file: Node) {
+        let path = path_of(file);
+        if !self.is_changed_signature(&path) {
+            self.affected_files.insert(file);
+            return;
         }
 
-        // PORT: not in Go (t3inc1). Go computes the d.ts signature of `file`.
-        let use_version = self.uses_version_for_changed_file(file);
-        if !self.update_shape_signature(file, use_version) {
-            return vec![file];
-        }
-
-        if self.file_info(&path_of(file)).affects_global_scope {
+        if self.affects_global_scope(&path) {
             self.has_all_files_excluding_default_library_file = true;
-            let all_files = self
-                .snapshot
-                .get_all_files_excluding_default_library_file(file);
-            return all_files.to_vec();
+            let snapshot = self.snapshot;
+            let all_files = snapshot.get_all_files_excluding_default_library_file(file);
+            self.affected_files.extend(all_files.iter().copied());
+            return;
         }
 
+        self.affected_files.insert(file);
         if self.snapshot.options.isolated_modules.is_true() {
-            return vec![file];
+            return;
         }
 
         // PORT: not in Go (t3inc1, t3inc3). Every file that imports `file`
         // is affected, and its version is its signature (no d.ts emit), when
-        // that keeps Go's pending emit (`walk_skip_keeps_pending_emit`).
+        // that keeps Go's pending emit (`walk_skip_keeps_pending_emit`). A
+        // changed file gets its signature in its own step.
         if self.skips_dts_walk() {
             let closure = self.for_each_file_referenced_by(file, &mut |_, current_file, _| {
                 (current_file.is_some(), false)
             });
-            if use_version || self.walk_skip_keeps_pending_emit(file, &closure) {
-                let files = program_files(closure);
-                for &current_file in &files {
-                    self.update_shape_signature(current_file, true);
+            if self.walk_skip_keeps_pending_emit(file, &closure) {
+                for (path, current_file) in closure {
+                    if current_file.is_nil() {
+                        continue;
+                    }
+                    self.affected_files.insert(current_file);
+                    if !self.snapshot.changed_files_set.contains(&path) {
+                        self.set_signature(&path, String::new());
+                    }
                 }
-                return files;
+                return;
             }
         }
 
-        // Now we need to if each file in the referencedBy list has a shape change as well.
-        // Because if so, its own referencedBy files need to be saved as well to make the
-        // emitting result consistent with files on disk.
-        let seen_file_names_map =
-            self.for_each_file_referenced_by(file, &mut |handler, current_file, _current_path| {
-                // If the current file is not nil and has a shape change, we need to queue it for processing
-                if current_file.is_some() && handler.update_shape_signature(current_file, false) {
-                    return (true, false);
-                }
-                (false, false)
-            });
-        // Return array of values that needs emit
-        program_files(seen_file_names_map)
+        self.collect_referencing_files(file);
     }
 
-    /// PORT: not in Go (t3inc1, perf). True when `getFilesAffectedBy` skips
+    // Go: incremental/affectedfileshandler.go:145 collectReferencingFiles (ts#64659)
+    fn collect_referencing_files(&mut self, file: Node) {
+        for path in self.referenced_by(&path_of(file)).iter() {
+            let current_file = get_source_file_by_path(path);
+            if current_file.is_some() && self.affected_files.insert(current_file) {
+                self.queue.push((current_file, false));
+            }
+        }
+    }
+
+    /// PORT: not in Go (t3inc1, perf). True when `collectFilesAffectedBy` skips
     /// the d.ts walk over the files that import a changed file with a new d.ts
     /// signature: the program has `noEmit`,
     /// `assumeChangesOnlyAffectDirectDependencies` is off, and the program has
     /// more than `DTS_WALK_FILE_LIMIT` source files that are not declaration
     /// or JSON files. The same for every changed file, so read once.
     ///
-    /// Go's walk computes a d.ts signature for each importer, one at a time,
-    /// and goes on to the importers of each file whose signature changed.
+    /// Go's walk computes a d.ts signature for each importer, and goes on to
+    /// the importers of each file whose signature changed.
     /// After a fresh build every stored signature is the file version, so the
     /// first walk goes through the whole closure. On T3 Code apps/server one
-    /// edit gave 675 serial d.ts emits, and the incremental run took 1.6x the
-    /// cold run (Go at the pin: 1.4x). A small closure can cost as much: in
+    /// edit gave 675 d.ts emits, and the incremental run took 1.6x the cold run
+    /// (Go: 1.4x) when they ran one at a time, as in Go before ts#64659. A
+    /// small closure can cost as much, and importers of importers wait: in
     /// T3 Code packages/contracts an edit of a file with 11 importers gave 11
     /// d.ts emits that took 1.0 s, against 0.35 s for the cold run, because
     /// printing the inferred Effect Schema types costs more than checking
@@ -345,7 +422,7 @@ impl<'a> AffectedFilesHandler<'a> {
         })
     }
 
-    /// PORT: not in Go (t3inc1, perf). True when `getFilesAffectedBy` gives
+    /// PORT: not in Go (t3inc1, perf). True when `collectFilesAffectedBy` gives
     /// the changed `file` its version as signature, with no d.ts emit:
     /// `skips_dts_walk` holds, `file` does not affect the global scope, its
     /// stored signature is not its version, at most `DTS_WALK_FILE_LIMIT`
@@ -353,7 +430,7 @@ impl<'a> AffectedFilesHandler<'a> {
     /// scope, and each of them is already pending the full emit kind. The
     /// version then counts as a new signature, so the closure of `file` is
     /// checked again and gets the full pending emit kind. When the d.ts of
-    /// `file` did not change, Go's `getFilesAffectedBy` returns only `file`,
+    /// `file` did not change, only `file` is affected in Go,
     /// and no other file gets a pending emit. So the closure must be pending
     /// that kind already (t3inc3), as after a fresh build, for the pending
     /// emit to stay Go's. A changed file of the closure is affected in Go
@@ -408,7 +485,7 @@ impl<'a> AffectedFilesHandler<'a> {
     /// emit kind (`getDtsMayChange`). Go gives that kind to the files that its
     /// walk visits: always the direct importers of `file` (its walk visits
     /// each one), and the changed files (each is affected by its own
-    /// `getFilesAffectedBy`). Each other file of the closure gets the d.ts
+    /// `collectFilesAffectedBy`). Each other file of the closure gets the d.ts
     /// kind of `handleDtsMayChangeOf` (none without declarations) from
     /// `handleDtsMayChangeOfFileAndReferences`, the same in Go and here. So
     /// only those other files can differ, in the bits of the full kind that
@@ -437,7 +514,7 @@ impl<'a> AffectedFilesHandler<'a> {
         info.is_some_and(|info| info.affects_global_scope)
     }
 
-    // Go: incremental/affectedfileshandler.go:152 forEachFileReferencedBy
+    // Go: incremental/affectedfileshandler.go:160 forEachFileReferencedBy
     fn for_each_file_referenced_by(
         &mut self,
         file: Node,
@@ -739,85 +816,58 @@ fn pending_emit_covers<'p>(
     true
 }
 
-/// PORT: not in Go. Moves the changed files that affect the global scope to
-/// the front, so that each has its own step before the walk of another changed
-/// file reaches it. Such a walk updates the signature of the file, and its own
-/// step then finds no change and does not affect every file: a file that uses
-/// its global const enum keeps the old value in its JS. With more threads, Go
-/// starts the steps of all changed files at the same time, so nearly every
-/// run has this order. With `--singleThreaded`, Go's order is random, and this
-/// is one of its orders. When every file is pending the full emit kind
-/// already, no JS can be lost, and the order stays: it can need fewer d.ts
-/// emits.
-fn global_files_first(snapshot: &Snapshot, changed_files: &mut Vec<Path>, emit_kind: FileEmitKind) {
-    let global = |path: &Path| {
-        let info = snapshot.file_infos.get(path);
-        info.is_some_and(|info| info.affects_global_scope)
-    };
-    if changed_files.len() < 2 || !changed_files.iter().any(global) {
-        return;
-    }
-    let files: Vec<(Path, Node)> = source_files()
-        .iter()
-        .map(|&file| (path_of(file), file))
-        .collect();
-    let mut files = files.iter().map(|(path, file)| (path, *file));
-    if !pending_emit_covers(snapshot, &mut files, emit_kind) {
-        let (first, rest): (Vec<Path>, Vec<Path>) =
-            std::mem::take(changed_files).into_iter().partition(global);
-        *changed_files = first;
-        changed_files.extend(rest);
-    }
-}
-
 /// PORT: not in Go. Does the walk over the files that the `changed` ones affect
-/// print a signature (`compute_dts_signature`)? The old program has the
+/// print a signature (`compute_dts_signatures`)? The old program has the
 /// importers, so this needs no checker, and it can be wrong.
 pub(super) fn prints_signatures(old_program: &Program, changed: &[Node]) -> bool {
     let snapshot = old_program.snapshot.borrow();
-    let mut handler = AffectedFilesHandler::new(old_program, &snapshot);
+    let mut handler = AffectedFilesHandler::new(background(), old_program, &snapshot, false);
     !changed.iter().all(|&file| handler.has_few_importers(file))
 }
 
-// Go: incremental/affectedfileshandler.go:359 collectAllAffectedFiles
+// Go: incremental/affectedfileshandler.go:370 collectAllAffectedFiles (ts#64659)
 pub fn collect_all_affected_files(program: &Program) {
     let snapshot = program.snapshot.borrow();
     if snapshot.changed_files_set.is_empty() {
         return;
     }
 
-    let mut handler = AffectedFilesHandler::new(program, &snapshot);
-    let mut result: FxIndexSet<Node> = FxIndexSet::default();
-    let mut changed_files: Vec<Path> = snapshot.changed_files_set.iter().cloned().collect();
-    // PORT: Go runs both loops on work groups. Each `computeDtsSignature` is a
-    // d.ts emit of one file (affectedfileshandler.go:69), and where its
-    // widenings come first sets the d.ts text, so the order counts. Single
-    // threaded, Go runs each queue last queued first (singleThreadedWorkGroup
-    // pop, core/workgroup.go:78), so the port runs both loops in reverse
-    // (dtsorder1: better-auth/00/incr step 2). Go calls `getDtsMayChange` in
-    // the `Range` before it queues, but the port calls it in the reversed
-    // loop, so new pending-emit entries come in reverse order. Go's order
-    // there comes from random map order, so the reverse is still one of Go's
-    // possible orders. The flag is the program's own, as Go's
+    // PORT: the flag is the program's own, as Go's
     // `program.program.SingleThreaded()`, not that of the current program.
     let single_threaded = program.program().single_threaded();
-    if single_threaded {
-        changed_files.reverse();
-    }
-    let emit_kind = get_file_emit_kind(snapshot.options);
-    global_files_first(&snapshot, &mut changed_files, emit_kind);
-    for file in &changed_files {
-        for affected_file in handler.get_files_affected_by(file) {
-            result.insert(affected_file);
-        }
+    let one_at_a_time = single_threaded || crate::tracing::get().is_some();
+    let ctx = program.program().run_context();
+    let mut handler = AffectedFilesHandler::new(ctx.clone(), program, &snapshot, one_at_a_time);
+    let changed_files = snapshot.changed_files_set.iter();
+    let changed_files = changed_files.map(get_source_file_by_path);
+    let changed_files = changed_files.filter(|file| file.is_some());
+    handler.queue = changed_files.map(|file| (file, true)).collect();
+    handler.run_queue();
+
+    if ctx.err().is_some() {
+        return;
     }
 
     // For all the affected files, get all the files that would need to change their dts or js files,
     // update their diagnostics
-    let mut result: Vec<Node> = result.into_iter().collect();
+    let mut result: Vec<Node> = std::mem::take(&mut handler.affected_files)
+        .into_iter()
+        .collect();
+    // PORT: one thread of Go runs its queue last queued first, and where the
+    // widenings of a d.ts emit come first sets the d.ts text
+    // (dtsorder1: better-auth/00/incr step 2). Go calls `getDtsMayChange` in
+    // the `Range` before it queues, but the port calls it in the reversed
+    // loop, so new pending-emit entries come in reverse order. Go's order
+    // there comes from random map order, so the reverse is still one of Go's
+    // possible orders.
     if single_threaded {
         result.reverse();
     }
+    // The steps below need the signature of every affected file then.
+    if handler.has_all_files_excluding_default_library_file && !one_at_a_time {
+        handler.update_shape_signatures(result.clone());
+    }
+    let emit_kind = get_file_emit_kind(snapshot.options);
     for file in result {
         // remove the cached semantic diagnostics and handle dts emit and js emit if needed
         handler.add_dts_may_change(path_of(file), emit_kind);
@@ -827,15 +877,194 @@ pub fn collect_all_affected_files(program: &Program) {
     // Update the snapshot with the new state
     let update = handler.update;
     drop(snapshot);
-    update.update_snapshot(program);
+    if ctx.err().is_none() {
+        update.update_snapshot(program);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::enter_program;
-    use crate::execute::incremental::program::new_program;
+    use crate::execute::incremental::incremental::new_build_info_reader;
+    use crate::execute::incremental::program::{new_program, read_build_info_program};
     use crate::program::{release_program, try_load_version};
+
+    /// A project of a Go test: a temp dir that stands for the map file system,
+    /// and the config of its `tsconfig.json`. Removed on drop.
+    struct TestProject(std::path::PathBuf);
+
+    impl TestProject {
+        fn new(name: &str, files: &[(&str, &str)]) -> TestProject {
+            let dir = std::env::temp_dir().join(format!("goport-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let project = TestProject(dir);
+            for (name, text) in files {
+                project.write(name, text);
+            }
+            project
+        }
+
+        /// The file name of the Go path `name`.
+        fn path(&self, name: &str) -> String {
+            format!("{}{name}", self.0.to_string_lossy().replace('\\', "/"))
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = self.path(name);
+            std::fs::create_dir_all(get_directory_path(&path)).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn append(&self, name: &str, text: &str) {
+            let old = std::fs::read_to_string(self.path(name)).unwrap();
+            self.write(name, &(old + text));
+        }
+
+        // Go: execute/incremental/affectedfileshandler_internal_test.go:18 buildTestProgram
+        /// Runs `f` with the program of the project, which reads the build info
+        /// of the last one.
+        fn with_program<R>(&self, f: impl FnOnce(&Program) -> R) -> R {
+            let version = try_load_version(&self.path("/tsconfig.json"), |_| {})
+                .unwrap_or_else(|e| panic!("cannot load the project: {e}"));
+            let result = {
+                let _scope = enter_program(Some(version));
+                let reader = new_build_info_reader(host());
+                let old = read_build_info_program(&command_line(), &*reader, &*host());
+                f(&new_program(old.as_ref(), None, false))
+            };
+            release_program(version);
+            result
+        }
+
+        // Go: execute/incremental/affectedfileshandler_internal_test.go:29 buildAndEmitTestProgram
+        fn build_and_emit(&self) {
+            self.with_program(|program| {
+                let diagnostics = program.get_semantic_diagnostics(Node::NIL);
+                assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
+                let result = program.emit(EmitOptions::default());
+                assert_eq!(result.diagnostics.len(), 0, "{:?}", result.diagnostics);
+            });
+        }
+    }
+
+    impl Drop for TestProject {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Runs `f` with a handler for `program`: Go `affectedFilesHandler{ctx, program}`.
+    fn with_handler<R>(program: &Program, f: impl FnOnce(&mut AffectedFilesHandler) -> R) -> R {
+        let ctx = crate::gostd::context::background();
+        let snapshot = program.snapshot.borrow();
+        f(&mut AffectedFilesHandler::new(
+            ctx, program, &snapshot, true,
+        ))
+    }
+
+    // Go: execute/incremental/affectedfileshandler_internal_test.go:36 TestNoEmitWithShadowedExpandoAssignment (ts#65760)
+    #[test]
+    fn test_no_emit_with_shadowed_expando_assignment() {
+        let project = TestProject::new(
+            "shadowed-expando",
+            &[
+                (
+                    "/tsconfig.json",
+                    r#"{"compilerOptions":{"strict":true,"noEmit":true,"incremental":true,"skipLibCheck":true}}"#,
+                ),
+                (
+                    "/a.ts",
+                    "export function f(m: any[]) { function r() {} for (const {r} of m) { r.uri = 1; } }",
+                ),
+            ],
+        );
+        project.build_and_emit();
+        project.append("/a.ts", "\n// edit\n");
+        project.build_and_emit();
+    }
+
+    // Go: execute/incremental/affectedfileshandler_internal_test.go:51 TestUpdateShapeSignatureCachedResult (ts#64659)
+    #[test]
+    fn test_update_shape_signature_cached_result() {
+        let project = TestProject::new(
+            "cached-signature",
+            &[
+                (
+                    "/tsconfig.json",
+                    r#"{"compilerOptions":{"strict":true,"noEmit":true,"incremental":true,"skipLibCheck":true}}"#,
+                ),
+                ("/a.ts", "export const a = 1;"),
+                (
+                    "/b.ts",
+                    r#"import { a } from "./a"; export const b = a; declare global { interface Window { fromB: string; } }"#,
+                ),
+                ("/c.ts", "export const c = window.fromB;"),
+                ("/d.ts", r#"import { b } from "./b"; export const d = 2;"#),
+            ],
+        );
+        project.build_and_emit();
+        // A rebuild replaces the version-based signatures of a, b and d with computed ones.
+        project.append("/a.ts", "\n// edit\n");
+        project.build_and_emit();
+
+        project.write("/a.ts", r#"export const a = "changed";"#);
+        project.append("/b.ts", "\n// edit\n");
+        project.with_program(|program| {
+            with_handler(program, |h| {
+                let file = |name: &str| get_source_file(&project.path(name));
+                let (b, c, d) = (file("/b.ts"), file("/c.ts"), file("/d.ts"));
+                assert!(h.update_shape_signature(b, false));
+                assert!(
+                    h.update_shape_signature(b, false),
+                    "cached result must still report the changed signature"
+                );
+                assert!(!h.update_shape_signature(d, false));
+                assert!(!h.update_shape_signature(d, false));
+
+                h.queue.push((b, true));
+                h.run_queue();
+                assert!(
+                    h.has_all_files_excluding_default_library_file,
+                    "global-scope invalidation must not depend on which traversal computed the signature"
+                );
+                assert!(h.affected_files.contains(&c));
+            });
+        });
+    }
+
+    // Go: execute/incremental/affectedfileshandler_internal_test.go:93 TestCollectFilesAffectedByChangedDefaultLibrary (ts#64659)
+    #[test]
+    fn test_collect_files_affected_by_changed_default_library() {
+        let lib_path = "/node_modules/@typescript/lib-dom/index.d.ts";
+        let project = TestProject::new(
+            "changed-default-library",
+            &[
+                (
+                    "/tsconfig.json",
+                    r#"{"compilerOptions":{"strict":true,"noEmit":true,"incremental":true,"lib":["es5","dom"],"libReplacement":true}}"#,
+                ),
+                (lib_path, "interface DOMInterface { value: string; }"),
+                ("/a.ts", "export const a = 1;"),
+            ],
+        );
+        project.build_and_emit();
+
+        project.write(lib_path, "interface DOMInterface { value: number; }");
+        project.with_program(|program| {
+            with_handler(program, |h| {
+                let lib = get_source_file(&project.path(lib_path));
+                assert!(is_source_file_default_library(&path_of(lib)));
+
+                h.queue.push((lib, true));
+                h.run_queue();
+                assert!(h.has_all_files_excluding_default_library_file);
+                let a = get_source_file(&project.path("/a.ts"));
+                assert!(h.affected_files.contains(&a));
+                assert!(!h.affected_files.contains(&lib));
+            });
+        });
+    }
 
     // followups64 (R215 reviewer item a): `collect_all_affected_files` takes
     // the single-thread order from its own program, as Go's

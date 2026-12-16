@@ -24,7 +24,8 @@
 //! run also when the caller blocked them (`GO_UNBLOCKED`).
 //!
 //! The hold: a launcher holds each signal until its worker catches it,
-//! each on its own (`caught`).
+//! each on its own (`caught`). A Ctrl+C reaches the launcher and the worker,
+//! and the worker counts it once (`wait_signals`).
 #![cfg(target_os = "linux")]
 
 use std::io::{Read, Seek, Write};
@@ -387,15 +388,14 @@ fn a_tsgo_whose_caller_ignores_sighup() {
 
 /// A signal that a launcher gets before its worker has set its handlers
 /// waits until the worker catches it (bin/tsgo.rs `caught`), as Go sets its
-/// handlers before `main`: SIGTERM waits for `notify_context` (a plain
-/// compile goes on after it, as in Go), whose thread ends at it. The test
-/// stops the worker (SIGSTOP) as soon as it has started (its `arg0` is a
-/// worker's), sends SIGTERM to the launcher, checks that it did not reach
-/// the worker (`ShdPnd` in /proc), and lets the worker go on. The thread of
-/// `notify_context` must then end well before the wait's limit
-/// (`HOLD_LIMIT`, 2 s after the worker's start), so a hold that lasts until
-/// that limit fails the test. SIGQUIT to the launcher then
-/// ends the run with Go's text and exit 2. A worker that the test stopped
+/// handlers before `main`. The test stops the worker (SIGSTOP) as soon as it
+/// has started (its `arg0` is a worker's), sends SIGTERM to the launcher,
+/// checks that it did not reach the worker (`ShdPnd` in /proc), and lets the
+/// worker go on. SIGTERM must then reach it well before the wait's limit
+/// (`HOLD_LIMIT`, 2 s after the worker's start): it cancels the run, which
+/// waits in a write, so the SIGINT that follows is the second signal and ends
+/// the process at once. A SIGTERM that came before the handlers would have
+/// ended the worker by its default action. A worker that the test stopped
 /// too late (it catches SIGTERM) ends with its launcher and the run starts
 /// again, up to `ATTEMPTS` times; where no attempt is in time, the test
 /// says so and passes.
@@ -451,35 +451,32 @@ fn a_launcher_holds_a_signal_until_its_worker_catches_it() {
         assert_eq!(pending, 0, "sent on before the worker caught it");
         rustix::process::kill_process(worker_pid, Signal::CONT).unwrap();
         let resumed = Instant::now();
-        // The worker catches SIGTERM and has no `notify_context` thread, now
-        // and 50 ms later (it starts a moment after the handler).
-        let mut ended_once = false;
         loop {
             let status = std::fs::read_to_string(format!("/proc/{worker}/status")).unwrap();
-            let ended = mask(&status, "SigCgt:") & bit(Signal::TERM) != 0
-                && !has_thread(worker, "signal.NotifyContext");
-            if ended && ended_once {
+            if mask(&status, "SigCgt:") & bit(Signal::TERM) != 0 {
                 break;
             }
-            ended_once = ended;
-            assert!(
-                resumed.elapsed() < Duration::from_secs(1),
-                "the thread of notify_context still runs 1 s after the worker went on"
-            );
-            std::thread::sleep(Duration::from_millis(if ended { 50 } else { 1 }));
+            assert!(resumed.elapsed() < LIMIT, "the worker did not go on");
+            std::thread::sleep(Duration::from_millis(1));
         }
-        rustix::process::kill_process(launcher, Signal::QUIT).unwrap();
+        // The launcher looks at the worker every 8 ms.
+        std::thread::sleep(Duration::from_millis(300));
+        rustix::process::kill_process(launcher, Signal::INT).unwrap();
         let (status, stderr) = end_of(child, "hold");
-        assert_eq!(status.code(), Some(2), "{status} {stderr}");
-        assert!(quit_once(&stderr), "{stderr}");
+        assert_eq!(status.signal(), Some(2), "{status} {stderr}");
+        assert!(
+            resumed.elapsed() < Duration::from_millis(1300),
+            "ended {:?} after the worker went on",
+            resumed.elapsed()
+        );
         return;
     }
     eprintln!("skipped: no worker was stopped before it caught SIGTERM");
 }
 
 /// A SIGINT to the whole process group (a terminal's Ctrl-C) reaches the
-/// launcher and its worker: the worker's `notify_context` takes its own
-/// copy, and the launcher sends its copy on. A signal that then comes to
+/// launcher and its worker: the worker takes its own copy, and the launcher
+/// sends its copy on. A signal that then comes to
 /// the launcher only does not wait behind it (bin/tsgo.rs
 /// `forward_signals`): SIGQUIT ends the run at once with Go's text and exit
 /// 2, and SIGHUP ends it by SIGHUP, as in Go. (Followups9 round b held the
@@ -513,6 +510,48 @@ fn a_launcher_does_not_hold_a_signal_behind_another() {
             ended < Duration::from_secs(1),
             "{case}: ended {ended:?} after the signal"
         );
+    }
+}
+
+/// A Ctrl+C reaches a worker two times: from the terminal, and from its
+/// launcher. It counts as one, so the run ends by itself: it writes its
+/// output after the signal and the process ends by SIGINT. A second Ctrl+C
+/// ends the process at once, while the run still waits in its write.
+#[test]
+fn a_ctrl_c_to_a_launcher_and_its_worker_counts_once() {
+    for again in [false, true] {
+        let case = format!("SIGINT to the group, again: {again}");
+        let (read, write, filled) = small_pipe();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tsgo"))
+            .arg("--all")
+            .env("GOPORT_LAUNCH", "1")
+            .stdout(Stdio::from(write))
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while rustix::io::ioctl_fionread(&read).unwrap() == filled {
+            assert!(start.elapsed() < LIMIT, "{case}: no output");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let group = Pid::from_child(&child);
+        rustix::process::kill_process_group(group, Signal::INT).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none(), "{case}: ended early");
+        if again {
+            rustix::process::kill_process_group(group, Signal::INT).unwrap();
+            let (status, stderr) = end_of(child, &case);
+            assert_eq!(status.signal(), Some(2), "{case}: {status} {stderr}");
+            continue;
+        }
+        let mut output = Vec::new();
+        std::fs::File::from(read).read_to_end(&mut output).unwrap();
+        let (status, stderr) = end_of(child, &case);
+        assert_eq!(status.signal(), Some(2), "{case}: {status} {stderr}");
+        let output = String::from_utf8_lossy(&output);
+        let last = "--stopBuildOnErrors";
+        assert!(output.contains(last), "{case}: {output}");
     }
 }
 
@@ -613,8 +652,8 @@ fn tsgo_catches_sigurg_and_sigwinch() {
 }
 
 /// A launcher whose worker cannot start runs the work itself (bin/tsgo.rs
-/// `launch`), as a run that never was a launcher: a plain compile goes on
-/// after SIGINT and SIGTERM, and SIGQUIT ends it with Go's text and exit 2.
+/// `launch`), as a run that never was a launcher: SIGINT cancels the run,
+/// which waits in a write, and SIGQUIT ends it with Go's text and exit 2.
 /// The test runs tsgo from a memfd, whose path (`/memfd:tsgo (deleted)`)
 /// cannot start a worker. Where a memfd cannot run, the test says so and
 /// passes.
@@ -637,7 +676,7 @@ fn a_launcher_whose_worker_cannot_start() {
         return;
     }
     let case = "no worker";
-    let signals = [(0, Signal::INT), (0, Signal::TERM), (0, Signal::QUIT)];
+    let signals = [(0, Signal::INT), (0, Signal::QUIT)];
     let (status, stderr, _) = signal_run_with(Command::new(&tsgo), "1", &signals, case, |pid| {
         assert_eq!(child_of(pid), None, "{case}: a worker started");
     });
@@ -859,19 +898,6 @@ fn field<'a>(status: &'a str, name: &str) -> &'a str {
 /// /proc/<pid>/status `status`.
 fn mask(status: &str, name: &str) -> u64 {
     u64::from_str_radix(field(status, name), 16).unwrap()
-}
-
-/// Whether the process `pid` has a thread named `name` (the kernel keeps
-/// the first 15 bytes of a name).
-fn has_thread(pid: u32, name: &str) -> bool {
-    let name = &name.as_bytes()[..name.len().min(15)];
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-        return false;
-    };
-    tasks.flatten().any(|task| {
-        std::fs::read(task.path().join("comm"))
-            .is_ok_and(|comm| comm.strip_suffix(b"\n") == Some(name))
-    })
 }
 
 /// A thread that opens the FIFO at `path` for writing (`writer`) or for

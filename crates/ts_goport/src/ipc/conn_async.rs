@@ -1256,6 +1256,10 @@ pub(crate) mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
+    /// PORT: a test that hangs ends after this time, which no slow machine
+    /// needs. Go's `synctest` finds a deadlock itself.
+    const DEADLOCK: Duration = Duration::from_secs(60);
+
     // Go: ipc/conn_async_test.go:19 noOpHandler
     pub(crate) struct NoOpHandler;
 
@@ -1473,10 +1477,10 @@ pub(crate) mod tests {
         runner.join().expect("run thread");
     }
 
-    // Go: ipc/conn_async_test.go:120 TestAsyncConnRunCancelsHandlersOnEOF
+    // Go: ipc/conn_async_test.go:121 TestAsyncConnRunCancelsHandlersOnEOF
     // PORT: see `ContextHandler`. Go's handler returns once `Run` cancels its
-    // context at EOF; here the test checks that `run` returned nil within the
-    // same limit and cancelled the context that the handler got.
+    // context at EOF; here the test checks that `run` returned nil and
+    // cancelled the context that the handler got.
     #[test]
     fn test_async_conn_run_cancels_handlers_on_eof() {
         let (contexts, contexts_rx) = mpsc::channel();
@@ -1497,7 +1501,7 @@ pub(crate) mod tests {
                 .expect("runDone");
         });
 
-        match run_done_rx.recv_timeout(Duration::from_secs(1)) {
+        match run_done_rx.recv_timeout(DEADLOCK) {
             Ok(result) => assert!(result.is_ok(), "{result:?}"),
             Err(_) => panic!("Run did not cancel active handlers after EOF"),
         }
@@ -1845,7 +1849,7 @@ pub(crate) mod tests {
         assert_eq!(result.0, b"1");
     }
 
-    // Go: ipc/conn_async_test.go:224 TestAsyncConnCallAfterReadLoopFailureReturnsImmediately
+    // Go: ipc/conn_async_test.go:218 TestAsyncConnCallAfterReadLoopFailureReturnsImmediately
     #[test]
     fn test_async_conn_call_after_read_loop_failure_returns_immediately() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1862,7 +1866,7 @@ pub(crate) mod tests {
         // PORT: Go drains the server end (`io.Copy(io.Discard, server)`) so a
         // write cannot block on `net.Pipe`; the socket buffer covers that here.
 
-        let (ctx, cancel) = context::with_timeout(&background, Duration::from_secs(1));
+        let (ctx, cancel) = context::with_timeout(&background, DEADLOCK);
         let err = conn
             .call(&ctx, "transform", None)
             .expect_err("call fails after the read loop ended");
@@ -1923,7 +1927,9 @@ pub(crate) mod tests {
         assert_eq!(err.error().matches(&response_err.error()).count(), 1);
     }
 
-    // Go: ipc/conn_async_test.go:264 TestAsyncConnRunWaitsForRequestAfterPeerCloses
+    // Go: ipc/conn_async_test.go:260 TestAsyncConnRunWaitsForRequestAfterPeerCloses
+    // PORT: Go's `synctest.Wait` returns when every goroutine waits. Here the
+    // test looks for 100 ms that the run does not end.
     #[test]
     fn test_async_conn_run_waits_for_request_after_peer_closes() {
         let (client, server) = UnixStream::pair().expect("socket pair");
@@ -1955,7 +1961,7 @@ pub(crate) mod tests {
         client_protocol
             .write_request(Some(&jsonrpc::new_id_int(1)), "transform", None)
             .expect("assert.NilError");
-        if started_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+        if started_rx.recv_timeout(DEADLOCK).is_err() {
             panic!("request handler did not start");
         }
         client.close().expect("assert.NilError");
@@ -1970,7 +1976,7 @@ pub(crate) mod tests {
         assert!(handler_blocked);
 
         drop(release);
-        let Ok((run, call, notify)) = run_done_rx.recv_timeout(Duration::from_secs(1)) else {
+        let Ok((run, call, notify)) = run_done_rx.recv_timeout(DEADLOCK) else {
             panic!("connection did not stop after request handler completed");
         };
         for err in [run, call, notify] {

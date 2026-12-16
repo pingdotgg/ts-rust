@@ -3116,6 +3116,10 @@ impl Session {
     }
 
     // Go: api/session.go handleCleanBuild (ts#64158)
+    // PORT: Go passes the context of the request (ts#64085), which also ends
+    // when the client closes stdin. A request that is held here can still run
+    // then, when Go's has ended already (`ipc/conn_async.rs`, the Go clock). So
+    // a clean of the API does not stop between two files. It takes a moment.
     pub fn handle_clean_build(
         &self,
         _ctx: &Context,
@@ -3129,7 +3133,9 @@ impl Session {
         };
         // PORT: Go `Clean` is `clean_exported` (the build lane names it so;
         // Go also has `clean`).
-        let result = orchestrator.borrow_mut().clean_exported(&params.project);
+        let result = orchestrator
+            .borrow_mut()
+            .clean_exported(&gostd::context::background(), &params.project);
         Ok(CleanBuildResponse {
             status: result.result.status,
             diagnostics: new_diagnostic_responses(&result.errors),
@@ -3139,6 +3145,7 @@ impl Session {
     }
 
     // Go: api/session.go handleCleanReferences (ts#64158)
+    // PORT: the context is that of `handle_clean_build`.
     pub fn handle_clean_references(
         &self,
         _ctx: &Context,
@@ -3150,7 +3157,9 @@ impl Session {
                 params.project
             )));
         };
-        let result = orchestrator.borrow_mut().clean_references(&params.project);
+        let result = orchestrator
+            .borrow_mut()
+            .clean_references(&gostd::context::background(), &params.project);
         Ok(CleanBuildResponse {
             status: result.result.status,
             diagnostics: new_diagnostic_responses(&result.errors),

@@ -44,6 +44,7 @@ mod printer_parenthesize;
 mod program_tests;
 mod scanner_parser;
 mod sourcemap_generator;
+mod tsc_emit_tests;
 mod tstransforms;
 
 pub(crate) use crate::astnav_api::Subtests;

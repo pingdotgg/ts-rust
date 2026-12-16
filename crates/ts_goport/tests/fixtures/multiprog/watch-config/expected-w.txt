@@ -55,8 +55,8 @@ Errors  Files
 [7m4[0m export const p: Point = { x: 1 };
 [7m [0m [91m             ~[0m
 
-  [96msrc/a.ts[0m:[93m5[0m:[93m3[0m - 'y' is declared here.
-    [7m5[0m   y: number;
+  [96msrc/a.ts[0m:[93m4[0m:[93m3[0m - 'y' is declared here.
+    [7m4[0m   y: number;
     [7m [0m [96m  ~[0m
 
 [96msrc/c.ts[0m:[93m3[0m:[93m14[0m - [91merror[0m[90m TS2322: [0mType 'Point' is not assignable to type 'string'.
@@ -80,8 +80,8 @@ Errors  Files
 [7m4[0m export const p: Point = { x: 1 };
 [7m [0m [91m             ~[0m
 
-  [96msrc/a.ts[0m:[93m5[0m:[93m3[0m - 'y' is declared here.
-    [7m5[0m   y: number;
+  [96msrc/a.ts[0m:[93m4[0m:[93m3[0m - 'y' is declared here.
+    [7m4[0m   y: number;
     [7m [0m [96m  ~[0m
 
 [96msrc/c.ts[0m:[93m3[0m:[93m14[0m - [91merror[0m[90m TS2322: [0mType 'Point' is not assignable to type 'string'.

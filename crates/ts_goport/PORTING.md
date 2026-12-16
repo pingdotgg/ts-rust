@@ -478,8 +478,9 @@ it is not accepted until Theo approves.
 - An incremental `noEmit` program of more than 32 files skips Go's d.ts
   walk (t3inc1, not in Go; `incremental/affected_files.rs`
   `skips_dts_walk`). When a changed file gets a new d.ts signature, Go's
-  `getFilesAffectedBy` emits the d.ts of each importer, one at a time, to
-  see if its signature changed too. After a fresh build every stored
+  `getFilesAffectedBy` emits the d.ts of each importer to
+  see if its signature changed too (on its threads since ts#64659, one at a
+  time when this was measured). After a fresh build every stored
   signature is a version, so the walk goes through the whole importer
   closure. On T3 Code apps/server one edit made 675 serial d.ts emits, and
   the incremental run took 1.6x the cold run (Go at the pin: 1.4x). A small
@@ -584,7 +585,8 @@ checker pool, and diagnostic sorting. `options.rs` defines Go-shaped
 
 `tsgo`, `goport`, `goport_emit` and `goport_build` compile and report
 through the shared `execute::execute_tsc` (Go execute/tsc.go) and
-`execute::tsc` modules, as Go `tsc` does. `tsgo` returns the Go status.
+`execute::tsc` modules, as Go `tsc` does. `tsgo` returns the Go status, or
+SIGINT or SIGTERM ends it ("Process start").
 `goport` and `goport_emit` return the tsc status (Go
 execute/tsc/emit.go:65): 0 success, 1 diagnostics with emit skipped, 2
 diagnostics with emit not skipped. Under
@@ -592,9 +594,9 @@ noEmit, a program with no emittable file (no inputs, or only `.d.ts`
 files) exits 2. `goport_build` returns the Go build status, which can also
 be 3 or 4. Unported code, a failed check of the port (`assert!`,
 `expect`, `std::panic!`) and a worker-thread failure
-exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 5 (3
-in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented), so a harness
-must treat a goport exit of 70 as a crash, never as a tsgo status.
+exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 6 (3
+in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented, 6 cancelled), so a
+harness must treat a goport exit of 70 as a crash, never as a tsgo status.
 
 `panic!` in the crates of the port is a macro of `gopanic.rs`: Go
 `panic(text)` for a state that Go does not expect either. The guards treat
@@ -705,12 +707,24 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   ignored SIGCHLD (the kernel reaps the children of a process that
   ignores it). SIGQUIT, SIGSTKFLT and SIGSYS print the Go name (`SIGQUIT:
   quit`) and exit 2, also when they were ignored at start (PORT: Go then
-  prints the goroutines). SIGINT and SIGTERM go to `notify_context`.
+  prints the goroutines).
   SIGHUP ends the process by SIGHUP, as Go's `dieFromSignal`, unless it
-  was ignored at start (the `SigIgn` line of /proc/self/status; Go then
+  was ignored at start (`goport_cell::signal::is_ignored`; Go then
   keeps it ignored, so a process that tsgo starts gets it ignored too).
   PORT: SIGABRT and SIGTRAP keep their default actions. Other systems keep
-  the default actions.
+  the default actions of all these signals.
+- SIGINT and SIGTERM (all Unix systems, Go cmd/tsc/main.go
+  `runWithSignals`, ts#64085). The first one cancels the context of the run
+  in each mode. The run stops at its next step (`GoProgram::is_cancelled`),
+  so it writes no more files and no statistics, then writes its profiles and
+  ends its content mappers. Then the process ends by the signal, and the
+  status of the run is lost. A second one ends the process at once. When
+  SIGINT was ignored at start (a script that runs `tsc &`), the process exits
+  130 in place of the end by SIGINT. Go waits 1 s before that, the port does
+  not. The main thread waits for these signals and for those above on one
+  pipe (bin/tsgo.rs `wait_signals`). Windows has Ctrl+C, Ctrl+Break and the
+  end of the window or of the session in their place, and the process exits
+  1 (`goport_cell::windows::on_end`).
 - The pid 1 of a PID namespace (`docker run` without `--init`, `unshare
   -pf`, `bwrap --as-pid-1`): the kernel drops each signal with the default
   action that such a process gets from its namespace or sends itself. Go
@@ -768,20 +782,20 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   opens the launcher's end of the pipe through /proc (first with
   `O_PATH`, so the type, device and inode check opens no file of another
   process).
+  - A Ctrl+C reaches the launcher and the worker, and the launcher sends
+    its copy on. The worker counts the signals of its launcher and the
+    others apart. The larger number is how many came.
   - A forwarded signal waits until the worker catches it (its `SigCgt` in
     /proc), so a signal that comes before the worker's handlers does what
-    it does in Go after the start: a plain compile goes on after SIGINT
-    and SIGTERM, and SIGQUIT prints its name and exits 2. The wait ends
+    it does in Go after the start: SIGINT and SIGTERM cancel the run, and
+    SIGQUIT prints its name and exits 2. The wait ends
     2 s after the worker starts (`HOLD_LIMIT`); a later signal goes on at
     once. Each signal waits on its own, so one that waits does not hold a
-    later one: a SIGQUIT that comes after a SIGINT that came before the
-    worker's `notify_context` goes on once the worker catches SIGQUIT.
+    later one.
     PORT: signal-hook sets the handler (the bit) a moment before it
     publishes the action that the handler runs, so a signal sent on in
     between does nothing. Followups9 round b also waited for the worker's
-    threads that started after the registration (then `go-signals`, which
-    startexit1 removed: the main thread now waits for those signals,
-    `wait_go_signals`; and `signal.NotifyContext`). A thread gets its name
+    threads that started after the registration. A thread gets its name
     only when it first runs, so that wait held signals longer: with a
     launcher, an up-to-date `tsgo -b` under CPU load (zbook) lost 110 and
     134 of 1000 SIGQUIT and SIGHUP that came in its first 9 or 19 ms, where
@@ -1256,7 +1270,7 @@ program version:
 | `time.Local` | `gostd::local_time` |
 | a table that most runs do not read | a pack: `parts/goport_util/build.rs` writes it, `packed::unpack_bytes` reads it on the first use |
 | x/text `collate`, `unicode/norm` (organize imports) | `gostd::collate`, `gostd::norm` (x/text v0.42.0; tables in `gostd/data/`, generated: norm by `scripts/goport/gen/unicode/gen.sh`); `language.Compose`, `Parent`, `TypeForKey`, compact tags in `locale.rs` |
-| `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)` | `cmd::tsgo::main::notify_context` (`signal-hook`) |
+| `signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)` (cmd/tsc/platform.go) | bin/tsgo.rs `go_runtime_start`, `wait_signals` (`signal-hook`) |
 | `panic(x)` that the pinned Go reaches on the same input and nothing recovers | `core::go_panic(text)`: the bins print `panic: <text>` and exit 2 |
 | `%v`, `%+v`, `%T` in log text | `format!("{:?}", x)` with a PORT note (log text is not compared) |
 | Go map iteration that reaches output | `IndexMap` in insertion order and `// PORT: Go map order is random`; the oracle compares that output without order |
@@ -1462,8 +1476,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim:
   `nix::sys::fanotify`, `name-to-handle-at`, `rustix`, `std`), kqueue
   (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs` on the
-  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on the
-  `notify` crate). `fsevents_darwin.rs` lists what `notify` changes: its
+  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on
+  `goport_cell::windows::FolderChanges`, because `notify` does not tell when
+  Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes: its
   stream flags and latency, no event IDs (the event list's own sequence),
   one event per flag (every remove and rename checks with lstat) and no
   stream for a root that is gone. The server makes the in-process LSP
@@ -1484,8 +1499,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   of stdin ends the context while the dispatch thread runs work that Go
   runs on a goroutine (the async part of a request, an API session), Go's
   `Run` (`lsp/server.go:895`) returns without that work and the process
-  ends at once. The port waits until that work ends, then ends with Go's
-  exit code and message. A request that the end cancels can also log
+  ends at once. The port waits until that work ends, then ends by the signal
+  or with Go's exit code and message. A request that the end cancels can also log
   "error handling method" on stderr. Go and the port both wait for the
   sync part of a handler (`lsp/server.go:1049`).
   - A fix ends the run from a watcher thread while the dispatch thread is
@@ -1528,91 +1543,48 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
     cancels it, so a long check answers early with what it has. The port
     answers in full and then ends, with Go's exit code. `--api --async`
     reads on a thread of its own (`read_on_thread`) and cancels it as Go.
-  - SIGINT and SIGTERM in `--api --async` end the run as in Go (lane
-    apisig4, tests in `tests/tsgo_stdio_end.rs`). The read thread checks
-    the context before each read (`ipc/conn_async.go:83`), and a `call`
-    waits on the inbox and the context, as Go's `select` (`:289-303`).
-    Equal to Go:
-    - Phase A, until the next client message: a callback that waits
-      returns `context canceled` at once, and a later one writes its
-      request and returns it too. So a request answers at the signal
-      (readFile, fileExists, getAccessibleEntries, realpath,
-      resolveModuleName, writeFile, removeFile), and a callback that
-      panics on a worker goroutine (directoryExists, readFile of a source
-      file) ends the process with exit code 2 at the signal.
-    - Exactly 1 message is read after the signal, also after a request
-      that makes no callback.
-    - Phase B: that message runs after Go's deferred `closePendingCalls`
-      (a Go race that the deferred function wins in practice), so its
-      callbacks write nothing and fail with `ipc: connection closed` and
-      `context canceled`. The run ends with exit code 0.
-    - The end of the input after the signal; a second signal does
-      nothing.
-    - A request that the port holds keeps Go's phase for each callback,
-      except in the window under "Still different". The port holds a
-      request that waits in a callback while a nested request runs
-      (until that one returns), and a request read while another one
-      runs (until that one returns). Go's goroutines go on at once. So
-      each request has a Go clock: the port time less the time that the
-      port held it (`ipc/conn_async.rs`, file header). A callback that
-      Go made before the read loop ended writes its request and returns
-      Go's error (`context canceled` after a signal, else
-      `ipc: connection closed`), also when the port makes it after the
-      end. A callback that Go made after the end writes nothing (Phase
-      B). A reply that the port read before the end goes to its call,
-      also when a nested request holds that call at the end (Go's `Run`
-      gives each reply to its call when it reads it).
+  - SIGINT and SIGTERM in `--api` (ts#64085, tests in
+    `tests/tsgo_stdio_end.rs`): the signal ends each read of a client message
+    and closes the connection. So a server that waits, also in a callback,
+    ends at once, and no answer goes out. A request that runs ends first. A
+    callback on a worker goroutine that panics then ends the process with
+    exit code 2. Else the process ends by the signal.
+  - The end of stdin in `--api --async`. The port holds a request that waits
+    in a callback while a nested request runs (until that one returns), and a
+    request read while another one runs (until that one returns). Go's
+    goroutines go on at once. So each request has a Go clock: the port time
+    less the time that the port held it (`ipc/conn_async.rs`, file header). A
+    callback that Go made before the read loop ended writes its request and
+    returns Go's error (`ipc: connection closed`), also when the port makes
+    it after the end. A callback that Go made after the end writes nothing. A
+    reply that the port read before the end goes to its call, also when a
+    nested request holds that call at the end (Go's `Run` gives each reply to
+    its call when it reads it).
   - Still different in `--api --async` (the requests run one at a time):
     - A held request answers, writes its later callback requests and
       crashes (a worker callback) only after the request that held it
-      answers. Go does it at once: at the signal, or at the reply to its
-      callback. So:
+      answers. Go does it at once, at the reply to its callback. So:
       - The answers come in another order (Go answers request 2 of a
         pipelined pair first, and a held request before the nested one).
-      - When Go's held worker callback panics (at the signal, or at the
-        end of the read loop), Go ends at once with exit code 2, and the
-        nested request never goes on. The port runs the nested request to
-        its answer (with its callbacks), then the worker panics and the
-        port ends with exit code 2.
+      - When Go's held worker callback panics at the end of the read loop,
+        Go ends at once with exit code 2, and the nested request never goes
+        on. The port runs the nested request to its answer (with its
+        callbacks), then the worker panics and the port ends with exit
+        code 2.
       - A callback request that the port writes after the end of the
         read loop gets no reply (the read loop has ended). Go wrote it
         earlier, and its client could answer it before the end.
-    - Go's races give more outcomes than the port: a reply that comes
-      just before the signal, and a signal less than about 0.5 ms before
-      the end of the read loop. There the port mostly gives one of Go's
-      outcomes. Not for a held cleanBuild with SIGINT and EOF 0.25 ms
-      apart (mini-743d): Go wrote only the removeFile of a.js (10 of 10
-      runs), the port also that of b.js (9 of 10; R188 10 of 10).
-    - A held build in a window of about 0.25 to 1.5 ms gives an outcome
-      that Go and R188 mostly do not give. The build waits in its first
-      writeFile, a nested request holds it, and SIGINT or SIGTERM and
-      then the end of the read loop (EOF or a read error) come 0.25 to
-      1.5 ms apart. Go and R188 fail both writes with `context canceled`.
-      The port fails them with `ipc: connection closed`: Go wrote the
-      later writeFile requests before the signal, from concurrent emit
-      workers, but the port's held worker hands over its writes one at a
-      time after the hold, and the Go clock adds that work, so the later
-      writes come after the end (Phase B). Runs outside Go's outcomes of
-      10 per cell (the apisig4 skeptics' `heldbuild.py` and
-      `heldwin.py`): SIGINT and EOF: 0.5 ms: 10 on alvin, 10 on cup2, 4
-      to 5 on mini-743d; 0.75 ms: 10 on alvin, 5 on cup2, 0 on
-      mini-743d; 1 ms: 2 to 3 on alvin, 0 on mini-743d; 1.5 ms: 1 on
-      cup2. SIGINT and a read error (mini-743d): 0.25 ms: 10; 0.5 ms: 3.
-      SIGTERM and EOF (mini-743d), 0.5 ms: 4. Go itself gave
-      `ipc: connection closed` in a few cup2 runs (2 of 10 at 1 ms, 1 of
-      10 at 2 ms), and in 2 runs the port gave a mixed outcome that Go
-      did not give (b.js `context canceled`, a.js
-      `ipc: connection closed`). At 0.25 ms (SIGINT and EOF) Go gives
-      both outcomes and the port only `ipc: connection closed`.
+    - A clean that waits in a callback when stdin ends goes on and answers
+      with all its files. Go cancels it, and it answers with status 6 and the
+      files so far (`handle_clean_build`).
     - A worker makes one callback at a time, so fewer directoryExists or
-      writeFile requests are out at the signal (Go: 2 or more). The
+      writeFile requests are out at the end (Go: 2 or more). The
       answers are the same. The apisig4 probes K14 and K17 found a build
       that wrote its outputs again after a failed write (with no signal
       too, and in R188); since emitretry1 the build makes each write
       once (see the flush in the build emit notes).
     - On wasm, which has no threads, the reads stay on the dispatch
-      thread: a waiting callback wakes only at the next message, and
-      there is no Phase B.
+      thread: a waiting callback wakes only at the next message.
 - Go runtime profiles (pprof) have no samples: the port writes Go's file
   names, errors and log lines and valid empty profiles. `runtime.GC` is a
   no-op. `runtime/metrics` reads as `KindBad`, so the Go runtime fields of

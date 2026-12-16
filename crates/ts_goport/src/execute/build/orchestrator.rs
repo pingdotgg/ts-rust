@@ -270,6 +270,8 @@ impl Orchestrator {
     // picked up may not be done yet, so a builder can take a dependent of a slow project and
     // wait on that project while a later project's upstream has already finished. The stable
     // sort preserves the original order within a depth, and reporting still follows Order().
+    // PORT: Go tests the context in the loops. Here the callers test it after
+    // the call: the loops only compute.
     // PORT: Go keys `depths` by `*BuildTask`; the key is the path of the
     // task's config. A missing key (an upstream task outside `order`) is
     // Go's zero depth. Go `order` is a `[]*BuildTask`; here it holds the
@@ -344,11 +346,15 @@ impl Orchestrator {
     // the configs ahead of this thread (`start_config_prefetch`).
     fn create_build_tasks(
         &mut self,
+        ctx: &Context,
         old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
         configs: &[String],
     ) {
         let mut stack = configs.to_vec();
         while let Some(config) = stack.pop() {
+            if ctx.err().is_some() {
+                return;
+            }
             let config = &config;
             let path = self.to_path(config);
             let mut task: Option<Rc<RefCell<BuildTask>>> = None;
@@ -359,9 +365,7 @@ impl Orchestrator {
                         // Reuse existing task if config is same
                         task = Some(existing.clone());
                     } else {
-                        if let Some(project) = &existing.borrow().content_mapper_project {
-                            let _ = project.close();
-                        }
+                        existing.borrow().close_content_mapper_project();
                         build_info = existing.borrow().build_info_entry.clone();
                     }
                 }
@@ -441,6 +445,7 @@ impl Orchestrator {
     // PORT: the Go `built` and `done` channels are dropped (see top).
     fn setup_build_task(
         &mut self,
+        ctx: &Context,
         config_name: &str,
         down_stream: Option<&Rc<RefCell<BuildTask>>>,
         in_circular_context: bool,
@@ -448,6 +453,9 @@ impl Orchestrator {
         analyzing: &mut FxHashSet<Path>,
         circularity_stack: &mut Vec<String>,
     ) -> Option<Rc<RefCell<BuildTask>>> {
+        if ctx.err().is_some() {
+            return None;
+        }
         let path = self.to_path(config_name);
         let task = self.get_task(&path);
         if !completed.contains(&path) {
@@ -467,6 +475,7 @@ impl Orchestrator {
                 let references = resolved.resolved_project_reference_paths().to_vec();
                 for (index, sub_reference) in references.iter().enumerate() {
                     let upstream = self.setup_build_task(
+                        ctx,
                         sub_reference,
                         Some(&task),
                         in_circular_context || resolved.project_references()[index].circular,
@@ -494,8 +503,8 @@ impl Orchestrator {
         Some(task)
     }
 
-    // Go: build/orchestrator.go:252 (*Orchestrator).GenerateGraphReusingOldTasks
-    pub fn generate_graph_reusing_old_tasks(&mut self) {
+    // Go: build/orchestrator.go:276 (*Orchestrator).GenerateGraphReusingOldTasks
+    pub fn generate_graph_reusing_old_tasks(&mut self, ctx: &Context) {
         let tasks = std::mem::take(&mut self.tasks);
         // PORT: Go appends to the `downStream` of a reused task in each new
         // graph (`setupBuildTask`), so the list keeps the downstream tasks
@@ -512,14 +521,44 @@ impl Orchestrator {
         }
         self.order = Vec::new();
         self.errors = Vec::new();
-        self.generate_graph(Some(&tasks));
+        self.generate_graph(ctx, Some(&tasks));
     }
 
-    // Go: build/orchestrator.go:260 (*Orchestrator).GenerateGraph (ts#64220, ts#64158, ts#64615)
-    pub fn generate_graph(&mut self, old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>) {
+    // Go: build/orchestrator.go:284 (*Orchestrator).GenerateGraph (ts#64220, ts#64158, ts#64615)
+    // PORT: `make_graph` is the body of the Go function, and the rest here
+    // is its deferred function.
+    pub fn generate_graph(
+        &mut self,
+        ctx: &Context,
+        old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
+    ) {
+        self.make_graph(ctx, old_tasks);
+        for (path, old_task) in old_tasks.into_iter().flatten() {
+            let task = self.tasks.get(path);
+            if !task.is_some_and(|task| Rc::ptr_eq(task, old_task)) {
+                old_task.borrow().close_content_mapper_project();
+            }
+        }
+        self.graph_generated = ctx.err().is_none();
+        if !self.graph_generated {
+            // A partial graph must not be reused or built on a subsequent request.
+            for task in std::mem::take(&mut self.tasks).values() {
+                task.borrow().close_content_mapper_project();
+            }
+            self.order = Vec::new();
+            self.schedule_order = Vec::new();
+            self.errors = Vec::new();
+        }
+    }
+
+    fn make_graph(
+        &mut self,
+        ctx: &Context,
+        old_tasks: Option<&FxHashMap<Path, Rc<RefCell<BuildTask>>>>,
+    ) {
         let projects = self.opts.command.resolved_project_paths().to_vec();
         // Parse all config files in parallel
-        self.create_build_tasks(old_tasks, &projects);
+        self.create_build_tasks(ctx, old_tasks, &projects);
         // The prefetch threads parse no more configs. Their build info reads
         // go on until the build takes them.
         let prefetch = self.host.config_prefetch.borrow_mut().take();
@@ -527,6 +566,9 @@ impl Orchestrator {
             prefetch.close_configs();
         }
         *self.prefetch_pool.borrow_mut() = prefetch;
+        if ctx.err().is_some() {
+            return;
+        }
 
         // Generate the graph
         let mut completed = FxHashSet::default();
@@ -534,6 +576,7 @@ impl Orchestrator {
         let mut circularity_stack = Vec::new();
         for project in &projects {
             self.setup_build_task(
+                ctx,
                 project,
                 None,
                 false,
@@ -543,21 +586,6 @@ impl Orchestrator {
             );
         }
         self.schedule_order = self.compute_schedule_order(&self.order);
-        if let Some(old_tasks) = old_tasks {
-            for (path, old_task) in old_tasks {
-                if self
-                    .tasks
-                    .get(path)
-                    .is_some_and(|task| Rc::ptr_eq(task, old_task))
-                {
-                    continue;
-                }
-                if let Some(project) = &old_task.borrow().content_mapper_project {
-                    let _ = project.close();
-                }
-            }
-        }
-        self.graph_generated = true;
     }
 
     // Go: build/orchestrator.go:290 (*Orchestrator).Start
@@ -586,22 +614,25 @@ impl Orchestrator {
     // orchestrator.Build() entrypoint for api
     // PORT: in watch mode the result has no watcher (see `start_exported`).
     pub fn build(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
-        self.recheck_all_projects(project);
+        self.recheck_all_projects(ctx, project);
         self.start(ctx, project, false /*onlyReferences*/)
     }
 
     // Go: build/orchestrator.go:301 (*Orchestrator).BuildReferences (ts#64158)
     // orchestrator.BuildReferences() entrypoint for api
     pub fn build_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
-        self.recheck_all_projects(project);
+        self.recheck_all_projects(ctx, project);
         self.start(ctx, project, true /*onlyReferences*/)
     }
 
-    // Go: build/orchestrator.go:306 (*Orchestrator).start (ts#64158)
+    // Go: build/orchestrator.go:356 (*Orchestrator).start (ts#64158)
     // PORT: Go `defer o.contentMapperHost.Close()` runs at each return; the
     // returns break out of the `'start` block, and the close follows it.
     // Go also sets `result.Result.Watcher = o` (see `start_exported`).
     fn start(&mut self, ctx: &Context, project: &str, only_references: bool) -> OrchestratorResult {
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         self.content_mapper_host =
             new_content_mapper_host(ctx, &self.opts.sys, &self.opts.command.compiler_options);
         let close_content_mapper_host = self
@@ -625,9 +656,12 @@ impl Orchestrator {
                 ));
             }
             if self.graph_generated {
-                self.generate_graph_reusing_old_tasks();
+                self.generate_graph_reusing_old_tasks(ctx);
             } else {
-                self.generate_graph(None);
+                self.generate_graph(ctx, None);
+            }
+            if ctx.err().is_some() {
+                break 'start OrchestratorResult::with_status(ExitStatus::Cancelled);
             }
             let (mut order, ok) = self.get_build_order_for(project);
             if !ok {
@@ -644,9 +678,12 @@ impl Orchestrator {
                 // Go `order[:len(order)-1]`: the project itself is last.
                 order.pop();
             }
-            let result = self.build_or_clean_order(&order);
-            if self.watches() {
+            let mut result = self.build_or_clean_order(ctx, &order);
+            if self.watches() && ctx.err().is_none() {
                 self.watch(ctx);
+            }
+            if ctx.err().is_some() {
+                result.result.status = ExitStatus::Cancelled;
             }
             result
         };
@@ -658,9 +695,9 @@ impl Orchestrator {
         result
     }
 
-    // Go: build/orchestrator.go:337 (*Orchestrator).recheckAllProjects (ts#64158)
-    fn recheck_all_projects(&self, project: &str) {
-        if !self.graph_generated {
+    // Go: build/orchestrator.go:396 (*Orchestrator).recheckAllProjects (ts#64158)
+    fn recheck_all_projects(&self, ctx: &Context, project: &str) {
+        if !self.graph_generated || ctx.err().is_some() {
             return;
         }
         let (order, ok) = self.get_build_order_for(project);
@@ -670,6 +707,9 @@ impl Orchestrator {
         self.range_tasks(
             &order,
             &mut |_path: &Path, task: &Rc<RefCell<BuildTask>>| {
+                if ctx.err().is_some() {
+                    return;
+                }
                 let mut task = task.borrow_mut();
                 task.reset_status();
                 let path = self.to_path(&task.config);
@@ -686,25 +726,28 @@ impl Orchestrator {
 
     // Go: build/orchestrator.go:354 (*Orchestrator).Clean (ts#64158)
     // orchestrator.Clean() entrypoint for api
-    pub fn clean_exported(&mut self, project: &str) -> OrchestratorResult {
-        self.clean(project, false)
+    pub fn clean_exported(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
+        self.clean(ctx, project, false)
     }
 
     // Go: build/orchestrator.go:359 (*Orchestrator).CleanReferences (ts#64158)
     // orchestrator.CleanReferences() entrypoint for api
-    pub fn clean_references(&mut self, project: &str) -> OrchestratorResult {
-        self.clean(project, true)
+    pub fn clean_references(&mut self, ctx: &Context, project: &str) -> OrchestratorResult {
+        self.clean(ctx, project, true)
     }
 
-    // Go: build/orchestrator.go:363 (*Orchestrator).clean (ts#64158)
+    // Go: build/orchestrator.go:425 (*Orchestrator).clean (ts#64158)
     // PORT: Go `task.buildInfoEntryMu` guards the entry; the task is on
     // this thread (build_task.rs).
-    fn clean(&mut self, project: &str, only_references: bool) -> OrchestratorResult {
-        if !self.graph_generated {
-            self.generate_graph(None);
+    fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> OrchestratorResult {
+        if ctx.err().is_none() && !self.graph_generated {
+            self.generate_graph(ctx, None);
         }
         // PORT: not in Go (perf). A clean reads no build info file.
         self.prefetch_pool.borrow_mut().take();
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         if !self.errors.is_empty() {
             let mut result = OrchestratorResult {
                 result: CommandLineResult {
@@ -733,6 +776,9 @@ impl Orchestrator {
         let dry = self.opts.command.build_options.dry.is_true();
         let report_diagnostic = self.create_diagnostic_reporter(self.opts.sys.writer());
         for config in &order {
+            if ctx.err().is_some() {
+                break;
+            }
             let task = self.get_task(&self.to_path(config));
             let mut task = task.borrow_mut();
             let Some(resolved) = task.resolved.clone() else {
@@ -751,7 +797,11 @@ impl Orchestrator {
             let project_outputs = resolved.get_output_file_names();
             let mut deleted = false;
             for output_file in project_outputs {
+                if ctx.err().is_some() {
+                    break;
+                }
                 deleted = self.clean_project_output(
+                    ctx,
                     &output_file,
                     &inputs,
                     dry,
@@ -760,6 +810,7 @@ impl Orchestrator {
                 ) || deleted;
             }
             deleted = self.clean_project_output(
+                ctx,
                 &resolved.get_build_info_file_name(),
                 &inputs,
                 dry,
@@ -772,7 +823,11 @@ impl Orchestrator {
             }
         }
 
-        result.report_with_files_to_delete(self, dry);
+        if ctx.err().is_some() {
+            result.result.status = ExitStatus::Cancelled;
+        } else {
+            result.report_with_files_to_delete(self, dry);
+        }
         result
     }
 
@@ -818,9 +873,10 @@ impl Orchestrator {
         (order, true)
     }
 
-    // Go: build/orchestrator.go:452 (*Orchestrator).cleanProjectOutput (ts#64158)
+    // Go: build/orchestrator.go:530 (*Orchestrator).cleanProjectOutput (ts#64158)
     fn clean_project_output(
         &self,
+        ctx: &Context,
         output_file: &str,
         inputs: &FxHashSet<Path>,
         dry: bool,
@@ -828,9 +884,11 @@ impl Orchestrator {
         report_diagnostic: &DiagnosticReporter,
     ) -> bool {
         let fs = CompilerHost::fs(&*self.host);
-        if output_file.is_empty()
+        if ctx.err().is_some()
+            || output_file.is_empty()
             || inputs.contains(&self.to_path(output_file))
             || !fs.file_exists(output_file)
+            || ctx.err().is_some()
         {
             return false;
         }
@@ -848,14 +906,17 @@ impl Orchestrator {
         true
     }
 
-    // Go: build/orchestrator.go:865 (*Orchestrator).buildOrClean
-    pub(crate) fn build_or_clean(&mut self) -> CommandLineResult {
+    // Go: build/orchestrator.go:956 (*Orchestrator).buildOrClean
+    pub(crate) fn build_or_clean(&mut self, ctx: &Context) -> CommandLineResult {
         let order = self.order.clone();
-        self.build_or_clean_order(&order).result
+        self.build_or_clean_order(ctx, &order).result
     }
 
-    // Go: build/orchestrator.go:869 (*Orchestrator).buildOrCleanOrder (ts#64158, ts#64615)
-    fn build_or_clean_order(&mut self, order: &[String]) -> OrchestratorResult {
+    // Go: build/orchestrator.go:960 (*Orchestrator).buildOrCleanOrder (ts#64158, ts#64615)
+    fn build_or_clean_order(&mut self, ctx: &Context, order: &[String]) -> OrchestratorResult {
+        if ctx.err().is_some() {
+            return OrchestratorResult::with_status(ExitStatus::Cancelled);
+        }
         if !self.opts.command.build_options.clean.is_true()
             && self.opts.command.build_options.verbose.is_true()
         {
@@ -881,8 +942,12 @@ impl Orchestrator {
             } else {
                 &self.schedule_order
             };
+            if ctx.err().is_some() {
+                build_result.result.status = ExitStatus::Cancelled;
+                return build_result;
+            }
             // Builders pick up selected projects in dependency-depth order; reporting preserves the selected build order.
-            self.build_all_tasks(order, schedule_order, &mut build_result);
+            self.build_all_tasks(ctx, order, schedule_order, &mut build_result);
         } else {
             // Circularity errors prevent any project from being built
             build_result.result.status = ExitStatus::ProjectReferenceCycleOutputsSkipped;
@@ -892,7 +957,11 @@ impl Orchestrator {
             }
             build_result.errors = self.errors.clone();
         }
-        build_result.report(self);
+        if ctx.err().is_some() {
+            build_result.result.status = ExitStatus::Cancelled;
+        } else {
+            build_result.report(self);
+        }
         build_result
     }
 
@@ -914,9 +983,11 @@ impl Orchestrator {
     // ts#64158, ts#64615).
     // PORT: see the top comment for the schedule. `schedule_order` holds the
     // configs of `order`, sorted by dependency depth. Go `numRoutines <= 0`
-    // starts no builder, so no task runs; that is kept.
+    // starts no builder, so no task runs; that is kept. When `ctx` is
+    // cancelled each task that is left ends at once, without a report.
     fn build_all_tasks(
         &self,
+        ctx: &Context,
         order: &[String],
         schedule_order: &[String],
         build_result: &mut OrchestratorResult,
@@ -1013,8 +1084,8 @@ impl Orchestrator {
                 }
                 task.result = Some(self.new_task_result());
                 if clean {
-                    task.clean_project(self);
-                } else if task.build_project_start(self) {
+                    task.clean_project(ctx, self);
+                } else if task.build_project_start(ctx, self) {
                     if !testing {
                         task.state = TaskState::Compiling;
                         if THREADS {
@@ -1033,7 +1104,7 @@ impl Orchestrator {
                         }
                         continue;
                     }
-                    task.build_project_finish(self);
+                    task.build_project_finish(ctx, self);
                 }
                 self.task_built(&mut task);
                 in_flight -= 1;
@@ -1046,7 +1117,7 @@ impl Orchestrator {
             while next_report < reports.len()
                 && reports[next_report].borrow().state == TaskState::Done
             {
-                self.report_task(&mut reports[next_report].borrow_mut(), build_result);
+                self.report_task(ctx, &mut reports[next_report].borrow_mut(), build_result);
                 next_report += 1;
                 progressed = true;
             }
@@ -1084,7 +1155,7 @@ impl Orchestrator {
                 }
             };
             let mut task = tasks[index].borrow_mut();
-            task.build_project_finish(self);
+            task.build_project_finish(ctx, self);
             self.task_built(&mut task);
             in_flight -= 1;
         }
@@ -1262,10 +1333,31 @@ impl Orchestrator {
         })
     }
 
-    // Go: build/buildtask.go:121 (*BuildTask).report, the orchestrator part
-    // (see `BuildTask::report`).
-    fn report_task(&self, task: &mut BuildTask, build_result: &mut OrchestratorResult) {
-        let (result, errors) = task.report();
+    // Go: build/buildtask.go:126 (*BuildTask).report, the orchestrator part
+    // (see `BuildTask::report`). After a cancel Go only drops `task.result`
+    // (build/orchestrator.go:998).
+    fn report_task(
+        &self,
+        ctx: &Context,
+        task: &mut BuildTask,
+        build_result: &mut OrchestratorResult,
+    ) {
+        let (mut result, errors) = task.report();
+        if ctx.err().is_none() {
+            self.report_task_result(&mut result, errors, build_result);
+        }
+        // Go drops `t.result` here (`t.result = nil`).
+        if let Some(program) = result.program {
+            self.keep_released(release_task_program(program));
+        }
+    }
+
+    fn report_task_result(
+        &self,
+        result: &mut TaskResult,
+        errors: Vec<Diagnostic>,
+        build_result: &mut OrchestratorResult,
+    ) {
         if !errors.is_empty() {
             build_result.errors.extend(errors);
         }
@@ -1296,11 +1388,9 @@ impl Orchestrator {
             BuildKind::Pseudo => build_result.statistics.timestamp_updates += 1,
             BuildKind::None => {}
         }
-        build_result.files_to_delete.extend(result.files_to_delete);
-        // Go drops `t.result` here (`t.result = nil`).
-        if let Some(program) = result.program {
-            self.keep_released(release_task_program(program));
-        }
+        build_result
+            .files_to_delete
+            .append(&mut result.files_to_delete);
     }
 
     // Go: build/orchestrator.go:979 (*Orchestrator).createBuilderStatusReporter

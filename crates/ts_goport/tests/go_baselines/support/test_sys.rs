@@ -207,6 +207,8 @@ impl Clock for TestClock {
 /// A call of a test file system that a test watches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FsCall<'a> {
+    /// After the look, when the file exists.
+    FileExists(&'a str),
     /// After the read.
     ReadFile(&'a str),
     /// Before the look.
@@ -215,6 +217,8 @@ pub enum FsCall<'a> {
     Stat(&'a str),
     /// Before the change.
     Chtimes(&'a str),
+    /// After the removal, when it worked.
+    Remove(&'a str),
 }
 
 /// What a test does at an `FsCall`, on the thread of the call.
@@ -344,7 +348,11 @@ impl Fs for TestFs {
     }
 
     fn file_exists(&self, path: &str) -> bool {
-        self.fs.file_exists(path)
+        let exists = self.fs.file_exists(path);
+        if exists {
+            self.observe(FsCall::FileExists(path));
+        }
+        exists
     }
 
     // Go: fs.go:30 ReadFile
@@ -369,7 +377,9 @@ impl Fs for TestFs {
     // Go: fs.go:87 Remove
     fn remove(&self, path: &str) -> Result<(), FsError> {
         self.remove_ignore_lib_path(path);
-        self.fs.remove(path)
+        self.fs.remove(path)?;
+        self.observe(FsCall::Remove(path));
+        Ok(())
     }
 
     fn chtimes(

@@ -12,6 +12,7 @@ use crate::prelude::*;
 use crate::diagnostics_loc::message_localize;
 use crate::emitter::program_emit::{EmitOptions, EmitResult, WriteFile, emit};
 use crate::frontend::tsoptions::ParsedCommandLine;
+use crate::gostd::Context;
 use crate::locale::Locale;
 use crate::tracing;
 
@@ -30,7 +31,8 @@ use std::time::SystemTime;
 // `GetDiagnosticsOfAnyProgram` call. Config, syntactic and program
 // diagnostics are read from the current program by
 // `get_diagnostics_of_any_program`; Go `incremental.Program` forwards them
-// to its program too. Go passes a context; the port has none. The methods
+// to its program too. Go passes a context to each method; the methods here
+// read the one of the program (`GoProgram::run_context`). The methods
 // take `&self` like Go interface methods; an implementation with state
 // (the incremental snapshot) uses interior mutability.
 pub trait ProgramLike {
@@ -137,9 +139,12 @@ impl EmitInput<'_> {
 }
 
 // Go: execute/tsc/emit.go:46 EmitAndReportStatistics
-pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, Option<Statistics>) {
+pub fn emit_and_report_statistics(
+    ctx: &Context,
+    input: &EmitInput,
+) -> (CompileAndEmitResult, Option<Statistics>) {
     let mut statistics = None;
-    let mut result = emit_files_and_report_errors(input);
+    let mut result = emit_files_and_report_errors(ctx, input);
     if result.status != ExitStatus::Success {
         // compile exited early
         return (result, None);
@@ -150,9 +155,15 @@ pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, O
         || input.config_options().extended_diagnostics.is_true()
     {
         // PORT: Go runs the GC twice and reads `runtime.MemStats`; see
-        // `read_mem_stats`.
+        // `read_mem_stats`. It tests the context after each GC.
+        if ctx.err().is_some() {
+            return (cancelled_compilation(&input.compile_times), None);
+        }
         let mem_stats = read_mem_stats();
         let program_statistics = statistics_from_program(&result.times.borrow(), &mem_stats);
+        if ctx.err().is_some() {
+            return (cancelled_compilation(&input.compile_times), None);
+        }
         program_statistics.report_to(&input.writer, input.testing.clone());
         statistics = Some(program_statistics);
     }
@@ -171,12 +182,25 @@ pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, O
     (result, statistics)
 }
 
+// Go: execute/tsc/emit.go:86 cancelledCompilation
+fn cancelled_compilation(times: &Rc<RefCell<CompileTimes>>) -> CompileAndEmitResult {
+    CompileAndEmitResult {
+        status: ExitStatus::Cancelled,
+        emit_result: EmitResult {
+            emit_skipped: true,
+            ..EmitResult::default()
+        },
+        times: times.clone(),
+        ..CompileAndEmitResult::default()
+    }
+}
+
 /// Go `input.Sys.Now().Sub(start)`. A clock that goes back gives zero.
 fn since(sys: &dyn System, start: SystemTime) -> std::time::Duration {
     sys.now().duration_since(start).unwrap_or_default()
 }
 
-// Go: execute/tsc/emit.go:74 EmitFilesAndReportErrors
+// Go: execute/tsc/emit.go:94 EmitFilesAndReportErrors
 // PORT: Go times each bind, check and emit call with `sys.Now()`, and so
 // does the port. When the incremental program started the check before
 // (`Program::start_check`, `tsc -p` and `tsc -b`), the check time adds the
@@ -184,9 +208,12 @@ fn since(sys: &dyn System, start: SystemTime) -> std::time::Duration {
 // check call times the wait for the rest. Under `tsc -b` the orchestrator
 // waits for the started check and emit before this call, so the build task
 // adds that wait to the started time (`Program::add_started_check_time`).
-pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
+pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> CompileAndEmitResult {
     let mut result = CompileAndEmitResult::default();
     result.times = input.compile_times.clone();
+    if ctx.err().is_some() {
+        return cancelled_compilation(&input.compile_times);
+    }
     let program_like = input.program_like;
     let times = result.times.clone();
 
@@ -225,6 +252,9 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
         // ts#64452: Go `program.(*compiler.Program)`.
         program_like.as_incremental_program().is_none(),
     );
+    if ctx.err().is_some() {
+        return cancelled_compilation(&input.compile_times);
+    }
 
     let mut emit_result = EmitResult {
         emit_skipped: true,
@@ -239,6 +269,9 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
         });
         result.times.borrow_mut().emit_time += since(input.sys, emit_start);
     }
+    if ctx.err().is_some() {
+        return cancelled_compilation(&input.compile_times);
+    }
     all_diagnostics.extend(emit_result.diagnostics.iter().cloned());
     // PORT: testing
     if let Some(testing) = &input.testing {
@@ -249,10 +282,19 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     // PORT: one report (`stdio::keep_writes`).
     let report = super::stdio::keep_writes();
     for diagnostic in &all_diagnostics {
+        if ctx.err().is_some() {
+            return cancelled_compilation(&input.compile_times);
+        }
         (input.report_diagnostic)(diagnostic);
     }
+    if ctx.err().is_some() {
+        return cancelled_compilation(&input.compile_times);
+    }
 
-    list_files(input, &emit_result);
+    list_files(ctx, input, &emit_result);
+    if ctx.err().is_some() {
+        return cancelled_compilation(&input.compile_times);
+    }
 
     (input.report_error_summary)(&all_diagnostics);
     drop(report);
@@ -262,17 +304,29 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     result
 }
 
-// Go: execute/tsc/emit.go:144 listFiles
+// Go: execute/tsc/emit.go:183 listFiles
 // PORT: Go `fmt.Fprintln(w, "TSFILE:", x)` puts a space between operands.
-fn list_files(input: &EmitInput, emit_result: &EmitResult) {
+fn list_files(ctx: &Context, input: &EmitInput, emit_result: &EmitResult) {
     // PORT: testing. Go `defer input.Testing.OnListFilesEnd(input.Writer)`
-    // is at the end (this function has no early return).
+    // is after `list_files_of_run`, which returns early on a cancel.
     if let Some(testing) = &input.testing {
         testing.on_list_files_start(&input.writer);
     }
+    list_files_of_run(ctx, input, emit_result);
+    // PORT: testing
+    if let Some(testing) = &input.testing {
+        testing.on_list_files_end(&input.writer);
+    }
+}
+
+/// The body of `list_files`.
+fn list_files_of_run(ctx: &Context, input: &EmitInput, emit_result: &EmitResult) {
     let options = options();
     if options.list_emitted_files.is_true() {
         for file in &emit_result.emitted_files {
+            if ctx.err().is_some() {
+                return;
+            }
             write_str(
                 &input.writer,
                 &format!(
@@ -287,7 +341,7 @@ fn list_files(input: &EmitInput, emit_result: &EmitResult) {
     }
     if options.explain_files.is_true() {
         // ts#64159: the names are relative to the system's current directory
-        // (execute/tsc/emit.go:156).
+        // (execute/tsc/emit.go:197).
         crate::program::explain_files_relative_to(
             &mut *input.writer.borrow_mut(),
             &input.config_locale(),
@@ -295,11 +349,10 @@ fn list_files(input: &EmitInput, emit_result: &EmitResult) {
         );
     } else if options.list_files.is_true() || options.list_files_only.is_true() {
         for file in source_files() {
+            if ctx.err().is_some() {
+                return;
+            }
             write_str(&input.writer, &format!("{}\n", source_file_file_name(file)));
         }
-    }
-    // PORT: testing
-    if let Some(testing) = &input.testing {
-        testing.on_list_files_end(&input.writer);
     }
 }

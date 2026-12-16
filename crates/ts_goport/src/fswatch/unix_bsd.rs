@@ -50,6 +50,7 @@ pub const EVFILT_READ: i16 = EventFilter::EVFILT_READ as i16;
 pub const EVFILT_VNODE: i16 = EventFilter::EVFILT_VNODE as i16;
 pub const EV_ADD: u16 = EvFlags::EV_ADD.bits() as u16;
 pub const EV_ENABLE: u16 = EvFlags::EV_ENABLE.bits() as u16;
+pub const EV_DISABLE: u16 = EvFlags::EV_DISABLE.bits() as u16;
 pub const EV_CLEAR: u16 = EvFlags::EV_CLEAR.bits() as u16;
 pub const EV_ERROR: u16 = EvFlags::EV_ERROR.bits() as u16;
 
@@ -75,6 +76,7 @@ const _: () = assert!(
         && EVFILT_VNODE == -0x4
         && EV_ADD == 0x1
         && EV_ENABLE == 0x4
+        && EV_DISABLE == 0x8
         && EV_CLEAR == 0x20
         && EV_ERROR == 0x4000
         && NOTE_DELETE == 0x1
@@ -377,6 +379,14 @@ fn stat_from(m: &std::fs::Metadata) -> Stat_t {
         ino: m.ino(),
         mode: m.mode(),
     }
+}
+
+// Go: syscall_darwin.go Stat
+/// PORT: `std::fs::metadata` makes the same stat(2) call.
+pub fn stat(path: &str, stat: &mut Stat_t) -> Result<(), GoError> {
+    let m = std::fs::metadata(path).map_err(|e| io_error(&e))?;
+    *stat = stat_from(&m);
+    Ok(())
 }
 
 // Go: syscall_darwin.go Lstat

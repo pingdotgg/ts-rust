@@ -939,13 +939,14 @@ impl FanotifyBackend {
     }
 }
 
-// Go: fanotify_linux.go:372 maybeWrapUnsupportedFilesystem
+// Go: fanotify_linux.go:372 maybeWrapUnsupportedFilesystem (ts#65325)
 // PORT: a free function after the `fanotifyBackend` methods (Go puts it
 // after `markDir`).
 pub fn maybe_wrap_unsupported_filesystem(err: GoError) -> GoError {
     if errors::is(&err, &errors::from_value(unix::EOPNOTSUPP))
         || errors::is(&err, &errors::from_value(unix::ENOTSUP))
         || errors::is(&err, &errors::from_value(unix::ENODEV))
+        || errors::is(&err, &errors::from_value(unix::EXDEV))
     {
         return errors::errorf(
             format!("{}: {}", err.error(), ERR_FILESYSTEM_UNSUPPORTED.error()),

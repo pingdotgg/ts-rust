@@ -6,7 +6,7 @@
 //! every file is sent to its checker thread first
 //! (`start_referenced_files_job`), and the rest runs in file order.
 
-use super::affected_files::prints_signatures;
+use super::affected_files::{path_of, prints_signatures};
 use super::build_info::BuildInfoDiagnostic;
 use super::checker_access::*;
 use super::hash::FileInfo;
@@ -44,6 +44,7 @@ pub fn program_to_snapshot(
     if to.snapshot.can_use_incremental_state() {
         to.reuse_from_old_program();
         to.compute_program_file_changes();
+        to.handle_global_file_order_change();
         to.handle_file_delete();
         to.handle_global_scope_change();
         to.handle_pending_emit();
@@ -395,7 +396,23 @@ impl ToProgramSnapshot<'_> {
         }
     }
 
-    // Go: incremental/programtosnapshot.go:210 handleGlobalScopeChange (ts#64845)
+    // Go: incremental/programtosnapshot.go:214 handleGlobalFileOrderChange (ts#64712)
+    fn handle_global_file_order_change(&mut self) {
+        let Some(old_program) = self.old_program else {
+            return;
+        };
+        if !global_file_order_changed(&old_program.snapshot.borrow(), &self.snapshot) {
+            return;
+        }
+        for file in source_files() {
+            self.snapshot.add_file_to_change_set(path_of(file));
+        }
+        // Go deletes the entry of each source file. There are no others.
+        self.snapshot.semantic_diagnostics_per_file.clear();
+        self.snapshot.emit_diagnostics_per_file.clear();
+    }
+
+    // Go: incremental/programtosnapshot.go:247 handleGlobalScopeChange (ts#64845)
     // PORT: Go ranges over a `SyncMap` (random order) and stops at the first
     // file that lost global scope; the result does not depend on the order.
     fn handle_global_scope_change(&mut self) {
@@ -462,6 +479,26 @@ impl ToProgramSnapshot<'_> {
             }
         }
     }
+}
+
+// Go: incremental/programtosnapshot.go:225 globalFileOrderChanged (ts#64712)
+/// Whether the files that affect the global scope in both snapshots have
+/// another order: then a global can get another type, with no change of a text.
+// PORT: Go's `fileOrder` is the order of `file_infos`: the order of the source
+// files, or of the file names in the build info.
+pub(super) fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapshot) -> bool {
+    let affects_global_scope = |snapshot: &Snapshot, path: &Path| {
+        let info = snapshot.file_infos.get(path);
+        info.is_some_and(|info| info.affects_global_scope)
+    };
+    let shared_globals = |snapshot: &Snapshot, other: &Snapshot| -> Vec<Path> {
+        let infos = snapshot.file_infos.iter();
+        infos
+            .filter(|(path, info)| info.affects_global_scope && affects_global_scope(other, path))
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
+    shared_globals(new_snapshot, old_snapshot) != shared_globals(old_snapshot, new_snapshot)
 }
 
 /// The Go `versionText` of `file`, whose hash is the file version.

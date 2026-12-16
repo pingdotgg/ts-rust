@@ -31,6 +31,8 @@ pub mod once;
 pub mod record;
 pub mod shape;
 pub mod shared;
+#[cfg(unix)]
+pub mod signal;
 pub mod small;
 pub mod sorted_map;
 pub mod store_only;

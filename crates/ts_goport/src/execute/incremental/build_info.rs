@@ -761,10 +761,15 @@ pub(super) fn items<T>(list: &Option<Vec<T>>) -> &[T] {
     list.as_deref().unwrap_or_default()
 }
 
-// Go: incremental/buildInfo.go:473 BuildInfo
-// PORT: Go `*collections.OrderedMap[string, any]` is
+/// The member of `BuildInfo::options` that is no declared compiler option: the
+/// directory of the config that has `paths` (ts#64712).
+pub(super) const PATHS_BASE_PATH: &str = "pathsBasePath";
+
+// Go: incremental/buildInfo.go:481 BuildInfo
+// PORT: Go `*BuildInfoCompilerOptions` (ts#64712) is
 // `Option<IndexMap<String, CompilerOptionsValue>>`. Go `any` values read
-// from JSON are `Nil`, `Bool`, `Number`, `String`, `List` or `Map`.
+// from JSON are `Nil`, `Bool`, `Number`, `String`, `List` or `Map`. Go has the
+// type to keep the order of the members of `paths`, which a `Map` keeps too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfo {
     pub version: String,
@@ -917,11 +922,19 @@ impl BuildInfo {
         Some(&file_infos[(file_id.0 - 1) as usize])
     }
 
-    // Go: incremental/buildInfo.go:550 GetCompilerOptions
+    // Go: incremental/buildInfo.go:558 GetCompilerOptions (ts#64712)
     #[must_use]
     pub fn get_compiler_options(&self, build_info_directory: &str) -> CompilerOptions {
         let mut options = CompilerOptions::default();
         for (option, value) in self.options.iter().flatten() {
+            if option == PATHS_BASE_PATH {
+                let path = parse_string(value);
+                if !path.is_empty() && !build_info_directory.is_empty() {
+                    options.paths_base_path =
+                        get_normalized_absolute_path(&path, build_info_directory);
+                }
+                continue;
+            }
             if !build_info_directory.is_empty() {
                 let (result, ok) = convert_option_to_absolute_path(
                     option,
@@ -1126,9 +1139,15 @@ impl BuildInfoRootInfoReader {
         }
     }
 
-    // Go: incremental/buildInfo.go:686 Roots
+    // Go: incremental/buildInfo.go:703 Roots
     pub fn roots(&self) -> impl Iterator<Item = &Path> {
         self.roots.keys()
+    }
+
+    // Go: incremental/buildInfo.go:707 HasRoot (ts#64898)
+    #[must_use]
+    pub fn has_root(&self, path: &Path) -> bool {
+        self.roots.contains_key(path)
     }
 
     // Go: incremental/buildInfo.go:690 RootFileName (ts#64159)
@@ -1146,6 +1165,9 @@ impl BuildInfoRootInfoReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::tsoptions::{
+        compiler_options_affect_emit, compiler_options_affect_semantic_diagnostics,
+    };
 
     // Every buildinfo shape in one file: the three root forms, the three
     // file info forms, options with a map and a list, nested diagnostics,
@@ -1318,6 +1340,44 @@ mod tests {
             round_tripped.latest_changed_dts_file,
             build_info.latest_changed_dts_file
         );
+    }
+
+    // Go: incremental/buildinfo_path_test.go:48 TestBuildInfoCompilerOptionsJSONRoundTrip (ts#64712)
+    #[test]
+    fn test_build_info_compiler_options_json_round_trip() {
+        let input = r#"{"options":{"paths":{"second":["b","a"],"first":[]},"rootDirs":["./src","../generated"],"typeRoots":["./types"],"types":[],"customConditions":["custom"],"pathsBasePath":"../configs/first"}}"#;
+        let mut info = BuildInfo::default();
+        json_unmarshal(input.as_bytes(), &mut info, &[]).unwrap();
+        let options = info.get_compiler_options("/project/dist");
+        let paths: Vec<_> = options.paths.iter().flatten().collect();
+        let strings = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
+        assert_eq!(
+            paths,
+            [
+                (&"second".to_string(), &strings(&["b", "a"])),
+                (&"first".to_string(), &strings(&[])),
+            ]
+        );
+        assert_eq!(options.types, strings(&[]));
+        assert_eq!(
+            options.root_dirs,
+            strings(&["/project/dist/src", "/project/generated"])
+        );
+        assert_eq!(options.type_roots, strings(&["/project/dist/types"]));
+        assert_eq!(options.paths_base_path, "/project/configs/first");
+        assert_eq!(info.get_compiler_options("").paths_base_path, "");
+        let data = json_marshal(&info, &[]).unwrap();
+        assert_eq!(data, input);
+        let mut restored = BuildInfo::default();
+        json_unmarshal(data.as_bytes(), &mut restored, &[]).unwrap();
+        let restored_options = restored.get_compiler_options("/project/dist");
+        assert!(options.deep_equal(&restored_options));
+        let (options, restored_options) = (Some(&options), Some(&restored_options));
+        assert!(!compiler_options_affect_emit(options, restored_options));
+        assert!(!compiler_options_affect_semantic_diagnostics(
+            options,
+            restored_options
+        ));
     }
 
     // PORT: no Go test. incremental/buildInfo.go:529 ResolveBuildInfoFileName

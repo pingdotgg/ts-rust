@@ -26,7 +26,7 @@ xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
 # crates/ts_wasm).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 rustix = { version = "=1.1.5", features = ["event", "fs", "pipe", "process", "stdio", "termios"] }
-# Go `os/signal` Notify for `signal.NotifyContext` in cmd/tsc (--watch, --lsp).
+# execute/tsc/stdio.rs: the end by SIGPIPE, as Go's runtime does it.
 signal-hook = "=0.4.4"
 
 # ipc/transport.rs: Windows named pipes for `--pipe` (Go `winio.ListenPipe`),

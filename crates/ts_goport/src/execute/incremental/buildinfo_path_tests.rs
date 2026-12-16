@@ -1,5 +1,5 @@
-//! Port of the deletion tests of execute/incremental/buildinfo_path_test.go
-//! (ts#64845). `TestBuildInfoPathJSONRoundTrip` of the same Go file is in
+//! Port of execute/incremental/buildinfo_path_test.go (ts#64845, ts#64712) and
+//! programtosnapshot_test.go. The two JSON tests of the first file are in
 //! build_info.rs.
 //!
 //! PORT: Go builds each program over a new `vfstest` map file system. Here a
@@ -16,7 +16,10 @@ use crate::execute::incremental::incremental::parse_build_info;
 use crate::execute::incremental::program::new_program;
 use crate::execute::incremental::snapshot_to_build_info::snapshot_to_build_info;
 use crate::frontend::compiler::{ProgramOptions, new_compiler_host};
-use crate::frontend::tsoptions::{get_default_lib_file_name, new_parsed_command_line};
+use crate::frontend::tsoptions::{
+    compiler_options_affect_emit, compiler_options_affect_semantic_diagnostics,
+    get_default_lib_file_name, new_parsed_command_line,
+};
 use crate::frontend::tspath::{ComparePathsOptions, to_path};
 use crate::frontend::vfs::osvfs_fs;
 use crate::program::{go_frontend_program, new_program_version, release_program};
@@ -198,6 +201,71 @@ fn release(programs: impl IntoIterator<Item = TestProgram>) {
         let version = program.version;
         drop(program);
         release_program(version);
+    }
+}
+
+// Go: execute/incremental/buildinfo_path_test.go:74 TestBuildInfoCompilerOptionsCachedRoundTrip (ts#65116)
+#[test]
+fn test_build_info_compiler_options_cached_round_trip() {
+    for empty in [false, true] {
+        let dir = TestDir::new(&format!("cached-options-{empty}"));
+        let strings = |values: &[String]| Some(if empty { Vec::new() } else { values.to_vec() });
+        let custom = strings(&["custom".to_string()]);
+        let mut paths = IndexMap::default();
+        if !empty {
+            let second = ["./second", "./fallback"].map(str::to_string);
+            paths.insert("second".to_string(), Some(second.to_vec()));
+            paths.insert("first".to_string(), Some(Vec::new()));
+        }
+        let options = CompilerOptions {
+            incremental: Tristate::True,
+            paths: Some(paths),
+            paths_base_path: dir.path("/project"),
+            root_dirs: strings(&[dir.path("/project/src"), dir.path("/generated")]),
+            type_roots: strings(&[dir.path("/project/types")]),
+            types: custom.clone(),
+            custom_conditions: custom,
+            module_suffixes: strings(&[".custom".to_string(), String::new()]),
+            lib: strings(&["lib.es5.d.ts".to_string()]),
+            ..CompilerOptions::default()
+        };
+        let program = new_deletion_test_program(
+            &dir,
+            &files(&[
+                ("/lib/lib.d.ts", DELETION_TEST_LIB),
+                ("/project/consumer.ts", "export {};"),
+            ]),
+            &["consumer.ts"],
+            &options,
+            None,
+        );
+        let info = program.with(|program| {
+            let snapshot = program.snapshot.borrow();
+            snapshot_to_build_info(&snapshot, &dir.path("/project/dist/state.tsbuildinfo"))
+                .unwrap_or_else(|err| panic!("{empty}: {err:?}"))
+        });
+        let data = json_marshal(&info, &[]).unwrap();
+        let mut restored = super::super::build_info::BuildInfo::default();
+        json_unmarshal(data.as_bytes(), &mut restored, &[]).unwrap();
+        let cached_options = info.get_compiler_options(&dir.path("/project/dist"));
+        let disk_options = restored.get_compiler_options(&dir.path("/project/dist"));
+        assert!(cached_options.deep_equal(&disk_options), "{empty}");
+        let (old, new) = (Some(&options), Some(&cached_options));
+        assert!(!compiler_options_affect_emit(old, new), "{empty}");
+        assert!(
+            !compiler_options_affect_semantic_diagnostics(old, new),
+            "{empty}"
+        );
+        let names = |options: &CompilerOptions| -> Vec<String> {
+            options
+                .paths
+                .iter()
+                .flatten()
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        assert_eq!(names(&cached_options), names(&options), "{empty}");
+        release([program]);
     }
 }
 
@@ -834,5 +902,89 @@ fn test_global_deletion_preserves_skipped_library_diagnostics() {
             diagnostics.len()
         );
         release([current, old]);
+    }
+}
+
+// Go: execute/incremental/programtosnapshot_test.go:11 TestGlobalFileDeletionAfterNonGlobalFile
+#[test]
+fn test_global_file_deletion_after_non_global_file() {
+    for global_first in [false, true] {
+        let dir = TestDir::new(&format!("global-first-{global_first}"));
+        let program = new_deletion_test_program(
+            &dir,
+            &files(&[
+                ("/lib/lib.d.ts", DELETION_TEST_LIB),
+                ("/project/consumer.ts", "export {};"),
+            ]),
+            &["consumer.ts"],
+            &CompilerOptions {
+                incremental: Tristate::True,
+                no_emit: Tristate::True,
+                ..CompilerOptions::default()
+            },
+            None,
+        );
+        let scope = enter_program(Some(program.version));
+        let old = snapshot_only_program([]);
+        let mut to = to_program_snapshot(&program, &old);
+        let global = FileInfo {
+            affects_global_scope: true,
+            ..FileInfo::default()
+        };
+        let mut deletions = [
+            (Path::from("/empty.d.ts"), FileInfo::default()),
+            (Path::from("/globals.d.ts"), global),
+        ];
+        if global_first {
+            deletions.swap(0, 1);
+        }
+        let current = to.snapshot.file_infos.clone();
+        for_each_deleted_file(
+            |callback| {
+                let _ = deletions.iter().all(|(path, info)| callback(path, info));
+            },
+            &current,
+            |path, info| to.handle_deleted_file(path, info.affects_global_scope),
+        );
+        assert!(to.global_file_removed, "{global_first}");
+        to.invalidate_global_scope();
+        let consumer = dir.key("/project/consumer.ts");
+        assert!(
+            to.snapshot.changed_files_set.contains(&consumer),
+            "{global_first}"
+        );
+        assert!(to.snapshot.build_info_emit_pending, "{global_first}");
+        drop(to);
+        drop(old);
+        drop(scope);
+        release([program]);
+    }
+}
+
+// Go: execute/incremental/programtosnapshot_test.go:51 TestGlobalFileOrderChanged (ts#64712)
+#[test]
+fn test_global_file_order_changed() {
+    let options = crate::program::intern_compiler_options(&CompilerOptions::default());
+    let snapshot = |order: &str| {
+        let mut snapshot = Snapshot::new(options);
+        for path in order.split(' ') {
+            let info = FileInfo {
+                affects_global_scope: path != "/module",
+                ..FileInfo::default()
+            };
+            snapshot.file_infos.insert(Path::from(path), info);
+        }
+        snapshot
+    };
+    for (name, old, new, changed) in [
+        ("unchanged", "/a /module /b", "/a /module /b", false),
+        ("global reorder", "/a /module /b", "/b /module /a", true),
+        ("module reorder", "/a /module /b", "/module /a /b", false),
+        ("global added", "/a /b", "/a /new /b", false),
+        ("global removed", "/a /removed /b", "/a /b", false),
+        ("reorder with removal", "/a /removed /b", "/b /a", true),
+    ] {
+        let is_changed = global_file_order_changed(&snapshot(old), &snapshot(new));
+        assert_eq!(is_changed, changed, "{name}");
     }
 }
