@@ -835,6 +835,8 @@ pub struct Checker {
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
+    /// For the job of a file (`Checker::tell_sign`).
+    pub(crate) early_signs: Option<OfThreads<super::job_order::EarlySigns>>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1042,6 +1044,9 @@ pub struct Checker {
     /// The memory of the candidates of the inferences. An inference walk that
     /// only adds candidates leaves `heap` as it was (`infer_memo.rs`).
     pub inference_heap: Bump,
+    /// Contexts of conditional types that nothing uses any more, and their
+    /// counts of inferences (`end_conditional_context`).
+    pub(super) free_contexts: Vec<(InferenceContextId, usize)>,
     /// Which facts are final, and the maps of facts.
     pub(crate) frames: Frames,
 
@@ -1128,6 +1133,7 @@ impl Checker {
             cycle_decides: false,
             open_tables: Vec::new(),
             is_stopped: None,
+            early_signs: None,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
@@ -1242,6 +1248,7 @@ impl Checker {
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             inference_heap: Bump::new(),
+            free_contexts: Vec::new(),
             tracer: None,
             effect_links: None,
             binary_frames: Vec::new(),
@@ -1259,6 +1266,15 @@ impl Checker {
         let mut checker = Self::first(checker_index, false, false);
         checker.fixed.shared_rules = SharedRules::alone();
         checker.begin_order(file);
+        checker
+    }
+
+    /// A checker for the second check of a program in fast mode
+    /// (`program::second_check`).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn again(checker_index: usize) -> Checker {
+        let mut checker = Self::first(checker_index, false, false);
+        checker.fixed.shared_rules = SharedRules::again();
         checker
     }
 

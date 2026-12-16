@@ -29,6 +29,10 @@
 //! These checks have a budget (`most_work`). When it is empty, the check of the
 //! whole program takes less time, so it starts at once.
 //!
+//! A file can take as long as all others together, and its sign comes early. So
+//! when the file has no outputs, a worker without a file begins the new check
+//! while the first one still runs (`Pass::run_early`).
+//!
 //! The errors of a file and its outputs come from one check. So the checker of a
 //! check after the last job also makes what the job of the file has made after
 //! its check (`Pass::check_lines`).
@@ -50,12 +54,13 @@
 //! # No result
 //!
 //! Then the caller checks the program again with Go's split
-//! (`PendingCheckerGroup::wait`):
+//! (`PendingCheckerGroup::wait`). When there are signs and free threads, it has
+//! begun with that before (`second_check`):
 //! - the error of a limit shows: in Go a checker that knows more reaches a limit
 //!   later (`Checker::reach_limit`). Then all workers end at their next statement
 //!   (`Checker::is_stopped`);
 //! - the checks after a sign cost too much, or too many values are for one job
-//!   only (`State::private`);
+//!   only (`Checker::tell_private_values`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
 //! - with `noEmitOnError`, an error is not in each order;
@@ -78,7 +83,7 @@ use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::JobEnds;
-use crate::checker::job_order::{Budget, First, Firsts};
+use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
@@ -193,6 +198,16 @@ fn most_work(checked: u64, all: u64) -> u64 {
     500_000 + 2 * all
 }
 
+fn nodes_of(file: Node) -> u64 {
+    source_file_info(file).node_count as u64
+}
+
+/// The checks after the last job can have so many nodes, or a third of all. Each
+/// line has a new checker, which makes all types that its files need. With 63% of
+/// webpack that took longer than the check of the whole program, and with 40% of
+/// jest and 51% of prettier the budget was not enough.
+const MOST_NODES_AGAIN: u64 = 20_000;
+
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
@@ -237,6 +252,15 @@ fn new_checker(me: usize, file: Node, budget: &OfThreads<Budget>) -> Checker {
     let mut checker = Checker::of_one_file(me, file);
     checker.job_order.budget = Some(OfThreads::clone(budget));
     checker
+}
+
+/// Runs a check that can leave (`Checker::leave_job`). None when it did.
+fn run_to_end<T>(run: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| with_lookups(run))) {
+        Ok((found, _)) => Some(found),
+        Err(panic) if panic.is::<JobEnds>() => None,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }
 
 /// Checks `file` from its last statement to the first, in the job of `checker`.
@@ -286,15 +310,19 @@ pub(super) struct Pass {
     /// Pays for all checks that follow a sign. When it is empty, the whole
     /// program is checked again at once.
     budget: OfThreads<Budget>,
-    /// How many values the jobs can keep for themselves (`State::private`).
-    most_private: usize,
     /// The pass ends without a result.
     stopped: OfThreads<AtomicBool>,
     /// The emit of each file follows its check, in its job.
     pub(super) emit: Option<OfThreads<FileJobs<PrintedFile>>>,
     state: Mutex<State>,
-    /// Signals that every file has its result, or `stopped`.
+    /// Signals that every file has its result, or `stopped`, or a new one of
+    /// `State::early`.
     done: Condvar,
+    early_signs: OfThreads<EarlySigns>,
+    /// The nodes of all files that it checks.
+    checked_nodes: u64,
+    /// `Pass::find_parts`.
+    parts: OnceLock<Vec<usize>>,
 }
 
 /// An error that the job of another file has found. Files are positions in
@@ -344,6 +372,9 @@ struct State {
     /// The files in which the order shows: `check_backwards` has found other
     /// errors, or an earlier file finds an error there.
     order_shows: Vec<usize>,
+    /// PERF: `Pass::has_too_many_cycles` looks again when there are so many
+    /// cycles and errors of cycles.
+    next_look: usize,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
     /// The files with an open order in the values of imports.
@@ -354,13 +385,10 @@ struct State {
     firsts: Vec<(usize, Firsts)>,
     /// `FileJob::open_texts` of all jobs.
     open_texts: Vec<usize>,
-    /// How many values only one job knows, for all files that are done. When all
-    /// files use a constant that needs itself (TS7022), each job computes all
-    /// that depends on it again: 1,000 values for each file and more. Sentry
-    /// has 10, most projects 0 to 2, and one with many open orders 50.
-    private: usize,
     /// What `check_alone` has found in the files with a limit.
     limits: Vec<(usize, Vec<Diagnostic>)>,
+    /// What `run_early` has found for files whose job still runs.
+    early: FxHashMap<usize, Checked>,
     /// What the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
     panic: Option<Box<dyn std::any::Any + Send>>,
@@ -407,18 +435,18 @@ impl Pass {
         } else {
             FileQueue::new(all.clone(), weights, &imports, split.workers)
         };
-        let nodes = |file: Node| source_file_info(file).node_count as u64;
-        let checked: u64 = all.iter().map(|&i| nodes(files[i])).sum();
-        let budget = most_work(checked, order.iter().map(|&file| nodes(file)).sum());
+        let checked_nodes = all.iter().map(|&i| nodes_of(files[i])).sum();
+        let all_nodes = order.iter().map(|&file| nodes_of(file)).sum();
+        let budget = most_work(checked_nodes, all_nodes);
         let mut results = vec![Some(Checked::default()); files.len()];
         for &i in &all {
             results[i] = None;
         }
+        let early_signs = OfThreads::new(EarlySigns::new(all.len()));
         Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
-            budget: OfThreads::new(Budget::new(budget)),
-            most_private: 30_000 + 100 * all.len(),
+            budget: OfThreads::new(Budget::new(budget, OfThreads::clone(&early_signs))),
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
             state: Mutex::new(State {
@@ -428,6 +456,9 @@ impl Pass {
                 ..State::default()
             }),
             done: Condvar::new(),
+            early_signs,
+            checked_nodes,
+            parts: OnceLock::new(),
             files,
             position,
             imports: Arc::clone(&split.imports),
@@ -501,7 +532,10 @@ impl Pass {
                     self.lock().globals.extend(globals);
                 }
                 checker.begin_file(file);
+                checker.job_order.has_outputs = self.has_outputs(file);
+                checker.early_signs = Some(OfThreads::clone(&self.early_signs));
                 self.check_file(me, checker, i, check);
+                checker.early_signs = None;
                 checker.end_check();
             });
             self.check_declarations(file);
@@ -521,10 +555,51 @@ impl Pass {
         if let Some(emit) = self.emit.as_ref().filter(|_| !self.is_stopped()) {
             emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
-        with_checker_at(me, |checker| checker.is_stopped = None);
         if self.is_stopped() {
-            // `wait` can still wait.
+            // `wait` and the workers without a file can still wait.
             self.stop(&mut self.lock());
+        }
+        self.run_early(me, check);
+        with_checker_at(me, |checker| checker.is_stopped = None);
+    }
+
+    /// Checker `me` has no file any more. While others have one, it begins the
+    /// checks that follow their signs.
+    fn run_early(&self, me: usize, check: Check) {
+        while let Some(file) = self.early_signs.next() {
+            let i = self.position[file.file_index()].expect("a file of the pass");
+            let found = with_checker_at(me, |checker| self.check_alone(me, checker, i, 0, check));
+            let mut state = self.lock();
+            match found {
+                Ok(found) => {
+                    state.early.insert(i, found);
+                    self.done.notify_all();
+                }
+                Err(cause) => {
+                    Stats::add_redo(|| format!("{}: {cause}", self.name(i)));
+                    self.stop(&mut state);
+                }
+            }
+        }
+    }
+
+    /// What `run_early` has found, or finds now, for file `i`. None when the job
+    /// of the file has to check it alone.
+    fn wait_for_early(&self, checker: &Checker, i: usize) -> Option<Result<Checked, &'static str>> {
+        let order = &checker.job_order;
+        let is_begun = order.has_told.get() && !order.has_outputs;
+        if !is_begun || self.early_signs.take_back(self.files[i]) {
+            return None;
+        }
+        let mut state = self.lock();
+        loop {
+            if self.is_stopped() {
+                return Some(Err(ENDS_EARLY));
+            }
+            if let Some(found) = state.early.remove(&i) {
+                return Some(Ok(found));
+            }
+            state = (self.done.wait(state)).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -551,6 +626,11 @@ impl Pass {
     /// The job of a file does more than the check.
     fn works_after_check(&self) -> bool {
         self.declarations || self.emit.is_some()
+    }
+
+    /// `works_after_check` for `file`: a declaration file has no outputs.
+    fn has_outputs(&self, file: Node) -> bool {
+        self.works_after_check() && !source_file_info(file).is_declaration_file
     }
 
     /// The order of types is open in the values of `imports`. False when file
@@ -588,11 +668,14 @@ impl Pass {
         let has_limit = checker.limit_decides.take();
         let own_order_decides = checker.job_order.own_order_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_order_decides;
+        // The check can have begun again, and the other thread has worked for it.
+        has_sign |= checker.job_order.has_told.get();
         let open_imports = checker.job_order.open_imports.take();
         let by_order = checker.job_order.is_open_by_order.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
-        let private = checker.private_values();
+        let has_private = checker.private_values() > 0;
+        checker.tell_private_values();
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -624,6 +707,7 @@ impl Pass {
         let order_shows = is_silent
             || has_cycle
                 && (checker.job.has_late_nodes
+                    || checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.
@@ -650,7 +734,10 @@ impl Pass {
         if has_sign {
             let is_limited = has_doubt && !by_order;
             let most_types = if is_limited { MOST_TYPES } else { 0 };
-            match self.check_alone(me, checker, i, most_types, check) {
+            let early = self.wait_for_early(checker, i);
+            let found =
+                early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
+            match found {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
@@ -672,34 +759,37 @@ impl Pass {
         set_checker_of(file, me);
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
-        if has_cycle || private > 0 {
+        if has_cycle || has_private {
             state.cycles.push(i);
         }
         if order_shows {
             state.order_shows.push(i);
         }
+        if order_shows || cycle_errors.iter().any(|&(_, place, ..)| place != i) {
+            // Then the files with a cycle are checked again.
+            self.early_signs.doubt(Doubt::Perhaps);
+        }
+        state.cycle_errors.extend(cycle_errors);
         if is_known {
             state.known_order.insert(i);
         }
-        state.cycle_errors.extend(cycle_errors);
         let open_texts = open_texts.into_iter();
         (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
-        state.private += private;
         if !firsts.is_empty() {
             state.firsts.push((i, firsts));
         }
-        if state.private > self.most_private && !self.is_stopped() {
-            // The way of Go is faster then.
-            cause = cause.or(Some("too many values that only one job knows"));
+        if state.open > 0 && self.has_too_many_cycles(&mut state) {
+            cause = Some(TOO_MUCH);
         }
         if let Some(cause) = cause {
             Stats::add_redo(|| format!("{}: {cause}", self.name(i)));
             self.stop(&mut state);
         } else if state.open == 0 {
             self.done.notify_all();
+            self.early_signs.end();
         }
     }
 
@@ -761,23 +851,17 @@ impl Pass {
         alone.job_order.most_types = most_types;
         let has_ended =
             || self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over();
-        let run = std::panic::AssertUnwindSafe(|| {
-            with_lookups(|| {
-                for &file in &line {
-                    check(&mut alone, file);
-                    // Then the checker can check nothing more.
-                    if has_ended() {
-                        return None;
-                    }
+        let found = run_to_end(|| {
+            for &file in &line {
+                check(&mut alone, file);
+                // Then the checker can check nothing more.
+                if has_ended() {
+                    return None;
                 }
-                Some(AsGo::new(&mut alone, file, check))
-            })
+            }
+            Some(AsGo::new(&mut alone, file, check))
         });
-        let found = match std::panic::catch_unwind(run) {
-            Ok((found, _)) => found,
-            Err(panic) if panic.is::<JobEnds>() => None,
-            Err(panic) => std::panic::resume_unwind(panic),
-        };
+        let found = found.flatten();
         // The start of `alone`, which shares nothing, has ended this for the
         // thread.
         goport_cell::writers::begin();
@@ -790,7 +874,7 @@ impl Pass {
             format!("{}, after {} files, work {work}", self.name(i), line.len())
         });
         self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
-        if self.works_after_check() {
+        if self.has_outputs(file) {
             checker.job.outputs().others.0.push(alone);
         }
         Ok(found.checked)
@@ -809,29 +893,68 @@ impl Pass {
     /// Not every order of the jobs shows a cycle: the values can go out before
     /// somebody enters it in another way. So a part of the program that has
     /// nothing to do with this one must not get another answer from it.
-    fn files_with_cycles(&self, state: &mut State) -> Vec<usize> {
+    ///
+    /// While jobs run these are the ones that are sure: later ones only add to
+    /// them.
+    fn files_with_cycles(&self, state: &State) -> Vec<usize> {
         let errors = &state.cycle_errors;
         let own = errors.iter().filter(|(job, file, ..)| job == file);
         let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
         let shared = errors.iter().filter_map(|&(job, file, code, pos)| {
             let is_shared = job != file && in_cycle.contains(&job);
-            (is_shared || !errors.contains(&(file, file, code, pos))).then_some(file)
+            let is_checked = || state.open == 0 || state.results[file].is_some();
+            let is_lost = || !errors.contains(&(file, file, code, pos)) && is_checked();
+            (is_shared || is_lost()).then_some(file)
         });
         let mut files: Vec<usize> = shared.collect();
-        files.append(&mut state.order_shows);
+        files.extend_from_slice(&state.order_shows);
         if files.is_empty() {
             return files;
         }
-        let parts = self.parts();
+        let parts = self.parts.get_or_init(|| self.find_parts());
         let with_cycle: FxHashSet<usize> = files.iter().map(|&file| parts[file]).collect();
-        let cycles = std::mem::take(&mut state.cycles).into_iter();
+        let cycles = state.cycles.iter().copied();
         files.extend(cycles.filter(|&file| with_cycle.contains(&parts[file])));
         files
     }
 
+    /// PERF: true when the files with cycles until now are too many for
+    /// `check_in_lines`. Then the pass has no result, so its other jobs are in
+    /// vain. In jest the last one takes a second.
+    fn has_too_many_cycles(&self, state: &mut State) -> bool {
+        if state.order_shows.is_empty() && state.cycle_errors.is_empty() {
+            return false;
+        }
+        let count = state.order_shows.len() + state.cycle_errors.len() + state.cycles.len();
+        if count < state.next_look {
+            return false;
+        }
+        state.next_look = count + count / 4 + 1;
+        self.is_too_much(&self.files_with_cycles(state))
+    }
+
+    /// Have the lines of `files`, up to the last of these, too many nodes
+    /// (`MOST_NODES_AGAIN`)?
+    fn is_too_much<'a>(&self, files: impl IntoIterator<Item = &'a usize>) -> bool {
+        let mut ends: FxHashMap<usize, usize> = FxHashMap::default();
+        for &i in files {
+            let (line, at) = place_in_line(self.files[i]);
+            let end = ends.entry(line).or_default();
+            *end = at.max(*end);
+        }
+        let checked = self.files.iter().filter(|file| {
+            self.position[file.file_index()].is_some() && {
+                let (line, at) = place_in_line(**file);
+                ends.get(&line).is_some_and(|&end| at <= end)
+            }
+        });
+        let nodes: u64 = checked.map(|&file| nodes_of(file)).sum();
+        nodes > MOST_NODES_AGAIN && nodes * 3 > self.checked_nodes
+    }
+
     /// The part of the program of each file. Imports connect the files of a part.
     /// The ones that are no modules see each other without an import.
-    fn parts(&self) -> Vec<usize> {
+    fn find_parts(&self) -> Vec<usize> {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut parts: Vec<usize> = (0..order.len()).collect();
@@ -895,6 +1018,9 @@ impl Pass {
         if files.is_empty() {
             return Some(Vec::new());
         }
+        if self.is_too_much(files) {
+            return None;
+        }
         Stats::add_sign(|| format!("{} files after the check", files.len()));
         let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
         for &i in files {
@@ -910,7 +1036,8 @@ impl Pass {
         });
         let results = self.check_lines(jobs.collect(), check)?;
         let files = lines.values().flat_map(|wanted| wanted.values().copied());
-        Some(files.zip(results).collect())
+        // A check that has ended early has fewer.
+        (results.len() == files.clone().count()).then(|| files.zip(results).collect())
     }
 
     /// A new checker for each line checks its files. The results of the ones
@@ -921,13 +1048,16 @@ impl Pass {
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
+            let is_stopped = OfThreads::clone(&self.stopped);
             let (declarations, emit) = (self.declarations, self.emit.clone());
             send_thread_job(me, move || {
                 let last = *line.last().expect("not empty");
                 let mut checker = new_checker(me, last, &budget);
-                let (results, _) = with_lookups(|| {
-                    // Then the checker can check nothing more.
-                    let files = line.into_iter().take_while(|_| !budget.is_over());
+                checker.is_stopped = Some(OfThreads::clone(&is_stopped));
+                // Then the checker can check nothing more.
+                let has_ended = || is_stopped.load(Ordering::Relaxed) || budget.is_over();
+                let results = run_to_end(|| {
+                    let files = line.into_iter().take_while(|_| !has_ended());
                     let results = files.filter_map(|file| {
                         if wanted.contains(&file) {
                             return Some(AsGo::new(&mut checker, file, check));
@@ -937,8 +1067,10 @@ impl Pass {
                     });
                     results.collect::<Vec<_>>()
                 });
+                checker.is_stopped = None;
                 as_worker(&mut checker, || {
-                    for file in wanted.into_iter().take_while(|_| !budget.is_over()) {
+                    let goes_on = |_: &Node| results.is_some() && !has_ended();
+                    for file in wanted.into_iter().take_while(goes_on) {
                         set_checker_of(file, me);
                         if declarations {
                             with_declaration_diagnostic_cache(|cache| cache.remove(&file));
@@ -952,7 +1084,7 @@ impl Pass {
                 // The start of `checker`, which shares nothing, has ended this
                 // for the thread.
                 goport_cell::writers::begin();
-                results
+                results.unwrap_or_default()
             })
         });
         let results = wait_jobs(jobs.collect()).into_iter().flatten().collect();
@@ -978,9 +1110,18 @@ impl Pass {
         self.stopped.store(true, Ordering::Relaxed);
         state.has_errors = true;
         self.done.notify_all();
+        self.early_signs.end();
         if let Some(emit) = &self.emit {
             emit.fail();
         }
+    }
+
+    /// Waits until the pass can be without a result, and enough threads have no
+    /// file for the check of the whole program (`second_check`). False when the
+    /// last job has ended before.
+    pub(super) fn wait_for_doubt(&self) -> bool {
+        let count = with_tables(|tables| tables.go_split.checker_count());
+        crate::fast_mode::has_one_program() && self.early_signs.wait_for_doubt(count)
     }
 
     /// Waits for the check. The diagnostics of each file, or None when they
@@ -1052,7 +1193,7 @@ impl Pass {
         let after_others = errors.iter().filter(|error| is_after_other(error));
         let after_others: Vec<usize> = after_others.map(|error| error.file).collect();
         state.order_shows.extend(after_others);
-        again.extend(self.files_with_cycles(&mut state));
+        again.extend(self.files_with_cycles(&state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
         // one has the value (the parameters of a function expression).
