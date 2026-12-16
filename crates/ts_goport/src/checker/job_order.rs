@@ -50,6 +50,10 @@ pub struct JobOrder {
     /// This check takes the other answer for `Nesting::Unsure`
     /// (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// PERF: what `Checker::contains_part` has found.
+    contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
+    /// PERF: what `Checker::size_of_type` has counted.
+    sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
 
 /// What a check of only the file of this job has as base constraint of a type.
@@ -307,9 +311,9 @@ impl Checker {
             && self.import_with(if is_later { t } else { last }).is_nil()
         {
             Some(is_later)
-        } else if self.is_made_from(t, last, &mut BUDGET.clone()) || is_declared_conditional(last) {
+        } else if is_declared_conditional(last) || self.contains_part(t, last) {
             Some(true)
-        } else if self.is_made_from(last, t, &mut BUDGET.clone()) {
+        } else if self.contains_part(last, t) {
             Some(false)
         } else {
             None
@@ -319,6 +323,17 @@ impl Checker {
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
         self.is_newer(t, last, false) != Some(false)
+    }
+
+    /// `is_made_from` for a pair of types on a stack.
+    fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
+        if let Some(&found) = self.job_order.contained.borrow().get(&(t, part)) {
+            return found;
+        }
+        let found = self.is_made_from(t, part, &mut BUDGET.clone());
+        let mut contained = self.job_order.contained.borrow_mut();
+        contained.insert((t, part), found);
+        found
     }
 
     /// Is `part` in `t` (`for_each_part`)? Then it is older in each order.
@@ -344,9 +359,9 @@ impl Checker {
     /// recursion that does not end: `F<T>` that has an `F<G<T>>`, or an
     /// `F<[...T, K]>`. Some generic types can take turns in it.
     fn is_growing(&self, same: &[TypeId]) -> bool {
-        let mut known = FxHashMap::default();
+        let known = &mut *self.job_order.sizes.borrow_mut();
         let sizes: Vec<u32> = (same.iter().rev().take(MORE_LEVELS + 3))
-            .map(|&t| self.size_of_type(t, 0, &mut known))
+            .map(|&t| self.size_of_type(t, 0, known))
             .collect();
         (1..=3).any(|turns| {
             sizes.len() >= MORE_LEVELS + turns
@@ -365,7 +380,7 @@ impl Checker {
         if let Some(&size) = known.get(&t) {
             return size;
         }
-        if self.is_of_start(t) || above > 200 || known.len() > 10_000 {
+        if self.is_of_start(t) || above > 200 || known.len() > 100_000 {
             return 0;
         }
         let (mut size, mut parts) = (0, 0);
