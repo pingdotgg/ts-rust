@@ -29,7 +29,7 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
-use crate::checker::frames::{Found, Report};
+use crate::checker::frames::{Found, PropertyReported, Report};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
@@ -726,6 +726,21 @@ impl Checker {
         if is_foreign && self.job.reach[at] != Reach::All {
             self.job.errors += 1;
             self.log_change(Undo::ErrorCount);
+        }
+    }
+
+    /// Adds an error that Go has one time for each name: the first one. The mark
+    /// of the name goes out with the error. So who takes the fact from another
+    /// job, and checks the name again with another type, is silent.
+    pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
+        let mark = PropertyReported(name);
+        if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
+            return;
+        }
+        let reports = self.job.reports;
+        report(self);
+        if self.has_frames() && self.job.reports != reports {
+            let _ = self.set(mark, NodeCheckFlags::TYPE_CHECKED);
         }
     }
 
