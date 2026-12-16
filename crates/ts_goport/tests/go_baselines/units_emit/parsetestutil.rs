@@ -15,7 +15,11 @@ pub(crate) fn parse_type_script(text: &str, jsx: bool) -> Node {
 /// `parse_type_script` for a test that reads fields of the
 /// `*ast.SourceFile`, such as `ExternalModuleIndicator`.
 pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> Arc<SourceFile> {
-    let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
+    parse_file(if jsx { "/main.tsx" } else { "/main.ts" }, text)
+}
+
+/// Go `parser.ParseSourceFile` with the script kind of the file name.
+pub(crate) fn parse_file(file_name: &str, text: &str) -> Arc<SourceFile> {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
