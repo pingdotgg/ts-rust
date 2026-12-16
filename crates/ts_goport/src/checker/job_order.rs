@@ -40,8 +40,12 @@ pub struct JobOrder {
     /// and that can decide an answer.
     pub imports: RefCell<Vec<Node>>,
     /// Rule `known`: the conditional types that are the restrictive form of a
-    /// type, when this job has asked for that form.
-    restrictive: Notes<()>,
+    /// type, when this job has asked for that form. True when it has asked for
+    /// their distributive constraint before: Go keeps that one.
+    restrictive: Notes<bool>,
+    /// Rule `known`: the conditional types whose distributive constraint this
+    /// job has asked for. The ones without a constraint are not here.
+    distributive: Notes<()>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -90,6 +94,7 @@ impl JobOrder {
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
         self.restrictive.lose(start);
+        self.distributive.lose(start);
         self.aliases.lose(start);
         self.constraints.lose(start);
     }
@@ -632,11 +637,25 @@ impl Checker {
         if self.shared_rules.known
             && form.flags().intersects(TypeFlags::CONDITIONAL)
             && form.as_conditional_type().root().is_distributive()
+            && self.job_order.restrictive.get(form).is_none()
+        {
+            let keeps_constraint = self.job_order.distributive.get(form).is_some();
+            let now = self.now();
+            (self.job_order.restrictive).insert(form, keeps_constraint, now);
+            self.test_restrictive_form(form);
+        }
+    }
+
+    /// This job asks for the constraint of the distributive conditional type `t`,
+    /// and there is one (`JobOrder::restrictive`).
+    #[inline]
+    pub fn ask_distributive_constraint(&mut self, t: TypeId) {
+        if self.shared_rules.known
+            && self.job_order.restrictive.get(t).is_none()
+            && self.job_order.distributive.get(t).is_none()
         {
             let now = self.now();
-            if self.job_order.restrictive.insert(form, (), now) {
-                self.test_restrictive_form(form);
-            }
+            self.job_order.distributive.insert(t, (), now);
         }
     }
 
@@ -664,15 +683,30 @@ impl Checker {
     /// (`test_restrictive_form`).
     #[inline(never)]
     pub fn need_distributive_constraint(&mut self, t: TypeId) {
-        if self.shared_rules.known && !t.needs_constraint() {
+        if self.job_order.restrictive.get(t).is_some() {
+            // Another job can have asked for the form first.
+            self.never_final();
+        } else if self.shared_rules.known && !t.needs_constraint() {
             t.put_needs_constraint(true, self.has_frames());
         }
     }
 
-    /// Has this job asked for the restrictive form of a type, and it was `t`?
+    /// Has this job asked for the restrictive form of a type, and it was `t`,
+    /// before it asked for the constraint of `t`?
     #[inline]
     pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
-        self.job_order.restrictive.get(t).is_some()
+        self.job_order.restrictive.get(t) == Some(false)
+    }
+
+    /// The constraint that the conditional type `t` has in a job that asked in
+    /// the other order for it and for `t` as a restrictive form. Nil when this
+    /// job has not asked for both.
+    pub fn constraint_in_other_order(&mut self, t: TypeId) -> TypeId {
+        match self.job_order.restrictive.get(t) {
+            None => TypeId::NIL,
+            Some(false) => self.get_distributive_constraint(t),
+            Some(true) => self.get_default_constraint_of_conditional_type(t),
+        }
     }
 
     /// The check of the file has ended. Another job can have made a constraint
