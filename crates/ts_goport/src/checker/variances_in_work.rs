@@ -30,9 +30,21 @@ const LOOK: Duration = Duration::from_millis(50);
 /// A circle with fewer types gets no help.
 const LARGE_CIRCLE: usize = 4;
 
+/// `tsc -b` checks more than one program at a time, and their files can be the
+/// same. So a symbol is in work only for the program of the checker, which has the
+/// types for it. A thread that ends in the middle leaves its entries, and nobody
+/// asks for its program again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Work {
+    symbol: SymbolId,
+    /// `GoProgram::id`.
+    program: u32,
+    thread: ThreadId,
+}
+
 struct InWork {
     /// Few: each thread has the types of its circle.
-    symbols: Vec<(SymbolId, ThreadId)>,
+    symbols: Vec<Work>,
     /// The tests that need help.
     tests: Vec<Arc<CircleTests>>,
     /// How many threads wait for a change.
@@ -70,7 +82,8 @@ fn tell(all: &InWork) {
 /// The proof that a circle of types has these variances in each order: two rounds
 /// of `Checker::is_right_variance`. Each thread can make each part of it.
 pub(super) struct CircleTests {
-    owner: ThreadId,
+    /// `Work::program`.
+    program: u32,
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
     /// The marker types that the job of the circle knows from before
@@ -95,7 +108,7 @@ impl Drop for Helper<'_> {
         if thread::panicking() {
             self.0.has_failed.store(true, Relaxed);
         }
-        all.symbols.retain(|it| it.1 != me);
+        all.symbols.retain(|it| it.thread != me);
         self.0.helpers.fetch_sub(1, Relaxed);
         tell(&all);
     }
@@ -103,12 +116,13 @@ impl Drop for Helper<'_> {
 
 impl CircleTests {
     pub fn new(
+        program: u32,
         group: &[VarianceStackEntry],
         found: &[List<VarianceFlags>],
         markers: &[OpenMarker],
     ) -> Self {
         Self {
-            owner: thread::current().id(),
+            program,
             group: group.to_vec(),
             found: found.to_vec(),
             markers: markers.to_vec(),
@@ -122,18 +136,6 @@ impl CircleTests {
     fn has_next(&self) -> bool {
         self.next.load(Relaxed) < 2 * self.group.len() && !self.has_failed.load(Relaxed)
     }
-}
-
-/// The work of this thread has ended in the middle: a panic, or a job that leaves.
-/// `IN_WORK` is for all stores of the process, and `tsc -b` has more than one: the
-/// next one must not wait for this thread, and not test types that are gone.
-#[cold]
-pub(crate) fn forget_work() {
-    let me = thread::current().id();
-    let mut all = in_work();
-    all.symbols.retain(|it| it.1 != me);
-    all.tests.retain(|tests| tests.owner != me);
-    tell(&all);
 }
 
 /// What a job knows about its file that a test for another job must not change
@@ -158,7 +160,12 @@ impl Checker {
         if !self.has_frames() || crate::fast_mode::is_one_thread() {
             return false;
         }
-        let me = thread::current().id();
+        let work = Work {
+            symbol,
+            program: self.program.id,
+            thread: thread::current().id(),
+        };
+        let is_same = |it: &Work| (it.symbol, it.program) == (symbol, work.program);
         let mut all = in_work();
         if self.open_variances.in_work == 0 {
             let slot = self.find_variance_links(symbol).variances();
@@ -167,12 +174,13 @@ impl Checker {
                 if slot.ready().is_some() {
                     return true;
                 }
-                let is_in_work = all.symbols.iter().any(|it| it.0 == symbol);
+                let is_in_work = all.symbols.iter().any(is_same);
                 let left = LONGEST_WAIT.saturating_sub(start.elapsed());
                 if !is_in_work || left.is_zero() || self.is_canceled() {
                     break;
                 }
-                let tests = all.tests.iter().find(|tests| tests.has_next());
+                let mut tests = all.tests.iter();
+                let tests = tests.find(|it| it.program == work.program && it.has_next());
                 all = match tests.filter(|_| self.variance_stack.is_empty()).cloned() {
                     Some(tests) => self.help_with_variances(&tests, all),
                     None => wait(all, left.min(LOOK)),
@@ -180,8 +188,8 @@ impl Checker {
             }
         }
         self.open_variances.in_work += 1;
-        if !all.symbols.contains(&(symbol, me)) {
-            all.symbols.push((symbol, me));
+        if !all.symbols.contains(&work) {
+            all.symbols.push(work);
         }
         false
     }
@@ -203,7 +211,7 @@ impl Checker {
         {
             let me = thread::current().id();
             let mut all = in_work();
-            (all.symbols).retain(|it| it.1 != me || !is_last && it.0 != symbol);
+            (all.symbols).retain(|it| it.thread != me || !is_last && it.symbol != symbol);
             tell(&all);
         }
     }

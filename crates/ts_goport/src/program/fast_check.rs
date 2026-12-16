@@ -444,7 +444,6 @@ impl Pass {
         let Err(panic) = ended else {
             return;
         };
-        crate::checker::variances_in_work::forget_work();
         let mut state = self.lock();
         // A job that leaves is not in the middle of a step.
         if !panic.is::<JobEnds>() {

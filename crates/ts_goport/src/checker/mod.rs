@@ -98,7 +98,7 @@ pub mod types;
 pub(crate) mod union_runs;
 pub mod utilities_p1;
 pub mod utilities_p2;
-pub(crate) mod variances_in_work;
+mod variances_in_work;
 pub(crate) mod worker;
 
 pub use checker_p01::*;
