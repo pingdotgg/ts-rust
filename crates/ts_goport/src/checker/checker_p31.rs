@@ -1300,11 +1300,22 @@ impl Checker {
                                 self.get_export_symbol_of_value_symbol_if_exported(target);
                             !self.is_const_enum_or_const_enum_only_module(export_symbol)
                         })
+                    && !self.is_alias_of_other_file(symbol, location)
                 {
                     self.mark_alias_symbol_as_referenced(symbol);
                 }
             }
         }
+    }
+
+    /// Is `location` in another file than the alias `symbol`? The emit asks for
+    /// the uses of a global `import x = N`. In a store that is a mark at some
+    /// time, so only the uses in its file count, as in Go when another checker
+    /// has the other file.
+    fn is_alias_of_other_file(&mut self, symbol: SymbolId, location: Node) -> bool {
+        self.has_frames()
+            && get_source_file_of_node(self.get_declaration_of_alias_symbol(symbol))
+                != get_source_file_of_node(location)
     }
 
     /// Go `aliasSymbolLinks.Get(symbol).referenced`: the aliases after it are

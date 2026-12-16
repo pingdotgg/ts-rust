@@ -35,11 +35,9 @@ fn has_base_constraint(t: TypeId) -> bool {
 struct ConstraintChain {
     // PERF: at most 50 deep and usually short, so it lives on the call stack.
     stack: SmallVec<[RecursionId; 16]>,
-    /// Shared rule `depth`: the deepest level below the open step, or `CUT`.
+    /// The deepest level below the open step, or `CUT` and more when the
+    /// chain was cut there.
     deepest: usize,
-    /// Shared rule `depth`: the values that this chain used, and the number
-    /// of levels below them.
-    own: FxHashMap<TypeId, (TypeId, usize)>,
 }
 
 impl Checker {
@@ -95,7 +93,12 @@ impl Checker {
                     let object_symbol = object_type.symbol();
                     let is_self_type_access =
                         self.is_self_type_access(access_expression.expression(), object_symbol);
-                    self.mark_property_as_referenced(prop, access_expression, is_self_type_access);
+                    self.mark_property_as_referenced(
+                        prop,
+                        access_expression,
+                        is_self_type_access,
+                        access_expression,
+                    );
                     if self.is_assignment_to_readonly_entity(
                         access_expression,
                         prop,
@@ -935,74 +938,55 @@ impl Checker {
     ///
     /// In Go the value depends on where the chain began: from level 10 on
     /// (28071) it ends at an identity that repeats, but a value that is known
-    /// ends it at once (28053). With the shared rule `depth` the value is
-    /// what Go gives when `t` is the start and nothing in its chain is known,
-    /// so it is a function of `t`:
-    /// - A known value is used only at a level from which its chain ends
-    ///   before level 10. There it does not depend on the stack.
-    /// - The value of an inner step is kept only when the chain had an end
-    ///   below it, and a member of a cycle is not kept.
+    /// ends it at once (28053). When a chain ends before level 10, its value is
+    /// the same in each chain that does so, too.
+    ///
+    /// So with the rule `depth` a job gives others only such a value, with the
+    /// number of levels below it. A chain that comes to level 10 in the value of
+    /// another job makes it again. All others are only for the job
+    /// (`JobOrder::constraints`).
     fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if !has_base_constraint(t) {
             return t;
         }
         let known = self.get(t.resolved_base_constraint());
         let level = chain.stack.len();
-        let shared = self.shared_rules.depth;
-        if known.is_some() && (!shared || level == 0) {
-            return known;
+        if known.is_some() {
+            let own = self.job_order.constraints.get(&t).copied();
+            let depth = own.unwrap_or_else(|| t.base_constraint_depth());
+            let deepest = level + usize::from(depth);
+            if deepest < TESTED_LEVEL
+                || own.is_some()
+                || known == self.circular_constraint_type
+                || !self.shared_rules.depth
+                || self.shared_rules.alone
+            {
+                chain.deepest = chain.deepest.max(deepest);
+                return known;
+            }
+            let outer = std::mem::replace(&mut chain.deepest, level);
+            let constraint = self.base_constraint_from_next(t, chain);
+            let depth = chain.deepest - level;
+            chain.deepest = chain.deepest.max(outer);
+            if constraint != known {
+                self.first_decides();
+            }
+            (self.job_order.constraints).insert(t, depth.min(CUT) as u8);
+            return constraint;
         }
-        if shared {
-            let depth = usize::from(t.base_constraint_depth());
-            let mut used = chain.own.get(&t).copied();
-            if used.is_none() && known.is_some() && level + depth < TESTED_LEVEL {
-                used = Some((known, depth));
-                chain.own.insert(t, (known, depth));
-            }
-            if let Some((constraint, depth)) = used {
-                chain.deepest = chain.deepest.max(level + depth);
-                return constraint;
-            }
-            if self.is_repeating_constraint_cycle(t) {
-                return self.no_constraint_type;
-            }
-        }
-        // A known value is made again only for its stack: it is in no cycle.
-        let entered = known.is_nil();
-        let entry = self.type_resolutions.len();
         let frame = self.begin_fact(t.resolved_base_constraint());
-        if entered
-            && !self.push_type_resolution(
-                TypeSystemEntity::Type(t),
-                TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-            )
-        {
+        if !self.push_type_resolution(
+            TypeSystemEntity::Type(t),
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
+        ) {
             self.end(frame);
             return self.circular_constraint_type;
         }
-        let cycle = std::mem::replace(&mut self.constraint_cycle, usize::MAX);
-        let mut constraint = TypeId::NIL;
-        // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
-        // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
-        // (i.e. no types for which five instantiations have been recorded on the stack). If we reach 50
-        // levels of nesting, we are presumably exploring a repeating pattern with a long cycle that hasn't
-        // yet triggered the deeply nested limiter. We have no test cases that actually get to 50 levels of
-        // nesting, so it is effectively just a safety stop.
-        let identity = self.get_recursion_identity(t);
-        let deepest = std::mem::replace(&mut chain.deepest, level);
-        if level < TESTED_LEVEL || level < 50 && !chain.stack.contains(&identity) {
-            let simplified = self.get_simplified_type(t, false /*writing*/);
-            chain.stack.push(identity);
-            constraint = self.compute_base_constraint(simplified, chain);
-            chain.stack.pop();
-        } else {
-            chain.deepest = CUT;
-            if !shared {
-                // The value is for the start of this chain only.
-                self.never_final();
-            }
-        }
-        if entered && !self.pop_type_resolution() {
+        let outer = std::mem::replace(&mut chain.deepest, level);
+        let mut constraint = self.base_constraint_from_next(t, chain);
+        let depth = chain.deepest - level;
+        chain.deepest = chain.deepest.max(outer);
+        if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
                 if error_node.is_some() {
@@ -1033,27 +1017,21 @@ impl Checker {
             }
             constraint = self.circular_constraint_type;
         }
-        if constraint.is_nil() {
-            constraint = self.no_constraint_type;
-        }
-        if shared {
-            // When `t` is where the cycle began, its value has an end.
-            let in_cycle = self.constraint_cycle <= entry;
-            let has_end = chain.deepest < CUT && self.constraint_cycle >= entry;
-            self.constraint_cycle = cycle.min(self.constraint_cycle);
-            let depth = if has_end { chain.deepest - level } else { CUT };
-            chain.deepest = chain.deepest.max(deepest);
-            if level > 0 {
-                chain.own.insert(t, (constraint, depth));
+        if self.shared_rules.depth {
+            if depth > 0 {
+                (self.job_order.constraints).insert(t, depth.min(CUT) as u8);
             }
-            if in_cycle || level > 0 && !has_end {
-                self.end(frame);
-                return constraint;
-            }
-            if known.is_nil() {
+            if depth >= TESTED_LEVEL {
+                // Another chain in an import can have made it.
+                self.import_decides(t);
+                self.never_final();
+            } else {
                 // Before the value: other threads read both.
-                allow(|| t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8));
+                allow(|| t.set_base_constraint_depth(depth as u8));
             }
+        } else if depth >= CUT {
+            // The value is for the start of this chain only.
+            self.never_final();
         }
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
@@ -1062,37 +1040,30 @@ impl Checker {
         if winner.is_some() { winner } else { constraint }
     }
 
-    /// Shared rule `depth`: `t` closes a cycle in which its identity is two
-    /// times. In Go such a chain is a circularity when it starts near the
-    /// cycle, and from level 10 on it is cut before the cycle closes. The
-    /// answer is always the cut.
-    ///
-    /// Not for a cycle with a type parameter: that is an error (TS2313), and
-    /// all its members keep what Go gives them.
-    fn is_repeating_constraint_cycle(&mut self, t: TypeId) -> bool {
-        let start = self.find_resolution_cycle_start_index(
-            TypeSystemEntity::Type(t),
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-        );
-        let Ok(start) = usize::try_from(start) else {
-            return false;
-        };
+    /// The base constraint of `t` from those of the next level, or that there is
+    /// none.
+    fn base_constraint_from_next(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
+        // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
+        // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
+        // (i.e. no types for which five instantiations have been recorded on the stack). If we reach 50
+        // levels of nesting, we are presumably exploring a repeating pattern with a long cycle that hasn't
+        // yet triggered the deeply nested limiter. We have no test cases that actually get to 50 levels of
+        // nesting, so it is effectively just a safety stop.
         let identity = self.get_recursion_identity(t);
-        let mut repeats = false;
-        for i in start..self.type_resolutions.len() {
-            let entry = self.type_resolutions[i];
-            match entry.target {
-                TypeSystemEntity::Type(other)
-                    if entry.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
-                        && !other.flags().intersects(TypeFlags::TYPE_PARAMETER) =>
-                {
-                    repeats |= i > start && self.get_recursion_identity(other) == identity;
-                }
-                _ => return false,
-            }
+        let level = chain.stack.len();
+        if level >= TESTED_LEVEL && (level >= 50 || chain.stack.contains(&identity)) {
+            // More than `CUT` at each level above.
+            chain.deepest = level + CUT;
+            return self.no_constraint_type;
         }
-        self.constraint_cycle = self.constraint_cycle.min(start);
-        repeats
+        let simplified = self.get_simplified_type(t, false /*writing*/);
+        chain.stack.push(identity);
+        let constraint = self.compute_base_constraint(simplified, chain);
+        chain.stack.pop();
+        if constraint.is_nil() {
+            return self.no_constraint_type;
+        }
+        constraint
     }
 
     // Go: checker/checker.go:28095 computeBaseConstraint
@@ -1170,14 +1141,7 @@ impl Checker {
                 let substituted = self.substitute_indexed_mapped_type(object_type, index_type);
                 return self.get_next_base_constraint(substituted, chain);
             }
-            // Shared rule `depth`: the check of a type node asks for the object
-            // type before it asks for `t`, so Go goes through a chain of names
-            // of any length. So the object type gets the level of `t`.
-            let names = self.shared_rules.depth
-                && object_type.flags().intersects(TypeFlags::INDEXED_ACCESS);
-            let step = if names { chain.stack.pop() } else { None };
             let base_object_type = self.get_next_base_constraint(object_type, chain);
-            chain.stack.extend(step);
             let base_index_type = self.get_next_base_constraint(index_type, chain);
             if base_object_type.is_nil() || base_index_type.is_nil() {
                 return TypeId::NIL;
@@ -1419,6 +1383,8 @@ impl Checker {
         prop: SymbolId,
         node_for_check_write_only: Node,
         is_self_type_access: bool,
+        // PORT: not in Go, the node of the use.
+        user: Node,
     ) {
         // PERF: the binder looked for a private modifier or name.
         if prop.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
@@ -1452,7 +1418,7 @@ impl Checker {
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
         }
-        if self.leave_use(target, node_for_check_write_only) {
+        if self.leave_use(target, user) {
             return;
         }
         self.add_reference_kinds(target, SymbolFlags::ALL);

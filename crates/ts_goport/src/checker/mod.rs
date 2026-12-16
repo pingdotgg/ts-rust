@@ -58,6 +58,7 @@ pub mod inference_context;
 pub mod inference_p1;
 pub mod inference_p2;
 pub mod jsdoc;
+pub mod job_order;
 pub mod jsx_p1;
 pub mod jsx_p2;
 pub mod lazy_globals;

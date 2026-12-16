@@ -291,16 +291,15 @@ impl ForeignNodes {
             .collect()
     }
 
-    /// The files with an unused private member that another file uses: the
-    /// index of the other file, then the one of the class.
-    pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
+    /// The unused private members that another file uses: the index of that file,
+    /// and the member.
+    pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for (file, found) in self.0.iter().enumerate() {
-            let Some(found) = found else { continue };
+        for found in self.0.iter().flatten() {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
-            hidden.extend(uses.map(|&(_, user)| (user, file)));
+            hidden.extend(uses.map(|&(member, user)| (user, member.value_declaration())));
         }
         hidden
     }
@@ -445,6 +444,7 @@ impl Checker {
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
+        self.begin_order(file);
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
@@ -812,11 +812,7 @@ impl Checker {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
-        let user = if node.is_some() {
-            get_source_file_of_node(node)
-        } else {
-            self.checking_file
-        };
+        let user = get_source_file_of_node(node);
         let file = get_source_file_of_node(member.value_declaration());
         if user == file {
             return false;

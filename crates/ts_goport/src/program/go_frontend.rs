@@ -857,7 +857,7 @@ fn build_program(
         tables: TablesSlot::new(tables_of(np, previous), one_program),
     };
     assert!(program.state.set(program_state).is_ok());
-    if !one_program && crate::fast_mode::store() && !super::has_files_to_share(np) {
+    if !one_program && crate::fast_mode::enabled() && !super::has_files_to_share(np) {
         crate::fast_mode::check_as_go(program);
     }
     program

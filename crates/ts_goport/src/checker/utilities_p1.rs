@@ -634,6 +634,13 @@ impl Checker {
         } else {
             compare_strings(&name1, &name2)
         };
+        if r != 0 {
+            return r;
+        }
+        // A member and the late bound member that Go makes from it and from
+        // others with its name (checker.go:16438).
+        let count = |s: SymbolId| s.declarations().len();
+        let r = count(s1).cmp(&count(s2)) as i32;
         if r != 0 || is_part {
             return r;
         }
@@ -646,20 +653,13 @@ impl Checker {
     /// Go `strings.Compare` of two names (utilities.go:385), without the
     /// symbol ids in them. The name of a member with a unique symbol as its
     /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
-    /// is equal, Go compares the digits of the ids. Here the two unique
-    /// symbols are compared, by their declarations.
+    /// is equal, Go compares the digits of the ids
+    /// (`Checker::compare_unique_symbols`).
     fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
-        let unique_symbol = |s: SymbolId| {
-            let t = self.value_symbol_links_without_id(s).name_type();
-            if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-                t.symbol()
-            } else {
-                SymbolId::NIL
-            }
-        };
         let (name1, name2) = (s1.name(), s2.name());
-        let (unique1, unique2) = (unique_symbol(s1), unique_symbol(s2));
-        if unique1.is_nil() || unique2.is_nil() {
+        let type1 = self.value_symbol_links_without_id(s1).name_type();
+        let type2 = self.value_symbol_links_without_id(s2).name_type();
+        if !(type1.flags() & type2.flags()).intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return compare_strings(&name1, &name2);
         }
         let before_id = |name: Name| {
@@ -670,7 +670,8 @@ impl Checker {
         if r != 0 {
             return r;
         }
-        self.compare_symbol_parts(unique1, unique2)
+        let order = self.compare_unique_symbols(type1, type2);
+        order.unwrap_or_else(|| self.compare_symbol_parts(type1.symbol(), type2.symbol()))
     }
 
     // Go: checker/utilities.go:393 compareNodes
@@ -1175,8 +1176,8 @@ impl Checker {
 
     /// The number of `t` if the start of the checker made it.
     fn start_number(&self, t: TypeId) -> Option<u32> {
-        let number = t.number() & !TypeId::IS_HEIGHT;
-        let is_start = number != 0 && number <= self.start_type_count;
+        let number = t.number();
+        let is_start = number <= self.start_type_count;
         (is_start || self.start_type_count == 0).then_some(number)
     }
 

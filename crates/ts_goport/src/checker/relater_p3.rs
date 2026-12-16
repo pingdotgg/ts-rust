@@ -1427,11 +1427,14 @@ pub struct Relater {
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
-    /// this comparison. Set in a store (`Checker::related_in_run`).
+    /// this comparison.
     pub flags_before: RelationComparisonResult,
-    /// Not in Go: only the first creator of a type decides what this
+    /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
+    /// Not in Go: this comparison makes an error, and it has used a failure of
+    /// another file (`Checker::known_failure`).
+    pub knows_failure: bool,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1582,6 +1585,7 @@ impl Checker {
             // The next user sets them first.
             flags_before: _,
             doubt,
+            knows_failure,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1603,6 +1607,7 @@ impl Checker {
             *texts = FxHashMap::default();
         }
         debug_assert!(doubt.is_none());
+        *knows_failure = false;
     }
 }
 

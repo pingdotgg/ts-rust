@@ -652,6 +652,11 @@ impl Checker {
         let mut entry = self.related(kind, id);
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
+        } else if entry.intersects(RelationComparisonResult::FAILED)
+            && !report_errors
+            && self.shared_rules.failures
+        {
+            entry = self.known_failure(&mut r.borrow_mut(), id, entry);
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -702,6 +707,10 @@ impl Checker {
             // PORT: perf. A linear scan while the stack is small (see
             // `Relater::maybe_key_time`).
             if let Some(time) = rb.maybe_key_time(&id) {
+                if self.shared_rules.alone && rb.error_node.is_some() {
+                    // An import can know that it failed (`known_failure`).
+                    self.note_imports_of(&[source, target]);
+                }
                 self.depends_on(time);
                 return Ternary::MAYBE;
             }
@@ -749,34 +758,40 @@ impl Checker {
             let save_expanding_flags = rb.expanding_flags;
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
-                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         source,
                         &rb.source_stack,
                         &mut rb.source_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::SOURCE;
-                } else {
-                    let unsure = self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
-                    rb.expanding_flags |= unsure.answer(&rb.doubt);
+                    );
+                    let nested = self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::SOURCE,
+                        &rb.source_stack,
+                        3,
+                        is_nested,
+                    );
+                    rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
                 rb.target_stack.push(target);
-                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         target,
                         &rb.target_stack,
                         &mut rb.target_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::TARGET;
-                } else {
-                    let unsure = self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
-                    rb.expanding_flags |= unsure.answer(&rb.doubt);
+                    );
+                    let nested = self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::TARGET,
+                        &rb.target_stack,
+                        3,
+                        is_nested,
+                    );
+                    rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
@@ -787,6 +802,9 @@ impl Checker {
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
+            if expanding_flags.intersects(ExpandingFlags::CUT) {
+                self.first_decides();
+            }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
                     let rb = r.borrow();
@@ -1580,6 +1598,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
+                    && self.is_nested_conditional(&rb.target_stack)
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);
@@ -1898,6 +1917,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
+                    && self.is_nested_conditional(&rb.source_stack)
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);
@@ -2088,6 +2108,16 @@ impl Checker {
                 && !self.is_marker_type(source, false)
                 && !self.is_marker_type(target, false)
             {
+                // Rule `known`: an identity has one result for both directions
+                // (`get_relation_key`), but only `source` is asked here. So the
+                // file that compares first decides it.
+                if self.shared_rules.known
+                    && relation_is(r, RelationKind::Identity)
+                    && (self.is_empty_array_literal_type(source)
+                        || self.is_empty_array_literal_type(target))
+                {
+                    self.never_final();
+                }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.
                 if self.is_empty_array_literal_type(source) {

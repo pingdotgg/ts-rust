@@ -164,7 +164,7 @@ impl Checker {
             return;
         };
         recheck.symbols = self.links.symbols.take();
-        recheck.is_dropped = self.limit_decides.get() || self.first_file_decides;
+        recheck.is_dropped = self.limit_decides.get() || self.first_file_decides.get();
         let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         if !is_last {
             notes.push(recheck);
@@ -449,10 +449,10 @@ impl Checker {
             }
         }
         self.erase(slot.place());
-        self.first_file_decides = false;
+        self.first_file_decides.set(false);
         self.alone(compute);
         // A program that does this is checked again without the store.
-        let new = if self.first_file_decides {
+        let new = if self.first_file_decides.get() {
             S::Value::from_bits(0)
         } else {
             self.get_final(slot)

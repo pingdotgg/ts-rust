@@ -36,6 +36,8 @@ pub(crate) struct Stats {
     /// The largest number of instantiations of one expression, with those that
     /// it has paid. At 5,000,000 the program is checked again.
     most_instantiations: AtomicU64,
+    /// The files that a checker without the store has checked again.
+    signs: Mutex<Vec<String>>,
     /// Why the program is checked again, as Go does.
     redos: Mutex<Vec<String>>,
 }
@@ -99,6 +101,13 @@ impl Stats {
         }
     }
 
+    pub fn add_sign(what: impl FnOnce() -> String) {
+        if is_on() {
+            let mut signs = STATS.signs.lock().unwrap_or_else(PoisonError::into_inner);
+            signs.push(what());
+        }
+    }
+
     pub fn print() {
         if !is_on() {
             return;
@@ -134,6 +143,10 @@ impl Stats {
             n(&STATS.cost_reads),
             n(&STATS.most_instantiations),
         );
+        let signs = STATS.signs.lock().unwrap_or_else(PoisonError::into_inner);
+        for sign in &*signs {
+            eprintln!("store: files with a sign: {sign}");
+        }
         let redos = STATS.redos.lock().unwrap_or_else(PoisonError::into_inner);
         for redo in &*redos {
             eprintln!("store: checked again as Go does: {redo}");

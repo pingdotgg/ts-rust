@@ -1317,10 +1317,8 @@ impl Checker {
         let light = self.begin_light();
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        let resolved_type = if self.has_variables_in_alias_only(t)
-            && self.keeps_type_of_member(target.value_declaration())
-        {
-            t
+        let resolved_type = if self.has_variables_in_alias_only(t) {
+            self.type_with_alias(t, mapper, target.value_declaration())
         } else {
             self.instantiate_type(t, mapper)
         };
@@ -1344,35 +1342,6 @@ impl Checker {
     fn has_variables(&mut self, alias: TypeAliasId) -> bool {
         let mut arguments = alias.type_arguments().into_iter();
         arguments.any(|t| self.could_contain_type_variables(t))
-    }
-
-    /// Go's `instantiateSymbol` keeps a symbol when its type is known and has
-    /// no type variable. So for a type with a variable in its alias only, Go's
-    /// answer depends on what the checker has done before. In fast mode this
-    /// is the answer of a checker that has all files.
-    #[cold]
-    fn keeps_type_of_member(&mut self, declaration: Node) -> bool {
-        if declaration.is_nil()
-            || crate::program::skip_type_checking(get_source_file_of_node(declaration), false)
-        {
-            return false;
-        }
-        // The job of the file itself can find another answer.
-        self.never_final();
-        if self.is_foreign_file_node(declaration) {
-            return true;
-        }
-        // Without a store the caller knows that the type was not known.
-        if !self.has_frames() {
-            return false;
-        }
-        // In a store another thread can have made it known.
-        let is_checked = declaration.pos() < self.current_node.pos();
-        if !is_checked {
-            // Only this file asks here, so it is enough to check it alone.
-            self.first_decides();
-        }
-        is_checked
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
